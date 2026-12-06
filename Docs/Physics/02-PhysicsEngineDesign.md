@@ -1088,7 +1088,7 @@ Built in this order, each step with its own tests ([6.11](#611-custom-convex-dec
 - GPU systems through the collider snapshot: particle fluids (Position Based Fluids) and hair (guide strands plus interpolation).
 
 ```mermaid
-flowchart LR
+flowchart TD
     M0[M0 Foundations] --> M1[M1 Primitives + solver]
     M1 --> M2[M2 Many objects]
     M2 --> M3[M3 Hulls + meshes]
