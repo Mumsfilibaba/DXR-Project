@@ -12,7 +12,7 @@ This is the planning half of the physics work. It describes the custom physics l
 - [5. Key Design Decisions](#5-key-design-decisions)
 - [6. The Physics Module](#6-the-physics-module)
 - [7. Engine Integration](#7-engine-integration)
-- [8. Designing for Ragdolls, Cloth, Hair and Water](#8-designing-for-ragdolls-cloth-hair-and-water)
+- [8. Later: Work Outside This Plan](#8-later-work-outside-this-plan)
 - [9. Testing and Benchmarks](#9-testing-and-benchmarks)
 - [10. Milestones](#10-milestones)
 - [11. Risks](#11-risks)
@@ -23,6 +23,8 @@ This is the planning half of the physics work. It describes the custom physics l
 ### 1. Summary
 
 We will add a new runtime module, **`Runtime/Physics`**, that depends only on `Core`. It contains a 3D rigid-body physics engine, modeled on the best modern designs (Box2D v3's solver, Jolt's 3D architecture). The `Engine` module gains collider and rigid-body components, plus a small manager that keeps actors and physics bodies in sync. The renderer needs no changes to show simulated objects, because it already reads every static mesh's world transform each frame.
+
+**Scope:** rigid bodies and joints, in milestones M0 to M6. The plan sticks to work that needs as little as possible from the rest of the engine. Every change outside `Runtime/Physics` is listed at the start of [section 7](#7-engine-integration). Features that need another engine system first, such as ragdolls (animation) or GPU hair and fluids, are not planned now; they are collected in [section 8](#8-later-work-outside-this-plan).
 
 The headline choices:
 
@@ -37,8 +39,9 @@ The headline choices:
 | Dynamic concave meshes | **Our own convex decomposition** (voxel-guided splitting, mesh-accurate hulls) into a compound of hulls, cooked once per `FMesh` and shared |
 | Scale | Sleeping with islands, SoA body storage, a per-step stack allocator, then parallel narrow phase, graph-colored parallel solver and SIMD |
 | Fast objects | Speculative contacts by default, TOI sweeps for bodies flagged as bullets |
+| Determinism | **Bit-identical results across Windows and macOS** (x64 and Apple silicon), any thread count and any SIMD backend, from M0. That takes precise floating point in the build settings and the physics module's own exact math. Core's code stays unchanged |
 | Engine API | Unity-style components: `F*ColliderComponent` plus an optional `FRigidBodyComponent`. Colliders without a rigid body are static |
-| Future | A "simulation systems" pipeline and a solver-independent collision layer, so cloth, hair and particles can be added without restructuring |
+| Later | Ragdolls, cloth, water, fluids and hair are **not planned now**, because each waits on another engine system (section 8). v1 keeps the door open with a solver-independent collision layer and a step built as a pipeline of systems |
 
 ---
 
@@ -54,15 +57,15 @@ The headline choices:
 6. **Gameplay basics**: raycasts, shape casts, overlaps, triggers, contact events, collision filtering.
 7. **Tooling**: debug visualization, profiler scopes, console variables, and editor Play/Pause/Stop that behaves correctly.
 8. **Testability**: the physics module builds and runs headless in its own test target.
+9. **Cross-platform determinism**: the same starting state and inputs give bit-identical results on every supported platform, so lockstep networking, rollback, input replays and reproducible bug reports are possible ([6.12](#612-cross-platform-determinism)).
 
-#### Non-goals for v1 (designed for, built later)
+#### Non-goals for v1
 
-- Joints and ragdolls (milestone M6).
-- Cloth, hair, soft bodies, fluids (M7 and later).
-- GPU simulation.
-- Networking or cross-platform determinism. We aim for *same-binary* determinism only.
+- Joints. They come right after v1, in milestone M6.
+- Everything in [section 8](#8-later-work-outside-this-plan): ragdolls, cloth, ropes, soft bodies, buoyancy and water, particle fluids, hair, and height-field terrain. Each needs another engine system first, so none of them is planned now.
+- GPU simulation. Shader compilers in GPU drivers optimize floating point freely, so GPU results generally can't be made bit-identical across vendors and drivers. If GPU systems come later, they will be visual-only effects that never feed back into gameplay.
+- The networking code itself (lockstep, rollback). The physics library provides what it needs: determinism, step numbers, state snapshots and state hashes.
 - Double precision or huge worlds (origin rebasing).
-- Height-field terrain (the engine has no terrain yet).
 
 ---
 
@@ -96,9 +99,19 @@ Physics needs a CPU copy, so this is a required engine change (see [7.7](#77-mes
 - `TAutoConsoleVariable` for settings, and `TRACE_SCOPE` for the frame profiler.
 - The build system generates a `<MODULE>_API` export macro for each module, so a `Physics` module gets `PHYSICS_API` for free.
 
+**Things that break cross-platform determinism today.** Physics works around all of them without changing Core's code (see [6.12](#612-cross-platform-determinism)):
+- **Every module builds with fast floating point.** `BuildTool_Rule.lua` sets `FloatingPoint = "Fast"` as the default (`/fp:fast` on MSVC, `-ffast-math` on Clang, with `-fno-finite-math-only` added on macOS). That lets each compiler reorder and approximate math differently. A module can override it, but none does. The build also has a `--monolithic` option that links every module statically into one executable.
+- **Clang fuses multiply-adds by default.** Without `-ffp-contract=off`, Clang turns `a * b + c` into a single FMA instruction on Apple silicon, while MSVC on x64 does not, so the same source rounds differently.
+- **Approximate reciprocal square root in normalization.** The SIMD paths of `Quaternion::Normalize` and `Vector4`'s normalize use `VectorRecipSqrt`: `_mm_rsqrt_ps` on x86 and `vrsqrteq_f32` on ARM. These are hardware *estimates* that differ between Intel, AMD and Apple chips, and they are low precision.
+- **Different summation orders between backends.** The SSE4.1 backend's dot product uses `_mm_dp_ps`, which adds a 4-wide product as `(x + y) + (z + w)`, while the scalar order is `((x + y) + z) + w`.
+- **Trigonometry comes from the C runtime.** `Math::Sin`, `Cos`, `Atan2`, `Acos` and the others call `::sinf` and friends through `IPlatformMath`, and those differ between Microsoft's and Apple's runtimes. They are used by `Quaternion::FromEuler`, `ToEuler` and the `Matrix4` rotation builders, which convert actor rotations. `Math::Sqrt` calls `::sqrtf`, which is exact on every platform and therefore fine.
+
 **Gaps that physics needs filled elsewhere:**
 - **There is no general debug line drawing.** `FDebugRenderer` (`Runtime/Renderer/DebugRendering.cpp`) has line-list pipelines but only draws object AABBs, lights and probes. Physics debug drawing needs a generic per-frame line list.
+
+**Missing systems that block later work** ([section 8](#8-later-work-outside-this-plan)), not this plan:
 - **There is no skeletal animation or skinned mesh.** Ragdolls, and cloth or hair on characters, depend on it.
+- **There is no terrain**, so a height-field shape would have nothing to represent yet.
 
 ---
 
@@ -179,7 +192,7 @@ An accumulator runs at most `Physics.MaxStepsPerFrame` steps per frame. Render t
 **D6. An impulse-based, substepped soft-step solver for rigid bodies.**
 One collision pass per step, then N substeps (default 4), each doing: integrate velocities → warm start → solve with soft position correction → integrate positions → relax without position correction. After the substeps comes one restitution pass, then the impulses are stored for the next step's warm start.
 *Why:* this is the most robust approach measured so far for rigid stacks and joints (Box2D v3's Soft Step, which came out of Catto's Solver2D comparison). Soft constraints remove Baumgarte tuning, and running collision detection only once per step keeps substeps cheap.
-*Rejected:* plain PGS with Baumgarte (jittery, needs tuning). XPBD for rigid bodies (we will use XPBD for deformables instead, see section 8). Exact LCP solvers (too slow).
+*Rejected:* plain PGS with Baumgarte (jittery, needs tuning). XPBD for rigid bodies (XPBD suits deformables, which are later work, see section 8). Exact LCP solvers (too slow).
 
 **D7. Dynamic AABB tree broad phase, with separate static and moving trees.**
 Fat AABBs (a fixed margin plus velocity prediction), a "moved" buffer, and pair discovery only for proxies that left their fat AABB. Static bodies are never paired with each other.
@@ -205,7 +218,7 @@ Islands are built from the contact and joint graph and are used only for sleep a
 
 **D11. Threading that is single-threaded first, then parallel in stages, through the existing task graph.**
 1. Make it correct on one thread.
-2. Parallelize integration, the narrow phase and broad-phase pair finding with `Tasks::ParallelForRange` and per-worker output buffers.
+2. Parallelize integration, the narrow phase and broad-phase pair finding with `Tasks::ParallelForRange`. Work is split into fixed-size chunks, each with its own output buffer, and the buffers are merged in chunk order, so results don't depend on the thread count (6.12).
 3. Parallelize the solver with **graph coloring**: constraints of one color share no dynamic body, so a color is solved in parallel; constraints that don't fit any color go to an overflow set solved serially (the Box2D v3 approach).
 4. Later, SIMD-wide constraint solving through `VectorMath`.
 
@@ -220,6 +233,12 @@ Each shape gets 32-bit `CategoryBits` and `MaskBits`. Two shapes collide only if
 **D14. Unity-style engine components (decided).**
 Collider components describe shape and material. An optional `FRigidBodyComponent` makes the actor dynamic or kinematic. An actor with colliders but no rigid body is a static body, and an actor with several colliders gets one body with a compound shape.
 *Why:* the easiest model for game code, and it maps one actor to one body (which matches how `FScene` maps actors to transforms).
+
+**D15. Cross-platform determinism from day one (decided).**
+The simulation gives bit-identical results on Windows x64, macOS x64 and macOS on Apple silicon, for any thread count, any SIMD backend, and Debug or Release builds.
+*How:* precise floating point without fused multiply-add (an engine-wide build setting), the physics module's own exact math instead of the C runtime and SIMD estimates, a fixed order for all parallel work, an explicit floating-point mode on every physics thread, and golden-hash tests on every platform from M0. Core's code stays unchanged. Details are in [6.12](#612-cross-platform-determinism).
+*Why from day one:* one careless line (a `std::sin`, an unordered merge, a compiler flag) silently breaks determinism. Retrofitting it means hunting for those lines across the entire engine.
+*Cost:* a few percent of physics speed (mostly from giving up fused multiply-add), a CPU cost in the rest of the engine from losing fast math, which M0 measures, and the discipline of following the rules in 6.12.
 
 ---
 
@@ -238,7 +257,9 @@ Runtime/Physics/
 ├── Math/
 │   ├── PhysicsTransform.h          -- position + quaternion, compose and inverse
 │   ├── MassProperties.h/.cpp       -- mass, center of mass, inertia; shifting and rotating tensors
-│   └── PhysicsMathHelpers.h        -- closest-point helpers, skew matrices, orthonormal basis
+│   ├── PhysicsMathHelpers.h        -- exact dot, length, normalize; closest points, skew matrices, bases
+│   ├── DeterministicMath.h/.cpp    -- sin, cos, atan2 and friends from exact operations only (6.12)
+│   └── Random.h                    -- PCG random generator for test scenes and tools
 ├── Shapes/
 │   ├── PhysicsShape.h/.cpp         -- base class, EPhysicsShapeType, support function, bounds
 │   ├── SphereShape.h/.cpp
@@ -284,6 +305,9 @@ Runtime/Physics/
 │   ├── Islands.h/.cpp              -- persistent islands, sleep and wake
 │   ├── ContinuousCollision.h/.cpp  -- bullet TOI
 │   └── Joints/                     -- M6
+├── Determinism/
+│   ├── ScopedFPState.h             -- round to nearest, no flush-to-zero, set per physics task
+│   └── PhysicsState.h/.cpp         -- SaveState, RestoreState, ComputeStateHash
 └── Debug/
     ├── IPhysicsDebugRenderer.h     -- DrawLine / DrawTriangle / DrawText3D interface
     └── PhysicsDebugDraw.h/.cpp     -- walks the scene and emits primitives per flag
@@ -455,7 +479,8 @@ Starting values, all exposed as console variables:
 | `Physics.Sleep.LinearThreshold` | 0.05 m/s | |
 | `Physics.Sleep.AngularThreshold` | 2 deg/s | |
 | `Physics.Interpolate` | 1 | Render interpolation on or off |
-| `Physics.SingleThreaded` | 0 | Debugging and determinism checks |
+| `Physics.SingleThreaded` | 0 | For debugging. Results are identical either way |
+| `Physics.Determinism.LogHashes` | 0 | Logs the state hash after every step (6.12) |
 
 These numbers are starting points taken from what the reference engines use, and they will be tuned against our test scenes.
 
@@ -529,6 +554,9 @@ public:
     /** Advance the simulation by one fixed step, running the configured number of substeps */
     void Step(float DeltaTime);
 
+    /** Number of steps taken, the clock that deterministic inputs are tied to */
+    uint64 GetStepIndex() const;
+
     /** Move a body instantly, no velocity is derived and touching bodies are woken */
     void SetBodyTransform(FPhysicsBodyID BodyID, const FPhysicsTransform& InTransform);
 
@@ -565,6 +593,13 @@ public:
 
     void DebugDraw(IPhysicsDebugRenderer& Renderer, EPhysicsDebugDrawFlags Flags) const;
 
+    /** Everything that affects future steps, for rollback, replays and bug reports (6.12) */
+    void SaveState(FPhysicsStateWriter& Writer) const;
+    void RestoreState(FPhysicsStateReader& Reader);
+
+    /** 64-bit hash of the simulation state, for determinism tests */
+    uint64 ComputeStateHash() const;
+
     // RayCast, ShapeCast, Overlap as in 6.7
 
 private:
@@ -572,10 +607,12 @@ private:
 };
 ```
 
+Every call that changes state is queued and applied at the start of the next step, in call order (6.12, rule 5).
+
 #### 6.9 Memory
 
 - Persistent data (bodies, proxies, manifolds) lives in pooled arrays that grow geometrically and never shrink mid-play.
-- Per-step data (constraint arrays, island work lists, per-worker contact buffers) comes from an `FMemoryStack` that is reset at the start of every step. No heap allocation happens in steady state.
+- Per-step data (constraint arrays, island work lists, per-chunk contact buffers) comes from an `FMemoryStack` that is reset at the start of every step. No heap allocation happens in steady state.
 - Cooked shapes are allocated once and are immutable.
 
 #### 6.10 Debug drawing and profiling
@@ -592,7 +629,7 @@ Every pipeline stage is wrapped in `TRACE_SCOPE("Physics::NarrowPhase")` and sim
 1. **Robust on real assets.** Imported OBJ and FBX meshes are often not watertight: holes, duplicate faces, separate pieces, flipped triangles. The decomposer must never crash and must always return something usable.
 2. **Collision-accurate.** No hull may reach more than a set distance (default 1% of the mesh's size) into empty space. A ball must fall into a bowl, and a ray through a teapot handle must pass through.
 3. **Few, simple hulls.** At most 32 hulls with at most 32 vertices each by default, because every hull costs time in the narrow phase.
-4. **Deterministic.** The same mesh and settings must give bit-identical output, so results can be cached and bugs reproduced.
+4. **Deterministic.** The same mesh and settings must give bit-identical output on every platform and with any thread count, so results can be cached and bugs reproduced. Cooked shapes are part of the simulation's starting state, so this is also required for cross-platform determinism (6.12).
 5. **Fast enough to run at load time on worker threads**, and cached so it runs once per mesh.
 
 **Approach: voxel-guided splitting with mesh-accurate hulls.** The two published families have opposite strengths, and we combine them:
@@ -660,7 +697,7 @@ Faces are sampled at voxel spacing, and the field is read with trilinear interpo
 - Then keep merging the cheapest pair until there are at most `MaxHulls` hulls. These trade the least accuracy possible.
 After each merge, only the costs of the edges that touch the merged piece are recomputed.
 
-**7. Simplify.** Cap each hull at `MaxVerticesPerHull` by **support-direction sampling**: take the support vertex for N evenly spread directions (a Fibonacci sphere), build the hull of those vertices, and grow N until the cap is reached. This is deterministic, cheap and keeps the extreme points that matter for collision. The volume lost is recorded in the result statistics.
+**7. Simplify.** Cap each hull at `MaxVerticesPerHull` by **support-direction sampling**: take the support vertex for N evenly spread directions (a Fibonacci sphere, computed with the deterministic trigonometry from 6.12), build the hull of those vertices, and grow N until the cap is reached. This is deterministic, cheap and keeps the extreme points that matter for collision. The volume lost is recorded in the result statistics.
 
 **8. Output.** Each hull becomes an `FConvexHullShape`, and together they form an `FCompoundShape`, transformed back from the unit box to mesh space.
 
@@ -739,15 +776,101 @@ struct PHYSICS_API ConvexDecomposer
 **Threading, caching and fallbacks:**
 - Every stage except the merge loop runs in parallel through `Tasks::ParallelFor` (voxelization per triangle batch, the distance transform per row, plane scoring per candidate, sibling pieces as separate tasks). The merge loop is serial but computes its edge costs in parallel batches. All reductions break ties by index, so threading never changes the output.
 - The cache key is a hash of the welded positions, the indices, the settings and a `CONVEX_DECOMPOSER_VERSION` constant. Results are cached in memory on `FMesh` first, and later stored as an extra chunk in the `.dxrmesh` cache (see [7.7](#77-mesh-collision-data)).
-- While a decomposition is still cooking, the body uses the mesh's single convex hull. The engine swaps in the compound with `FPhysicsScene::SetBodyShape` when the task completes.
+- While a decomposition is still cooking, the body uses the mesh's single convex hull. The engine swaps in the compound with `FPhysicsScene::SetBodyShape` when the task completes. That swap depends on timing, so deterministic play waits for cooking instead (6.12, rule 4).
 - If the input is degenerate (flat, empty, or no solid even with `SurfaceOnly`), the decomposer returns the single convex hull of the vertices and logs a warning. It never fails without returning a shape.
 - Performance targets to measure against (Balanced, 8 cores): under 50 ms for a 2,000-triangle prop and under 1 s for a 50,000-triangle model. High may take several seconds and is meant for offline cooking.
 
 **Debugging:** `Physics.DebugDraw.Decomposition` draws each hull of a compound in its own color. A console command, `Physics.Decompose.Debug <MeshName>`, re-runs the decomposer on a mesh with logging and can draw the voxel grid and the worst concavity point of each piece. This is essential for tuning.
 
+#### 6.12 Cross-platform determinism
+
+The primer's [section 13](01-PhysicsPrimer.md#13-determinism-same-inputs-same-results-every-machine) explains why computers disagree about floating-point math. This section lists the rules the physics library follows so that ours don't.
+
+**The guarantee.** Two `FPhysicsScene`s that start from the same state, use the same settings and receive the same commands before the same step numbers hold bit-identical state after every step, and report the same events in the same order. That holds:
+- on Windows and macOS, with x64 (Intel and AMD) and ARM64 (Apple silicon) CPUs;
+- with any number of worker threads, including `Physics.SingleThreaded 1`;
+- with every SIMD backend `VectorMath` can be built with, in Debug and Release builds.
+
+It does not cover:
+- **Render interpolation.** The blend factor comes from the frame clock, so interpolated transforms are for display only.
+- **Different physics versions.** `PHYSICS_DETERMINISM_VERSION` changes whenever results change on purpose. Replays and network sessions record it and refuse to mix versions.
+- **Game code that produces its inputs non-deterministically.** Rule 5 says what a lockstep or replay-based game must do.
+
+**Rule 1: Precise floating point, with no fused multiply-add.**
+- The engine-wide default in `BuildTool_Rule.lua` changes from `FloatingPoint = "Fast"` to `"Default"`, which means `/fp:precise` on MSVC and no `-ffast-math` on Clang. `"Strict"` isn't needed: precise floating point already gives exact IEEE results, and strict mode is slower on MSVC.
+- Clang also gets `-ffp-contract=off`, so `a * b + c` is never fused into one instruction. MSVC's `/fp:precise` doesn't fuse unless `/fp:contract` is given (Visual Studio 2022 and later).
+- *Why engine-wide and not only the Physics module:* inline Core functions, such as the `Vector3` operators, are compiled into every module that uses them, with that module's flags. In a `--monolithic` build the linker keeps one arbitrary copy of each inline function, and on macOS the dynamic linker can also merge them across modules. Physics could end up running a fast-math copy that was compiled for another module. Game code that computes forces and velocities for a lockstep game also needs precise math.
+- This changes a build setting, not code in other modules. M0 measures its CPU cost on the Sandbox before it lands.
+
+**Rule 2: Physics uses only exact math.** IEEE 754 defines `+ − × ÷` and square root exactly, so those give identical results everywhere. Everything else comes from the Physics module itself, in `Physics/Math`, so Core's code doesn't change:
+- **Own trigonometry:** `Sin`, `Cos`, `SinCos`, `Tan`, `Asin`, `Acos`, `Atan`, `Atan2`, `Exp` and `Log` in `DeterministicMath`, built from range reduction and fixed polynomials using only the exact operations, accurate to about 2 units in the last place. Physics never calls the C runtime (`::sinf`, `std::sin`) or Core's `Math::Sin`, which forwards to it.
+- **Exact vector helpers:** `Dot`, `Length`, `Normalize` and `Cross` with one fixed order of operations, `(X + Y) + Z`, and a real square root and division. Physics doesn't call Core's SIMD normalize paths, which use the `rsqrt` estimate, or the SSE4.1 dot product, which uses `_mm_dp_ps`.
+- **Plain per-component operators** on `Vector3`, `Vector4` and `Quaternion` are fine, because adding or multiplying a single lane is exact in every backend.
+- **Euler angles to quaternions**, for actor rotations, also go through the deterministic trigonometry. `FWorldPhysics` calls the physics version instead of `Quaternion::FromEuler`.
+- **Banned in physics code:** `std::fma` and FMA intrinsics, and the `<random>` distributions, which each standard library implements differently. Test scenes use the PCG generator in `Physics/Math/Random.h`.
+- When the wide SIMD solver arrives in M4, every wide function is tested against its scalar version for bit-identical output, on every backend.
+
+Fixing Core's approximations for the whole engine (exact normalize, one summation order in every backend, a deterministic `Math::Sin`) would be a good change on its own, but it's not part of this plan. If it happens, physics can drop its private copies.
+
+**Rule 3: One floating-point mode on every physics thread.**
+- Every physics task, on the main thread and on the workers, starts with an `FScopedPhysicsFPState` guard. It sets rounding to nearest and **turns flush-to-zero off** (FTZ and DAZ in the MXCSR register on x64, FZ in the FPCR register on ARM64). It restores the previous mode when the task ends, so the rest of the engine is unaffected.
+- *Why denormals stay on:* with flush-to-zero on, x64 and ARM decide that a result is "tiny" at different moments (after rounding on x64, before rounding on ARM), so they flush different numbers to zero. With flushing off, both follow IEEE exactly.
+- *Cost:* arithmetic on denormals can be slow on x64. The solver avoids producing them by snapping values below a tiny threshold to zero with explicit comparisons, which are deterministic.
+- Debug builds assert the mode at the start of every stage, in case a library changed it.
+
+**Rule 4: A fixed order for everything.**
+- **No pointer order and no hash order.** Memory addresses differ between runs, so physics never sorts, hashes or iterates by pointer. Hash maps are only used for lookups, never for iteration that affects results. All iteration goes over dense arrays in ID order.
+- **Deterministic IDs.** The body free list is last-in, first-out, so the same sequence of creates and destroys always gives the same IDs. `FWorldPhysics` creates bodies in the order the world registers actors.
+- **Parallel work in fixed chunks, merged in chunk order.** Parallel stages split their items into fixed-size chunks (for example 64 pairs) regardless of the thread count. Each chunk writes to its own output buffer, and the buffers are merged in chunk order. Nothing is merged "first come, first served".
+- **Sorted keys.** New broad-phase pairs, contact events and trigger events are sorted by their key `(BodyA, BodyB, ChildA, ChildB)`. Keys are unique, so it doesn't matter that the sort is not stable.
+- **Graph coloring in constraint-ID order.** Colors are assigned by walking the constraints in ID order. Constraints of one color share no dynamic body, so solving them in parallel gives the same result in any order. The overflow set is solved serially, in ID order.
+- **Islands:** when two islands merge, the one with the lower ID survives. Splits happen at a fixed point in the step.
+- **Decisions depend on the step number, never on the clock.** For example, the broad-phase tree is rebalanced every N steps, not "when a background job finishes".
+- **Shape swaps at known steps.** The asynchronous swap from a single hull to the finished convex decomposition (6.11) depends on timing. In deterministic play, `BeginPlay` waits until every decomposition is cooked or loaded from the cache, and a body created during play waits for its cooked shape.
+
+**Rule 5: Inputs arrive at step boundaries.**
+- Every `FPhysicsScene` call that changes state (create, destroy, teleport, velocity, force, impulse, gravity) is queued as a command and applied at the start of the next step, in call order (stage 1 of the pipeline in 6.5).
+- `GetStepIndex()` counts the steps taken. A game that needs determinism ties its inputs to step numbers, not frames: frame times differ between machines, so the number of steps per frame does too.
+- Gameplay that drives physics deterministically runs in the **fixed-step event** that `FWorldPhysics` raises before every step (7.4). Forces applied from the variable-rate `Tick` depend on the frame rate.
+- That code reads the exact physics state from `FRigidBodyComponent`, never the actor transform, which holds the interpolated display transform.
+- Moving an actor from `Tick` (picked up by the `Version` check in 7.5) is a non-deterministic input, because it lands on whichever step comes next on that machine. That's fine in the editor and in games that don't need determinism.
+
+**Rule 6: Snapshots and state hashes.**
+- `SaveState` writes everything that affects future steps: the step index and settings, every body (transform, velocities, accumulated forces, flags, sleep timer, fat AABB), the ID allocator, the contact cache (pairs, manifold points with their feature IDs and accumulated impulses, touching flags), the islands and the pending commands. Shapes are referenced by the hash of their cooked data, not copied.
+- `RestoreState` loads it. Saving, restoring and continuing gives exactly the same result as never stopping. Rollback networking and replays build on this.
+- `ComputeStateHash` returns a 64-bit hash of the same state, walked in ID order. Tests compare hashes, and `Physics.Determinism.LogHashes 1` logs the hash after every step.
+- **Finding a determinism bug:** run the same scene on two machines with hash logging on, compare the logs to find the first step that differs, then dump that step's full state on both machines with `Physics.Determinism.DumpState <Step>` and compare them body by body.
+
+**Rule 7: Cooking is deterministic too.** QuickHull, the BVH builder and the convex decomposer follow the same rules, so every platform cooks identical bytes from the same mesh. Each cooked shape stores a hash of its data, which is part of the state hash and is checked by tests. A difference then shows up as a cooking bug, instead of as a mysterious divergence 1,000 steps later.
+
+**What it costs:**
+
+| Item | Cost |
+| --- | --- |
+| No fused multiply-add | A few percent of solver speed |
+| Precise instead of fast floating point, engine-wide | To be measured in M0. Most of the engine's CPU time isn't spent on floating-point math, so we expect it to be small |
+| Real square root and division instead of estimates | A few cycles per normalize |
+| Own trigonometry | About the same speed as the C runtime's |
+| Fixed chunks and sorted merges | Small, because only new pairs and events are sorted |
+| Denormals kept | Rare slow cases, avoided by snapping tiny values to zero |
+
 ---
 
 ### 7. Engine Integration
+
+**Every change outside `Runtime/Physics`.** The plan keeps these to what is needed to use physics in the engine at all. Most of them are new files, not edits to existing code.
+
+| Where | Change | Why | Milestone |
+| --- | --- | --- | --- |
+| Build script (`BuildTool_Rule.lua`) | Default floating point changes from fast to precise, and Clang gets `-ffp-contract=off` | Cross-platform determinism ([6.12](#612-cross-platform-determinism), rule 1) | M0 |
+| `Engine` | New files: `FWorldPhysics`, the collider components and `FRigidBodyComponent` | The bridge between actors and bodies | M0, M1 |
+| `Engine` | `FWorld` owns `FWorldPhysics` and calls it from `Tick`. `FActorComponent` gains `OnRegister` and `OnUnregister` | Bodies follow their actors in and out of the world (7.3, 7.4) | M0 |
+| `Engine` | `FActorTransform::SetTranslationRotation` | Fast write-back for thousands of bodies (7.5) | M0 |
+| `Engine` | `FMesh` keeps a CPU copy of positions and indices and caches cooked shapes | Mesh and hull colliders need CPU geometry (7.7) | M3 |
+| `Renderer`, `RendererCore` | A generic debug line list in `FSceneRenderPacket`, drawn by `FDebugRenderer` | Seeing shapes and contacts is essential for debugging (7.8) | M1 |
+| `Editor` | Physics settings in the properties panel, counters in the stats panel | Convenience (7.9) | Optional, any time after M1 |
+| `Sandbox` | Projectiles become rigid bodies, plus test commands | Something to see and test (7.10) | M1 onward |
+| `Core` | **No code changes** | Physics brings its own exact math (6.12, rule 2) | |
 
 #### 7.1 Ownership
 
@@ -879,7 +1002,33 @@ void FWorldPhysics::Tick(float DeltaTime)
     SyncOut();                // write (interpolated) transforms of moved bodies back to actors
     DispatchEvents();         // contact and trigger events to components and actors, on the main thread
 }
+
+void FWorldPhysics::RunFixedSteps(float DeltaTime)
+{
+    Accumulator += DeltaTime;
+
+    int32 NumSteps = 0;
+    while (Accumulator >= FixedDeltaTime && NumSteps < MaxStepsPerFrame)
+    {
+        // Deterministic gameplay applies its inputs here, tied to the step index
+        OnFixedStepEvent.Broadcast(FixedDeltaTime, PhysicsScene->GetStepIndex());
+
+        PhysicsScene->Step(FixedDeltaTime);
+        Accumulator -= FixedDeltaTime;
+        NumSteps++;
+    }
+
+    // Drop the time we could not catch up on, instead of falling further behind every frame
+    if (NumSteps == MaxStepsPerFrame)
+    {
+        Accumulator = Math::Min(Accumulator, FixedDeltaTime);
+    }
+
+    InterpolationAlpha = Accumulator / FixedDeltaTime;
+}
 ```
+
+**The fixed-step event** (`DECLARE_EVENT(FOnFixedStepEvent, FWorldPhysics, float, uint64)`) gives gameplay a fixed-rate tick without adding a new tick phase to every actor. A component subscribes in `Start` and unsubscribes in `EndPlay`. Code that must be deterministic runs there: forces, impulses, kinematic targets, and spawning bodies. It reads the exact state from `FRigidBodyComponent` and never reads actor transforms, which hold the interpolated display state (6.12, rule 5).
 
 A post-physics tick for actors (`TickPostPhysics`) can be added later if gameplay needs to react to the new transforms in the same frame.
 
@@ -903,9 +1052,11 @@ This version check reuses the existing `FActorTransform::Version` counter, so ga
 
 **Engine changes needed for SyncOut:**
 - `FActorTransform::SetFromMatrix` decomposes the matrix back into Euler angles through a quaternion, which works but is wasteful for thousands of bodies per frame. Add `FActorTransform::SetTranslationRotation(const Vector3&, const Quaternion&)`, which stores the Euler angles from `Quaternion::ToEuler()` and builds the matrix from the quaternion directly.
-- **Convention check:** `FActorTransform` builds its rotation with `Matrix4::RotationRollPitchYaw(Euler)`. Physics will use `Quaternion::FromEuler(Euler)`. A unit test must prove the two produce the same rotation for arbitrary angles before anything else relies on it.
+- **Convention check:** `FActorTransform` builds its rotation with `Matrix4::RotationRollPitchYaw(Euler)`. Physics converts with its own deterministic version of `Quaternion::FromEuler(Euler)` (6.12, rule 2). A unit test must prove the two produce the same rotation for arbitrary angles before anything else relies on it.
 
 **Interpolation caveat.** With interpolation on, the actor transform lags the true physics state by up to one step (16.7 ms). Gameplay that needs the exact simulated state reads it from `FRigidBodyComponent`, not from the actor.
+
+**Determinism caveat.** A transform written from `Tick` reaches physics at the next step on that machine, and frame timing differs between machines, so SyncIn teleports are non-deterministic inputs. That's fine in the editor and in games that don't need determinism. Deterministic games move bodies from the fixed-step event instead (7.4).
 
 #### 7.6 Play, Pause and Stop
 
@@ -953,12 +1104,22 @@ This line list is useful well beyond physics (AI paths, gizmos, bounds), which i
 
 ---
 
-### 8. Designing for Ragdolls, Cloth, Hair and Water
+### 8. Later: Work Outside This Plan
 
-None of this is built in v1, but the following v1 choices keep the door open:
+These features are **not part of the plan**. Each one needs another engine system to exist or grow first, and this plan only covers what the physics module can deliver with the small engine changes listed at the start of section 7. They are listed here so that v1 is designed not to block them. Each would get its own plan when its prerequisites exist.
 
+| Feature | Waits on | Technique ([primer section 12](01-PhysicsPrimer.md#12-beyond-rigid-bodies-ragdolls-cloth-hair-water)) |
+| --- | --- | --- |
+| Ragdolls | Skeletal animation and skinned meshes in the engine | Rigid bodies plus the M6 joints, a capsule per bone, driven from the skeleton |
+| Cloth, ropes and soft bodies | Renderer support for meshes whose vertices change every frame, and animation for cloth on characters | XPBD particles and constraints, on the CPU first |
+| Buoyancy and water | A water surface that the renderer draws and physics can sample | Buoyancy forces from the submerged volume, height-field waves |
+| Particle fluids | GPU compute simulation and a collider buffer in the renderer | Position Based Fluids with a spatial-hash neighbor search |
+| Hair | Skinned characters and GPU compute simulation | Guide strands simulated on the GPU, interpolated into render strands |
+| Height-field terrain | A terrain system | A height-field shape in the dispatch table |
+
+**How v1 keeps these possible.** None of this is extra work; it's how v1 is organized anyway:
 1. **The collision layer is independent of the solver.** Shapes, the broad phase and queries live under `Physics/Shapes` and `Physics/Collision` and never reach into `Physics/Dynamics`. Cloth and particle solvers can query colliders through the same interface.
-2. **The step is a pipeline of systems.** `FPhysicsScene::Step` is structured as a list of stages. Later it becomes a list of `IPhysicsSystem` objects run in order inside each step:
+2. **The step is a pipeline of stages.** `FPhysicsScene::Step` is a list of stages, which can later become a list of systems run in order inside each step:
    ```cpp
    struct IPhysicsSystem
    {
@@ -969,12 +1130,12 @@ None of this is built in v1, but the following v1 choices keep the door open:
        virtual void PostStep(FPhysicsStepContext& Context) = 0;
    };
    ```
-   Planned systems: `FRigidBodySystem` (v1, extracted once a second system exists), `FParticleSystem` (XPBD particles: cloth, ropes, soft bodies), `FFluidSystem` (Position Based Fluids, using a spatial-hash neighbor search) and `FBuoyancySystem`.
-3. **Constraints are generic in the solver.** Contacts are the first constraint type. Joints (ball socket, hinge, slider, fixed, swing-twist cone, plus motors) join the same graph-colored soft-step solver in M6. **Ragdolls** are then rigid bodies plus joints, a capsule per bone, driven from a skeleton. That requires **skeletal animation in the engine first**.
-4. **A collider snapshot for the GPU.** GPU simulations (hair, large cloth counts, fluids) need colliders in a GPU buffer. `FPhysicsScene` will be able to export a compact list of primitive colliders (spheres, capsules, boxes, and SDFs later) per frame. The `Renderer` uploads it, and compute passes read it. This is also where hair and fluid simulation naturally belongs, next to the render graph.
-5. **No assumptions that bodies are only rigid.** Body IDs, events and filters are generic, so particle groups and cloth objects can reuse the filtering and event plumbing.
+   The rigid-body code would become the first system (`FRigidBodySystem`) only once a second system exists.
+3. **Constraints are generic in the solver.** Contacts are the first constraint type, and the M6 joints join the same solver. Ragdolls are then rigid bodies plus joints.
+4. **No assumption that bodies are only rigid.** Body IDs, events and filters are generic, so particle groups and cloth objects could reuse the filtering and event plumbing.
+5. **GPU systems stay visual-only.** If GPU hair or fluids come later, `FPhysicsScene` can export a compact list of primitive colliders per frame for the renderer to upload. GPU results can't be bit-identical across vendors, so they never feed back into gameplay (6.12).
 
-**Recommended order for advanced features**, once rigid bodies are solid: joints, then ragdolls (blocked on animation), then ropes and cloth (CPU XPBD), then buoyancy and simple water (height field plus buoyancy), then particle fluids (GPU), then hair (GPU). Details on each technique are in [primer section 12](01-PhysicsPrimer.md#12-beyond-rigid-bodies-ragdolls-cloth-hair-water).
+**Suggested order**, once the prerequisites exist: ragdolls (after animation), ropes and cloth, buoyancy and water, particle fluids, then hair.
 
 ---
 
@@ -984,6 +1145,7 @@ A new test target, **`Tests/Physics/Physics-Tests`** (a console app depending on
 
 **Unit tests:**
 - Math: mass properties of each shape against analytic formulas, shifting the inertia tensor (parallel axis theorem), the quaternion integration step, and the Euler convention test from [7.5](#75-transform-synchronization).
+- Deterministic math: `DeterministicMath` against the C runtime for accuracy (within about 2 units in the last place over the whole input range), and against a table of golden outputs for bit-identical results on every platform.
 - Collision: each dispatch pair in known configurations (separated, touching, deep overlap, edge cases such as parallel capsules or box edge-edge), GJK and EPA against analytic results, raycasts against every shape, and the BVH against brute force on random scenes.
 - Cooking: QuickHull on random point clouds (every input point lies inside or on the hull; the hull satisfies Euler's formula V − E + F = 2), plus active-edge classification on simple meshes.
 - Convex decomposition:
@@ -993,7 +1155,7 @@ A new test target, **`Tests/Physics/Physics-Tests`** (a console app depending on
   - **Tightness:** no hull reaches more than `MaxConcavity` into empty space (checked against an independent brute-force distance to the mesh).
   - **Behavior:** a ball dropped into a procedural bowl ends up resting *inside* it. A raycast through the teapot handle's opening misses.
   - **Robustness:** open meshes (a `MeshFactory` plane), duplicate faces, flipped triangles and disconnected pieces all return a valid compound without crashing.
-  - **Determinism:** two runs, single-threaded and multithreaded, produce identical bytes.
+  - **Determinism:** single-threaded and multithreaded runs produce identical bytes, and the cooked-data hash of each test mesh matches its golden value on every platform.
   - Benchmarks per quality preset on the engine's own assets.
 
 **Scenario tests**, with pass and fail criteria:
@@ -1006,8 +1168,21 @@ A new test target, **`Tests/Physics/Physics-Tests`** (a console app depending on
 | Bounce with restitution 0.5 | Rebound height 25% ±2% of the drop height |
 | Box on a slope with μ = 0.5 | Stays put below 26.5°, slides above (`atan(μ)`) |
 | Bullet sphere at 300 m/s vs a 5 cm wall | Never tunnels |
-| Determinism | Two runs produce bit-identical transforms after 1,000 steps (single-threaded, and later multithreaded) |
 | Sleep and wake | A settled pile sleeps; a dropped box wakes only its island |
+
+**Determinism tests**, from M0, growing with every milestone:
+- A set of recorded scenes (falling bodies in M0, then stacks, piles, meshes and joints as they arrive) runs a fixed number of steps with scripted inputs applied at fixed step numbers. The final state hash is compared against a **golden hash** stored in the repository.
+- Every cell of this matrix must produce the same hash:
+
+  | Platform | Builds | Worker threads | SIMD backends |
+  | --- | --- | --- | --- |
+  | Windows x64 | Debug, Release | 1, 4, all | Scalar, SSE2, SSE4.2 |
+  | macOS ARM64 (Apple silicon) | Debug, Release | 1, 4, all | Scalar, NEON |
+  | macOS x64 | Release | all | SSE4.2 |
+
+- Save at step 500, restore and continue to step 1,000: the hash equals an uninterrupted run's.
+- A golden hash only changes together with `PHYSICS_DETERMINISM_VERSION`, in the same commit, with the reason in the commit message.
+- The matrix runs on Windows and macOS before every merge, and in CI once the project has it. Every milestone's exit criteria include it.
 
 **Benchmarks** (in the style of `Core-Benchmarks`, using `TestCommon/Benchmark.h`): 1k, 5k and 10k random primitives raining into a pile, a large pyramid, and a convex-hull pile on a triangle-mesh floor. Each reports ms per step per stage, so regressions are visible.
 
@@ -1015,7 +1190,9 @@ A new test target, **`Tests/Physics/Physics-Tests`** (a console app depending on
 
 ### 10. Milestones
 
-Each milestone ends with something you can *see* in the Sandbox and tests that lock it in. The performance targets are goals to measure against, on a recent desktop CPU at the 60 Hz step.
+Each milestone ends with something you can *see* in the Sandbox and tests that lock it in. The performance targets are goals to measure against, on a recent desktop CPU at the 60 Hz step. From M0 on, every milestone's exit also requires the determinism matrix in section 9 to pass, with the milestone's new features in its scenes.
+
+The plan ends at M6. Everything after that is in [section 8](#8-later-work-outside-this-plan) and gets its own plan once the engine systems it needs exist.
 
 #### M0: Foundations
 - `Runtime/Physics` module skeleton, `Module.lua`, the precompiled header, module registration. `Engine` depends on it.
@@ -1024,7 +1201,8 @@ Each milestone ends with something you can *see* in the Sandbox and tests that l
 - `FPhysicsScene` with body create and destroy, gravity, semi-implicit integration, and damping. No collisions yet.
 - `FWorldPhysics` with the fixed-step accumulator, SyncIn and SyncOut, interpolation, and Play/Pause/Stop. `FRigidBodyComponent`. The `OnRegister` and `OnUnregister` hooks.
 - `FActorTransform::SetTranslationRotation` and the Euler convention test.
-- **Exit:** objects with a rigid body fall in the Sandbox, and Stop restores them. Unit tests run.
+- Determinism foundation: measure the CPU cost of precise floating point, then switch the engine default and add `-ffp-contract=off`. `DeterministicMath` and the exact vector helpers, the `FScopedPhysicsFPState` guard, `GetStepIndex`, `ComputeStateHash`, the fixed-step event, and the golden-hash test harness running on Windows and macOS.
+- **Exit:** objects with a rigid body fall in the Sandbox, and Stop restores them. Unit tests run. The falling-bodies scene gives the same state hash on Windows and macOS.
 
 #### M1: Primitive collisions and a correct solver
 - Sphere, capsule and box shapes, plus their collider components.
@@ -1066,26 +1244,21 @@ Built in this order, each step with its own tests ([6.11](#611-custom-convex-dec
 - Parallel narrow phase and broad-phase pair finding, and parallel integration.
 - Graph coloring and a per-color parallel solver with an overflow set.
 - Wide (SIMD) contact solving through `VectorMath`.
-- A multithreaded determinism test.
-- **Exit:** target **10,000+ active bodies** at 60 Hz within the frame budget on 8 or more cores, and benchmarks show near-linear narrow-phase scaling.
+- Every parallel stage uses fixed-size chunks merged in chunk order, and the wide solver matches the scalar solver bit for bit.
+- **Exit:** the determinism matrix passes with 1, 4 and all threads. Target **10,000+ active bodies** at 60 Hz within the frame budget on 8 or more cores, and benchmarks show near-linear narrow-phase scaling.
 
 #### M5: Gameplay features
 - Raycast, shape cast and overlap queries. Triggers, contact events and collision filtering.
 - Bullet CCD (TOI).
 - A kinematic character controller (capsule sweep and slide, step-up, slope limit) to replace the Sandbox's free camera movement when playing.
 - Optional editor picking through raycasts.
-- **Exit:** the projectile tunneling test passes, and a playable character walks on mesh geometry.
+- `SaveState` and `RestoreState`, `Physics.Determinism.DumpState`, and a Sandbox replay command that records the inputs of a session by step number and plays them back.
+- **Exit:** the projectile tunneling test passes, a playable character walks on mesh geometry, and a recorded Sandbox session replays to the same final state hash on Windows and macOS.
 
-#### M6: Joints and the ragdoll foundation
-- Generic joint constraints in the solver: fixed, ball socket, hinge, slider, swing-twist cone limits, and motors.
-- A ragdoll asset description (bodies, joints, limits), built and tested on hand-made capsule rigs.
-- **Blocked for real characters on:** skeletal animation and skinned meshes in the engine.
-- **Exit:** chains, doors and hinged props work, and a hand-built capsule ragdoll falls down stairs believably.
-
-#### M7 and later: Advanced simulation
-- The `IPhysicsSystem` pipeline. An XPBD particle system: ropes, cloth (CPU first) and soft bodies.
-- Buoyancy and height-field water.
-- GPU systems through the collider snapshot: particle fluids (Position Based Fluids) and hair (guide strands plus interpolation).
+#### M6: Joints
+- Generic joint constraints in the same soft-step solver: fixed, ball socket, hinge, slider, swing-twist cone limits, and motors.
+- Joint debug drawing, and joints in `SaveState` and the state hash.
+- **Exit:** chains, doors, hinged props and a motor-driven hinge work in the Sandbox, and a long chain stays stable.
 
 ```mermaid
 flowchart TD
@@ -1095,10 +1268,8 @@ flowchart TD
     M2 --> M4[M4 Multithreading + SIMD]
     M3 --> M3b[M3b Custom convex decomposition]
     M3 --> M5[M5 Gameplay features]
-    M4 --> M6[M6 Joints + ragdoll base]
+    M4 --> M6[M6 Joints]
     M5 --> M6
-    M6 --> M7[M7 XPBD, water, GPU sims]
-    ANIM([Skeletal animation<br/>engine prerequisite]) -.-> M6
 ```
 
 M3 and M4 can proceed in parallel once M2 is done, and M3b can proceed in parallel with M4 and M5 once M3 is done.
@@ -1114,11 +1285,14 @@ M3 and M4 can proceed in parallel once M2 is done, and M3b can proceed in parall
 | Ghost collisions on triangle meshes | Objects hop on flat floors | Active edges from M3, plus a dedicated sliding test |
 | Euler ↔ quaternion mismatch between `FActorTransform` and physics | Bodies rendered rotated wrongly | The convention unit test in M0, before anything depends on it |
 | Interpolation lag confuses gameplay | Off-by-one-frame logic bugs | Document it; gameplay reads physics state from `FRigidBodyComponent` |
-| Graph-coloring parallelism hurts determinism | Non-reproducible bugs | Deterministic color assignment ordered by constraint ID, the `Physics.SingleThreaded` switch, a determinism test |
+| One careless line breaks determinism (a C runtime call, an unordered merge, a compiler flag) | Replays and lockstep sessions drift apart | The rules in 6.12, checked in code review; the golden-hash matrix on Windows and macOS from M0; hash logging to find the first step that differs |
+| Precise floating point slows down the rest of the engine | Lower frame rate | Measured in M0 before the default changes; hot spots are optimized in their own code rather than by turning fast math back on |
+| A compiler update changes code generation | Golden hashes change | Rare with precise floating point; the matrix catches it; regenerate the goldens and bump `PHYSICS_DETERMINISM_VERSION` |
+| Graph-coloring parallelism hurts determinism | Non-reproducible bugs | Colors assigned in constraint-ID order, fixed-size chunks, the multithreaded cells of the determinism matrix |
 | Our own convex decomposition is a research-sized project | M3b takes longer than planned, or the quality lags behind CoACD | Ship M3 with single hulls so nothing waits on it; build M3b in testable steps; measurable quality tests (coverage, tightness, ball in bowl); presets to trade time for quality |
 | Decomposition is slow on large meshes | Long load times | Always asynchronous, single-hull fallback while cooking, in-memory then `.dxrmesh` caching, voxel budget setting |
 | Thin features smaller than a voxel vanish from the voxel grid | Missing collision on thin parts | Surface voxels always count as solid; mesh-accurate hulls restore the real surface; the voxel budget scales with the mesh |
-| Scope creep toward advanced simulations before rigid bodies are solid | Nothing ships | Keep M7 strictly behind M1–M5 exit criteria |
+| Scope creep toward the later features before rigid bodies are solid | Nothing ships | Section 8 stays out of the plan until M0–M6 are done and the engine systems it needs exist |
 | Float precision far from the origin | Jitter in large worlds | Out of scope for v1. Origin rebasing or double-precision positions later |
 
 ---
@@ -1132,6 +1306,8 @@ M3 and M4 can proceed in parallel once M2 is done, and M3b can proceed in parall
 | Gravity | `(0, −9.81, 0)` by default. Games such as the Sandbox may change the world gravity or use per-body gravity scale | D4, `FPhysicsScene::SetGravity`, 7.10 |
 | Convex decomposition | **Custom**, with no third-party library: voxel-guided splitting with mesh-accurate hulls | D9, 6.11, milestone M3b |
 | Component style | **Unity-style**: collider components plus an optional `FRigidBodyComponent`; colliders alone make a static body | D14, 7.2 |
+| Determinism | **Cross-platform**: bit-identical results on Windows and macOS, x64 and ARM64, with any thread count | D15, 6.12, every milestone's exit |
+| Scope | The plan covers rigid bodies and joints (M0–M6). Anything that needs another engine system first, such as animation, GPU simulation, water or terrain, is later work | Section 8 |
 
 The whole library is written from scratch. Box2D, Jolt, PhysX, V-HACD and CoACD are references to learn from, not dependencies.
 
@@ -1139,7 +1315,5 @@ The whole library is written from scratch. Box2D, Jolt, PhysX, V-HACD and CoACD 
 
 The proposed answer is listed first.
 
-1. **Determinism:** is same-binary determinism enough, or do you foresee networking or replays that need cross-platform determinism? That would constrain the math (no fused multiply-add differences, a fixed order of operations) from day one.
+1. **Engine-wide precise floating point:** determinism needs it for every module, not just physics (6.12, rule 1). It's a build-setting change, but it touches how every module is compiled. Proposed: measure the cost in M0, and switch if it's small.
 2. **Should physics run in Editing mode?** The proposal is that bodies exist but don't step. A "simulate in editor" toggle could come later.
-3. **Skeletal animation:** is it on the roadmap? Ragdolls, and cloth or hair on characters, depend on it.
-4. **GPU simulation appetite:** are the GPU-based hair and fluids in M7 in scope for this engine, or should those stay CPU and small-scale?

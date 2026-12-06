@@ -17,8 +17,9 @@ Read it top to bottom the first time. Each section builds on the one before it. 
 - [10. Handling Thousands of Objects](#10-handling-thousands-of-objects)
 - [11. Asking the World Questions: Queries](#11-asking-the-world-questions-queries)
 - [12. Beyond Rigid Bodies: Ragdolls, Cloth, Hair, Water](#12-beyond-rigid-bodies-ragdolls-cloth-hair-water)
-- [13. What the Best Engines Do](#13-what-the-best-engines-do)
-- [14. Further Reading](#14-further-reading)
+- [13. Determinism: Same Inputs, Same Results, Every Machine](#13-determinism-same-inputs-same-results-every-machine)
+- [14. What the Best Engines Do](#14-what-the-best-engines-do)
+- [15. Further Reading](#15-further-reading)
 - [Glossary](#glossary)
 
 ---
@@ -522,7 +523,64 @@ Two architectural lessons fall out of this table:
 
 ---
 
-### 13. What the Best Engines Do
+### 13. Determinism: Same Inputs, Same Results, Every Machine
+
+A simulation is **deterministic** if the same starting state and the same inputs always produce *bit-for-bit* the same results. This sounds automatic (computers are exact, aren't they?) but it is one of the hardest properties to get right, and it is very hard to add after the fact.
+
+#### Why it matters
+
+- **Replays.** Record only the player's inputs (a few bytes per frame) instead of every object's position. Play the inputs back and the whole match unfolds identically.
+- **Lockstep networking.** Every machine runs the full simulation and the players only send each other their inputs. Real-time strategy games with thousands of units work this way, because sending every unit's position would be far too much data.
+- **Rollback networking.** Fighting games and some action games predict ahead, and when a late input arrives they rewind to a saved state and re-simulate. The re-simulation must reproduce exactly what the other machine computed.
+- **Reproducible bugs.** A saved state plus an input log reproduces a physics bug on any developer's machine, every time.
+- **Testing.** Tests can compare results exactly, instead of with fuzzy tolerances.
+
+Not every networked game needs it. Most shooters use *server-authoritative state replication*: the server simulates, sends positions to the clients, and clients only predict. That works without determinism, though determinism still makes prediction better. Lockstep, rollback and input-only replays require it.
+
+#### Three levels of determinism
+
+1. **Same run:** running a scene twice in the same process gives the same result. This is fairly easy.
+2. **Same build, same kind of machine:** the same executable on two identical PCs. This is harder, because thread timing differs between runs.
+3. **Cross-platform:** a Windows PC with an AMD or Intel CPU and a Mac with an Apple chip agree to the last bit. This is the hardest, and it's what this engine is aiming for.
+
+#### The butterfly effect: why "almost the same" is useless
+
+Physics is chaotic. A difference in the last bit of one box's position changes which corner touches first, which changes the bounce, which changes the next collision. Within a few seconds a falling pile ends up in a visibly different shape. So two machines can't merely agree *approximately*. They must agree exactly, or they drift apart.
+
+#### Why computers disagree about math
+
+Floating-point numbers have limited precision, so every operation rounds. Rounding makes the **order of operations** matter:
+
+```
+float A = 100000000.0f, B = -100000000.0f, C = 1.0f;
+
+(A + B) + C  =  0 + 1            = 1
+A + (B + C)  =  A + (-100000000) = 0     // -100000000 + 1 rounds back to -100000000
+```
+
+The basic operations (`+ − × ÷` and square root) are defined exactly by the IEEE 754 standard, so every modern CPU computes them identically, *as long as they are done in the same order with the same precision*. Every way that order or those operations can change is a way to break determinism:
+
+| Source of difference | What happens | The fix |
+| --- | --- | --- |
+| **"Fast math" compiler settings** | The compiler is allowed to reorder, combine and approximate math for speed, and different compilers do it differently | Compile with precise floating point |
+| **Fused multiply-add (FMA)** | `a * b + c` may be done as one instruction with one rounding instead of two. Compilers for Apple chips do this by default, while x86 builds often don't | Turn contraction off (`-ffp-contract=off` on Clang) |
+| **Library functions** (`sin`, `cos`, `atan2`, `exp`) | Each platform's C library computes them with different algorithms, so they disagree in the last bits | Write our own versions from basic operations |
+| **Approximate SIMD instructions** (`rsqrt`, `rcp`) | Fast estimates of `1/sqrt(x)` and `1/x` give different results on Intel, AMD and Apple chips | Use real division and square root |
+| **Different summation orders in SIMD code** | A 4-wide dot product may add lanes in a different order than the scalar code | Pick one order and implement it identically everywhere |
+| **Multithreading** | Whichever thread finishes first writes its contacts first, so the order changes from run to run | Merge results in a fixed order, never "first come, first served" |
+| **Pointers and hash tables** | Memory addresses differ between runs and machines, so sorting or hashing by pointer changes the order | Order everything by stable IDs |
+| **Tiny numbers (denormals)** | CPUs can be switched to flush very small numbers to zero, and the platforms flush in subtly different ways | Set one explicit mode on every thread that runs physics |
+| **Time-dependent decisions** | "Rebuild the tree when the background thread finishes" depends on timing | Make every decision depend on the step number, never on the clock |
+
+#### How it's done in practice
+
+Box2D v3 lists cross-platform determinism as a feature, and Jolt offers a cross-platform deterministic build option. Both follow the same recipe: precise floating point with no fused multiply-add, their own implementations of trigonometric functions, careful ordering of every parallel step, and tests that compare state hashes across platforms. The cost is small, typically a few percent of speed, because the engine keeps all its algorithms and only gives up a few compiler tricks.
+
+The most important lesson from both: **determinism must be designed in from the first line and tested continuously.** A single careless line, such as one `std::sin`, one unordered merge or one compiler flag, silently breaks it, and finding that line after months of development is extremely painful.
+
+---
+
+### 14. What the Best Engines Do
 
 We are writing our own engine, but we should learn from the best. A short tour:
 
@@ -537,7 +595,7 @@ We are writing our own engine, but we should learn from the best. A short tour:
 
 ---
 
-### 14. Further Reading
+### 15. Further Reading
 
 **Start here (beginner-friendly):**
 - Matthias Müller, *Ten Minute Physics*. A free video series with tiny, complete JavaScript examples of PBD, cloth, fluids and soft bodies.
@@ -562,6 +620,12 @@ We are writing our own engine, but we should learn from the best. A short tour:
 - Macklin et al., *Small Steps in Physics Simulation* (SCA 2019).
 - Müller et al., *Detailed Rigid Body Simulation with Extended Position Based Dynamics* (SCA 2020).
 - Jorrit Rouwe, *Architecting Jolt Physics for Horizon Forbidden West* (GDC 2022).
+
+**Determinism:**
+- Erin Catto, *Determinism* (Box2D blog, 2024).
+- Glenn Fiedler, *Floating Point Determinism* and *Deterministic Lockstep* (gafferongames.com).
+- Bruce Dawson, *Floating-Point Determinism* (randomascii blog).
+- The Jolt Physics documentation's section on deterministic simulation.
 
 **Deformables and fluids (for later):**
 - Müller, Heidelberger, Hennix, Ratcliff, *Position Based Dynamics* (2007).
