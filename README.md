@@ -78,6 +78,7 @@ Supports **Windows** (D3D12 and Vulkan) and **macOS** (Vulkan through MoltenVK).
 - Screen-space reflections (SSR)
 - Spotlights
 - Local environment probes
+- Physics: a custom rigid-body engine, designed to grow into cloth, hair, ragdolls and fluids (see [Docs/Physics](Docs/Physics/README.md))
 
 ---
 
