@@ -2,7 +2,7 @@
 
 This is the planning half of the physics work. It describes the custom physics library we will build, how it plugs into the engine, and the order we build it in. It assumes you have read [01-PhysicsPrimer.md](01-PhysicsPrimer.md), or at least know what a broad phase, a contact manifold and a solver are.
 
-**Status:** proposal, open for review. Nothing here is implemented yet. Section [12. Open Questions](#12-open-questions) lists the decisions that need your input before or during implementation.
+**Status:** proposal, open for review. Nothing here is implemented yet. Section [12. Decisions and Open Questions](#12-decisions-and-open-questions) lists what has been decided so far and what still needs your input.
 
 ### Contents
 - [1. Summary](#1-summary)
@@ -16,7 +16,7 @@ This is the planning half of the physics work. It describes the custom physics l
 - [9. Testing and Benchmarks](#9-testing-and-benchmarks)
 - [10. Milestones](#10-milestones)
 - [11. Risks](#11-risks)
-- [12. Open Questions](#12-open-questions)
+- [12. Decisions and Open Questions](#12-decisions-and-open-questions)
 
 ---
 
@@ -34,7 +34,7 @@ The headline choices:
 | Broad phase | Two **dynamic AABB trees** (static and moving), fat AABBs, query only what moved |
 | Narrow phase | Dispatch table by shape pair: analytic for primitives, **SAT** for boxes and hulls, **GJK/EPA** fallback |
 | Shapes | Sphere, capsule, box, convex hull, compound, **triangle mesh** (static and kinematic, exact triangles), height field later |
-| Dynamic concave meshes | **Convex decomposition** into a compound of hulls, cooked once per `FMesh` and shared |
+| Dynamic concave meshes | **Our own convex decomposition** (voxel-guided splitting, mesh-accurate hulls) into a compound of hulls, cooked once per `FMesh` and shared |
 | Scale | Sleeping with islands, SoA body storage, a per-step stack allocator, then parallel narrow phase, graph-colored parallel solver and SIMD |
 | Fast objects | Speculative contacts by default, TOI sweeps for bodies flagged as bullets |
 | Engine API | Unity-style components: `F*ColliderComponent` plus an optional `FRigidBodyComponent`. Colliders without a rigid body are static |
@@ -170,7 +170,7 @@ Shapes derive from `FRefCounted` and are held with `TSharedRef`, matching the RH
 *Why:* a thousand copies of the same rock cost one BVH, and immutability makes shapes safe to read from any thread.
 
 **D4. Units and conventions.**
-Meters, kilograms, seconds and radians. The physics frame is the engine frame (+Y up), with default gravity `(0, −9.81, 0)`. Rotations are quaternions inside physics; Euler angles only exist at the `FActorTransform` boundary. Physics bodies carry **no scale**: scale is baked into the shape when the body is created (see D9).
+Meters, kilograms, seconds and radians. The physics frame is the engine frame (+Y up), with default gravity `(0, −9.81, 0)` (**decided**; a game such as the Sandbox can change the world gravity or use a per-body gravity scale). Rotations are quaternions inside physics; Euler angles only exist at the `FActorTransform` boundary. Physics bodies carry **no scale**: scale is baked into the shape when the body is created (see D9).
 
 **D5. Fixed time step, 60 Hz by default, with interpolation.**
 An accumulator runs at most `Physics.MaxStepsPerFrame` steps per frame. Render transforms are interpolated between the last two physics states.
@@ -193,7 +193,7 @@ Specialized functions for the primitives, SAT plus clipping for box and hull pai
 **D9. Triangle meshes: exact when static, decomposed when dynamic.**
 `ETriangleMeshUsage` per collider:
 - `TriangleMesh`: exact triangles. Only allowed for static and kinematic bodies.
-- `ConvexDecomposition` (the default for dynamic mesh colliders): a compound of convex hulls, cooked once per mesh.
+- `ConvexDecomposition` (the default for dynamic mesh colliders): a compound of convex hulls, cooked once per mesh by **our own decomposer** (**decided**: no third-party library, see [6.11](#611-custom-convex-decomposition)).
 - `ConvexHull`: a single hull, the cheapest mesh option.
 - `Auto`: chooses `TriangleMesh` when static, `ConvexDecomposition` when dynamic.
 
@@ -217,7 +217,7 @@ Speculative contacts within a small margin (about 2 cm plus how far the body can
 **D13. Collision filtering with category and mask bits.**
 Each shape gets 32-bit `CategoryBits` and `MaskBits`. Two shapes collide only if each one's category is in the other's mask. This is the Box2D model: simpler than Jolt's layer interfaces and enough for gameplay.
 
-**D14. Unity-style engine components.**
+**D14. Unity-style engine components (decided).**
 Collider components describe shape and material. An optional `FRigidBodyComponent` makes the actor dynamic or kinematic. An actor with colliders but no rigid body is a static body, and an actor with several colliders gets one body with a compound shape.
 *Why:* the easiest model for game code, and it maps one actor to one body (which matches how `FScene` maps actors to transforms).
 
@@ -250,7 +250,15 @@ Runtime/Physics/
 │   └── Cooking/
 │       ├── ConvexHullBuilder.h/.cpp        -- QuickHull
 │       ├── TriangleMeshBuilder.h/.cpp      -- BVH build (SAH), active edges, degenerate removal
-│       └── ConvexDecomposition.h/.cpp      -- wrapper around the decomposition backend
+│       └── ConvexDecomposition/            -- our own decomposer, see 6.11
+│           ├── ConvexDecomposer.h/.cpp     -- public entry: settings, Decompose(), result
+│           ├── VoxelGrid.h/.cpp            -- triangle-box voxelization, fill modes
+│           ├── DistanceField.h/.cpp        -- 3D Euclidean distance transform (concavity metric)
+│           ├── DecompositionPart.h/.cpp    -- voxel set, plane path, hull, error
+│           ├── CuttingPlaneSearch.h/.cpp   -- candidate generation and scoring
+│           ├── MeshClipper.h/.cpp          -- clip source triangles to a part for mesh-accurate hulls
+│           ├── HullMerger.h/.cpp           -- adjacency graph, greedy merge
+│           └── HullSimplifier.h/.cpp       -- cap vertices per hull
 ├── Collision/
 │   ├── BroadPhase/
 │   │   ├── DynamicAABBTree.h/.cpp
@@ -387,7 +395,7 @@ Compound shapes don't appear in the table. The narrow phase expands a compound i
 **Cooking** runs once per source mesh, and the cooked result is cached (see [7.7](#77-mesh-collision-data)):
 - `ConvexHullBuilder`: QuickHull (Gregorius GDC 2014). Merges coplanar faces, welds vertices, and caps the vertex count (default 64) so support functions stay cheap.
 - `TriangleMeshBuilder`: removes degenerate triangles, welds vertices, builds a SAH BVH (4 triangles per leaf), and computes active-edge flags from adjacency and dihedral angle.
-- `ConvexDecomposition`: produces N convex hulls and wraps them in an `FCompoundShape`. The backend is an open question ([12](#12-open-questions)). The proposed default is V-HACD v4, a BSD-licensed single header, run when meshes are imported or cached, never per frame.
+- `ConvexDecomposer`: our own approximate convex decomposition. It produces N convex hulls and wraps them in an `FCompoundShape`, running when meshes are imported or loaded, never per frame. Its design has its own section, [6.11](#611-custom-convex-decomposition).
 
 #### 6.4 Body storage
 
@@ -536,6 +544,12 @@ public:
     void AddImpulseAtPoint(FPhysicsBodyID BodyID, const Vector3& Impulse, const Vector3& WorldPoint);
     void WakeUp(FPhysicsBodyID BodyID);
 
+    /** Replace a body's shape, for example when an asynchronous convex decomposition finishes */
+    void SetBodyShape(FPhysicsBodyID BodyID, const TSharedRef<const FPhysicsShape>& InShape);
+
+    /** World gravity, (0, -9.81, 0) by default. Games tune the feel here or with per-body gravity scale */
+    void SetGravity(const Vector3& InGravity);
+
     FPhysicsTransform GetBodyTransform(FPhysicsBodyID BodyID) const;
     FPhysicsTransform GetInterpolatedTransform(FPhysicsBodyID BodyID, float Alpha) const;
     Vector3           GetLinearVelocity(FPhysicsBodyID BodyID) const;
@@ -569,6 +583,167 @@ private:
 `IPhysicsDebugRenderer` is a tiny interface (`DrawLine`, `DrawTriangle`, `DrawPoint`) that the engine implements. `EPhysicsDebugDrawFlags` selects what is drawn: shapes (colored by awake, sleeping, static or kinematic), contact points and normals, fat AABBs, the broad-phase tree, islands, center of mass, and velocities.
 
 Every pipeline stage is wrapped in `TRACE_SCOPE("Physics::NarrowPhase")` and similar, so stage timings show up in the existing frame profiler. Counters (bodies, awake bodies, pairs, contacts, islands) feed the editor stats panel.
+
+#### 6.11 Custom convex decomposition
+
+**Decision:** we write our own approximate convex decomposition instead of using V-HACD or CoACD. It is implemented from the published descriptions of those methods (see the primer's [How convex decomposition works](01-PhysicsPrimer.md#how-convex-decomposition-works) and its reading list), with no third-party code.
+
+**Requirements:**
+1. **Robust on real assets.** Imported OBJ and FBX meshes are often not watertight: holes, duplicate faces, separate pieces, flipped triangles. The decomposer must never crash and must always return something usable.
+2. **Collision-accurate.** No hull may reach more than a set distance (default 1% of the mesh's size) into empty space. A ball must fall into a bowl, and a ray through a teapot handle must pass through.
+3. **Few, simple hulls.** At most 32 hulls with at most 32 vertices each by default, because every hull costs time in the narrow phase.
+4. **Deterministic.** The same mesh and settings must give bit-identical output, so results can be cached and bugs reproduced.
+5. **Fast enough to run at load time on worker threads**, and cached so it runs once per mesh.
+
+**Approach: voxel-guided splitting with mesh-accurate hulls.** The two published families have opposite strengths, and we combine them:
+
+| | Voxel-based (V-HACD style) | Mesh-based (CoACD style) | **Ours** |
+| --- | --- | --- | --- |
+| Shape representation while cutting | Voxel grid | The triangles themselves | **Voxel grid** |
+| Works on non-watertight meshes | Yes (fill modes) | Needs remeshing to a manifold first | **Yes** |
+| Cutting | Trivial: sort voxels by plane side | Robust mesh clipping and hole capping, which is hard | **Trivial** |
+| Hull accuracy | Blocky; V-HACD's "shrink wrap" projects hull vertices back onto the mesh | Exact | **Exact: hulls are built from the source triangles clipped to each piece** |
+| Concavity metric | Volume error | Collision-aware distance (Hausdorff) | **Distance, from a precomputed distance field (cheap)** |
+| Plane choice | Score many axis-aligned planes | Monte Carlo tree search (randomized) | **Scored axis-aligned, concavity-guided and PCA planes, optional deterministic beam search** |
+
+```mermaid
+flowchart TD
+    A[Source mesh<br/>positions + indices] --> B[1. Prepare<br/>weld, remove degenerates,<br/>normalize, closed-mesh check]
+    B --> C[2. Voxelize<br/>surface voxels, then fill the inside]
+    C --> D[3. Distance field<br/>distance from every voxel<br/>to the nearest solid voxel]
+    D --> E[4. Recursive splitting<br/>hull, measure concavity, cut, split<br/>disconnected pieces, repeat]
+    E --> F[5. Mesh-accurate hulls<br/>clip source triangles to each piece]
+    F --> G[6. Merge<br/>greedy, cheapest neighbor pair first]
+    G --> H[7. Simplify<br/>cap vertices per hull]
+    H --> I[8. Output<br/>FCompoundShape of FConvexHullShape]
+```
+
+**1. Prepare.** Weld vertices with a tolerance relative to the mesh bounds, remove degenerate and duplicate triangles, and scale the mesh into a unit box so the settings mean the same thing for a pebble and a building (the result is transformed back at the end). The mesh is **closed** if every edge is shared by exactly two triangles. That check picks the fill mode.
+
+**2. Voxelize.** Choose grid dimensions from a voxel budget (default 250,000) following the mesh's aspect ratio. Mark **surface voxels** with an exact triangle-vs-box SAT test for every cell in each triangle's AABB, in parallel over triangles. Then fill the **inside** using one of three modes:
+- `FloodFill`: flood the outside from the grid border. Everything not reached is solid. Exact for closed meshes.
+- `RayVote`: for every voxel, count ray crossings along X, Y and Z and take the majority vote. This tolerates holes and leaks.
+- `SurfaceOnly`: only surface voxels are solid. Used for open sheets and thin shells (a plane, a flag).
+- `Auto` (the default) picks `FloodFill` for closed meshes, `RayVote` for open ones, and `SurfaceOnly` when the filled volume is close to zero.
+
+**3. Distance field.** Compute an exact Euclidean distance transform over the grid (Felzenszwalb–Huttenlocher, separable and parallel per row): for every voxel, the distance to the nearest *solid* voxel of the whole mesh. This one field makes the concavity metric cheap for every hull we ever evaluate.
+
+*Why distance to the whole mesh is the right metric:* for collision, a hull only "lies" where it covers **empty space**. A hull that pokes into a neighboring piece's solid is harmless, because that space is inside the real object anyway. So a hull's error is how far its surface reaches from any solid:
+
+```
+Concavity(Hull) = max over sample points s on the hull's faces of DistanceField(s)
+```
+
+Faces are sampled at voxel spacing, and the field is read with trilinear interpolation. A hull that closes over a mug's opening has sample points in the middle of the opening, far from any solid, so it gets a large error. Fully sealed internal voids never touch the hull surface and correctly cost nothing, since nothing can collide with them.
+
+**4. Recursive splitting.** Starting from the whole solid as one piece, using a work queue that runs on the task graph:
+1. **Split disconnected parts first.** Label 6-connected voxel components. Each component becomes its own piece. This is what turns a twice-cut torus into separate arcs.
+2. **Build the piece's hull** from the corners of its boundary voxels (`ConvexHullBuilder`) and measure its concavity.
+3. **Stop** if the concavity is at most `MaxConcavity`, the depth reaches `MaxDepth`, or the piece is smaller than a minimum volume.
+4. **Choose a cutting plane** from three kinds of candidates:
+   - *Axis-aligned slices* across the piece's extent on X, Y and Z, at a coarse stride, then refined around the best one.
+   - *Concavity-guided planes:* the three axis planes through the worst sample point found in step 2, which is where the hull lies the most.
+   - *PCA planes* (Balanced and High presets): planes across the main axes of the piece's voxel distribution, for diagonal parts such as a teapot spout.
+
+   Each candidate is scored as `Concavity(left) + Concavity(right) + BalanceWeight × |Vol(left) − Vol(right)| / Vol(piece)`. Coarse scoring uses hulls of downsampled points, and candidates are scored in parallel. Ties are broken by candidate index so the result stays deterministic. The **High** preset adds a beam search that keeps the best 4 candidates and looks one cut further ahead, a deterministic stand-in for CoACD's tree search.
+5. **Cut**: partition the voxels by the plane, record the plane on each child's *plane path*, and push both children back on the queue.
+
+**5. Mesh-accurate hulls.** Voxel hulls are blocky and up to one voxel too large. For every final piece:
+1. Its region is a convex cell: the mesh bounds intersected with the half-spaces on its plane path.
+2. Clip every source triangle that overlaps the cell against the cell's planes (Sutherland–Hodgman), using the triangle BVH from `TriangleMeshBuilder` to find candidates quickly. The clipped polygon vertices include the points where the mesh crosses the cutting planes, which outline the flat "cap" of the cut.
+3. If the piece came from a component split, keep only points within one voxel of that component's voxels.
+4. The hull of those points is the piece's hull. It is exact to the source surface, which is the job V-HACD's shrink-wrap step approximates.
+5. If fewer than four non-coplanar points remain (tiny or interior-only pieces), fall back to the voxel hull.
+
+**6. Merge.** Cutting is greedy and over-splits. Build an adjacency graph between pieces whose voxels touch. Each edge's cost is the concavity of the hull of both pieces combined. Then, using a priority queue:
+- First merge the cheapest pair, as long as the cost stays at or below `MaxConcavity`. These merges are free in accuracy.
+- Then keep merging the cheapest pair until there are at most `MaxHulls` hulls. These trade the least accuracy possible.
+After each merge, only the costs of the edges that touch the merged piece are recomputed.
+
+**7. Simplify.** Cap each hull at `MaxVerticesPerHull` by **support-direction sampling**: take the support vertex for N evenly spread directions (a Fibonacci sphere), build the hull of those vertices, and grow N until the cap is reached. This is deterministic, cheap and keeps the extreme points that matter for collision. The volume lost is recorded in the result statistics.
+
+**8. Output.** Each hull becomes an `FConvexHullShape`, and together they form an `FCompoundShape`, transformed back from the unit box to mesh space.
+
+```cpp
+enum class EVoxelFillMode : uint8
+{
+    /** FloodFill for closed meshes, RayVote for open meshes, SurfaceOnly when nothing fills */
+    Auto,
+
+    /** Flood the outside from the grid border, everything not reached is solid. Needs a closed mesh */
+    FloodFill,
+
+    /** Majority vote of ray parity along the three axes, tolerates holes */
+    RayVote,
+
+    /** Only voxels touched by the surface are solid, for open sheets and thin shells */
+    SurfaceOnly,
+};
+
+enum class EDecompositionQuality : uint8
+{
+    Fast,
+    Balanced,
+    High,
+};
+
+struct FConvexDecompositionSettings
+{
+    /** Upper bound on the number of hulls after merging */
+    int32 MaxHulls = 32;
+
+    /** Upper bound on vertices per hull, keeps support functions cheap */
+    int32 MaxVerticesPerHull = 32;
+
+    /** Approximate number of voxels used for the whole mesh */
+    int32 VoxelBudget = 250000;
+
+    /** Largest distance a hull may reach into empty space, as a fraction of the bounding-box diagonal */
+    float MaxConcavity = 0.01f;
+
+    /** Recursion limit for cutting */
+    int32 MaxDepth = 12;
+
+    EVoxelFillMode        FillMode = EVoxelFillMode::Auto;
+    EDecompositionQuality Quality  = EDecompositionQuality::Balanced;
+
+    /** Build hulls from clipped source triangles instead of voxel corners */
+    bool bMeshAccurateHulls = true;
+};
+
+struct FConvexDecompositionResult
+{
+    TArray<TSharedRef<const FConvexHullShape>> Hulls;
+    float                                      MaxConcavity    = 0.0f;
+    float                                      VolumeLoss      = 0.0f;
+    double                                     CookTimeSeconds = 0.0;
+};
+
+struct PHYSICS_API ConvexDecomposer
+{
+    static FConvexDecompositionResult Decompose(
+        TArrayView<const Vector3>           Positions,
+        TArrayView<const uint32>            Indices,
+        const FConvexDecompositionSettings& Settings);
+};
+```
+
+**Quality presets:**
+
+| Preset | Coarse slices per axis | Concavity-guided planes | PCA planes | Lookahead |
+| --- | --- | --- | --- | --- |
+| Fast | 8 | Yes | No | None |
+| Balanced (default) | 16 | Yes | Yes | None |
+| High | 32 | Yes | Yes | Beam of 4, one cut ahead |
+
+**Threading, caching and fallbacks:**
+- Every stage except the merge loop runs in parallel through `Tasks::ParallelFor` (voxelization per triangle batch, the distance transform per row, plane scoring per candidate, sibling pieces as separate tasks). The merge loop is serial but computes its edge costs in parallel batches. All reductions break ties by index, so threading never changes the output.
+- The cache key is a hash of the welded positions, the indices, the settings and a `CONVEX_DECOMPOSER_VERSION` constant. Results are cached in memory on `FMesh` first, and later stored as an extra chunk in the `.dxrmesh` cache (see [7.7](#77-mesh-collision-data)).
+- While a decomposition is still cooking, the body uses the mesh's single convex hull. The engine swaps in the compound with `FPhysicsScene::SetBodyShape` when the task completes.
+- If the input is degenerate (flat, empty, or no solid even with `SurfaceOnly`), the decomposer returns the single convex hull of the vertices and logs a warning. It never fails without returning a shape.
+- Performance targets to measure against (Balanced, 8 cores): under 50 ms for a 2,000-triangle prop and under 1 s for a 50,000-triangle model. High may take several seconds and is meant for offline cooking.
+
+**Debugging:** `Physics.DebugDraw.Decomposition` draws each hull of a compound in its own color. A console command, `Physics.Decompose.Debug <MeshName>`, re-runs the decomposer on a mesh with logging and can draw the voxel grid and the worst concavity point of each piece. This is essential for tuning.
 
 ---
 
@@ -751,7 +926,7 @@ Actors spawned during play (projectiles) are removed when their actors are destr
 2. **Lazy cooked shapes, cached on the mesh:** `FMesh::GetOrCreateCollisionShape(ETriangleMeshUsage)` cooks on first request and caches the `TSharedRef<const FPhysicsShape>` on the mesh. Every actor using that mesh shares the same cooked shape.
 3. **Later (offline cooking):** store the cooked hull, decomposition and BVH data in the `.dxrmesh` cache as an extra chunk, so loading skips cooking. The CPU collision source can then be dropped.
 
-Convex decomposition is slow (seconds for complex meshes), so it must never run on the main thread mid-game. In M3 it runs as a task (`Tasks::Launch`) at load time, and a body uses the single convex hull until its decomposition is ready.
+Convex decomposition is slow (seconds for complex meshes), so it must never run on the main thread mid-game. From M3b it runs as a task (`Tasks::Launch`) at load time, and a body uses the single convex hull until its decomposition is ready ([6.11](#611-custom-convex-decomposition)).
 
 #### 7.8 Debug visualization
 
@@ -769,7 +944,7 @@ This line list is useful well beyond physics (AI paths, gizmos, bounds), which i
 
 #### 7.10 Sandbox
 
-- Projectiles: replace `FKinematicMovementComponent` with a `FSphereColliderComponent` and an `FRigidBodyComponent` (flagged as a bullet, with an initial velocity from the camera). The existing despawn-below-Y behavior moves into a small Sandbox component or a "kill plane" world setting.
+- Projectiles: replace `FKinematicMovementComponent` with a `FSphereColliderComponent` and an `FRigidBodyComponent` (flagged as a bullet, with an initial velocity from the camera). World gravity stays at the default −9.81; a gravity scale of about 2 on the projectiles keeps today's −20 feel if wanted. The existing despawn-below-Y behavior moves into a small Sandbox component or a "kill plane" world setting.
 - The scene floor and props get colliders (static mesh colliders using the triangle mesh, and primitives where they fit).
 - Stress tests, as console commands:
   - `Physics.Test.Pyramid <BaseSize>`: a box pyramid, a stability test.
@@ -811,6 +986,15 @@ A new test target, **`Tests/Physics/Physics-Tests`** (a console app depending on
 - Math: mass properties of each shape against analytic formulas, shifting the inertia tensor (parallel axis theorem), the quaternion integration step, and the Euler convention test from [7.5](#75-transform-synchronization).
 - Collision: each dispatch pair in known configurations (separated, touching, deep overlap, edge cases such as parallel capsules or box edge-edge), GJK and EPA against analytic results, raycasts against every shape, and the BVH against brute force on random scenes.
 - Cooking: QuickHull on random point clouds (every input point lies inside or on the hull; the hull satisfies Euler's formula V − E + F = 2), plus active-edge classification on simple meshes.
+- Convex decomposition:
+  - Convex inputs (`MeshFactory` cube, sphere, cone, cylinder, capsule) produce exactly **one** hull.
+  - A procedural L shape and U shape produce 2 and 3 hulls. A torus produces a closed ring of hulls.
+  - **Coverage:** every sample point on the source surface lies inside some hull, within one voxel.
+  - **Tightness:** no hull reaches more than `MaxConcavity` into empty space (checked against an independent brute-force distance to the mesh).
+  - **Behavior:** a ball dropped into a procedural bowl ends up resting *inside* it. A raycast through the teapot handle's opening misses.
+  - **Robustness:** open meshes (a `MeshFactory` plane), duplicate faces, flipped triangles and disconnected pieces all return a valid compound without crashing.
+  - **Determinism:** two runs, single-threaded and multithreaded, produce identical bytes.
+  - Benchmarks per quality preset on the engine's own assets.
 
 **Scenario tests**, with pass and fail criteria:
 
@@ -863,9 +1047,20 @@ Each milestone ends with something you can *see* in the Sandbox and tests that l
 - `ConvexHullBuilder` (QuickHull) and `FConvexHullShape`, with SAT plus clipping for hull pairs and GJK/EPA with a convex radius.
 - `FCompoundShape`.
 - `TriangleMeshBuilder` and `FTriangleMeshShape` (SAH BVH, active edges), and convex vs mesh collision.
-- The `FMeshCollisionSource` on `FMesh`, lazily cooked shapes cached per mesh, and `FMeshColliderComponent` with `ETriangleMeshUsage`.
-- Convex decomposition integration (backend per [12](#12-open-questions)), run asynchronously at load time.
-- **Exit:** Sponza or the sandbox level is a static triangle mesh. Teapots, torus props and imported models drop onto it with decomposed colliders. No ghost bumps sliding across tessellated floors.
+- The `FMeshCollisionSource` on `FMesh`, lazily cooked shapes cached per mesh, and `FMeshColliderComponent` with `ETriangleMeshUsage`. Until M3b, dynamic mesh colliders use a single convex hull.
+- QuickHull gets extra robustness work here (degenerate and nearly coplanar inputs), because the decomposer in M3b calls it thousands of times on voxel corner points.
+- **Exit:** Sponza or the sandbox level is a static triangle mesh. Teapots and imported models drop onto it with convex-hull colliders. No ghost bumps sliding across tessellated floors.
+
+#### M3b: Custom convex decomposition
+Built in this order, each step with its own tests ([6.11](#611-custom-convex-decomposition)):
+1. Voxelizer, the fill modes and the distance field, with a debug view of the voxel grid.
+2. Recursive splitting with axis-aligned planes and component splitting, producing voxel hulls.
+3. Mesh-accurate hulls by clipping the source triangles.
+4. Merging, simplification, settings and quality presets.
+5. Concavity-guided and PCA candidate planes, and the High preset's beam search.
+6. Engine integration: an asynchronous task at load time, the in-memory cache on `FMesh`, live shape swapping with `SetBodyShape`, and then the `.dxrmesh` cache chunk.
+
+- **Exit:** the decomposition tests in section 9 pass (one hull for convex inputs, ball in the bowl, ray through the teapot handle, deterministic output) and the performance targets in 6.11 are met. Dynamic mesh colliders default to `ConvexDecomposition`.
 
 #### M4: Multithreading and performance
 - Parallel narrow phase and broad-phase pair finding, and parallel integration.
@@ -898,6 +1093,7 @@ flowchart LR
     M1 --> M2[M2 Many objects]
     M2 --> M3[M3 Hulls + meshes]
     M2 --> M4[M4 Multithreading + SIMD]
+    M3 --> M3b[M3b Custom convex decomposition]
     M3 --> M5[M5 Gameplay features]
     M4 --> M6[M6 Joints + ragdoll base]
     M5 --> M6
@@ -905,7 +1101,7 @@ flowchart LR
     ANIM([Skeletal animation<br/>engine prerequisite]) -.-> M6
 ```
 
-M3 and M4 can proceed in parallel once M2 is done.
+M3 and M4 can proceed in parallel once M2 is done, and M3b can proceed in parallel with M4 and M5 once M3 is done.
 
 ---
 
@@ -919,20 +1115,31 @@ M3 and M4 can proceed in parallel once M2 is done.
 | Euler ↔ quaternion mismatch between `FActorTransform` and physics | Bodies rendered rotated wrongly | The convention unit test in M0, before anything depends on it |
 | Interpolation lag confuses gameplay | Off-by-one-frame logic bugs | Document it; gameplay reads physics state from `FRigidBodyComponent` |
 | Graph-coloring parallelism hurts determinism | Non-reproducible bugs | Deterministic color assignment ordered by constraint ID, the `Physics.SingleThreaded` switch, a determinism test |
-| Convex decomposition is slow or has license concerns | Long load times, a dependency | Async at load, offline cache in `.dxrmesh`, review the backend choice up front |
+| Our own convex decomposition is a research-sized project | M3b takes longer than planned, or the quality lags behind CoACD | Ship M3 with single hulls so nothing waits on it; build M3b in testable steps; measurable quality tests (coverage, tightness, ball in bowl); presets to trade time for quality |
+| Decomposition is slow on large meshes | Long load times | Always asynchronous, single-hull fallback while cooking, in-memory then `.dxrmesh` caching, voxel budget setting |
+| Thin features smaller than a voxel vanish from the voxel grid | Missing collision on thin parts | Surface voxels always count as solid; mesh-accurate hulls restore the real surface; the voxel budget scales with the mesh |
 | Scope creep toward advanced simulations before rigid bodies are solid | Nothing ships | Keep M7 strictly behind M1–M5 exit criteria |
 | Float precision far from the origin | Jitter in large worlds | Out of scope for v1. Origin rebasing or double-precision positions later |
 
 ---
 
-### 12. Open Questions
+### 12. Decisions and Open Questions
 
-These need your input. The proposed answer is listed first.
+#### Decided
 
-1. **Gravity:** realistic `−9.81` by default, with the Sandbox free to choose its own? The current projectiles use `−20` for game feel.
-2. **Convex decomposition backend:** V-HACD v4 (BSD-3, single header, in `ThirdParty`) for now, with CoACD as a possible higher-quality offline option, or write our own (a big project)? Everything else in the library would be written from scratch.
-3. **Determinism:** is same-binary determinism enough, or do you foresee networking or replays that need cross-platform determinism? That would constrain the math (no fused multiply-add differences, a fixed order of operations) from day one.
-4. **Should physics run in Editing mode?** The proposal is that bodies exist but don't step. A "simulate in editor" toggle could come later.
-5. **Component model:** the Unity-style split (colliders plus an optional rigid body), or Unreal-style (the static mesh component owns its physics settings)?
-6. **Skeletal animation:** is it on the roadmap? Ragdolls, and cloth or hair on characters, depend on it.
-7. **GPU simulation appetite:** are the GPU-based hair and fluids in M7 in scope for this engine, or should those stay CPU and small-scale?
+| Topic | Decision | Where it shows up |
+| --- | --- | --- |
+| Gravity | `(0, −9.81, 0)` by default. Games such as the Sandbox may change the world gravity or use per-body gravity scale | D4, `FPhysicsScene::SetGravity`, 7.10 |
+| Convex decomposition | **Custom**, with no third-party library: voxel-guided splitting with mesh-accurate hulls | D9, 6.11, milestone M3b |
+| Component style | **Unity-style**: collider components plus an optional `FRigidBodyComponent`; colliders alone make a static body | D14, 7.2 |
+
+The whole library is written from scratch. Box2D, Jolt, PhysX, V-HACD and CoACD are references to learn from, not dependencies.
+
+#### Still open
+
+The proposed answer is listed first.
+
+1. **Determinism:** is same-binary determinism enough, or do you foresee networking or replays that need cross-platform determinism? That would constrain the math (no fused multiply-add differences, a fixed order of operations) from day one.
+2. **Should physics run in Editing mode?** The proposal is that bodies exist but don't step. A "simulate in editor" toggle could come later.
+3. **Skeletal animation:** is it on the roadmap? Ragdolls, and cloth or hair on characters, depend on it.
+4. **GPU simulation appetite:** are the GPU-based hair and fluids in M7 in scope for this engine, or should those stay CPU and small-scale?

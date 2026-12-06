@@ -265,7 +265,7 @@ That's why the major engines restrict this. Jolt's mesh shapes are meant for sta
 | --- | --- | --- | --- | --- |
 | **Primitive fit** | Fit a box, sphere or capsule to the mesh | Low | Lowest | Often good enough for props |
 | **Convex hull** | Shrink-wrap the mesh vertices (QuickHull) | Medium: fills in concavities | Low | Great for rocks; a cup becomes a solid cylinder |
-| **Convex decomposition** | Split the mesh into several convex hulls, as a compound shape | High: keeps concavities | Medium; done offline | **The industry-standard answer.** Tools: V-HACD, CoACD (SIGGRAPH 2022) |
+| **Convex decomposition** | Split the mesh into several convex hulls, as a compound shape | High: keeps concavities | Medium; done offline | **The industry-standard answer.** Known algorithms: V-HACD, CoACD (SIGGRAPH 2022); we write our own |
 | **Signed distance field (SDF)** | A 3D grid storing the distance to the surface; test the other mesh's points against it | Very high | High memory | PhysX 5 does this on the GPU |
 | **Raw triangles vs raw triangles** | Test triangles directly | High until interpenetration | Very high | Unstable; avoid for dynamic bodies |
 
@@ -274,6 +274,38 @@ That's why the major engines restrict this. Jolt's mesh shapes are meant for sta
 - **dynamic** meshes use **automatic convex decomposition** (several convex hulls computed offline and cached), with a single convex hull or primitive as a cheaper option.
 
 That gives accuracy close to the real triangles while keeping the simulation stable and fast. An SDF path can come later if we need it.
+
+#### How convex decomposition works
+
+We are writing our own decomposition (see the design document), so it's worth understanding the idea.
+
+A *perfect* convex decomposition, where every piece is exactly convex and together they rebuild the mesh exactly, usually needs hundreds or thousands of tiny pieces. That's useless for physics. **Approximate** convex decomposition (Lien & Amato) accepts pieces that are *almost* convex, up to a tolerance, in exchange for a handful of pieces. Ten hulls that are each within 1 cm of the real surface collide almost exactly like the real mesh.
+
+Every practical algorithm is a variation of the same loop:
+
+```
+1. Compute the convex hull of the current piece.
+2. Measure how much the hull "lies" about the piece: its concavity.
+3. If the hull is honest enough, keep it. Done with this piece.
+4. Otherwise, cut the piece in two with a plane, chosen where the hull lies the most.
+5. Repeat for both halves.
+6. Afterwards, merge neighboring pieces back together where the merged hull is still honest
+   (cutting is greedy and usually cuts more than it needs to).
+```
+
+Picture a coffee mug. Its hull is a solid cylinder that fills the hollow and the gap inside the handle, so it lies a lot. Cut off the handle and it lies less. Split the handle into a few curved segments, and slice the cup wall into a ring of pieces around the hollow, and each piece's hull hugs the real surface closely. A marble dropped into this decomposed mug now falls into the cup instead of bouncing off an invisible lid.
+
+The design choices that separate algorithms:
+
+- **How the shape is represented while cutting.**
+  - *Voxels* (V-HACD): turn the mesh into a 3D grid of little cubes, and fill the inside. Cutting is trivial (just sort the cubes by which side of the plane they're on) and it works even when the mesh has holes or overlapping parts, which real game assets often do. The downside is that hulls built from voxels are slightly blocky.
+  - *The mesh itself* (CoACD): cut the actual triangles. This is more accurate, but it needs a clean, closed ("watertight") mesh and robust mesh cutting code.
+- **How "lying" is measured.**
+  - *Volume*: how much empty space the hull adds. This is simple, but a thin slot that matters a lot for collision (a gap a coin should slide into) barely changes the volume.
+  - *Distance*: how far the hull's surface reaches away from the real shape (a Hausdorff distance). This is what actually decides whether another object collides with "nothing". CoACD calls this *collision-aware* concavity.
+- **How the cutting plane is chosen.** Try many axis-aligned planes and score them; cut through the deepest concavity; or search a few cuts ahead (CoACD uses a tree search) for better results at a higher cost.
+
+Decomposition is slow (milliseconds for simple props, seconds for complex models), so it's always done once, when a mesh is imported or loaded, and the result is cached. It never runs every frame.
 
 ---
 
@@ -501,7 +533,7 @@ We are writing our own engine, but we should learn from the best. A short tour:
 - **Bepu Physics v2** (C#). Built entirely around SIMD-wide data layouts; a great reference for performance.
 - **Rapier** (Rust). A modern, readable codebase with a good documentation site.
 
-> **Note on sources:** the descriptions of Box2D v3 and Jolt above come from their public documentation, blog posts and talks as read before this document was written. While writing, the box2d.org and jrouwe.github.io sites were blocked by this environment's network policy and could not be re-read; web search results were used to re-confirm the key claims (Soft Step's origin in Solver2D, PhysX 5's SDF requirement for dynamic meshes, and CoACD).
+> **Note on sources:** the descriptions of Box2D v3 and Jolt above come from their public documentation, blog posts and talks as read before this document was written. While writing, the box2d.org and jrouwe.github.io sites were blocked by this environment's network policy and could not be re-read; web search results were used to re-confirm the key claims (Soft Step's origin in Solver2D, PhysX 5's SDF requirement for dynamic meshes, CoACD, and V-HACD v4's fill modes, volume-error stopping rule and shrink-wrap option).
 
 ---
 
@@ -518,7 +550,10 @@ We are writing our own engine, but we should learn from the best. A short tour:
 - Dirk Gregorius, *The Separating Axis Test between Convex Polyhedra* (GDC 2013), *Implementing QuickHull* (GDC 2014), *Robust Contact Creation for Physics Simulations* (GDC 2015).
 - Erin Catto, *Computing Distance using GJK* (GDC 2010), *Dynamic Bounding Volume Hierarchies* (GDC 2019).
 - Gino van den Bergen, *A Fast and Robust GJK Implementation for Collision Detection of Convex Objects* (1999).
-- Wei et al., *Approximate Convex Decomposition for 3D Meshes with Collision-Aware Concavity and Tree Search* (CoACD, SIGGRAPH 2022), and V-HACD (Khaled Mamou).
+- Lien, Amato, *Approximate Convex Decomposition of Polyhedra* (2007). The concept of approximate decomposition.
+- Mamou, Ghorbel, *A Simple and Efficient Approach for 3D Mesh Approximate Convex Decomposition* (HACD, ICIP 2009), and V-HACD (Khaled Mamou; version 4 rewritten by John Ratcliff, 2022).
+- Wei et al., *Approximate Convex Decomposition for 3D Meshes with Collision-Aware Concavity and Tree Search* (CoACD, SIGGRAPH 2022).
+- Felzenszwalb, Huttenlocher, *Distance Transforms of Sampled Functions* (2012). A fast exact distance field on a grid, which our concavity metric uses.
 
 **Solvers:**
 - Erin Catto, *Soft Constraints* (GDC 2011).
