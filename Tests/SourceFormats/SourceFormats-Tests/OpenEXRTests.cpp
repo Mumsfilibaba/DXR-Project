@@ -6,6 +6,7 @@
 #include <Core/Math/Math.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
+#include <Core/Templates/NumericLimits.h>
 #include <SourceFormats/OpenEXR.h>
 
 #include "TestCommon/TestMacros.h"
@@ -73,6 +74,34 @@ static bool MatchesFixture(const FEXRImage& Image, float Tolerance)
     }
 
     return true;
+}
+
+// The largest difference between the named channel of two images, relative for values above 1
+static float GetLargestDifference(const FEXRImage& First, const FEXRImage& Second, const CHAR_T* Name)
+{
+    const int32 FirstIndex  = OpenEXR::FindChannel(First, FString(Name));
+    const int32 SecondIndex = OpenEXR::FindChannel(Second, FString(Name));
+    if (FirstIndex < 0 || SecondIndex < 0)
+    {
+        return TNumericLimits<float>::Max();
+    }
+
+    TArray<float> FirstValues;
+    TArray<float> SecondValues;
+    OpenEXR::GetChannelFloats(First, FirstIndex, FirstValues);
+    OpenEXR::GetChannelFloats(Second, SecondIndex, SecondValues);
+    if (FirstValues.Size() != SecondValues.Size())
+    {
+        return TNumericLimits<float>::Max();
+    }
+
+    float Largest = 0.0f;
+    for (int32 Index = 0; Index < FirstValues.Size(); ++Index)
+    {
+        Largest = Math::Max(Largest, Math::Abs(FirstValues[Index] - SecondValues[Index]) / Math::Max(1.0f, Math::Abs(SecondValues[Index])));
+    }
+
+    return Largest;
 }
 
 static bool HasSameSamples(const FEXRImage& First, const FEXRImage& Second)
@@ -253,12 +282,77 @@ bool OpenEXR_Test()
         }
     }
 
+    TEST_SECTION(TEXT("DWAA and DWAB decode close to the uncompressed copy, with the run-length coded alpha exact"));
+    {
+        const CHAR_T* Depths[] = { TEXT("half"), TEXT("float") };
+        const CHAR_T* Codecs[] = { TEXT("dwaa"), TEXT("dwab") };
+        for (const CHAR_T* Depth : Depths)
+        {
+            FEXRImage Uncompressed;
+            FEXRImage GreyUncompressed;
+            FEXRImage NoiseUncompressed;
+            FString   Error;
+            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("rgba_%s_none.exr"), Depth), Uncompressed, Error));
+            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("bw_%s_none.exr"), Depth), GreyUncompressed, Error));
+            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("noise_%s_none.exr"), Depth), NoiseUncompressed, Error));
+
+            for (const CHAR_T* Codec : Codecs)
+            {
+                FEXRImage Lossy;
+                FEXRImage GreyLossy;
+                FEXRImage NoiseLossy;
+                TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("rgba_%s_%s.exr"), Depth, Codec), Lossy, Error));
+                TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("bw_%s_%s.exr"), Depth, Codec), GreyLossy, Error));
+                TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("noise_%s_%s.exr"), Depth, Codec), NoiseLossy, Error));
+
+                // Blender writes DWA at its default level, which keeps these within about 2%
+                TEST_EXPECT(GetLargestDifference(Lossy, Uncompressed, TEXT("R")) < 0.05f && GetLargestDifference(Lossy, Uncompressed, TEXT("G")) < 0.05f);
+                TEST_EXPECT(GetLargestDifference(Lossy, Uncompressed, TEXT("B")) < 0.05f && GetLargestDifference(GreyLossy, GreyUncompressed, TEXT("G")) < 0.05f);
+                TEST_EXPECT(GetLargestDifference(NoiseLossy, NoiseUncompressed, TEXT("R")) < 0.05f);
+                TEST_EXPECT(GetLargestDifference(Lossy, Uncompressed, TEXT("A")) == 0.0f && GetLargestDifference(NoiseLossy, NoiseUncompressed, TEXT("A")) == 0.0f);
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("DWA decodes as OpenEXR does, to the rounding of its inverse DCT"));
+    {
+        // Each *_openexr.exr is OpenEXR's own decode of the fixture, written by decode_with_openexr.py. OpenEXR's SIMD inverse DCT orders its
+        // float operations differently from the scalar one this reader follows, so a few samples round to a neighbouring half
+        const CHAR_T* Names[] = { TEXT("rgba_half_dwaa"), TEXT("rgba_half_dwab"), TEXT("rgba_float_dwaa"), TEXT("bw_float_dwaa"), TEXT("noise_half_dwaa") };
+        for (const CHAR_T* Name : Names)
+        {
+            FEXRImage Ours;
+            FEXRImage Theirs;
+            FString   Error;
+            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("%s.exr"), Name), Ours, Error) && ReadFixture(*FString::Printf(TEXT("%s_openexr.exr"), Name), Theirs, Error));
+
+            for (const CHAR_T* Channel : { TEXT("R"), TEXT("G"), TEXT("B") })
+            {
+                TArray<float> OurValues;
+                TArray<float> TheirValues;
+                OpenEXR::GetChannelFloats(Ours, OpenEXR::FindChannel(Ours, FString(Channel)), OurValues);
+                OpenEXR::GetChannelFloats(Theirs, OpenEXR::FindChannel(Theirs, FString(Channel)), TheirValues);
+                TEST_EXPECT(OurValues.Size() == TheirValues.Size() && !OurValues.IsEmpty());
+
+                int32 NumDifferent = 0;
+                bool  bClose       = true;
+                for (int32 Index = 0; Index < Math::Min(OurValues.Size(), TheirValues.Size()); ++Index)
+                {
+                    NumDifferent += OurValues[Index] != TheirValues[Index] ? 1 : 0;
+                    bClose        = bClose && Math::Abs(OurValues[Index] - TheirValues[Index]) <= 0.004f * Math::Max(1.0f, Math::Abs(TheirValues[Index]));
+                }
+
+                TEST_EXPECT(bClose && NumDifferent * 100 <= OurValues.Size());
+            }
+        }
+    }
+
     TEST_SECTION(TEXT("A compression the reader doesn't decode yet is refused by name"));
     {
         FEXRImage Image;
         FString   Error;
         TEST_EXPECT(!ReadFixture(TEXT("rgba_half_pxr24.exr"), Image, Error) && Error.Contains(TEXT("PXR24")));
-        TEST_EXPECT(!ReadFixture(TEXT("rgba_half_dwaa.exr"), Image, Error) && Error.Contains(TEXT("DWAA")));
+        TEST_EXPECT(!ReadFixture(TEXT("rgba_half_b44.exr"), Image, Error) && Error.Contains(TEXT("B44")));
     }
 
     TEST_SECTION(TEXT("Luminance, unsigned and subsampled channels in a data window away from the origin"));

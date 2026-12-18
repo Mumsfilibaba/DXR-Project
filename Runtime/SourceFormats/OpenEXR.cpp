@@ -38,7 +38,7 @@ static int32 GetLinesPerChunk(EEXRCompression Compression)
 static bool IsDecoded(EEXRCompression Compression)
 {
     return Compression == EEXRCompression::None || Compression == EEXRCompression::RLE || Compression == EEXRCompression::ZIPS || Compression == EEXRCompression::ZIP ||
-        Compression == EEXRCompression::PIZ;
+        Compression == EEXRCompression::PIZ || Compression == EEXRCompression::DWAA || Compression == EEXRCompression::DWAB;
 }
 
 static int32 GetPixelSize(EEXRPixelType Type)
@@ -245,6 +245,10 @@ static bool DecompressChunk(EEXRCompression Compression, const FEXRChunkLines& L
 
         case EEXRCompression::PIZ:
             return EXRCodecs::DecompressPIZ(Lines, Packed, PackedSize, Output, OutputSize);
+
+        case EEXRCompression::DWAA:
+        case EEXRCompression::DWAB:
+            return EXRCodecs::DecompressDWA(Lines, Packed, PackedSize, Output, OutputSize);
 
         default:
             return false;

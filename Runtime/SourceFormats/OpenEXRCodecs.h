@@ -26,4 +26,7 @@ struct EXRCodecs
 
     /** @brief Undo PIZ: the range bitmap, Huffman data and each channel's 2D wavelet, back into the chunk's lines */
     static bool DecompressPIZ(const FEXRChunkLines& Lines, const uint8* Packed, uint64 PackedSize, uint8* Output, uint64 OutputSize);
+
+    /** @brief Undo DWAA or DWAB: the lossy channels' DCT blocks and the others' zlib or run-length data, back into the chunk's lines */
+    static bool DecompressDWA(const FEXRChunkLines& Lines, const uint8* Packed, uint64 PackedSize, uint8* Output, uint64 OutputSize);
 };
