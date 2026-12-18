@@ -1,0 +1,32 @@
+#usda 1.0
+(
+    defaultPrim = "Crate"
+)
+
+def Xform "Crate" (
+    prepend variantSets = "size"
+    variants = {
+        string size = "small"
+    }
+)
+{
+    def Mesh "Box"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+
+    variantSet "size" = {
+        "large" {
+            def Mesh "Lid"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 1), (1, 0, 1), (0, 1, 1)]
+            }
+        }
+        "small" {
+        }
+    }
+}

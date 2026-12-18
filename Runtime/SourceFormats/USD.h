@@ -268,6 +268,13 @@ struct FUSDCompositionInfo
      * variant, the strongest arc's for each set, fallbacks included. A prim without variant arcs of its own has no entry
      */
     TMap<FString, TArray<FString>> VariantSelections;
+
+    /**
+     * @brief Each instance's prototype, numbered from 0 in the order instances are composed: instances share one when Pcp's instance key
+     * says they do, the arcs their indexes share and the variant selections they author being the same
+     */
+    TMap<FString, int32> InstancePrototypes;
+    int32                NumPrototypes = 0;
 };
 
 struct SOURCEFORMATS_API USD

@@ -1,0 +1,53 @@
+#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Xform "CrateA" (
+        instanceable = true
+        prepend references = @./native_instances_asset.usda@
+    )
+    {
+        double3 xformOp:translate = (10, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "CrateB" (
+        instanceable = true
+        prepend references = @./native_instances_asset.usda@
+    )
+    {
+        float xformOp:rotateY = 90
+        float3 xformOp:scale = (2, 2, -1)
+        double3 xformOp:translate = (0, 3, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:scale"]
+    }
+
+    def Xform "CrateLarge" (
+        instanceable = true
+        prepend references = @./native_instances_asset.usda@
+        variants = {
+            string size = "large"
+        }
+    )
+    {
+    }
+
+    def Xform "CrateSheared" (
+        instanceable = true
+        prepend references = @./native_instances_asset.usda@
+    )
+    {
+        matrix4d xformOp:transform = ((1, 0, 0, 0), (0.5, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Xform "NotInstanced" (
+        prepend references = @./native_instances_asset.usda@
+    )
+    {
+    }
+}

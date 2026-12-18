@@ -4522,6 +4522,94 @@ private:
         }
     }
 
+    // PcpInstanceKey: the arcs an instance shares, each node its own arcs brought with opinions (and, once one is found, nothing below it
+    // unless the index has a payload), as arc, layer stack, site and time offset, strongest first, then the variant selections its nodes
+    // author, the strongest for each set, in set order; instances with the same key share a prototype
+    void RecordInstance(const FUSDGraph& Graph, const TArray<int32>& Order, const FString& StagePath)
+    {
+        bool bHasPayload = false;
+        for (const FUSDNode& Node : Graph.Nodes)
+        {
+            bHasPayload = bHasPayload || Node.Arc == EUSDArc::Payload;
+        }
+
+        FString Key;
+        const auto Visit = [&](int32 NodeIndex, const auto& Self) -> void
+        {
+            const FUSDNode& Node = Graph.Nodes[NodeIndex];
+            if (Node.bCulled)
+            {
+                return;
+            }
+
+            if (NodeIndex != 0 && IsInstanceableNode(Node))
+            {
+                Key += FString::Printf(TEXT("%d %d %s %.17g %.17g\n"), static_cast<int32>(Node.Arc), Node.Stack, *Node.Path, Node.Offset, Node.Scale);
+                if (!bHasPayload)
+                {
+                    return;
+                }
+            }
+
+            for (int32 Child : Node.Children)
+            {
+                Self(Child, Self);
+            }
+        };
+
+        Visit(0, Visit);
+
+        TArray<FString> Sets;
+        TArray<FString> Selections;
+        for (int32 NodeIndex : Order)
+        {
+            const FUSDNode& Node = Graph.Nodes[NodeIndex];
+            if (!CanContributeSpecs(Node))
+            {
+                continue;
+            }
+
+            for (int32 Layer = 0; Layer < Stacks[Node.Stack].Layers.Size(); ++Layer)
+            {
+                const FUSDSpec*  Spec  = FindStackSpec(Node.Stack, Layer, Node.Path);
+                const FUSDValue* Value = Spec ? USD::FindField(*Spec, TEXT("variantSelection")) : nullptr;
+                for (int32 Item = 0; Value && Item + 1 < Value->Strings.Size(); Item += 2)
+                {
+                    if (!Sets.Contains(Value->Strings[Item]))
+                    {
+                        Sets.Add(Value->Strings[Item]);
+                        Selections.Add(Value->Strings[Item + 1]);
+                    }
+                }
+            }
+        }
+
+        TArray<int32> SetOrder;
+        for (int32 Index = 0; Index < Sets.Size(); ++Index)
+        {
+            SetOrder.Add(Index);
+        }
+
+        SetOrder.SortWithPredicate([&Sets](int32 Left, int32 Right) { return Sets[Left].Compare(Sets[Right]) < 0; });
+        for (int32 Index : SetOrder)
+        {
+            Key += FString::Printf(TEXT("%s=%s\n"), *Sets[Index], *Selections[Index]);
+        }
+
+        int32 Prototype = Info->NumPrototypes;
+        if (const int32* Existing = PrototypeKeys.Find(Key))
+        {
+            Prototype = *Existing;
+        }
+        else
+        {
+            PrototypeKeys.Add(Key, Prototype);
+            ++Info->NumPrototypes;
+        }
+
+        Info->InstancePrototypes.Add(StagePath, Prototype);
+    }
+
     // A list op field composed over opinions, weakest first
     static TArray<FUSDListItem> ComposeList(const TArray<FUSDOpinion>& Opinions, const CHAR_T* FieldName)
     {
@@ -4823,6 +4911,10 @@ private:
         if (Info)
         {
             RecordVariantSelections(Graph, Order, StagePath);
+            if (Graph.bInstanceable)
+            {
+                RecordInstance(Graph, Order, StagePath);
+            }
         }
 
         TArray<FUSDOpinion> Opinions;
@@ -4983,6 +5075,7 @@ private:
     const FUSDComposeOptions& Options;
     FUSDCompositionInfo*      Info;
     TArray<FString>&          Warnings;
+    TMap<FString, int32>      PrototypeKeys;
     FString                   Error;
 
     TArray<FString>                         LayerPaths;

@@ -926,6 +926,24 @@ bool USD_Test()
         TEST_EXPECT(MatchesComposition(TEXT("expressions"), ExpressionWarnings) && ExpressionWarnings.IsEmpty());
     }
 
+    TEST_SECTION(TEXT("Instances share a prototype as Pcp's instance key says: the same arcs and variant selections, whatever their own transforms"));
+    {
+        FUSDLayer           Stage;
+        FUSDCompositionInfo Info;
+        TArray<FString>     Warnings;
+        FString             Error;
+        TEST_EXPECT(USD::Compose(GetFixturePath(TEXT("native_instances.usda")), FUSDComposeOptions(), Stage, Info, Warnings, Error));
+
+        FJsonValue Expected;
+        TEST_EXPECT(Json::LoadFromFile(GetFixturePath(TEXT("native_instances.results.json")), Expected) && Expected.NumMembers() == 4);
+        TEST_EXPECT(Info.InstancePrototypes.Size() == 4 && Info.NumPrototypes == 2);
+        for (int32 Member = 0; Member < Expected.NumMembers(); ++Member)
+        {
+            const int32* Prototype = Info.InstancePrototypes.Find(Expected.GetMemberName(Member));
+            TEST_EXPECT(Prototype && *Prototype == Expected.GetMemberValue(Member).GetInt64Or(-1));
+        }
+    }
+
     TEST_SECTION(TEXT("Properties a prim's schemas define take the definition's value type and variability and aren't custom, as Flatten writes them"));
     {
         TArray<FString> SchemaWarnings;

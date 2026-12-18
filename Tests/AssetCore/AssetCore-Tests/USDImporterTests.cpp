@@ -1181,6 +1181,86 @@ def Xform "Rig"
         TEST_EXPECT(Kept.Meshes.Size() == 9);
     }
 
+    TEST_SECTION(TEXT("Native instances: each prototype imported once and its instances placed through an instance list, a sheared one copied"));
+    {
+        FImportScene  Scene;
+        FString       Error;
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/");
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("native_instances.usda")), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(Scene.Instancers.Size() == 2);
+        if (Scene.Instancers.Size() == 2)
+        {
+            // The small crates' prototype holds the box, the large one's the box and its lid, each once
+            const FImportInstancer& Small = Scene.Instancers[0];
+            const FImportInstancer& Large = Scene.Instancers[1];
+            TEST_EXPECT(Small.ProtoIndices.Size() == 2 && Large.ProtoIndices.Size() == 1 && Small.Prototypes.Size() == 1 && Large.Prototypes.Size() == 1);
+
+            int32 SmallMeshes = 0;
+            int32 LargeMeshes = 0;
+            for (int32 Node = 0; Node < Scene.Nodes.Size(); ++Node)
+            {
+                for (int32 Parent = Scene.Nodes[Node].Parent; Parent >= 0 && Scene.Nodes[Node].Mesh >= 0; Parent = Scene.Nodes[Parent].Parent)
+                {
+                    SmallMeshes += Parent == Small.Prototypes[0] ? 1 : 0;
+                    LargeMeshes += Parent == Large.Prototypes[0] ? 1 : 0;
+                }
+            }
+
+            TEST_EXPECT(SmallMeshes == 1 && LargeMeshes == 2);
+
+            // Each instance's scale, rotation and position place a point where the instance's own node does, mirrors included
+            const FVector3 Point(1.0f, 2.0f, 3.0f);
+            const CHAR_T* Names[2] = { TEXT("CrateA"), TEXT("CrateB") };
+            for (int32 Instance = 0; Instance < Small.ProtoIndices.Size() && Instance < 2; ++Instance)
+            {
+                const FMatrix4 World  = ImportScenes::GetWorldTransform(Scene, FindNode(Scene, Names[Instance]));
+                const FVector3 Expect = FVector3(Point.X * World.M[0][0] + Point.Y * World.M[1][0] + Point.Z * World.M[2][0] + World.M[3][0],
+                                                 Point.X * World.M[0][1] + Point.Y * World.M[1][1] + Point.Z * World.M[2][1] + World.M[3][1],
+                                                 Point.X * World.M[0][2] + Point.Y * World.M[1][2] + Point.Z * World.M[2][2] + World.M[3][2]);
+
+                const FVector3 Scaled = FVector3(Point.X * Small.Scales[Instance].X, Point.Y * Small.Scales[Instance].Y, Point.Z * Small.Scales[Instance].Z);
+                const FVector4 Q      = Small.Orientations[Instance];
+                const FVector3 Axis(Q.X, Q.Y, Q.Z);
+                const FVector3 Twice  = Axis.CrossProduct(Scaled) * 2.0f;
+                const FVector3 Placed = Scaled + Twice * Q.W + Axis.CrossProduct(Twice) + Small.Positions[Instance];
+                TEST_EXPECT((Placed - Expect).GetLength() < 1e-4f);
+            }
+        }
+
+        // The sheared crate keeps its own copy of the box, and the crate that isn't instanced is imported as it is
+        const int32 Sheared = FindNode(Scene, TEXT("CrateSheared"));
+        bool bShearedCopy = false;
+        for (int32 Node = 0; Node < Scene.Nodes.Size(); ++Node)
+        {
+            bShearedCopy = bShearedCopy || (Scene.Nodes[Node].Parent == Sheared && Scene.Nodes[Node].Mesh >= 0 && !Scene.Nodes[Node].bPrototype);
+        }
+
+        TEST_EXPECT(Sheared >= 0 && bShearedCopy);
+        TEST_EXPECT(Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("3 instances of 2 prototypes")); }));
+        TEST_EXPECT(Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("1 instances whose transforms shear")); }));
+
+        // As assets, each prototype's meshes and an instance list per prototype
+        const FString Content = Root + TEXT("/NativeGame/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        TSharedPtr<FModelAssetFactory>   ModelFactory   = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(ModelFactory);
+        const FAssetImportResult Result = AssetImporter.ImportFile(Fixtures + TEXT("native_instances.usda"), TEXT("/Project/Crates"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None);
+        TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Crates/Instances/CrateA.dxrasset"))) && Result.WrittenAssets.Contains(FString(TEXT("/Project/Crates/Instances/CrateLarge.dxrasset"))));
+
+        FAssetFileReader       Reader;
+        TArray<uint8>          Payload;
+        FInstanceListAssetData List;
+        TEST_EXPECT(Reader.Open(Content + TEXT("/Crates/Instances/CrateA.dxrasset"), Error) && Reader.ReadChunk(AssetChunk::Data, Payload, Error));
+        TEST_EXPECT(InstanceListAssets::Read(Payload, List, Error) && List.Prototypes.Size() == 1 && List.Prototypes[0].IsSet() && List.ProtoIndices.Size() == 2);
+    }
+
     TEST_SECTION(TEXT("Gprims become the meshes OpenUSD's GeomUtil makes for Hydra, on their axes, sized as authored"));
     {
         FImportScene  Scene;

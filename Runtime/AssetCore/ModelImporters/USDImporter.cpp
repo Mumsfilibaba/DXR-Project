@@ -1186,6 +1186,122 @@ private:
         return Basis;
     }
 
+    // A native instance as an instance of its prototype: the first instance of each prototype converts its children once, under a prototype
+    // root beneath an instancer node at the scene's root, and every instance is placed by its world transform, scaled, then rotated, then
+    // positioned as an instance list holds them. A transform that shears can't be held that way, so that instance keeps its own copy
+    bool PlaceInstance(const FString& Path, int32 Prototype, const FUSDMatrix& World, bool& bOutPlaced, FString& OutError)
+    {
+        bOutPlaced = false;
+        double Scale[3];
+        FUSDMatrix Rotation = MakeIdentity();
+        for (int32 Row = 0; Row < 3; ++Row)
+        {
+            Scale[Row] = std::sqrt(World.M[Row][0] * World.M[Row][0] + World.M[Row][1] * World.M[Row][1] + World.M[Row][2] * World.M[Row][2]);
+            if (Scale[Row] < 1e-12)
+            {
+                ++NumExpandedInstances;
+                return true;
+            }
+
+            for (int32 Column = 0; Column < 3; ++Column)
+            {
+                Rotation.M[Row][Column] = World.M[Row][Column] / Scale[Row];
+            }
+        }
+
+        for (int32 Row = 0; Row < 3; ++Row)
+        {
+            const int32  Next = (Row + 1) % 3;
+            const double Dot  = Rotation.M[Row][0] * Rotation.M[Next][0] + Rotation.M[Row][1] * Rotation.M[Next][1] + Rotation.M[Row][2] * Rotation.M[Next][2];
+            if (std::fabs(Dot) > 1e-6)
+            {
+                ++NumExpandedInstances;
+                return true;
+            }
+        }
+
+        // A mirroring transform is a negative scale along X with a proper rotation
+        const double Determinant = Rotation.M[0][0] * (Rotation.M[1][1] * Rotation.M[2][2] - Rotation.M[1][2] * Rotation.M[2][1]) -
+                                   Rotation.M[0][1] * (Rotation.M[1][0] * Rotation.M[2][2] - Rotation.M[1][2] * Rotation.M[2][0]) +
+                                   Rotation.M[0][2] * (Rotation.M[1][0] * Rotation.M[2][1] - Rotation.M[1][1] * Rotation.M[2][0]);
+        if (Determinant < 0.0)
+        {
+            Scale[0] = -Scale[0];
+            for (int32 Column = 0; Column < 3; ++Column)
+            {
+                Rotation.M[0][Column] = -Rotation.M[0][Column];
+            }
+        }
+
+        int32* Instancer = NativeInstancers.Find(Prototype);
+        if (!Instancer)
+        {
+            FImportNode InstancerNode;
+            InstancerNode.Name = GetName(Path) + TEXT("_Instances");
+            const int32 InstancerNodeIndex = Scene.Nodes.Size();
+            Scene.Nodes.Add(::Move(InstancerNode));
+
+            FImportNode Root;
+            Root.Name       = GetName(Path);
+            Root.Parent     = InstancerNodeIndex;
+            Root.bPrototype = true;
+            const int32 RootIndex = Scene.Nodes.Size();
+            Scene.Nodes.Add(::Move(Root));
+
+            bInPrototype = true;
+            for (const FString& Name : GetPrimField(Path, TEXT("primChildren"))->Strings)
+            {
+                if (!ConvertPrim(Path + TEXT("/") + Name, RootIndex, MakeIdentity(), OutError))
+                {
+                    bInPrototype = false;
+                    return false;
+                }
+            }
+
+            bInPrototype = false;
+
+            FImportInstancer Native;
+            Native.Name = GetName(Path);
+            Native.Node = InstancerNodeIndex;
+            Native.Prototypes.Add(RootIndex);
+            NativeInstancers.Add(Prototype, Scene.Instancers.Size());
+            Scene.Instancers.Add(::Move(Native));
+            Instancer = NativeInstancers.Find(Prototype);
+        }
+
+        // Rotation and scale conjugated by the change of basis, which only permutes and flips the axes
+        const FUSDMatrix Basis        = GetEngineBasis();
+        const FUSDMatrix BasisInverse = Invert(Basis);
+        FUSDMatrix Scaling = MakeIdentity();
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        {
+            Scaling.M[Axis][Axis] = Scale[Axis];
+        }
+
+        const FUSDMatrix Turned = Multiply(Multiply(BasisInverse, Rotation), Basis);
+        const FUSDMatrix Scaled = Multiply(Multiply(BasisInverse, Scaling), Basis);
+        double Quaternion[4];
+        ToQuaternion(Turned, Quaternion);
+
+        double Moved[3] = {};
+        for (int32 Column = 0; Column < 3; ++Column)
+        {
+            for (int32 Row = 0; Row < 3; ++Row)
+            {
+                Moved[Column] += World.M[3][Row] * Basis.M[Row][Column];
+            }
+        }
+
+        FImportInstancer& Native = Scene.Instancers[*Instancer];
+        Native.ProtoIndices.Add(0);
+        Native.Positions.Add(FVector3(static_cast<float>(Moved[0] * MetersPerUnit), static_cast<float>(Moved[1] * MetersPerUnit), static_cast<float>(Moved[2] * MetersPerUnit)));
+        Native.Orientations.Add(FVector4(static_cast<float>(Quaternion[0]), static_cast<float>(Quaternion[1]), static_cast<float>(Quaternion[2]), static_cast<float>(Quaternion[3])));
+        Native.Scales.Add(FVector3(static_cast<float>(Scaled.M[0][0]), static_cast<float>(Scaled.M[1][1]), static_cast<float>(Scaled.M[2][2])));
+        ++NumNativeInstances;
+        bOutPlaced = true;
+        return true;
+    }
+
     // A PointInstancer: its node, its prototypes converted under it with their roots' own transforms, and its instances in its space, as
     // UsdGeomPointInstancer places them: scaled, then oriented, then positioned, those with invisible or inactive ids left out
     bool ConvertInstancer(const FString& Path, int32 Parent, const FUSDMatrix& ParentWorld, FString& OutError)
@@ -1519,7 +1635,16 @@ private:
             Scene.Nodes.Add(::Move(LookerNode));
         }
 
-        if (bHasChildren)
+        // A native instance's children are its prototype's, imported once and placed through an instance list; one inside a prototype is
+        // part of it
+        const int32* Prototype = bShown && bHasChildren && !bInPrototype ? Composition.InstancePrototypes.Find(Path) : nullptr;
+        bool bPlaced = false;
+        if (Prototype && !PlaceInstance(Path, *Prototype, World, bPlaced, OutError))
+        {
+            return false;
+        }
+
+        if (bHasChildren && !bPlaced)
         {
             const TArray<FString> Names = ChildNames->Strings;
             for (const FString& Name : Names)
@@ -3977,6 +4102,8 @@ private:
 
     int32 NumInstancers        = 0;
     int64 TotalInstances       = 0;
+    int32 NumNativeInstances   = 0;
+    int32 NumExpandedInstances = 0;
     int32 NumOtherLights       = 0;
     int32 NumOtherGprims       = 0;
     int32 NumProxiesAndGuides  = 0;
@@ -3985,6 +4112,9 @@ private:
 
     /** @brief The prims being converted belong to a prototype, so they're imported whatever their specifier and never placed */
     bool bInPrototype = false;
+
+    /** @brief The scene instancer each native instance prototype is placed through */
+    TMap<int32, int32> NativeInstancers;
 };
 
 bool FUSDConverter::Convert(FString& OutError)
@@ -4012,6 +4142,18 @@ bool FUSDConverter::Convert(FString& OutError)
                 return false;
             }
         }
+    }
+
+    if (NumNativeInstances > 0)
+    {
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d instances of %d prototypes, each prototype imported once and placed through an instance list"), *Filename,
+                                           NumNativeInstances, NativeInstancers.Size()));
+    }
+
+    if (NumExpandedInstances > 0)
+    {
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d instances whose transforms shear or flatten, which an instance list can't hold, so each keeps a copy"), *Filename,
+                                           NumExpandedInstances));
     }
 
     if (NumInstancers > 0)
