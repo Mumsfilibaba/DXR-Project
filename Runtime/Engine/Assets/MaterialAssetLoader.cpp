@@ -32,6 +32,7 @@ TSharedPtr<FMaterial> MaterialAssetLoader::Load(const FAssetData& Asset, const F
         }
 
         Material->SetTexture(EMaterialTextureSlot::Type(Slot), Texture2D->GetRHITexture());
+        Material->SetTextureContentHash(EMaterialTextureSlot::Type(Slot), Texture->GetContentHash());
     }
 
     if (!Material->GetTexture(EMaterialTextureSlot::BaseColor))

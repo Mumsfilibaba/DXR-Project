@@ -192,9 +192,22 @@ public:
         return Textures[Slot];
     }
 
+    /** @brief Set the texture of a slot, whose content hash is unknown until SetTextureContentHash gives it */
     void SetTexture(EMaterialTextureSlot::Type Slot, const FRHITextureRef& InTexture)
     {
-        Textures[Slot] = InTexture;
+        Textures[Slot]             = InTexture;
+        TextureContentHashes[Slot] = 0;
+    }
+
+    /** @return Returns the content hash of the texture asset in the slot, or zero when it didn't come from an asset */
+    uint64 GetTextureContentHash(EMaterialTextureSlot::Type Slot) const
+    {
+        return TextureContentHashes[Slot];
+    }
+
+    void SetTextureContentHash(EMaterialTextureSlot::Type Slot, uint64 ContentHash)
+    {
+        TextureContentHashes[Slot] = ContentHash;
     }
 
     const FMaterialTextureRoute& GetRoute(EMaterialScalar::Type Scalar) const
@@ -215,6 +228,7 @@ public:
 
 private:
     FRHITextureRef      Textures[EMaterialTextureSlot::Count];
+    uint64              TextureContentHashes[EMaterialTextureSlot::Count] = {};
     FString             Name;
     FMaterialInfo       MaterialInfo;
     int32               BufferIndex = 0;

@@ -34,6 +34,13 @@ private:
         uint64 NumUnknownMicroTriangles = 0;
     };
 
+    /** The mask state of the materials a mesh's micromaps were linked for, and its share of the scene's counts */
+    struct FMeshOpacityMicromaps
+    {
+        uint64                 MaterialsHash = 0;
+        FBakedOpacityMicromaps Totals;
+    };
+
     struct FPendingCacheWrite
     {
         FRHIRayTracingAccelerationStructure*                         Structure = nullptr;
@@ -47,7 +54,11 @@ private:
 
     bool        CreatePlaceholderOpacityMicromap();
     FRHIBuffer* GetPlaceholderOpacityMicromapIndices(uint32 NumTriangles);
-    void        LinkOpacityMicromaps(FMesh& Mesh, const FSceneStaticMesh& StaticMesh);
+    void        LinkOpacityMicromaps(FRHICommandList& CommandList, FMesh& Mesh, const FSceneStaticMesh& StaticMesh);
+    bool        LinkCachedOpacityMicromap(FRHICommandList& CommandList, FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash, FMeshOpacityMicromaps& State);
+    bool        LinkBakedOpacityMicromap(FRHICommandList& CommandList, FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash, const FOpacityMicromapBakeResult& Result, FMeshOpacityMicromaps& State, FBakedOpacityMicromaps& Counts);
+    void        LinkOpacityMicromap(FMesh& Mesh, int32 SubMeshIndex, const FLinkedOpacityMicromap& Linked, FMeshOpacityMicromaps& State, FBakedOpacityMicromaps& Counts);
+    void        RelinkChangedOpacityMicromaps();
 
     uint32                                     GeometryTableCapacity;
     FRayTracingStructureCache                  StructureCache;
@@ -64,5 +75,8 @@ private:
     FOpacityMicromapBaker                      OpacityMicromapBaker;
     bool                                       bOpacityMicromapBakerReady;
     FBakedOpacityMicromaps                     BakedThisFrame;
+    FBakedOpacityMicromaps                     LoadedThisFrame;
     FBakedOpacityMicromaps                     BakedInScene;
+    TMap<FMesh*, FMeshOpacityMicromaps>        MeshOpacityMicromaps;
+    TArray<TSharedPtr<FMesh>>                  MeshesToRelink;
 };

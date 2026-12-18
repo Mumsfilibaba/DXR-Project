@@ -101,6 +101,21 @@ class RENDERERCORE_API FOpacityMicromapBaker : public FNonCopyable
 {
 public:
 
+    /** Raised whenever a bake gives a different result from the same inputs, such as after a change to the bake shaders, the packing or the cutoff */
+    static constexpr uint32 Version = 1;
+
+    /** @brief Pack a bake's per-triangle indices as its index buffer holds them, 16-bit where they fit */
+    static void PackIndices(const FOpacityMicromapBakeResult& Result, TArray<uint8>& OutBytes, EOpacityMicromapIndexFormat& OutIndexFormat);
+
+    /** @brief Create a per-triangle index buffer from indices PackIndices packed */
+    NODISCARD static FRHIBufferRef CreateIndexBuffer(const TArray<uint8>& Bytes, EOpacityMicromapIndexFormat IndexFormat);
+
+    /** @brief Write a bake's result to bytes that ReadResult reads back on any device */
+    static void WriteResult(const FOpacityMicromapBakeResult& Result, TArray<uint8>& OutBytes);
+
+    /** @return Returns false when the bytes don't hold a result written by WriteResult in this layout */
+    NODISCARD static bool ReadResult(const uint8* Bytes, uint64 SizeInBytes, FOpacityMicromapBakeResult& OutResult);
+
     /**
      * @brief Create the micromap and the per-triangle index buffer a sub-mesh links for a bake, with 16-bit indices where they fit
      * @param OutOpacityMicromap Stays nullptr when every triangle uses a special index

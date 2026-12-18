@@ -6,8 +6,22 @@
 #include "RendererCore/RayTracing/AccelerationStructureCache.h"
 #include "RendererCore/RayTracing/AccelerationStructureCacheBackend.h"
 #include "RendererCore/RayTracing/AccelerationStructureSerializationHelper.h"
+#include "RendererCore/RayTracing/OpacityMicromapBaker.h"
 
 class FMesh;
+
+/** A sub-mesh's micromap and per-triangle indices as it links them, with the bake's counts */
+struct FLinkedOpacityMicromap
+{
+    /** Null when every triangle uses a special index */
+    FRHIOpacityMicromapRef      Micromap;
+    FRHIBufferRef               Indices;
+    EOpacityMicromapIndexFormat IndexFormat              = EOpacityMicromapIndexFormat::uint32;
+    uint32                      NumEntries               = 0;
+    uint64                      DataSizeInBytes          = 0;
+    uint64                      NumMicroTriangles        = 0;
+    uint64                      NumUnknownMicroTriangles = 0;
+};
 
 class FRayTracingStructureCache : public FNonCopyable
 {
@@ -50,6 +64,33 @@ public:
      */
     FAccelerationStructureCache* RegisterSharedOpacityMicromap(const CHAR_T* Name, FRHIOpacityMicromap* Micromap, FString& OutKey, FAccelerationStructureSerializationHelper::FCreateAttachment& OutCreateAttachment);
 
+    /**
+     * @brief Load the bake cached for a sub-mesh under InputsHash, a hash of everything its bake reads, which any device can use
+     * @return Returns false when nothing usable is cached, after removing what was cached for the sub-mesh's earlier inputs
+     */
+    bool TryLoadOpacityMicromapBake(const FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash, FOpacityMicromapBakeResult& OutResult);
+
+    /** @brief Cache a sub-mesh's bake under InputsHash */
+    void StoreOpacityMicromapBake(const FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash, const FOpacityMicromapBakeResult& Result);
+
+    /**
+     * @brief Deserialize the micromap built for a sub-mesh's bake on this adapter and driver, create its indices, and register both
+     * @return Returns false when nothing usable is cached, after removing what was cached for the sub-mesh's earlier inputs
+     */
+    bool TryLoadOpacityMicromap(const FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash, FLinkedOpacityMicromap& OutLinked);
+
+    /**
+     * @brief Register what a sub-mesh links from a bake built this run, so the structure that links it can be cached
+     * @return Returns the cache the micromap belongs in, with its key and what it's stored with, or nullptr when it has no micromap or there's no cache
+     */
+    FAccelerationStructureCache* RegisterOpacityMicromap(const FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash, const FOpacityMicromapBakeResult& Result, const FLinkedOpacityMicromap& Linked, FString& OutKey, FAccelerationStructureSerializationHelper::FCreateAttachment& OutCreateAttachment);
+
+    /** @brief Forget the registrations of what the mesh links, except shared micromaps, before it's released */
+    void UnregisterOpacityMicromaps(const FMesh& Mesh);
+
+    /** @brief Forget every registration except shared micromaps */
+    void UnregisterOpacityMicromaps();
+
 private:
     struct FCacheDirectory
     {
@@ -58,15 +99,37 @@ private:
         bool                                               bPruned = false;
     };
 
+    /** The identity a structure's key takes for a micromap, kept alive by the reference so a new micromap can't take its address */
+    struct FRegisteredOpacityMicromap
+    {
+        FRHIOpacityMicromapRef Micromap;
+        FGuid                  Generation;
+        bool                   bShared = false;
+    };
+
+    /** The identity of the indices of a sub-mesh linking no micromap, whose bake is all they depend on */
+    struct FRegisteredOpacityMicromapIndices
+    {
+        FRHIBufferRef Indices;
+        uint64        InputsHash = 0;
+    };
+
     FString GetKeyPrefix(const FMesh& Mesh) const;
     FString GetSharedKeyPrefix(const CHAR_T* Name) const;
     FString CreateSharedKey(const CHAR_T* Name) const;
+    FString GetBakeKeyPrefix(const FMesh& Mesh, int32 SubMeshIndex) const;
+    FString CreateBakeKey(const FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash) const;
+    FString GetOpacityMicromapKeyPrefix(const FMesh& Mesh, int32 SubMeshIndex) const;
+    FString CreateOpacityMicromapKey(const FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash) const;
 
     FCacheDirectory* FindDirectory(const FMesh& Mesh);
+    FCacheDirectory* FindPrunedDirectory(const FMesh& Mesh);
     void PruneUnregisteredEntries(FCacheDirectory& Directory);
+    void RemoveOtherEntries(FCacheDirectory& Directory, const FString& KeyPrefix, const FString& Key);
 
-    FCacheDirectory                   EngineDirectory;
-    FCacheDirectory                   ProjectDirectory;
-    FRHIAdapterDesc                   AdapterDesc;
-    TMap<FRHIOpacityMicromap*, FGuid> SharedOpacityMicromaps;
+    FCacheDirectory                                               EngineDirectory;
+    FCacheDirectory                                               ProjectDirectory;
+    FRHIAdapterDesc                                               AdapterDesc;
+    TMap<FRHIOpacityMicromap*, FRegisteredOpacityMicromap>        OpacityMicromaps;
+    TMap<FRHIBuffer*, FRegisteredOpacityMicromapIndices>          OpacityMicromapIndices;
 };

@@ -27,6 +27,9 @@ TSharedPtr<FTexture> TextureAssetLoader::Load(const FAssetData& Asset, const FSt
         return nullptr;
     }
 
+    const FAssetChunkEntry* DataChunk   = Reader.FindChunk(AssetChunk::Data);
+    const uint64            ContentHash = (uint64(DataChunk->CRC) << 32) ^ DataChunk->Size;
+
     if (!TextureAssets::Read(Payload, Texture, OutError))
     {
         OutError = FString::Printf(TEXT("The texture data of '%s' can't be read: %s"), *Asset.Path, *OutError);
@@ -66,5 +69,6 @@ TSharedPtr<FTexture> TextureAssetLoader::Load(const FAssetData& Asset, const FSt
     Result->ReleaseData();
     Result->SetDebugName(Asset.Name);
     Result->SetFilename(DiskPath);
+    Result->SetContentHash(ContentHash);
     return Result;
 }

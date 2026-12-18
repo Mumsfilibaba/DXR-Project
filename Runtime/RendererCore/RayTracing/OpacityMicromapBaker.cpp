@@ -95,6 +95,25 @@ static constexpr uint32 MicroTrianglesPerWord = 16;
 static constexpr uint32 LevelShift            = 8;
 static constexpr uint32 LevelMask             = 0xF;
 
+// How WriteResult lays out a result, which the caches keep across runs
+struct FBakeResultHeader
+{
+    uint32 Magic;
+    uint32 LayoutVersion;
+    uint32 Format;
+    uint32 NumEntries;
+    uint32 DataSize;
+    uint32 NumIndices;
+    uint64 NumMicroTriangles;
+    uint64 NumUnknownMicroTriangles;
+};
+
+static_assert(sizeof(FBakeResultHeader) == 40, "FBakeResultHeader is stored in caches and must keep its layout");
+
+// "OMMB"
+static constexpr uint32 BakeResultMagic         = 0x424D4D4F;
+static constexpr uint32 BakeResultLayoutVersion = 1;
+
 template<typename ShaderType>
 static bool CreateComputePipeline(FRHIComputeShaderRef& OutShader, FRHIComputePipelineStateRef& OutPipeline)
 {
@@ -539,13 +558,9 @@ static void PackBakeResult(const uint8* Data, const uint32* GPUStates, uint32 Nu
     OutResult.bBaked = true;
 }
 
-bool FOpacityMicromapBaker::CreateOpacityMicromap(
-    const FOpacityMicromapBakeResult& Result,
-    FRHIOpacityMicromapRef&           OutOpacityMicromap,
-    FRHIBufferRef&                    OutIndexBuffer,
-    EOpacityMicromapIndexFormat&      OutIndexFormat)
+void FOpacityMicromapBaker::PackIndices(const FOpacityMicromapBakeResult& Result, TArray<uint8>& OutBytes, EOpacityMicromapIndexFormat& OutIndexFormat)
 {
-    const EBufferFlags InputFlags = EBufferFlags::Default | EBufferFlags::RayTracingBuildInput;
+    OutBytes.Clear();
 
     // Special indices are the last values of either width, so 16-bit indices hold all but the last four of their range
     if (static_cast<uint32>(Result.Entries.Size()) <= MaxSixteenBitEntries)
@@ -564,20 +579,109 @@ bool FOpacityMicromapBaker::CreateOpacityMicromap(
         }
 
         OutIndexFormat = EOpacityMicromapIndexFormat::uint16;
-        OutIndexBuffer = RHI::CreateBuffer(FRHIBufferDesc(InputFlags, sizeof(uint16), uint64(Indices.Size()) * sizeof(uint16)), ERHIResourceState::Common, Indices.Data());
+        OutBytes.Append(reinterpret_cast<const uint8*>(Indices.Data()), Indices.Size() * static_cast<int32>(sizeof(uint16)));
     }
     else
     {
         OutIndexFormat = EOpacityMicromapIndexFormat::uint32;
-        OutIndexBuffer = RHI::CreateBuffer(FRHIBufferDesc(InputFlags, sizeof(int32), uint64(Result.Indices.Size()) * sizeof(int32)), ERHIResourceState::Common, Result.Indices.Data());
+        OutBytes.Append(reinterpret_cast<const uint8*>(Result.Indices.Data()), Result.Indices.Size() * static_cast<int32>(sizeof(int32)));
+    }
+}
+
+FRHIBufferRef FOpacityMicromapBaker::CreateIndexBuffer(const TArray<uint8>& Bytes, EOpacityMicromapIndexFormat IndexFormat)
+{
+    const EBufferFlags InputFlags = EBufferFlags::Default | EBufferFlags::RayTracingBuildInput;
+    const uint32       Stride     = IndexFormat == EOpacityMicromapIndexFormat::uint16 ? sizeof(uint16) : sizeof(uint32);
+
+    FRHIBufferRef IndexBuffer = RHI::CreateBuffer(FRHIBufferDesc(InputFlags, Stride, static_cast<uint64>(Bytes.Size())), ERHIResourceState::Common, Bytes.Data());
+    if (IndexBuffer)
+    {
+        IndexBuffer->SetDebugName(TEXT("RayTracing Opacity Micromap Indices"));
     }
 
-    if (!OutIndexBuffer)
+    return IndexBuffer;
+}
+
+void FOpacityMicromapBaker::WriteResult(const FOpacityMicromapBakeResult& Result, TArray<uint8>& OutBytes)
+{
+    FBakeResultHeader Header;
+    Header.Magic                    = BakeResultMagic;
+    Header.LayoutVersion            = BakeResultLayoutVersion;
+    Header.Format                   = static_cast<uint32>(Result.Format);
+    Header.NumEntries               = static_cast<uint32>(Result.Entries.Size());
+    Header.DataSize                 = static_cast<uint32>(Result.Data.Size());
+    Header.NumIndices               = static_cast<uint32>(Result.Indices.Size());
+    Header.NumMicroTriangles        = Result.NumMicroTriangles;
+    Header.NumUnknownMicroTriangles = Result.NumUnknownMicroTriangles;
+
+    OutBytes.Clear();
+    OutBytes.Append(reinterpret_cast<const uint8*>(&Header), static_cast<int32>(sizeof(Header)));
+    OutBytes.Append(reinterpret_cast<const uint8*>(Result.Entries.Data()), Result.Entries.Size() * static_cast<int32>(sizeof(FRHIOpacityMicromapTriangleDesc)));
+    OutBytes.Append(Result.Data.Data(), Result.Data.Size());
+    OutBytes.Append(reinterpret_cast<const uint8*>(Result.Indices.Data()), Result.Indices.Size() * static_cast<int32>(sizeof(int32)));
+}
+
+bool FOpacityMicromapBaker::ReadResult(const uint8* Bytes, uint64 SizeInBytes, FOpacityMicromapBakeResult& OutResult)
+{
+    if (!Bytes || SizeInBytes < sizeof(FBakeResultHeader))
     {
         return false;
     }
 
-    OutIndexBuffer->SetDebugName(TEXT("RayTracing Opacity Micromap Indices"));
+    FBakeResultHeader Header;
+    Memory::Memcpy(&Header, Bytes, sizeof(FBakeResultHeader));
+
+    const uint64 EntriesSize = uint64(Header.NumEntries) * sizeof(FRHIOpacityMicromapTriangleDesc);
+    const uint64 IndicesSize = uint64(Header.NumIndices) * sizeof(int32);
+    if (Header.Magic != BakeResultMagic || Header.LayoutVersion != BakeResultLayoutVersion || SizeInBytes != sizeof(FBakeResultHeader) + EntriesSize + Header.DataSize + IndicesSize)
+    {
+        return false;
+    }
+
+    const uint8* Entries = Bytes + sizeof(FBakeResultHeader);
+    const uint8* Data    = Entries + EntriesSize;
+    const uint8* Indices = Data + Header.DataSize;
+
+    OutResult = FOpacityMicromapBakeResult();
+    OutResult.bBaked                   = true;
+    OutResult.Format                   = static_cast<EOpacityMicromapFormat>(Header.Format);
+    OutResult.NumMicroTriangles        = Header.NumMicroTriangles;
+    OutResult.NumUnknownMicroTriangles = Header.NumUnknownMicroTriangles;
+
+    OutResult.Entries.Resize(static_cast<int32>(Header.NumEntries));
+    OutResult.Data.Resize(static_cast<int32>(Header.DataSize));
+    OutResult.Indices.Resize(static_cast<int32>(Header.NumIndices));
+
+    if (EntriesSize > 0)
+    {
+        Memory::Memcpy(OutResult.Entries.Data(), Entries, EntriesSize);
+        Memory::Memcpy(OutResult.Data.Data(), Data, Header.DataSize);
+    }
+
+    if (IndicesSize > 0)
+    {
+        Memory::Memcpy(OutResult.Indices.Data(), Indices, IndicesSize);
+    }
+
+    return true;
+}
+
+bool FOpacityMicromapBaker::CreateOpacityMicromap(
+    const FOpacityMicromapBakeResult& Result,
+    FRHIOpacityMicromapRef&           OutOpacityMicromap,
+    FRHIBufferRef&                    OutIndexBuffer,
+    EOpacityMicromapIndexFormat&      OutIndexFormat)
+{
+    const EBufferFlags InputFlags = EBufferFlags::Default | EBufferFlags::RayTracingBuildInput;
+
+    TArray<uint8> IndexBytes;
+    PackIndices(Result, IndexBytes, OutIndexFormat);
+
+    OutIndexBuffer = CreateIndexBuffer(IndexBytes, OutIndexFormat);
+    if (!OutIndexBuffer)
+    {
+        return false;
+    }
 
     OutOpacityMicromap = nullptr;
     if (Result.Entries.IsEmpty())

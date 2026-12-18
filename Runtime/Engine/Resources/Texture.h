@@ -32,8 +32,20 @@ public:
         return Filename;
     }
 
+    /** @return Returns a hash of the asset data the texture was loaded from, which changes when the asset is reimported, or zero */
+    uint64 GetContentHash() const
+    {
+        return ContentHash;
+    }
+
+    void SetContentHash(uint64 InContentHash)
+    {
+        ContentHash = InContentHash;
+    }
+
 protected:
     FString Filename;
+    uint64  ContentHash = 0;
 };
 
 template<>

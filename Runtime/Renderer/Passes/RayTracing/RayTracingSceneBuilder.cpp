@@ -1,5 +1,6 @@
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Misc/ConsoleManager.h"
+#include "Core/Templates/TypeHash.h"
 #include "RHI/RHI.h"
 #include "Engine/Resources/Material.h"
 #include "Engine/Resources/Model.h"
@@ -74,6 +75,13 @@ static FAutoConsoleVariableRef CVarRayTracingOpacityMicromapMaxSizeKB(
     "it fits. 0 for no limit."),
     GRayTracingOpacityMicromapMaxSizeKB);
 
+static bool GRayTracingOpacityMicromapCache = true;
+static FAutoConsoleVariableRef CVarRayTracingOpacityMicromapCache(
+    TEXT("Renderer.RayTracing.OpacityMicromaps.Cache"),
+    TEXT("When true, opacity micromap bakes are kept under the engine's or the project's Cache folder and loaded instead of baked again while "
+    "nothing they read changes. The micromaps built from them, and the structures that link them, are cached with Renderer.RayTracing.ASCache."),
+    GRayTracingOpacityMicromapCache);
+
 static constexpr const CHAR_T* PlaceholderOpacityMicromapName = TEXT("PlaceholderOpacityMicromap");
 
 static FMaterial* GetSubMeshMaterial(const FSceneStaticMesh& StaticMesh, int32 SubMeshIndex)
@@ -107,6 +115,81 @@ static FOpacityMicromapBakeMask GetOpacityMicromapBakeMask(const FMaterial& Mate
     return Mask;
 }
 
+static FOpacityMicromapBakeSettings GetOpacityMicromapBakeSettings()
+{
+    FOpacityMicromapBakeSettings Settings;
+    Settings.Format                 = GRayTracingOpacityMicromapStates == 2 ? EOpacityMicromapFormat::OC1_2State : EOpacityMicromapFormat::OC1_4State;
+    Settings.Mode                   = GRayTracingOpacityMicromapBakeMode == 1 ? EOpacityMicromapBakeMode::Raster : EOpacityMicromapBakeMode::Compute;
+    Settings.UnknownPromotion       = static_cast<EOpacityMicromapUnknownPromotion>(Math::Clamp(GRayTracingOpacityMicromapUnknownPromotion, 0, 2));
+    Settings.MaxSubdivisionLevel    = static_cast<uint32>(Math::Clamp(GRayTracingOpacityMicromapMaxSubdivisionLevel, 0, 6));
+    Settings.TexelsPerMicroTriangle = Math::Max(GRayTracingOpacityMicromapTexelsPerMicroTriangle, 0.0f);
+    Settings.MaxDataSizeInBytes     = static_cast<uint64>(Math::Max(GRayTracingOpacityMicromapMaxSizeKB, 0)) * 1024ull;
+    return Settings;
+}
+
+// Everything of a material that a bake of its sub-meshes reads
+static void HashOpacityMicromapMask(uint64& Hash, const FMaterial& Material)
+{
+    HashCombine(Hash, Material.HasAlphaMask());
+    if (!Material.HasAlphaMask())
+    {
+        return;
+    }
+
+    const FMaterialTextureRoute&   Route = Material.GetRoute(EMaterialScalar::Opacity);
+    const FOpacityMicromapBakeMask Mask  = GetOpacityMicromapBakeMask(Material);
+
+    HashCombine(Hash, Route.IsRouted() ? Material.GetTextureContentHash(Route.Slot) : 0ull);
+    HashCombine(Hash, Route.Slot);
+    HashCombine(Hash, Mask.Channel);
+    HashCombine(Hash, Mask.bInvert);
+    HashCombine(Hash, Mask.OpacityFactor);
+    HashCombine(Hash, Mask.AddressU);
+    HashCombine(Hash, Mask.AddressV);
+    HashCombine(Hash, Mask.Filter);
+}
+
+// The key a sub-mesh's bake is cached under: everything the bake reads, or zero when part of it has no content hash to stand for it
+static uint64 HashOpacityMicromapInputs(const FMesh& Mesh, int32 SubMeshIndex, const FMaterial& Material, const FOpacityMicromapBakeSettings& Settings)
+{
+    const FMaterialTextureRoute& Route = Material.GetRoute(EMaterialScalar::Opacity);
+    if (!Mesh.IsAsset() || Mesh.GetContentHash() == 0 || !Route.IsRouted() || Material.GetTextureContentHash(Route.Slot) == 0)
+    {
+        return 0;
+    }
+
+    const FSubMesh& SubMesh = Mesh.GetSubMesh(SubMeshIndex);
+
+    uint64 Hash = 0;
+    HashCombine(Hash, FOpacityMicromapBaker::Version);
+    HashCombine(Hash, Mesh.GetContentHash());
+    HashCombine(Hash, SubMesh.StartIndex);
+    HashCombine(Hash, SubMesh.IndexCount);
+    HashOpacityMicromapMask(Hash, Material);
+    HashCombine(Hash, Settings.Format);
+    HashCombine(Hash, Settings.UnknownPromotion);
+    HashCombine(Hash, Settings.MaxSubdivisionLevel);
+    HashCombine(Hash, Settings.TexelsPerMicroTriangle);
+    HashCombine(Hash, Settings.MaxDataSizeInBytes);
+    return Hash != 0 ? Hash : 1;
+}
+
+// The mask state of an instance's materials, which must match the state its mesh's micromaps were linked for
+static uint64 HashMaterialMasks(const FSceneStaticMesh& StaticMesh)
+{
+    uint64 Hash = 0;
+    for (int32 SubMeshIndex = 0; SubMeshIndex < StaticMesh.Mesh->GetNumSubMeshes(); ++SubMeshIndex)
+    {
+        const FMaterial* Material = GetSubMeshMaterial(StaticMesh, SubMeshIndex);
+        HashOpacityMicromapMask(Hash, *Material);
+
+        const FMaterialTextureRoute& Route = Material->GetRoute(EMaterialScalar::Opacity);
+        HashCombine(Hash, Material->HasAlphaMask() && Route.IsRouted() ? Material->GetTexture(Route.Slot).Get() : nullptr);
+    }
+
+    return Hash;
+}
+
 FRayTracingSceneBuilder::FRayTracingSceneBuilder(FSceneRenderer* InRenderer)
     : FRenderPass(InRenderer)
     , GeometryTableCapacity(0)
@@ -114,7 +197,10 @@ FRayTracingSceneBuilder::FRayTracingSceneBuilder(FSceneRenderer* InRenderer)
     , OpacityMicromapBaker()
     , bOpacityMicromapBakerReady(false)
     , BakedThisFrame()
+    , LoadedThisFrame()
     , BakedInScene()
+    , MeshOpacityMicromaps()
+    , MeshesToRelink()
 {
 }
 
@@ -160,6 +246,9 @@ void FRayTracingSceneBuilder::Release()
 
     OpacityMicromapBaker.Release();
     bOpacityMicromapBakerReady = false;
+
+    MeshOpacityMicromaps.Clear();
+    MeshesToRelink.Clear();
 }
 
 bool FRayTracingSceneBuilder::CreatePlaceholderOpacityMicromap()
@@ -225,42 +314,50 @@ FRHIBuffer* FRayTracingSceneBuilder::GetPlaceholderOpacityMicromapIndices(uint32
     return PlaceholderOpacityMicromapIndices.Get();
 }
 
-void FRayTracingSceneBuilder::LinkOpacityMicromaps(FMesh& Mesh, const FSceneStaticMesh& StaticMesh)
+void FRayTracingSceneBuilder::LinkOpacityMicromaps(FRHICommandList& CommandList, FMesh& Mesh, const FSceneStaticMesh& StaticMesh)
 {
     if (!RHI::bSupportsOpacityMicromap)
     {
         return;
     }
 
+    FMeshOpacityMicromaps& State = MeshOpacityMicromaps[&Mesh];
+    State = FMeshOpacityMicromaps();
+    State.MaterialsHash = HashMaterialMasks(StaticMesh);
+
+    const FOpacityMicromapBakeSettings Settings = GetOpacityMicromapBakeSettings();
+
     TArray<FOpacityMicromapBakeRequest> Requests;
     TArray<int32>                       RequestSubMeshes;
+    TArray<uint64>                      RequestInputsHashes;
     for (int32 SubMeshIndex = 0; SubMeshIndex < Mesh.GetNumSubMeshes(); ++SubMeshIndex)
     {
-        FMaterial* Material = GetSubMeshMaterial(StaticMesh, SubMeshIndex);
-        if (Material->HasAlphaMask())
+        const FMaterial* Material = GetSubMeshMaterial(StaticMesh, SubMeshIndex);
+        if (!Material->HasAlphaMask())
         {
-            const FSubMesh& SubMesh = Mesh.GetSubMesh(SubMeshIndex);
-
-            FOpacityMicromapBakeRequest& Request = Requests.Emplace();
-            Request.FirstIndex   = SubMesh.StartIndex;
-            Request.NumTriangles = SubMesh.IndexCount / 3;
-            Request.Mask         = GetOpacityMicromapBakeMask(*Material);
-            RequestSubMeshes.Add(SubMeshIndex);
+            continue;
         }
+
+        const uint64 InputsHash = HashOpacityMicromapInputs(Mesh, SubMeshIndex, *Material, Settings);
+        if (InputsHash != 0 && LinkCachedOpacityMicromap(CommandList, Mesh, SubMeshIndex, InputsHash, State))
+        {
+            continue;
+        }
+
+        const FSubMesh& SubMesh = Mesh.GetSubMesh(SubMeshIndex);
+
+        FOpacityMicromapBakeRequest& Request = Requests.Emplace();
+        Request.FirstIndex   = SubMesh.StartIndex;
+        Request.NumTriangles = SubMesh.IndexCount / 3;
+        Request.Mask         = GetOpacityMicromapBakeMask(*Material);
+        RequestSubMeshes.Add(SubMeshIndex);
+        RequestInputsHashes.Add(InputsHash);
     }
 
     if (Requests.IsEmpty())
     {
         return;
     }
-
-    FOpacityMicromapBakeSettings Settings;
-    Settings.Format                 = GRayTracingOpacityMicromapStates == 2 ? EOpacityMicromapFormat::OC1_2State : EOpacityMicromapFormat::OC1_4State;
-    Settings.Mode                   = GRayTracingOpacityMicromapBakeMode == 1 ? EOpacityMicromapBakeMode::Raster : EOpacityMicromapBakeMode::Compute;
-    Settings.UnknownPromotion       = static_cast<EOpacityMicromapUnknownPromotion>(Math::Clamp(GRayTracingOpacityMicromapUnknownPromotion, 0, 2));
-    Settings.MaxSubdivisionLevel    = static_cast<uint32>(Math::Clamp(GRayTracingOpacityMicromapMaxSubdivisionLevel, 0, 6));
-    Settings.TexelsPerMicroTriangle = Math::Max(GRayTracingOpacityMicromapTexelsPerMicroTriangle, 0.0f);
-    Settings.MaxDataSizeInBytes     = static_cast<uint64>(Math::Max(GRayTracingOpacityMicromapMaxSizeKB, 0)) * 1024ull;
 
     FOpacityMicromapBakeGeometry Geometry;
     Geometry.VertexAttributes = Mesh.GetAttributeBuffer();
@@ -273,30 +370,105 @@ void FRayTracingSceneBuilder::LinkOpacityMicromaps(FMesh& Mesh, const FSceneStat
     const bool bBaked = bOpacityMicromapBakerReady && Mesh.IsRayTracingReady() && OpacityMicromapBaker.Bake(Geometry, Requests, Settings, Results);
     for (int32 RequestIndex = 0; RequestIndex < Requests.Size(); ++RequestIndex)
     {
-        const int32 SubMeshIndex = RequestSubMeshes[RequestIndex];
+        const int32  SubMeshIndex = RequestSubMeshes[RequestIndex];
+        const uint64 InputsHash   = RequestInputsHashes[RequestIndex];
 
-        FRHIOpacityMicromapRef      OpacityMicromap;
-        FRHIBufferRef               Indices;
-        EOpacityMicromapIndexFormat IndexFormat = EOpacityMicromapIndexFormat::uint32;
-
-        if (bBaked && Results[RequestIndex].bBaked && FOpacityMicromapBaker::CreateOpacityMicromap(Results[RequestIndex], OpacityMicromap, Indices, IndexFormat))
+        if (bBaked && Results[RequestIndex].bBaked)
         {
-            Mesh.SetRayTracingOpacityMicromap(SubMeshIndex, OpacityMicromap.Get(), Indices.Get(), IndexFormat);
-
-            for (FBakedOpacityMicromaps* Baked : { &BakedThisFrame, &BakedInScene })
+            if (GRayTracingOpacityMicromapCache)
             {
-                ++Baked->NumSubMeshes;
-                Baked->NumEntries               += static_cast<uint32>(Results[RequestIndex].Entries.Size());
-                Baked->DataSizeInBytes          += static_cast<uint64>(Results[RequestIndex].Data.Size());
-                Baked->NumMicroTriangles        += Results[RequestIndex].NumMicroTriangles;
-                Baked->NumUnknownMicroTriangles += Results[RequestIndex].NumUnknownMicroTriangles;
+                StructureCache.StoreOpacityMicromapBake(Mesh, SubMeshIndex, InputsHash, Results[RequestIndex]);
+            }
+
+            if (LinkBakedOpacityMicromap(CommandList, Mesh, SubMeshIndex, InputsHash, Results[RequestIndex], State, BakedThisFrame))
+            {
+                continue;
             }
         }
-        else if (FRHIBuffer* PlaceholderIndices = PlaceholderOpacityMicromap ? GetPlaceholderOpacityMicromapIndices(Mesh.GetSubMesh(SubMeshIndex).IndexCount / 3) : nullptr)
+
+        if (FRHIBuffer* PlaceholderIndices = PlaceholderOpacityMicromap ? GetPlaceholderOpacityMicromapIndices(Mesh.GetSubMesh(SubMeshIndex).IndexCount / 3) : nullptr)
         {
             Mesh.SetRayTracingOpacityMicromap(SubMeshIndex, PlaceholderOpacityMicromap.Get(), PlaceholderIndices, EOpacityMicromapIndexFormat::uint32);
         }
     }
+}
+
+bool FRayTracingSceneBuilder::LinkCachedOpacityMicromap(FRHICommandList& CommandList, FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash, FMeshOpacityMicromaps& State)
+{
+    FLinkedOpacityMicromap Linked;
+    if (GRayTracingASCache && StructureCache.TryLoadOpacityMicromap(Mesh, SubMeshIndex, InputsHash, Linked))
+    {
+        LinkOpacityMicromap(Mesh, SubMeshIndex, Linked, State, LoadedThisFrame);
+        return true;
+    }
+
+    FOpacityMicromapBakeResult Result;
+    return GRayTracingOpacityMicromapCache && StructureCache.TryLoadOpacityMicromapBake(Mesh, SubMeshIndex, InputsHash, Result)
+        && LinkBakedOpacityMicromap(CommandList, Mesh, SubMeshIndex, InputsHash, Result, State, LoadedThisFrame);
+}
+
+bool FRayTracingSceneBuilder::LinkBakedOpacityMicromap(FRHICommandList& CommandList, FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash, const FOpacityMicromapBakeResult& Result, FMeshOpacityMicromaps& State, FBakedOpacityMicromaps& Counts)
+{
+    FLinkedOpacityMicromap Linked;
+    if (!FOpacityMicromapBaker::CreateOpacityMicromap(Result, Linked.Micromap, Linked.Indices, Linked.IndexFormat))
+    {
+        return false;
+    }
+
+    Linked.NumEntries               = static_cast<uint32>(Result.Entries.Size());
+    Linked.DataSizeInBytes          = static_cast<uint64>(Result.Data.Size());
+    Linked.NumMicroTriangles        = Result.NumMicroTriangles;
+    Linked.NumUnknownMicroTriangles = Result.NumUnknownMicroTriangles;
+
+    FString                                                      Key;
+    FAccelerationStructureSerializationHelper::FCreateAttachment CreateAttachment;
+
+    FAccelerationStructureCache* Cache = StructureCache.RegisterOpacityMicromap(Mesh, SubMeshIndex, InputsHash, Result, Linked, Key, CreateAttachment);
+    if (Cache && GRayTracingASCache)
+    {
+        SerializationHelper.RequestSerialize(CommandList, Linked.Micromap.Get(), *Cache, Key, CreateAttachment);
+    }
+
+    LinkOpacityMicromap(Mesh, SubMeshIndex, Linked, State, Counts);
+    return true;
+}
+
+void FRayTracingSceneBuilder::LinkOpacityMicromap(FMesh& Mesh, int32 SubMeshIndex, const FLinkedOpacityMicromap& Linked, FMeshOpacityMicromaps& State, FBakedOpacityMicromaps& Counts)
+{
+    Mesh.SetRayTracingOpacityMicromap(SubMeshIndex, Linked.Micromap.Get(), Linked.Indices.Get(), Linked.IndexFormat);
+
+    for (FBakedOpacityMicromaps* Baked : { &State.Totals, &Counts, &BakedInScene })
+    {
+        ++Baked->NumSubMeshes;
+        Baked->NumEntries               += Linked.NumEntries;
+        Baked->DataSizeInBytes          += Linked.DataSizeInBytes;
+        Baked->NumMicroTriangles        += Linked.NumMicroTriangles;
+        Baked->NumUnknownMicroTriangles += Linked.NumUnknownMicroTriangles;
+    }
+}
+
+void FRayTracingSceneBuilder::RelinkChangedOpacityMicromaps()
+{
+    for (const TSharedPtr<FMesh>& Mesh : MeshesToRelink)
+    {
+        if (const FMeshOpacityMicromaps* State = MeshOpacityMicromaps.Find(Mesh.Get()))
+        {
+            BakedInScene.NumSubMeshes             -= State->Totals.NumSubMeshes;
+            BakedInScene.NumEntries               -= State->Totals.NumEntries;
+            BakedInScene.DataSizeInBytes          -= State->Totals.DataSizeInBytes;
+            BakedInScene.NumMicroTriangles        -= State->Totals.NumMicroTriangles;
+            BakedInScene.NumUnknownMicroTriangles -= State->Totals.NumUnknownMicroTriangles;
+            MeshOpacityMicromaps.Remove(Mesh.Get());
+        }
+
+        LOG_INFO("[FRayTracingSceneBuilder]: The masks of the materials on '%s' changed, so its opacity micromaps are linked again", *Mesh->GetName());
+
+        StructureCache.UnregisterOpacityMicromaps(*Mesh);
+        HandledStructures.Remove(Mesh->GetRayTracingGeometry());
+        Mesh->ReleaseRayTracingResources();
+    }
+
+    MeshesToRelink.Clear();
 }
 
 void FRayTracingSceneBuilder::ReleaseRayTracingResources(FScene* Scene)
@@ -314,6 +486,9 @@ void FRayTracingSceneBuilder::ReleaseRayTracingResources(FScene* Scene)
 
     HandledStructures.Clear();
     BakedInScene = FBakedOpacityMicromaps();
+    MeshOpacityMicromaps.Clear();
+    MeshesToRelink.Clear();
+    StructureCache.UnregisterOpacityMicromaps();
 }
 
 void FRayTracingSceneBuilder::BuildSceneAccelerationData(FRHICommandList& CommandList, FFrameResources& Resources, FScene* Scene, bool bNeedBindlessData, bool bRayQueryInUse)
@@ -341,6 +516,11 @@ void FRayTracingSceneBuilder::BuildSceneAccelerationData(FRHICommandList& Comman
         PlaceholderOpacityMicromapCacheWrite = FPendingCacheWrite();
     }
 
+    RelinkChangedOpacityMicromaps();
+
+    TSet<FMesh*>                     MatchedMeshes;
+    TMap<FMesh*, TSharedPtr<FMesh>>  UnmatchedMeshes;
+
     TSet<FRHIRayTracingAccelerationStructure*> StructuresInScene;
     for (const FSceneStaticMesh* StaticMesh : Scene->GetStaticMeshes())
     {
@@ -349,7 +529,7 @@ void FRayTracingSceneBuilder::BuildSceneAccelerationData(FRHICommandList& Comman
         const bool bHadGeometry = Mesh.GetRayTracingGeometry() != nullptr;
         if (!bHadGeometry)
         {
-            LinkOpacityMicromaps(Mesh, *StaticMesh);
+            LinkOpacityMicromaps(CommandList, Mesh, *StaticMesh);
         }
 
         const bool bLoadedFromCache = !bHadGeometry && GRayTracingASCache && StructureCache.TryLoad(Mesh);
@@ -408,8 +588,23 @@ void FRayTracingSceneBuilder::BuildSceneAccelerationData(FRHICommandList& Comman
             bLinksEveryMaskedSubMesh &= !Material->HasAlphaMask() || Mesh.HasRayTracingOpacityMicromap(SubMeshIndex);
         }
 
+        // An instance whose materials mask differently from those its mesh's micromaps were linked for uses the alpha test instead
+        bool bMatchesOpacityMicromaps = true;
+        if (const FMeshOpacityMicromaps* MicromapState = MeshOpacityMicromaps.Find(&Mesh))
+        {
+            bMatchesOpacityMicromaps = MicromapState->MaterialsHash == HashMaterialMasks(*StaticMesh);
+            if (bMatchesOpacityMicromaps)
+            {
+                MatchedMeshes.Add(&Mesh);
+            }
+            else
+            {
+                UnmatchedMeshes.Add(&Mesh, StaticMesh->Mesh);
+            }
+        }
+
         const bool bMeshLinksMicromaps  = Mesh.HasRayTracingOpacityMicromaps();
-        const bool bUseOpacityMicromaps = bOpacityMicromapsActive && bMeshLinksMicromaps && bLinksEveryMaskedSubMesh;
+        const bool bUseOpacityMicromaps = bOpacityMicromapsActive && bMeshLinksMicromaps && bLinksEveryMaskedSubMesh && bMatchesOpacityMicromaps;
 
         uint32 HitGroupIndex = 0;
         if (uint32* ExistingIndex = Resources.RayTracingMeshToHitGroupIndex.Find(HitGroupKey))
@@ -496,6 +691,15 @@ void FRayTracingSceneBuilder::BuildSceneAccelerationData(FRHICommandList& Comman
         Resources.RayTracingGeometryInstances.Emplace(Instance);
     }
 
+    // A mesh no instance matches any more had its materials changed, so it's linked again next frame
+    UnmatchedMeshes.Foreach([this, &MatchedMeshes](FMesh* Mesh, const TSharedPtr<FMesh>& SharedMesh)
+    {
+        if (!MatchedMeshes.Contains(Mesh))
+        {
+            MeshesToRelink.Add(SharedMesh);
+        }
+    });
+
     STAT_SET(STAT_RT_Active,                  1);
     STAT_SET(STAT_RT_InstanceCount,           Resources.RayTracingGeometryInstances.Size());
     STAT_SET(STAT_RT_HitGroupCount,           Resources.RayTracingHitGroupBindings.Size());
@@ -554,6 +758,16 @@ void FRayTracingSceneBuilder::BuildSceneAccelerationData(FRHICommandList& Comman
             static_cast<unsigned long long>(BakedThisFrame.NumMicroTriangles));
 
         BakedThisFrame = FBakedOpacityMicromaps();
+    }
+
+    if (LoadedThisFrame.NumSubMeshes > 0)
+    {
+        LOG_INFO("[FRayTracingSceneBuilder]: Loaded opacity micromaps for %u sub-meshes from the cache with %u entries (%.2f MB), %.2f%% of their %llu micro-triangles unknown",
+            LoadedThisFrame.NumSubMeshes, LoadedThisFrame.NumEntries, double(LoadedThisFrame.DataSizeInBytes) / (1024.0 * 1024.0),
+            100.0 * double(LoadedThisFrame.NumUnknownMicroTriangles) / double(Math::Max<uint64>(LoadedThisFrame.NumMicroTriangles, 1)),
+            static_cast<unsigned long long>(LoadedThisFrame.NumMicroTriangles));
+
+        LoadedThisFrame = FBakedOpacityMicromaps();
     }
 
     if (CacheLoadsThisFrame > 0 || CacheMissesThisFrame > 0)
