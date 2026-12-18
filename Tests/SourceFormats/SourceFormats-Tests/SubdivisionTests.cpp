@@ -10,8 +10,9 @@
 #include <algorithm>
 #include <cmath>
 
-// Cages refined by Blender's Subdivision modifier, which refines with OpenSubdiv (write_subdivision_fixtures.py), refined again here and
-// compared vertex by vertex, face by face and UV by UV, matched by position since the two number their vertices differently
+// Cages refined by Blender's Subdivision modifier, which refines with OpenSubdiv (write_subdivision_fixtures.py), and by OpenSubdiv itself
+// for what Blender can't author (write_opensubdiv_fixtures.js), refined again here and compared vertex by vertex, face by face and UV by
+// UV, matched by position since each numbers its vertices its own way
 
 static constexpr double PositionTolerance = 1e-5;
 static constexpr double UVTolerance       = 1e-5;
@@ -125,11 +126,17 @@ static bool CompareCase(const FJsonValue& Case, const TArray<int32>& Holes, bool
     static const CHAR_T* const Schemes[]    = { TEXT("CatmullClark"), TEXT("Loop"), TEXT("Bilinear") };
     static const CHAR_T* const Boundaries[] = { TEXT("None"), TEXT("EdgeOnly"), TEXT("EdgeAndCorner") };
     static const CHAR_T* const Linear[]     = { TEXT("None"), TEXT("CornersOnly"), TEXT("CornersPlus1"), TEXT("CornersPlus2"), TEXT("Boundaries"), TEXT("All") };
+    static const CHAR_T* const Triangles[]  = { TEXT("CatmullClark"), TEXT("Smooth") };
+    static const CHAR_T* const Creasing[]   = { TEXT("Uniform"), TEXT("Chaikin") };
 
+    const FJsonValue*   TriangleRule = Case.Find(TEXT("triangleRule"));
+    const FJsonValue*   CreaseMethod = Case.Find(TEXT("creaseMethod"));
     FSubdivisionOptions Options;
     if (!ParseOption(Case.Find(TEXT("scheme"))->GetStringOr(TEXT("")), Schemes, 3, Options.Scheme) ||
         !ParseOption(Case.Find(TEXT("boundary"))->GetStringOr(TEXT("")), Boundaries, 3, Options.Boundary) ||
-        !ParseOption(Case.Find(TEXT("faceVaryingLinear"))->GetStringOr(TEXT("")), Linear, 6, Options.FaceVaryingLinear))
+        !ParseOption(Case.Find(TEXT("faceVaryingLinear"))->GetStringOr(TEXT("")), Linear, 6, Options.FaceVaryingLinear) ||
+        (TriangleRule && !ParseOption(TriangleRule->GetStringOr(TEXT("")), Triangles, 2, Options.TriangleRule)) ||
+        (CreaseMethod && !ParseOption(CreaseMethod->GetStringOr(TEXT("")), Creasing, 2, Options.CreaseMethod)))
     {
         OutDifference = TEXT("unknown options");
         return false;
@@ -148,10 +155,16 @@ static bool CompareCase(const FJsonValue& Case, const TArray<int32>& Holes, bool
     ReadInts(*Case.Find(TEXT("counts")), Cage.FaceVertexCounts);
     ReadInts(*Case.Find(TEXT("indices")), Cage.FaceVertexIndices);
     Cage.Holes = Holes;
+    if (const FJsonValue* CageHoles = Case.Find(TEXT("holes")))
+    {
+        TArray<int32> Authored;
+        ReadInts(*CageHoles, Authored);
+        Cage.Holes.Append(Authored);
+    }
 
     TArray<bool> ExpectedHoles;
     ExpectedHoles.Reset(Cage.FaceVertexCounts.Size(), false);
-    for (int32 Hole : Holes)
+    for (int32 Hole : Cage.Holes)
     {
         ExpectedHoles[Hole] = true;
     }
@@ -189,19 +202,24 @@ static bool CompareCase(const FJsonValue& Case, const TArray<int32>& Holes, bool
         }
     }
 
-    const FJsonValue& EdgeCreases = *Case.Find(TEXT("edgeCreases"));
-    for (int32 Index = 0; Index < EdgeCreases.Num(); ++Index)
+    // Blender's cases hold its creases, OpenSubdiv's the sharpness itself
+    const FJsonValue* EdgeCreases = Case.Find(TEXT("edgeCreases"));
+    const FJsonValue& Edges       = EdgeCreases ? *EdgeCreases : *Case.Find(TEXT("edgeSharpness"));
+    for (int32 Index = 0; Index < Edges.Num(); ++Index)
     {
-        Cage.CreaseEdges.Add(static_cast<int32>(EdgeCreases[Index][0].GetInt64Or(-1)));
-        Cage.CreaseEdges.Add(static_cast<int32>(EdgeCreases[Index][1].GetInt64Or(-1)));
-        Cage.CreaseSharpnesses.Add(CreaseToSharpness(EdgeCreases[Index][2].GetDoubleOr(0.0)));
+        const double Value = Edges[Index][2].GetDoubleOr(0.0);
+        Cage.CreaseEdges.Add(static_cast<int32>(Edges[Index][0].GetInt64Or(-1)));
+        Cage.CreaseEdges.Add(static_cast<int32>(Edges[Index][1].GetInt64Or(-1)));
+        Cage.CreaseSharpnesses.Add(EdgeCreases ? CreaseToSharpness(Value) : static_cast<float>(Value));
     }
 
-    const FJsonValue& VertexCreases = *Case.Find(TEXT("vertexCreases"));
-    for (int32 Index = 0; Index < VertexCreases.Num(); ++Index)
+    const FJsonValue* VertexCreases = Case.Find(TEXT("vertexCreases"));
+    const FJsonValue& Vertices      = VertexCreases ? *VertexCreases : *Case.Find(TEXT("vertexSharpness"));
+    for (int32 Index = 0; Index < Vertices.Num(); ++Index)
     {
-        Cage.Corners.Add(static_cast<int32>(VertexCreases[Index][0].GetInt64Or(-1)));
-        Cage.CornerSharpnesses.Add(CreaseToSharpness(VertexCreases[Index][1].GetDoubleOr(0.0)));
+        const double Value = Vertices[Index][1].GetDoubleOr(0.0);
+        Cage.Corners.Add(static_cast<int32>(Vertices[Index][0].GetInt64Or(-1)));
+        Cage.CornerSharpnesses.Add(VertexCreases ? CreaseToSharpness(Value) : static_cast<float>(Value));
     }
 
     FString Error;
@@ -247,7 +265,7 @@ static bool CompareCase(const FJsonValue& Case, const TArray<int32>& Holes, bool
     ReadInts(*Result.Find(TEXT("indices")), ExpectedIndices);
     if (Points.Size() != ExpectedPoints.Size() || Refiner.GetNumFaces() != ExpectedCounts.Size())
     {
-        OutDifference = FString::Printf(TEXT("%d points and %d faces where Blender has %d and %d"), Points.Size() / 3, Refiner.GetNumFaces(), ExpectedPoints.Size() / 3, ExpectedCounts.Size());
+        OutDifference = FString::Printf(TEXT("%d points and %d faces where the oracle has %d and %d"), Points.Size() / 3, Refiner.GetNumFaces(), ExpectedPoints.Size() / 3, ExpectedCounts.Size());
         return false;
     }
 
@@ -261,16 +279,29 @@ static bool CompareCase(const FJsonValue& Case, const TArray<int32>& Holes, bool
             Worst = Matches[Index] < 0 ? Index : Worst;
         }
 
-        OutDifference = FString::Printf(TEXT("a point is %g away from Blender's, such as its point %d at (%g, %g, %g)"), PositionError, Worst, ExpectedPoints[Worst * 3], ExpectedPoints[Worst * 3 + 1], ExpectedPoints[Worst * 3 + 2]);
+        OutDifference = FString::Printf(TEXT("a point is %g away from the oracle's, such as its point %d at (%g, %g, %g)"), PositionError, Worst, ExpectedPoints[Worst * 3], ExpectedPoints[Worst * 3 + 1], ExpectedPoints[Worst * 3 + 2]);
         return false;
     }
 
-    // Blender's faces in the refined numbering, each with its corners' UVs
+    // The oracle's faces in the refined numbering, each with its corners' UVs, and OpenSubdiv's which are holes
     TMap<FString, int32> ExpectedFaces;
+    TArray<int32>  ExpectedStarts;
     TArray<double> ExpectedUVs;
     if (UVIndices)
     {
         ReadVectors(*Result.Find(TEXT("uvs")), 2, ExpectedUVs);
+    }
+
+    TArray<bool> ExpectedFaceHoles;
+    if (const FJsonValue* ResultHoles = Result.Find(TEXT("holes")))
+    {
+        TArray<int32> Faces;
+        ReadInts(*ResultHoles, Faces);
+        ExpectedFaceHoles.Reset(ExpectedCounts.Size(), false);
+        for (int32 Face : Faces)
+        {
+            ExpectedFaceHoles[Face] = true;
+        }
     }
 
     TArray<int32> Corners;
@@ -282,7 +313,8 @@ static bool CompareCase(const FJsonValue& Case, const TArray<int32>& Holes, bool
             Corners[Corner] = Matches[ExpectedIndices[Start + Corner]];
         }
 
-        ExpectedFaces.Add(MakeFaceKey(Corners.Data(), Corners.Size()), Start);
+        ExpectedFaces.Add(MakeFaceKey(Corners.Data(), Corners.Size()), Face);
+        ExpectedStarts.Add(Start);
     }
 
     TArray<float> UVs;
@@ -306,11 +338,12 @@ static bool CompareCase(const FJsonValue& Case, const TArray<int32>& Holes, bool
         const int32* Found = ExpectedFaces.Find(MakeFaceKey(&Indices[Start], Counts[Face]));
         if (!Found)
         {
-            OutDifference = FString::Printf(TEXT("face %d isn't one of Blender's"), Face);
+            OutDifference = FString::Printf(TEXT("face %d isn't one of the oracle's"), Face);
             return false;
         }
 
-        if (Refiner.IsHole(Face) != ExpectedHoles[Refiner.GetBaseFaces()[Face]])
+        const bool bExpectedHole = ExpectedFaceHoles.IsEmpty() ? ExpectedHoles[Refiner.GetBaseFaces()[Face]] : ExpectedFaceHoles[*Found];
+        if (Refiner.IsHole(Face) != bExpectedHole)
         {
             OutDifference = FString::Printf(TEXT("face %d, from cage face %d, %s a hole"), Face, Refiner.GetBaseFaces()[Face], Refiner.IsHole(Face) ? TEXT("is") : TEXT("isn't"));
             return false;
@@ -318,11 +351,12 @@ static bool CompareCase(const FJsonValue& Case, const TArray<int32>& Holes, bool
 
         for (int32 Corner = 0; UVIndices && Corner < Counts[Face]; ++Corner)
         {
-            // Blender's corner at the same refined vertex
-            int32 ExpectedCorner = -1;
+            // The oracle's corner at the same refined vertex
+            const int32 ExpectedStart  = ExpectedStarts[*Found];
+            int32       ExpectedCorner = -1;
             for (int32 Other = 0; Other < Counts[Face]; ++Other)
             {
-                ExpectedCorner = Matches[ExpectedIndices[*Found + Other]] == Indices[Start + Corner] ? *Found + Other : ExpectedCorner;
+                ExpectedCorner = Matches[ExpectedIndices[ExpectedStart + Other]] == Indices[Start + Corner] ? ExpectedStart + Other : ExpectedCorner;
             }
 
             const int32 Value = Refiner.GetFaceVaryingIndices(0)[Start + Corner];
@@ -333,7 +367,7 @@ static bool CompareCase(const FJsonValue& Case, const TArray<int32>& Holes, bool
 
     if (UVError > UVTolerance)
     {
-        OutDifference = FString::Printf(TEXT("a UV is %g away from Blender's"), UVError);
+        OutDifference = FString::Printf(TEXT("a UV is %g away from the oracle's"), UVError);
         return false;
     }
 
@@ -361,6 +395,24 @@ bool Subdivision_Test()
             if (!bMatches)
             {
                 LOG_ERROR("%s: %s", *Cases[Index].Find(TEXT("name"))->GetStringOr(TEXT("")), *Difference);
+            }
+
+            TEST_EXPECT(bMatches);
+        }
+    }
+
+    TEST_SECTION(TEXT("Loop, Chaikin creases, the smooth triangle rule, holes and no boundary interpolation as OpenSubdiv itself refines them"));
+    {
+        FJsonValue Fixtures;
+        TEST_EXPECT(Json::LoadFromFile(GetSubdivisionFixturePath(TEXT("subdivision_opensubdiv.json")), Fixtures) && Fixtures.Find(TEXT("cases")));
+        const FJsonValue* Cases = Fixtures.Find(TEXT("cases"));
+        for (int32 Index = 0; Cases && Index < Cases->Num(); ++Index)
+        {
+            FString Difference;
+            const bool bMatches = CompareCase((*Cases)[Index], TArray<int32>(), false, Difference);
+            if (!bMatches)
+            {
+                LOG_ERROR("%s: %s", *(*Cases)[Index].Find(TEXT("name"))->GetStringOr(TEXT("")), *Difference);
             }
 
             TEST_EXPECT(bMatches);
