@@ -19,6 +19,7 @@
 #include "Engine/Assets/PrimitiveShapeMeshCache.h"
 #include "Engine/Resources/Material.h"
 #include "RHI/RHI.h"
+#include "RendererCore/MaterialSampler.h"
 #include "RendererCore/TextureFactory.h"
 #include "RendererCore/RenderSettings.h"
 #include "RendererCore/Interfaces/IRendererModule.h"
@@ -317,18 +318,7 @@ bool FEngine::Init()
     }
 
     // Create material sampler (Used for now by all materials)
-    FRHISamplerStateDesc SamplerDesc;
-    SamplerDesc.AddressU       = ESamplerMode::Wrap;
-    SamplerDesc.AddressV       = ESamplerMode::Wrap;
-    SamplerDesc.AddressW       = ESamplerMode::Wrap;
-    SamplerDesc.ComparisonFunc = EComparisonFunc::Unknown;
-    SamplerDesc.Filter         = ESamplerFilter::Anistrotopic;
-    SamplerDesc.MaxAnisotropy  = 16;
-    SamplerDesc.MaxLOD         = TNumericLimits<float>::Max();
-    SamplerDesc.MinLOD         = 0.0f;
-    SamplerDesc.MipLODBias     = 0.0f;
-
-    BaseMaterialSampler = RHI::CreateSamplerState(SamplerDesc);
+    BaseMaterialSampler = RHI::CreateSamplerState(MaterialSampler::GetDesc());
 
     BaseTexture = LoadBaseTexture(EngineContent::BaseTexture, TEXT("BaseTexture"), 255, 255, 255);
     BaseNormal  = LoadBaseTexture(EngineContent::BaseNormal, TEXT("BaseNormal"), 127, 127, 255);

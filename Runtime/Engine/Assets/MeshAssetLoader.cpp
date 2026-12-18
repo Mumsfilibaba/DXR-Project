@@ -14,7 +14,7 @@ TSharedPtr<FMesh> MeshAssetLoader::Load(const FAssetData& Asset, const FString& 
     }
 
     const FAssetChunkEntry* DataChunk   = Reader.FindChunk(AssetChunk::Data);
-    const uint64            ContentHash = (uint64(DataChunk->CRC) << 32) ^ DataChunk->Size;
+    const uint64            ContentHash = FAssetFile::GetContentHash(*DataChunk);
 
     if (!MeshAssets::Read(Payload, Data, OutError))
     {

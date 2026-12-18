@@ -4,6 +4,7 @@
 #include "Core/Misc/Paths.h"
 #include "RHI/RHI.h"
 #include "RHI/RHIDevice.h"
+#include "RendererCore/RayTracing/OpacityMicromapBakeInputs.h"
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Resources/Model.h"
 #include "Renderer/Passes/RayTracing/RayTracingStructureCache.h"
@@ -399,7 +400,7 @@ bool FRayTracingStructureCache::TryLoadOpacityMicromapBake(const FMesh& Mesh, in
         return false;
     }
 
-    const FString Key = CreateBakeKey(Mesh, SubMeshIndex, InputsHash);
+    const FString Key = OpacityMicromapBakeInputs::CreateKey(Mesh.GetAssetRef().GetGuid(), SubMeshIndex, InputsHash);
 
     TArray<uint8> Bytes;
     if (Directory->Backend->Load(FStringView(Key), Bytes) && FOpacityMicromapBaker::ReadResult(Bytes.Data(), static_cast<uint64>(Bytes.Size()), OutResult))
@@ -407,7 +408,7 @@ bool FRayTracingStructureCache::TryLoadOpacityMicromapBake(const FMesh& Mesh, in
         return true;
     }
 
-    RemoveOtherEntries(*Directory, GetBakeKeyPrefix(Mesh, SubMeshIndex), Key);
+    RemoveOtherEntries(*Directory, OpacityMicromapBakeInputs::GetKeyPrefix(Mesh.GetAssetRef().GetGuid(), SubMeshIndex), Key);
     return false;
 }
 
@@ -421,7 +422,7 @@ void FRayTracingStructureCache::StoreOpacityMicromapBake(const FMesh& Mesh, int3
 
     TArray<uint8> Bytes;
     FOpacityMicromapBaker::WriteResult(Result, Bytes);
-    Directory->Backend->Store(FStringView(CreateBakeKey(Mesh, SubMeshIndex, InputsHash)), Bytes);
+    Directory->Backend->Store(FStringView(OpacityMicromapBakeInputs::CreateKey(Mesh.GetAssetRef().GetGuid(), SubMeshIndex, InputsHash)), Bytes);
 }
 
 bool FRayTracingStructureCache::TryLoadOpacityMicromap(const FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash, FLinkedOpacityMicromap& OutLinked)
@@ -598,16 +599,6 @@ FString FRayTracingStructureCache::CreateSharedKey(const CHAR_T* Name) const
     Hash = HashValue(Hash, AdapterDesc.DriverVersion);
 
     return GetSharedKeyPrefix(Name) + FString::Printf(TEXT("%016llx"), static_cast<unsigned long long>(Hash));
-}
-
-FString FRayTracingStructureCache::GetBakeKeyPrefix(const FMesh& Mesh, int32 SubMeshIndex) const
-{
-    return Mesh.GetAssetRef().GetGuid().ToString() + FString::Printf(TEXT("-OMMBake%d-"), SubMeshIndex);
-}
-
-FString FRayTracingStructureCache::CreateBakeKey(const FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash) const
-{
-    return GetBakeKeyPrefix(Mesh, SubMeshIndex) + FString::Printf(TEXT("%016llx"), static_cast<unsigned long long>(InputsHash));
 }
 
 FString FRayTracingStructureCache::GetOpacityMicromapKeyPrefix(const FMesh& Mesh, int32 SubMeshIndex) const

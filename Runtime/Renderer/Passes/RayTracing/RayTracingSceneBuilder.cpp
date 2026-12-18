@@ -2,6 +2,7 @@
 #include "Core/Misc/ConsoleManager.h"
 #include "Core/Templates/TypeHash.h"
 #include "RHI/RHI.h"
+#include "RendererCore/RayTracing/OpacityMicromapBakeInputs.h"
 #include "Engine/Resources/Material.h"
 #include "Engine/Resources/Model.h"
 #include "Renderer/Shaders/MaterialBindless.h"
@@ -33,48 +34,6 @@ static FAutoConsoleVariableRef CVarRayTracingOpacityMicromaps(
     "them. When false, they fall back to the any-hit alpha test."),
     GRayTracingOpacityMicromaps);
 
-static int32 GRayTracingOpacityMicromapBakeMode = 0;
-static FAutoConsoleVariableRef CVarRayTracingOpacityMicromapBakeMode(
-    TEXT("Renderer.RayTracing.OpacityMicromaps.BakeMode"),
-    TEXT("How the opacity micromap bake tests micro-triangles against the texel cells of their opacity mask: 0 in compute, a thread per "
-    "micro-triangle walking its cells, 1 drawn with conservative rasterization, a pixel shader per cell. 1 falls back to 0 on devices "
-    "without conservative rasterization or pixel shader UAVs."),
-    GRayTracingOpacityMicromapBakeMode);
-
-static int32 GRayTracingOpacityMicromapMaxSubdivisionLevel = 6;
-static FAutoConsoleVariableRef CVarRayTracingOpacityMicromapMaxSubdivisionLevel(
-    TEXT("Renderer.RayTracing.OpacityMicromaps.MaxSubdivisionLevel"),
-    TEXT("The finest subdivision level opacity micromaps are baked at when a masked mesh is first ray traced: a triangle at level n is split "
-    "into 4^n micro-triangles, from 0 to 6."),
-    GRayTracingOpacityMicromapMaxSubdivisionLevel);
-
-static float GRayTracingOpacityMicromapTexelsPerMicroTriangle = 2.0f;
-static FAutoConsoleVariableRef CVarRayTracingOpacityMicromapTexelsPerMicroTriangle(
-    TEXT("Renderer.RayTracing.OpacityMicromaps.TexelsPerMicroTriangle"),
-    TEXT("Each triangle is baked at the level where one micro-triangle covers about this many texels of its opacity mask, up to the maximum "
-    "level. 0 bakes every triangle at the maximum level."),
-    GRayTracingOpacityMicromapTexelsPerMicroTriangle);
-
-static int32 GRayTracingOpacityMicromapStates = 4;
-static FAutoConsoleVariableRef CVarRayTracingOpacityMicromapStates(
-    TEXT("Renderer.RayTracing.OpacityMicromaps.States"),
-    TEXT("4 bakes opacity micromaps that leave micro-triangles crossing the mask's edge to the alpha test. 2 bakes micromaps without an "
-    "unknown state, which never run the alpha test but only approximate it, as UnknownPromotion decides."),
-    GRayTracingOpacityMicromapStates);
-
-static int32 GRayTracingOpacityMicromapUnknownPromotion = 0;
-static FAutoConsoleVariableRef CVarRayTracingOpacityMicromapUnknownPromotion(
-    TEXT("Renderer.RayTracing.OpacityMicromaps.UnknownPromotion"),
-    TEXT("What a micro-triangle crossing the mask's edge becomes in 2-state micromaps: 0 the side its centre is on, 1 opaque, 2 transparent."),
-    GRayTracingOpacityMicromapUnknownPromotion);
-
-static int32 GRayTracingOpacityMicromapMaxSizeKB = 512;
-static FAutoConsoleVariableRef CVarRayTracingOpacityMicromapMaxSizeKB(
-    TEXT("Renderer.RayTracing.OpacityMicromaps.MaxSizeKB"),
-    TEXT("The most data in KB a sub-mesh's opacity micromap may hold. Past it, the sub-mesh's finest triangles are baked a level coarser until "
-    "it fits. 0 for no limit."),
-    GRayTracingOpacityMicromapMaxSizeKB);
-
 static bool GRayTracingOpacityMicromapCache = true;
 static FAutoConsoleVariableRef CVarRayTracingOpacityMicromapCache(
     TEXT("Renderer.RayTracing.OpacityMicromaps.Cache"),
@@ -90,20 +49,20 @@ static FMaterial* GetSubMeshMaterial(const FSceneStaticMesh& StaticMesh, int32 S
     return Material ? Material.Get() : StaticMesh.GetMaterial().Get();
 }
 
-// The opacity the material's alpha test samples, which the micromap bake classifies against
-static FOpacityMicromapBakeMask GetOpacityMicromapBakeMask(const FMaterial& Material)
+// The material's alpha test as the micromap bake reads it
+static FOpacityMicromapBakeMaskDesc GetOpacityMicromapBakeMaskDesc(const FMaterial& Material)
 {
     const FMaterialTextureRoute& Route = Material.GetRoute(EMaterialScalar::Opacity);
 
-    FOpacityMicromapBakeMask Mask;
-    if (Route.IsRouted())
-    {
-        Mask.Texture = Material.GetTexture(Route.Slot);
-    }
-
-    Mask.Channel       = static_cast<uint32>(Route.Channel);
-    Mask.bInvert       = Route.bInvert;
-    Mask.OpacityFactor = Material.GetMaterialInfo().Opacity;
+    FOpacityMicromapBakeMaskDesc Mask;
+    Mask.bAlphaMask             = Material.HasAlphaMask();
+    Mask.TextureContentHash     = Route.IsRouted() ? Material.GetTextureContentHash(Route.Slot) : 0;
+    Mask.Slot                   = static_cast<uint32>(Route.Slot);
+    Mask.Channel                = static_cast<uint32>(Route.Channel);
+    Mask.bInvert                = Route.bInvert;
+    Mask.OpacityFactor          = Material.GetMaterialInfo().Opacity;
+    Mask.MaxSubdivisionLevel    = Material.GetOpacityMicromapMaxSubdivisionLevel();
+    Mask.TexelsPerMicroTriangle = Material.GetOpacityMicromapTexelsPerMicroTriangle();
 
     if (const FRHISamplerState* Sampler = Material.GetMaterialSampler())
     {
@@ -115,65 +74,36 @@ static FOpacityMicromapBakeMask GetOpacityMicromapBakeMask(const FMaterial& Mate
     return Mask;
 }
 
-static FOpacityMicromapBakeSettings GetOpacityMicromapBakeSettings()
-{
-    FOpacityMicromapBakeSettings Settings;
-    Settings.Format                 = GRayTracingOpacityMicromapStates == 2 ? EOpacityMicromapFormat::OC1_2State : EOpacityMicromapFormat::OC1_4State;
-    Settings.Mode                   = GRayTracingOpacityMicromapBakeMode == 1 ? EOpacityMicromapBakeMode::Raster : EOpacityMicromapBakeMode::Compute;
-    Settings.UnknownPromotion       = static_cast<EOpacityMicromapUnknownPromotion>(Math::Clamp(GRayTracingOpacityMicromapUnknownPromotion, 0, 2));
-    Settings.MaxSubdivisionLevel    = static_cast<uint32>(Math::Clamp(GRayTracingOpacityMicromapMaxSubdivisionLevel, 0, 6));
-    Settings.TexelsPerMicroTriangle = Math::Max(GRayTracingOpacityMicromapTexelsPerMicroTriangle, 0.0f);
-    Settings.MaxDataSizeInBytes     = static_cast<uint64>(Math::Max(GRayTracingOpacityMicromapMaxSizeKB, 0)) * 1024ull;
-    return Settings;
-}
-
-// Everything of a material that a bake of its sub-meshes reads
-static void HashOpacityMicromapMask(uint64& Hash, const FMaterial& Material)
-{
-    HashCombine(Hash, Material.HasAlphaMask());
-    if (!Material.HasAlphaMask())
-    {
-        return;
-    }
-
-    const FMaterialTextureRoute&   Route = Material.GetRoute(EMaterialScalar::Opacity);
-    const FOpacityMicromapBakeMask Mask  = GetOpacityMicromapBakeMask(Material);
-
-    HashCombine(Hash, Route.IsRouted() ? Material.GetTextureContentHash(Route.Slot) : 0ull);
-    HashCombine(Hash, Route.Slot);
-    HashCombine(Hash, Mask.Channel);
-    HashCombine(Hash, Mask.bInvert);
-    HashCombine(Hash, Mask.OpacityFactor);
-    HashCombine(Hash, Mask.AddressU);
-    HashCombine(Hash, Mask.AddressV);
-    HashCombine(Hash, Mask.Filter);
-    HashCombine(Hash, Material.GetOpacityMicromapMaxSubdivisionLevel());
-    HashCombine(Hash, Material.GetOpacityMicromapTexelsPerMicroTriangle());
-}
-
-// The key a sub-mesh's bake is cached under: everything the bake reads, or zero when part of it has no content hash to stand for it
-static uint64 HashOpacityMicromapInputs(const FMesh& Mesh, int32 SubMeshIndex, const FMaterial& Material, const FOpacityMicromapBakeSettings& Settings)
+// The opacity the material's alpha test samples, which the micromap bake classifies against
+static FOpacityMicromapBakeMask GetOpacityMicromapBakeMask(const FMaterial& Material, const FOpacityMicromapBakeMaskDesc& Desc)
 {
     const FMaterialTextureRoute& Route = Material.GetRoute(EMaterialScalar::Opacity);
-    if (!Mesh.IsAsset() || Mesh.GetContentHash() == 0 || !Route.IsRouted() || Material.GetTextureContentHash(Route.Slot) == 0)
+
+    FOpacityMicromapBakeMask Mask;
+    if (Route.IsRouted())
+    {
+        Mask.Texture = Material.GetTexture(Route.Slot);
+    }
+
+    Mask.Channel       = Desc.Channel;
+    Mask.bInvert       = Desc.bInvert;
+    Mask.OpacityFactor = Desc.OpacityFactor;
+    Mask.AddressU      = Desc.AddressU;
+    Mask.AddressV      = Desc.AddressV;
+    Mask.Filter        = Desc.Filter;
+    return Mask;
+}
+
+// The key a sub-mesh's bake is cached under, or zero when the mesh didn't come from an asset
+static uint64 HashOpacityMicromapInputs(const FMesh& Mesh, int32 SubMeshIndex, const FOpacityMicromapBakeMaskDesc& Mask, const FOpacityMicromapBakeSettings& Settings)
+{
+    if (!Mesh.IsAsset())
     {
         return 0;
     }
 
     const FSubMesh& SubMesh = Mesh.GetSubMesh(SubMeshIndex);
-
-    uint64 Hash = 0;
-    HashCombine(Hash, FOpacityMicromapBaker::Version);
-    HashCombine(Hash, Mesh.GetContentHash());
-    HashCombine(Hash, SubMesh.StartIndex);
-    HashCombine(Hash, SubMesh.IndexCount);
-    HashOpacityMicromapMask(Hash, Material);
-    HashCombine(Hash, Settings.Format);
-    HashCombine(Hash, Settings.UnknownPromotion);
-    HashCombine(Hash, Settings.MaxSubdivisionLevel);
-    HashCombine(Hash, Settings.TexelsPerMicroTriangle);
-    HashCombine(Hash, Settings.MaxDataSizeInBytes);
-    return Hash != 0 ? Hash : 1;
+    return OpacityMicromapBakeInputs::HashInputs(Mesh.GetContentHash(), SubMesh.StartIndex, SubMesh.IndexCount, Mask, Settings);
 }
 
 // The mask state of an instance's materials, which must match the state its mesh's micromaps were linked for
@@ -183,7 +113,7 @@ static uint64 HashMaterialMasks(const FSceneStaticMesh& StaticMesh)
     for (int32 SubMeshIndex = 0; SubMeshIndex < StaticMesh.Mesh->GetNumSubMeshes(); ++SubMeshIndex)
     {
         const FMaterial* Material = GetSubMeshMaterial(StaticMesh, SubMeshIndex);
-        HashOpacityMicromapMask(Hash, *Material);
+        OpacityMicromapBakeInputs::HashMask(Hash, GetOpacityMicromapBakeMaskDesc(*Material));
 
         const FMaterialTextureRoute& Route = Material->GetRoute(EMaterialScalar::Opacity);
         HashCombine(Hash, Material->HasAlphaMask() && Route.IsRouted() ? Material->GetTexture(Route.Slot).Get() : nullptr);
@@ -328,7 +258,7 @@ void FRayTracingSceneBuilder::LinkOpacityMicromaps(FRHICommandList& CommandList,
     State.MaterialsHash = HashMaterialMasks(StaticMesh);
     State.SubMeshViews.Resize(Mesh.GetNumSubMeshes());
 
-    const FOpacityMicromapBakeSettings Settings = GetOpacityMicromapBakeSettings();
+    const FOpacityMicromapBakeSettings Settings = OpacityMicromapBakeInputs::GetSettings();
 
     TArray<FOpacityMicromapBakeRequest> Requests;
     TArray<int32>                       RequestSubMeshes;
@@ -341,7 +271,8 @@ void FRayTracingSceneBuilder::LinkOpacityMicromaps(FRHICommandList& CommandList,
             continue;
         }
 
-        const uint64 InputsHash = HashOpacityMicromapInputs(Mesh, SubMeshIndex, *Material, Settings);
+        const FOpacityMicromapBakeMaskDesc MaskDesc   = GetOpacityMicromapBakeMaskDesc(*Material);
+        const uint64                       InputsHash = HashOpacityMicromapInputs(Mesh, SubMeshIndex, MaskDesc, Settings);
         if (InputsHash != 0 && LinkCachedOpacityMicromap(CommandList, Mesh, SubMeshIndex, InputsHash, State))
         {
             continue;
@@ -352,17 +283,8 @@ void FRayTracingSceneBuilder::LinkOpacityMicromaps(FRHICommandList& CommandList,
         FOpacityMicromapBakeRequest& Request = Requests.Emplace();
         Request.FirstIndex   = SubMesh.StartIndex;
         Request.NumTriangles = SubMesh.IndexCount / 3;
-        Request.Mask         = GetOpacityMicromapBakeMask(*Material);
-
-        if (Material->GetOpacityMicromapMaxSubdivisionLevel() >= 0)
-        {
-            Request.MaxSubdivisionLevel = static_cast<uint32>(Material->GetOpacityMicromapMaxSubdivisionLevel());
-        }
-
-        if (Material->GetOpacityMicromapTexelsPerMicroTriangle() >= 0.0f)
-        {
-            Request.TexelsPerMicroTriangle = Material->GetOpacityMicromapTexelsPerMicroTriangle();
-        }
+        Request.Mask         = GetOpacityMicromapBakeMask(*Material, MaskDesc);
+        OpacityMicromapBakeInputs::ApplyOverrides(MaskDesc, Request.MaxSubdivisionLevel, Request.TexelsPerMicroTriangle);
 
         RequestSubMeshes.Add(SubMeshIndex);
         RequestInputsHashes.Add(InputsHash);

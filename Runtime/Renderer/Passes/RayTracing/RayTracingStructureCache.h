@@ -122,8 +122,6 @@ private:
     FString GetKeyPrefix(const FMesh& Mesh) const;
     FString GetSharedKeyPrefix(const CHAR_T* Name) const;
     FString CreateSharedKey(const CHAR_T* Name) const;
-    FString GetBakeKeyPrefix(const FMesh& Mesh, int32 SubMeshIndex) const;
-    FString CreateBakeKey(const FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash) const;
     FString GetOpacityMicromapKeyPrefix(const FMesh& Mesh, int32 SubMeshIndex) const;
     FString CreateOpacityMicromapKey(const FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash) const;
 

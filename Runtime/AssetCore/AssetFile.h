@@ -63,6 +63,9 @@ struct ASSETCORE_API FAssetFile
 
     static constexpr const CHAR_T* FileExtension = TEXT(".dxrasset");
 
+    /** @return Returns a hash standing for a chunk's bytes, from its CRC and size, which caches key what was built from the chunk by */
+    NODISCARD static uint64 GetContentHash(const FAssetChunkEntry& Chunk);
+
     /** @return Returns the chunk id as its four characters, for messages */
     NODISCARD static FString ChunkIdToString(uint32 Id);
 };

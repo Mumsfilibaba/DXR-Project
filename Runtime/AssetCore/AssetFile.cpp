@@ -67,6 +67,11 @@ static uint32 ComputeHeaderCRC(const FAssetFileHeader& Header, const FAssetChunk
     return CRC32::Generate(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
 }
 
+uint64 FAssetFile::GetContentHash(const FAssetChunkEntry& Chunk)
+{
+    return (uint64(Chunk.CRC) << 32) ^ Chunk.Size;
+}
+
 FString FAssetFile::ChunkIdToString(uint32 Id)
 {
     const ANSICHAR Characters[5] =

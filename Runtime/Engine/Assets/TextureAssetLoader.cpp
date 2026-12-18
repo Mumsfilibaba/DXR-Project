@@ -28,7 +28,7 @@ TSharedPtr<FTexture> TextureAssetLoader::Load(const FAssetData& Asset, const FSt
     }
 
     const FAssetChunkEntry* DataChunk   = Reader.FindChunk(AssetChunk::Data);
-    const uint64            ContentHash = (uint64(DataChunk->CRC) << 32) ^ DataChunk->Size;
+    const uint64            ContentHash = FAssetFile::GetContentHash(*DataChunk);
 
     if (!TextureAssets::Read(Payload, Texture, OutError))
     {
