@@ -675,10 +675,10 @@ bool OpenEXR_Test()
         TEST_EXPECT(Float.Header.Channels[0].Type == EEXRPixelType::Float && MatchesFixture(Float, 1.0e-6f));
     }
 
-    TEST_SECTION(TEXT("RLE, ZIPS, ZIP and PIZ files decode to the same samples as the uncompressed copy, in half and in float"));
+    TEST_SECTION(TEXT("RLE, ZIPS, ZIP, PIZ and ZSTD files decode to the same samples as the uncompressed copy, in half and in float"));
     {
         const CHAR_T* Depths[] = { TEXT("half"), TEXT("float") };
-        const CHAR_T* Codecs[] = { TEXT("rle"), TEXT("zips"), TEXT("zip"), TEXT("piz") };
+        const CHAR_T* Codecs[] = { TEXT("rle"), TEXT("zips"), TEXT("zip"), TEXT("piz"), TEXT("zstd") };
         for (const CHAR_T* Depth : Depths)
         {
             FEXRImage Uncompressed;
@@ -702,7 +702,7 @@ bool OpenEXR_Test()
     TEST_SECTION(TEXT("Noise, with more distinct values than PIZ's 14-bit wavelet takes, decodes the same in every lossless codec"));
     {
         const CHAR_T* Depths[] = { TEXT("half"), TEXT("float") };
-        const CHAR_T* Codecs[] = { TEXT("rle"), TEXT("zips"), TEXT("zip"), TEXT("piz") };
+        const CHAR_T* Codecs[] = { TEXT("rle"), TEXT("zips"), TEXT("zip"), TEXT("piz"), TEXT("zstd") };
         for (const CHAR_T* Depth : Depths)
         {
             FEXRImage Uncompressed;
@@ -849,9 +849,11 @@ bool OpenEXR_Test()
         TEST_EXPECT(Stored.Size() == 4 && Stored[0] == 2.71875f && Stored[3] == 2.71875f);
     }
 
-    TEST_SECTION(TEXT("ZSTD chunks as OpenEXR 3.5 writes them decode, with and without differences, with subsampled channels and in a tile"));
+    TEST_SECTION(TEXT("ZSTD chunks laid out as OpenEXR 3.5's encoder does decode, with and without differences, subsampled, uint and tiled"));
     {
-        // ZSTD holds one line per chunk; a tile holds all its lines in one, its 2-byte rows for every line before its 4-byte rows
+        // OpenEXR writes images in format 2, with differences, as the *_zstd.exr fixtures are; these add format 1, which it keeps for deep
+        // data, and the subsampled and uint channels the fixtures lack. ZSTD holds one line per chunk; a tile holds all its lines in one,
+        // its 2-byte rows for every line before its 4-byte rows
         for (bool bDelta : { false, true })
         {
             FEXRWriter Writer;
@@ -895,7 +897,7 @@ bool OpenEXR_Test()
         const int32 RoundedDown[] = { 69, 37, 34, 18, 17, 9, 8, 4, 4, 2, 2, 1, 1, 1 };
         const int32 RoundedUp[]   = { 69, 37, 35, 19, 18, 10, 9, 5, 5, 3, 3, 2, 2, 1, 1, 1 };
 
-        for (const CHAR_T* Codec : { TEXT("none"), TEXT("zip") })
+        for (const CHAR_T* Codec : { TEXT("none"), TEXT("zip"), TEXT("zstd") })
         {
             FEXRImage Image;
             FString   Error;
