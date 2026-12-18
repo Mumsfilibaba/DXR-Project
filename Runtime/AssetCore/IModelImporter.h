@@ -17,6 +17,12 @@ enum class EMeshImportFlags : uint8
     /** Look beside a material's base colour for maps the source doesn't name, such as a _Translucency map */
     FindCompanionMaps   = BIT(5),
 
+    /** Keep what the source marks as a proxy or a guide, such as USD's proxy and guide purposes, which are otherwise left out */
+    KeepProxiesAndGuides = BIT(6),
+
+    /** Keep what the source marks invisible, which is otherwise left out */
+    KeepInvisible       = BIT(7),
+
     Default = ForceLeftHanded | FindCompanionMaps
 };
 

@@ -1369,8 +1369,35 @@ private:
             return true;
         }
 
+        // An invisible prim hides everything under it; a proxy or a guide, or one its purpose's visibility hides, is left out on its own,
+        // its node kept only for children that are shown
+        const bool bKeepInvisible = (Flags & EMeshImportFlags::KeepInvisible) != EMeshImportFlags::None;
+        if (!bKeepInvisible && IsImageable(Path) && GetToken(Path + TEXT(".visibility"), TEXT("inherited")) == TEXT("invisible"))
+        {
+            ++NumInvisible;
+            return true;
+        }
+
+        const FString Purpose = ComputePurpose(Path);
+        bool bShown = true;
+        if ((Purpose == TEXT("proxy") || Purpose == TEXT("guide")) && (Flags & EMeshImportFlags::KeepProxiesAndGuides) == EMeshImportFlags::None)
+        {
+            ++NumProxiesAndGuides;
+            bShown = false;
+        }
+        else if (Purpose == TEXT("render") && !bKeepInvisible && ComputePurposeVisibility(Path, Purpose) == TEXT("invisible"))
+        {
+            ++NumInvisible;
+            bShown = false;
+        }
+
         if (TypeName == TEXT("PointInstancer"))
         {
+            if (!bShown)
+            {
+                return true;
+            }
+
             ++NumInstancers;
             return ConvertInstancer(Path, Parent, ParentWorld, OutError);
         }
@@ -1413,7 +1440,11 @@ private:
             }
         }
 
-        if (TypeName == TEXT("Mesh"))
+        if (!bShown)
+        {
+            // Left out, and counted above
+        }
+        else if (TypeName == TEXT("Mesh"))
         {
             if (!ConvertMesh(Path, Node, OutError))
             {
@@ -1497,6 +1528,17 @@ private:
                 {
                     return false;
                 }
+            }
+        }
+
+        // A prim left out whose children were too leaves no node
+        const int32 OwnNodes = Looker == &LookerNode ? 2 : 1;
+        if (!bShown && Scene.Nodes.Size() == NodeIndex + OwnNodes)
+        {
+            Scene.Nodes.Pop();
+            if (OwnNodes == 2)
+            {
+                Scene.Nodes.Pop();
             }
         }
 
@@ -2485,6 +2527,47 @@ private:
         }
 
         return IsKindA(Kind->Strings[0], bGroup ? FString(TEXT("group")) : FString(TEXT("model")));
+    }
+
+    // UsdGeomImageable's rules: a prim is imageable when its concrete type is; its purpose is its own authored one, or else its nearest
+    // imageable ancestor's, or else default; a purpose's visibility is the nearest authored one up its ancestors, or else visible, a guide's
+    // invisible
+    bool IsImageable(const FString& Path) const
+    {
+        const FUSDTypedSchema* Type = USDSchemas::FindTypedSchema(GetPrimToken(Path, TEXT("typeName")));
+        return Type && Type->bConcrete && HasWord(Type->Bases, FString(TEXT("Imageable")));
+    }
+
+    FString ComputePurpose(const FString& Path) const
+    {
+        for (FString Current = Path; !Current.IsEmpty() && Current != TEXT("/"); Current = GetParentPath(Current))
+        {
+            if (IsImageable(Current) && USD::FindSpec(Stage, Current + TEXT(".purpose")))
+            {
+                const FString Purpose = GetToken(Current + TEXT(".purpose"), TEXT(""));
+                if (!Purpose.IsEmpty())
+                {
+                    return Purpose;
+                }
+            }
+        }
+
+        return FString(TEXT("default"));
+    }
+
+    FString ComputePurposeVisibility(const FString& Path, const FString& Purpose) const
+    {
+        const FString Attribute = FString(TEXT(".")) + Purpose + TEXT("Visibility");
+        for (FString Current = Path; !Current.IsEmpty() && Current != TEXT("/"); Current = GetParentPath(Current))
+        {
+            const FString Visibility = IsImageable(Current) ? GetToken(Current + Attribute, TEXT("")) : FString();
+            if (!Visibility.IsEmpty())
+            {
+                return Visibility;
+            }
+        }
+
+        return FString(Purpose == TEXT("guide") ? TEXT("invisible") : TEXT("inherited"));
     }
 
     // The API schemas a prim has as its prim definition lists them
@@ -3896,6 +3979,8 @@ private:
     int64 TotalInstances       = 0;
     int32 NumOtherLights       = 0;
     int32 NumOtherGprims       = 0;
+    int32 NumProxiesAndGuides  = 0;
+    int32 NumInvisible         = 0;
     int32 NumSubdivisionMeshes = 0;
 
     /** @brief The prims being converted belong to a prototype, so they're imported whatever their specifier and never placed */
@@ -3937,6 +4022,16 @@ bool FUSDConverter::Convert(FString& OutError)
     if (NumOtherLights > 0)
     {
         Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d geometry lights, mesh lights, plugin lights or light filters, which a later step imports, so their light is left out"), *Filename, NumOtherLights));
+    }
+
+    if (NumProxiesAndGuides > 0)
+    {
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d proxies or guides, which are left out unless the import keeps them"), *Filename, NumProxiesAndGuides));
+    }
+
+    if (NumInvisible > 0)
+    {
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d invisible prims, which are left out with what's under them unless the import keeps them"), *Filename, NumInvisible));
     }
 
     if (NumOtherGprims > 0)

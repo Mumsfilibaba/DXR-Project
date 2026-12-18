@@ -28,6 +28,10 @@ struct FModelImportSettings
     /** @brief Look beside each material's base colour for maps the source doesn't name, such as a _Translucency map */
     bool bFindCompanionMaps = true;
 
+    /** @brief Keep what the source marks as a proxy or a guide, such as USD's proxy and guide purposes, and what it marks invisible */
+    bool bKeepProxiesAndGuides = false;
+    bool bKeepInvisible        = false;
+
     /** @brief Compress the textures to the BCn format their use calls for */
     bool bCompressTextures = true;
 

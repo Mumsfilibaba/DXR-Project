@@ -1,0 +1,38 @@
+{
+ "Guide": {
+  "purpose": "guide",
+  "shown": false
+ },
+ "HiddenBody": {
+  "purpose": "default",
+  "shown": false
+ },
+ "Plain": {
+  "purpose": "default",
+  "shown": true
+ },
+ "ProxyBody": {
+  "purpose": "proxy",
+  "shown": false
+ },
+ "RenderBody": {
+  "purpose": "render",
+  "shown": true
+ },
+ "RenderHiddenBody": {
+  "purpose": "render",
+  "shown": false
+ },
+ "RenderInsideProxy": {
+  "purpose": "render",
+  "shown": true
+ },
+ "RenderShownAgain": {
+  "purpose": "render",
+  "shown": true
+ },
+ "UnderUntyped": {
+  "purpose": "default",
+  "shown": true
+ }
+}

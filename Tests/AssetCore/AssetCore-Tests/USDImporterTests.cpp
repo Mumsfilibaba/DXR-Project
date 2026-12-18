@@ -1149,6 +1149,38 @@ def Xform "Rig"
         TEST_EXPECT(FindNode(Scene, TEXT("Hair")) >= 0 && Scene.Nodes[FindNode(Scene, TEXT("Hair"))].Mesh < 0);
     }
 
+    TEST_SECTION(TEXT("Purpose and visibility as UsdGeomImageable computes them: proxies, guides and what's invisible left out unless the import keeps them"));
+    {
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/");
+        FJsonValue    Expected;
+        TEST_EXPECT(Json::LoadFromFile(Fixtures + TEXT("purposes.results.json"), Expected) && Expected.NumMembers() == 9);
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("purposes.usda")), EMeshImportFlags::Default, Scene, Error));
+        for (int32 Member = 0; Member < Expected.NumMembers(); ++Member)
+        {
+            const int32 Node   = FindNode(Scene, *Expected.GetMemberName(Member));
+            const bool  bShown = Node >= 0 && Scene.Nodes[Node].Mesh >= 0;
+            const bool  bWant  = Expected.GetMemberValue(Member).Find(TEXT("shown"))->GetBoolOr(false);
+            if (bShown != bWant)
+            {
+                LOG_ERROR("%s is %s", *Expected.GetMemberName(Member), bShown ? TEXT("shown") : TEXT("left out"));
+            }
+
+            TEST_EXPECT(bShown == bWant);
+        }
+
+        // Nodes left out with nothing shown under them go; the proxy's node stays for the render mesh inside it
+        TEST_EXPECT(FindNode(Scene, TEXT("Hidden")) < 0 && FindNode(Scene, TEXT("Guide")) < 0 && FindNode(Scene, TEXT("Proxy")) >= 0);
+        TEST_EXPECT(Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("proxies or guides")); }));
+        TEST_EXPECT(Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("invisible")); }));
+
+        FImportScene Kept;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("purposes.usda")), EMeshImportFlags::Default | EMeshImportFlags::KeepProxiesAndGuides | EMeshImportFlags::KeepInvisible, Kept, Error));
+        TEST_EXPECT(Kept.Meshes.Size() == 9);
+    }
+
     TEST_SECTION(TEXT("Gprims become the meshes OpenUSD's GeomUtil makes for Hydra, on their axes, sized as authored"));
     {
         FImportScene  Scene;

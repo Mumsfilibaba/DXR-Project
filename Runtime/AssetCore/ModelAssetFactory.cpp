@@ -204,6 +204,8 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         !ReadBool(Value, TEXT("ApplyScaleFactor"), Settings.bApplyScaleFactor, OutError) ||
         !ReadBool(Value, TEXT("RecalculateTangents"), Settings.bRecalculateTangents, OutError) ||
         !ReadBool(Value, TEXT("FindCompanionMaps"), Settings.bFindCompanionMaps, OutError) ||
+        !ReadBool(Value, TEXT("KeepProxiesAndGuides"), Settings.bKeepProxiesAndGuides, OutError) ||
+        !ReadBool(Value, TEXT("KeepInvisible"), Settings.bKeepInvisible, OutError) ||
         !ReadBool(Value, TEXT("CompressTextures"), Settings.bCompressTextures, OutError))
     {
         return false;
@@ -258,6 +260,8 @@ FJsonValue FModelAssetFactory::WriteSettings(const FModelImportSettings& Setting
     Value.AddMember(TEXT("ApplyScaleFactor"), FJsonValue(Settings.bApplyScaleFactor));
     Value.AddMember(TEXT("RecalculateTangents"), FJsonValue(Settings.bRecalculateTangents));
     Value.AddMember(TEXT("FindCompanionMaps"), FJsonValue(Settings.bFindCompanionMaps));
+    Value.AddMember(TEXT("KeepProxiesAndGuides"), FJsonValue(Settings.bKeepProxiesAndGuides));
+    Value.AddMember(TEXT("KeepInvisible"), FJsonValue(Settings.bKeepInvisible));
     Value.AddMember(TEXT("CompressTextures"), FJsonValue(Settings.bCompressTextures));
     Value.AddMember(TEXT("MaxTextureResolution"), FJsonValue(Settings.MaxTextureResolution));
     Value.AddMember(TEXT("BlendAsMask"), FJsonValue(Settings.bBlendAsMask));
@@ -423,6 +427,16 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     if (Settings.bFindCompanionMaps)
     {
         Flags |= EMeshImportFlags::FindCompanionMaps;
+    }
+
+    if (Settings.bKeepProxiesAndGuides)
+    {
+        Flags |= EMeshImportFlags::KeepProxiesAndGuides;
+    }
+
+    if (Settings.bKeepInvisible)
+    {
+        Flags |= EMeshImportFlags::KeepInvisible;
     }
 
     FImportScene Scene;
