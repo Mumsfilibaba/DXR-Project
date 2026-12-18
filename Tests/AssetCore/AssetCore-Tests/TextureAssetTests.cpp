@@ -630,6 +630,18 @@ bool TextureAsset_Test()
         TEST_EXPECT(!Texture.Mips.IsEmpty() && Texture.Mips[0].Data[(5 * 37 + 3) * 4 + 2] == ((3 * 7 + 5 * 13 + 2 * 61 + 5) & 255));
 
         TEST_EXPECT(BuildOne(Factory, Fixtures + TEXT("/grey8.tif"), FJsonValue(), Texture) && Texture.Usage == ETextureUsage::Single && Texture.Format == ETextureFormat::R8_UNorm);
+
+        // RockySoil's albedo, LZW with the horizontal predictor, imports exactly as its PNG twin does; the AO and roughness PNGs hold other pixels
+        // than their TIFFs
+        FJsonValue Settings = MakeSettings(TEXT("GenerateMips"), FJsonValue(false));
+        for (const CHAR_T* Name : { TEXT("RockySoil_Albedo") })
+        {
+            FTextureAssetData Png;
+            const FString     Base = Paths::GetEngineDir() + TEXT("/Assets/Textures/") + Name;
+            TEST_EXPECT(BuildOne(Factory, Base + TEXT(".tif"), Settings, Texture) && BuildOne(Factory, Base + TEXT(".png"), Settings, Png));
+            TEST_EXPECT(Texture.Format == Png.Format && Texture.Mips.Size() == 1 && Png.Mips.Size() == 1 && Texture.Mips[0].Data.Size() == Png.Mips[0].Data.Size() &&
+                Memory::Memcmp(Texture.Mips[0].Data.Data(), Png.Mips[0].Data.Data(), Png.Mips[0].Data.Size()) == 0);
+        }
     }
 
     TEST_SECTION(TEXT("Settings that aren't valid fail the import, naming the source"));

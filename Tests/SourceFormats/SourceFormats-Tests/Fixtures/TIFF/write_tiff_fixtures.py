@@ -21,6 +21,13 @@ FIXTURES = {
     'rgba8':       (('R', 'G', 'B', 'A'), lambda: pattern8(4), {'oiio:UnassociatedAlpha': 1}),
     'rgba8_assoc': (('R', 'G', 'B', 'A'), lambda: pattern8(4), {}),
     'rgb8_strips': (('R', 'G', 'B'), lambda: pattern8(3), {'tiff:RowsPerStrip': 4}),
+    'rgb8_lzw':          (('R', 'G', 'B'), lambda: pattern8(3), {'compression': 'lzw'}),
+    'rgba8_lzw':         (('R', 'G', 'B', 'A'), lambda: pattern8(4), {'compression': 'lzw', 'oiio:UnassociatedAlpha': 1}),
+    'grey8_lzw_strips':  (('Y',), lambda: pattern8(1), {'compression': 'lzw', 'tiff:RowsPerStrip': 4}),
+    'rgb8_zip':          (('R', 'G', 'B'), lambda: pattern8(3), {'compression': 'zip'}),
+    'greyalpha8_zip':    (('Y', 'A'), lambda: pattern8(2), {'compression': 'zip', 'oiio:UnassociatedAlpha': 1}),
+    'rgb8_packbits':     (('R', 'G', 'B'), lambda: pattern8(3), {'compression': 'packbits'}),
+    'rgba8_packbits':    (('R', 'G', 'B', 'A'), lambda: pattern8(4), {'compression': 'packbits', 'oiio:UnassociatedAlpha': 1}),
 }
 
 folder, names = sys.argv[1], sys.argv[2:] or list(FIXTURES)
@@ -30,7 +37,7 @@ for name in names:
     spec = oiio.ImageSpec(WIDTH, HEIGHT, len(channels), oiio.TypeDesc(oiio.BASETYPE.UINT8) if pixels.dtype == np.uint8 else oiio.TypeDesc(pixels.dtype.name))
     spec.channelnames = channels
     spec.alpha_channel = channels.index('A') if 'A' in channels else -1
-    spec.attribute('compression', 'none')
+    spec.attribute('compression', attributes.get('compression', 'none'))
     spec.attribute('tiff:write_exif', 0)
     spec.attribute('DateTime', '2026:12:18 00:00:00')
     for key, value in attributes.items():

@@ -1,6 +1,7 @@
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Templates/NumericLimits.h"
+#include "SourceFormats/Compression.h"
 #include "SourceFormats/TIFF.h"
 
 // After the TIFF 6.0 specification (Adobe, 1992), and the BigTIFF and later compression and predictor extensions as libtiff reads them
@@ -26,7 +27,19 @@ static constexpr uint16 TagTileWidth           = 322;
 static constexpr uint16 TagExtraSamples        = 338;
 static constexpr uint16 TagSampleFormat        = 339;
 
-static constexpr uint32 CompressionNone = 1;
+static constexpr uint32 CompressionNone        = 1;
+static constexpr uint32 CompressionLZW         = 5;
+static constexpr uint32 CompressionDeflate     = 8;
+static constexpr uint32 CompressionPackBits    = 32773;
+static constexpr uint32 CompressionOldDeflate  = 32946;
+
+static constexpr uint32 PredictorNone       = 1;
+static constexpr uint32 PredictorHorizontal = 2;
+
+static constexpr uint32 LZWClear    = 256;
+static constexpr uint32 LZWEnd      = 257;
+static constexpr uint32 LZWFirst    = 258;
+static constexpr uint32 LZWMaxCodes = 4096;
 
 static constexpr uint32 PhotometricMinIsWhite = 0;
 static constexpr uint32 PhotometricMinIsBlack = 1;
@@ -313,10 +326,207 @@ static bool ReadPage(const FTIFFFile& File, const TArray<FTIFFField>& Fields, FT
     return true;
 }
 
-// What this reader decodes so far: uncompressed chunky strips of 8-bit unsigned samples, grey or RGB with an alpha among the extra samples
+// Reads codes of a growing width, the highest bit first, or the lowest first for old-style LZW
+class FLZWBitReader
+{
+public:
+    FLZWBitReader(const uint8* InData, uint64 InSize, bool bInLowFirst)
+        : Data(InData)
+        , Size(InSize)
+        , bLowFirst(bInLowFirst)
+    {
+    }
+
+    // The next code, or End once the data runs out, as libtiff takes a missing end code
+    uint32 Read(uint32 NumBits)
+    {
+        if (Position + NumBits > Size * 8)
+        {
+            return LZWEnd;
+        }
+
+        uint32 Code = 0;
+        for (uint32 Bit = 0; Bit < NumBits; ++Bit, ++Position)
+        {
+            const uint32 Value = bLowFirst ? (Data[Position / 8] >> (Position % 8)) & 1u : (Data[Position / 8] >> (7 - Position % 8)) & 1u;
+            Code |= bLowFirst ? Value << Bit : Value << (NumBits - 1 - Bit);
+        }
+
+        return Code;
+    }
+
+private:
+    const uint8* Data;
+    uint64       Size;
+    bool         bLowFirst;
+    uint64       Position = 0;
+};
+
+// TIFF's LZW, as libtiff's LZWDecode: codes from 9 bits to 12, the width growing one code early, and the old-style variant libtiff once
+// wrote, its codes the lowest bit first and growing on time, told by its first two bytes. The table holds each string as its prefix code
+// and last byte
+static bool DecodeLZW(const uint8* Data, uint64 Size, uint8* Output, uint64 Capacity, uint64& OutWritten)
+{
+    const bool    bOldStyle = Size >= 2 && Data[0] == 0 && (Data[1] & 1) != 0;
+    FLZWBitReader Reader(Data, Size, bOldStyle);
+
+    uint16 Prefixes[LZWMaxCodes];
+    uint8  Suffixes[LZWMaxCodes];
+    uint8  Firsts[LZWMaxCodes];
+    uint16 Lengths[LZWMaxCodes];
+    for (uint32 Code = 0; Code < 256; ++Code)
+    {
+        Prefixes[Code] = 0;
+        Suffixes[Code] = static_cast<uint8>(Code);
+        Firsts[Code]   = static_cast<uint8>(Code);
+        Lengths[Code]  = 1;
+    }
+
+    uint32 Next     = LZWFirst;
+    uint32 Width    = 9;
+    uint32 Previous = LZWMaxCodes;
+    OutWritten = 0;
+    while (OutWritten < Capacity)
+    {
+        const uint32 Code = Reader.Read(Width);
+        if (Code == LZWEnd)
+        {
+            break;
+        }
+
+        if (Code == LZWClear)
+        {
+            Next     = LZWFirst;
+            Width    = 9;
+            Previous = LZWMaxCodes;
+            continue;
+        }
+
+        // A code one past the table is the previous string and its own first byte
+        if (Code > Next || Code >= LZWMaxCodes || (Code == Next && Previous == LZWMaxCodes) || (Code >= LZWFirst - 2 && Code < LZWFirst))
+        {
+            return false;
+        }
+
+        if (Previous != LZWMaxCodes && Next < LZWMaxCodes)
+        {
+            Prefixes[Next] = static_cast<uint16>(Previous);
+            Suffixes[Next] = Code == Next ? Firsts[Previous] : Firsts[Code];
+            Firsts[Next]   = Firsts[Previous];
+            Lengths[Next]  = static_cast<uint16>(Lengths[Previous] + 1);
+            ++Next;
+        }
+
+        // The string, written from its end back; one longer than what's left is cut
+        const uint32 Length = Lengths[Code];
+        uint32       Walk   = Code;
+        for (uint32 Index = Length; Index > 0; --Index)
+        {
+            if (OutWritten + Index - 1 < Capacity)
+            {
+                Output[OutWritten + Index - 1] = Suffixes[Walk];
+            }
+
+            Walk = Prefixes[Walk];
+        }
+
+        OutWritten = Math::Min<uint64>(OutWritten + Length, Capacity);
+        Previous   = Code;
+
+        const uint32 Grow = bOldStyle ? Next : Next + 1;
+        if (Width < 12 && Grow >= (1u << Width))
+        {
+            ++Width;
+        }
+    }
+
+    return true;
+}
+
+// PackBits: a count n from 0 to 127 copies n + 1 bytes, from -1 to -127 repeats the next byte 1 - n times, and -128 does nothing
+static void DecodePackBits(const uint8* Data, uint64 Size, uint8* Output, uint64 Capacity, uint64& OutWritten)
+{
+    uint64 Read = 0;
+    OutWritten = 0;
+    while (Read < Size && OutWritten < Capacity)
+    {
+        const int32 Count = static_cast<int8>(Data[Read++]);
+        if (Count >= 0)
+        {
+            const uint64 Bytes = Math::Min<uint64>(Math::Min<uint64>(uint64(Count) + 1, Size - Read), Capacity - OutWritten);
+            Memory::Memcpy(Output + OutWritten, Data + Read, Bytes);
+            Read       += uint64(Count) + 1;
+            OutWritten += Bytes;
+        }
+        else if (Count != -128 && Read < Size)
+        {
+            const uint64 Bytes = Math::Min<uint64>(uint64(1 - Count), Capacity - OutWritten);
+            Memory::Memset(Output + OutWritten, Data[Read++], Bytes);
+            OutWritten += Bytes;
+        }
+    }
+}
+
+// A strip or tile's bytes, uncompressed, into a buffer sized for the whole block: at least Needed bytes have to come out
+static bool DecompressBlock(uint32 Compression, const uint8* Data, uint64 Size, TArray<uint8>& InOutBlock, uint64 Needed)
+{
+    uint64 Written = 0;
+    switch (Compression)
+    {
+        case CompressionNone:
+            Written = Math::Min<uint64>(Size, uint64(InOutBlock.Size()));
+            Memory::Memcpy(InOutBlock.Data(), Data, Written);
+            break;
+
+        case CompressionLZW:
+            if (!DecodeLZW(Data, Size, InOutBlock.Data(), uint64(InOutBlock.Size()), Written))
+            {
+                return false;
+            }
+
+            break;
+
+        case CompressionDeflate:
+        case CompressionOldDeflate:
+            if (!Inflate::DecompressZlib(Data, Size, InOutBlock.Data(), uint64(InOutBlock.Size()), &Written))
+            {
+                return false;
+            }
+
+            break;
+
+        case CompressionPackBits:
+            DecodePackBits(Data, Size, InOutBlock.Data(), uint64(InOutBlock.Size()), Written);
+            break;
+
+        default:
+            return false;
+    }
+
+    return Written >= Needed;
+}
+
+// The horizontal predictor: each sample stored as the difference from the same channel of the pixel before it in the row
+static void UndoHorizontalPredictor(const FTIFFPage& Page, uint8* Rows, int64 NumRows, int64 RowBytes)
+{
+    const int64 Stride = Page.SamplesPerPixel;
+    for (int64 Row = 0; Row < NumRows; ++Row)
+    {
+        uint8* Samples = Rows + Row * RowBytes;
+        for (int64 Index = Stride; Index < Page.Width * Stride; ++Index)
+        {
+            Samples[Index] = static_cast<uint8>(Samples[Index] + Samples[Index - Stride]);
+        }
+    }
+}
+
+// What this reader decodes so far: chunky strips of 8-bit unsigned samples, uncompressed or in LZW, Deflate or PackBits with or without the
+// horizontal predictor, grey or RGB with an alpha among the extra samples
 static bool CheckSupported(const FTIFFPage& Page, FString& OutError)
 {
-    if (Page.Compression != CompressionNone)
+    const uint32 Compression = Page.Compression;
+    if (Compression != CompressionNone && Compression != CompressionLZW && Compression != CompressionDeflate && Compression != CompressionOldDeflate &&
+        Compression != CompressionPackBits)
     {
         const CHAR_T* Name = GetCompressionName(Page.Compression);
         OutError = Name ? FString::Printf(TEXT("it uses %s compression, which this reader doesn't read yet"), Name) :
@@ -334,6 +544,13 @@ static bool CheckSupported(const FTIFFPage& Page, FString& OutError)
     {
         OutError = FString::Printf(TEXT("its samples are %u-bit %s, which this reader doesn't read yet"), Page.BitsPerSample,
             Page.SampleFormat == 3 ? TEXT("floats") : (Page.SampleFormat == 2 ? TEXT("signed integers") : TEXT("integers")));
+        return false;
+    }
+
+    if (Page.Predictor != PredictorNone && Page.Predictor != PredictorHorizontal)
+    {
+        OutError = Page.Predictor == 3 ? FString(TEXT("it uses the floating-point predictor, which this reader doesn't read yet")) :
+                                         FString::Printf(TEXT("it uses predictor %u, which isn't one TIFF defines"), Page.Predictor);
         return false;
     }
 
@@ -436,6 +653,9 @@ bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutIma
         return false;
     }
 
+    // Each strip decompressed into a buffer of all its rows, the last strip's rows past the image ignored
+    TArray<uint8> Block;
+    Block.Resize(static_cast<int32>(int64(Page.RowsPerStrip) * RowBytes));
     OutImage.Pixels.Resize(static_cast<int32>(Page.Width * Page.Height * 4));
     for (uint64 Strip = 0; Strip < NumStrips; ++Strip)
     {
@@ -443,15 +663,20 @@ bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutIma
         const int64  NumRows  = Math::Min<int64>(static_cast<int64>(Page.RowsPerStrip), Page.Height - FirstRow);
         const uint64 Offset   = Page.Offsets[static_cast<int32>(Strip)];
         const uint64 Bytes    = Page.ByteCounts[static_cast<int32>(Strip)];
-        if (Offset > Size || Bytes > Size - Offset || Bytes < uint64(NumRows * RowBytes))
+        if (Offset > Size || Bytes > Size - Offset || !DecompressBlock(Page.Compression, Data + Offset, Bytes, Block, uint64(NumRows * RowBytes)))
         {
-            OutError = FString::Printf(TEXT("strip %llu holds %llu bytes where its %lld rows need %lld"), Strip, Bytes, NumRows, NumRows * RowBytes);
+            OutError = FString::Printf(TEXT("strip %llu's %llu bytes don't hold the %lld its %lld rows need"), Strip, Bytes, NumRows * RowBytes, NumRows);
             return false;
+        }
+
+        if (Page.Predictor == PredictorHorizontal)
+        {
+            UndoHorizontalPredictor(Page, Block.Data(), NumRows, RowBytes);
         }
 
         for (int64 Row = 0; Row < NumRows; ++Row)
         {
-            ConvertRow(Page, Data + Offset + Row * RowBytes, OutImage.Pixels.Data() + (FirstRow + Row) * Page.Width * 4);
+            ConvertRow(Page, Block.Data() + Row * RowBytes, OutImage.Pixels.Data() + (FirstRow + Row) * Page.Width * 4);
         }
     }
 

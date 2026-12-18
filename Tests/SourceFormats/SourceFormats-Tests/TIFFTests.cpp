@@ -247,6 +247,58 @@ static void SetField(FTestPage& Page, const FTestField& Field)
     Page.Fields.Add(Field);
 }
 
+// TIFF's LZW with every byte its own code, which a decoder must take as any other stream: the width grows from 9 bits to 12 as the decoder's
+// table fills, one code early, or on time for old-style LZW, whose codes also go the lowest bit first, and a clear code starts it over
+static TArray<uint8> EncodeLiteralLZW(const TArray<uint8>& Bytes, bool bOldStyle)
+{
+    TArray<uint8> Output;
+    uint64        Position = 0;
+    const auto    Write    = [&](uint32 Code, uint32 Width)
+    {
+        for (uint32 Bit = 0; Bit < Width; ++Bit, ++Position)
+        {
+            if (Position / 8 >= uint64(Output.Size()))
+            {
+                Output.Add(0);
+            }
+
+            const uint32 Value = bOldStyle ? (Code >> Bit) & 1u : (Code >> (Width - 1 - Bit)) & 1u;
+            Output[static_cast<int32>(Position / 8)] |= static_cast<uint8>(bOldStyle ? Value << (Position % 8) : Value << (7 - Position % 8));
+        }
+    };
+
+    uint32 Next  = 258;
+    uint32 Width = 9;
+    bool   bFirst = true;
+    Write(256, Width);
+    for (const uint8 Byte : Bytes)
+    {
+        // Clear well before the table's last code, as encoders do
+        if (Next >= 4000)
+        {
+            Write(256, Width);
+            Next   = 258;
+            Width  = 9;
+            bFirst = true;
+        }
+
+        Write(Byte, Width);
+        if (!bFirst)
+        {
+            ++Next;
+        }
+
+        bFirst = false;
+        if (Width < 12 && (bOldStyle ? Next : Next + 1) >= (1u << Width))
+        {
+            ++Width;
+        }
+    }
+
+    Write(257, Width);
+    return Output;
+}
+
 static bool ReadBytes(const TArray<uint8>& Bytes, FTIFFImage& OutImage, FString& OutError)
 {
     return TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, OutImage, OutError);
@@ -305,14 +357,61 @@ bool TIFF_Test()
         TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ Extra }), Image, Error) && HasPixel(Image, 0, 1, 2, 3, 4) && Image.NumChannels == 4);
     }
 
+    TEST_SECTION(TEXT("LZW, Deflate and PackBits with and without the horizontal predictor, in one strip or several"));
+    {
+        FTIFFImage Image;
+        FString    Error;
+        TEST_EXPECT(ReadFixture(TEXT("rgb8_lzw.tif"), Image, Error) && MatchesPattern8(Image, 3, false));
+        TEST_EXPECT(ReadFixture(TEXT("rgba8_lzw.tif"), Image, Error) && MatchesPattern8(Image, 4, false));
+        TEST_EXPECT(ReadFixture(TEXT("grey8_lzw_strips.tif"), Image, Error) && MatchesPattern8(Image, 1, false));
+        TEST_EXPECT(ReadFixture(TEXT("rgb8_zip.tif"), Image, Error) && MatchesPattern8(Image, 3, false));
+        TEST_EXPECT(ReadFixture(TEXT("greyalpha8_zip.tif"), Image, Error) && MatchesPattern8(Image, 2, false));
+        TEST_EXPECT(ReadFixture(TEXT("rgb8_packbits.tif"), Image, Error) && MatchesPattern8(Image, 3, false));
+        TEST_EXPECT(ReadFixture(TEXT("rgba8_packbits.tif"), Image, Error) && MatchesPattern8(Image, 4, false));
+
+        // 80 x 64 grey bytes, more codes than 12 bits hold, as LZW and as old-style LZW, without a predictor
+        TArray<uint8> Grey;
+        for (int32 Index = 0; Index < 80 * 64; ++Index)
+        {
+            Grey.Add(static_cast<uint8>((Index * 37) >> 3));
+        }
+
+        for (const bool bOldStyle : { false, true })
+        {
+            FTestPage Page = MakePage(80, 64, 1, 1, EncodeLiteralLZW(Grey, bOldStyle));
+            Page.Fields.Add(MakeField(259, { 5 }));
+            bool bSame = ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Image.Pixels.Size() == Grey.Size() * 4;
+            for (int32 Index = 0; bSame && Index < Grey.Size(); ++Index)
+            {
+                bSame = Image.Pixels[Index * 4] == Grey[Index] && Image.Pixels[Index * 4 + 3] == 255;
+            }
+
+            TEST_EXPECT(bSame);
+        }
+
+        // PackBits: three literals, a run of five, a no-op and a run of two
+        FTestPage PackBits = MakePage(10, 1, 1, 1, { 2, 1, 2, 3, 0xFC, 9, 0x80, 0xFF, 7 });
+        PackBits.Fields.Add(MakeField(259, { 32773 }));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(true).Write({ PackBits }), Image, Error) && HasPixel(Image, 2, 3, 3, 3, 255) && HasPixel(Image, 7, 9, 9, 9, 255) && HasPixel(Image, 9, 7, 7, 7, 255));
+
+        // A strip whose data stops short is refused
+        FTestPage Short = MakePage(10, 1, 1, 1, { 2, 1, 2, 3 });
+        Short.Fields.Add(MakeField(259, { 32773 }));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Short }), Image, Error) && Error.Contains(TEXT("strip 0's 4 bytes")));
+    }
+
     TEST_SECTION(TEXT("What isn't read yet, and files that aren't valid, are refused naming why"));
     {
         FTIFFImage Image;
         FString    Error;
 
         FTestPage Page = MakePage(1, 1, 1, 1, { 1 });
-        SetField(Page, MakeField(259, { 5 }));
-        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("LZW")));
+        SetField(Page, MakeField(259, { 7 }));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("JPEG")));
+        SetField(Page, MakeField(259, { 1 }));
+        SetField(Page, MakeField(317, { 3 }));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("floating-point predictor")));
+        SetField(Page, MakeField(317, { 1 }));
         SetField(Page, MakeField(259, { 34676 }));
         TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("LogLuv")));
 
@@ -335,7 +434,7 @@ bool TIFF_Test()
         TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Mixed }), Image, Error) && Error.Contains(TEXT("differs between samples")));
 
         TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ MakePage(1, 1, 4, 5, { 1, 2, 3, 4 }) }), Image, Error) && Error.Contains(TEXT("photometric interpretation is 5")));
-        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ MakePage(2, 2, 1, 1, { 1, 2, 3 }) }), Image, Error) && Error.Contains(TEXT("strip 0 holds 3 bytes")));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ MakePage(2, 2, 1, 1, { 1, 2, 3 }) }), Image, Error) && Error.Contains(TEXT("strip 0's 3 bytes")));
 
         FTestPage OnlyThumbnail = MakePage(1, 1, 1, 1, { 1 });
         OnlyThumbnail.Fields.Add(MakeField(254, { 1 }, TypeLong));
