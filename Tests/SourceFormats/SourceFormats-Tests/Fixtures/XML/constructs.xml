@@ -1,0 +1,23 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<!-- a comment before the root -->
+<!DOCTYPE materialx [
+  <!ELEMENT materialx ANY>
+  <!ATTLIST materialx version CDATA "1.39">
+]>
+<?processing instruction?>
+<materialx version="1.39" xmlns:xi="http://www.w3.org/2001/XInclude" colorspace = 'lin_rec709'>
+  <xi:include href="other.mtlx" />
+  <nodegraph name="NG_one">
+    <image name="Image" type="color3">
+      <input name="file" type="filename" value="a&amp;b &lt;c&gt; &quot;d&quot; &apos;e&apos; &#65;&#x42;&#x20AC;&#128512;.png" />
+      <input name="multi" type="string" value="line one
+line two&#10;three&#9;tab" />
+    </image>
+    <output name="out" type="color3" nodename="Image"/>
+    text before <![CDATA[<raw> & ]] stuff]]> text after &amp; more
+    <!-- inner comment --><?pi inside?>tail
+  </nodegraph>
+  <empty></empty>
+  <unicode name="åäö" value="€"/>
+</materialx>
+<!-- trailing comment -->

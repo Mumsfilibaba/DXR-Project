@@ -1,0 +1,137 @@
+{
+ "name": "materialx",
+ "attributes": [
+  [
+   "xmlns:xi",
+   "http://www.w3.org/2001/XInclude"
+  ],
+  [
+   "version",
+   "1.39"
+  ],
+  [
+   "colorspace",
+   "lin_rec709"
+  ]
+ ],
+ "text": "\n  \n  \n  \n  \n",
+ "children": [
+  {
+   "name": "xi:include",
+   "attributes": [
+    [
+     "href",
+     "other.mtlx"
+    ]
+   ],
+   "text": "",
+   "children": []
+  },
+  {
+   "name": "nodegraph",
+   "attributes": [
+    [
+     "name",
+     "NG_one"
+    ]
+   ],
+   "text": "\n    \n    \n    text before <raw> & ]] stuff text after & more\n    tail\n  ",
+   "children": [
+    {
+     "name": "image",
+     "attributes": [
+      [
+       "name",
+       "Image"
+      ],
+      [
+       "type",
+       "color3"
+      ]
+     ],
+     "text": "\n      \n      \n    ",
+     "children": [
+      {
+       "name": "input",
+       "attributes": [
+        [
+         "name",
+         "file"
+        ],
+        [
+         "type",
+         "filename"
+        ],
+        [
+         "value",
+         "a&b <c> \"d\" 'e' AB€😀.png"
+        ]
+       ],
+       "text": "",
+       "children": []
+      },
+      {
+       "name": "input",
+       "attributes": [
+        [
+         "name",
+         "multi"
+        ],
+        [
+         "type",
+         "string"
+        ],
+        [
+         "value",
+         "line one line two\nthree\ttab"
+        ]
+       ],
+       "text": "",
+       "children": []
+      }
+     ]
+    },
+    {
+     "name": "output",
+     "attributes": [
+      [
+       "name",
+       "out"
+      ],
+      [
+       "type",
+       "color3"
+      ],
+      [
+       "nodename",
+       "Image"
+      ]
+     ],
+     "text": "",
+     "children": []
+    }
+   ]
+  },
+  {
+   "name": "empty",
+   "attributes": [],
+   "text": "",
+   "children": []
+  },
+  {
+   "name": "unicode",
+   "attributes": [
+    [
+     "name",
+     "åäö"
+    ],
+    [
+     "value",
+     "€"
+    ]
+   ],
+   "text": "",
+   "children": []
+  }
+ ]
+}

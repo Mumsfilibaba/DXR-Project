@@ -9,3 +9,4 @@ bool DDS_Test();
 bool TIFF_Test();
 bool USD_Test();
 bool NURBS_Test();
+bool XML_Test();
