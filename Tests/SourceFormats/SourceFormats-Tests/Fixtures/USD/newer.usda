@@ -1,0 +1,22 @@
+#usda 1.1
+# Splines, animation blocks and array edits, which OpenUSD 26.03 reads but normalizes, so the test checks the structure read instead of a dump
+def "A"
+{
+    double s.spline = {
+        bezier,
+        pre: held,
+        post: sloped(0.5),
+        loop: (0, 10, 1, 2, 3.5),
+        1: 5; post held,
+        2: 7 & 8; pre (0.5, 1); post curve (0.5, 1, autoEase); { string note = "k" },
+        3: 9; post linear,
+    }
+    float b = AnimationBlock
+    int[] c = edit [
+        append 4; prepend [0]
+        write 9 to [0]; erase [1]
+        insert 7 at [2]
+        minsize 3; resize 5 fill 1; maxsize 10
+    ]
+    float3[] d = edit [ append (1, 2, 3) ]
+}

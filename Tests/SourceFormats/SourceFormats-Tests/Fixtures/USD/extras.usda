@@ -1,0 +1,95 @@
+#usda 1.0
+(
+    /* A block comment before the layer's metadata */
+    "Layer comment"; // a semicolon ends a statement too
+    framesPerSecond = 30
+    renderSettingsPrimPath = "/Render"
+)
+
+# Values of every remaining type, relative paths and unsorted samples
+def "Values" (
+    add apiSchemas = ["CollectionAPI:a"]
+    reorder apiSchemas = ["CollectionAPI:a"]
+    customData = {
+        dictionary inner = {
+            string 'quoted key' = "escapes: \x41\101\t\"\\"
+        }
+        uchar small = 255
+        int2 pair = (-1, 2)
+    }
+    instanceable = true
+)
+{
+    uchar u8 = 200; uint u32 = 4000000000; half3 h3 = (0.1, -2, 65504)
+    int2 i2 = (1, -2); int3 i3 = (1, 2, 3); int4 i4 = (1, 2, 3, 4)
+    double2 d2 = (0.5, 1.5); float4 f4 = (1, 2, 3, 4); half2 h2 = (1, 2); half4 h4 = (1, 2, 3, 4)
+    double4 d4 = (1, 2, 3, 4)
+    matrix2d m2 = ((1, 2), (3, 4))
+    matrix3d m3 = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+    frame4d frame = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))
+    quatd qd = (1, 0, 0, 0)
+    quath qh = (0.5, 0.5, 0.5, 0.5)
+    normal3f[] normals = [(0, 1, 0), (0, 0, 1)]
+    vector3d[] vectors = [(1, 2, 3)]
+    color4f[] colors = [(1, 0, 0, 1)]
+    texCoord3f[] uvw = [(0, 0, 1)]
+    point3d[] points = [(1e-5, -1E+3, .5)]
+    string[] names = ["a", 'b', """c"""]
+    asset escaped = @@@a\@@@b@@@
+    pathExpression expression = "/World//*"
+    float[] blocked.timeSamples = {
+        24: [3],
+        1: [1, 2],
+        12: None,
+    }
+    double later = 2
+    double later.timeSamples = {
+        5: 1,
+    }
+    config float older = 1
+    rel relative = <../Values.u8>
+    rel sibling = [<Child>, <.u32>]
+    float connected.connect = [<Child.outputs:out>, <../Values.f4>]
+
+    def "Child"
+    {
+        token outputs:out
+    }
+}
+
+class "_Base"
+{
+    int value = 1
+}
+
+over "Variants" (
+    inherits = <_Base>
+    specializes = </_Base>
+    prepend references = [@./ref.usda@</Ref> (offset = 3; scale = 2), </Values>]
+    prepend payload = @./payload.usda@</Payload> (offset = -1)
+    delete variantSets = "removed"
+    prepend variantSets = ["outer"]
+    variants = {
+        string outer = "one"
+    }
+)
+{
+    variantSet "outer" = {
+        "one" (
+            prepend variantSets = "inner"
+        ) {
+            variantSet "inner" = {
+                "deep" {
+                    over "Nested"
+                    {
+                        float x = 1
+                    }
+                }
+            }
+
+            custom double y = 2
+        }
+        "two" {
+        }
+    }
+}

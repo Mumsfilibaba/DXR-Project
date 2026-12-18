@@ -1,0 +1,971 @@
+{
+ "/": {
+  "fields": {
+   "comment": "A layer comment",
+   "customLayerData": {
+    "dict": {
+     "author": "fixture",
+     "nested": {
+      "dict": {
+       "count": 3.0,
+       "weights": [
+        0.5,
+        150.0,
+        "-inf"
+       ]
+      }
+     }
+    }
+   },
+   "defaultPrim": "World",
+   "documentation": "A layer's documentation,\nover two lines with a \"quote\"",
+   "endTimeCode": 24.0,
+   "metersPerUnit": 0.01,
+   "primChildren": [
+    "World",
+    "_class_Ground",
+    "Overrides"
+   ],
+   "startTimeCode": 1.0,
+   "subLayerOffsets": [
+    {
+     "offset": 2.0,
+     "scale": 0.5
+    },
+    {
+     "offset": 0.0,
+     "scale": 1.0
+    }
+   ],
+   "subLayers": [
+    "./sub/one.usda",
+    "./sub/two@@.usda"
+   ],
+   "timeCodesPerSecond": 24.0,
+   "upAxis": "Z"
+  },
+  "type": "pseudoRoot"
+ },
+ "/Overrides": {
+  "fields": {
+   "permission": {
+    "enum": "PermissionPublic"
+   },
+   "prefixSubstitutions": {
+    "dict": {
+     "$ASSET": "./assets"
+    }
+   },
+   "properties": [
+    "config_value",
+    "loose",
+    "counted"
+   ],
+   "references": {
+    "listOp": {
+     "deletedItems": [
+      {
+       "reference": {
+        "asset": "./gone.usda",
+        "offset": 0.0,
+        "prim": "",
+        "scale": 1.0
+       }
+      }
+     ],
+     "explicit": false
+    }
+   },
+   "relocates": {
+    "relocates": [
+     [
+      "/World/Old",
+      "/World/New"
+     ]
+    ]
+   },
+   "specializes": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/A"
+      },
+      {
+       "path": "/B"
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierOver"
+   },
+   "symmetryFunction": ""
+  },
+  "type": "prim"
+ },
+ "/Overrides.config_value": {
+  "fields": {
+   "custom": true,
+   "default": "c",
+   "displayUnit": {
+    "unit": "cm"
+   },
+   "permission": {
+    "enum": "PermissionPrivate"
+   },
+   "typeName": "string",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Overrides.counted": {
+  "fields": {
+   "custom": false,
+   "customData": {
+    "dict": {
+     "deeper": {
+      "dict": {
+       "names": [
+        "x",
+        "y"
+       ]
+      }
+     }
+    }
+   },
+   "default": 5.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Overrides.loose": {
+  "fields": {
+   "custom": false,
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "relationship"
+ },
+ "/World": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      "MaterialBindingAPI"
+     ]
+    }
+   },
+   "customData": {
+    "dict": {
+     "flag": true,
+     "mode": "fast",
+     "tint": [
+      0.25,
+      0.5,
+      1.0
+     ]
+    }
+   },
+   "kind": "assembly",
+   "primChildren": [
+    "Ground",
+    "Looks"
+   ],
+   "primOrder": [
+    "Looks",
+    "Ground"
+   ],
+   "properties": [
+    "xformOp:translate",
+    "xformOp:rotateXYZ",
+    "xformOpOrder",
+    "material:binding"
+   ],
+   "propertyOrder": [
+    "xformOp:translate"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform",
+   "variantSelection": {
+    "dict": {
+     "shading": "red"
+    }
+   },
+   "variantSetChildren": [
+    "shading"
+   ],
+   "variantSetNames": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      "shading"
+     ]
+    }
+   }
+  },
+  "type": "prim"
+ },
+ "/World.material:binding": {
+  "fields": {
+   "bindMaterialAs": "strongerThanDescendants",
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/World/Looks/Red"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/World.material:binding[/World/Looks/Red]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/World.xformOp:rotateXYZ": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      1.0,
+      [
+       0.0,
+       0.0,
+       0.0
+      ]
+     ],
+     [
+      12.5,
+      [
+       0.0,
+       90.0,
+       0.0
+      ]
+     ],
+     [
+      24.0,
+      {
+       "block": true
+      }
+     ]
+    ]
+   },
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World.xformOp:translate": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    2.5,
+    -3.0
+   ],
+   "typeName": "double3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World.xformOpOrder": {
+  "fields": {
+   "custom": false,
+   "default": [
+    "xformOp:translate",
+    "xformOp:rotateXYZ"
+   ],
+   "typeName": "token[]",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground": {
+  "fields": {
+   "active": true,
+   "inheritPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/_class_Ground"
+      }
+     ]
+    }
+   },
+   "instanceable": false,
+   "payload": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "payload": {
+        "asset": "./heavy.usdc",
+        "offset": 0.0,
+        "prim": "",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "properties": [
+    "faceVertexCounts",
+    "faceVertexIndices",
+    "points",
+    "primvars:st",
+    "primvars:st:indices",
+    "primvars:displayColor",
+    "subdivisionScheme",
+    "customHalf",
+    "orientation",
+    "xformOp:transform",
+    "textures",
+    "label",
+    "flags",
+    "big",
+    "negative",
+    "frame",
+    "nothing",
+    "huge",
+    "notANumber"
+   ],
+   "references": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "reference": {
+        "asset": "./assets/ground.usda",
+        "customData": {
+         "dict": {
+          "note": "mirrored"
+         }
+        },
+        "offset": 10.0,
+        "prim": "/Ground",
+        "scale": 1.0
+       }
+      },
+      {
+       "reference": {
+        "asset": "",
+        "offset": 0.0,
+        "prim": "/World/Prototype",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Mesh"
+  },
+  "type": "prim"
+ },
+ "/World/Ground.big": {
+  "fields": {
+   "custom": false,
+   "default": 1.8446744073709552e+19,
+   "typeName": "uint64",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.customHalf": {
+  "fields": {
+   "custom": true,
+   "default": 0.3330078125,
+   "typeName": "half",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.faceVertexCounts": {
+  "fields": {
+   "custom": false,
+   "default": [
+    4.0
+   ],
+   "typeName": "int[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.faceVertexIndices": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.0,
+    1.0,
+    2.0,
+    3.0
+   ],
+   "typeName": "int[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.flags": {
+  "fields": {
+   "custom": false,
+   "default": [
+    true,
+    false,
+    true
+   ],
+   "typeName": "bool[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.frame": {
+  "fields": {
+   "custom": false,
+   "default": 12.0,
+   "typeName": "timecode",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.huge": {
+  "fields": {
+   "custom": false,
+   "default": 1e+300,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.label": {
+  "fields": {
+   "custom": false,
+   "default": "single quoted",
+   "typeName": "string",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.negative": {
+  "fields": {
+   "custom": false,
+   "default": -9.223372036854776e+18,
+   "typeName": "int64",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.notANumber": {
+  "fields": {
+   "custom": false,
+   "default": "nan",
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.nothing": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "block": true
+   },
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.orientation": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "typeName": "quatf",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.points": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     -1.0,
+     0.0,
+     -1.0
+    ],
+    [
+     1.0,
+     0.0,
+     -1.0
+    ],
+    [
+     1.0,
+     0.0,
+     1.0
+    ],
+    [
+     -1.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "typeName": "point3f[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.primvars:displayColor": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     0.10000000149011612,
+     0.20000000298023224,
+     0.30000001192092896
+    ]
+   ],
+   "documentation": "The ground's colour",
+   "interpolation": "constant",
+   "typeName": "color3f[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.primvars:st": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     1.0,
+     0.0
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     0.0,
+     1.0
+    ]
+   ],
+   "interpolation": "faceVarying",
+   "typeName": "texCoord2f[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.primvars:st:indices": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.0,
+    1.0,
+    2.0,
+    3.0
+   ],
+   "typeName": "int[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.subdivisionScheme": {
+  "fields": {
+   "custom": false,
+   "default": "none",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.textures": {
+  "fields": {
+   "custom": false,
+   "default": [
+    {
+     "asset": "a.png"
+    },
+    {
+     "asset": "b.png"
+    }
+   ],
+   "typeName": "asset[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Ground.xformOp:transform": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     5.0,
+     6.0,
+     7.0,
+     1.0
+    ]
+   ],
+   "typeName": "matrix4d",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Looks": {
+  "fields": {
+   "primChildren": [
+    "Red"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Scope"
+  },
+  "type": "prim"
+ },
+ "/World/Looks/Red": {
+  "fields": {
+   "primChildren": [
+    "Surface"
+   ],
+   "properties": [
+    "outputs:surface"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Material"
+  },
+  "type": "prim"
+ },
+ "/World/Looks/Red.outputs:surface": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/World/Looks/Red/Surface.outputs:surface"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Looks/Red.outputs:surface[/World/Looks/Red/Surface.outputs:surface]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/World/Looks/Red/Surface": {
+  "fields": {
+   "properties": [
+    "info:id",
+    "inputs:diffuseColor",
+    "inputs:roughness",
+    "outputs:surface"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/World/Looks/Red/Surface.info:id": {
+  "fields": {
+   "custom": false,
+   "default": "UsdPreviewSurface",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Looks/Red/Surface.inputs:diffuseColor": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.800000011920929,
+    0.10000000149011612,
+    0.10000000149011612
+   ],
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Looks/Red/Surface.inputs:roughness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Looks/Red/Surface.outputs:surface": {
+  "fields": {
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World{shading=blue}": {
+  "fields": {
+   "customData": {
+    "dict": {
+     "order": 2.0
+    }
+   },
+   "primChildren": [
+    "Looks"
+   ],
+   "specifier": {
+    "enum": "SpecifierOver"
+   }
+  },
+  "type": "variant"
+ },
+ "/World{shading=blue}Looks": {
+  "fields": {
+   "properties": [
+    "weight"
+   ],
+   "specifier": {
+    "enum": "SpecifierOver"
+   }
+  },
+  "type": "prim"
+ },
+ "/World{shading=blue}Looks.weight": {
+  "fields": {
+   "custom": true,
+   "default": 2.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World{shading=red}": {
+  "fields": {
+   "properties": [
+    "redness"
+   ],
+   "specifier": {
+    "enum": "SpecifierOver"
+   }
+  },
+  "type": "variant"
+ },
+ "/World{shading=red}.redness": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World{shading=}": {
+  "fields": {
+   "variantChildren": [
+    "blue",
+    "red"
+   ]
+  },
+  "type": "variantSet"
+ },
+ "/_class_Ground": {
+  "fields": {
+   "properties": [
+    "proxyPrim",
+    "extra",
+    "tags"
+   ],
+   "specifier": {
+    "enum": "SpecifierClass"
+   }
+  },
+  "type": "prim"
+ },
+ "/_class_Ground.extra": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "addedItems": [
+      {
+       "path": "/A"
+      },
+      {
+       "path": "/B"
+      }
+     ],
+     "explicit": false
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/_class_Ground.extra[/A]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/_class_Ground.extra[/B]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/_class_Ground.proxyPrim": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "deletedItems": [
+      {
+       "path": "/Nowhere"
+      }
+     ],
+     "explicit": false
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/_class_Ground.tags": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "appendedItems": [
+      {
+       "path": "/A.outputs:out"
+      }
+     ],
+     "explicit": false
+    }
+   },
+   "custom": false,
+   "typeName": "token[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

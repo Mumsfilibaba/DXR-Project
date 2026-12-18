@@ -7,3 +7,4 @@ bool OpenEXR_Test();
 bool BlockDecoding_Test();
 bool DDS_Test();
 bool TIFF_Test();
+bool USD_Test();

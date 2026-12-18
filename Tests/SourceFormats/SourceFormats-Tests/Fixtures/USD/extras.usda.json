@@ -1,0 +1,853 @@
+{
+ "/": {
+  "fields": {
+   "comment": "Layer comment",
+   "framesPerSecond": 30.0,
+   "primChildren": [
+    "Values",
+    "_Base",
+    "Variants"
+   ],
+   "renderSettingsPrimPath": "/Render"
+  },
+  "type": "pseudoRoot"
+ },
+ "/Values": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "addedItems": [
+      "CollectionAPI:a"
+     ],
+     "explicit": false,
+     "orderedItems": [
+      "CollectionAPI:a"
+     ]
+    }
+   },
+   "customData": {
+    "dict": {
+     "inner": {
+      "dict": {
+       "quoted key": "escapes: AA\t\"\\"
+      }
+     },
+     "pair": [
+      -1.0,
+      2.0
+     ],
+     "small": 255.0
+    }
+   },
+   "instanceable": true,
+   "primChildren": [
+    "Child"
+   ],
+   "properties": [
+    "u8",
+    "u32",
+    "h3",
+    "i2",
+    "i3",
+    "i4",
+    "d2",
+    "f4",
+    "h2",
+    "h4",
+    "d4",
+    "m2",
+    "m3",
+    "frame",
+    "qd",
+    "qh",
+    "normals",
+    "vectors",
+    "colors",
+    "uvw",
+    "points",
+    "names",
+    "escaped",
+    "expression",
+    "blocked",
+    "later",
+    "older",
+    "relative",
+    "sibling",
+    "connected"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Values.blocked": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      1.0,
+      [
+       1.0,
+       2.0
+      ]
+     ],
+     [
+      12.0,
+      {
+       "block": true
+      }
+     ],
+     [
+      24.0,
+      [
+       3.0
+      ]
+     ]
+    ]
+   },
+   "typeName": "float[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.colors": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "typeName": "color4f[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.connected": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/Values/Child.outputs:out"
+      },
+      {
+       "path": "/Values.f4"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.connected[/Values.f4]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/Values.connected[/Values/Child.outputs:out]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/Values.d2": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.5,
+    1.5
+   ],
+   "typeName": "double2",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.d4": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    2.0,
+    3.0,
+    4.0
+   ],
+   "typeName": "double4",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.escaped": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "a@@@b"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.expression": {
+  "fields": {
+   "custom": false,
+   "default": "/World//*",
+   "typeName": "pathExpression",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.f4": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    2.0,
+    3.0,
+    4.0
+   ],
+   "typeName": "float4",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.frame": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "typeName": "frame4d",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.h2": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    2.0
+   ],
+   "typeName": "half2",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.h3": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.0999755859375,
+    -2.0,
+    65504.0
+   ],
+   "typeName": "half3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.h4": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    2.0,
+    3.0,
+    4.0
+   ],
+   "typeName": "half4",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.i2": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    -2.0
+   ],
+   "typeName": "int2",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.i3": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    2.0,
+    3.0
+   ],
+   "typeName": "int3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.i4": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    2.0,
+    3.0,
+    4.0
+   ],
+   "typeName": "int4",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.later": {
+  "fields": {
+   "custom": false,
+   "default": 2.0,
+   "timeSamples": {
+    "samples": [
+     [
+      5.0,
+      1.0
+     ]
+    ]
+   },
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.m2": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     1.0,
+     2.0
+    ],
+    [
+     3.0,
+     4.0
+    ]
+   ],
+   "typeName": "matrix2d",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.m3": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "typeName": "matrix3d",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.names": {
+  "fields": {
+   "custom": false,
+   "default": [
+    "a",
+    "b",
+    "c"
+   ],
+   "typeName": "string[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.normals": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "typeName": "normal3f[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.older": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.points": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     1e-05,
+     -1000.0,
+     0.5
+    ]
+   ],
+   "typeName": "point3d[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.qd": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "typeName": "quatd",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.qh": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.5,
+    0.5,
+    0.5,
+    0.5
+   ],
+   "typeName": "quath",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.relative": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/Values.u8"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/Values.relative[/Values.u8]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/Values.sibling": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/Values/Child"
+      },
+      {
+       "path": "/Values.u32"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/Values.sibling[/Values.u32]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/Values.sibling[/Values/Child]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/Values.u32": {
+  "fields": {
+   "custom": false,
+   "default": 4000000000.0,
+   "typeName": "uint",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.u8": {
+  "fields": {
+   "custom": false,
+   "default": 200.0,
+   "typeName": "uchar",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.uvw": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "typeName": "texCoord3f[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values.vectors": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     1.0,
+     2.0,
+     3.0
+    ]
+   ],
+   "typeName": "vector3d[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Values/Child": {
+  "fields": {
+   "properties": [
+    "outputs:out"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Values/Child.outputs:out": {
+  "fields": {
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Variants": {
+  "fields": {
+   "inheritPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/Variants/_Base"
+      }
+     ]
+    }
+   },
+   "payload": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "payload": {
+        "asset": "./payload.usda",
+        "offset": -1.0,
+        "prim": "/Payload",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "references": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "reference": {
+        "asset": "./ref.usda",
+        "offset": 3.0,
+        "prim": "/Ref",
+        "scale": 2.0
+       }
+      },
+      {
+       "reference": {
+        "asset": "",
+        "offset": 0.0,
+        "prim": "/Values",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "specializes": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/_Base"
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierOver"
+   },
+   "variantSelection": {
+    "dict": {
+     "outer": "one"
+    }
+   },
+   "variantSetChildren": [
+    "outer"
+   ],
+   "variantSetNames": {
+    "listOp": {
+     "deletedItems": [
+      "removed"
+     ],
+     "explicit": false,
+     "prependedItems": [
+      "outer"
+     ]
+    }
+   }
+  },
+  "type": "prim"
+ },
+ "/Variants{outer=one}": {
+  "fields": {
+   "properties": [
+    "y"
+   ],
+   "specifier": {
+    "enum": "SpecifierOver"
+   },
+   "variantSetChildren": [
+    "inner"
+   ],
+   "variantSetNames": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      "inner"
+     ]
+    }
+   }
+  },
+  "type": "variant"
+ },
+ "/Variants{outer=one}.y": {
+  "fields": {
+   "custom": true,
+   "default": 2.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Variants{outer=one}{inner=deep}": {
+  "fields": {
+   "primChildren": [
+    "Nested"
+   ],
+   "specifier": {
+    "enum": "SpecifierOver"
+   }
+  },
+  "type": "variant"
+ },
+ "/Variants{outer=one}{inner=deep}Nested": {
+  "fields": {
+   "properties": [
+    "x"
+   ],
+   "specifier": {
+    "enum": "SpecifierOver"
+   }
+  },
+  "type": "prim"
+ },
+ "/Variants{outer=one}{inner=deep}Nested.x": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Variants{outer=one}{inner=}": {
+  "fields": {
+   "variantChildren": [
+    "deep"
+   ]
+  },
+  "type": "variantSet"
+ },
+ "/Variants{outer=two}": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierOver"
+   }
+  },
+  "type": "variant"
+ },
+ "/Variants{outer=}": {
+  "fields": {
+   "variantChildren": [
+    "one",
+    "two"
+   ]
+  },
+  "type": "variantSet"
+ },
+ "/_Base": {
+  "fields": {
+   "properties": [
+    "value"
+   ],
+   "specifier": {
+    "enum": "SpecifierClass"
+   }
+  },
+  "type": "prim"
+ },
+ "/_Base.value": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

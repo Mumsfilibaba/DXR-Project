@@ -1,0 +1,156 @@
+#usda 1.0
+(
+    "A layer comment"
+    customLayerData = {
+        string author = "fixture"
+        dictionary nested = {
+            int count = 3
+            double[] weights = [0.5, 1.5e2, -inf]
+        }
+    }
+    defaultPrim = "World"
+    doc = """A layer's documentation,
+over two lines with a \"quote\""""
+    endTimeCode = 24
+    metersPerUnit = 0.01
+    startTimeCode = 1
+    subLayers = [
+        @./sub/one.usda@ (offset = 2; scale = 0.5),
+        @@@./sub/two@@.usda@@@
+    ]
+    timeCodesPerSecond = 24
+    upAxis = "Z"
+)
+
+def Xform "World" (
+    kind = "assembly"
+    customData = {
+        bool flag = 1
+        token mode = "fast"
+        float3 tint = (0.25, 0.5, 1)
+    }
+    prepend apiSchemas = ["MaterialBindingAPI"]
+    variants = {
+        string shading = "red"
+    }
+    prepend variantSets = "shading"
+)
+{
+    double3 xformOp:translate = (1, 2.5, -3)
+    float3 xformOp:rotateXYZ.timeSamples = {
+        1: (0, 0, 0),
+        12.5: (0, 90, 0),
+        24: None,
+    }
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    rel material:binding = </World/Looks/Red> (
+        bindMaterialAs = "strongerThanDescendants"
+    )
+
+    def Mesh "Ground" (
+        prepend references = [
+            @./assets/ground.usda@</Ground> (offset = 10; customData = { string note = "mirrored" }),
+            </World/Prototype>
+        ]
+        payload = @./heavy.usdc@
+        inherits = </_class_Ground>
+        active = true
+        instanceable = false
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1, 0, -1), (1, 0, -1), (1, 0, 1), (-1, 0, 1)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "faceVarying"
+        )
+        int[] primvars:st:indices = [0, 1, 2, 3]
+        color3f[] primvars:displayColor = [(0.1, 0.2, 0.3)] (
+            interpolation = "constant"
+            doc = "The ground's colour"
+        )
+        uniform token subdivisionScheme = "none"
+        custom half customHalf = 0.333
+        quatf orientation = (1, 0, 0, 0)
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (5, 6, 7, 1) )
+        asset[] textures = [@a.png@, @b.png@]
+        string label = 'single quoted'
+        bool[] flags = [1, 0, 1]
+        uint64 big = 18446744073709551615
+        int64 negative = -9223372036854775807
+        timecode frame = 12
+        float nothing = None
+        double huge = 1e300
+        float notANumber = nan
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Red"
+        {
+            token outputs:surface.connect = </World/Looks/Red/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.8, 0.1, 0.1)
+                float inputs:roughness.connect = None
+                token outputs:surface
+            }
+        }
+    }
+
+    variantSet "shading" = {
+        "blue" (
+            customData = {
+                int order = 2
+            }
+        ) {
+            over "Looks"
+            {
+                custom double weight = 2
+            }
+
+        }
+        "red" {
+            float redness = 1
+
+        }
+    }
+    reorder nameChildren = ["Looks", "Ground"]
+    reorder properties = ["xformOp:translate"]
+}
+
+class "_class_Ground"
+{
+    delete rel proxyPrim = </Nowhere>
+    add rel extra = [</A>, </B>]
+    append token[] tags.connect = </A.outputs:out>
+}
+
+over "Overrides" (
+    delete references = @./gone.usda@
+    specializes = [</A>, </B>]
+    relocates = {
+        </World/Old>: </World/New>,
+    }
+    prefixSubstitutions = {
+        "$ASSET": "./assets",
+    }
+    symmetryFunction = 
+    permission = public
+)
+{
+    custom uniform string config_value = "c" (
+        displayUnit = cm
+        permission = private
+    )
+    varying rel loose
+    int counted = 5 (
+        customData = {
+            dictionary deeper = {
+                string[] names = ["x", "y"]
+            }
+        }
+    )
+}
