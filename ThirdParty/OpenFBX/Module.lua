@@ -33,6 +33,9 @@ OpenFBXModule.AddExternalIncludeDirs({
 OpenFBXModule.SetFiles({
     CreateExternalThirdpartyPath("OpenFBX/OpenFBX/src/ofbx.h"),
     CreateExternalThirdpartyPath("OpenFBX/OpenFBX/src/ofbx.cpp"),
-    CreateExternalThirdpartyPath("OpenFBX/OpenFBX/src/libdeflate.h"),
-    CreateExternalThirdpartyPath("OpenFBX/OpenFBX/src/libdeflate.c"),
+})
+
+-- The submodule's own copy of libdeflate is the same as ThirdParty/libdeflate, which builds it once for every reader that inflates
+OpenFBXModule.AddModules({
+    "libdeflate",
 })

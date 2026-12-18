@@ -1,0 +1,30 @@
+#include <Core/CoreTypes.h>
+#include <Core/CoreDefines.h>
+#include <Core/CoreGlobals.h>
+#include <Core/Memory/Malloc.h>
+#include <Core/Threading/ThreadManager.h>
+
+#include "TestCommon/TestHarness.h"
+#include "TestCommon/TestMacros.h"
+#include "LaunchProgram/ProgramEntry.h"
+
+#include "SourceFormatsTests.h"
+
+#include <Core/Memory/NewOperators.h>
+IMPLEMENT_NEW_AND_DELETE_OPERATORS();
+
+static int32 RunSourceFormatsTests()
+{
+    TestHarness::Initialize(TEXT("TestResults_SourceFormats.log"));
+    LOG_INFO("=== SourceFormats Tests ===");
+
+    RUN_TEST(TEXT("BinaryReader"), BinaryReader_Test());
+    RUN_TEST(TEXT("FileBlockReader"), FileBlockReader_Test());
+    RUN_TEST(TEXT("Compression"), Compression_Test());
+
+    const int32 ExitCode = TestHarness::Report();
+    TestHarness::Shutdown();
+    return ExitCode;
+}
+
+IMPLEMENT_PROGRAM_MAIN(TEXT("SourceFormats-Tests"), RunSourceFormatsTests);
