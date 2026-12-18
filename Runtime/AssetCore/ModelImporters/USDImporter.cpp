@@ -7,6 +7,7 @@
 #include "AssetCore/ModelImporters/USDImporter.h"
 #include "SourceFormats/USD.h"
 
+#include <algorithm>
 #include <cmath>
 
 // The schemas as UsdGeom, UsdShade and UsdPreviewSurface define them (Apache 2.0 modified, Copyright Pixar): xform ops composed for row
@@ -468,12 +469,234 @@ private:
         return FVector3(static_cast<float>(Result[0] * Scale), static_cast<float>(Result[1] * Scale), static_cast<float>(Result[2] * Scale));
     }
 
-    // Whether the default traversal reaches a prim: active, defined rather than only overridden, and not a class
+    // Whether the default traversal reaches a prim: active, defined rather than only overridden, and not a class; a prototype is drawn through
+    // its instancer whatever its specifier
     bool IsImported(const FString& Path) const
     {
         const FUSDValue* Specifier = GetPrimField(Path, TEXT("specifier"));
         const FUSDValue* Active    = GetPrimField(Path, TEXT("active"));
-        return Specifier && !Specifier->Data.IsEmpty() && Specifier->Data[0] == static_cast<uint8>(EUSDSpecifier::Def) && !(Active && !Active->Data.IsEmpty() && Active->Data[0] == 0);
+        const bool bDefined = Specifier && !Specifier->Data.IsEmpty() && Specifier->Data[0] == static_cast<uint8>(EUSDSpecifier::Def);
+        return (bDefined || bInPrototype) && !(Active && !Active->Data.IsEmpty() && Active->Data[0] == 0);
+    }
+
+    // A rotation for row vectors as a quaternion (x, y, z, w)
+    static void ToQuaternion(const FUSDMatrix& Matrix, double (&OutQuaternion)[4])
+    {
+        const double Trace = Matrix.M[0][0] + Matrix.M[1][1] + Matrix.M[2][2];
+        if (Trace > 0.0)
+        {
+            const double Scale = std::sqrt(Trace + 1.0) * 2.0;
+            OutQuaternion[0] = (Matrix.M[1][2] - Matrix.M[2][1]) / Scale;
+            OutQuaternion[1] = (Matrix.M[2][0] - Matrix.M[0][2]) / Scale;
+            OutQuaternion[2] = (Matrix.M[0][1] - Matrix.M[1][0]) / Scale;
+            OutQuaternion[3] = 0.25 * Scale;
+        }
+        else if (Matrix.M[0][0] > Matrix.M[1][1] && Matrix.M[0][0] > Matrix.M[2][2])
+        {
+            const double Scale = std::sqrt(1.0 + Matrix.M[0][0] - Matrix.M[1][1] - Matrix.M[2][2]) * 2.0;
+            OutQuaternion[0] = 0.25 * Scale;
+            OutQuaternion[1] = (Matrix.M[0][1] + Matrix.M[1][0]) / Scale;
+            OutQuaternion[2] = (Matrix.M[2][0] + Matrix.M[0][2]) / Scale;
+            OutQuaternion[3] = (Matrix.M[1][2] - Matrix.M[2][1]) / Scale;
+        }
+        else if (Matrix.M[1][1] > Matrix.M[2][2])
+        {
+            const double Scale = std::sqrt(1.0 + Matrix.M[1][1] - Matrix.M[0][0] - Matrix.M[2][2]) * 2.0;
+            OutQuaternion[0] = (Matrix.M[0][1] + Matrix.M[1][0]) / Scale;
+            OutQuaternion[1] = 0.25 * Scale;
+            OutQuaternion[2] = (Matrix.M[1][2] + Matrix.M[2][1]) / Scale;
+            OutQuaternion[3] = (Matrix.M[2][0] - Matrix.M[0][2]) / Scale;
+        }
+        else
+        {
+            const double Scale = std::sqrt(1.0 + Matrix.M[2][2] - Matrix.M[0][0] - Matrix.M[1][1]) * 2.0;
+            OutQuaternion[0] = (Matrix.M[2][0] + Matrix.M[0][2]) / Scale;
+            OutQuaternion[1] = (Matrix.M[1][2] + Matrix.M[2][1]) / Scale;
+            OutQuaternion[2] = 0.25 * Scale;
+            OutQuaternion[3] = (Matrix.M[0][1] - Matrix.M[1][0]) / Scale;
+        }
+    }
+
+    // The change of basis from the stage's space to the engine's: up axis, then the mirrors the flags ask for
+    FUSDMatrix GetEngineBasis() const
+    {
+        FUSDMatrix Basis = UpRotation;
+        for (int32 Row = 0; Row < 3; ++Row)
+        {
+            Basis.M[Row][2] *= (Flags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None ? -1.0 : 1.0;
+            Basis.M[Row][0] *= (Flags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None ? -1.0 : 1.0;
+        }
+
+        return Basis;
+    }
+
+    // A PointInstancer: its node, its prototypes converted under it with their roots' own transforms, and its instances in its space, as
+    // UsdGeomPointInstancer places them: scaled, then oriented, then positioned, those with invisible or inactive ids left out
+    bool ConvertInstancer(const FString& Path, int32 Parent, const FUSDMatrix& ParentWorld, FString& OutError)
+    {
+        bool       bResetsStack = false;
+        FUSDMatrix Local        = ComputeLocalTransform(Path, bResetsStack);
+        if (bResetsStack)
+        {
+            Local = Multiply(Local, Invert(ParentWorld));
+        }
+
+        FImportNode InstancerNode;
+        InstancerNode.Name           = GetName(Path);
+        InstancerNode.Parent         = Parent;
+        InstancerNode.LocalTransform = ToEngineTransform(Local);
+        InstancerNode.bPrototype     = bInPrototype;
+        const int32 NodeIndex = Scene.Nodes.Size();
+        Scene.Nodes.Add(::Move(InstancerNode));
+
+        FImportInstancer Instancer;
+        Instancer.Name = GetName(Path);
+        Instancer.Node = NodeIndex;
+
+        // Each prototype's subtree, its root's transform kept and its ancestors' between it and the instancer left out
+        const TArray<FString> PrototypePaths = GetPaths(Path + TEXT(".prototypes"), TEXT("targetPaths"));
+        TArray<int32> PrototypeIndices;
+        const bool bWasInPrototype = bInPrototype;
+        bInPrototype = true;
+        for (const FString& PrototypePath : PrototypePaths)
+        {
+            const int32 First = Scene.Nodes.Size();
+            if (!ConvertPrim(PrototypePath, NodeIndex, MakeIdentity(), OutError))
+            {
+                bInPrototype = bWasInPrototype;
+                return false;
+            }
+
+            PrototypeIndices.Add(Scene.Nodes.Size() > First ? Instancer.Prototypes.Size() : -1);
+            if (Scene.Nodes.Size() > First)
+            {
+                Instancer.Prototypes.Add(First);
+            }
+        }
+
+        bInPrototype = bWasInPrototype;
+
+        // Children that aren't prototypes and hold none are converted as any others
+        if (const FUSDValue* Children = GetPrimField(Path, TEXT("primChildren")))
+        {
+            const TArray<FString> Names = Children->Strings;
+            for (const FString& Name : Names)
+            {
+                const FString ChildPath = Path + TEXT("/") + Name;
+                bool bHoldsPrototype = false;
+                for (const FString& PrototypePath : PrototypePaths)
+                {
+                    bHoldsPrototype = bHoldsPrototype || PrototypePath == ChildPath || PrototypePath.StartsWith(ChildPath + TEXT("/"));
+                }
+
+                if (!bHoldsPrototype && !ConvertPrim(ChildPath, NodeIndex, Multiply(Local, ParentWorld), OutError))
+                {
+                    return false;
+                }
+            }
+        }
+
+        const TArray<int32> ProtoIndices = GetInts(Path + TEXT(".protoIndices"));
+        const FUSDValue*    Positions    = GetValue(Path + TEXT(".positions"));
+        const FUSDValue*    Orientations = GetValue(Path + TEXT(".orientations"));
+        const FUSDValue*    Scales       = GetValue(Path + TEXT(".scales"));
+        if (!Orientations)
+        {
+            Orientations = GetValue(Path + TEXT(".orientationsf"));
+        }
+
+        const int32 NumInstances = ProtoIndices.Size();
+        if (!Positions || USD::GetNumElements(*Positions) != NumInstances)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has %d prototype indices but not as many positions, so it places nothing"), *Path, NumInstances));
+            Scene.Instancers.Add(::Move(Instancer));
+            return true;
+        }
+
+        const bool bOrientations = Orientations && USD::GetNumElements(*Orientations) == NumInstances;
+        const bool bScales       = Scales && USD::GetNumElements(*Scales) == NumInstances;
+
+        // The ids instances are hidden or deactivated by, which are their indices unless the instancer authors ids
+        TArray<int64> Ids;
+        if (const FUSDValue* IdValues = GetValue(Path + TEXT(".ids")))
+        {
+            for (int32 Index = 0; Index < USD::GetNumElements(*IdValues); ++Index)
+            {
+                Ids.Add(static_cast<int64>(USD::GetComponent(*IdValues, Index)));
+            }
+        }
+
+        TArray<int64> Excluded;
+        if (const FUSDValue* Invisible = GetValue(Path + TEXT(".invisibleIds")))
+        {
+            for (int32 Index = 0; Index < USD::GetNumElements(*Invisible); ++Index)
+            {
+                Excluded.Add(static_cast<int64>(USD::GetComponent(*Invisible, Index)));
+            }
+        }
+
+        if (const FUSDValue* Inactive = GetPrimField(Path, TEXT("inactiveIds")))
+        {
+            const FUSDValue& Items = (*Inactive->Children)[0];
+            for (int32 Index = 0; Index < USD::GetNumElements(Items); ++Index)
+            {
+                Excluded.Add(static_cast<int64>(USD::GetComponent(Items, Index)));
+            }
+        }
+
+        Excluded.Sort();
+        const FUSDMatrix Basis        = GetEngineBasis();
+        const FUSDMatrix BasisInverse = Invert(Basis);
+        int32 NumDropped = 0;
+        for (int32 Index = 0; Index < NumInstances; ++Index)
+        {
+            const int64 Id = Ids.Size() == NumInstances ? Ids[Index] : Index;
+            const int32 Prototype = ProtoIndices[Index] >= 0 && ProtoIndices[Index] < PrototypeIndices.Size() ? PrototypeIndices[ProtoIndices[Index]] : -1;
+            if (Prototype < 0 || std::binary_search(Excluded.Data(), Excluded.Data() + Excluded.Size(), Id))
+            {
+                NumDropped += Prototype < 0 ? 1 : 0;
+                continue;
+            }
+
+            // Rotation and scale conjugated by the change of basis, which only permutes and flips the axes
+            FUSDMatrix Rotation = bOrientations
+                ? MakeQuaternionRotation(USD::GetComponent(*Orientations, Index * 4 + 3), USD::GetComponent(*Orientations, Index * 4), USD::GetComponent(*Orientations, Index * 4 + 1), USD::GetComponent(*Orientations, Index * 4 + 2))
+                : MakeIdentity();
+            FUSDMatrix Scale = MakeIdentity();
+            for (int32 Axis = 0; Axis < 3; ++Axis)
+            {
+                Scale.M[Axis][Axis] = bScales ? USD::GetComponent(*Scales, Index * 3 + Axis) : 1.0;
+            }
+
+            Rotation = Multiply(Multiply(BasisInverse, Rotation), Basis);
+            Scale    = Multiply(Multiply(BasisInverse, Scale), Basis);
+
+            double Quaternion[4];
+            ToQuaternion(Rotation, Quaternion);
+            const double Position[3] = { USD::GetComponent(*Positions, Index * 3), USD::GetComponent(*Positions, Index * 3 + 1), USD::GetComponent(*Positions, Index * 3 + 2) };
+            double Moved[3] = {};
+            for (int32 Column = 0; Column < 3; ++Column)
+            {
+                for (int32 Row = 0; Row < 3; ++Row)
+                {
+                    Moved[Column] += Position[Row] * Basis.M[Row][Column];
+                }
+            }
+
+            Instancer.ProtoIndices.Add(Prototype);
+            Instancer.Positions.Add(FVector3(static_cast<float>(Moved[0] * MetersPerUnit), static_cast<float>(Moved[1] * MetersPerUnit), static_cast<float>(Moved[2] * MetersPerUnit)));
+            Instancer.Orientations.Add(FVector4(static_cast<float>(Quaternion[0]), static_cast<float>(Quaternion[1]), static_cast<float>(Quaternion[2]), static_cast<float>(Quaternion[3])));
+            Instancer.Scales.Add(FVector3(static_cast<float>(std::fabs(Scale.M[0][0])), static_cast<float>(std::fabs(Scale.M[1][1])), static_cast<float>(std::fabs(Scale.M[2][2]))));
+        }
+
+        if (NumDropped > 0)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' places %d instances of prototypes it can't import, which are left out"), *Path, NumDropped));
+        }
+
+        TotalInstances += Instancer.ProtoIndices.Size();
+        Scene.Instancers.Add(::Move(Instancer));
+        return true;
     }
 
     bool ConvertPrim(const FString& Path, int32 Parent, const FUSDMatrix& ParentWorld, FString& OutError)
@@ -493,7 +716,7 @@ private:
         if (TypeName == TEXT("PointInstancer"))
         {
             ++NumInstancers;
-            return true;
+            return ConvertInstancer(Path, Parent, ParentWorld, OutError);
         }
 
         bool       bResetsStack = false;
@@ -509,6 +732,7 @@ private:
         Node.Name           = GetName(Path);
         Node.Parent         = Parent;
         Node.LocalTransform = ToEngineTransform(Local);
+        Node.bPrototype     = bInPrototype;
 
         if (TypeName == TEXT("Mesh"))
         {
@@ -1477,6 +1701,10 @@ private:
     TMap<FString, TArray<FString>> WrappingMaterials;
 
     int32 NumInstancers        = 0;
+    int64 TotalInstances       = 0;
+
+    /** @brief The prims being converted belong to a prototype, so they're imported whatever their specifier and never placed */
+    bool bInPrototype = false;
     int32 NumLightsAndCameras  = 0;
     int32 NumOtherGprims       = 0;
     int32 NumSubdivisionMeshes = 0;
@@ -1510,7 +1738,7 @@ bool FUSDConverter::Convert(FString& OutError)
 
     if (NumInstancers > 0)
     {
-        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d PointInstancers, which a later step imports, so they're left out"), *Filename, NumInstancers));
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d PointInstancers placing %lld instances, which are imported but not placed until the engine draws instances"), *Filename, NumInstancers, TotalInstances));
     }
 
     if (NumLightsAndCameras > 0)

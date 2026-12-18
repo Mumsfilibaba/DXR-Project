@@ -35,7 +35,7 @@ bool ImportSceneBaking::BakeToModelData(const FImportScene& Scene, FModelData& O
     for (int32 NodeIndex = 0; NodeIndex < Scene.Nodes.Size(); ++NodeIndex)
     {
         const FImportNode& Node = Scene.Nodes[NodeIndex];
-        if (Node.Mesh < 0)
+        if (Node.Mesh < 0 || Node.bPrototype)
         {
             continue;
         }

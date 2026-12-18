@@ -142,6 +142,26 @@ struct FImportNode
      */
     int32         Light  = -1;
     int32         Camera = -1;
+
+    /** @brief Part of an instancer's prototype, placed only through its instances */
+    bool          bPrototype = false;
+};
+
+struct FImportInstancer
+{
+    FString Name;
+
+    /** @brief The node whose space the instances are in */
+    int32 Node = -1;
+
+    /** @brief Each prototype's root node, under the instancer's node with the root's own transform */
+    TArray<int32> Prototypes;
+
+    /** @brief Per instance, in the instancer node's space: its prototype, position, rotation as a quaternion (x, y, z, w) and scale */
+    TArray<int32>    ProtoIndices;
+    TArray<FVector3> Positions;
+    TArray<FVector4> Orientations;
+    TArray<FVector3> Scales;
 };
 
 struct FImportScene
@@ -154,6 +174,9 @@ struct FImportScene
     TArray<FImportTexture>  Textures;
     TArray<FImportLight>    Lights;
     TArray<FImportCamera>   Cameras;
+
+    /** @brief Instancers, such as USD's PointInstancers, which place their prototypes many times without a node for each */
+    TArray<FImportInstancer> Instancers;
 
     /** @brief What the importer left out or changed, shown with the import's result */
     TArray<FString>         Warnings;
@@ -178,4 +201,7 @@ struct ASSETCORE_API ImportScenes
      * its submeshes' MaterialIndex turned from the node's slots into scene materials
      */
     NODISCARD static FMeshData BakeNodeMesh(const FImportScene& Scene, int32 NodeIndex);
+
+    /** @return Returns the mesh the node places with Transform applied instead of its transform relative to the scene */
+    NODISCARD static FMeshData BakeNodeMesh(const FImportScene& Scene, int32 NodeIndex, const FMatrix4& Transform);
 };

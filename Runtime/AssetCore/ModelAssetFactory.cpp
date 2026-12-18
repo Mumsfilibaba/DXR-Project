@@ -4,6 +4,7 @@
 #include "Core/Platform/PlatformFile.h"
 #include "AssetCore/ModelImporters/FBXImporter.h"
 #include "AssetCore/ModelImporters/GLTFImporter.h"
+#include "AssetCore/InstanceListAsset.h"
 #include "AssetCore/ModelImporters/OBJImporter.h"
 #include "AssetCore/ModelImporters/USDImporter.h"
 #include "AssetCore/MaterialAsset.h"
@@ -13,6 +14,7 @@
 static constexpr const CHAR_T* MeshFolder     = TEXT("Meshes/");
 static constexpr const CHAR_T* MaterialFolder = TEXT("Materials/");
 static constexpr const CHAR_T* TextureFolder  = TEXT("Textures/");
+static constexpr const CHAR_T* InstanceFolder = TEXT("Instances/");
 
 static constexpr EMaterialFlags ImportedMaterialFlags = EMaterialFlags::EnableHeight | EMaterialFlags::EnableAlpha | EMaterialFlags::EnableNormalMapping | EMaterialFlags::NormalMapPositiveY | EMaterialFlags::DoubleSided | EMaterialFlags::ForceForwardPass;
 
@@ -74,6 +76,75 @@ static bool GetTextureUsage(const FImportMaterial& Material, EMaterialTexture::T
 
     OutUsage = bOnlyRed ? ETextureUsage::Single : ETextureUsage::Mask;
     return bRouted;
+}
+
+static bool IsUnder(const FImportScene& Scene, int32 NodeIndex, int32 Root)
+{
+    for (int32 Node = NodeIndex; Node >= 0; Node = Scene.Nodes[Node].Parent)
+    {
+        if (Node == Root)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool IsInSelectedPrototype(const FImportScene& Scene, const TArray<bool>& SelectedInstancers, int32 NodeIndex)
+{
+    for (int32 InstancerIndex = 0; InstancerIndex < Scene.Instancers.Size(); ++InstancerIndex)
+    {
+        for (int32 Root : Scene.Instancers[InstancerIndex].Prototypes)
+        {
+            if (SelectedInstancers[InstancerIndex] && IsUnder(Scene, NodeIndex, Root))
+            {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+// A node's mesh baked with Transform and appended to a combined mesh, its materials becoming the combined mesh's slots once each
+static void AppendBakedMesh(const FImportScene& Scene, int32 NodeIndex, const FMatrix4& Transform, const TArray<FAssetRef>& MaterialRefs, TArray<int32>& InOutMaterialSlots, FMeshAssetData& InOutMesh)
+{
+    FMeshData    Placed     = ImportScenes::BakeNodeMesh(Scene, NodeIndex, Transform);
+    const uint32 BaseVertex = static_cast<uint32>(InOutMesh.Mesh.Vertices.Size());
+    const uint32 BaseIndex  = static_cast<uint32>(InOutMesh.Mesh.Indices.Size());
+
+    InOutMesh.Mesh.Vertices.Append(Placed.Vertices);
+    for (uint32 Index : Placed.Indices)
+    {
+        InOutMesh.Mesh.Indices.Add(Index + BaseVertex);
+    }
+
+    if (Placed.SubMeshes.IsEmpty())
+    {
+        FSubMesh& Whole = Placed.SubMeshes.Emplace();
+        Whole.VertexCount = static_cast<uint32>(Placed.Vertices.Size());
+        Whole.IndexCount  = static_cast<uint32>(Placed.Indices.Size());
+    }
+
+    for (FSubMesh SubMesh : Placed.SubMeshes)
+    {
+        SubMesh.BaseVertex += BaseVertex;
+        SubMesh.StartIndex += BaseIndex;
+
+        const int32 MaterialIndex = SubMesh.MaterialIndex;
+        if (MaterialIndex >= 0 && InOutMaterialSlots[MaterialIndex] < 0)
+        {
+            InOutMaterialSlots[MaterialIndex] = InOutMesh.MaterialSlots.Size();
+
+            FMeshAssetSlot& Slot = InOutMesh.MaterialSlots.Emplace();
+            Slot.Name     = Scene.Materials[MaterialIndex].Name;
+            Slot.Material = MaterialRefs[MaterialIndex];
+        }
+
+        SubMesh.MaterialIndex = MaterialIndex >= 0 ? InOutMaterialSlots[MaterialIndex] : -1;
+        InOutMesh.Mesh.SubMeshes.Add(SubMesh);
+    }
 }
 
 static TArray<uint8> ToUtf8(const FString& Text)
@@ -249,7 +320,7 @@ TArray<FString> FModelAssetFactory::GetExtensions() const
 
 TArray<EAssetType> FModelAssetFactory::GetAssetTypes() const
 {
-    return { EAssetType::Mesh, EAssetType::Material, EAssetType::Texture };
+    return { EAssetType::Mesh, EAssetType::Material, EAssetType::Texture, EAssetType::InstanceList };
 }
 
 void FModelAssetFactory::GetCompanionFiles(const FString& SourcePath, TArray<FString>& OutFiles) const
@@ -401,10 +472,34 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     FirstNodeOfMesh.Reset(Scene.Meshes.Size(), -1);
     UsedMaterials.Reset(Scene.Materials.Size(), false);
 
+    // Prototype nodes aren't placed: their meshes are baked per instancer below, which is selected when its node is
+    TArray<bool> SelectedInstancers;
+    SelectedInstancers.Reset(Scene.Instancers.Size(), false);
+    for (int32 InstancerIndex = 0; InstancerIndex < Scene.Instancers.Size(); ++InstancerIndex)
+    {
+        const int32 InstancerNode = Scene.Instancers[InstancerIndex].Node;
+        SelectedInstancers[InstancerIndex] = Settings.Mode == EModelImportMode::Separate && InstancerNode >= 0 && SelectedNodes[InstancerNode] && !Scene.Instancers[InstancerIndex].Prototypes.IsEmpty();
+        if (InstancerNode >= 0 && SelectedNodes[InstancerNode] && Settings.Mode == EModelImportMode::Combine)
+        {
+            Context.AddWarning(FString::Printf(TEXT("'%s' places instances, which a combined mesh can't hold, so it's left out"), *Scene.Instancers[InstancerIndex].Name));
+        }
+    }
+
     for (int32 NodeIndex = 0; NodeIndex < Scene.Nodes.Size(); ++NodeIndex)
     {
         const FImportNode& Node = Scene.Nodes[NodeIndex];
-        if (!SelectedNodes[NodeIndex] || Node.Mesh < 0)
+        if (Node.bPrototype && Node.Mesh >= 0 && IsInSelectedPrototype(Scene, SelectedInstancers, NodeIndex))
+        {
+            for (int32 MaterialIndex : Node.Materials)
+            {
+                if (MaterialIndex >= 0)
+                {
+                    UsedMaterials[MaterialIndex] = true;
+                }
+            }
+        }
+
+        if (!SelectedNodes[NodeIndex] || Node.Mesh < 0 || Node.bPrototype)
         {
             continue;
         }
@@ -424,7 +519,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         }
     }
 
-    if (MeshOrder.IsEmpty())
+    if (MeshOrder.IsEmpty() && !SelectedInstancers.Contains(true))
     {
         OutError = FString(TEXT("the nodes to import place no meshes"));
         return false;
@@ -655,46 +750,12 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
         for (int32 NodeIndex = 0; NodeIndex < Scene.Nodes.Size(); ++NodeIndex)
         {
-            if (!SelectedNodes[NodeIndex] || Scene.Nodes[NodeIndex].Mesh < 0)
+            if (!SelectedNodes[NodeIndex] || Scene.Nodes[NodeIndex].Mesh < 0 || Scene.Nodes[NodeIndex].bPrototype)
             {
                 continue;
             }
 
-            FMeshData    Placed     = ImportScenes::BakeNodeMesh(Scene, NodeIndex);
-            const uint32 BaseVertex = static_cast<uint32>(Combined.Mesh.Vertices.Size());
-            const uint32 BaseIndex  = static_cast<uint32>(Combined.Mesh.Indices.Size());
-
-            Combined.Mesh.Vertices.Append(Placed.Vertices);
-            for (uint32 Index : Placed.Indices)
-            {
-                Combined.Mesh.Indices.Add(Index + BaseVertex);
-            }
-
-            if (Placed.SubMeshes.IsEmpty())
-            {
-                FSubMesh& Whole = Placed.SubMeshes.Emplace();
-                Whole.VertexCount = static_cast<uint32>(Placed.Vertices.Size());
-                Whole.IndexCount  = static_cast<uint32>(Placed.Indices.Size());
-            }
-
-            for (FSubMesh SubMesh : Placed.SubMeshes)
-            {
-                SubMesh.BaseVertex += BaseVertex;
-                SubMesh.StartIndex += BaseIndex;
-
-                const int32 MaterialIndex = SubMesh.MaterialIndex;
-                if (MaterialIndex >= 0 && MaterialSlots[MaterialIndex] < 0)
-                {
-                    MaterialSlots[MaterialIndex] = Combined.MaterialSlots.Size();
-
-                    FMeshAssetSlot& Slot = Combined.MaterialSlots.Emplace();
-                    Slot.Name     = Scene.Materials[MaterialIndex].Name;
-                    Slot.Material = MaterialRefs[MaterialIndex];
-                }
-
-                SubMesh.MaterialIndex = MaterialIndex >= 0 ? MaterialSlots[MaterialIndex] : -1;
-                Combined.Mesh.SubMeshes.Add(SubMesh);
-            }
+            AppendBakedMesh(Scene, NodeIndex, ImportScenes::GetWorldTransform(Scene, NodeIndex), MaterialRefs, MaterialSlots, Combined);
         }
     }
 
@@ -708,6 +769,70 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
         if (!MeshAssets::Write(Mesh, Asset.Data, OutError))
         {
+            return false;
+        }
+    }
+
+    // Each instancer's prototypes, each baked into one mesh in the instancer's space, and its instance list naming them
+    for (int32 InstancerIndex = 0; InstancerIndex < Scene.Instancers.Size(); ++InstancerIndex)
+    {
+        if (!SelectedInstancers[InstancerIndex])
+        {
+            continue;
+        }
+
+        const FImportInstancer& Instancer = Scene.Instancers[InstancerIndex];
+        const FMatrix4 ToInstancer = ImportScenes::GetWorldTransform(Scene, Instancer.Node).GetInverse();
+
+        FInstanceListAssetData List;
+        for (int32 PrototypeRoot : Instancer.Prototypes)
+        {
+            FMeshAssetData Prototype;
+            Prototype.Mesh.Name = Instancer.Name + TEXT("_") + Scene.Nodes[PrototypeRoot].Name;
+            TArray<int32> MaterialSlots;
+            MaterialSlots.Reset(Scene.Materials.Size(), -1);
+            for (int32 NodeIndex = PrototypeRoot; NodeIndex < Scene.Nodes.Size(); ++NodeIndex)
+            {
+                if (!IsUnder(Scene, NodeIndex, PrototypeRoot) || Scene.Nodes[NodeIndex].Mesh < 0)
+                {
+                    continue;
+                }
+
+                AppendBakedMesh(Scene, NodeIndex, ImportScenes::GetWorldTransform(Scene, NodeIndex) * ToInstancer, MaterialRefs, MaterialSlots, Prototype);
+            }
+
+            if (Prototype.Mesh.Indices.IsEmpty())
+            {
+                List.Prototypes.Add(FAssetRef());
+                continue;
+            }
+
+            FImportedAsset& Asset = OutAssets.Emplace();
+            Asset.Name         = Names.Add(MeshFolder, Prototype.Mesh.Name);
+            Asset.Type         = EAssetType::Mesh;
+            Asset.Guid         = Context.GetGuid(Asset.Name, Asset.Type);
+            Asset.Dependencies = MeshAssets::GetDependencies(Prototype);
+            if (!MeshAssets::Write(Prototype, Asset.Data, OutError))
+            {
+                return false;
+            }
+
+            List.Prototypes.Add(FAssetRef(Asset.Guid, Context.GetAssetPath(Asset.Name, Asset.Type)));
+        }
+
+        List.ProtoIndices = Instancer.ProtoIndices;
+        List.Positions    = Instancer.Positions;
+        List.Orientations = Instancer.Orientations;
+        List.Scales       = Instancer.Scales;
+
+        FImportedAsset& Asset = OutAssets.Emplace();
+        Asset.Name         = Names.Add(InstanceFolder, Instancer.Name);
+        Asset.Type         = EAssetType::InstanceList;
+        Asset.Guid         = Context.GetGuid(Asset.Name, Asset.Type);
+        Asset.Dependencies = InstanceListAssets::GetDependencies(List);
+        if (!InstanceListAssets::Write(List, Asset.Data, OutError))
+        {
+            OutError = FString::Printf(TEXT("the instances of '%s' can't be written: %s"), *Instancer.Name, *OutError);
             return false;
         }
     }

@@ -1,6 +1,8 @@
 #include "USDImporterTests.h"
 
+#include <AssetCore/AssetFile.h>
 #include <AssetCore/AssetImporter.h>
+#include <AssetCore/InstanceListAsset.h>
 #include <AssetCore/MaterialAsset.h>
 #include <AssetCore/ModelAssetFactory.h>
 #include <AssetCore/TextureAssetFactory.h>
@@ -461,6 +463,104 @@ def Scope "Looks"
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Shading/shading.usda")), EMeshImportFlags::ForceLeftHanded, WithoutCompanions, Error));
         const int32 BarkAgain = FindMaterial(WithoutCompanions, TEXT("Bark"));
         TEST_EXPECT(BarkAgain >= 0 && WithoutCompanions.Materials[BarkAgain].Textures[EMaterialTexture::Translucency] < 0);
+    }
+
+    TEST_SECTION(TEXT("PointInstancers: prototypes under the instancer with their roots' transforms, and instances with invisible and inactive ids left out"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Instances/instances.usda"), FString(TEXT(R"(#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def PointInstancer "Scatter" (
+    inactiveIds = [3]
+)
+{
+    double3 xformOp:translate = (10, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+    rel prototypes = [</Scatter/Prototypes/Box>, </Scatter/Prototypes/Leaf>]
+    int[] protoIndices = [0, 1, 0, 1]
+    point3f[] positions = [(1, 2, 3), (4, 5, 6), (7, 8, 9), (0, 0, 0)]
+    quath[] orientations = [(1, 0, 0, 0), (0.70710677, 0, 0, 0.70710677), (1, 0, 0, 0), (1, 0, 0, 0)]
+    float3[] scales = [(1, 1, 1), (2, 2, 2), (1, 2, 3), (1, 1, 1)]
+    int64[] invisibleIds = [2]
+
+    def Scope "Prototypes"
+    {
+        def Mesh "Box"
+        {
+            double3 xformOp:translate = (0, 1, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            uniform token subdivisionScheme = "none"
+        }
+
+        def Xform "Leaf"
+        {
+            def Mesh "Blade"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                uniform token subdivisionScheme = "none"
+            }
+        }
+    }
+}
+)"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Instances/instances.usda")), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(Scene.Instancers.Size() == 1 && Scene.Nodes.Size() == 4 && FindNode(Scene, TEXT("Prototypes")) < 0);
+        if (Scene.Instancers.Size() == 1)
+        {
+            const FImportInstancer& Instancer = Scene.Instancers[0];
+            const int32 Box = FindNode(Scene, TEXT("Box"));
+            TEST_EXPECT(Instancer.Prototypes.Size() == 2 && Instancer.Prototypes[0] == Box && Scene.Nodes[Box].Parent == Instancer.Node);
+            TEST_EXPECT(Scene.Nodes[Box].bPrototype && Scene.Nodes[FindNode(Scene, TEXT("Blade"))].bPrototype && !Scene.Nodes[Instancer.Node].bPrototype);
+            TEST_EXPECT(IsNear(Scene.Nodes[Box].LocalTransform.GetTranslation().Y, 1.0f));
+
+            // The third is invisible and the fourth inactive; positions are mirrored to the engine's left-handed space
+            TEST_EXPECT(Instancer.ProtoIndices.Size() == 2 && Instancer.ProtoIndices[0] == 0 && Instancer.ProtoIndices[1] == 1);
+            TEST_EXPECT(IsNear(Instancer.Positions[0].X, 1.0f) && IsNear(Instancer.Positions[0].Y, 2.0f) && IsNear(Instancer.Positions[0].Z, -3.0f));
+            TEST_EXPECT(IsNear(Instancer.Orientations[1].Z, 0.7071068f) && IsNear(Instancer.Orientations[1].W, 0.7071068f) && IsNear(Instancer.Orientations[0].W, 1.0f));
+            TEST_EXPECT(IsNear(Instancer.Scales[1].X, 2.0f) && IsNear(Instancer.Scales[1].Z, 2.0f));
+        }
+
+        TEST_EXPECT(HasWarning(Scene, TEXT("placing 2 instances")));
+
+        // Imported as assets: a mesh for each prototype and the instance list naming them, nothing placed
+        const FString Content = Root + TEXT("/InstanceGame/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        TSharedPtr<FModelAssetFactory>   ModelFactory   = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(ModelFactory);
+
+        const FAssetImportResult Result = AssetImporter.ImportFile(Root + TEXT("/Instances/instances.usda"), TEXT("/Project/Scatter"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None);
+        TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Scatter/Meshes/Scatter_Box.dxrasset"))) && Result.WrittenAssets.Contains(FString(TEXT("/Project/Scatter/Meshes/Scatter_Leaf.dxrasset"))));
+        TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Scatter/Instances/Scatter.dxrasset"))) && Result.WrittenAssets.Size() == 3);
+
+        FAssetFileReader       Reader;
+        TArray<uint8>          Payload;
+        FInstanceListAssetData List;
+        TEST_EXPECT(Reader.Open(Content + TEXT("/Scatter/Instances/Scatter.dxrasset"), Error) && Reader.ReadChunk(AssetChunk::Data, Payload, Error));
+        TEST_EXPECT(InstanceListAssets::Read(Payload, List, Error) && List.Prototypes.Size() == 2 && List.Prototypes[0].IsSet() && List.ProtoIndices.Size() == 2);
+        TEST_EXPECT(InstanceListAssets::GetDependencies(List).Size() == 2);
+
+        FInstanceListAssetData Broken = List;
+        Broken.ProtoIndices[0] = 5;
+        TEST_EXPECT(!InstanceListAssets::Write(Broken, Payload, Error) && Error.Contains(TEXT("prototype 5")));
     }
 
     TEST_SECTION(TEXT("Imported as assets, the translucency map lands in the material's reserved slot and the raw base colour isn't sRGB"));

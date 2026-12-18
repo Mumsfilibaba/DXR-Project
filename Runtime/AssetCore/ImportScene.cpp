@@ -46,13 +46,17 @@ FMatrix4 ImportScenes::MirrorTransform(const FMatrix4& Transform, int32 Axis)
 
 FMeshData ImportScenes::BakeNodeMesh(const FImportScene& Scene, int32 NodeIndex)
 {
+    return BakeNodeMesh(Scene, NodeIndex, GetWorldTransform(Scene, NodeIndex));
+}
+
+FMeshData ImportScenes::BakeNodeMesh(const FImportScene& Scene, int32 NodeIndex, const FMatrix4& World)
+{
     const FImportNode& Node = Scene.Nodes[NodeIndex];
     CHECK(Node.Mesh >= 0 && Node.Mesh < Scene.Meshes.Size());
 
     FMeshData Mesh = Scene.Meshes[Node.Mesh];
     Mesh.Name = Node.Name;
 
-    const FMatrix4 World = GetWorldTransform(Scene, NodeIndex);
     if (!(World == FMatrix4::Identity()))
     {
         const FMatrix4 NormalTransform = World.GetInverse().GetTranspose();

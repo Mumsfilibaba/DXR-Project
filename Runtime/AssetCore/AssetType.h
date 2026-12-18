@@ -10,6 +10,7 @@ enum class EAssetType : uint32
     Model       = 4,
     Scene       = 5,
     Environment = 6,
+    InstanceList = 7,
 };
 
 struct ASSETCORE_API AssetTypes
