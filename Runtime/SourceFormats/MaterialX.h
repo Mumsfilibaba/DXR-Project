@@ -353,6 +353,12 @@ public:
         return DataLibrary;
     }
 
+    /** @return Returns the files its xi:include elements read, includes of includes too, as they were found */
+    NODISCARD FORCEINLINE const TArray<FString>& GetIncludedFiles() const
+    {
+        return IncludedFiles;
+    }
+
     FORCEINLINE void InvalidateCache()
     {
         bCacheValid = false;
@@ -360,6 +366,7 @@ public:
 
 private:
     friend class FMaterialXElement;
+    friend class FMaterialXReader;
 
     void RefreshCache() const;
 
@@ -371,6 +378,7 @@ private:
 
     TUniquePtr<FMaterialXElement>         Root;
     TArray<TUniquePtr<FMaterialXElement>> Retired;
+    TArray<FString>                       IncludedFiles;
     const FMaterialXDocument*             DataLibrary = nullptr;
 
     mutable bool bCacheValid = false;

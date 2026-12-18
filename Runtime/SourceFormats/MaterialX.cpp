@@ -1544,6 +1544,14 @@ static FString FindInSearchPaths(const FString& Filename, const TArray<FString>&
 class FMaterialXReader
 {
 public:
+    static void AddIncludedFile(FMaterialXDocument& Document, const FString& Filename)
+    {
+        if (!Document.IncludedFiles.Contains(Filename))
+        {
+            Document.IncludedFiles.Add(Filename);
+        }
+    }
+
     static bool ReadFile(FMaterialXDocument& Document, const FString& InFilename, TArray<FString> SearchPaths, const TArray<FString>& ParentIncludes, FString& OutError)
     {
         const FString Filename = FindInSearchPaths(InFilename, SearchPaths);
@@ -1611,6 +1619,12 @@ public:
             if (!ReadFile(Library, Filename, SearchPaths, Parents, OutError) || !Document.ImportLibrary(Library, OutError))
             {
                 return false;
+            }
+
+            AddIncludedFile(Document, FindInSearchPaths(Filename, SearchPaths));
+            for (const FString& Nested : Library.GetIncludedFiles())
+            {
+                AddIncludedFile(Document, Nested);
             }
         }
 

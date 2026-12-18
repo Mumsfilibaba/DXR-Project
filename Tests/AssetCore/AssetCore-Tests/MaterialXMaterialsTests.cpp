@@ -1,8 +1,16 @@
 #include "MaterialXMaterialsTests.h"
 
+#include <AssetCore/AssetImporter.h>
+#include <AssetCore/MaterialAsset.h>
+#include <AssetCore/ModelAssetFactory.h>
+#include <AssetCore/TextureAssetFactory.h>
+#include <AssetCore/ModelImporters/MaterialXImporter.h>
 #include <AssetCore/ModelImporters/MaterialXMaterials.h>
+#include <Core/Filesystem/File.h>
+#include <Core/Image/PngWriter.h>
 #include <Core/Math/Math.h>
 #include <Core/Misc/Paths.h>
+#include <Core/Platform/PlatformFile.h>
 
 #include "TestCommon/TestMacros.h"
 
@@ -43,6 +51,39 @@ public:
     TArray<FMaterialXTestTexture> Added;
     TArray<FString>               Warnings;
 };
+
+static bool WriteMaterialXFile(const FString& Filename, const FString& Text)
+{
+    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
+    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
+    return FileHandle && File::WriteTextFile(FileHandle.Get(), Text);
+}
+
+static bool WriteMaterialXPng(const FString& Filename)
+{
+    TArray<uint8> Pixels;
+    for (int32 Index = 0; Index < 4 * 4; ++Index)
+    {
+        Pixels.Append({ static_cast<uint8>(Index * 16), 120, 60, 255 });
+    }
+
+    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
+    FPngWriter Writer;
+    return Writer.WriteToFile(Filename, FImageView(Pixels.Data(), 4, 4));
+}
+
+static bool HasSceneWarning(const FImportScene& Scene, const CHAR_T* Text)
+{
+    for (const FString& Warning : Scene.Warnings)
+    {
+        if (Warning.Contains(Text))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 static bool IsNear(float Value, float Expected)
 {
@@ -226,6 +267,64 @@ bool MaterialXMaterials_Test()
         FMaterialXTestTextures GeometricTextures;
         TEST_EXPECT(Convert(TEXT("GN_Geometric"), GeometricTextures, Material, Coordinates) && GeometricTextures.Warnings.IsEmpty());
         TEST_EXPECT(Material.Textures[EMaterialTexture::Normal] < 0);
+    }
+
+    TEST_SECTION(TEXT("A .mtlx file imported on its own: each material with the textures it reads, found beside the file, and no geometry"));
+    {
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/MaterialX");
+        FMaterialXImporter Importer;
+        FImportScene Scene;
+        TEST_EXPECT(Importer.MatchExtenstion(FStringView(TEXT("Sample.MTLX"))) && !Importer.MatchExtenstion(FStringView(TEXT("sample.mtl"))));
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("/materials.mtlx")), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(Scene.Materials.Size() == 11 && Scene.Nodes.IsEmpty() && Scene.Meshes.IsEmpty() && Scene.Materials[0].Name == TEXT("SS_Textured"));
+        const int32 Albedo = Scene.Materials[0].Textures[EMaterialTexture::Diffuse];
+        TEST_EXPECT(Albedo >= 0 && Scene.Textures[Albedo].SourcePath == File::NormalizePath(Fixtures + TEXT("/textures/albedo.png")) && !Scene.Textures[Albedo].bLinear);
+        TEST_EXPECT(HasSceneWarning(Scene, TEXT("'PL_Placed' reads its textures through another texture coordinate set")));
+        TEST_EXPECT(HasSceneWarning(Scene, TEXT("'OP_Tiled' reads its textures through another texture coordinate set")));
+        TEST_EXPECT(!HasSceneWarning(Scene, TEXT("'USD_Preview' reads its textures through")));
+
+        FImportScene LibraryScene;
+        TEST_EXPECT(!Importer.ImportFromFile(FStringView(Fixtures + TEXT("/queries_library.mtlx")), EMeshImportFlags::Default, LibraryScene, Error));
+        TEST_EXPECT(Error == TEXT("it has no materials or surface shaders"));
+    }
+
+    TEST_SECTION(TEXT("Imported as assets: a material and its texture, no mesh, the included library a companion file"));
+    {
+        const FString Root = File::MakeAbsolute(TEXT("MaterialXMaterialsTests.Scratch"));
+        File::DeleteDirectoryTree(Root);
+        TEST_EXPECT(WriteMaterialXPng(Root + TEXT("/Source/maps/Wood_BaseColor.png")));
+        TEST_EXPECT(WriteMaterialXFile(Root + TEXT("/Source/shared.mtlx"), TEXT("<materialx version=\"1.39\"><constant name=\"unused\" type=\"float\"/></materialx>\n")));
+        TEST_EXPECT(WriteMaterialXFile(Root + TEXT("/Source/wood.mtlx"), TEXT("<materialx version=\"1.39\">\n")
+            TEXT("  <xi:include href=\"shared.mtlx\"/>\n")
+            TEXT("  <image name=\"color\" type=\"color3\"><input name=\"file\" type=\"filename\" value=\"maps/Wood_BaseColor.png\" colorspace=\"srgb_texture\"/></image>\n")
+            TEXT("  <standard_surface name=\"Shader\" type=\"surfaceshader\"><input name=\"base_color\" type=\"color3\" nodename=\"color\"/>")
+            TEXT("<input name=\"metalness\" type=\"float\" value=\"0.5\"/></standard_surface>\n")
+            TEXT("  <surfacematerial name=\"Wood\" type=\"material\"><input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"Shader\"/></surfacematerial>\n")
+            TEXT("</materialx>\n")));
+
+        const FString Content = Root + TEXT("/Game/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        TSharedPtr<FModelAssetFactory>   ModelFactory   = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(ModelFactory);
+
+        const FAssetImportResult Result = AssetImporter.ImportFile(Root + TEXT("/Source/wood.mtlx"), TEXT("/Project/Wood"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None && Result.WrittenAssets.Size() == 2);
+        TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Wood/Materials/Wood.dxrmaterial"))));
+
+        FMaterialAssetData Wood;
+        TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/Wood/Materials/Wood.dxrmaterial"), Wood, Error));
+        TEST_EXPECT(Wood.Textures[EMaterialTextureSlot::BaseColor].IsSet() && IsNear(Wood.Info.Metallic, 0.5f) && IsNear(Wood.Info.Roughness, 0.2f));
+
+        TArray<FString> Companions;
+        ModelFactory->GetCompanionFiles(Root + TEXT("/Source/wood.mtlx"), Companions);
+        TEST_EXPECT(Companions.Contains(File::NormalizePath(Root + TEXT("/Source/shared.mtlx"))) && Companions.Contains(File::NormalizePath(Root + TEXT("/Source/maps/Wood_BaseColor.png"))));
+        File::DeleteDirectoryTree(Root);
     }
 
     TEST_END();

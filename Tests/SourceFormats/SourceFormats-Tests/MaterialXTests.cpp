@@ -217,6 +217,17 @@ bool MaterialX_Test()
         TEST_EXPECT(Found.GetRoot().GetSourceURI().IsEmpty() && Leaf->GetSourceURI() == TEXT("include_leaf.mtlx"));
     }
 
+    TEST_SECTION(TEXT("The files a document's includes read are recorded, an include's own includes too, as the search paths found them"));
+    {
+        FMaterialXDocument Document;
+        FString Error;
+        TEST_EXPECT(FMaterialXDocument::ReadFile(GetMaterialXFixturePath(TEXT("includes.mtlx")), TArray<FString>(), Document, Error));
+        const TArray<FString>& Included = Document.GetIncludedFiles();
+        TEST_EXPECT(Included.Size() == 3);
+        TEST_EXPECT(Included.Size() == 3 && GetComparableSource(Included[0]) == TEXT("include_library.mtlx") && GetComparableSource(Included[1]) == TEXT("sub/include_nested.mtlx"));
+        TEST_EXPECT(Included.Size() == 3 && GetComparableSource(Included[2]) == TEXT("include_leaf.mtlx"));
+    }
+
     TEST_SECTION(TEXT("Editing: unique names, names counted up, categories changed in place and contents copied over existing children"));
     {
         FMaterialXDocument Document;

@@ -5,6 +5,7 @@
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Templates/CString.h"
 #include "Core/Templates/Utility/NonCopyable.h"
+#include "AssetCore/ModelImporters/ImportTextureFiles.h"
 #include "AssetCore/ModelImporters/USDImporter.h"
 #include "SourceFormats/NURBS.h"
 #include "SourceFormats/USD.h"
@@ -900,7 +901,7 @@ struct FUSDPrimvar
     int32            Count = 0;
 };
 
-class FUSDConverter : public FNonCopyable
+class FUSDConverter : public FNonCopyable, public IImportFilePackages
 {
 public:
     FUSDConverter(const FUSDLayer& InStage, const FUSDCompositionInfo& InComposition, const FString& InFilename, EMeshImportFlags InFlags, FImportScene& InScene)
@@ -909,6 +910,7 @@ public:
         , Filename(InFilename)
         , Flags(InFlags)
         , Scene(InScene)
+        , TextureFiles(InScene, this)
     {
     }
 
@@ -3635,128 +3637,61 @@ private:
         return true;
     }
 
-    // A file found whatever the case of its name, as JungleRuins names one texture in a different case than the file on disk
+    // Textures, and the files volumes and environments read, are found through the shared texture files, which read USDZ packages
+    // through the converter
     FString ResolveFile(const FString& Path)
     {
-        FString Package;
-        FString Inner;
-        if (FPlatformFile::IsFile(*Path) || (USD::SplitPackagePath(Path, Package, Inner) && !Inner.IsEmpty()))
-        {
-            return Path;
-        }
-
-        for (const FString& Candidate : ListDirectory(File::GetDirectoryOf(Path)))
-        {
-            if (Candidate.Equals(Path, EStringCaseType::NoCase))
-            {
-                return Candidate;
-            }
-        }
-
-        return Path;
+        return TextureFiles.ResolveFile(Path);
     }
 
     const TArray<FString>& ListDirectory(const FString& Directory)
     {
-        if (const TArray<FString>* Existing = DirectoryFiles.Find(Directory))
-        {
-            return *Existing;
-        }
-
-        TArray<FString> Files;
-        File::IterateDirectoryTree(Directory, [&Files, &Directory](const FString& Entry, bool bIsDirectory)
-        {
-            if (!bIsDirectory && File::GetDirectoryOf(Entry).Equals(Directory, EStringCaseType::NoCase))
-            {
-                Files.Add(Entry);
-            }
-
-            return !bIsDirectory;
-        });
-
-        DirectoryFiles.Add(Directory, ::Move(Files));
-        return *DirectoryFiles.Find(Directory);
+        return TextureFiles.ListDirectory(Directory);
     }
 
     int32 AddTexture(const FString& Path, bool bLinear)
     {
-        const FString Resolved = ResolveFile(File::NormalizePath(Path));
-        if (const int32* Existing = TextureIndices.Find(Resolved))
-        {
-            Scene.Textures[*Existing].bLinear = Scene.Textures[*Existing].bLinear && bLinear;
-            return *Existing;
-        }
-
-        FImportTexture Texture;
-        Texture.SourcePath = Resolved;
-        Texture.bLinear    = bLinear;
-
-        // An image in a USDZ package is carried in the scene, named as though it lay beside the package
-        FString Package;
-        FString Inner;
-        if (USD::SplitPackagePath(Resolved, Package, Inner) && !Inner.IsEmpty())
-        {
-            const FUSDZPackage* Opened = OpenPackage(Package);
-            const FUSDZEntry*   Entry  = Opened ? Opened->Find(Inner) : nullptr;
-            if (Entry)
-            {
-                Opened->Read(*Entry, Texture.EmbeddedData);
-            }
-            else
-            {
-                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' isn't in its package, so it's left out"), *Resolved));
-            }
-
-            Texture.SourcePath = File::CombinePath(File::GetDirectoryOf(Package), Inner);
-        }
-
-        TextureIndices.Add(Resolved, Scene.Textures.Size());
-        Scene.Textures.Add(::Move(Texture));
-        return Scene.Textures.Size() - 1;
+        return TextureFiles.AddTexture(Path, bLinear);
     }
 
-    // A material's texture, or for a path with <UDIM> in it the tiles UsdShadeUdimUtils finds, 1001 to 1100 with the number in its place:
-    // each a texture of its own, recorded on the material, the lowest standing for them all until the engine can sample tiles
     int32 AddMaterialTexture(FImportMaterial& Material, EMaterialTexture::Type Slot, const FString& Path, bool bLinear)
     {
-        const int32 Pattern = Path.Find(TEXT("<UDIM>"));
-        if (Pattern < 0)
+        return TextureFiles.AddMaterialTexture(Material, Slot, Path, bLinear);
+    }
+
+    virtual bool IsPackaged(const FString& Path) const override
+    {
+        FString Package;
+        FString Inner;
+        return USD::SplitPackagePath(Path, Package, Inner) && !Inner.IsEmpty();
+    }
+
+    virtual bool HasFile(const FString& Path) override
+    {
+        FString Package;
+        FString Inner;
+        USD::SplitPackagePath(Path, Package, Inner);
+        const FUSDZPackage* Opened = OpenPackage(Package);
+        return Opened && Opened->Find(Inner);
+    }
+
+    virtual void ReadFile(const FString& Path, TArray<uint8>& OutBytes, FString& OutSourcePath) override
+    {
+        FString Package;
+        FString Inner;
+        USD::SplitPackagePath(Path, Package, Inner);
+        const FUSDZPackage* Opened = OpenPackage(Package);
+        const FUSDZEntry*   Entry  = Opened ? Opened->Find(Inner) : nullptr;
+        if (Entry)
         {
-            return AddTexture(Path, bLinear);
+            Opened->Read(*Entry, OutBytes);
+        }
+        else
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' isn't in its package, so it's left out"), *Path));
         }
 
-        int32 First = -1;
-        int32 Count = 0;
-        for (int32 Tile = 1001; Tile <= 1100; ++Tile)
-        {
-            const FString TilePath = Path.SubString(0, Pattern) + FString::Printf(TEXT("%d"), Tile) + Path.SubString(Pattern + 6, Path.Length() - Pattern - 6);
-            const FString Resolved = ResolveFile(File::NormalizePath(TilePath));
-            FString Package;
-            FString Inner;
-            const bool bPackaged = USD::SplitPackagePath(Resolved, Package, Inner) && !Inner.IsEmpty();
-            const FUSDZPackage* Opened = bPackaged ? OpenPackage(Package) : nullptr;
-            if (bPackaged ? !(Opened && Opened->Find(Inner)) : !FPlatformFile::IsFile(*Resolved))
-            {
-                continue;
-            }
-
-            FImportUDIMTile& Imported = Material.UDIMTiles.Emplace();
-            Imported.Slot    = Slot;
-            Imported.Tile    = Tile;
-            Imported.Texture = AddTexture(Resolved, bLinear);
-            First = First < 0 ? Imported.Texture : First;
-            ++Count;
-        }
-
-        if (First < 0)
-        {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' names UDIM tiles in '%s', but no tile from 1001 to 1100 is there, so it's left out"), *Material.Name, *Path));
-            return -1;
-        }
-
-        AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has a texture in %d UDIM tiles, which the engine can't sample yet, so it shows tile %d"), *Material.Name, Count,
-                                              Material.UDIMTiles[Material.UDIMTiles.Size() - Count].Tile));
-        return First;
+        OutSourcePath = File::CombinePath(File::GetDirectoryOf(Package), Inner);
     }
 
     static ETextureChannel GetChannel(const FString& Output)
@@ -4093,9 +4028,8 @@ private:
     TMap<FString, FUSDMaterialEntry>        Materials;
     mutable TMap<FString, FUSDBindingsAtPrim>     BindingsCache;
     mutable TMap<FString, FUSDCollection>         CollectionQueries;
-    TMap<FString, int32>                    TextureIndices;
-    TMap<FString, TArray<FString>>          DirectoryFiles;
     TMap<FString, TSharedPtr<FUSDZPackage>> Packages;
+    FImportTextureFiles                     TextureFiles;
 
     /** @brief The materials that wrap a texture other than by repeating it, by wrap mode, for one warning per mode */
     TMap<FString, TArray<FString>> WrappingMaterials;

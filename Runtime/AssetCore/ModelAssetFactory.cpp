@@ -4,6 +4,7 @@
 #include "Core/Platform/PlatformFile.h"
 #include "AssetCore/ModelImporters/FBXImporter.h"
 #include "AssetCore/ModelImporters/GLTFImporter.h"
+#include "AssetCore/ModelImporters/MaterialXImporter.h"
 #include "AssetCore/InstanceListAsset.h"
 #include "AssetCore/ModelImporters/OBJImporter.h"
 #include "AssetCore/ModelImporters/USDImporter.h"
@@ -344,6 +345,7 @@ FModelAssetFactory::FModelAssetFactory(const TSharedPtr<FTextureAssetFactory>& I
     Importers.Add(MakeSharedPtr<FFBXImporter>());
     Importers.Add(MakeSharedPtr<FGLTFImporter>());
     Importers.Add(MakeSharedPtr<FUSDImporter>());
+    Importers.Add(MakeSharedPtr<FMaterialXImporter>());
 }
 
 FModelAssetFactory::~FModelAssetFactory() = default;
@@ -355,7 +357,7 @@ const CHAR_T* FModelAssetFactory::GetName() const
 
 TArray<FString> FModelAssetFactory::GetExtensions() const
 {
-    return { FString(TEXT(".obj")), FString(TEXT(".fbx")), FString(TEXT(".gltf")), FString(TEXT(".glb")), FString(TEXT(".usd")), FString(TEXT(".usda")), FString(TEXT(".usdc")), FString(TEXT(".usdz")) };
+    return { FString(TEXT(".obj")), FString(TEXT(".fbx")), FString(TEXT(".gltf")), FString(TEXT(".glb")), FString(TEXT(".usd")), FString(TEXT(".usda")), FString(TEXT(".usdc")), FString(TEXT(".usdz")), FString(TEXT(".mtlx")) };
 }
 
 TArray<EAssetType> FModelAssetFactory::GetAssetTypes() const
@@ -573,7 +575,13 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         }
     }
 
-    if (MeshOrder.IsEmpty() && !SelectedInstancers.Contains(true))
+    // A source of materials alone, such as a .mtlx file, has each of its materials written with the textures they read
+    const bool bMaterialsOnly = Scene.Nodes.IsEmpty() && Scene.Meshes.IsEmpty() && !Scene.Materials.IsEmpty();
+    if (bMaterialsOnly)
+    {
+        UsedMaterials.Reset(Scene.Materials.Size(), true);
+    }
+    else if (MeshOrder.IsEmpty() && !SelectedInstancers.Contains(true))
     {
         OutError = FString(TEXT("the nodes to import place no meshes"));
         return false;
@@ -821,7 +829,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             }
         }
     }
-    else
+    else if (!bMaterialsOnly)
     {
         FMeshAssetData& Combined = Meshes.Emplace();
         Combined.Mesh.Name = Context.GetImportName();
