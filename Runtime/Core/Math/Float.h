@@ -294,52 +294,43 @@ struct FFloat16
      */
     inline void SetFloat(float InFloat32)
     {
-        // Utilize FFloat32 to access float components
-        FFloat32 Float32(InFloat32);
+        const FFloat32 Float32(InFloat32);
+        const uint32   SignBit    = static_cast<uint32>(Float32.Bits.Sign) << 15;
+        const int32    Exponent32 = static_cast<int32>(Float32.Bits.Exponent) - FP32_EXPONENT_BIAS;
+        const uint32   Mantissa32 = Float32.Bits.Mantissa;
 
-        // Extract sign, exponent, and mantissa
-        const uint32 InFloat32Sign     = Float32.Bits.Sign;
-        const int32  InFloat32Exponent = static_cast<int32>(Float32.Bits.Exponent) - FP32_EXPONENT_BIAS;
-        const uint32 InFloat32Mantissa = Float32.Bits.Mantissa;
+        // Infinity stays infinity, and a NaN stays a NaN, quiet, with the top of its payload
+        if (Float32.Bits.Exponent == FP32_MAX_EXPONENT)
+        {
+            Encoded = static_cast<uint16>(SignBit | FP16_INFINITE | (Mantissa32 != 0 ? (0x200u | (Mantissa32 >> FP16_MANTISSA_SHIFT)) : 0u));
+            return;
+        }
 
-        // Initialize encoded to zero
-        Encoded = 0;
+        // Rounded to the nearest half, ties to the even one. A carry out of the mantissa raises the exponent, to infinity past 65504 and to
+        // the smallest normal from the largest subnormal
+        uint32 Bits = 0;
+        if (Exponent32 > FP16_EXPONENT_BIAS)
+        {
+            Bits = FP16_INFINITE;
+        }
+        else if (Exponent32 >= -14)
+        {
+            const uint32 Kept    = (static_cast<uint32>(Exponent32 + FP16_EXPONENT_BIAS) << FP16_MANTISSA_BITS) | (Mantissa32 >> FP16_MANTISSA_SHIFT);
+            const uint32 Dropped = Mantissa32 & ((1u << FP16_MANTISSA_SHIFT) - 1);
+            const uint32 Halfway = 1u << (FP16_MANTISSA_SHIFT - 1);
+            Bits = Kept + ((Dropped > Halfway || (Dropped == Halfway && (Kept & 1) != 0)) ? 1 : 0);
+        }
+        else if (Exponent32 >= -25)
+        {
+            const uint32 Full    = Mantissa32 | FP32_HIDDEN_BIT;
+            const uint32 Shift   = static_cast<uint32>(-14 - Exponent32) + FP16_MANTISSA_SHIFT;
+            const uint32 Kept    = Full >> Shift;
+            const uint32 Dropped = Full & ((1u << Shift) - 1);
+            const uint32 Halfway = 1u << (Shift - 1);
+            Bits = Kept + ((Dropped > Halfway || (Dropped == Halfway && (Kept & 1) != 0)) ? 1 : 0);
+        }
 
-        // Set the sign bit
-        Sign = static_cast<uint16>(InFloat32Sign);
-
-        if (InFloat32Exponent == (FP32_MAX_EXPONENT - FP32_EXPONENT_BIAS)) // Exponent all ones: NaN or Infinity
-        {
-            Exponent = FP16_MAX_EXPONENT;
-            Mantissa = (InFloat32Mantissa == 0) ? 0 : static_cast<uint16>((InFloat32Mantissa >> FP16_MANTISSA_SHIFT) | FP16_MANTISSA_MASK + 1);
-        }
-        else if (InFloat32Exponent > (FP16_EXPONENT_BIAS - 1)) // Overflow: Exponent exceeds half-precision range
-        {
-            // Set to infinity
-            Exponent = FP16_MAX_EXPONENT;
-            Mantissa = 0;
-        }
-        else if (InFloat32Exponent >= -14) // Normalized number
-        {
-            // Re-bias the exponent from float32 bias (127) to float16 bias (15)
-            Exponent = static_cast<uint16>(InFloat32Exponent + FP16_EXPONENT_BIAS);
-            // Shift mantissa to align with float16 mantissa (10 bits)
-            Mantissa = static_cast<uint16>(InFloat32Mantissa >> FP16_MANTISSA_SHIFT);
-        }
-        else if (InFloat32Exponent >= -24) // Subnormal number
-        {
-            // Calculate the number of bits to shift to normalize the mantissa
-            const int32  ExponentShift     = (-14) - InFloat32Exponent;
-            const uint32 SubnormalMantissa = (InFloat32Mantissa | FP32_HIDDEN_BIT) >> (ExponentShift + FP16_MANTISSA_SHIFT);
-            Exponent = 0;
-            Mantissa = static_cast<uint16>(SubnormalMantissa);
-        }
-        else
-        {
-            // Underflow: too small to represent as subnormal half-precision float
-            Exponent = 0;
-            Mantissa = 0;
-        }
+        Encoded = static_cast<uint16>(SignBit | Bits);
     }
 
     /**
