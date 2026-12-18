@@ -1,0 +1,1182 @@
+{
+ "/": {
+  "fields": {
+   "defaultPrim": "root",
+   "documentation": "Blender v5.2.1 LTS",
+   "metersPerUnit": 1.0,
+   "primChildren": [
+    "root"
+   ],
+   "upAxis": "Z"
+  },
+  "type": "pseudoRoot"
+ },
+ "/root": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      "ColorSpaceAPI"
+     ]
+    }
+   },
+   "customData": {
+    "dict": {
+     "Blender": {
+      "dict": {
+       "generated": true
+      }
+     }
+    }
+   },
+   "primChildren": [
+    "Cube",
+    "_materials",
+    "Light",
+    "Camera",
+    "env_light"
+   ],
+   "properties": [
+    "colorSpace:name"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/root.colorSpace:name": {
+  "fields": {
+   "custom": false,
+   "default": "lin_rec709_scene",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Camera": {
+  "fields": {
+   "primChildren": [
+    "Camera"
+   ],
+   "properties": [
+    "xformOp:translate",
+    "xformOpOrder",
+    "xformOp:rotateXYZ",
+    "xformOp:scale",
+    "userProperties:blender:object_name"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/root/Camera.userProperties:blender:object_name": {
+  "fields": {
+   "custom": true,
+   "default": "Camera",
+   "typeName": "string",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Camera.xformOp:rotateXYZ": {
+  "fields": {
+   "custom": false,
+   "default": [
+    63.559295654296875,
+    2.2983238068263745e-07,
+    46.69194412231445
+   ],
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Camera.xformOp:scale": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Camera.xformOp:translate": {
+  "fields": {
+   "custom": false,
+   "default": [
+    7.358891487121582,
+    -6.925790786743164,
+    4.958309173583984
+   ],
+   "typeName": "double3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Camera.xformOpOrder": {
+  "fields": {
+   "custom": false,
+   "default": [
+    "xformOp:translate",
+    "xformOp:rotateXYZ",
+    "xformOp:scale"
+   ],
+   "typeName": "token[]",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Camera/Camera": {
+  "fields": {
+   "properties": [
+    "projection",
+    "focalLength",
+    "horizontalAperture",
+    "verticalAperture",
+    "clippingRange",
+    "userProperties:blender:data_name"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Camera"
+  },
+  "type": "prim"
+ },
+ "/root/Camera/Camera.clippingRange": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.10000000149011612,
+    100.0
+   ],
+   "typeName": "float2",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Camera/Camera.focalLength": {
+  "fields": {
+   "custom": false,
+   "default": 0.5,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Camera/Camera.horizontalAperture": {
+  "fields": {
+   "custom": false,
+   "default": 0.36000001430511475,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Camera/Camera.projection": {
+  "fields": {
+   "custom": false,
+   "default": "perspective",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Camera/Camera.userProperties:blender:data_name": {
+  "fields": {
+   "custom": true,
+   "default": "Camera",
+   "typeName": "string",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Camera/Camera.verticalAperture": {
+  "fields": {
+   "custom": false,
+   "default": 0.20250000059604645,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Cube": {
+  "fields": {
+   "primChildren": [
+    "Cube"
+   ],
+   "properties": [
+    "userProperties:blender:object_name"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/root/Cube.userProperties:blender:object_name": {
+  "fields": {
+   "custom": true,
+   "default": "Cube",
+   "typeName": "string",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Cube/Cube": {
+  "fields": {
+   "active": true,
+   "apiSchemas": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      "MaterialBindingAPI"
+     ]
+    }
+   },
+   "properties": [
+    "points",
+    "faceVertexCounts",
+    "faceVertexIndices",
+    "primvars:st",
+    "primvars:st:indices",
+    "normals",
+    "extent",
+    "subdivisionScheme",
+    "material:binding",
+    "doubleSided",
+    "userProperties:blender:data_name"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Mesh"
+  },
+  "type": "prim"
+ },
+ "/root/Cube/Cube.doubleSided": {
+  "fields": {
+   "custom": false,
+   "default": true,
+   "typeName": "bool",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Cube/Cube.extent": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     -1.0,
+     -1.0,
+     -1.0
+    ],
+    [
+     1.0,
+     1.0,
+     1.0
+    ]
+   ],
+   "typeName": "float3[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Cube/Cube.faceVertexCounts": {
+  "fields": {
+   "custom": false,
+   "default": [
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0
+   ],
+   "typeName": "int[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Cube/Cube.faceVertexIndices": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.0,
+    4.0,
+    6.0,
+    2.0,
+    3.0,
+    2.0,
+    6.0,
+    7.0,
+    7.0,
+    6.0,
+    4.0,
+    5.0,
+    5.0,
+    1.0,
+    3.0,
+    7.0,
+    1.0,
+    0.0,
+    2.0,
+    3.0,
+    5.0,
+    4.0,
+    0.0,
+    1.0
+   ],
+   "typeName": "int[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Cube/Cube.material:binding": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/root/_materials/Material"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/root/Cube/Cube.material:binding[/root/_materials/Material]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/root/Cube/Cube.normals": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     0.0,
+     0.0,
+     1.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0
+    ],
+    [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    [
+     0.0,
+     -1.0,
+     0.0
+    ],
+    [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ]
+   ],
+   "interpolation": "faceVarying",
+   "typeName": "normal3f[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Cube/Cube.points": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     1.0,
+     1.0,
+     1.0
+    ],
+    [
+     1.0,
+     1.0,
+     -1.0
+    ],
+    [
+     1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     1.0,
+     -1.0,
+     -1.0
+    ],
+    [
+     -1.0,
+     1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     1.0,
+     -1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     1.0
+    ],
+    [
+     -1.0,
+     -1.0,
+     -1.0
+    ]
+   ],
+   "typeName": "point3f[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Cube/Cube.primvars:st": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     0.625,
+     0.5
+    ],
+    [
+     0.375,
+     0.5
+    ],
+    [
+     0.625,
+     0.75
+    ],
+    [
+     0.375,
+     0.75
+    ],
+    [
+     0.875,
+     0.5
+    ],
+    [
+     0.625,
+     0.25
+    ],
+    [
+     0.125,
+     0.5
+    ],
+    [
+     0.375,
+     0.25
+    ],
+    [
+     0.875,
+     0.75
+    ],
+    [
+     0.625,
+     1.0
+    ],
+    [
+     0.625,
+     0.0
+    ],
+    [
+     0.375,
+     1.0
+    ],
+    [
+     0.375,
+     0.0
+    ],
+    [
+     0.125,
+     0.75
+    ]
+   ],
+   "interpolation": "faceVarying",
+   "typeName": "texCoord2f[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Cube/Cube.primvars:st:indices": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.0,
+    4.0,
+    8.0,
+    2.0,
+    3.0,
+    2.0,
+    9.0,
+    11.0,
+    12.0,
+    10.0,
+    5.0,
+    7.0,
+    6.0,
+    1.0,
+    3.0,
+    13.0,
+    1.0,
+    0.0,
+    2.0,
+    3.0,
+    7.0,
+    5.0,
+    0.0,
+    1.0
+   ],
+   "typeName": "int[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Cube/Cube.subdivisionScheme": {
+  "fields": {
+   "custom": false,
+   "default": "none",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Cube/Cube.userProperties:blender:data_name": {
+  "fields": {
+   "custom": true,
+   "default": "Cube",
+   "typeName": "string",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Light": {
+  "fields": {
+   "primChildren": [
+    "Light"
+   ],
+   "properties": [
+    "xformOp:translate",
+    "xformOpOrder",
+    "xformOp:rotateXYZ",
+    "xformOp:scale",
+    "userProperties:blender:object_name"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/root/Light.userProperties:blender:object_name": {
+  "fields": {
+   "custom": true,
+   "default": "Light",
+   "typeName": "string",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Light.xformOp:rotateXYZ": {
+  "fields": {
+   "custom": false,
+   "default": [
+    37.26104736328125,
+    3.1637091636657715,
+    106.93632507324219
+   ],
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Light.xformOp:scale": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    0.9999999403953552,
+    1.0
+   ],
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Light.xformOp:translate": {
+  "fields": {
+   "custom": false,
+   "default": [
+    4.076245307922363,
+    1.0054539442062378,
+    5.903861999511719
+   ],
+   "typeName": "double3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Light.xformOpOrder": {
+  "fields": {
+   "custom": false,
+   "default": [
+    "xformOp:translate",
+    "xformOp:rotateXYZ",
+    "xformOp:scale"
+   ],
+   "typeName": "token[]",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Light/Light": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      "ColorSpaceAPI"
+     ]
+    }
+   },
+   "properties": [
+    "inputs:radius",
+    "inputs:intensity",
+    "inputs:normalize",
+    "userProperties:blender:data_name",
+    "colorSpace:name",
+    "extent"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "SphereLight"
+  },
+  "type": "prim"
+ },
+ "/root/Light/Light.colorSpace:name": {
+  "fields": {
+   "custom": false,
+   "default": "lin_rec709_scene",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Light/Light.extent": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     -0.10000000149011612,
+     -0.10000000149011612,
+     -0.10000000149011612
+    ],
+    [
+     0.10000000149011612,
+     0.10000000149011612,
+     0.10000000149011612
+    ]
+   ],
+   "typeName": "float3[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Light/Light.inputs:intensity": {
+  "fields": {
+   "custom": false,
+   "default": 318.30987548828125,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Light/Light.inputs:normalize": {
+  "fields": {
+   "custom": false,
+   "default": true,
+   "typeName": "bool",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Light/Light.inputs:radius": {
+  "fields": {
+   "custom": false,
+   "default": 0.10000000149011612,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/Light/Light.userProperties:blender:data_name": {
+  "fields": {
+   "custom": true,
+   "default": "Light",
+   "typeName": "string",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/_materials": {
+  "fields": {
+   "primChildren": [
+    "Material"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Scope"
+  },
+  "type": "prim"
+ },
+ "/root/_materials/Material": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      "ColorSpaceAPI"
+     ]
+    }
+   },
+   "primChildren": [
+    "Principled_BSDF"
+   ],
+   "properties": [
+    "outputs:surface",
+    "userProperties:blender:data_name",
+    "colorSpace:name"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Material"
+  },
+  "type": "prim"
+ },
+ "/root/_materials/Material.colorSpace:name": {
+  "fields": {
+   "custom": false,
+   "default": "lin_rec709_scene",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/_materials/Material.outputs:surface": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/root/_materials/Material/Principled_BSDF.outputs:surface"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/_materials/Material.outputs:surface[/root/_materials/Material/Principled_BSDF.outputs:surface]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/root/_materials/Material.userProperties:blender:data_name": {
+  "fields": {
+   "custom": true,
+   "default": "Material",
+   "typeName": "string",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/_materials/Material/Principled_BSDF": {
+  "fields": {
+   "properties": [
+    "info:id",
+    "outputs:surface",
+    "inputs:diffuseColor",
+    "inputs:metallic",
+    "inputs:roughness",
+    "inputs:ior",
+    "inputs:opacity",
+    "inputs:specular",
+    "inputs:clearcoat",
+    "inputs:clearcoatRoughness"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/root/_materials/Material/Principled_BSDF.info:id": {
+  "fields": {
+   "custom": false,
+   "default": "UsdPreviewSurface",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/_materials/Material/Principled_BSDF.inputs:clearcoat": {
+  "fields": {
+   "custom": false,
+   "default": 0.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/_materials/Material/Principled_BSDF.inputs:clearcoatRoughness": {
+  "fields": {
+   "custom": false,
+   "default": 0.029999999329447746,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/_materials/Material/Principled_BSDF.inputs:diffuseColor": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.800000011920929,
+    0.800000011920929,
+    0.800000011920929
+   ],
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/_materials/Material/Principled_BSDF.inputs:ior": {
+  "fields": {
+   "custom": false,
+   "default": 1.5,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/_materials/Material/Principled_BSDF.inputs:metallic": {
+  "fields": {
+   "custom": false,
+   "default": 0.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/_materials/Material/Principled_BSDF.inputs:opacity": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/_materials/Material/Principled_BSDF.inputs:roughness": {
+  "fields": {
+   "custom": false,
+   "default": 0.5,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/_materials/Material/Principled_BSDF.inputs:specular": {
+  "fields": {
+   "custom": false,
+   "default": 0.5,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/_materials/Material/Principled_BSDF.outputs:surface": {
+  "fields": {
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/env_light": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      "ColorSpaceAPI"
+     ]
+    }
+   },
+   "properties": [
+    "colorSpace:name",
+    "inputs:intensity",
+    "inputs:texture:file"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "DomeLight"
+  },
+  "type": "prim"
+ },
+ "/root/env_light.colorSpace:name": {
+  "fields": {
+   "custom": false,
+   "default": "lin_rec709_scene",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/env_light.inputs:intensity": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/root/env_light.inputs:texture:file": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "./textures/color_0C0C0C.exr"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

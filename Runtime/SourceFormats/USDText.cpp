@@ -2,7 +2,7 @@
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
-#include "SourceFormats/USD.h"
+#include "SourceFormats/USDValues.h"
 
 #include <cctype>
 #include <charconv>
@@ -11,7 +11,7 @@
 #include <string>
 #include <string_view>
 
-// The text format as OpenUSD 26.03 parses it: the grammar of textFileFormatParser.h and the specs and fields its actions in
+// The text format as OpenUSD 26.08 parses it: the grammar of textFileFormatParser.h and the specs and fields its actions in
 // textFileFormatParser.cpp make (Apache 2.0 modified, Copyright Pixar). Newlines separate statements there; every construct is also told
 // apart by its keywords and brackets, so here they're read as any other space
 
@@ -81,74 +81,6 @@ static constexpr FUSDFieldType FieldTypes[] =
     { "renderSettingsPrimPath", EUSDValueType::String }, { "arraySizeConstraint", EUSDValueType::Int64 }, { "limits", EUSDValueType::Dictionary },
     { "uiHints", EUSDValueType::Dictionary },
 };
-
-// The scalar type of a list op's items
-static EUSDValueType GetListOpItemType(EUSDValueType ListOpType)
-{
-    switch (ListOpType)
-    {
-        case EUSDValueType::TokenListOp:     return EUSDValueType::Token;
-        case EUSDValueType::StringListOp:    return EUSDValueType::String;
-        case EUSDValueType::PathListOp:      return EUSDValueType::Path;
-        case EUSDValueType::IntListOp:       return EUSDValueType::Int;
-        case EUSDValueType::Int64ListOp:     return EUSDValueType::Int64;
-        case EUSDValueType::UIntListOp:      return EUSDValueType::UInt;
-        case EUSDValueType::UInt64ListOp:    return EUSDValueType::UInt64;
-        case EUSDValueType::ReferenceListOp: return EUSDValueType::Reference;
-        case EUSDValueType::PayloadListOp:   return EUSDValueType::Payload;
-        default:                             return EUSDValueType::Invalid;
-    }
-}
-
-enum class EUSDListOpPart : uint8
-{
-    Explicit  = 0,
-    Added     = 1,
-    Prepended = 2,
-    Appended  = 3,
-    Deleted   = 4,
-    Ordered   = 5,
-};
-
-static constexpr int32 NumListOpParts = 6;
-
-template<typename ElementType>
-static void AppendBytes(TArray<uint8>& OutData, ElementType Value)
-{
-    OutData.Append(reinterpret_cast<const uint8*>(&Value), static_cast<int32>(sizeof(ElementType)));
-}
-
-static FUSDValue MakeValue(EUSDValueType Type, bool bArray = false)
-{
-    FUSDValue Value;
-    Value.Type   = Type;
-    Value.bArray = bArray;
-    return Value;
-}
-
-static TArray<FUSDValue>& GetChildren(FUSDValue& Value)
-{
-    if (!Value.Children)
-    {
-        Value.Children = MakeSharedPtr<TArray<FUSDValue>>();
-    }
-
-    return *Value.Children;
-}
-
-// An empty list op of the type, its six lists ready
-static FUSDValue MakeListOp(EUSDValueType ListOpType)
-{
-    FUSDValue ListOp = MakeValue(ListOpType);
-    ListOp.Data.Add(0);
-    TArray<FUSDValue>& Parts = GetChildren(ListOp);
-    for (int32 Part = 0; Part < NumListOpParts; ++Part)
-    {
-        Parts.Add(MakeValue(GetListOpItemType(ListOpType), true));
-    }
-
-    return ListOp;
-}
 
 static bool IsIdentifierStart(char Character)
 {
@@ -245,27 +177,6 @@ static EUSDValueType GetComponentType(EUSDValueType Type)
     }
 }
 
-static FUSDValue MakeEnum(EUSDValueType Type, uint8 Value)
-{
-    FUSDValue Enum = MakeValue(Type);
-    Enum.Data.Add(Value);
-    return Enum;
-}
-
-static FUSDValue MakeBool(bool bValue)
-{
-    FUSDValue Value = MakeValue(EUSDValueType::Bool);
-    Value.Data.Add(bValue ? 1 : 0);
-    return Value;
-}
-
-static FUSDValue MakeText(EUSDValueType Type, const FString& Text)
-{
-    FUSDValue Value = MakeValue(Type);
-    Value.Strings.Add(Text);
-    return Value;
-}
-
 static EUSDValueType FindFieldType(std::string_view Name)
 {
     for (const FUSDFieldType& Field : FieldTypes)
@@ -298,6 +209,23 @@ static FString GetChildPath(const FString& Parent, const FString& Name)
     }
 
     return Parent.EndsWith(TEXT("}")) ? Parent + Name : Parent + TEXT("/") + Name;
+}
+
+static FString GetSplineValueType(const FUSDTypeName& TypeName)
+{
+    if (TypeName.bArray)
+    {
+        return FString();
+    }
+
+    switch (TypeName.Type)
+    {
+        case EUSDValueType::Double:   return FString(TEXT("double"));
+        case EUSDValueType::Float:    return FString(TEXT("float"));
+        case EUSDValueType::Half:     return FString(TEXT("half"));
+        case EUSDValueType::TimeCode: return FString(TEXT("timecode"));
+        default:                      return FString();
+    }
 }
 
 class FUSDTextParser
@@ -980,7 +908,9 @@ private:
             bool bRead = false;
             if (Operation == "prepend" || Operation == "append")
             {
+                Instruction.Strings[0] = FString(TEXT("insert"));
                 bRead = ParseEditOperand(TypeName, Operands, Depth);
+                Operands.Add(MakeIndex(Operation == "prepend" ? 0 : ArrayEditEndIndex));
             }
             else if (Operation == "write" || Operation == "insert")
             {
@@ -1281,12 +1211,50 @@ private:
         return true;
     }
 
-    // A spline: its curve type, extrapolations, loop parameters and knots, each kept as an item of words, numbers and marks in the order
-    // written
-    bool ParseSpline(FUSDValue& OutValue)
+    bool ReadDoubleValue(double& OutValue)
     {
-        OutValue = MakeValue(EUSDValueType::Spline);
-        TArray<FUSDValue>& Items = GetChildren(OutValue);
+        std::string_view Text;
+        if (!ReadNumberText(Text))
+        {
+            return false;
+        }
+
+        OutValue = ToDouble(Text);
+        return true;
+    }
+
+    // Spaces and comments up to the end of the line, which separates a knot's parameters as a semicolon does
+    void SkipInlineSpace()
+    {
+        while (Cursor < End && (*Cursor == ' ' || *Cursor == '\t' || *Cursor == '\r' || (*Cursor == '/' && Peek(1) == '*')))
+        {
+            if (*Cursor == '/')
+            {
+                Cursor += 2;
+                while (Cursor < End && !(*Cursor == '*' && Peek(1) == '/'))
+                {
+                    Line += *Cursor == '\n' ? 1 : 0;
+                    ++Cursor;
+                }
+
+                Cursor = Cursor + 2 < End ? Cursor + 2 : End;
+                continue;
+            }
+
+            ++Cursor;
+        }
+    }
+
+    // A spline, in OpenUSD's own model: its curve type, extrapolations, inner loops and knots
+    bool ParseSpline(const FUSDTypeName& TypeName, FUSDValue& OutValue)
+    {
+        const FString ValueType = GetSplineValueType(TypeName);
+        if (ValueType.IsEmpty())
+        {
+            return Fail("only a double, float, half or timecode attribute can have a spline");
+        }
+
+        OutValue = MakeSpline(ValueType);
         if (!Expect('{', "expected a spline"))
         {
             return false;
@@ -1299,56 +1267,258 @@ private:
                 return Fail("a spline isn't closed");
             }
 
-            FUSDValue Item = MakeValue(EUSDValueType::Value, true);
-            TArray<FUSDValue>& Parts = GetChildren(Item);
-            int32 Nesting = 0;
-            while (true)
+            if (!ParseSplineItem(ValueType, OutValue))
             {
-                SkipSpace();
-                const char Character = Peek();
-                if (Nesting == 0 && (Character == ',' || Character == '}'))
-                {
-                    break;
-                }
-
-                Nesting += Character == '(' ? 1 : (Character == ')' ? -1 : 0);
-                if (Nesting < 0)
-                {
-                    return Fail("a spline's parentheses don't match");
-                }
-
-                if (Character == ':' || Character == ';' || Character == '&' || Character == '(' || Character == ')' || (Character == ',' && Nesting > 0))
-                {
-                    FUSDValue Mark = MakeValue(EUSDValueType::Token);
-                    Mark.Strings.Add(FString::Printf(TEXT("%c"), Character));
-                    Parts.Add(::Move(Mark));
-                    ++Cursor;
-                    continue;
-                }
-
-                FUSDValue Part;
-                if (Character == '{')
-                {
-                    if (!ParseDictionary(Part, 1))
-                    {
-                        return false;
-                    }
-                }
-                else if (!ParseUntypedValue(Part, 1))
-                {
-                    return false;
-                }
-
-                Parts.Add(::Move(Part));
+                return false;
             }
 
-            Items.Add(::Move(Item));
-            Consume(',');
+            if (!Consume(','))
+            {
+                return Expect('}', "expected , or } after a spline item");
+            }
         }
 
         return true;
     }
 
+    bool ParseSplineItem(const FString& ValueType, FUSDValue& Spline)
+    {
+        const std::string_view Word = PeekIdentifier();
+        if (Word == "bezier" || Word == "hermite")
+        {
+            ReadIdentifier(false);
+            Spline.Strings[static_cast<int32>(EUSDSplineText::CurveType)] = ToString(Word);
+            return true;
+        }
+
+        if (Word == "pre" || Word == "post")
+        {
+            ReadIdentifier(false);
+            return Expect(':', "expected : after pre or post") && ParseSplineExtrapolation(Spline, Word == "pre");
+        }
+
+        if (Word == "loop")
+        {
+            ReadIdentifier(false);
+            double Numbers[5] = {};
+            if (!Expect(':', "expected : after loop") || !Expect('(', "expected a spline's loop parameters"))
+            {
+                return false;
+            }
+
+            for (int32 Index = 0; Index < 5; ++Index)
+            {
+                if ((Index > 0 && !Expect(',', "expected , between loop parameters")) || !ReadDoubleValue(Numbers[Index]))
+                {
+                    return false;
+                }
+            }
+
+            if (!Expect(')', "a spline's loop parameters aren't closed"))
+            {
+                return false;
+            }
+
+            if (std::trunc(Numbers[2]) != Numbers[2] || std::trunc(Numbers[3]) != Numbers[3])
+            {
+                return Fail("a spline's loop counts are whole numbers");
+            }
+
+            SetSplineNumber(Spline, static_cast<int32>(EUSDSplineNumber::HasInnerLoops), 1.0);
+            for (int32 Index = 0; Index < 5; ++Index)
+            {
+                SetSplineNumber(Spline, static_cast<int32>(EUSDSplineNumber::ProtoStart) + Index, Numbers[Index]);
+            }
+
+            return true;
+        }
+
+        return ParseSplineKnot(ValueType, Spline);
+    }
+
+    bool ParseSplineExtrapolation(FUSDValue& Spline, bool bPre)
+    {
+        const std::string_view Mode = ReadIdentifier(false);
+        FString Name = ToString(Mode);
+        if (Mode == "sloped")
+        {
+            double Slope = 0.0;
+            if (!Expect('(', "expected a sloped extrapolation's slope") || !ReadDoubleValue(Slope) || !Expect(')', "a slope isn't closed"))
+            {
+                return false;
+            }
+
+            SetSplineNumber(Spline, static_cast<int32>(bPre ? EUSDSplineNumber::PreSlope : EUSDSplineNumber::PostSlope), Slope);
+        }
+        else if (Mode == "loop")
+        {
+            const std::string_view Kind = ReadIdentifier(false);
+            if (Kind != "repeat" && Kind != "reset" && Kind != "oscillate")
+            {
+                return Fail("a looping extrapolation is repeat, reset or oscillate");
+            }
+
+            Name = FString(Kind == "repeat" ? TEXT("loopRepeat") : (Kind == "reset" ? TEXT("loopReset") : TEXT("loopOscillate")));
+            if (Consume('('))
+            {
+                double Boundary = 0.0;
+                if (!ReadDoubleValue(Boundary) || !Expect(')', "a loop boundary isn't closed"))
+                {
+                    return false;
+                }
+
+                SetSplineNumber(Spline, static_cast<int32>(bPre ? EUSDSplineNumber::PreLoopBoundary : EUSDSplineNumber::PostLoopBoundary), Boundary);
+            }
+        }
+        else if (Mode != "none" && Mode != "held" && Mode != "linear")
+        {
+            return Fail("an extrapolation is none, held, linear, sloped or loop");
+        }
+
+        Spline.Strings[static_cast<int32>(bPre ? EUSDSplineText::PreExtrapolation : EUSDSplineText::PostExtrapolation)] = Name;
+        return true;
+    }
+
+    // A knot: its time, a value with an optional value before it, and parameters after semicolons or newlines
+    bool ParseSplineKnot(const FString& ValueType, FUSDValue& Spline)
+    {
+        double Time  = 0.0;
+        double First = 0.0;
+        if (!ReadDoubleValue(Time))
+        {
+            return Fail("expected a spline item: bezier, hermite, pre, post, loop or a knot");
+        }
+
+        if (!Expect(':', "expected : after a knot's time") || !ReadDoubleValue(First))
+        {
+            return false;
+        }
+
+        FUSDValue Knot = MakeKnot(Time);
+        double Value = First;
+        if (Consume('&'))
+        {
+            if (!ReadDoubleValue(Value))
+            {
+                return false;
+            }
+
+            SetSplineNumber(Knot, static_cast<int32>(EUSDKnotNumber::DualValued), 1.0);
+            SetSplineNumber(Knot, static_cast<int32>(EUSDKnotNumber::PreValue), RoundSplineValue(ValueType, First));
+        }
+
+        SetSplineNumber(Knot, static_cast<int32>(EUSDKnotNumber::Value), RoundSplineValue(ValueType, Value));
+        while (true)
+        {
+            SkipInlineSpace();
+            if (Peek() != ';' && Peek() != '\n')
+            {
+                break;
+            }
+
+            ++Cursor;
+            Line += Cursor[-1] == '\n' ? 1 : 0;
+            SkipSpace();
+            const std::string_view Word = PeekIdentifier();
+            if (Word == "pre" || Word == "post")
+            {
+                ReadIdentifier(false);
+                if (!ParseKnotTangent(ValueType, Knot, Word == "pre"))
+                {
+                    return false;
+                }
+            }
+            else if (Peek() == '{')
+            {
+                FUSDValue CustomData;
+                if (!ParseDictionary(CustomData, 1))
+                {
+                    return false;
+                }
+
+                TArray<FUSDValue>& KnotData = GetChildren(Knot);
+                KnotData.Clear();
+                KnotData.Add(::Move(CustomData));
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        AddKnot(Spline, ::Move(Knot));
+        return true;
+    }
+
+    // A knot's pre tangent, or its post interpolation with an optional tangent: (width, slope, algorithm), (width, slope), (slope, algorithm)
+    // or (slope)
+    bool ParseKnotTangent(const FString& ValueType, FUSDValue& Knot, bool bPre)
+    {
+        if (!bPre)
+        {
+            const std::string_view Interpolation = ReadIdentifier(false);
+            if (Interpolation != "none" && Interpolation != "held" && Interpolation != "linear" && Interpolation != "curve")
+            {
+                return Fail("an interpolation is none, held, linear or curve");
+            }
+
+            Knot.Strings[static_cast<int32>(EUSDKnotText::NextInterpolation)] = ToString(Interpolation);
+            SkipInlineSpace();
+            if (Peek() != '(')
+            {
+                return true;
+            }
+        }
+
+        if (!Expect('(', "expected a tangent"))
+        {
+            return false;
+        }
+
+        double Numbers[2] = {};
+        int32  NumNumbers = 0;
+        FString Algorithm(TEXT("none"));
+        while (true)
+        {
+            SkipSpace();
+            if (IsIdentifierStart(Peek()) && PeekIdentifier() != "inf" && PeekIdentifier() != "nan")
+            {
+                const std::string_view Word = ReadIdentifier(false);
+                if (Word != "custom" && Word != "autoEase" && Word != "none")
+                {
+                    return Fail("a tangent's algorithm is custom or autoEase");
+                }
+
+                Algorithm = ToString(Word);
+            }
+            else if (NumNumbers == 2 || !ReadDoubleValue(Numbers[NumNumbers++]))
+            {
+                return Fail("a tangent is (width, slope, algorithm), (width, slope), (slope, algorithm) or (slope)");
+            }
+
+            if (Consume(')'))
+            {
+                break;
+            }
+
+            if (!Expect(',', "expected , between a tangent's numbers"))
+            {
+                return false;
+            }
+        }
+
+        if (NumNumbers == 0)
+        {
+            return Fail("a tangent has a slope");
+        }
+
+        const double Width = NumNumbers == 2 ? Numbers[0] : 0.0;
+        const double Slope = RoundSplineValue(ValueType, Numbers[NumNumbers - 1]);
+        SetSplineNumber(Knot, static_cast<int32>(bPre ? EUSDKnotNumber::PreTanWidth : EUSDKnotNumber::PostTanWidth), Width);
+        SetSplineNumber(Knot, static_cast<int32>(bPre ? EUSDKnotNumber::PreTanSlope : EUSDKnotNumber::PostTanSlope), Slope);
+        Knot.Strings[static_cast<int32>(bPre ? EUSDKnotText::PreTanAlgorithm : EUSDKnotText::PostTanAlgorithm)] = Algorithm;
+        return true;
+    }
 
     int32 FindOrAddSpec(const FString& Path, EUSDSpecType Type, bool& bOutAdded)
     {
@@ -2101,7 +2271,7 @@ private:
             else if (Kind == "spline" && !bListOp)
             {
                 FUSDValue Spline;
-                if (!ParseSpline(Spline))
+                if (!ParseSpline(TypeName, Spline))
                 {
                     return false;
                 }
@@ -2448,150 +2618,15 @@ bool FUSDTextParser::Parse(FString& OutError)
     return Error.IsEmpty();
 }
 
-bool USD::IsUSDA(const uint8* Data, uint64 Size)
-{
-    return Size >= 5 && Memory::Memcmp(Data, "#usda", 5) == 0;
-}
-
 bool USD::ReadUSDA(const uint8* Data, uint64 Size, FUSDLayer& OutLayer, FString& OutError)
 {
     OutLayer = FUSDLayer();
     FUSDTextParser Parser(Data, Size, OutLayer);
-    return Parser.Parse(OutError);
-}
-
-const FUSDSpec* USD::FindSpec(const FUSDLayer& Layer, const FString& Path)
-{
-    const int32* Index = Layer.SpecIndices.Find(Path);
-    return Index ? &Layer.Specs[*Index] : nullptr;
-}
-
-const FUSDValue* USD::FindField(const FUSDSpec& Spec, const CHAR_T* Name)
-{
-    for (const FUSDField& Field : Spec.Fields)
+    if (!Parser.Parse(OutError))
     {
-        if (Field.Name == Name)
-        {
-            return &Field.Value;
-        }
+        return false;
     }
 
-    return nullptr;
-}
-
-int32 USD::GetComponentSize(EUSDValueType Type)
-{
-    switch (Type)
-    {
-        case EUSDValueType::Bool:
-        case EUSDValueType::UChar:
-        case EUSDValueType::Specifier:
-        case EUSDValueType::Permission:
-        case EUSDValueType::Variability:
-            return 1;
-
-        case EUSDValueType::Half: case EUSDValueType::Vec2h: case EUSDValueType::Vec3h: case EUSDValueType::Vec4h: case EUSDValueType::Quath:
-            return 2;
-
-        case EUSDValueType::Int: case EUSDValueType::UInt: case EUSDValueType::Float: case EUSDValueType::Vec2f: case EUSDValueType::Vec3f:
-        case EUSDValueType::Vec4f: case EUSDValueType::Quatf: case EUSDValueType::Vec2i: case EUSDValueType::Vec3i: case EUSDValueType::Vec4i:
-            return 4;
-
-        case EUSDValueType::Int64: case EUSDValueType::UInt64: case EUSDValueType::Double: case EUSDValueType::TimeCode: case EUSDValueType::Vec2d:
-        case EUSDValueType::Vec3d: case EUSDValueType::Vec4d: case EUSDValueType::Quatd: case EUSDValueType::Matrix2d: case EUSDValueType::Matrix3d:
-        case EUSDValueType::Matrix4d: case EUSDValueType::DoubleVector: case EUSDValueType::LayerOffsetVector:
-            return 8;
-
-        default:
-            return 0;
-    }
-}
-
-int32 USD::GetNumComponents(EUSDValueType Type)
-{
-    switch (Type)
-    {
-        case EUSDValueType::Vec2d: case EUSDValueType::Vec2f: case EUSDValueType::Vec2h: case EUSDValueType::Vec2i: return 2;
-        case EUSDValueType::Vec3d: case EUSDValueType::Vec3f: case EUSDValueType::Vec3h: case EUSDValueType::Vec3i: return 3;
-        case EUSDValueType::Vec4d: case EUSDValueType::Vec4f: case EUSDValueType::Vec4h: case EUSDValueType::Vec4i:
-        case EUSDValueType::Quatd: case EUSDValueType::Quatf: case EUSDValueType::Quath: case EUSDValueType::Matrix2d: return 4;
-        case EUSDValueType::Matrix3d:                                                                                  return 9;
-        case EUSDValueType::Matrix4d:                                                                                  return 16;
-        default:                                                                                                       return 1;
-    }
-}
-
-int32 USD::GetNumElements(const FUSDValue& Value)
-{
-    const int32 Size = GetComponentSize(Value.Type) * GetNumComponents(Value.Type);
-    return Size > 0 ? Value.Data.Size() / Size : 0;
-}
-
-double USD::GetComponent(const FUSDValue& Value, int32 Index)
-{
-    const int32 Size = GetComponentSize(Value.Type);
-    if (Size == 0 || (Index + 1) * Size > Value.Data.Size())
-    {
-        return 0.0;
-    }
-
-    const uint8* At = Value.Data.Data() + int64(Index) * Size;
-    switch (Value.Type)
-    {
-        case EUSDValueType::Bool:
-        case EUSDValueType::UChar:
-        case EUSDValueType::Specifier:
-        case EUSDValueType::Permission:
-        case EUSDValueType::Variability:
-            return double(*At);
-
-        case EUSDValueType::Int: case EUSDValueType::Vec2i: case EUSDValueType::Vec3i: case EUSDValueType::Vec4i:
-        {
-            int32 Number = 0;
-            Memory::Memcpy(&Number, At, sizeof(Number));
-            return double(Number);
-        }
-
-        case EUSDValueType::UInt:
-        {
-            uint32 Number = 0;
-            Memory::Memcpy(&Number, At, sizeof(Number));
-            return double(Number);
-        }
-
-        case EUSDValueType::Int64:
-        {
-            int64 Number = 0;
-            Memory::Memcpy(&Number, At, sizeof(Number));
-            return double(Number);
-        }
-
-        case EUSDValueType::UInt64:
-        {
-            uint64 Number = 0;
-            Memory::Memcpy(&Number, At, sizeof(Number));
-            return double(Number);
-        }
-
-        case EUSDValueType::Half: case EUSDValueType::Vec2h: case EUSDValueType::Vec3h: case EUSDValueType::Vec4h: case EUSDValueType::Quath:
-        {
-            FFloat16 Half;
-            Memory::Memcpy(&Half.Encoded, At, sizeof(uint16));
-            return double(Half.GetFloat());
-        }
-
-        case EUSDValueType::Float: case EUSDValueType::Vec2f: case EUSDValueType::Vec3f: case EUSDValueType::Vec4f: case EUSDValueType::Quatf:
-        {
-            float Number = 0.0f;
-            Memory::Memcpy(&Number, At, sizeof(Number));
-            return double(Number);
-        }
-
-        default:
-        {
-            double Number = 0.0;
-            Memory::Memcpy(&Number, At, sizeof(Number));
-            return Number;
-        }
-    }
+    AddRequiredFields(OutLayer);
+    return true;
 }

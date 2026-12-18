@@ -1,0 +1,1141 @@
+{
+ "/": {
+  "fields": {
+   "customLayerData": {
+    "dict": {
+     "tool": "fixture",
+     "weights": [
+      0.5,
+      1.5
+     ]
+    }
+   },
+   "defaultPrim": "Root",
+   "metersPerUnit": 1.0,
+   "primChildren": [
+    "Root",
+    "_Base",
+    "Overs"
+   ],
+   "upAxis": "Y"
+  },
+  "type": "pseudoRoot"
+ },
+ "/Overs": {
+  "fields": {
+   "inheritPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/_Base"
+      }
+     ]
+    }
+   },
+   "references": {
+    "listOp": {
+     "addedItems": [
+      {
+       "reference": {
+        "asset": "",
+        "offset": 0.0,
+        "prim": "/Root",
+        "scale": 1.0
+       }
+      }
+     ],
+     "deletedItems": [
+      {
+       "reference": {
+        "asset": "./gone.usda",
+        "offset": 0.0,
+        "prim": "",
+        "scale": 1.0
+       }
+      }
+     ],
+     "explicit": false
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierOver"
+   }
+  },
+  "type": "prim"
+ },
+ "/Root": {
+  "fields": {
+   "kind": "component",
+   "primChildren": [
+    "Mesh",
+    "Looks"
+   ],
+   "properties": [
+    "xformOp:translate",
+    "xformOpOrder"
+   ],
+   "references": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "reference": {
+        "asset": "./other.usda",
+        "offset": 0.0,
+        "prim": "/Other",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform",
+   "variantSelection": {
+    "dict": {
+     "look": "a"
+    }
+   },
+   "variantSetChildren": [
+    "look"
+   ],
+   "variantSetNames": {
+    "listOp": {
+     "addedItems": [
+      "look"
+     ],
+     "explicit": false
+    }
+   }
+  },
+  "type": "prim"
+ },
+ "/Root.xformOp:translate": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    2.0,
+    3.0
+   ],
+   "typeName": "double3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root.xformOpOrder": {
+  "fields": {
+   "custom": false,
+   "default": [
+    "xformOp:translate"
+   ],
+   "typeName": "token[]",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Looks": {
+  "fields": {
+   "primChildren": [
+    "M"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Scope"
+  },
+  "type": "prim"
+ },
+ "/Root/Looks/M": {
+  "fields": {
+   "primChildren": [
+    "S"
+   ],
+   "properties": [
+    "outputs:surface"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Material"
+  },
+  "type": "prim"
+ },
+ "/Root/Looks/M.outputs:surface": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/Root/Looks/M/S.outputs:surface"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Looks/M.outputs:surface[/Root/Looks/M/S.outputs:surface]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/Root/Looks/M/S": {
+  "fields": {
+   "properties": [
+    "info:id",
+    "outputs:surface"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/Root/Looks/M/S.info:id": {
+  "fields": {
+   "custom": false,
+   "default": "UsdPreviewSurface",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Looks/M/S.outputs:surface": {
+  "fields": {
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh": {
+  "fields": {
+   "customData": {
+    "dict": {
+     "count": 3.0,
+     "nested": {
+      "dict": {
+       "mode": "fast"
+      }
+     }
+    }
+   },
+   "properties": [
+    "faceVertexCounts",
+    "faceVertexIndices",
+    "points",
+    "widths",
+    "ramps",
+    "doubles",
+    "halves",
+    "bigs",
+    "uints",
+    "primvars:st",
+    "material:binding",
+    "label",
+    "texture",
+    "textures",
+    "names",
+    "xformOp:transform",
+    "general",
+    "rotation",
+    "small",
+    "precise",
+    "big",
+    "up",
+    "halfVector",
+    "direction",
+    "flag",
+    "byte",
+    "timed"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Mesh"
+  },
+  "type": "prim"
+ },
+ "/Root/Mesh.big": {
+  "fields": {
+   "custom": false,
+   "default": 5000000000.0,
+   "typeName": "int64",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.bigs": {
+  "fields": {
+   "custom": false,
+   "default": [
+    5000000000.0,
+    5000001000.0,
+    5000002000.0,
+    5000003000.0,
+    5000004000.0,
+    5000005000.0,
+    5000006000.0,
+    5000007000.0,
+    5000008000.0,
+    5000009000.0,
+    5000010000.0,
+    5000011000.0,
+    5000012000.0,
+    5000013000.0,
+    5000014000.0,
+    5000015000.0,
+    5000016000.0,
+    5000017000.0
+   ],
+   "typeName": "int64[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.byte": {
+  "fields": {
+   "custom": false,
+   "default": 7.0,
+   "typeName": "uchar",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.direction": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.5,
+    1.0,
+    2.0
+   ],
+   "typeName": "vector3d",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.doubles": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.0,
+    0.1,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8,
+    0.9,
+    1.0,
+    1.1,
+    1.2,
+    1.3,
+    1.4,
+    1.5,
+    1.6,
+    1.7,
+    1.8,
+    1.9
+   ],
+   "typeName": "double[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.faceVertexCounts": {
+  "fields": {
+   "custom": false,
+   "default": [
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0,
+    4.0
+   ],
+   "typeName": "int[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.faceVertexIndices": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.0,
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0,
+    6.0,
+    7.0,
+    8.0,
+    9.0,
+    10.0,
+    11.0,
+    12.0,
+    13.0,
+    14.0,
+    15.0,
+    16.0,
+    17.0,
+    18.0,
+    19.0,
+    20.0,
+    21.0,
+    22.0,
+    23.0,
+    24.0,
+    25.0,
+    26.0,
+    27.0,
+    28.0,
+    29.0,
+    30.0,
+    31.0,
+    32.0,
+    33.0,
+    34.0,
+    35.0,
+    36.0,
+    37.0,
+    38.0,
+    39.0,
+    40.0,
+    41.0,
+    42.0,
+    43.0,
+    44.0,
+    45.0,
+    46.0,
+    47.0,
+    48.0,
+    49.0,
+    50.0,
+    51.0,
+    52.0,
+    53.0,
+    54.0,
+    55.0,
+    56.0,
+    57.0,
+    58.0,
+    59.0,
+    60.0,
+    61.0,
+    62.0,
+    63.0,
+    64.0,
+    65.0,
+    66.0,
+    67.0,
+    68.0,
+    69.0,
+    70.0,
+    71.0
+   ],
+   "typeName": "int[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.flag": {
+  "fields": {
+   "custom": false,
+   "default": true,
+   "typeName": "bool",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.general": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     1.0,
+     2.0,
+     3.0,
+     4.0
+    ],
+    [
+     5.0,
+     6.0,
+     7.0,
+     8.0
+    ],
+    [
+     9.0,
+     10.0,
+     11.0,
+     12.0
+    ],
+    [
+     13.0,
+     14.0,
+     15.0,
+     16.0
+    ]
+   ],
+   "typeName": "matrix4d",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.halfVector": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    2.0,
+    3.0
+   ],
+   "typeName": "half3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.halves": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.0,
+    0.5,
+    1.0,
+    1.5,
+    2.0,
+    2.5,
+    3.0,
+    3.5,
+    4.0,
+    4.5,
+    5.0,
+    5.5,
+    6.0,
+    6.5,
+    7.0,
+    7.5,
+    8.0,
+    8.5
+   ],
+   "typeName": "half[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.label": {
+  "fields": {
+   "custom": false,
+   "default": "mesh",
+   "typeName": "string",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.material:binding": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/Root/Looks/M"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/Root/Mesh.material:binding[/Root/Looks/M]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/Root/Mesh.names": {
+  "fields": {
+   "custom": false,
+   "default": [
+    "one",
+    "two"
+   ],
+   "typeName": "string[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.points": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.5,
+     0.25
+    ],
+    [
+     1.0,
+     1.0,
+     0.5
+    ],
+    [
+     -1.0,
+     1.5,
+     0.75
+    ],
+    [
+     0.0,
+     2.0,
+     1.0
+    ],
+    [
+     1.0,
+     0.0,
+     1.25
+    ],
+    [
+     -1.0,
+     0.5,
+     1.5
+    ],
+    [
+     0.0,
+     1.0,
+     1.75
+    ],
+    [
+     1.0,
+     1.5,
+     2.0
+    ],
+    [
+     -1.0,
+     2.0,
+     2.25
+    ],
+    [
+     0.0,
+     0.0,
+     2.5
+    ],
+    [
+     1.0,
+     0.5,
+     2.75
+    ],
+    [
+     -1.0,
+     1.0,
+     3.0
+    ],
+    [
+     0.0,
+     1.5,
+     3.25
+    ],
+    [
+     1.0,
+     2.0,
+     3.5
+    ],
+    [
+     -1.0,
+     0.0,
+     3.75
+    ],
+    [
+     0.0,
+     0.5,
+     4.0
+    ],
+    [
+     1.0,
+     1.0,
+     4.25
+    ],
+    [
+     -1.0,
+     1.5,
+     4.5
+    ],
+    [
+     0.0,
+     2.0,
+     4.75
+    ],
+    [
+     1.0,
+     0.0,
+     5.0
+    ],
+    [
+     -1.0,
+     0.5,
+     5.25
+    ],
+    [
+     0.0,
+     1.0,
+     5.5
+    ],
+    [
+     1.0,
+     1.5,
+     5.75
+    ]
+   ],
+   "typeName": "point3f[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.precise": {
+  "fields": {
+   "custom": false,
+   "default": 0.1,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.primvars:st": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     0.25,
+     0.0
+    ],
+    [
+     0.5,
+     0.0
+    ],
+    [
+     0.75,
+     0.0
+    ],
+    [
+     0.0,
+     0.25
+    ],
+    [
+     0.25,
+     0.25
+    ],
+    [
+     0.5,
+     0.25
+    ],
+    [
+     0.75,
+     0.25
+    ],
+    [
+     0.0,
+     0.5
+    ],
+    [
+     0.25,
+     0.5
+    ],
+    [
+     0.5,
+     0.5
+    ],
+    [
+     0.75,
+     0.5
+    ],
+    [
+     0.0,
+     0.75
+    ],
+    [
+     0.25,
+     0.75
+    ],
+    [
+     0.5,
+     0.75
+    ],
+    [
+     0.75,
+     0.75
+    ]
+   ],
+   "interpolation": "faceVarying",
+   "typeName": "texCoord2f[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.ramps": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.0,
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0,
+    6.0,
+    7.0,
+    8.0,
+    9.0,
+    10.0,
+    11.0,
+    12.0,
+    13.0,
+    14.0,
+    15.0,
+    16.0,
+    17.0,
+    18.0,
+    19.0
+   ],
+   "typeName": "float[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.rotation": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "typeName": "quatf",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.small": {
+  "fields": {
+   "custom": false,
+   "default": 0.5,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.texture": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "tex.png"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.textures": {
+  "fields": {
+   "custom": false,
+   "default": [
+    {
+     "asset": "a.png"
+    },
+    {
+     "asset": "b.png"
+    }
+   ],
+   "typeName": "asset[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.timed": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      1.0,
+      0.0
+     ],
+     [
+      2.0,
+      1.5
+     ],
+     [
+      3.0,
+      {
+       "block": true
+      }
+     ]
+    ]
+   },
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.uints": {
+  "fields": {
+   "custom": false,
+   "default": [
+    4000000000.0,
+    3999999999.0,
+    3999999998.0,
+    3999999997.0,
+    3999999996.0,
+    3999999995.0,
+    3999999994.0,
+    3999999993.0,
+    3999999992.0,
+    3999999991.0,
+    3999999990.0,
+    3999999989.0,
+    3999999988.0,
+    3999999987.0,
+    3999999986.0,
+    3999999985.0,
+    3999999984.0
+   ],
+   "typeName": "uint[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.up": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.widths": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5
+   ],
+   "typeName": "float[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Mesh.xformOp:transform": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     2.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     2.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     2.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "typeName": "matrix4d",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root{look=a}": {
+  "fields": {
+   "properties": [
+    "lookValue"
+   ],
+   "specifier": {
+    "enum": "SpecifierOver"
+   }
+  },
+  "type": "variant"
+ },
+ "/Root{look=a}.lookValue": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root{look=b}": {
+  "fields": {
+   "properties": [
+    "lookValue"
+   ],
+   "specifier": {
+    "enum": "SpecifierOver"
+   }
+  },
+  "type": "variant"
+ },
+ "/Root{look=b}.lookValue": {
+  "fields": {
+   "custom": false,
+   "default": 2.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root{look=}": {
+  "fields": {
+   "variantChildren": [
+    "a",
+    "b"
+   ]
+  },
+  "type": "variantSet"
+ },
+ "/_Base": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierClass"
+   }
+  },
+  "type": "prim"
+ }
+}

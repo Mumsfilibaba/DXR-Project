@@ -111,6 +111,59 @@ enum class EUSDPermission : uint8
     Private = 1,
 };
 
+enum class EUSDSplineText : uint8
+{
+    /** @brief The knots' value type: double, float, half or timecode */
+    ValueType         = 0,
+    /** @brief bezier or hermite */
+    CurveType         = 1,
+    /** @brief none, held, linear, sloped, loopRepeat, loopReset or loopOscillate */
+    PreExtrapolation  = 2,
+    PostExtrapolation = 3,
+    Count             = 4,
+};
+
+enum class EUSDSplineNumber : uint8
+{
+    PreSlope         = 0,
+    PostSlope        = 1,
+    /** @brief A looping extrapolation's boundary time, NaN when it has none */
+    PreLoopBoundary  = 2,
+    PostLoopBoundary = 3,
+    /** @brief 1 when the inner loop parameters below are set */
+    HasInnerLoops    = 4,
+    ProtoStart       = 5,
+    ProtoEnd         = 6,
+    NumPreLoops      = 7,
+    NumPostLoops     = 8,
+    ValueOffset      = 9,
+    Count            = 10,
+};
+
+enum class EUSDKnotText : uint8
+{
+    /** @brief The interpolation to the next knot: none, held, linear or curve */
+    NextInterpolation = 0,
+    /** @brief none, custom or autoEase */
+    PreTanAlgorithm   = 1,
+    PostTanAlgorithm  = 2,
+    Count             = 3,
+};
+
+enum class EUSDKnotNumber : uint8
+{
+    Time         = 0,
+    Value        = 1,
+    /** @brief 1 when the knot has a value before it, PreValue, besides its own */
+    DualValued   = 2,
+    PreValue     = 3,
+    PreTanWidth  = 4,
+    PreTanSlope  = 5,
+    PostTanWidth = 6,
+    PostTanSlope = 7,
+    Count        = 8,
+};
+
 struct FUSDValue
 {
     EUSDValueType Type   = EUSDValueType::Invalid;
@@ -131,10 +184,11 @@ struct FUSDValue
      * - TimeSamples: Data the times as doubles, Children the values
      * - VariantSelectionMap and Relocates: Strings pairs of set and variant, or source and target
      * - LayerOffsetVector: Data pairs of offset and scale as doubles
-     * - Spline: Children its items in the order written (curve type, extrapolations, loop, knots), each a Value array of its words, numbers,
-     *   marks (":", ";", "&", parentheses and the commas inside them, as tokens) and dictionaries
-     * - ArrayEdit: Children its instructions, each a Token naming it (prepend, append, write, insert, erase, minsize, resize, maxsize) with
-     *   its operands as Children: an element literal, an index [n] as an Int64 array of one, or a size as an Int64
+     * - Spline: Strings as EUSDSplineText orders them, Data doubles as EUSDSplineNumber does, Children its knots in time order, each a Double
+     *   array of the numbers EUSDKnotNumber orders with the names EUSDKnotText orders as Strings, and its custom data dictionary as Children
+     * - ArrayEdit: Children its instructions as OpenUSD keeps them, each a Token naming it (write, insert, erase, minsize, resize, maxsize)
+     *   with its operands as Children: an element literal, an index [n] as an Int64 array of one, the end being the lowest Int64, or a size as
+     *   an Int64. A prepend is an insert at 0 and an append one at the end
      */
     TSharedPtr<TArray<FUSDValue>> Children;
 };
@@ -163,11 +217,23 @@ struct SOURCEFORMATS_API USD
     /** @return Returns true when the bytes start with the text format's header, #usda */
     NODISCARD static bool IsUSDA(const uint8* Data, uint64 Size);
 
+    /** @return Returns true when the bytes start with the crate format's identifier, PXR-USDC */
+    NODISCARD static bool IsUSDC(const uint8* Data, uint64 Size);
+
+    /** @brief Read a layer in whichever of the two formats it's in */
+    static bool Read(const uint8* Data, uint64 Size, FUSDLayer& OutLayer, FString& OutError);
+
     /**
      * @brief Read a text layer into its specs and fields as OpenUSD's text format parser makes them, every construct of its grammar
      * included; what isn't valid is refused with its line and what was expected in OutError
      */
     static bool ReadUSDA(const uint8* Data, uint64 Size, FUSDLayer& OutLayer, FString& OutError);
+
+    /**
+     * @brief Read a crate file, every version from 0.0.1 to 0.15.0, into the same specs and fields the text format gives; a newer version
+     * or a value type this reader doesn't know is refused by name in OutError
+     */
+    static bool ReadUSDC(const uint8* Data, uint64 Size, FUSDLayer& OutLayer, FString& OutError);
 
     NODISCARD static const FUSDSpec* FindSpec(const FUSDLayer& Layer, const FString& Path);
 

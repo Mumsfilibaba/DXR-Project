@@ -1,0 +1,33 @@
+#usda 1.0
+(
+    relocates = {
+        </Source/Old>: </Source/New>,
+    }
+)
+
+# The values crate versions 0.10 to 0.14 added: path expressions, layer relocates, splines with tangent algorithms, and array edits (loop
+# boundaries, 0.15, are newer than the OpenUSD 26.03 that writes the fixtures); the tangents are given in full, so OpenUSD keeps them as written
+def "Edits"
+{
+    int[] ints = edit [ append 4; prepend [0]; write 9 to [0]; erase [1]; insert 7 at [2]; minsize 3; resize 5 fill 1; maxsize 10 ]
+    float3[] tuples = edit [ append (1, 2, 3); insert (0.5, 0.25, 0) at [0] ]
+    string[] names = edit [ append "z"; write "a" to [0] ]
+    float blocked = AnimationBlock
+    pathExpression expression = "/World//Mesh"
+    double bezier.spline = {
+        bezier,
+        pre: linear,
+        post: loop repeat,
+        loop: (0, 4, 1, 1, 2.5),
+        0: 1; pre (1, 0, custom); post curve (1, 0.5, custom),
+        4: 3 & 2; pre (1, -0.5, custom); post linear,
+        8: 0; pre (2, 0, custom); { string note = "last" },
+    }
+    float hermite.spline = {
+        hermite,
+        pre: sloped(0.25),
+        post: none,
+        1: 0.1; post curve (2, custom),
+        3: 0.3; pre (1, custom),
+    }
+}

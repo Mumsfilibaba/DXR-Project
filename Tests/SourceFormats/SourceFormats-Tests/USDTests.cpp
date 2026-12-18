@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 // The canonical JSON dump_usd_layer.py writes from OpenUSD's reading of a layer, written here from ours: each spec by path with its type
 // and fields, numbers as doubles, quaternions real first, and the structures tagged by kind
@@ -327,6 +328,62 @@ static FJsonValue MakeCanonical(const FUSDValue& Value)
         case EUSDValueType::Permission:
             return MakeEnum(Value);
 
+        case EUSDValueType::Spline:
+        {
+            FJsonValue Spline = FJsonValue::MakeObject();
+            Spline.AddMember(TEXT("text"), MakeStrings(Value, nullptr));
+            FJsonValue Numbers = FJsonValue::MakeArray();
+            for (int32 Index = 0; Index < static_cast<int32>(EUSDSplineNumber::Count); ++Index)
+            {
+                Numbers.Add(MakeNumber(USD::GetComponent(Value, Index)));
+            }
+
+            FJsonValue Knots = FJsonValue::MakeArray();
+            for (const FUSDValue& Knot : *Value.Children)
+            {
+                FJsonValue KnotValue = FJsonValue::MakeObject();
+                KnotValue.AddMember(TEXT("text"), MakeStrings(Knot, nullptr));
+                FJsonValue KnotNumbers = FJsonValue::MakeArray();
+                for (int32 Index = 0; Index < static_cast<int32>(EUSDKnotNumber::Count); ++Index)
+                {
+                    KnotNumbers.Add(MakeNumber(USD::GetComponent(Knot, Index)));
+                }
+
+                KnotValue.AddMember(TEXT("numbers"), ::Move(KnotNumbers));
+                if (Knot.Children && !Knot.Children->IsEmpty())
+                {
+                    KnotValue.AddMember(TEXT("customData"), MakeCanonical((*Knot.Children)[0]));
+                }
+
+                Knots.Add(::Move(KnotValue));
+            }
+
+            Spline.AddMember(TEXT("numbers"), ::Move(Numbers));
+            Spline.AddMember(TEXT("knots"), ::Move(Knots));
+            return MakeTagged(TEXT("spline"), ::Move(Spline));
+        }
+
+        case EUSDValueType::ArrayEdit:
+        {
+            FJsonValue Instructions = FJsonValue::MakeArray();
+            for (const FUSDValue& Instruction : *Value.Children)
+            {
+                FJsonValue Entry = FJsonValue::MakeArray();
+                Entry.Add(FJsonValue(Instruction.Strings[0]));
+                for (const FUSDValue& Operand : *Instruction.Children)
+                {
+                    Entry.Add(Operand.bArray ? MakeTagged(TEXT("index"), MakeNumber(USD::GetComponent(Operand, 0))) : MakeCanonical(Operand));
+                }
+
+                Instructions.Add(::Move(Entry));
+            }
+
+            return MakeTagged(TEXT("arrayEdit"), ::Move(Instructions));
+        }
+
+        case EUSDValueType::UnregisteredValue:
+            return MakeTagged(TEXT("unregistered"), MakeCanonical((*Value.Children)[0]));
+
         case EUSDValueType::Value:
         {
             FJsonValue Items = FJsonValue::MakeArray();
@@ -479,7 +536,7 @@ static bool ReadText(const CHAR_T* Name, FUSDLayer& OutLayer, FString& OutError)
         return false;
     }
 
-    return USD::ReadUSDA(Bytes.Data(), static_cast<uint64>(Bytes.Size()), OutLayer, OutError);
+    return USD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), OutLayer, OutError);
 }
 
 static bool ReadString(const char* Text, FUSDLayer& OutLayer, FString& OutError)
@@ -487,7 +544,7 @@ static bool ReadString(const char* Text, FUSDLayer& OutLayer, FString& OutError)
     return USD::ReadUSDA(reinterpret_cast<const uint8*>(Text), std::strlen(Text), OutLayer, OutError);
 }
 
-// A fixture read as OpenUSD reads it, compared with its dump, the first difference logged
+// A fixture, text or crate, read as OpenUSD reads it, compared with its dump, the first difference logged
 static bool MatchesDump(const CHAR_T* Name)
 {
     FUSDLayer Layer;
@@ -513,6 +570,48 @@ static bool MatchesDump(const CHAR_T* Name)
     }
 
     return true;
+}
+
+// A crate file OpenUSD wrote from a text fixture: read as OpenUSD reads the fixture, when it has a dump, and as this reader reads the fixture
+static bool MatchesCrate(const CHAR_T* CrateName, const CHAR_T* TextName, bool bDump)
+{
+    FUSDLayer Crate;
+    FUSDLayer Text;
+    FString   Error;
+    if (!ReadText(CrateName, Crate, Error) || !ReadText(TextName, Text, Error))
+    {
+        LOG_ERROR("%s: %s", CrateName, *Error);
+        return false;
+    }
+
+    FString Difference;
+    if (bDump)
+    {
+        FJsonValue Expected;
+        if (!Json::LoadFromFile(GetFixturePath(TextName) + TEXT(".json"), Expected) || !MatchesCanonical(Expected, MakeCanonicalLayer(Crate), FString(CrateName), Difference))
+        {
+            LOG_ERROR("%s", *Difference);
+            return false;
+        }
+    }
+
+    if (!MatchesCanonical(MakeCanonicalLayer(Text), MakeCanonicalLayer(Crate), FString(CrateName), Difference))
+    {
+        LOG_ERROR("%s against %s: %s", CrateName, TextName, *Difference);
+        return false;
+    }
+
+    return true;
+}
+
+static double GetNumber(const FUSDValue& Value, EUSDSplineNumber Number)
+{
+    return USD::GetComponent(Value, static_cast<int32>(Number));
+}
+
+static double GetNumber(const FUSDValue& Value, EUSDKnotNumber Number)
+{
+    return USD::GetComponent(Value, static_cast<int32>(Number));
 }
 
 static const FUSDValue* FindValue(const FUSDLayer& Layer, const CHAR_T* Path, const CHAR_T* Field)
@@ -559,23 +658,30 @@ bool USD_Test()
         TEST_EXPECT(MatchesDump(TEXT("extras.usda")));
     }
 
-    TEST_SECTION(TEXT("Splines kept item by item as written, animation blocks and array edits by instruction"));
+    TEST_SECTION(TEXT("Splines in OpenUSD's model, animation blocks, and array edits by instruction, prepends and appends as inserts"));
     {
         FUSDLayer Layer;
         FString   Error;
         TEST_EXPECT(ReadText(TEXT("newer.usda"), Layer, Error));
 
         const FUSDValue* Spline = FindValue(Layer, TEXT("/A.s"), TEXT("spline"));
-        TEST_EXPECT(Spline && Spline->Type == EUSDValueType::Spline && Spline->Children && Spline->Children->Size() == 7);
-        if (Spline && Spline->Children && Spline->Children->Size() == 7)
+        TEST_EXPECT(Spline && Spline->Type == EUSDValueType::Spline && Spline->Children && Spline->Children->Size() == 3);
+        if (Spline && Spline->Children && Spline->Children->Size() == 3)
         {
-            const TArray<FUSDValue>& Curve = *(*Spline->Children)[0].Children;
-            const TArray<FUSDValue>& Loop  = *(*Spline->Children)[3].Children;
-            const TArray<FUSDValue>& Knot  = *(*Spline->Children)[5].Children;
-            TEST_EXPECT(Curve.Size() == 1 && IsToken(Curve[0], TEXT("bezier")));
-            TEST_EXPECT(Loop.Size() == 13 && IsToken(Loop[0], TEXT("loop")) && IsToken(Loop[1], TEXT(":")) && IsToken(Loop[2], TEXT("(")) &&
-                        USD::GetComponent(Loop[11], 0) == 3.5 && IsToken(Loop[12], TEXT(")")));
-            TEST_EXPECT(Knot.Size() > 0 && USD::GetComponent(Knot[0], 0) == 2.0 && IsToken(Knot[3], TEXT("&")) && Knot.Last().Type == EUSDValueType::Dictionary);
+            TEST_EXPECT(Spline->Strings[static_cast<int32>(EUSDSplineText::ValueType)] == TEXT("double") && Spline->Strings[static_cast<int32>(EUSDSplineText::CurveType)] == TEXT("bezier"));
+            TEST_EXPECT(Spline->Strings[static_cast<int32>(EUSDSplineText::PreExtrapolation)] == TEXT("held") && Spline->Strings[static_cast<int32>(EUSDSplineText::PostExtrapolation)] == TEXT("sloped"));
+            TEST_EXPECT(GetNumber(*Spline, EUSDSplineNumber::PostSlope) == 0.5 && GetNumber(*Spline, EUSDSplineNumber::HasInnerLoops) == 1.0);
+            TEST_EXPECT(GetNumber(*Spline, EUSDSplineNumber::ProtoEnd) == 10.0 && GetNumber(*Spline, EUSDSplineNumber::NumPostLoops) == 2.0 && GetNumber(*Spline, EUSDSplineNumber::ValueOffset) == 3.5);
+            TEST_EXPECT(std::isnan(GetNumber(*Spline, EUSDSplineNumber::PreLoopBoundary)));
+
+            const FUSDValue& Held  = (*Spline->Children)[0];
+            const FUSDValue& Dual  = (*Spline->Children)[1];
+            const FUSDValue& Final = (*Spline->Children)[2];
+            TEST_EXPECT(GetNumber(Held, EUSDKnotNumber::Time) == 1.0 && GetNumber(Held, EUSDKnotNumber::Value) == 5.0 && Held.Strings[0] == TEXT("held"));
+            TEST_EXPECT(GetNumber(Dual, EUSDKnotNumber::DualValued) == 1.0 && GetNumber(Dual, EUSDKnotNumber::PreValue) == 7.0 && GetNumber(Dual, EUSDKnotNumber::Value) == 8.0);
+            TEST_EXPECT(GetNumber(Dual, EUSDKnotNumber::PreTanWidth) == 0.5 && GetNumber(Dual, EUSDKnotNumber::PreTanSlope) == 1.0 && Dual.Strings[0] == TEXT("curve"));
+            TEST_EXPECT(Dual.Strings[static_cast<int32>(EUSDKnotText::PostTanAlgorithm)] == TEXT("autoEase") && Dual.Children && (*Dual.Children)[0].Type == EUSDValueType::Dictionary);
+            TEST_EXPECT(GetNumber(Final, EUSDKnotNumber::Time) == 3.0 && Final.Strings[0] == TEXT("linear"));
         }
 
         const FUSDValue* Block = FindValue(Layer, TEXT("/A.b"), TEXT("default"));
@@ -586,7 +692,8 @@ bool USD_Test()
         if (Edit && Edit->Children && Edit->Children->Size() == 8)
         {
             const TArray<FUSDValue>& Instructions = *Edit->Children;
-            TEST_EXPECT(IsInstruction(Instructions[0], TEXT("append"), TEXT("L")) && IsInstruction(Instructions[1], TEXT("prepend"), TEXT("I")));
+            TEST_EXPECT(IsInstruction(Instructions[0], TEXT("insert"), TEXT("LI")) && IsInstruction(Instructions[1], TEXT("insert"), TEXT("II")));
+            TEST_EXPECT(USD::GetComponent((*Instructions[0].Children)[1], 0) == static_cast<double>(std::numeric_limits<int64>::min()) && USD::GetComponent((*Instructions[1].Children)[1], 0) == 0.0);
             TEST_EXPECT(IsInstruction(Instructions[2], TEXT("write"), TEXT("LI")) && IsInstruction(Instructions[3], TEXT("erase"), TEXT("I")));
             TEST_EXPECT(IsInstruction(Instructions[4], TEXT("insert"), TEXT("LI")) && IsInstruction(Instructions[5], TEXT("minsize"), TEXT("L")));
             TEST_EXPECT(IsInstruction(Instructions[6], TEXT("resize"), TEXT("LL")) && IsInstruction(Instructions[7], TEXT("maxsize"), TEXT("L")));
@@ -594,10 +701,54 @@ bool USD_Test()
         }
 
         const FUSDValue* Tuples = FindValue(Layer, TEXT("/A.d"), TEXT("default"));
-        TEST_EXPECT(Tuples && Tuples->Children && Tuples->Children->Size() == 1 && IsInstruction((*Tuples->Children)[0], TEXT("append"), TEXT("L")) &&
+        TEST_EXPECT(Tuples && Tuples->Children && Tuples->Children->Size() == 1 && IsInstruction((*Tuples->Children)[0], TEXT("insert"), TEXT("LI")) &&
                     (*(*Tuples->Children)[0].Children)[0].Type == EUSDValueType::Vec3f && USD::GetComponent((*(*Tuples->Children)[0].Children)[0], 2) == 3.0);
 
         TEST_EXPECT(!ReadString("#usda 1.0\ndef \"A\" {\n    int[] c = edit [ shuffle 1 ]\n}\n", Layer, Error) && Error.Contains(TEXT("array edit instruction")));
+    }
+
+    TEST_SECTION(TEXT("A loop's boundary time, newer than the OpenUSD 26.03 that checks the fixtures"));
+    {
+        FUSDLayer Layer;
+        FString   Error;
+        TEST_EXPECT(ReadString("#usda 1.0\ndef \"A\" {\n    double s.spline = {\n        post: loop reset (5),\n        1: 2,\n    }\n}\n", Layer, Error));
+        const FUSDValue* Spline = FindValue(Layer, TEXT("/A.s"), TEXT("spline"));
+        TEST_EXPECT(Spline && Spline->Strings[static_cast<int32>(EUSDSplineText::PostExtrapolation)] == TEXT("loopReset") && GetNumber(*Spline, EUSDSplineNumber::PostLoopBoundary) == 5.0);
+    }
+
+    TEST_SECTION(TEXT("Crate files OpenUSD wrote at every version from 0.0.1 to 0.14.0, read as OpenUSD and the text reader read their sources"));
+    {
+        TEST_EXPECT(MatchesDump(TEXT("basic.usda")));
+        static const CHAR_T* const Versions[] = { TEXT("0_0_1"), TEXT("0_1_0"), TEXT("0_2_0"), TEXT("0_4_0"), TEXT("0_5_0"), TEXT("0_6_0"), TEXT("0_7_0"), TEXT("0_8_0") };
+        for (const CHAR_T* Version : Versions)
+        {
+            TEST_EXPECT(MatchesCrate(*(FString(TEXT("basic_")) + Version + TEXT(".usdc")), TEXT("basic.usda"), true));
+        }
+
+        TEST_EXPECT(MatchesCrate(TEXT("extras.usdc"), TEXT("extras.usda"), true));
+        TEST_EXPECT(MatchesCrate(TEXT("edits.usdc"), TEXT("edits.usda"), false));
+    }
+
+    TEST_SECTION(TEXT("Blender's default scene exported as USDA and as USDC, each read as OpenUSD reads it (the text file's properties are sorted)"));
+    {
+        TEST_EXPECT(MatchesDump(TEXT("blender_scene.usda")));
+        TEST_EXPECT(MatchesDump(TEXT("blender_scene.usdc")));
+    }
+
+    TEST_SECTION(TEXT("Crate refusals: a newer version, a cut-short file and one that isn't a crate file"));
+    {
+        TArray<uint8> Bytes;
+        TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(GetFixturePath(TEXT("basic_0_8_0.usdc")));
+        TEST_EXPECT(FileHandle && File::ReadFile(FileHandle.Get(), Bytes) && USD::IsUSDC(Bytes.Data(), static_cast<uint64>(Bytes.Size())));
+
+        FUSDLayer Layer;
+        FString   Error;
+        TArray<uint8> Newer = Bytes;
+        Newer[9] = 16;
+        TEST_EXPECT(!USD::ReadUSDC(Newer.Data(), static_cast<uint64>(Newer.Size()), Layer, Error) && Error.Contains(TEXT("0.16.0")));
+
+        TEST_EXPECT(!USD::ReadUSDC(Bytes.Data(), static_cast<uint64>(Bytes.Size() / 2), Layer, Error) && Error.Contains(TEXT("past the end")));
+        TEST_EXPECT(!USD::Read(reinterpret_cast<const uint8*>("PLY format"), 10, Layer, Error) && Error.Contains(TEXT("neither")));
     }
 
     TEST_SECTION(TEXT("Refusals, by line"));
