@@ -1,6 +1,7 @@
 #include "Core/Containers/StringConversion.h"
 #include "SourceFormats/XML.h"
 
+#include <cstring>
 #include <string>
 #include <string_view>
 
@@ -10,10 +11,11 @@
 class FXMLParser
 {
 public:
-    FXMLParser(const char* InBegin, const char* InEnd, FXMLDocument& InDocument)
+    FXMLParser(const char* InBegin, const char* InEnd, FXMLDocument& InDocument, EXMLStrictness InStrictness)
         : Cursor(InBegin)
         , End(InEnd)
         , Document(InDocument)
+        , bLenient(InStrictness == EXMLStrictness::AsPugiXML)
     {
     }
 
@@ -132,6 +134,15 @@ private:
         while (Cursor < End && !StartsWith("--"))
         {
             Advance(1);
+        }
+
+        while (bLenient && Cursor < End && !StartsWith("-->"))
+        {
+            Advance(1);
+            while (Cursor < End && !StartsWith("--"))
+            {
+                Advance(1);
+            }
         }
 
         if (!StartsWith("-->"))
@@ -270,9 +281,68 @@ private:
         }
     }
 
+    // pugixml's reading of an &: a character reference ended by ; and a predefined entity are read, and anything else keeps the & as
+    // written, the text after it read on as usual
+    void ParseLenientReference(std::string& InOutText)
+    {
+        const char* Start = Cursor;
+        Advance(1);
+        if (Peek() == '#')
+        {
+            const bool bHex = Peek(1) == 'x';
+            const char* Digits = Cursor + (bHex ? 2 : 1);
+            const char* Scan = Digits;
+            uint32 CodePoint = 0;
+            while (Scan < End && *Scan != ';')
+            {
+                const char Character = *Scan;
+                const int32 Digit = Character >= '0' && Character <= '9' ? Character - '0' : bHex && Character >= 'a' && Character <= 'f' ? Character - 'a' + 10 :
+                                    bHex && Character >= 'A' && Character <= 'F' ? Character - 'A' + 10 : -1;
+                if (Digit < 0)
+                {
+                    break;
+                }
+
+                CodePoint = CodePoint * (bHex ? 16 : 10) + uint32(Digit);
+                ++Scan;
+            }
+
+            if (Scan < End && *Scan == ';' && Scan > Digits && CodePoint > 0 && CodePoint <= 0x10FFFF)
+            {
+                UTF8CHAR Encoded[4];
+                const int32 Units = FStringConversion::EncodeCodePoint(CodePoint, Encoded);
+                InOutText.append(reinterpret_cast<const char*>(Encoded), size_t(Units));
+                Cursor = Scan + 1;
+                return;
+            }
+        }
+        else
+        {
+            static constexpr const char* Entities[5][2] = { { "lt;", "<" }, { "gt;", ">" }, { "amp;", "&" }, { "apos;", "'" }, { "quot;", "\"" } };
+            for (const char* const (&Entity)[2] : Entities)
+            {
+                if (StartsWith(Entity[0]))
+                {
+                    InOutText += Entity[1];
+                    Advance(static_cast<int32>(std::strlen(Entity[0])));
+                    return;
+                }
+            }
+        }
+
+        Cursor = Start + 1;
+        InOutText += '&';
+    }
+
     // A reference after its &: a character reference's code point or a predefined entity's character, in UTF-8
     bool ParseReference(std::string& InOutText)
     {
+        if (bLenient)
+        {
+            ParseLenientReference(InOutText);
+            return true;
+        }
+
         Advance(1);
         if (Peek() == '#')
         {
@@ -402,7 +472,7 @@ private:
             while (Cursor < End && *Cursor != Quote)
             {
                 const char Character = *Cursor;
-                if (Character == '<')
+                if (Character == '<' && !bLenient)
                 {
                     return Fail("an attribute value holds <");
                 }
@@ -436,7 +506,7 @@ private:
             const FString Key = ToFString(std::string(AttributeName));
             for (const FXMLAttribute& Existing : Document.Elements[Index].Attributes)
             {
-                if (Existing.Name == Key)
+                if (Existing.Name == Key && !bLenient)
                 {
                     return Fail("an attribute is given twice");
                 }
@@ -538,7 +608,7 @@ private:
                 continue;
             }
 
-            if (StartsWith("]]>"))
+            if (StartsWith("]]>") && !bLenient)
             {
                 return Fail("character data holds ]]>");
             }
@@ -558,11 +628,12 @@ private:
     const char*   Cursor;
     const char*   End;
     FXMLDocument& Document;
+    bool          bLenient;
     int32         Line = 1;
     FString       Error;
 };
 
-bool FXMLDocument::Parse(const uint8* Data, uint64 Size, FXMLDocument& OutDocument, FString& OutError)
+bool FXMLDocument::Parse(const uint8* Data, uint64 Size, FXMLDocument& OutDocument, FString& OutError, EXMLStrictness Strictness)
 {
     OutDocument = FXMLDocument();
     if (Size >= 2 && ((Data[0] == 0xFE && Data[1] == 0xFF) || (Data[0] == 0xFF && Data[1] == 0xFE)))
@@ -573,7 +644,7 @@ bool FXMLDocument::Parse(const uint8* Data, uint64 Size, FXMLDocument& OutDocume
 
     const uint64 Skip = Size >= 3 && Data[0] == 0xEF && Data[1] == 0xBB && Data[2] == 0xBF ? 3 : 0;
     const char*  Begin = reinterpret_cast<const char*>(Data) + Skip;
-    FXMLParser   Parser(Begin, reinterpret_cast<const char*>(Data) + Size, OutDocument);
+    FXMLParser   Parser(Begin, reinterpret_cast<const char*>(Data) + Size, OutDocument, Strictness);
     if (!Parser.Parse(OutError))
     {
         OutDocument = FXMLDocument();

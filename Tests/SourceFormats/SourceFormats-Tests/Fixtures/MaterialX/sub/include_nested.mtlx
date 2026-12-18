@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<materialx version="1.38">
+  <xi:include href="include_leaf.mtlx"/>
+  <nodedef name="ND_plain" node="plain" type="float"/>
+  <nodegraph name="NG_nested">
+    <constant name="c" type="color3">
+      <input name="value" type="color3" value="1, 2, 3"/>
+    </constant>
+    <output name="out" type="float" nodename="c" channels="g"/>
+  </nodegraph>
+</materialx>

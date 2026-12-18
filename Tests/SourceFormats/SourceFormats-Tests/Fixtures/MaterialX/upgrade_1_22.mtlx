@@ -1,0 +1,49 @@
+<?xml version="1.0"?>
+<materialx version="1.22">
+  <!-- The steps from 1.22 to 1.36: vector types, shaders and opgraphs, legacy assignments, UDIM sets, defaults and tokens -->
+  <opgraph name="graph1">
+    <constant name="const1" type="vector">
+      <parameter name="color" type="vector" value="1, 2, 3"/>
+    </constant>
+    <add name="add1" type="color3">
+      <parameter name="in1" type="opgraphnode" value="const1"/>
+      <parameter name="in2" type="opgraphnode" value="missing"/>
+      <input name="in3" type="float" graphname="other"/>
+    </add>
+    <output name="out1" type="color3">
+      <parameter name="in" type="opgraphnode" value="add1"/>
+      <parameter name="unused" type="opgraphnode" value="add1"/>
+    </output>
+  </opgraph>
+  <shader name="sh1" shadertype="surface" shadername="mysurface" shaderprogram="prog">
+    <input name="diffuse" type="color3" value="0.5, 0.5, 0.5" opgraph="graph1" graphoutput="out1"/>
+    <parameter name="rough" type="float" value="0.2"/>
+  </shader>
+  <shader name="sh2" shadername="plain">
+    <parameter name="weight" type="float" default="1"/>
+  </shader>
+  <material name="mat1">
+    <shaderref name="sr1" shadertype="surface" node="prog"/>
+    <shaderref name="sh1"/>
+  </material>
+  <material name="mat2">
+    <shaderref name="sh2" node="plain"/>
+  </material>
+  <look name="look1">
+    <assign name="as1" material="mat1" geom="/a"/>
+  </look>
+  <assign name="as2" material="mat1" geom="/b"/>
+  <geominfo name="gi1" geom="/a">
+    <geomattr name="udim" type="string" value="1002"/>
+  </geominfo>
+  <geominfo name="gi2" geom="/b">
+    <geomattr name="udim" type="string" value="1001"/>
+  </geominfo>
+  <nodedef name="ND_m" node="m" type="matrix">
+    <parameter name="p" type="matrix" default="1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1"/>
+    <parameter name="f" type="filename" value="tex.%UDIM.%UVTILE.png"/>
+    <parameter name="nofile" type="filename"/>
+    <parameter name="g" type="geomname" value="*"/>
+    <parameter name="kept" type="float" value="2" default="3"/>
+  </nodedef>
+</materialx>

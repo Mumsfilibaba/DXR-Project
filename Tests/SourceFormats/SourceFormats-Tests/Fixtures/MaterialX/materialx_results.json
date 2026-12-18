@@ -1,0 +1,6556 @@
+[
+ {
+  "file": "upgrade_1_22.mtlx",
+  "library": null,
+  "document": {
+   "category": "materialx",
+   "name": "",
+   "class": "Document",
+   "attributes": [
+    [
+     "version",
+     "1.39"
+    ]
+   ],
+   "source": "upgrade_1_22.mtlx",
+   "children": [
+    {
+     "category": "nodegraph",
+     "name": "graph1",
+     "class": "NodeGraph",
+     "attributes": [],
+     "nodedef": null,
+     "children": [
+      {
+       "category": "constant",
+       "name": "const1",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "value",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ],
+          [
+           "value",
+           "1, 2, 3"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "add",
+       "name": "add1",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ],
+          [
+           "nodename",
+           "const1"
+          ]
+         ],
+         "connectednode": "graph1/const1",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in2",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "nodename",
+           "missing"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in3",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "opgraph",
+           "other"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "output",
+       "name": "out1",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ],
+        [
+         "nodename",
+         "add1"
+        ]
+       ],
+       "connectednode": "graph1/add1",
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodedef",
+     "name": "sh2",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "plain"
+      ]
+     ],
+     "children": [
+      {
+       "category": "input",
+       "name": "weight",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "value",
+         "1"
+        ],
+        [
+         "uniform",
+         "true"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "look",
+     "name": "look1",
+     "class": "Look",
+     "attributes": [],
+     "children": [
+      {
+       "category": "assign",
+       "name": "as1",
+       "class": "GenericElement",
+       "attributes": [
+        [
+         "material",
+         "mat1"
+        ],
+        [
+         "geom",
+         "/a"
+        ]
+       ],
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "materialassign",
+     "name": "as2",
+     "class": "MaterialAssign",
+     "attributes": [
+      [
+       "material",
+       "as2"
+      ],
+      [
+       "geom",
+       "/b"
+      ]
+     ],
+     "children": []
+    },
+    {
+     "category": "geominfo",
+     "name": "gi1",
+     "class": "GeomInfo",
+     "attributes": [
+      [
+       "geom",
+       "/a"
+      ]
+     ],
+     "children": [
+      {
+       "category": "geomprop",
+       "name": "udim",
+       "class": "GeomProp",
+       "attributes": [
+        [
+         "type",
+         "string"
+        ],
+        [
+         "value",
+         "1002"
+        ]
+       ],
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "geominfo",
+     "name": "gi2",
+     "class": "GeomInfo",
+     "attributes": [
+      [
+       "geom",
+       "/b"
+      ]
+     ],
+     "children": [
+      {
+       "category": "geomprop",
+       "name": "udim",
+       "class": "GeomProp",
+       "attributes": [
+        [
+         "type",
+         "string"
+        ],
+        [
+         "value",
+         "1001"
+        ]
+       ],
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodedef",
+     "name": "ND_m",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "m"
+      ]
+     ],
+     "children": [
+      {
+       "category": "input",
+       "name": "p",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "matrix44"
+        ],
+        [
+         "value",
+         "1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1"
+        ],
+        [
+         "uniform",
+         "true"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "input",
+       "name": "f",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "filename"
+        ],
+        [
+         "value",
+         "tex.<UDIM>.<UVTILE>.png"
+        ],
+        [
+         "uniform",
+         "true"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "colorspace": "",
+       "fileprefix": "",
+       "resolved": "tex.<UDIM>.<UVTILE>.png",
+       "children": []
+      },
+      {
+       "category": "input",
+       "name": "nofile",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "filename"
+        ],
+        [
+         "value",
+         ""
+        ],
+        [
+         "uniform",
+         "true"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "colorspace": "",
+       "fileprefix": "",
+       "resolved": "",
+       "children": []
+      },
+      {
+       "category": "input",
+       "name": "g",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "geomname"
+        ],
+        [
+         "value",
+         "/"
+        ],
+        [
+         "uniform",
+         "true"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "input",
+       "name": "kept",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "value",
+         "2"
+        ],
+        [
+         "default",
+         "3"
+        ],
+        [
+         "uniform",
+         "true"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "matrix44"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "geominfo",
+     "name": "geominfo1",
+     "class": "GeomInfo",
+     "attributes": [
+      [
+       "geom",
+       "/"
+      ]
+     ],
+     "children": [
+      {
+       "category": "geomprop",
+       "name": "udimset",
+       "class": "GeomProp",
+       "attributes": [
+        [
+         "type",
+         "stringarray"
+        ],
+        [
+         "value",
+         "1001, 1002"
+        ]
+       ],
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "prog",
+     "name": "sr1",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "surfaceshader"
+      ]
+     ],
+     "nodedef": null,
+     "children": []
+    },
+    {
+     "category": "surfacematerial",
+     "name": "mat1",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "material"
+      ]
+     ],
+     "nodedef": null,
+     "children": [
+      {
+       "category": "input",
+       "name": "surfaceshader",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "surfaceshader"
+        ],
+        [
+         "nodename",
+         "sr1"
+        ]
+       ],
+       "connectednode": "sr1",
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "prog",
+     "name": "sh1",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "surfaceshader"
+      ]
+     ],
+     "nodedef": null,
+     "children": [
+      {
+       "category": "input",
+       "name": "diffuse",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ],
+        [
+         "nodegraph",
+         "graph1"
+        ],
+        [
+         "output",
+         "out1"
+        ]
+       ],
+       "connectednode": "graph1/add1",
+       "connectedoutput": "graph1/out1",
+       "interfaceinput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "plain",
+     "name": "sh3",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "color3"
+      ]
+     ],
+     "nodedef": "sh2",
+     "children": []
+    },
+    {
+     "category": "surfacematerial",
+     "name": "mat2",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "material"
+      ]
+     ],
+     "nodedef": null,
+     "children": [
+      {
+       "category": "input",
+       "name": "color3",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ],
+        [
+         "nodename",
+         "sh3"
+        ]
+       ],
+       "connectednode": "sh3",
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "file": "upgrade_1_35.mtlx",
+  "library": null,
+  "document": {
+   "category": "materialx",
+   "name": "",
+   "class": "Document",
+   "attributes": [
+    [
+     "version",
+     "1.39"
+    ]
+   ],
+   "source": "upgrade_1_35.mtlx",
+   "children": [
+    {
+     "category": "nodedef",
+     "name": "ND_surf",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "surf"
+      ]
+     ],
+     "children": [
+      {
+       "category": "input",
+       "name": "base",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ],
+        [
+         "value",
+         "1, 1, 1"
+        ],
+        [
+         "publicname",
+         "basePublic"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "input",
+       "name": "rough",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "value",
+         "0.5"
+        ],
+        [
+         "publicname",
+         "roughPublic"
+        ],
+        [
+         "uniform",
+         "true"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "input",
+       "name": "geo",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "geomname"
+        ],
+        [
+         "value",
+         "/"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "surfaceshader"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "look",
+     "name": "look_base",
+     "class": "Look",
+     "attributes": [],
+     "children": []
+    },
+    {
+     "category": "look",
+     "name": "look_child",
+     "class": "Look",
+     "attributes": [
+      [
+       "inherit",
+       "look_base"
+      ]
+     ],
+     "children": [
+      {
+       "category": "materialassign",
+       "name": "ma",
+       "class": "MaterialAssign",
+       "attributes": [
+        [
+         "material",
+         "mat_child"
+        ],
+        [
+         "geom",
+         "/x"
+        ]
+       ],
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "surf",
+     "name": "sr",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "surfaceshader"
+      ]
+     ],
+     "nodedef": "ND_surf",
+     "children": []
+    },
+    {
+     "category": "surfacematerial",
+     "name": "mat_base",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "material"
+      ]
+     ],
+     "nodedef": null,
+     "children": [
+      {
+       "category": "input",
+       "name": "surfaceshader",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "surfaceshader"
+        ],
+        [
+         "nodename",
+         "sr"
+        ]
+       ],
+       "connectednode": "sr",
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "surf",
+     "name": "sr2",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "surfaceshader"
+      ]
+     ],
+     "nodedef": "ND_surf",
+     "children": [
+      {
+       "category": "input",
+       "name": "base",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ],
+        [
+         "value",
+         "0.2, 0.3, 0.4"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "surfacematerial",
+     "name": "mat_child",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "material"
+      ],
+      [
+       "inherit",
+       "mat_base"
+      ]
+     ],
+     "nodedef": null,
+     "children": [
+      {
+       "category": "input",
+       "name": "surfaceshader",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "surfaceshader"
+        ],
+        [
+         "nodename",
+         "sr2"
+        ]
+       ],
+       "connectednode": "sr2",
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "file": "upgrade_1_36.mtlx",
+  "library": null,
+  "document": {
+   "category": "materialx",
+   "name": "",
+   "class": "Document",
+   "attributes": [
+    [
+     "version",
+     "1.39"
+    ]
+   ],
+   "source": "upgrade_1_36.mtlx",
+   "children": [
+    {
+     "category": "nodedef",
+     "name": "ND_multi",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "multi"
+      ]
+     ],
+     "children": [
+      {
+       "category": "output",
+       "name": "o1",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodedef",
+     "name": "ND_single",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "single"
+      ]
+     ],
+     "children": [
+      {
+       "category": "input",
+       "name": "in",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ],
+        [
+         "defaultinput",
+         "in"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodedef",
+     "name": "ND_existing",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "existing"
+      ]
+     ],
+     "children": [
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "geominfo",
+     "name": "gi",
+     "class": "GeomInfo",
+     "attributes": [
+      [
+       "geom",
+       "/x"
+      ]
+     ],
+     "children": [
+      {
+       "category": "geomprop",
+       "name": "attr1",
+       "class": "GeomProp",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "value",
+         "1"
+        ]
+       ],
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodegraph",
+     "name": "ng",
+     "class": "NodeGraph",
+     "attributes": [],
+     "nodedef": null,
+     "children": [
+      {
+       "category": "geompropvalue",
+       "name": "gav",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "geomprop",
+         "attr1"
+        ]
+       ],
+       "nodedef": null,
+       "children": []
+      },
+      {
+       "category": "invertmatrix",
+       "name": "inv_m",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "matrix44"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "matrix44"
+          ],
+          [
+           "value",
+           "1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "invert",
+       "name": "inv_f",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "2"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "rotate2d",
+       "name": "rot2",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector2"
+        ]
+       ],
+       "nodedef": null,
+       "children": []
+      },
+      {
+       "category": "rotate3d",
+       "name": "rot3",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": []
+      },
+      {
+       "category": "ifgreatereq",
+       "name": "cmp",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "value1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "0.5"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "value2",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "0.25"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in2",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "1"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "2"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "transformpoint",
+       "name": "tp",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "fromspace",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "string"
+          ],
+          [
+           "value",
+           "object"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "transformmatrix",
+       "name": "tv",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "mat",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "matrix44"
+          ],
+          [
+           "value",
+           "1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "transformmatrix",
+       "name": "tn",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": []
+      },
+      {
+       "category": "combine4",
+       "name": "comb4",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector4"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "1"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in4",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "4"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "combine3",
+       "name": "comb3",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in3",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "3"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "combine2",
+       "name": "comb2",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector2"
+        ]
+       ],
+       "nodedef": null,
+       "children": []
+      },
+      {
+       "category": "separate4",
+       "name": "sep4",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "multioutput"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color4"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "separate3",
+       "name": "sep3",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "multioutput"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "separate2",
+       "name": "sep2",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "multioutput"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector2"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "separate",
+       "name": "sep_none",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "multioutput"
+        ]
+       ],
+       "nodedef": null,
+       "children": []
+      },
+      {
+       "category": "backdrop",
+       "name": "bd",
+       "class": "Backdrop",
+       "attributes": [
+        [
+         "width",
+         "10"
+        ]
+       ],
+       "children": []
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "nodename",
+         "cmp"
+        ]
+       ],
+       "connectednode": "ng/cmp",
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "legacy",
+     "name": "s1",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "surfaceshader"
+      ]
+     ],
+     "nodedef": null,
+     "children": []
+    },
+    {
+     "category": "surfacematerial",
+     "name": "m1",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "material"
+      ]
+     ],
+     "nodedef": null,
+     "children": [
+      {
+       "category": "input",
+       "name": "surfaceshader",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "surfaceshader"
+        ],
+        [
+         "nodename",
+         "s1"
+        ]
+       ],
+       "connectednode": "s1",
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "file": "upgrade_1_37.mtlx",
+  "library": null,
+  "document": {
+   "category": "materialx",
+   "name": "",
+   "class": "Document",
+   "attributes": [
+    [
+     "version",
+     "1.39"
+    ]
+   ],
+   "source": "upgrade_1_37.mtlx",
+   "children": [
+    {
+     "category": "nodedef",
+     "name": "ND_shader",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "shader37"
+      ]
+     ],
+     "children": [
+      {
+       "category": "input",
+       "name": "color",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ],
+        [
+         "value",
+         "0.5, 0.5, 0.5"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "input",
+       "name": "rough",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "value",
+         "0.1"
+        ],
+        [
+         "uniform",
+         "true"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "token",
+       "name": "tok",
+       "class": "Token",
+       "attributes": [
+        [
+         "type",
+         "string"
+        ],
+        [
+         "value",
+         "t"
+        ]
+       ],
+       "children": []
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "surfaceshader"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodedef",
+     "name": "ND_volume",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "volume37"
+      ]
+     ],
+     "children": [
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "volumeshader"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodegraph",
+     "name": "ng37",
+     "class": "NodeGraph",
+     "attributes": [
+      [
+       "nodedef",
+       "ND_shader"
+      ]
+     ],
+     "nodedef": "ND_shader",
+     "children": [
+      {
+       "category": "constant",
+       "name": "c2",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector2"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "value",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector2"
+          ],
+          [
+           "value",
+           "0.1, 0.2"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "extract",
+       "name": "sw",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector2"
+          ],
+          [
+           "nodename",
+           "c2"
+          ]
+         ],
+         "connectednode": "ng37/c2",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "index",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "integer"
+          ],
+          [
+           "value",
+           "1"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "separate2",
+       "name": "separate",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "multioutput"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector2"
+          ],
+          [
+           "nodename",
+           "c2"
+          ]
+         ],
+         "connectednode": "ng37/c2",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "combine2",
+       "name": "swizzle",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector2"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "separate"
+          ],
+          [
+           "output",
+           "outx"
+          ]
+         ],
+         "connectednode": "ng37/separate",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in2",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "separate"
+          ],
+          [
+           "output",
+           "outy"
+          ]
+         ],
+         "connectednode": "ng37/separate",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "add",
+       "name": "useC2",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector2"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector2"
+          ],
+          [
+           "nodename",
+           "swizzle"
+          ]
+         ],
+         "connectednode": "ng37/swizzle",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "atan2",
+       "name": "at_both",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "inx",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "1"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "iny",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "2"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "atan2",
+       "name": "at_one",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "inx",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "1"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "rotate3d",
+       "name": "r3",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "axis",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ],
+          [
+           "value",
+           "0, 1, 0"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "oren_nayar_diffuse_bsdf",
+       "name": "diff",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "color",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "value",
+           "0.8, 0.8, 0.8"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "dielectric_bsdf",
+       "name": "diel__layer_top",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ]
+       ],
+       "nodedef": null,
+       "children": []
+      },
+      {
+       "category": "dielectric_bsdf",
+       "name": "btdf",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "scatter_mode",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "string"
+          ],
+          [
+           "value",
+           "T"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "conductor_bsdf",
+       "name": "cond",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "ior",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "nodename",
+           "cond__artistic_ior"
+          ],
+          [
+           "output",
+           "ior"
+          ]
+         ],
+         "connectednode": "ng37/cond__artistic_ior",
+         "connectedoutput": "ng37/cond__artistic_ior/ior",
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "extinction",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "nodename",
+           "cond__artistic_ior"
+          ],
+          [
+           "output",
+           "extinction"
+          ]
+         ],
+         "connectednode": "ng37/cond__artistic_ior",
+         "connectedoutput": "ng37/cond__artistic_ior/extinction",
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "thinfilm_thickness",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "500"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "thinfilm_ior",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "1.5"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "generalized_schlick_bsdf",
+       "name": "gs",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ]
+       ],
+       "nodedef": null,
+       "children": []
+      },
+      {
+       "category": "sheen_bsdf",
+       "name": "sheen",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ]
+       ],
+       "nodedef": null,
+       "children": []
+      },
+      {
+       "category": "burley_diffuse_bsdf",
+       "name": "burley",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ]
+       ],
+       "nodedef": null,
+       "children": []
+      },
+      {
+       "category": "translucent_bsdf",
+       "name": "dbtdf",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ]
+       ],
+       "nodedef": null,
+       "children": []
+      },
+      {
+       "category": "subsurface_bsdf",
+       "name": "sss",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "radius",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "nodename",
+           "convert"
+          ]
+         ],
+         "connectednode": "ng37/convert",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "artistic_ior",
+       "name": "aior",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "multioutput"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "output",
+         "name": "ior",
+         "class": "Output",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "children": []
+        },
+        {
+         "category": "output",
+         "name": "extinction",
+         "class": "Output",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "conductor_bsdf",
+       "name": "cbsdf",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "ior",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ],
+          [
+           "nodename",
+           "cbsdf__convert_ior"
+          ]
+         ],
+         "connectednode": "ng37/cbsdf__convert_ior",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "extinction",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ],
+          [
+           "nodename",
+           "cbsdf__convert_extinction"
+          ]
+         ],
+         "connectednode": "ng37/cbsdf__convert_extinction",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "constant",
+       "name": "color2",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": []
+      },
+      {
+       "category": "multiply",
+       "name": "usesColor",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "interfacename",
+           "color"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in2",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "nodename",
+           "color2"
+          ]
+         ],
+         "connectednode": "ng37/color2",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ],
+        [
+         "nodename",
+         "cond"
+        ]
+       ],
+       "connectednode": "ng37/cond",
+       "connectedoutput": null,
+       "children": []
+      },
+      {
+       "category": "layer",
+       "name": "diel",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "top",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "BSDF"
+          ],
+          [
+           "nodename",
+           "diel__layer_top"
+          ]
+         ],
+         "connectednode": "ng37/diel__layer_top",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "base",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "BSDF"
+          ],
+          [
+           "nodename",
+           "diff"
+          ]
+         ],
+         "connectednode": "ng37/diff",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "artistic_ior",
+       "name": "cond__artistic_ior",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "multioutput"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "output",
+         "name": "ior",
+         "class": "Output",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "children": []
+        },
+        {
+         "category": "output",
+         "name": "extinction",
+         "class": "Output",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "reflectivity",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "value",
+           "0.9, 0.9, 0.9"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "edge_color",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "interfacename",
+           "color"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "convert",
+       "name": "cbsdf__convert_ior",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "nodename",
+           "aior"
+          ],
+          [
+           "output",
+           "ior"
+          ]
+         ],
+         "connectednode": "ng37/aior",
+         "connectedoutput": "ng37/aior/ior",
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "convert",
+       "name": "cbsdf__convert_extinction",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "nodename",
+           "aior"
+          ],
+          [
+           "output",
+           "extinction"
+          ]
+         ],
+         "connectednode": "ng37/aior",
+         "connectedoutput": "ng37/aior/extinction",
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "convert",
+       "name": "convert",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ],
+          [
+           "value",
+           "1, 1, 1"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "category": "shader37",
+     "name": "surf_ref",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "surfaceshader"
+      ]
+     ],
+     "nodedef": "ND_shader",
+     "children": [
+      {
+       "category": "input",
+       "name": "color",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ],
+        [
+         "value",
+         "1, 0, 0"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "input",
+       "name": "rough",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "value",
+         "0.7"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "token",
+       "name": "tok",
+       "class": "Token",
+       "attributes": [
+        [
+         "type",
+         "string"
+        ],
+        [
+         "value",
+         "u"
+        ]
+       ],
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "surfacematerial",
+     "name": "mat",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "material"
+      ],
+      [
+       "doc",
+       "a material"
+      ]
+     ],
+     "nodedef": null,
+     "children": [
+      {
+       "category": "input",
+       "name": "surfaceshader",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "surfaceshader"
+        ],
+        [
+         "nodename",
+         "surf_ref"
+        ]
+       ],
+       "connectednode": "surf_ref",
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "input",
+       "name": "volumeshader",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "volumeshader"
+        ],
+        [
+         "nodename",
+         "vol_ref"
+        ]
+       ],
+       "connectednode": "vol_ref",
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "volume37",
+     "name": "vol_ref",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "volumeshader"
+      ]
+     ],
+     "nodedef": "ND_volume",
+     "children": []
+    },
+    {
+     "category": "volume37",
+     "name": "vol_only",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "volumeshader"
+      ],
+      [
+       "nodedef",
+       "ND_volume"
+      ]
+     ],
+     "nodedef": "ND_volume",
+     "children": []
+    },
+    {
+     "category": "volumematerial",
+     "name": "volmat",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "material"
+      ]
+     ],
+     "nodedef": null,
+     "children": [
+      {
+       "category": "input",
+       "name": "volumeshader",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "volumeshader"
+        ],
+        [
+         "nodename",
+         "vol_only"
+        ]
+       ],
+       "connectednode": "vol_only",
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "file": "upgrade_1_38.mtlx",
+  "library": null,
+  "document": {
+   "category": "materialx",
+   "name": "",
+   "class": "Document",
+   "attributes": [
+    [
+     "version",
+     "1.39"
+    ]
+   ],
+   "source": "upgrade_1_38.mtlx",
+   "children": [
+    {
+     "category": "nodegraph",
+     "name": "ng",
+     "class": "NodeGraph",
+     "attributes": [],
+     "nodedef": null,
+     "children": [
+      {
+       "category": "constant",
+       "name": "cf",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "value",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "0.5"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "constant",
+       "name": "cc3",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "value",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "value",
+           "0.1, 0.2, 0.3"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "constant",
+       "name": "cv4",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector4"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "value",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector4"
+          ],
+          [
+           "value",
+           "1, 2, 3, 4"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "constant",
+       "name": "cv3",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": []
+      },
+      {
+       "category": "separate3",
+       "name": "multi",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "multioutput"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "value",
+           "1, 2, 3"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "add",
+       "name": "a1",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "cf"
+          ]
+         ],
+         "connectednode": "ng/cf",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "convert",
+       "name": "swizzle",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "cf"
+          ]
+         ],
+         "connectednode": "ng/cf",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "add",
+       "name": "a2",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "nodename",
+           "swizzle"
+          ]
+         ],
+         "connectednode": "ng/swizzle",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "separate4",
+       "name": "separate",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "multioutput"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector4"
+          ],
+          [
+           "nodename",
+           "cv4"
+          ]
+         ],
+         "connectednode": "ng/cv4",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "combine2",
+       "name": "swizzle2",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector2"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "separate"
+          ],
+          [
+           "output",
+           "outz"
+          ]
+         ],
+         "connectednode": "ng/separate",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in2",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "separate"
+          ],
+          [
+           "output",
+           "outw"
+          ]
+         ],
+         "connectednode": "ng/separate",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "add",
+       "name": "a3",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector2"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector2"
+          ],
+          [
+           "nodename",
+           "swizzle2"
+          ]
+         ],
+         "connectednode": "ng/swizzle2",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "convert",
+       "name": "swizzle3",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector4"
+          ],
+          [
+           "nodename",
+           "cv4"
+          ]
+         ],
+         "connectednode": "ng/cv4",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "add",
+       "name": "a4",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "nodename",
+           "swizzle3"
+          ]
+         ],
+         "connectednode": "ng/swizzle3",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "separate3",
+       "name": "separate2",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "multioutput"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "nodename",
+           "cc3"
+          ]
+         ],
+         "connectednode": "ng/cc3",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "combine3",
+       "name": "swizzle4",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "separate2"
+          ],
+          [
+           "output",
+           "outb"
+          ]
+         ],
+         "connectednode": "ng/separate2",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in2",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "0"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in3",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "1"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "add",
+       "name": "a5",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ],
+          [
+           "nodename",
+           "swizzle4"
+          ]
+         ],
+         "connectednode": "ng/swizzle4",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "constant",
+       "name": "swizzle5",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color4"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "value",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color4"
+          ],
+          [
+           "value",
+           "0.1, 0.2, 0.3, 1.000000"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "add",
+       "name": "a6",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color4"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color4"
+          ],
+          [
+           "nodename",
+           "swizzle5"
+          ]
+         ],
+         "connectednode": "ng/swizzle5",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "extract",
+       "name": "swizzle6",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "nodename",
+           "cc3"
+          ]
+         ],
+         "connectednode": "ng/cc3",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "index",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "integer"
+          ],
+          [
+           "value",
+           "1"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "add",
+       "name": "a7",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "swizzle6"
+          ]
+         ],
+         "connectednode": "ng/swizzle6",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "combine3",
+       "name": "swizzle7",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "cf"
+          ]
+         ],
+         "connectednode": "ng/cf",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in2",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "0"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in3",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "cf"
+          ]
+         ],
+         "connectednode": "ng/cf",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "add",
+       "name": "a8",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ],
+          [
+           "nodename",
+           "swizzle7"
+          ]
+         ],
+         "connectednode": "ng/swizzle7",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "separate4",
+       "name": "separate3",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "multioutput"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color4"
+          ],
+          [
+           "nodename",
+           "multi"
+          ],
+          [
+           "output",
+           "outr"
+          ]
+         ],
+         "connectednode": "ng/multi",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "combine3",
+       "name": "swizzle8",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "separate3"
+          ],
+          [
+           "output",
+           "outr"
+          ]
+         ],
+         "connectednode": "ng/separate3",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in2",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "separate3"
+          ],
+          [
+           "output",
+           "outr"
+          ]
+         ],
+         "connectednode": "ng/separate3",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in3",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "separate3"
+          ],
+          [
+           "output",
+           "outr"
+          ]
+         ],
+         "connectednode": "ng/separate3",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "add",
+       "name": "a9",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "nodename",
+           "swizzle8"
+          ]
+         ],
+         "connectednode": "ng/swizzle8",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "dielectric_bsdf",
+       "name": "diel",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "scatter_mode",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "string"
+          ],
+          [
+           "value",
+           "R"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "thinfilm_thickness",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "550"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "thinfilm_ior",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "cf"
+          ]
+         ],
+         "connectednode": "ng/cf",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "dielectric_bsdf",
+       "name": "dielT",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "scatter_mode",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "string"
+          ],
+          [
+           "value",
+           "T"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "mix",
+       "name": "mixd",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "fg",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "BSDF"
+          ],
+          [
+           "nodename",
+           "diel"
+          ]
+         ],
+         "connectednode": "ng/diel",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "bg",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "BSDF"
+          ],
+          [
+           "nodename",
+           "dielT"
+          ]
+         ],
+         "connectednode": "ng/dielT",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "layer",
+       "name": "plain",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "top",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "BSDF"
+          ],
+          [
+           "nodename",
+           "diel"
+          ]
+         ],
+         "connectednode": "ng/diel",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "base",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "BSDF"
+          ],
+          [
+           "nodename",
+           "dielT"
+          ]
+         ],
+         "connectednode": "ng/dielT",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "subsurface_bsdf",
+       "name": "sss",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "radius",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "nodename",
+           "convert"
+          ]
+         ],
+         "connectednode": "ng/convert",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "switch",
+       "name": "sw_int",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "which",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "integer"
+          ],
+          [
+           "value",
+           "0"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "switch",
+       "name": "sw_float",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "which",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "0"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "switch",
+       "name": "sw_low",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "which",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "integer"
+          ],
+          [
+           "value",
+           "2"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "atan2",
+       "name": "at",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "iny",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "1"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "inx",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "2"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "normalize",
+       "name": "nm_obj",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ],
+          [
+           "nodename",
+           "subtract"
+          ]
+         ],
+         "connectednode": "ng/subtract",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "normalmap",
+       "name": "nm_tan",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ],
+        [
+         "nodedef",
+         "ND_normalmap_float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "normal",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ],
+          [
+           "nodename",
+           "cv3"
+          ]
+         ],
+         "connectednode": "ng/cv3",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "bitangent",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ],
+          [
+           "nodename",
+           "normalmap_cross_norm"
+          ]
+         ],
+         "connectednode": "ng/normalmap_cross_norm",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "BSDF"
+        ],
+        [
+         "nodename",
+         "mixd"
+        ]
+       ],
+       "connectednode": "ng/mixd",
+       "connectedoutput": null,
+       "children": []
+      },
+      {
+       "category": "separate3",
+       "name": "separate4",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "multioutput"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "nodename",
+           "cc3"
+          ]
+         ],
+         "connectednode": "ng/cc3",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "combine3",
+       "name": "swizzle9",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "separate4"
+          ],
+          [
+           "output",
+           "outb"
+          ]
+         ],
+         "connectednode": "ng/separate4",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in2",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "separate4"
+          ],
+          [
+           "output",
+           "outg"
+          ]
+         ],
+         "connectednode": "ng/separate4",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in3",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "separate4"
+          ],
+          [
+           "output",
+           "outr"
+          ]
+         ],
+         "connectednode": "ng/separate4",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "output",
+       "name": "out2",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ],
+        [
+         "nodename",
+         "swizzle9"
+        ]
+       ],
+       "connectednode": "ng/swizzle9",
+       "connectedoutput": null,
+       "children": []
+      },
+      {
+       "category": "convert",
+       "name": "convert",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ],
+          [
+           "nodename",
+           "cv3"
+          ]
+         ],
+         "connectednode": "ng/cv3",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "multiply",
+       "name": "multiply",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ],
+          [
+           "nodename",
+           "cv3"
+          ]
+         ],
+         "connectednode": "ng/cv3",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in2",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "2"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "subtract",
+       "name": "subtract",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ],
+          [
+           "nodename",
+           "multiply"
+          ]
+         ],
+         "connectednode": "ng/multiply",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in2",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "1"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "crossproduct",
+       "name": "normalmap_cross",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ],
+          [
+           "nodename",
+           "cv3"
+          ]
+         ],
+         "connectednode": "ng/cv3",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "normalize",
+       "name": "normalmap_cross_norm",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "vector3"
+          ],
+          [
+           "nodename",
+           "normalmap_cross"
+          ]
+         ],
+         "connectednode": "ng/normalmap_cross",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "category": "constant",
+     "name": "docswizzle",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "vector2"
+      ],
+      [
+       "nodedef",
+       "ND_constant_vector2"
+      ]
+     ],
+     "nodedef": null,
+     "children": [
+      {
+       "category": "input",
+       "name": "value",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "vector2"
+        ],
+        [
+         "value",
+         "3, 2"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "file": "includes.mtlx",
+  "library": null,
+  "document": {
+   "category": "materialx",
+   "name": "",
+   "class": "Document",
+   "attributes": [
+    [
+     "version",
+     "1.39"
+    ],
+    [
+     "colorspace",
+     "srgb_texture"
+    ]
+   ],
+   "source": "includes.mtlx",
+   "children": [
+    {
+     "category": "nodedef",
+     "name": "lib:ND_shared",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "shared"
+      ],
+      [
+       "fileprefix",
+       "textures/"
+      ],
+      [
+       "colorspace",
+       "acescg_lib"
+      ],
+      [
+       "namespace",
+       "lib"
+      ]
+     ],
+     "source": "include_library.mtlx",
+     "children": [
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodegraph",
+     "name": "lib:NG_lib",
+     "class": "NodeGraph",
+     "attributes": [
+      [
+       "fileprefix",
+       "own/"
+      ],
+      [
+       "colorspace",
+       "acescg_lib"
+      ],
+      [
+       "namespace",
+       "lib"
+      ]
+     ],
+     "source": "include_library.mtlx",
+     "nodedef": null,
+     "children": [
+      {
+       "category": "image",
+       "name": "img",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "file",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "filename"
+          ],
+          [
+           "value",
+           "lib.png"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "colorspace": "acescg_lib",
+         "fileprefix": "own/",
+         "resolved": "own/lib.png",
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ],
+        [
+         "nodename",
+         "img"
+        ]
+       ],
+       "connectednode": "lib:NG_lib/img",
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodedef",
+     "name": "ND_leaf",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "leaf"
+      ],
+      [
+       "geomprefix",
+       "/leaf"
+      ]
+     ],
+     "source": "sub/include_nested.mtlx",
+     "children": [
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodedef",
+     "name": "ND_plain",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "plain"
+      ],
+      [
+       "type",
+       "float"
+      ]
+     ],
+     "source": "sub/include_nested.mtlx",
+     "children": []
+    },
+    {
+     "category": "nodegraph",
+     "name": "NG_nested",
+     "class": "NodeGraph",
+     "attributes": [],
+     "source": "sub/include_nested.mtlx",
+     "nodedef": null,
+     "children": [
+      {
+       "category": "constant",
+       "name": "c",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "value",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "value",
+           "1, 2, 3"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "extract",
+       "name": "swizzle",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "nodename",
+           "c"
+          ]
+         ],
+         "connectednode": "NG_nested/c",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "index",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "integer"
+          ],
+          [
+           "value",
+           "1"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "nodename",
+         "swizzle"
+        ]
+       ],
+       "connectednode": "NG_nested/swizzle",
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodedef",
+     "name": "ND_shared",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "ours_too"
+      ]
+     ],
+     "children": [
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodegraph",
+     "name": "graph",
+     "class": "NodeGraph",
+     "attributes": [],
+     "nodedef": null,
+     "children": [
+      {
+       "category": "token",
+       "name": "tex",
+       "class": "Token",
+       "attributes": [
+        [
+         "type",
+         "string"
+        ],
+        [
+         "value",
+         "albedo"
+        ]
+       ],
+       "children": []
+      },
+      {
+       "category": "image",
+       "name": "img",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "file",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "filename"
+          ],
+          [
+           "value",
+           "[tex].png"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "colorspace": "srgb_texture",
+         "fileprefix": "",
+         "resolved": "albedo.png",
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ],
+        [
+         "nodename",
+         "img"
+        ]
+       ],
+       "connectednode": "graph/img",
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "file": "queries.mtlx",
+  "library": "queries_library.mtlx",
+  "document": {
+   "category": "materialx",
+   "name": "",
+   "class": "Document",
+   "attributes": [
+    [
+     "version",
+     "1.39"
+    ]
+   ],
+   "source": "queries.mtlx",
+   "children": [
+    {
+     "category": "nodedef",
+     "name": "ND_tint_color3",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "tint"
+      ]
+     ],
+     "children": [
+      {
+       "category": "input",
+       "name": "in",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ],
+        [
+         "value",
+         "1, 1, 1"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "input",
+       "name": "amount",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "value",
+         "1"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodedef",
+     "name": "ND_tint_float",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "tint"
+      ]
+     ],
+     "children": [
+      {
+       "category": "input",
+       "name": "in",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "value",
+         "1"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodedef",
+     "name": "ND_tint_glsl",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "tint"
+      ],
+      [
+       "target",
+       "genglsl"
+      ]
+     ],
+     "children": [
+      {
+       "category": "input",
+       "name": "in",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodedef",
+     "name": "ND_versioned_1",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "versioned"
+      ],
+      [
+       "version",
+       "1.0"
+      ],
+      [
+       "isdefaultversion",
+       "true"
+      ]
+     ],
+     "children": [
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodedef",
+     "name": "ND_versioned_2",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "versioned"
+      ],
+      [
+       "version",
+       "2.0"
+      ]
+     ],
+     "children": [
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodedef",
+     "name": "ND_base",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "based"
+      ]
+     ],
+     "children": [
+      {
+       "category": "input",
+       "name": "a",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodedef",
+     "name": "ND_derived",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "based"
+      ],
+      [
+       "inherit",
+       "ND_base"
+      ]
+     ],
+     "children": [
+      {
+       "category": "input",
+       "name": "b",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodedef",
+     "name": "ND_ns",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "nsnode"
+      ],
+      [
+       "namespace",
+       "myns"
+      ]
+     ],
+     "children": [
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodedef",
+     "name": "ND_func",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "func"
+      ]
+     ],
+     "children": [
+      {
+       "category": "input",
+       "name": "x",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "value",
+         "2"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "token",
+       "name": "suffix",
+       "class": "Token",
+       "attributes": [
+        [
+         "type",
+         "string"
+        ],
+        [
+         "value",
+         "_n"
+        ]
+       ],
+       "children": []
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodegraph",
+     "name": "NG_func",
+     "class": "NodeGraph",
+     "attributes": [
+      [
+       "nodedef",
+       "ND_func"
+      ]
+     ],
+     "nodedef": "ND_func",
+     "children": [
+      {
+       "category": "image",
+       "name": "img",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": "ND_image_float",
+       "children": [
+        {
+         "category": "input",
+         "name": "file",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "filename"
+          ],
+          [
+           "value",
+           "map[suffix].png"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "colorspace": "",
+         "fileprefix": "",
+         "resolved": "map_n.png",
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "multiply",
+       "name": "m",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "interfacename",
+           "x"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "in2",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "img"
+          ]
+         ],
+         "connectednode": "NG_func/img",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "nodename",
+         "m"
+        ]
+       ],
+       "connectednode": "NG_func/m",
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "implementation",
+     "name": "IM_func",
+     "class": "Implementation",
+     "attributes": [
+      [
+       "nodedef",
+       "ND_func"
+      ],
+      [
+       "nodegraph",
+       "NG_impl"
+      ]
+     ],
+     "children": []
+    },
+    {
+     "category": "nodegraph",
+     "name": "NG_impl",
+     "class": "NodeGraph",
+     "attributes": [],
+     "nodedef": "ND_func",
+     "children": [
+      {
+       "category": "constant",
+       "name": "c",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": "ND_constant_float",
+       "children": []
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "nodename",
+         "c"
+        ]
+       ],
+       "connectednode": "NG_impl/c",
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodegraph",
+     "name": "NG_compound",
+     "class": "NodeGraph",
+     "attributes": [
+      [
+       "fileprefix",
+       "maps/"
+      ]
+     ],
+     "nodedef": null,
+     "children": [
+      {
+       "category": "input",
+       "name": "gin",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ],
+        [
+         "value",
+         "0.5, 0.5, 0.5"
+        ]
+       ],
+       "connectednode": null,
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "input",
+       "name": "gconnected",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "nodename",
+         "lonely"
+        ]
+       ],
+       "connectednode": "lonely",
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "tint",
+       "name": "t1",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": "ND_tint_color3",
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "color3"
+          ],
+          [
+           "interfacename",
+           "gin"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": "NG_compound/gin",
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "amount",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "value",
+           "0.5"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "tint",
+       "name": "t2",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": "ND_tint_float",
+       "children": [
+        {
+         "category": "input",
+         "name": "in",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "interfacename",
+           "gconnected"
+          ]
+         ],
+         "connectednode": "lonely",
+         "connectedoutput": null,
+         "interfaceinput": "NG_compound/gconnected",
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "tint",
+       "name": "t3",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "extra",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "tint",
+       "name": "t4",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": "ND_tint_glsl",
+       "children": []
+      },
+      {
+       "category": "versioned",
+       "name": "v_default",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": "ND_versioned_1",
+       "children": []
+      },
+      {
+       "category": "versioned",
+       "name": "v2",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "version",
+         "2.0"
+        ]
+       ],
+       "nodedef": "ND_versioned_2",
+       "children": []
+      },
+      {
+       "category": "versioned",
+       "name": "v3",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "version",
+         "3.0"
+        ]
+       ],
+       "nodedef": null,
+       "children": []
+      },
+      {
+       "category": "based",
+       "name": "bd",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "vector3"
+        ]
+       ],
+       "nodedef": "ND_derived",
+       "children": [
+        {
+         "category": "input",
+         "name": "a",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        },
+        {
+         "category": "input",
+         "name": "b",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "myns:nsnode",
+       "name": "ns",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": "ND_ns",
+       "children": []
+      },
+      {
+       "category": "image",
+       "name": "img",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ],
+        [
+         "colorspace",
+         "srgb_texture"
+        ]
+       ],
+       "nodedef": "ND_image_color3",
+       "children": [
+        {
+         "category": "input",
+         "name": "file",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "filename"
+          ],
+          [
+           "value",
+           "wood.png"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "colorspace": "srgb_texture",
+         "fileprefix": "maps/",
+         "resolved": "maps/wood.png",
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "image",
+       "name": "img_abs",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ]
+       ],
+       "nodedef": "ND_image_color3",
+       "children": [
+        {
+         "category": "input",
+         "name": "file",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "filename"
+          ],
+          [
+           "value",
+           "C:/abs/wood.png"
+          ]
+         ],
+         "connectednode": null,
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "colorspace": "",
+         "fileprefix": "maps/",
+         "resolved": "maps/C:/abs/wood.png",
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ],
+        [
+         "nodename",
+         "t1"
+        ]
+       ],
+       "connectednode": "NG_compound/t1",
+       "connectedoutput": null,
+       "children": []
+      },
+      {
+       "category": "output",
+       "name": "second",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "nodename",
+         "t2"
+        ]
+       ],
+       "connectednode": "NG_compound/t2",
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "nodegraph",
+     "name": "NG_ns",
+     "class": "NodeGraph",
+     "attributes": [
+      [
+       "namespace",
+       "gns"
+      ]
+     ],
+     "nodedef": null,
+     "children": [
+      {
+       "category": "constant",
+       "name": "c",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": "ND_constant_float",
+       "children": []
+      },
+      {
+       "category": "add",
+       "name": "a",
+       "class": "Node",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ]
+       ],
+       "nodedef": null,
+       "children": [
+        {
+         "category": "input",
+         "name": "in1",
+         "class": "Input",
+         "attributes": [
+          [
+           "type",
+           "float"
+          ],
+          [
+           "nodename",
+           "c"
+          ],
+          [
+           "output",
+           "out"
+          ]
+         ],
+         "connectednode": "NG_ns/c",
+         "connectedoutput": null,
+         "interfaceinput": null,
+         "children": []
+        }
+       ]
+      },
+      {
+       "category": "output",
+       "name": "out",
+       "class": "Output",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "nodename",
+         "a"
+        ]
+       ],
+       "connectednode": "NG_ns/a",
+       "connectedoutput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "standard_surface",
+     "name": "ss",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "surfaceshader"
+      ]
+     ],
+     "nodedef": "ND_standard_surface_surfaceshader",
+     "children": [
+      {
+       "category": "input",
+       "name": "base_color",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "color3"
+        ],
+        [
+         "nodegraph",
+         "NG_compound"
+        ],
+        [
+         "output",
+         "second"
+        ]
+       ],
+       "connectednode": "NG_compound/t2",
+       "connectedoutput": "NG_compound/second",
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "input",
+       "name": "base",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "nodegraph",
+         "NG_compound"
+        ]
+       ],
+       "connectednode": "NG_compound/t1",
+       "connectedoutput": "NG_compound/out",
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "input",
+       "name": "specular",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "output",
+         "docout"
+        ]
+       ],
+       "connectednode": "lonely",
+       "connectedoutput": "docout",
+       "interfaceinput": null,
+       "children": []
+      },
+      {
+       "category": "input",
+       "name": "coat",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "float"
+        ],
+        [
+         "nodegraph",
+         "NG_ns"
+        ]
+       ],
+       "connectednode": "NG_ns/a",
+       "connectedoutput": "NG_ns/out",
+       "interfaceinput": null,
+       "children": []
+      }
+     ]
+    },
+    {
+     "category": "output",
+     "name": "docout",
+     "class": "Output",
+     "attributes": [
+      [
+       "type",
+       "float"
+      ],
+      [
+       "nodename",
+       "lonely"
+      ]
+     ],
+     "connectednode": "lonely",
+     "connectedoutput": null,
+     "children": []
+    },
+    {
+     "category": "constant",
+     "name": "lonely",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "float"
+      ]
+     ],
+     "nodedef": "ND_constant_float",
+     "children": []
+    },
+    {
+     "category": "func",
+     "name": "f",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "float"
+      ]
+     ],
+     "nodedef": "ND_func",
+     "children": []
+    },
+    {
+     "category": "surfacematerial",
+     "name": "mat",
+     "class": "Node",
+     "attributes": [
+      [
+       "type",
+       "material"
+      ]
+     ],
+     "nodedef": "ND_surfacematerial",
+     "children": [
+      {
+       "category": "input",
+       "name": "surfaceshader",
+       "class": "Input",
+       "attributes": [
+        [
+         "type",
+         "surfaceshader"
+        ],
+        [
+         "nodename",
+         "ss"
+        ]
+       ],
+       "connectednode": "ss",
+       "connectedoutput": null,
+       "interfaceinput": null,
+       "children": []
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "file": "lenient.mtlx",
+  "library": null,
+  "document": {
+   "category": "materialx",
+   "name": "",
+   "class": "Document",
+   "attributes": [
+    [
+     "version",
+     "1.39"
+    ]
+   ],
+   "source": "lenient.mtlx",
+   "children": [
+    {
+     "category": "implementation",
+     "name": "IM_and",
+     "class": "Implementation",
+     "attributes": [
+      [
+       "nodedef",
+       "ND_and"
+      ],
+      [
+       "sourcecode",
+       "{{in1}} && {{in2}} & A B &unknown; &#; &#12x; &lt"
+      ]
+     ],
+     "children": []
+    },
+    {
+     "category": "implementation",
+     "name": "IM_less",
+     "class": "Implementation",
+     "attributes": [
+      [
+       "nodedef",
+       "ND_less"
+      ],
+      [
+       "sourcecode",
+       "{{in1}} < {{in2}}"
+      ],
+      [
+       "doc",
+       "second"
+      ]
+     ],
+     "children": []
+    },
+    {
+     "category": "nodedef",
+     "name": "ND_dup",
+     "class": "NodeDef",
+     "attributes": [
+      [
+       "node",
+       "dup"
+      ]
+     ],
+     "children": []
+    },
+    {
+     "category": "nodegraph",
+     "name": "g",
+     "class": "NodeGraph",
+     "attributes": [],
+     "nodedef": null,
+     "children": [
+      {
+       "category": "constant",
+       "name": "constant1",
+       "class": "Node",
+       "attributes": [],
+       "nodedef": null,
+       "children": []
+      },
+      {
+       "category": "constant",
+       "name": "constant2",
+       "class": "Node",
+       "attributes": [],
+       "nodedef": null,
+       "children": []
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "file": "include_cycle.mtlx",
+  "library": null,
+  "error": "XInclude cycle detected."
+ },
+ {
+  "file": "include_missing.mtlx",
+  "library": null,
+  "error": "Failed to open file for reading: does_not_exist.mtlx"
+ },
+ {
+  "file": "not_materialx.mtlx",
+  "library": null,
+  "error": "No root MaterialX element found."
+ },
+ {
+  "file": "upgrade_conflict.mtlx",
+  "library": null,
+  "error": "Element name is not unique at the given scope: value"
+ }
+]

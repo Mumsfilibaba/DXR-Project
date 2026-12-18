@@ -1,0 +1,104 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- Node definitions matched by type, inputs, target and version, inheritance, namespaces, connections, tokens and prefixes -->
+  <nodedef name="ND_tint_color3" node="tint">
+    <input name="in" type="color3" value="1, 1, 1"/>
+    <input name="amount" type="float" value="1"/>
+    <output name="out" type="color3"/>
+  </nodedef>
+  <nodedef name="ND_tint_float" node="tint">
+    <input name="in" type="float" value="1"/>
+    <output name="out" type="float"/>
+  </nodedef>
+  <nodedef name="ND_tint_glsl" node="tint" target="genglsl">
+    <input name="in" type="vector3"/>
+    <output name="out" type="vector3"/>
+  </nodedef>
+  <nodedef name="ND_versioned_1" node="versioned" version="1.0" isdefaultversion="true">
+    <output name="out" type="float"/>
+  </nodedef>
+  <nodedef name="ND_versioned_2" node="versioned" version="2.0">
+    <output name="out" type="float"/>
+  </nodedef>
+  <nodedef name="ND_base" node="based">
+    <input name="a" type="float"/>
+    <output name="out" type="float"/>
+  </nodedef>
+  <nodedef name="ND_derived" node="based" inherit="ND_base">
+    <input name="b" type="float"/>
+    <output name="out" type="vector3"/>
+  </nodedef>
+  <nodedef name="ND_ns" node="nsnode" namespace="myns">
+    <output name="out" type="float"/>
+  </nodedef>
+  <nodedef name="ND_func" node="func">
+    <input name="x" type="float" value="2"/>
+    <token name="suffix" type="string" value="_n"/>
+    <output name="out" type="float"/>
+  </nodedef>
+  <nodegraph name="NG_func" nodedef="ND_func">
+    <image name="img" type="float">
+      <input name="file" type="filename" value="map[suffix].png"/>
+    </image>
+    <multiply name="m" type="float">
+      <input name="in1" type="float" interfacename="x"/>
+      <input name="in2" type="float" nodename="img"/>
+    </multiply>
+    <output name="out" type="float" nodename="m"/>
+  </nodegraph>
+  <implementation name="IM_func" nodedef="ND_func" nodegraph="NG_impl"/>
+  <nodegraph name="NG_impl">
+    <constant name="c" type="float"/>
+    <output name="out" type="float" nodename="c"/>
+  </nodegraph>
+  <nodegraph name="NG_compound" fileprefix="maps/">
+    <input name="gin" type="color3" value="0.5, 0.5, 0.5"/>
+    <input name="gconnected" type="float" nodename="lonely"/>
+    <tint name="t1" type="color3">
+      <input name="in" type="color3" interfacename="gin"/>
+      <input name="amount" type="float" value="0.5"/>
+    </tint>
+    <tint name="t2" type="float">
+      <input name="in" type="float" interfacename="gconnected"/>
+    </tint>
+    <tint name="t3" type="color3">
+      <input name="extra" type="float"/>
+    </tint>
+    <tint name="t4" type="vector3"/>
+    <versioned name="v_default" type="float"/>
+    <versioned name="v2" type="float" version="2.0"/>
+    <versioned name="v3" type="float" version="3.0"/>
+    <based name="bd" type="vector3">
+      <input name="a" type="float"/>
+      <input name="b" type="float"/>
+    </based>
+    <myns:nsnode name="ns" type="float"/>
+    <image name="img" type="color3" colorspace="srgb_texture">
+      <input name="file" type="filename" value="wood.png"/>
+    </image>
+    <image name="img_abs" type="color3">
+      <input name="file" type="filename" value="C:/abs/wood.png"/>
+    </image>
+    <output name="out" type="color3" nodename="t1"/>
+    <output name="second" type="float" nodename="t2"/>
+  </nodegraph>
+  <nodegraph name="NG_ns" namespace="gns">
+    <constant name="c" type="float"/>
+    <add name="a" type="float">
+      <input name="in1" type="float" nodename="c" output="out"/>
+    </add>
+    <output name="out" type="float" nodename="a"/>
+  </nodegraph>
+  <standard_surface name="ss" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG_compound" output="second"/>
+    <input name="base" type="float" nodegraph="NG_compound"/>
+    <input name="specular" type="float" output="docout"/>
+    <input name="coat" type="float" nodegraph="NG_ns"/>
+  </standard_surface>
+  <output name="docout" type="float" nodename="lonely"/>
+  <constant name="lonely" type="float"/>
+  <func name="f" type="float"/>
+  <surfacematerial name="mat" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="ss"/>
+  </surfacematerial>
+</materialx>

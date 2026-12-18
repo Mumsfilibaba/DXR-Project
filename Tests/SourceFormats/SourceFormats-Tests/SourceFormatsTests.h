@@ -10,3 +10,4 @@ bool TIFF_Test();
 bool USD_Test();
 bool NURBS_Test();
 bool XML_Test();
+bool MaterialX_Test();

@@ -1,0 +1,64 @@
+<?xml version="1.0"?>
+<materialx version="1.36">
+  <!-- Node definition types as outputs, legacy shader definitions, geometric properties and the renamed nodes of 1.37 -->
+  <nodedef name="ND_multi" node="multi" type="multioutput">
+    <output name="o1" type="float"/>
+  </nodedef>
+  <nodedef name="ND_single" node="single" type="color3" defaultinput="in">
+    <input name="in" type="color3"/>
+  </nodedef>
+  <nodedef name="ND_existing" node="existing" type="float">
+    <output name="out" type="float"/>
+  </nodedef>
+  <nodedef name="ND_legacy" node="legacy" type="surfaceshader" shadertype="surface"/>
+  <material name="m1">
+    <shaderref name="s1" nodedef="ND_legacy" node="legacy"/>
+  </material>
+  <geominfo name="gi" geom="/x">
+    <geomattr name="attr1" type="float" value="1"/>
+  </geominfo>
+  <nodegraph name="ng">
+    <geomattrvalue name="gav" type="float" attrname="attr1"/>
+    <invert name="inv_m" type="matrix44">
+      <input name="in" type="matrix44" value="1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1"/>
+    </invert>
+    <invert name="inv_f" type="float">
+      <input name="in" type="float" value="2"/>
+    </invert>
+    <rotate name="rot2" type="vector2"/>
+    <rotate name="rot3" type="vector3"/>
+    <compare name="cmp" type="float">
+      <input name="intest" type="float" value="0.5"/>
+      <parameter name="cutoff" type="float" value="0.25"/>
+      <input name="in1" type="float" value="1"/>
+      <input name="in2" type="float" value="2"/>
+    </compare>
+    <transformpoint name="tp" type="vector3">
+      <parameter name="fromspace" type="string" value="object"/>
+    </transformpoint>
+    <transformvector name="tv" type="vector3">
+      <input name="mat" type="matrix44" value="1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1"/>
+    </transformvector>
+    <transformnormal name="tn" type="vector3"/>
+    <combine name="comb4" type="vector4">
+      <input name="in1" type="float" value="1"/>
+      <input name="in4" type="float" value="4"/>
+    </combine>
+    <combine name="comb3" type="color3">
+      <input name="in3" type="float" value="3"/>
+    </combine>
+    <combine name="comb2" type="vector2"/>
+    <separate name="sep4" type="multioutput">
+      <input name="in" type="color4"/>
+    </separate>
+    <separate name="sep3" type="multioutput">
+      <input name="in" type="vector3"/>
+    </separate>
+    <separate name="sep2" type="multioutput">
+      <input name="in" type="vector2"/>
+    </separate>
+    <separate name="sep_none" type="multioutput"/>
+    <backdrop name="bd" width="10"/>
+    <output name="out" type="float" nodename="cmp"/>
+  </nodegraph>
+</materialx>

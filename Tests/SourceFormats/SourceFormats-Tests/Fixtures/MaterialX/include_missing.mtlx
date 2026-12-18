@@ -1,0 +1,4 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <xi:include href="does_not_exist.mtlx"/>
+</materialx>

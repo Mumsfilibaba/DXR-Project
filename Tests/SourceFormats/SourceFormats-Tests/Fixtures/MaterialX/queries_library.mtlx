@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <nodedef name="ND_standard_surface_surfaceshader" node="standard_surface">
+    <input name="base" type="float" value="0.8"/>
+    <input name="base_color" type="color3" value="0.8, 0.8, 0.8"/>
+    <input name="specular" type="float" value="1"/>
+    <input name="coat" type="float" value="0"/>
+    <output name="out" type="surfaceshader"/>
+  </nodedef>
+  <nodedef name="ND_constant_float" node="constant">
+    <input name="value" type="float" value="0"/>
+    <output name="out" type="float"/>
+  </nodedef>
+  <nodedef name="ND_image_color3" node="image">
+    <input name="file" type="filename" uniform="true"/>
+    <output name="out" type="color3"/>
+  </nodedef>
+  <nodedef name="ND_image_float" node="image">
+    <input name="file" type="filename" uniform="true"/>
+    <output name="out" type="float"/>
+  </nodedef>
+  <nodedef name="ND_tint_color3" node="tint">
+    <input name="in" type="color3"/>
+    <output name="out" type="color3"/>
+  </nodedef>
+  <nodedef name="ND_surfacematerial" node="surfacematerial">
+    <input name="surfaceshader" type="surfaceshader"/>
+    <output name="out" type="material"/>
+  </nodedef>
+</materialx>

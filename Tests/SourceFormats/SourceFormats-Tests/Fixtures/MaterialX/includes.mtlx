@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="srgb_texture">
+  <!-- Libraries included first: a namespaced one with prefixes, and one in a folder that includes another from the folder above -->
+  <xi:include href="include_library.mtlx"/>
+  <xi:include href="sub/include_nested.mtlx"/>
+  <nodedef name="ND_plain" node="ours">
+    <output name="out" type="float"/>
+  </nodedef>
+  <nodedef name="ND_shared" node="ours_too">
+    <output name="out" type="float"/>
+  </nodedef>
+  <nodegraph name="graph">
+    <token name="tex" type="string" value="albedo"/>
+    <image name="img" type="color3">
+      <input name="file" type="filename" value="[tex].png"/>
+    </image>
+    <output name="out" type="color3" nodename="img"/>
+  </nodegraph>
+</materialx>

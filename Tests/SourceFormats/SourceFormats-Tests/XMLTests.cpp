@@ -74,6 +74,11 @@ static bool ParseText(const char* Text, FXMLDocument& OutDocument, FString& OutE
     return FXMLDocument::Parse(reinterpret_cast<const uint8*>(Text), std::strlen(Text), OutDocument, OutError);
 }
 
+static bool ParseLenient(const char* Text, FXMLDocument& OutDocument, FString& OutError)
+{
+    return FXMLDocument::Parse(reinterpret_cast<const uint8*>(Text), std::strlen(Text), OutDocument, OutError, EXMLStrictness::AsPugiXML);
+}
+
 bool XML_Test()
 {
     TEST_BEGIN();
@@ -117,6 +122,18 @@ bool XML_Test()
         const uint8 Utf16[] = { 0xFF, 0xFE, '<', 0, 'a', 0, '/', 0, '>', 0 };
         TEST_EXPECT(!FXMLDocument::Parse(Utf16, sizeof(Utf16), Document, Error) && Error.Contains(TEXT("UTF-16")));
         TEST_EXPECT(ParseText("<a b = \"1\"\t/>", Document, Error) && *Document.FindAttribute(0, TEXT("b")) == TEXT("1"));
+    }
+
+    TEST_SECTION(TEXT("Read as pugixml reads what isn't well-formed: an & starting no reference kept, < in values, attributes twice, -- in comments"));
+    {
+        FXMLDocument Document;
+        FString      Error;
+        TEST_EXPECT(ParseLenient("<a v=\"x && y &amp; &#65;&#x42; &custom; &#; &#12x; &lt\"/>", Document, Error));
+        TEST_EXPECT(*Document.FindAttribute(0, TEXT("v")) == TEXT("x && y & AB &custom; &#; &#12x; &lt"));
+        TEST_EXPECT(ParseLenient("<a v=\"x<y\" w='1' w='2'><!-- a -- b --></a>", Document, Error));
+        TEST_EXPECT(*Document.FindAttribute(0, TEXT("v")) == TEXT("x<y") && Document.GetElement(0).Attributes.Size() == 3);
+        TEST_EXPECT(ParseLenient("<a>]]> &amp;&</a>", Document, Error) && Document.GetElement(0).Text == TEXT("]]> &&"));
+        TEST_EXPECT(!ParseLenient("<a><b></a></b>", Document, Error) && Error.Contains(TEXT("end tag")));
     }
 
     TEST_END();

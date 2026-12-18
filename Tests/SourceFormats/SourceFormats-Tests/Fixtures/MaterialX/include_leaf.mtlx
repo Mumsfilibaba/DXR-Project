@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<materialx version="1.39" geomprefix="/leaf">
+  <nodedef name="ND_leaf" node="leaf">
+    <output name="out" type="float"/>
+  </nodedef>
+</materialx>

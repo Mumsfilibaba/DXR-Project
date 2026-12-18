@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<materialx version="1.39" namespace="lib" fileprefix="textures/" colorspace="acescg_lib">
+  <nodedef name="ND_shared" node="shared">
+    <output name="out" type="color3"/>
+  </nodedef>
+  <nodegraph name="NG_lib" fileprefix="own/">
+    <image name="img" type="color3">
+      <input name="file" type="filename" value="lib.png"/>
+    </image>
+    <output name="out" type="color3" nodename="img"/>
+  </nodegraph>
+</materialx>

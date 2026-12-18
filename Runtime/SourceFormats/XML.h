@@ -2,6 +2,16 @@
 #include "Core/Containers/Array.h"
 #include "Core/Containers/String.h"
 
+enum class EXMLStrictness : uint8
+{
+    // Anything that isn't well-formed is refused
+    WellFormed,
+
+    // What pugixml reads is read as it reads it, for formats whose own readers use it: an & that starts no reference XML defines kept as
+    // written, < in attribute values, an attribute given twice kept twice, and -- in comments and ]]> in character data passed over
+    AsPugiXML,
+};
+
 struct FXMLAttribute
 {
     FString Name;
@@ -33,9 +43,9 @@ public:
      * @brief Parse a well-formed XML 1.0 document in UTF-8, with or without a byte order mark: its declaration, comments, processing
      * instructions and DOCTYPE passed over (internal subsets included), elements with their attributes, character and entity references
      * (the five predefined entities and numeric ones), and CDATA sections. Anything not well-formed is refused with its line, and so is a
-     * document in UTF-16 or one that defines entities of its own
+     * document in UTF-16 or one that defines entities of its own. AsPugiXML reads what pugixml reads of the rest the same way it does
      */
-    static bool Parse(const uint8* Data, uint64 Size, FXMLDocument& OutDocument, FString& OutError);
+    static bool Parse(const uint8* Data, uint64 Size, FXMLDocument& OutDocument, FString& OutError, EXMLStrictness Strictness = EXMLStrictness::WellFormed);
 
     /** @return Returns an element's attribute by name, or nullptr */
     NODISCARD const FString* FindAttribute(int32 Element, const CHAR_T* Name) const;

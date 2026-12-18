@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- What pugixml reads though it isn't well-formed -- as MaterialX's own libraries have -->
+  <implementation name="IM_and" nodedef="ND_and" sourcecode="{{in1}} && {{in2}} &amp; &#65; &#x42; &unknown; &#; &#12x; &lt"/>
+  <implementation name="IM_less" nodedef="ND_less" sourcecode="{{in1}} < {{in2}}" doc="first" doc="second"/>
+  <nodedef name="ND_dup" node="dup"/>
+  <nodedef name="ND_dup" node="skipped"/>
+  <nodegraph name="g">
+    <constant/>
+    <constant/>
+  </nodegraph>
+</materialx>

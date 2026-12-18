@@ -1,0 +1,99 @@
+<?xml version="1.0"?>
+<materialx version="1.38">
+  <!-- Channels made swizzle nodes and swizzles made the nodes replacing them, thin-film layers, switches, atan2 and normal maps -->
+  <nodegraph name="ng">
+    <constant name="cf" type="float">
+      <input name="value" type="float" value="0.5"/>
+    </constant>
+    <constant name="cc3" type="color3">
+      <input name="value" type="color3" value="0.1, 0.2, 0.3"/>
+    </constant>
+    <constant name="cv4" type="vector4">
+      <input name="value" type="vector4" value="1, 2, 3, 4"/>
+    </constant>
+    <constant name="cv3" type="vector3"/>
+    <separate3 name="multi" type="multioutput">
+      <input name="in" type="color3" value="1, 2, 3"/>
+    </separate3>
+    <add name="a1" type="float">
+      <input name="in1" type="float" nodename="cf" channels="x"/>
+    </add>
+    <add name="a2" type="color3">
+      <input name="in1" type="color3" nodename="cf" channels="rrr"/>
+    </add>
+    <add name="a3" type="vector2">
+      <input name="in1" type="vector2" nodename="cv4" channels="zw"/>
+    </add>
+    <add name="a4" type="color3">
+      <input name="in1" type="color3" nodename="cv4" channels="xyz"/>
+    </add>
+    <add name="a5" type="vector3">
+      <input name="in1" type="vector3" nodename="cc3" channels="b01"/>
+    </add>
+    <add name="a6" type="color4">
+      <input name="in1" type="color4" value="0.1, 0.2, 0.3" channels="rgb1"/>
+    </add>
+    <add name="a7" type="float">
+      <input name="in1" type="float" nodename="cc3" channels="g"/>
+    </add>
+    <add name="a8" type="vector3">
+      <input name="in1" type="vector3" nodename="cf" channels="x0x"/>
+    </add>
+    <add name="a9" type="color3">
+      <input name="in1" type="color3" nodename="multi" output="outr" channels="rrr"/>
+    </add>
+    <dielectric_bsdf name="diel" type="BSDF">
+      <input name="scatter_mode" type="string" value="R"/>
+    </dielectric_bsdf>
+    <dielectric_bsdf name="dielT" type="BSDF">
+      <input name="scatter_mode" type="string" value="T"/>
+    </dielectric_bsdf>
+    <mix name="mixd" type="BSDF">
+      <input name="fg" type="BSDF" nodename="diel"/>
+      <input name="bg" type="BSDF" nodename="dielT"/>
+    </mix>
+    <thin_film_bsdf name="tfilm" type="BSDF">
+      <input name="thickness" type="float" value="550"/>
+      <input name="ior" type="float" nodename="cf"/>
+    </thin_film_bsdf>
+    <layer name="tlayer" type="BSDF">
+      <input name="top" type="BSDF" nodename="tfilm"/>
+      <input name="base" type="BSDF" nodename="mixd"/>
+    </layer>
+    <layer name="plain" type="BSDF">
+      <input name="top" type="BSDF" nodename="diel"/>
+      <input name="base" type="BSDF" nodename="dielT"/>
+    </layer>
+    <subsurface_bsdf name="sss" type="BSDF">
+      <input name="radius" type="vector3" nodename="cv3"/>
+    </subsurface_bsdf>
+    <switch name="sw_int" type="float">
+      <input name="which" type="integer" value="7"/>
+    </switch>
+    <switch name="sw_float" type="float">
+      <input name="which" type="float" value="5.5"/>
+    </switch>
+    <switch name="sw_low" type="float">
+      <input name="which" type="integer" value="2"/>
+    </switch>
+    <atan2 name="at" type="float">
+      <input name="in1" type="float" value="1"/>
+      <input name="in2" type="float" value="2"/>
+    </atan2>
+    <normalmap name="nm_obj" type="vector3">
+      <input name="in" type="vector3" nodename="cv3"/>
+      <input name="space" type="string" value="object"/>
+      <input name="scale" type="float" value="1"/>
+    </normalmap>
+    <normalmap name="nm_tan" type="vector3" nodedef="ND_normalmap">
+      <input name="space" type="string" value="tangent"/>
+      <input name="normal" type="vector3" nodename="cv3"/>
+    </normalmap>
+    <output name="out" type="BSDF" nodename="tlayer"/>
+    <output name="out2" type="color3" nodename="cc3" channels="bgr"/>
+  </nodegraph>
+  <swizzle name="docswizzle" type="vector2" nodedef="ND_swizzle_color3_vector2">
+    <input name="in" type="color3" value="1, 2, 3"/>
+    <input name="channels" type="string" value="bg"/>
+  </swizzle>
+</materialx>

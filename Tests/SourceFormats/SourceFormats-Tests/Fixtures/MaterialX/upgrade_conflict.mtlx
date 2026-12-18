@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<materialx version="1.25">
+  <nodegraph name="g">
+    <constant name="c" type="float">
+      <parameter name="color" type="float" value="1"/>
+      <parameter name="value" type="float" value="2"/>
+    </constant>
+  </nodegraph>
+</materialx>

@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<materialx version="1.35">
+  <!-- Material overrides through public names, material and look inheritance, geometry names -->
+  <nodedef name="ND_surf" node="surf" type="surfaceshader">
+    <input name="base" type="color3" value="1, 1, 1" publicname="basePublic"/>
+    <parameter name="rough" type="float" value="0.5" publicname="roughPublic"/>
+    <input name="geo" type="geomname" value="*"/>
+  </nodedef>
+  <material name="mat_base">
+    <shaderref name="sr" node="surf"/>
+  </material>
+  <material name="mat_child">
+    <shaderref name="sr" node="surf"/>
+    <override name="basePublic" type="color3" value="0.2, 0.3, 0.4"/>
+    <override name="roughPublic" type="float" value="0.9"/>
+    <override name="nobody" type="float" value="1"/>
+    <materialinherit name="mi" material="mat_base"/>
+  </material>
+  <look name="look_base"/>
+  <look name="look_child">
+    <lookinherit name="li" look="look_base"/>
+    <materialassign name="ma" material="mat_child" geom="/x"/>
+  </look>
+</materialx>

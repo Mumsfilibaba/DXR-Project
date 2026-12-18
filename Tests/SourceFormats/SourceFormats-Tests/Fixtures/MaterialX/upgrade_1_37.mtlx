@@ -1,0 +1,87 @@
+<?xml version="1.0"?>
+<materialx version="1.37">
+  <!-- color2, material elements made nodes, BSDF nodes renamed and relayered, artistic IOR, interface names and parameters -->
+  <nodedef name="ND_shader" node="shader37">
+    <input name="color" type="color3" value="0.5, 0.5, 0.5"/>
+    <parameter name="rough" type="float" value="0.1"/>
+    <token name="tok" type="string" value="t"/>
+    <output name="out" type="surfaceshader"/>
+  </nodedef>
+  <nodedef name="ND_volume" node="volume37">
+    <output name="out" type="volumeshader"/>
+  </nodedef>
+  <material name="mat" doc="a material">
+    <shaderref name="surf_ref" node="shader37">
+      <bindinput name="color" type="color3" value="1, 0, 0"/>
+      <bindparam name="rough" type="float" value="0.7"/>
+      <bindtoken name="tok" type="string" value="u"/>
+    </shaderref>
+    <shaderref name="vol_ref" node="volume37"/>
+  </material>
+  <material name="volmat">
+    <shaderref name="vol_only" nodedef="ND_volume"/>
+  </material>
+  <nodegraph name="ng37" nodedef="ND_shader" version="1.0">
+    <constant name="c2" type="color2">
+      <input name="value" type="color2" value="0.1, 0.2"/>
+    </constant>
+    <swizzle name="sw" type="float">
+      <input name="in" type="color2" nodename="c2"/>
+      <input name="channels" type="string" value="a"/>
+    </swizzle>
+    <add name="useC2" type="vector2">
+      <input name="in1" type="vector2" nodename="c2" channels="ra"/>
+    </add>
+    <atan2 name="at_both" type="float">
+      <input name="in1" type="float" value="1"/>
+      <input name="in2" type="float" value="2"/>
+    </atan2>
+    <atan2 name="at_one" type="float">
+      <input name="in1" type="float" value="1"/>
+    </atan2>
+    <rotate3d name="r3" type="vector3">
+      <parameter name="axis" type="vector3" value="0, 1, 0"/>
+    </rotate3d>
+    <diffuse_brdf name="diff" type="BSDF">
+      <input name="color" type="color3" value="0.8, 0.8, 0.8"/>
+    </diffuse_brdf>
+    <dielectric_brdf name="diel" type="BSDF">
+      <input name="base" type="BSDF" nodename="diff"/>
+    </dielectric_brdf>
+    <dielectric_btdf name="btdf" type="BSDF">
+      <input name="interior" type="VDF"/>
+    </dielectric_btdf>
+    <conductor_brdf name="cond" type="BSDF">
+      <input name="reflectivity" type="color3" value="0.9, 0.9, 0.9"/>
+      <input name="edge_color" type="color3" interfacename="color"/>
+    </conductor_brdf>
+    <generalized_schlick_brdf name="gs" type="BSDF">
+      <input name="base" type="BSDF"/>
+    </generalized_schlick_brdf>
+    <sheen_brdf name="sheen" type="BSDF"/>
+    <thin_film_brdf name="tf" type="BSDF">
+      <input name="thickness" type="float" value="500"/>
+      <input name="ior" type="float" value="1.5"/>
+      <input name="base" type="BSDF" nodename="cond"/>
+    </thin_film_brdf>
+    <burley_diffuse_brdf name="burley" type="BSDF"/>
+    <diffuse_btdf name="dbtdf" type="BSDF"/>
+    <subsurface_brdf name="sss" type="BSDF">
+      <input name="radius" type="vector3" value="1, 1, 1"/>
+    </subsurface_brdf>
+    <artistic_ior name="aior" type="multioutput">
+      <output name="ior" type="vector3"/>
+      <output name="extinction" type="vector3"/>
+    </artistic_ior>
+    <conductor_bsdf name="cbsdf" type="BSDF">
+      <input name="ior" type="vector3" nodename="aior" output="ior"/>
+      <input name="extinction" type="vector3" nodename="aior" output="extinction"/>
+    </conductor_bsdf>
+    <constant name="color" type="color3"/>
+    <multiply name="usesColor" type="color3">
+      <input name="in1" type="color3" interfacename="color"/>
+      <input name="in2" type="color3" nodename="color"/>
+    </multiply>
+    <output name="out" type="BSDF" nodename="tf"/>
+  </nodegraph>
+</materialx>
