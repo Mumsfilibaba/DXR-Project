@@ -12,10 +12,11 @@
 #include "AssetCore/MeshAsset.h"
 #include "AssetCore/ModelAssetFactory.h"
 
-static constexpr const CHAR_T* MeshFolder     = TEXT("Meshes/");
-static constexpr const CHAR_T* MaterialFolder = TEXT("Materials/");
-static constexpr const CHAR_T* TextureFolder  = TEXT("Textures/");
-static constexpr const CHAR_T* InstanceFolder = TEXT("Instances/");
+static constexpr const CHAR_T* MeshFolder      = TEXT("Meshes/");
+static constexpr const CHAR_T* MaterialFolder  = TEXT("Materials/");
+static constexpr const CHAR_T* TextureFolder   = TEXT("Textures/");
+static constexpr const CHAR_T* InstanceFolder  = TEXT("Instances/");
+static constexpr const CHAR_T* AnimationFolder = TEXT("Animations/");
 
 static constexpr EMaterialFlags ImportedMaterialFlags = EMaterialFlags::EnableHeight | EMaterialFlags::EnableAlpha | EMaterialFlags::EnableNormalMapping | EMaterialFlags::NormalMapPositiveY | EMaterialFlags::DoubleSided | EMaterialFlags::ForceForwardPass;
 
@@ -377,7 +378,7 @@ TArray<FString> FModelAssetFactory::GetExtensions() const
 
 TArray<EAssetType> FModelAssetFactory::GetAssetTypes() const
 {
-    return { EAssetType::Mesh, EAssetType::Material, EAssetType::Texture, EAssetType::InstanceList, EAssetType::Environment };
+    return { EAssetType::Mesh, EAssetType::Material, EAssetType::Texture, EAssetType::InstanceList, EAssetType::Environment, EAssetType::Animation };
 }
 
 void FModelAssetFactory::GetCompanionFiles(const FString& SourcePath, TArray<FString>& OutFiles) const
@@ -989,6 +990,25 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     {
         Context.AddWarning(FString::Printf(TEXT("'%s' is a volume of %d fields in their own files, which a volume importer the engine doesn't have yet imports, so it's left out"),
                                            *Volume.Name, Volume.Fields.Size()));
+    }
+
+    // Each animation as a stub, its metadata naming what it moves and when, until assets can hold the animation itself
+    for (const FImportAnimation& Animation : Scene.Animations)
+    {
+        FJsonValue Nodes = FJsonValue::MakeArray();
+        for (const FString& Node : Animation.AnimatedNodes)
+        {
+            Nodes.Add(FJsonValue(Node));
+        }
+
+        FImportedAsset& Asset = OutAssets.Emplace();
+        Asset.Name    = Names.Add(AnimationFolder, Animation.Name);
+        Asset.Type    = EAssetType::Animation;
+        Asset.Guid    = Context.GetGuid(Asset.Name, Asset.Type);
+        Asset.Details = FJsonValue::MakeObject();
+        Asset.Details.AddMember(TEXT("StartTime"), FJsonValue(Animation.StartTime));
+        Asset.Details.AddMember(TEXT("EndTime"), FJsonValue(Animation.EndTime));
+        Asset.Details.AddMember(TEXT("AnimatedNodes"), ::Move(Nodes));
     }
 
     OutSettings = WriteSettings(Settings);

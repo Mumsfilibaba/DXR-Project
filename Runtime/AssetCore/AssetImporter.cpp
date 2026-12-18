@@ -472,6 +472,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
 
         Metadata.Name         = Asset.Name;
         Metadata.Dependencies = Asset.Dependencies;
+        Metadata.Details      = Asset.Details;
 
         FAssetFileWriter Writer(Asset.Guid, Asset.Type);
         Writer.SetMetadata(AssetMetadata::ToJson(Metadata));

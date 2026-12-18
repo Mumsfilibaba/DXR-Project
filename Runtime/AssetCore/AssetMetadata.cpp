@@ -61,6 +61,11 @@ FJsonValue AssetMetadata::ToJson(const FAssetMetadata& Metadata)
     Value.AddMember(TEXT("Factory"), FJsonValue(Metadata.Factory));
     Value.AddMember(TEXT("ImportSettings"), Metadata.ImportSettings.IsObject() ? FJsonValue(Metadata.ImportSettings) : FJsonValue::MakeObject());
     Value.AddMember(TEXT("Dependencies"), ::Move(Dependencies));
+    if (Metadata.Details.IsObject())
+    {
+        Value.AddMember(TEXT("Details"), FJsonValue(Metadata.Details));
+    }
+
     return Value;
 }
 
@@ -91,6 +96,14 @@ bool AssetMetadata::FromJson(const FJsonValue& Value, FAssetMetadata& OutMetadat
     }
 
     Metadata.ImportSettings = Settings ? *Settings : FJsonValue::MakeObject();
+    const FJsonValue* Details = Value.Find(TEXT("Details"));
+    if (Details && !Details->IsObject())
+    {
+        OutError = FString(TEXT("Details isn't an object"));
+        return false;
+    }
+
+    Metadata.Details = Details ? *Details : FJsonValue();
     OutMetadata = ::Move(Metadata);
     return true;
 }

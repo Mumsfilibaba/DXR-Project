@@ -9,6 +9,7 @@ static constexpr EAssetType NamedTypes[] =
     EAssetType::Scene,
     EAssetType::Environment,
     EAssetType::InstanceList,
+    EAssetType::Animation,
 };
 
 const CHAR_T* AssetTypes::GetName(EAssetType Type)
@@ -22,6 +23,7 @@ const CHAR_T* AssetTypes::GetName(EAssetType Type)
         case EAssetType::Scene:       return TEXT("Scene");
         case EAssetType::Environment: return TEXT("Environment");
         case EAssetType::InstanceList: return TEXT("InstanceList");
+        case EAssetType::Animation:   return TEXT("Animation");
         default:                      return TEXT("Unknown");
     }
 }

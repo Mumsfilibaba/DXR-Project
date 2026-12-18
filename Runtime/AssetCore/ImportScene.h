@@ -239,6 +239,17 @@ struct FImportInstancer
     TArray<FVector3> Scales;
 };
 
+// An animation the source holds, imported as a stub until assets can hold one: its name, the time it spans in seconds, and what it moves
+struct FImportAnimation
+{
+    FString Name;
+    double  StartTime = 0.0;
+    double  EndTime   = 0.0;
+
+    /** @brief The paths of the nodes it moves, as the Nodes setting names them, such as "Building/Door" */
+    TArray<FString> AnimatedNodes;
+};
+
 struct FImportScene
 {
     TArray<FImportNode>     Nodes;
@@ -258,6 +269,9 @@ struct FImportScene
 
     /** @brief Volumes whose grids live in files of their own, such as USD's volumes of OpenVDB fields */
     TArray<FImportVolume> Volumes;
+
+    /** @brief Animations of the nodes' transforms, which import as stub animation assets */
+    TArray<FImportAnimation> Animations;
 
     /** @brief What the importer left out or changed, shown with the import's result */
     TArray<FString>         Warnings;

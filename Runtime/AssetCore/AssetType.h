@@ -11,6 +11,9 @@ enum class EAssetType : uint32
     Scene        = 5,
     Environment  = 6,
     InstanceList = 7,
+
+    /** @brief An animation, a stub until assets can hold one: its metadata's Details name what the source animates, with no payload */
+    Animation    = 8,
 };
 
 struct ASSETCORE_API AssetTypes

@@ -7,6 +7,7 @@
 #include "Core/Templates/Utility/NonCopyable.h"
 #include "AssetCore/ModelImporters/ImportTextureFiles.h"
 #include "AssetCore/ModelImporters/MaterialXMaterials.h"
+#include "AssetCore/ModelAssetFactory.h"
 #include "AssetCore/ModelImporters/USDImporter.h"
 #include "SourceFormats/NURBS.h"
 #include "SourceFormats/Subdivision.h"
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 // The schemas as UsdGeom, UsdShade and UsdPreviewSurface define them (Apache 2.0 modified, Copyright Pixar): xform ops composed for row
 // vectors with the last op in xformOpOrder applied first, primvars by their interpolation, and the preview surface's inputs and fallbacks
@@ -952,7 +954,8 @@ private:
         return Value && !Value->Strings.IsEmpty() ? Value->Strings[0] : FString();
     }
 
-    // An attribute's value: its first time sample, as the import takes the first frame, or else its default
+    // An attribute's value at the frame the import places: at the stage's start time code when it authors one, else its first time sample
+    // or its spline at its first knot; without either, its default
     const FUSDValue* GetValue(const FString& AttributePath) const
     {
         const FUSDSpec* Spec = USD::FindSpec(Stage, AttributePath);
@@ -961,8 +964,10 @@ private:
             return nullptr;
         }
 
-        const FUSDValue* Samples = USD::FindField(*Spec, TEXT("timeSamples"));
-        if (Samples && Samples->Children)
+        const FUSDValue* Samples  = USD::FindField(*Spec, TEXT("timeSamples"));
+        const FUSDValue* Spline   = USD::FindField(*Spec, TEXT("spline"));
+        const bool       bSamples = Samples && Samples->Children && !Samples->Children->IsEmpty();
+        if (bSamples && !bHasStartTimeCode)
         {
             for (const FUSDValue& Sample : *Samples->Children)
             {
@@ -972,9 +977,80 @@ private:
                 }
             }
         }
+        else if (bSamples || (Spline && Spline->Children && !Spline->Children->IsEmpty()))
+        {
+            if (const TSharedPtr<FUSDValue>* Evaluated = EvaluatedValues.Find(AttributePath))
+            {
+                return Evaluated->Get();
+            }
+
+            double Time = StartTimeCode;
+            if (!bHasStartTimeCode)
+            {
+                Memory::Memcpy(&Time, (*Spline->Children)[0].Data.Data(), sizeof(double));
+            }
+
+            TSharedPtr<FUSDValue> Value = MakeSharedPtr<FUSDValue>();
+            if (!USD::GetValueAtTime(*Spec, Time, *Value))
+            {
+                Value.Reset();
+            }
+
+            EvaluatedValues.Add(AttributePath, Value);
+            return Value.Get();
+        }
 
         const FUSDValue* Default = USD::FindField(*Spec, TEXT("default"));
         return Default && Default->Type != EUSDValueType::ValueBlock && Default->Type != EUSDValueType::AnimationBlock ? Default : nullptr;
+    }
+
+    // Whether an attribute changes over time, two or more time samples or spline knots, widening the times it changes over
+    bool IsAnimated(const FString& AttributePath, double& InOutStart, double& InOutEnd) const
+    {
+        const FUSDSpec* Spec = USD::FindSpec(Stage, AttributePath);
+        const FUSDValue* Samples = Spec ? USD::FindField(*Spec, TEXT("timeSamples")) : nullptr;
+        const FUSDValue* Spline  = Spec ? USD::FindField(*Spec, TEXT("spline")) : nullptr;
+        TArray<double> Times;
+        if (Samples && Samples->Children && Samples->Children->Size() > 1)
+        {
+            for (int32 Index = 0; Index < Samples->Children->Size(); ++Index)
+            {
+                double Time = 0.0;
+                Memory::Memcpy(&Time, Samples->Data.Data() + Index * static_cast<int32>(sizeof(double)), sizeof(double));
+                Times.Add(Time);
+            }
+        }
+        else if (Spline && Spline->Children && Spline->Children->Size() > 1)
+        {
+            for (const FUSDValue& Knot : *Spline->Children)
+            {
+                double Time = 0.0;
+                Memory::Memcpy(&Time, Knot.Data.Data(), sizeof(double));
+                Times.Add(Time);
+            }
+        }
+
+        for (double Time : Times)
+        {
+            InOutStart = Math::Min(InOutStart, Time);
+            InOutEnd   = Math::Max(InOutEnd, Time);
+        }
+
+        return !Times.IsEmpty();
+    }
+
+    bool IsTransformAnimated(const FString& Path)
+    {
+        const FUSDValue* Order = GetValue(Path + TEXT(".xformOpOrder"));
+        bool bAnimated = false;
+        for (int32 Index = 0; Order && Index < Order->Strings.Size(); ++Index)
+        {
+            const FString& OpName = Order->Strings[Index];
+            const FString  Name   = OpName.StartsWith(TEXT("!invert!")) ? OpName.SubString(8, OpName.Length() - 8) : OpName;
+            bAnimated = (Name != TEXT("!resetXformStack!") && IsAnimated(Path + TEXT(".") + Name, AnimationStart, AnimationEnd)) || bAnimated;
+        }
+
+        return bAnimated;
     }
 
     FString GetToken(const FString& AttributePath, const CHAR_T* Fallback) const
@@ -1690,6 +1766,11 @@ private:
             {
                 Scene.Nodes.Pop();
             }
+        }
+
+        if (Scene.Nodes.Size() > NodeIndex && IsTransformAnimated(Path))
+        {
+            AnimatedNodes.Add(NodeIndex);
         }
 
         return true;
@@ -3174,10 +3255,7 @@ private:
     {
         FImportVolume Volume;
         Volume.Name = Name;
-        const FUSDValue* TimeCodesPerSecond = GetPrimField(FString(TEXT("/")), TEXT("timeCodesPerSecond"));
-        const FUSDValue* FramesPerSecond    = GetPrimField(FString(TEXT("/")), TEXT("framesPerSecond"));
-        const FUSDValue* Rate               = TimeCodesPerSecond ? TimeCodesPerSecond : FramesPerSecond;
-        const double     SecondsPerCode     = 1.0 / (Rate && USD::GetNumElements(*Rate) > 0 && USD::GetComponent(*Rate, 0) > 0.0 ? USD::GetComponent(*Rate, 0) : 24.0);
+        const double SecondsPerCode = 1.0 / TimeCodesPerSecond;
 
         const FUSDValue* Properties = GetPrimField(Path, TEXT("properties"));
         for (int32 Property = 0; Properties && Property < Properties->Strings.Size(); ++Property)
@@ -3467,6 +3545,13 @@ private:
     bool ConvertMesh(const FString& Path, FImportNode& Node, FString& OutError, const FUSDGeneratedMesh* Generated = nullptr)
     {
         const FUSDValue*    PointValues = Generated ? nullptr : GetValue(Path + TEXT(".points"));
+        double              PointsStart = 0.0;
+        double              PointsEnd   = 0.0;
+        if (!Generated && IsAnimated(Path + TEXT(".points"), PointsStart, PointsEnd))
+        {
+            ++NumDeformingMeshes;
+        }
+
         TArray<int32>       Counts      = Generated ? Generated->Counts : GetInts(Path + TEXT(".faceVertexCounts"));
         TArray<int32>       Indices     = Generated ? Generated->Indices : GetInts(Path + TEXT(".faceVertexIndices"));
         if ((!Generated && !PointValues) || Counts.IsEmpty() || Indices.IsEmpty())
@@ -4498,6 +4583,20 @@ private:
     int32 NumProxiesAndGuides  = 0;
     int32 NumInvisible         = 0;
     int32 NumSubdivisionCages  = 0;
+    int32 NumDeformingMeshes   = 0;
+
+    /** @brief The stage's start time code, where the import places animated values, and the rate of its time codes */
+    bool   bHasStartTimeCode  = false;
+    double StartTimeCode      = 0.0;
+    double TimeCodesPerSecond = 24.0;
+
+    /** @brief The nodes whose transforms change over time, and the time codes those changes span */
+    TArray<int32> AnimatedNodes;
+    double        AnimationStart = std::numeric_limits<double>::max();
+    double        AnimationEnd   = std::numeric_limits<double>::lowest();
+
+    /** @brief Animated attributes evaluated at the frame the import places, each kept where its value can be pointed at */
+    mutable TMap<FString, TSharedPtr<FUSDValue>> EvaluatedValues;
 
     /** @brief The prims being converted belong to a prototype, so they're imported whatever their specifier and never placed */
     bool bInPrototype = false;
@@ -4530,6 +4629,17 @@ bool FUSDConverter::Convert(FString& OutError)
     {
         MetersPerUnit = USD::GetNumElements(*Units) > 0 ? USD::GetComponent(*Units, 0) : DefaultMetersPerUnit;
     }
+
+    // The stage's frames: its start and end time codes and their rate, its frame rate standing in for an unauthored one
+    const FUSDValue* Start = GetPrimField(FString(TEXT("/")), TEXT("startTimeCode"));
+    const FUSDValue* End   = GetPrimField(FString(TEXT("/")), TEXT("endTimeCode"));
+    const FUSDValue* Rate  = GetPrimField(FString(TEXT("/")), TEXT("timeCodesPerSecond"));
+    Rate = Rate ? Rate : GetPrimField(FString(TEXT("/")), TEXT("framesPerSecond"));
+    bHasStartTimeCode = Start && USD::GetNumElements(*Start) > 0;
+    StartTimeCode     = bHasStartTimeCode ? USD::GetComponent(*Start, 0) : 0.0;
+    TimeCodesPerSecond = Rate && USD::GetNumElements(*Rate) > 0 && USD::GetComponent(*Rate, 0) > 0.0 ? USD::GetComponent(*Rate, 0) : 24.0;
+    const bool   bHasEndTimeCode = End && USD::GetNumElements(*End) > 0;
+    const double EndTimeCode     = bHasEndTimeCode ? USD::GetComponent(*End, 0) : 0.0;
 
     if (const FUSDValue* Children = GetPrimField(FString(TEXT("/")), TEXT("primChildren")))
     {
@@ -4584,6 +4694,26 @@ bool FUSDConverter::Convert(FString& OutError)
     {
         const TArray<FString>& Names = *WrappingMaterials.Find(Wrap);
         Scene.Warnings.Add(FString::Printf(TEXT("%d materials, such as '%s', wrap textures with %s, which the import doesn't keep yet, so they repeat"), Names.Size(), *Names[0], *Wrap));
+    }
+
+    // Animated transforms as one stub animation over the stage's frames, which names the nodes it moves; each node is placed at the first
+    if (!AnimatedNodes.IsEmpty())
+    {
+        FImportAnimation& Animation = Scene.Animations.Emplace();
+        Animation.Name      = File::ExtractFilenameWithoutExtension(Filename);
+        Animation.StartTime = (bHasStartTimeCode ? StartTimeCode : AnimationStart) / TimeCodesPerSecond;
+        Animation.EndTime   = (bHasEndTimeCode ? EndTimeCode : AnimationEnd) / TimeCodesPerSecond;
+        for (int32 Node : AnimatedNodes)
+        {
+            Animation.AnimatedNodes.Add(FModelAssetFactory::GetNodePath(Scene, Node));
+        }
+
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' animates %d transforms, imported as a stub animation that names them, each placed at the first frame"), *Filename, AnimatedNodes.Size()));
+    }
+
+    if (NumDeformingMeshes > 0)
+    {
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d meshes whose points change over time, imported at the first frame"), *Filename, NumDeformingMeshes));
     }
 
     if (NumSubdivisionCages > 0)

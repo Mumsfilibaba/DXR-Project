@@ -29,6 +29,9 @@ struct FAssetMetadata
 
     /** @brief Every asset it references. The cook packages what these lists reach, so they have to be exact. */
     TArray<FGuid> Dependencies;
+
+    /** @brief What a stub asset records in place of a payload, a JSON object such as an animation's stacks, or null for none */
+    FJsonValue Details;
 };
 
 struct ASSETCORE_API AssetMetadata

@@ -28,6 +28,9 @@ struct FImportedAsset
 
     /** @brief Every asset it references, which the cook follows */
     TArray<FGuid> Dependencies;
+
+    /** @brief What a stub asset records in its metadata in place of a payload, such as an animation's stacks, or null for none */
+    FJsonValue Details;
 };
 
 class ASSETCORE_API FAssetImportContext : public FNonCopyable

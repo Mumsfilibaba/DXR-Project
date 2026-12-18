@@ -2,6 +2,7 @@
 
 #include <AssetCore/AssetFile.h>
 #include <AssetCore/AssetImporter.h>
+#include <AssetCore/AssetMetadata.h>
 #include <AssetCore/InstanceListAsset.h>
 #include <AssetCore/MaterialAsset.h>
 #include <AssetCore/ModelAssetFactory.h>
@@ -1413,6 +1414,98 @@ def Xform "Rig"
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("/subdivision_blender.usda")), Options, Cages, Error) && Cages.Meshes.Size() == 2);
         TEST_EXPECT(Cages.Meshes.Size() == 2 && Cages.Meshes[0].Indices.Size() + Cages.Meshes[1].Indices.Size() == (6 * 2 + 4 * 2 + 4) * 3);
         TEST_EXPECT(HasWarning(Cages, TEXT("imported as their cages")));
+    }
+
+    TEST_SECTION(TEXT("Animated transforms placed at the stage's start time code and imported as a stub animation naming them, over the stage's frames"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Animated/animation.usda"), FString(TEXT(R"(#usda 1.0
+(
+    endTimeCode = 40
+    metersPerUnit = 1
+    startTimeCode = 10
+    timeCodesPerSecond = 30
+    upAxis = "Y"
+)
+
+def Xform "Door"
+{
+    double3 xformOp:translate.timeSamples = {
+        0: (0, 0, 0),
+        20: (10, 0, 0),
+        40: (20, 0, 4),
+    }
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "Fan"
+{
+    double xformOp:rotateZ.spline = {
+        0: 0; post linear,
+        20: 90; post held,
+    }
+    uniform token[] xformOpOrder = ["xformOp:rotateZ"]
+}
+
+def Xform "Still"
+{
+    double3 xformOp:translate.timeSamples = {
+        5: (1, 2, 3),
+    }
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+    def Mesh "Cloth"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points.timeSamples = {
+            10: [(0, 0, 0), (1, 0, 0), (0, 1, 0)],
+            20: [(0, 0, 1), (1, 0, 1), (0, 1, 1)],
+        }
+        uniform token subdivisionScheme = "none"
+    }
+}
+)"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Animated/animation.usda")), EMeshImportFlags::None, Scene, Error));
+
+        // Halfway between the first two samples, a quarter turn's half along the spline, and a single sample held
+        TEST_EXPECT(HasWorldTransform(Scene, TEXT("Door"), { 1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  5, 0, 0, 1 }));
+        TEST_EXPECT(HasWorldTransform(Scene, TEXT("Fan"), { 0.7071068f, 0.7071068f, 0, 0,  -0.7071068f, 0.7071068f, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 }));
+        TEST_EXPECT(HasWorldTransform(Scene, TEXT("Still"), { 1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  1, 2, 3, 1 }));
+
+        TEST_EXPECT(Scene.Animations.Size() == 1);
+        if (Scene.Animations.Size() == 1)
+        {
+            const FImportAnimation& Animation = Scene.Animations[0];
+            TEST_EXPECT(Animation.Name == TEXT("animation") && IsNear(static_cast<float>(Animation.StartTime), 10.0f / 30.0f) && IsNear(static_cast<float>(Animation.EndTime), 40.0f / 30.0f));
+            TEST_EXPECT(Animation.AnimatedNodes.Size() == 2 && Animation.AnimatedNodes.Contains(FString(TEXT("Door"))) && Animation.AnimatedNodes.Contains(FString(TEXT("Fan"))));
+        }
+
+        TEST_EXPECT(HasWarning(Scene, TEXT("animates 2 transforms")) && HasWarning(Scene, TEXT("1 meshes whose points change over time")));
+
+        // Imported as assets, the animation is a stub whose metadata names what it moves and when
+        const FString Content = Root + TEXT("/AnimatedGame/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        TSharedPtr<FModelAssetFactory>   ModelFactory   = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(ModelFactory);
+
+        const FAssetImportResult Result = AssetImporter.ImportFile(Root + TEXT("/Animated/animation.usda"), TEXT("/Project/Animated"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None);
+
+        FAssetMetadata Metadata;
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Animated/Animations/animation.dxrasset"), Metadata, Error));
+        const FJsonValue* Nodes = Metadata.Details.IsObject() ? Metadata.Details.Find(TEXT("AnimatedNodes")) : nullptr;
+        TEST_EXPECT(Nodes && Nodes->Num() == 2 && IsNear(static_cast<float>(Metadata.Details.Find(TEXT("EndTime"))->GetDoubleOr(0.0)), 40.0f / 30.0f));
     }
 
     File::DeleteDirectoryTree(Root);
