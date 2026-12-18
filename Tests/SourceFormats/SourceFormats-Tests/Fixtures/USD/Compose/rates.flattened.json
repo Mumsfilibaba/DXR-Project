@@ -1,0 +1,117 @@
+{
+ "/": {
+  "fields": {
+   "primChildren": [
+    "Animated",
+    "Referenced"
+   ],
+   "timeCodesPerSecond": 24.0
+  },
+  "type": "pseudoRoot"
+ },
+ "/Animated": {
+  "fields": {
+   "properties": [
+    "value"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Animated.value": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      10.0,
+      0.0
+     ],
+     [
+      58.0,
+      1.0
+     ]
+    ]
+   },
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Referenced": {
+  "fields": {
+   "primChildren": [
+    "Child"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Referenced/Child": {
+  "fields": {
+   "properties": [
+    "animated",
+    "color",
+    "size"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Referenced/Child.animated": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      5.0,
+      0.0
+     ],
+     [
+      53.0,
+      1.0
+     ]
+    ]
+   },
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Referenced/Child.color": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Referenced/Child.size": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

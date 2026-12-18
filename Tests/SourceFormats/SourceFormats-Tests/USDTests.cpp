@@ -605,12 +605,12 @@ static bool MatchesCrate(const CHAR_T* CrateName, const CHAR_T* TextName, bool b
 }
 
 // A composition fixture composed and flattened, compared with UsdStage::Flatten's layer of it
-static bool MatchesComposition(const CHAR_T* Name, TArray<FString>& OutWarnings)
+static bool MatchesComposition(const CHAR_T* Name, const FUSDComposeOptions& Options, TArray<FString>& OutWarnings)
 {
     const FString Root = GetFixturePath(TEXT("Compose/")) + Name;
     FUSDLayer Stage;
     FString   Error;
-    if (!USD::Compose(Root + TEXT(".usda"), Stage, OutWarnings, Error))
+    if (!USD::Compose(Root + TEXT(".usda"), Options, Stage, OutWarnings, Error))
     {
         LOG_ERROR("%s: %s", Name, *Error);
         return false;
@@ -625,6 +625,11 @@ static bool MatchesComposition(const CHAR_T* Name, TArray<FString>& OutWarnings)
     }
 
     return true;
+}
+
+static bool MatchesComposition(const CHAR_T* Name, TArray<FString>& OutWarnings)
+{
+    return MatchesComposition(Name, FUSDComposeOptions(), OutWarnings);
 }
 
 static bool HasWarning(const TArray<FString>& Warnings, const CHAR_T* Text)
@@ -810,7 +815,35 @@ bool USD_Test()
         FUSDLayer       Stage;
         FString         Error;
         TArray<FString> GrammarWarnings;
-        TEST_EXPECT(!USD::Compose(GetFixturePath(TEXT("grammar.usda")), Stage, GrammarWarnings, Error) && (Error.Contains(TEXT("specializes")) || Error.Contains(TEXT("relocates"))));
+        TEST_EXPECT(!USD::Compose(GetFixturePath(TEXT("grammar.usda")), Stage, GrammarWarnings, Error) && Error.Contains(TEXT("relocates")));
+    }
+
+    TEST_SECTION(TEXT("Composition as Pcp indexes it: specializes, classes implied across references, local classes, internal references, rates"));
+    {
+        // A referenced asset's own opinions beat the stage's on a class it specializes, but not on one it inherits; a target the
+        // inherited class names outside the rig's scope is dropped, as OpenUSD drops it
+        TArray<FString> ClassWarnings;
+        TEST_EXPECT(MatchesComposition(TEXT("classes"), ClassWarnings) && HasWarning(ClassWarnings, TEXT("/Asset/Prop")));
+
+        TArray<FString> RateWarnings;
+        TEST_EXPECT(MatchesComposition(TEXT("rates"), RateWarnings) && RateWarnings.IsEmpty());
+
+        // Fallbacks in order, the first a set offers winning; a reference to a prim under one with a selected variant carries it
+        FUSDComposeOptions Fallbacks;
+        Fallbacks.VariantFallbacks.Add(FString(TEXT("size")), TArray<FString>({ FString(TEXT("small")), FString(TEXT("large")) }));
+        Fallbacks.VariantFallbacks.Add(FString(TEXT("finish")), TArray<FString>({ FString(TEXT("glossy")), FString(TEXT("matte")) }));
+        TArray<FString> FallbackWarnings;
+        TEST_EXPECT(MatchesComposition(TEXT("fallbacks"), Fallbacks, FallbackWarnings) && FallbackWarnings.IsEmpty());
+
+        // The import's own selection wins over the stage's
+        FUSDComposeOptions Chosen;
+        Chosen.VariantSelections.Add(FString(TEXT("look")), FString(TEXT("blue")));
+        FUSDLayer       Stage;
+        FString         Error;
+        TArray<FString> ChosenWarnings;
+        TEST_EXPECT(USD::Compose(GetFixturePath(TEXT("Compose/fallbacks.usda")), Chosen, Stage, ChosenWarnings, Error));
+        const FUSDValue* Color = FindValue(Stage, TEXT("/Inherited.color"), TEXT("default"));
+        TEST_EXPECT(Color && USD::GetComponent(*Color, 0) == 0.0 && USD::GetComponent(*Color, 2) == 1.0);
     }
 
     TEST_SECTION(TEXT("Refusals, by line"));

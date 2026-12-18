@@ -628,20 +628,37 @@ private:
     // One number in the component type: integers read whole so 64-bit values keep every digit
     bool AppendNumber(EUSDValueType Type, TArray<uint8>& OutData)
     {
-        // Booleans may be written as words
+        // Booleans may be written as words or strings, as Sdf_BoolFromString reads them: true, false, yes, no, 1 and 0 in any case
         if (Type == EUSDValueType::Bool)
         {
             SkipSpace();
-            if (ConsumeWord("true"))
+            FString Word;
+            bool    bWord = false;
+            if (Peek() == '"' || Peek() == '\'')
             {
-                OutData.Add(1);
-                return true;
+                if (!ReadString(Word))
+                {
+                    return false;
+                }
+
+                bWord = true;
+            }
+            else if (IsIdentifierStart(Peek()))
+            {
+                Word  = ToString(ReadIdentifier(false));
+                bWord = true;
             }
 
-            if (ConsumeWord("false"))
+            if (bWord)
             {
-                OutData.Add(0);
-                return true;
+                const FString Lower = Word.ToLower();
+                if (Lower == TEXT("true") || Lower == TEXT("yes") || Lower == TEXT("1") || Lower == TEXT("false") || Lower == TEXT("no") || Lower == TEXT("0"))
+                {
+                    OutData.Add(Lower == TEXT("true") || Lower == TEXT("yes") || Lower == TEXT("1") ? 1 : 0);
+                    return true;
+                }
+
+                return Fail("expected a bool");
             }
         }
 
@@ -2234,8 +2251,27 @@ private:
             AppendName(PrimIndex, TEXT("properties"), ToString(Name));
         }
 
-        SetField(Index, FString(TEXT("custom")), MakeBool(bCustom));
-        SetField(Index, FString(TEXT("typeName")), MakeText(EUSDValueType::Token, ToString(TypeText) + (TypeName.bArray ? TEXT("[]") : TEXT(""))));
+        // As _CreateAttributeSpec: a new attribute isn't custom until a statement says it is, and a later statement can't change its type or
+        // variability
+        if (bAdded || bCustom)
+        {
+            SetField(Index, FString(TEXT("custom")), MakeBool(bCustom));
+        }
+
+        const FString   AttributeType = ToString(TypeText) + (TypeName.bArray ? TEXT("[]") : TEXT(""));
+        const FUSDValue* OldType      = FindField(Index, FString(TEXT("typeName")));
+        if (OldType && !OldType->Strings.IsEmpty() && OldType->Strings[0] != AttributeType)
+        {
+            return Fail((std::string("attribute '") + std::string(Name) + "' already has type '" + std::string(StringCast<char>(*OldType->Strings[0]).Get()) + "'").c_str());
+        }
+
+        const FUSDValue* OldVariability = FindField(Index, FString(TEXT("variability")));
+        if (OldVariability && !OldVariability->Data.IsEmpty() && OldVariability->Data[0] != (bUniform ? 1 : 0))
+        {
+            return Fail((std::string("attribute '") + std::string(Name) + "' already has another variability").c_str());
+        }
+
+        SetField(Index, FString(TEXT("typeName")), MakeText(EUSDValueType::Token, AttributeType));
         SetField(Index, FString(TEXT("variability")), MakeEnum(EUSDValueType::Variability, bUniform ? 1 : 0));
 
         const std::string SavedAnchor = AnchorPath;
@@ -2329,8 +2365,12 @@ private:
             AppendName(PrimIndex, TEXT("properties"), ToString(Name));
         }
 
-        // Relationships are uniform unless declared varying
-        SetField(Index, FString(TEXT("custom")), MakeBool(bCustom));
+        // Relationships are uniform unless declared varying, and only a custom statement authors whether they're custom
+        if (bCustom)
+        {
+            SetField(Index, FString(TEXT("custom")), MakeBool(true));
+        }
+
         SetField(Index, FString(TEXT("variability")), MakeEnum(EUSDValueType::Variability, bVarying ? 0 : 1));
 
         const std::string SavedAnchor = AnchorPath;

@@ -1,0 +1,108 @@
+{
+ "/": {
+  "fields": {
+   "documentation": "Variant sets without selections, which the import's fallbacks settle, and a variant reached through a reference's ancestors",
+   "framesPerSecond": 12.0,
+   "primChildren": [
+    "Shape",
+    "Inherited"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/Inherited": {
+  "fields": {
+   "properties": [
+    "animated",
+    "color",
+    "size"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Inherited.animated": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      12.0,
+      1.0
+     ]
+    ]
+   },
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Inherited.color": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Inherited.size": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Shape": {
+  "fields": {
+   "properties": [
+    "gloss",
+    "radius"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Shape.gloss": {
+  "fields": {
+   "custom": false,
+   "default": 0.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Shape.radius": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

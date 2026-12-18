@@ -1,0 +1,752 @@
+{
+ "/": {
+  "fields": {
+   "documentation": "Specializes, inherits implied across references, local classes under a referenced asset, internal references and an inactive prim",
+   "primChildren": [
+    "_class_Prop",
+    "Material",
+    "World"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/Material": {
+  "fields": {
+   "properties": [
+    "color",
+    "roughness"
+   ],
+   "specifier": {
+    "enum": "SpecifierClass"
+   }
+  },
+  "type": "prim"
+ },
+ "/Material.color": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Material.roughness": {
+  "fields": {
+   "custom": false,
+   "default": 0.5,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World": {
+  "fields": {
+   "primChildren": [
+    "Metal",
+    "Shiny",
+    "Painted",
+    "Asset1",
+    "Asset2",
+    "Source",
+    "Internal"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Asset1": {
+  "fields": {
+   "primChildren": [
+    "BaseMat",
+    "Mat",
+    "Glass",
+    "Prop",
+    "_class_Rig",
+    "Rig"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Asset1/BaseMat": {
+  "fields": {
+   "properties": [
+    "roughness",
+    "sheen"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Asset1/BaseMat.roughness": {
+  "fields": {
+   "custom": false,
+   "default": 0.10000000149011612,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset1/BaseMat.sheen": {
+  "fields": {
+   "custom": false,
+   "default": 0.800000011920929,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset1/Glass": {
+  "fields": {
+   "properties": [
+    "roughness",
+    "sheen"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Asset1/Glass.roughness": {
+  "fields": {
+   "custom": false,
+   "default": 0.10000000149011612,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset1/Glass.sheen": {
+  "fields": {
+   "custom": false,
+   "default": 0.800000011920929,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset1/Mat": {
+  "fields": {
+   "properties": [
+    "roughness",
+    "sheen"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Asset1/Mat.roughness": {
+  "fields": {
+   "custom": false,
+   "default": 0.4000000059604645,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset1/Mat.sheen": {
+  "fields": {
+   "custom": false,
+   "default": 0.800000011920929,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset1/Prop": {
+  "fields": {
+   "properties": [
+    "depth",
+    "height",
+    "weight"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Asset1/Prop.depth": {
+  "fields": {
+   "custom": false,
+   "default": 7.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset1/Prop.height": {
+  "fields": {
+   "custom": false,
+   "default": 5.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset1/Prop.weight": {
+  "fields": {
+   "custom": false,
+   "default": 3.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset1/Rig": {
+  "fields": {
+   "primChildren": [
+    "Bone"
+   ],
+   "properties": [
+    "driver",
+    "stiffness"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Asset1/Rig.driver": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/World/Asset1/Prop"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/World/Asset1/Rig.driver[/World/Asset1/Prop]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/World/Asset1/Rig.stiffness": {
+  "fields": {
+   "custom": false,
+   "default": 0.75,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset1/Rig/Bone": {
+  "fields": {
+   "properties": [
+    "length"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Asset1/Rig/Bone.length": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset1/_class_Rig": {
+  "fields": {
+   "properties": [
+    "driver",
+    "stiffness"
+   ],
+   "specifier": {
+    "enum": "SpecifierClass"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Asset1/_class_Rig.driver": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/World/Asset1/Prop"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/World/Asset1/_class_Rig.driver[/World/Asset1/Prop]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/World/Asset1/_class_Rig.stiffness": {
+  "fields": {
+   "custom": false,
+   "default": 0.75,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset2": {
+  "fields": {
+   "primChildren": [
+    "Bone"
+   ],
+   "properties": [
+    "driver",
+    "stiffness"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Asset2.driver": {
+  "fields": {
+   "custom": false,
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/World/Asset2.stiffness": {
+  "fields": {
+   "custom": false,
+   "default": 0.25,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset2/Bone": {
+  "fields": {
+   "properties": [
+    "length"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Asset2/Bone.length": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Internal": {
+  "fields": {
+   "primChildren": [
+    "Inner"
+   ],
+   "properties": [
+    "inside",
+    "outside",
+    "value"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Internal.inside": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/World/Internal/Inner"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/World/Internal.inside[/World/Internal/Inner]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/World/Internal.outside": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/World/Metal"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/World/Internal.outside[/World/Metal]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/World/Internal.value": {
+  "fields": {
+   "custom": false,
+   "default": 2.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Internal/Inner": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Metal": {
+  "fields": {
+   "properties": [
+    "color",
+    "metallic",
+    "roughness"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Metal.color": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Metal.metallic": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Metal.roughness": {
+  "fields": {
+   "custom": false,
+   "default": 0.5,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Painted": {
+  "fields": {
+   "properties": [
+    "color",
+    "metallic",
+    "roughness"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Painted.color": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Painted.metallic": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Painted.roughness": {
+  "fields": {
+   "custom": false,
+   "default": 0.5,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Shiny": {
+  "fields": {
+   "properties": [
+    "color",
+    "metallic",
+    "roughness"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Shiny.color": {
+  "fields": {
+   "custom": false,
+   "default": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Shiny.metallic": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Shiny.roughness": {
+  "fields": {
+   "custom": false,
+   "default": 0.10000000149011612,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Source": {
+  "fields": {
+   "primChildren": [
+    "Inner"
+   ],
+   "properties": [
+    "inside",
+    "outside",
+    "value"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Source.inside": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/World/Source/Inner"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/World/Source.inside[/World/Source/Inner]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/World/Source.outside": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/World/Metal"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/World/Source.outside[/World/Metal]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/World/Source.value": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Source/Inner": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/_class_Prop": {
+  "fields": {
+   "properties": [
+    "depth",
+    "height"
+   ],
+   "specifier": {
+    "enum": "SpecifierClass"
+   }
+  },
+  "type": "prim"
+ },
+ "/_class_Prop.depth": {
+  "fields": {
+   "custom": false,
+   "default": 7.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/_class_Prop.height": {
+  "fields": {
+   "custom": false,
+   "default": 5.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

@@ -1,0 +1,56 @@
+#usda 1.0
+(
+    defaultPrim = "Asset"
+)
+
+class "_class_Prop"
+{
+    float weight = 1
+    float height = 2
+}
+
+def "Asset"
+{
+    def "BaseMat"
+    {
+        float roughness = 0.9
+        float sheen = 0.3
+    }
+
+    def "Mat" (
+        specializes = </Asset/BaseMat>
+    )
+    {
+        float roughness = 0.4
+    }
+
+    def "Glass" (
+        inherits = </Asset/BaseMat>
+    )
+    {
+        float roughness = 0.05
+    }
+
+    def "Prop" (
+        inherits = </_class_Prop>
+    )
+    {
+        float weight = 3
+    }
+
+    class "_class_Rig"
+    {
+        float stiffness = 0.25
+        rel driver = </Asset/Prop>
+    }
+
+    def "Rig" (
+        inherits = </Asset/_class_Rig>
+    )
+    {
+        def "Bone"
+        {
+            float length = 1
+        }
+    }
+}

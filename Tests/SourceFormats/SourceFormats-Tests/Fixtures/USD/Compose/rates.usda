@@ -1,0 +1,13 @@
+#usda 1.0
+(
+    subLayers = [
+        @./rates_weak.usda@ (offset = 10)
+    ]
+    timeCodesPerSecond = 24
+)
+
+def "Referenced" (
+    references = @./ancestral_variants_asset.usda@</Root> (offset = 5; scale = 2)
+)
+{
+}

@@ -1,0 +1,92 @@
+#usda 1.0
+(
+    doc = "Specializes, inherits implied across references, local classes under a referenced asset, internal references and an inactive prim"
+)
+
+class "_class_Prop"
+{
+    float height = 5
+    float depth = 7
+}
+
+class "Material"
+{
+    float roughness = 0.5
+    color3f color = (1, 0, 0)
+}
+
+def "World"
+{
+    def "Metal" (
+        specializes = </Material>
+    )
+    {
+        float metallic = 1
+    }
+
+    def "Shiny" (
+        specializes = </World/Metal>
+    )
+    {
+        float roughness = 0.1
+    }
+
+    def "Painted" (
+        inherits = </Material>
+        specializes = </World/Metal>
+    )
+    {
+        color3f color = (0, 0, 1)
+    }
+
+    def "Asset1" (
+        references = @./classes_asset.usda@
+    )
+    {
+        over "BaseMat"
+        {
+            float roughness = 0.1
+            float sheen = 0.8
+        }
+
+        over "_class_Rig"
+        {
+            float stiffness = 0.75
+        }
+    }
+
+    def "Asset2" (
+        references = @./classes_asset.usda@</Asset/Rig>
+    )
+    {
+    }
+
+    def "Source"
+    {
+        float value = 1
+        rel outside = </World/Metal>
+        rel inside = </World/Source/Inner>
+
+        def "Inner"
+        {
+        }
+    }
+
+    def "Off" (
+        active = false
+    )
+    {
+        float x = 1
+
+        def "Child"
+        {
+        }
+    }
+
+    def "Internal" (
+        references = </World/Source>
+    )
+    {
+        float value = 2
+    }
+}

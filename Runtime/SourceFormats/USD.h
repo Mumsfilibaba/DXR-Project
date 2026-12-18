@@ -212,6 +212,15 @@ struct FUSDLayer
     TMap<FString, int32> SpecIndices;
 };
 
+struct FUSDComposeOptions
+{
+    /** @brief A selection for each variant set by its name, which wins over the selections the stage authors for a set of that name */
+    TMap<FString, FString> VariantSelections;
+
+    /** @brief The selections to try in turn for a variant set nothing selects, as UsdStage's global variant fallbacks */
+    TMap<FString, TArray<FString>> VariantFallbacks;
+};
+
 struct SOURCEFORMATS_API USD
 {
     /** @return Returns true when the bytes start with the text format's header, #usda */
@@ -237,11 +246,14 @@ struct SOURCEFORMATS_API USD
 
     /**
      * @brief Compose the stage the layer at RootPath roots and flatten it into OutStage as UsdStage::Flatten writes one: sublayers,
-     * references, payloads, inherits and variant selections resolved, each prim's fields and properties as the stage has them, paths mapped
-     * into the stage's namespace, asset paths anchored to the layers that author them and time samples moved by their layer offsets. A layer
-     * that can't be read, a reference without a prim and an arc that makes a cycle are skipped with a warning in OutWarnings; specializes and
-     * relocates are refused by name in OutError
+     * references, payloads, inherits, specializes, implied classes and variant selections resolved as OpenUSD's Pcp resolves them, each prim's
+     * fields and properties as the stage has them, paths mapped into the stage's namespace, asset paths anchored to the layers that author
+     * them and time samples moved by their layer offsets and rates. A layer that can't be read, a reference without a prim and an arc that
+     * makes a cycle are skipped with a warning in OutWarnings; relocates are refused by name in OutError
      */
+    static bool Compose(const FString& RootPath, const FUSDComposeOptions& Options, FUSDLayer& OutStage, TArray<FString>& OutWarnings, FString& OutError);
+
+    /** @brief Compose with no variant selections or fallbacks of the import's own */
     static bool Compose(const FString& RootPath, FUSDLayer& OutStage, TArray<FString>& OutWarnings, FString& OutError);
 
     NODISCARD static const FUSDSpec* FindSpec(const FUSDLayer& Layer, const FString& Path);

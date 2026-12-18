@@ -7,19 +7,23 @@
 #include <cmath>
 #include <string>
 
-// Composition as OpenUSD's Pcp does it, flattened as UsdStage::Flatten writes a stage: layer stacks of sublayers, prim indexes of inherit,
-// variant, reference and payload nodes in Pcp's strength order (arc type, then deeper namespace first, then authored order), list ops as
-// SdfListOp applies them, and names composed weakest first as PcpComposeSiteChildNames does (Apache 2.0 modified, Copyright Pixar)
+// Composition as OpenUSD's Pcp does it, flattened as UsdStage::Flatten writes a stage: layer stacks of sublayers, prim indexes built by
+// Pcp's tasks (references, payloads, inherits, specializes, implied classes and variants with their fallbacks) into node graphs in Pcp's
+// strength order, namespace mapped by Pcp's map functions, list ops as SdfListOp applies them, and names composed weakest first as
+// PcpComposeSiteChildNames does (Apache 2.0 modified, Copyright Pixar)
 
 static constexpr int32 MaxIndexNodes = 4096;
 
+// In Pcp's strength order, which sibling nodes are sorted by first
 enum class EUSDArc : uint8
 {
-    Root      = 0,
-    Inherit   = 1,
-    Variant   = 2,
-    Reference = 3,
-    Payload   = 4,
+    Root       = 0,
+    Inherit    = 1,
+    Variant    = 2,
+    Relocate   = 3,
+    Reference  = 4,
+    Payload    = 5,
+    Specialize = 6,
 };
 
 struct FUSDStackLayer
@@ -27,28 +31,6 @@ struct FUSDStackLayer
     int32  Layer  = 0;
     double Offset = 0.0;
     double Scale  = 1.0;
-};
-
-struct FUSDIndexNode
-{
-    int32   Stack = 0;
-    FString Path;
-    EUSDArc Arc     = EUSDArc::Root;
-    int32   Depth   = 0;
-    int32   Sibling = 0;
-    int32   Parent  = -1;
-    double  Offset  = 0.0;
-    double  Scale   = 1.0;
-
-    /** @brief The arc's namespace mapping: paths at or under MapSource become paths under MapTarget, in the parent node's namespace */
-    FString MapSource;
-    FString MapTarget;
-
-    /** @brief Inherits and variants map the rest of namespace as it is, a reference only its prim */
-    bool bIdentityRest = true;
-    bool bArcsDone     = false;
-
-    TArray<FString> VariantSetsDone;
 };
 
 // One opinion of a prim or property: a spec in one layer of one node, and how its times become the stage's
@@ -62,18 +44,17 @@ struct FUSDOpinion
 };
 
 // An item of a composed list op, with the layer that authored it, which anchors its asset path and offsets its times
-struct FUSDSite
-{
-    int32   Stack = 0;
-    FString Path;
-};
-
 struct FUSDListItem
 {
     FString   Key;
     FUSDValue Value;
     int32     Layer = 0;
 };
+
+static bool IsClassBasedArc(EUSDArc Arc)
+{
+    return Arc == EUSDArc::Inherit || Arc == EUSDArc::Specialize;
+}
 
 static bool IsNamespacePrefix(const FString& Prefix, const FString& Path)
 {
@@ -165,6 +146,548 @@ static FString GetChildPath(const FString& Parent, const FString& Name)
 
     return Parent.EndsWith(TEXT("}")) ? Parent + Name : Parent + TEXT("/") + Name;
 }
+
+// A path's elements as SdfPath counts them: prim names, variant selections, properties and targets each one element
+static int32 CountPathElements(const FString& Path, bool bVariants = true)
+{
+    int32 Count     = 0;
+    bool  bInName   = false;
+    for (int32 Index = 1; Index < Path.Length(); ++Index)
+    {
+        const CHAR_T Character = Path[Index];
+        if (Character == '/')
+        {
+            bInName = false;
+        }
+        else if (Character == '{')
+        {
+            Count  += bVariants ? 1 : 0;
+            bInName = false;
+            const int32 Close = Path.FindChar('}', Index);
+            Index = Close < 0 ? Path.Length() : Close;
+        }
+        else if (Character == '[')
+        {
+            ++Count;
+            bInName = false;
+            int32 Depth = 0;
+            for (; Index < Path.Length(); ++Index)
+            {
+                Depth += Path[Index] == '[' ? 1 : Path[Index] == ']' ? -1 : 0;
+                if (Depth == 0)
+                {
+                    break;
+                }
+            }
+        }
+        else if (Character == '.')
+        {
+            ++Count;
+            bInName = true;
+        }
+        else if (!bInName)
+        {
+            ++Count;
+            bInName = true;
+        }
+    }
+
+    return Count;
+}
+
+static int32 CountNonVariantElements(const FString& Path)
+{
+    return CountPathElements(Path, false);
+}
+
+static bool HasPathPrefix(const FString& Path, const FString& Prefix)
+{
+    return !Path.IsEmpty() && !Prefix.IsEmpty() && IsNamespacePrefix(Prefix, Path);
+}
+
+static bool IsVariantSelectionPath(const FString& Path)
+{
+    return Path.EndsWith(TEXT("}"));
+}
+
+static bool ContainsVariantSelection(const FString& Path)
+{
+    return Path.FindChar('{') >= 0;
+}
+
+static bool IsRootPrimPath(const FString& Path)
+{
+    if (Path.Length() < 2 || Path[0] != '/')
+    {
+        return false;
+    }
+
+    for (int32 Index = 1; Index < Path.Length(); ++Index)
+    {
+        if (Path[Index] == '/' || Path[Index] == '{' || Path[Index] == '.' || Path[Index] == '[')
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// SdfPath::GetParentPath: a variant selection's parent is its prim, a variant selection's child's parent the variant selection
+static FString GetParentPath(const FString& Path)
+{
+    if (Path.Length() < 2)
+    {
+        return FString();
+    }
+
+    const int32 Last = Path.Length() - 1;
+    if (Path[Last] == '}' || Path[Last] == ']')
+    {
+        const CHAR_T Open  = Path[Last] == '}' ? '{' : '[';
+        const CHAR_T Close = Path[Last];
+        int32 Depth = 0;
+        for (int32 Index = Last; Index >= 0; --Index)
+        {
+            Depth += Path[Index] == Close ? 1 : Path[Index] == Open ? -1 : 0;
+            if (Depth == 0)
+            {
+                return Path.SubString(0, Index);
+            }
+        }
+
+        return FString();
+    }
+
+    for (int32 Index = Last; Index >= 0; --Index)
+    {
+        const CHAR_T Character = Path[Index];
+        if (Character == '/')
+        {
+            return Index == 0 ? FString(TEXT("/")) : Path.SubString(0, Index);
+        }
+
+        if (Character == '}' || Character == ']')
+        {
+            return Path.SubString(0, Index + 1);
+        }
+
+        if (Character == '.')
+        {
+            return Path.SubString(0, Index);
+        }
+    }
+
+    return FString();
+}
+
+// The last element's name, empty for the absolute root and for a variant selection
+static FString GetPathName(const FString& Path)
+{
+    for (int32 Index = Path.Length() - 1; Index >= 0; --Index)
+    {
+        const CHAR_T Character = Path[Index];
+        if (Character == '/' || Character == '.' || Character == '}' || Character == ']')
+        {
+            return Character == '}' && Index == Path.Length() - 1 ? FString() : Path.SubString(Index + 1, Path.Length() - Index - 1);
+        }
+    }
+
+    return FString();
+}
+
+// SdfPath::GetPrimPath for a prim or variant selection path: the variant selections at its end stripped
+static FString GetPrimPath(const FString& Path)
+{
+    FString Result = Path;
+    while (IsVariantSelectionPath(Result))
+    {
+        Result = GetParentPath(Result);
+    }
+
+    return Result;
+}
+
+static FString AppendVariantSelection(const FString& Path, const FString& SetName, const FString& Selection)
+{
+    return Path + TEXT("{") + SetName + TEXT("=") + Selection + TEXT("}");
+}
+
+// A variant selection path's set and selection
+static void GetVariantSelection(const FString& Path, FString& OutSet, FString& OutSelection)
+{
+    const int32 Open   = Path.FindLast(TEXT("{"));
+    const int32 Equals = Open >= 0 ? Path.FindChar('=', Open) : -1;
+    OutSet       = Open >= 0 && Equals > Open ? Path.SubString(Open + 1, Equals - Open - 1) : FString();
+    OutSelection = Equals >= 0 ? Path.SubString(Equals + 1, Path.Length() - Equals - 2) : FString();
+}
+
+// A source path and the target it maps to, or none for a block that keeps it from mapping
+struct FUSDPathPair
+{
+    FString Source;
+    FString Target;
+    int32   SourceCount = 0;
+    int32   TargetCount = 0;
+};
+
+static FUSDPathPair MakePathPair(const FString& Source, const FString& Target)
+{
+    return { Source, Target, CountPathElements(Source), Target.IsEmpty() ? 0 : CountPathElements(Target) };
+}
+
+static bool IsPathPairLess(const FUSDPathPair& Left, const FUSDPathPair& Right)
+{
+    if (Left.SourceCount != Right.SourceCount)
+    {
+        return Left.SourceCount < Right.SourceCount;
+    }
+
+    const int32 Order = Left.Source.Compare(Right.Source);
+    return Order < 0 || (Order == 0 && Left.Target.Compare(Right.Target) < 0);
+}
+
+// PcpMapFunction: paths mapped from a node's namespace to its parent's by the longest matching source, refused where the mapping
+// wouldn't map back one to one, with the root identity mapping every other path to itself
+class FUSDMapFunction
+{
+public:
+    static FUSDMapFunction Identity()
+    {
+        FUSDMapFunction Function;
+        Function.bRootIdentity = true;
+        return Function;
+    }
+
+    // As PcpMapFunction::Create makes one: sorted by source length, redundant pairs removed and the root identity kept apart
+    static FUSDMapFunction Create(TArray<FUSDPathPair>&& InPairs)
+    {
+        FUSDMapFunction Function;
+        Function.Pairs = ::Move(InPairs);
+        Function.Pairs.SortWithPredicate(IsPathPairLess);
+        Function.Canonicalize();
+        return Function;
+    }
+
+    static FUSDMapFunction Create(const FString& Source, const FString& Target)
+    {
+        TArray<FUSDPathPair> Pairs;
+        Pairs.Add(MakePathPair(Source, Target));
+        return Create(::Move(Pairs));
+    }
+
+    // PcpMapFunction::ImpliedClass: the class arc carried across the transfer, both its source and its target, and the paths under its
+    // target the transfer maps elsewhere
+    static FUSDMapFunction ImpliedClass(const FUSDMapFunction& Transfer, const FUSDMapFunction& ClassArc)
+    {
+        if (Transfer.IsIdentity() || ClassArc.IsIdentity())
+        {
+            return ClassArc;
+        }
+
+        TArray<FUSDPathPair> Result;
+        Result.Add(MakePathPair(FString(TEXT("/")), FString(TEXT("/"))));
+        for (const FUSDPathPair& Pair : ClassArc.Pairs)
+        {
+            const FString Source = Transfer.Map(Pair.Source, false);
+            if (!Source.IsEmpty())
+            {
+                Result.Add(MakePathPair(Source, Transfer.Map(Pair.Target, false)));
+            }
+        }
+
+        for (const FUSDPathPair& TransferPair : Transfer.Pairs)
+        {
+            for (const FUSDPathPair& ClassPair : ClassArc.Pairs)
+            {
+                if (ClassPair.Target.IsEmpty() || TransferPair.Source == ClassPair.Target || !HasPathPrefix(TransferPair.Source, ClassPair.Target))
+                {
+                    continue;
+                }
+
+                const FString NewSource = ReplacePrefix(TransferPair.Source, ClassPair.Target, ClassPair.Source);
+                if (ClassArc.Map(NewSource, false) != TransferPair.Source)
+                {
+                    continue;
+                }
+
+                const FString ResultSource = Transfer.Map(NewSource, false);
+                if (!ResultSource.IsEmpty())
+                {
+                    Result.Add(MakePathPair(ResultSource, TransferPair.Target));
+                }
+            }
+        }
+
+        FUSDMapFunction Function = Create(::Move(Result));
+        Function.bRootIdentity = true;
+        return Function;
+    }
+
+    bool IsIdentity() const
+    {
+        return bRootIdentity && Pairs.IsEmpty();
+    }
+
+    bool HasRootIdentity() const
+    {
+        return bRootIdentity;
+    }
+
+    FString MapSourceToTarget(const FString& Path) const
+    {
+        return Map(Path, false);
+    }
+
+    FString MapTargetToSource(const FString& Path) const
+    {
+        return Map(Path, true);
+    }
+
+    FUSDMapFunction AddRootIdentity() const
+    {
+        if (bRootIdentity)
+        {
+            return *this;
+        }
+
+        TArray<FUSDPathPair> All = Pairs;
+        All.Add(MakePathPair(FString(TEXT("/")), FString(TEXT("/"))));
+        return Create(::Move(All));
+    }
+
+    // This function applied after Inner: Inner's targets mapped on by this one, and this one's sources mapped back through Inner
+    FUSDMapFunction Compose(const FUSDMapFunction& Inner) const
+    {
+        if (IsIdentity())
+        {
+            return Inner;
+        }
+
+        if (Inner.IsIdentity())
+        {
+            return *this;
+        }
+
+        TArray<FUSDPathPair> Result;
+        if (bRootIdentity && Inner.bRootIdentity)
+        {
+            Result.Add(MakePathPair(FString(TEXT("/")), FString(TEXT("/"))));
+        }
+
+        for (const FUSDPathPair& Pair : Inner.Pairs)
+        {
+            Result.Add(MakePathPair(Pair.Source, Map(Pair.Target, false)));
+        }
+
+        for (const FUSDPathPair& Pair : Pairs)
+        {
+            const FString Source = Inner.Map(Pair.Source, true);
+            if (Source.IsEmpty())
+            {
+                continue;
+            }
+
+            bool bMapped = false;
+            for (const FUSDPathPair& InnerPair : Inner.Pairs)
+            {
+                bMapped = bMapped || InnerPair.Source == Source;
+            }
+
+            if (!bMapped)
+            {
+                Result.Add(MakePathPair(Source, Pair.Target));
+            }
+        }
+
+        return Create(::Move(Result));
+    }
+
+    FUSDMapFunction GetInverse() const
+    {
+        FUSDMapFunction Inverse;
+        Inverse.bRootIdentity = bRootIdentity;
+        for (const FUSDPathPair& Pair : Pairs)
+        {
+            Inverse.Pairs.Add(MakePathPair(Pair.Target, Pair.Source));
+        }
+
+        Inverse.Pairs.SortWithPredicate(IsPathPairLess);
+        return Inverse;
+    }
+
+    bool operator==(const FUSDMapFunction& Other) const
+    {
+        if (bRootIdentity != Other.bRootIdentity || Pairs.Size() != Other.Pairs.Size())
+        {
+            return false;
+        }
+
+        for (int32 Index = 0; Index < Pairs.Size(); ++Index)
+        {
+            if (Pairs[Index].Source != Other.Pairs[Index].Source || Pairs[Index].Target != Other.Pairs[Index].Target)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+private:
+    FString Map(const FString& Path, bool bInvert) const
+    {
+        if (Path.IsEmpty())
+        {
+            return FString();
+        }
+
+        const int32 Best = bInvert ? FindBestTarget(Path, 0) : FindBestSource(Path, CountPathElements(Path), 0);
+        FString Result;
+        if (Best < 0)
+        {
+            Result = bRootIdentity ? Path : FString();
+        }
+        else if (bInvert)
+        {
+            Result = ReplacePrefix(Path, Pairs[Best].Target, Pairs[Best].Source);
+        }
+        else if (!Pairs[Best].Target.IsEmpty())
+        {
+            Result = ReplacePrefix(Path, Pairs[Best].Source, Pairs[Best].Target);
+        }
+
+        if (Result.IsEmpty() || HasBetterTargetMatch(Result, Best, bInvert))
+        {
+            return FString();
+        }
+
+        return Result;
+    }
+
+    // The pair with the longest source that's a prefix of Path, among those at least MinCount long
+    int32 FindBestSource(const FString& Path, int32 PathCount, int32 MinCount) const
+    {
+        for (int32 Index = Pairs.Size() - 1; Index >= 0; --Index)
+        {
+            const FUSDPathPair& Pair = Pairs[Index];
+            if (Pair.SourceCount > PathCount)
+            {
+                continue;
+            }
+
+            if (Pair.SourceCount < MinCount)
+            {
+                return -1;
+            }
+
+            if (HasPathPrefix(Path, Pair.Source))
+            {
+                return Index;
+            }
+        }
+
+        return -1;
+    }
+
+    int32 FindBestTarget(const FString& Path, int32 MinCount) const
+    {
+        int32 Best      = -1;
+        int32 BestCount = MinCount;
+        for (int32 Index = 0; Index < Pairs.Size(); ++Index)
+        {
+            const FUSDPathPair& Pair = Pairs[Index];
+            if (!Pair.Target.IsEmpty() && Pair.TargetCount >= BestCount && HasPathPrefix(Path, Pair.Target))
+            {
+                BestCount = Pair.TargetCount;
+                Best      = Index;
+            }
+        }
+
+        return Best;
+    }
+
+    // Another pair would map the result back somewhere else, so the mapping isn't one to one
+    bool HasBetterTargetMatch(const FString& TargetPath, int32 BestSource, bool bInvert) const
+    {
+        const int32 MinCount = BestSource < 0 ? 0 : bInvert ? Pairs[BestSource].SourceCount : Pairs[BestSource].TargetCount;
+        const int32 Better   = bInvert ? FindBestSource(TargetPath, CountPathElements(TargetPath), MinCount) : FindBestTarget(TargetPath, MinCount);
+        return Better >= 0 && Better != BestSource;
+    }
+
+    bool IsRedundant(int32 EntryIndex) const
+    {
+        const FUSDPathPair& Entry        = Pairs[EntryIndex];
+        const FString       SourceParent = GetParentPath(Entry.Source);
+        const int32         Best         = FindBestSource(SourceParent, CountPathElements(SourceParent), 0);
+
+        // A block is redundant when the path wouldn't map without it
+        if (Entry.Target.IsEmpty())
+        {
+            if (Best < 0 || Pairs[Best].Target.IsEmpty())
+            {
+                return true;
+            }
+
+            return HasBetterTargetMatch(ReplacePrefix(Entry.Source, Pairs[Best].Source, Pairs[Best].Target), Best, false);
+        }
+
+        if (GetPathName(Entry.Source) != GetPathName(Entry.Target) || Best < 0 || Pairs[Best].Target.IsEmpty())
+        {
+            return false;
+        }
+
+        const FUSDPathPair& Ancestor = Pairs[Best];
+        if (Ancestor.Source == TEXT("/") && Ancestor.Target == TEXT("/") && Entry.Source == Entry.Target)
+        {
+            return true;
+        }
+
+        if (Entry.TargetCount - Ancestor.TargetCount != Entry.SourceCount - Ancestor.SourceCount)
+        {
+            return false;
+        }
+
+        FString SourcePath = SourceParent;
+        FString TargetPath = GetParentPath(Entry.Target);
+        while (SourcePath != Ancestor.Source)
+        {
+            if (GetPathName(SourcePath) != GetPathName(TargetPath))
+            {
+                return false;
+            }
+
+            SourcePath = GetParentPath(SourcePath);
+            TargetPath = GetParentPath(TargetPath);
+        }
+
+        return Ancestor.Target == TargetPath && !HasBetterTargetMatch(GetParentPath(Entry.Target), Best, false);
+    }
+
+    void Canonicalize()
+    {
+        for (int32 Index = 0; Index < Pairs.Size();)
+        {
+            if (IsRedundant(Index))
+            {
+                Pairs.RemoveAt(Index);
+            }
+            else
+            {
+                ++Index;
+            }
+        }
+
+        bRootIdentity = !Pairs.IsEmpty() && Pairs[0].Source == TEXT("/") && Pairs[0].Target == TEXT("/");
+        if (bRootIdentity)
+        {
+            Pairs.RemoveAt(0);
+        }
+    }
+
+    TArray<FUSDPathPair> Pairs;
+    bool                 bRootIdentity = false;
+};
 
 static double GetDouble(const FUSDValue& Value, int32 Index)
 {
@@ -334,12 +857,18 @@ static void ApplyListOp(TArray<FUSDListItem>& InOutList, const FUSDValue& ListOp
         }
     }
 
+    // An item a layer mentions again is credited to that layer, as Pcp's arc info is
     const FUSDValue& Added = ItemsOf(EUSDListOpPart::Added);
     for (int32 Index = 0; Index < GetListItemCount(Added); ++Index)
     {
-        if (FindListItem(InOutList, GetListItemKey(Added, Index)) < 0)
+        const int32 Found = FindListItem(InOutList, GetListItemKey(Added, Index));
+        if (Found < 0)
         {
             InOutList.Add(MakeItem(Added, Index));
+        }
+        else
+        {
+            InOutList[Found].Layer = Layer;
         }
     }
 
@@ -348,6 +877,7 @@ static void ApplyListOp(TArray<FUSDListItem>& InOutList, const FUSDValue& ListOp
     {
         const int32 Found = FindListItem(InOutList, GetListItemKey(Prepended, Index));
         FUSDListItem Item = Found >= 0 ? ::Move(InOutList[Found]) : MakeItem(Prepended, Index);
+        Item.Layer = Layer;
         if (Found >= 0)
         {
             InOutList.RemoveAt(Found);
@@ -361,6 +891,7 @@ static void ApplyListOp(TArray<FUSDListItem>& InOutList, const FUSDValue& ListOp
     {
         const int32 Found = FindListItem(InOutList, GetListItemKey(Appended, Index));
         FUSDListItem Item = Found >= 0 ? ::Move(InOutList[Found]) : MakeItem(Appended, Index);
+        Item.Layer = Layer;
         if (Found >= 0)
         {
             InOutList.RemoveAt(Found);
@@ -442,7 +973,7 @@ static bool IsCompositionField(const FString& Name)
         TEXT("specifier"), TEXT("typeName"), TEXT("inheritPaths"), TEXT("references"), TEXT("payload"), TEXT("specializes"), TEXT("variantSetNames"),
         TEXT("variantSelection"), TEXT("variantSetChildren"), TEXT("variantChildren"), TEXT("primChildren"), TEXT("properties"), TEXT("relocates"),
         TEXT("default"), TEXT("timeSamples"), TEXT("spline"), TEXT("connectionPaths"), TEXT("targetPaths"),
-        TEXT("connectionChildren"), TEXT("targetChildren"),
+        TEXT("connectionChildren"), TEXT("targetChildren"), TEXT("layerRelocates"), TEXT("clips"), TEXT("clipSets"),
     };
 
     for (const CHAR_T* Composition : Names)
@@ -723,11 +1254,720 @@ static FUSDValue OffsetSpline(const FUSDValue& Spline, double Offset, double Sca
     return Result;
 }
 
+// A node of a prim index: a site, a prim's path in one layer stack, reached by an arc from its parent node
+struct FUSDNode
+{
+    int32   Stack = 0;
+    FString Path;
+    EUSDArc Arc            = EUSDArc::Root;
+    int32   Parent         = -1;
+    int32   Origin         = -1;
+    int32   NamespaceDepth = 0;
+    int32   SiblingNum     = 0;
+
+    /** @brief How paths, and with ParentOffset and Offset times, map into the parent's namespace and the root's */
+    FUSDMapFunction MapToParent = FUSDMapFunction::Identity();
+    FUSDMapFunction MapToRoot   = FUSDMapFunction::Identity();
+    double ParentOffset = 0.0;
+    double ParentScale  = 1.0;
+    double Offset       = 0.0;
+    double Scale        = 1.0;
+
+    /** @brief In strength order */
+    TArray<int32> Children;
+
+    /** @brief The namespace depth from which the node can't contribute opinions, 0 for none */
+    int32 RestrictionDepth = 0;
+    bool  bInert           = false;
+    bool  bCulled          = false;
+    bool  bHasSpecs        = false;
+    bool  bDueToAncestor   = false;
+
+    /** @brief The node, or one above it, was added for this prim rather than carried down from an ancestor's index */
+    bool  bDirect          = false;
+    bool  bAncestral       = false;
+};
+
+struct FUSDGraph
+{
+    TArray<FUSDNode> Nodes;
+
+    /** @brief The prim is an instance, so its descendants see only what its arcs bring */
+    bool bInstanceable = false;
+};
+
+// The arc a new node is added with
+struct FUSDArcDesc
+{
+    EUSDArc         Type = EUSDArc::Root;
+    int32           Parent = -1;
+    int32           Origin = -1;
+    FUSDMapFunction MapToParent = FUSDMapFunction::Identity();
+    double          Offset = 0.0;
+    double          Scale  = 1.0;
+    int32           NamespaceDepth = 0;
+    int32           SiblingNum = 0;
+};
+
+// A prim index being built for a site that an arc of another one reaches, to carry the site's ancestral opinions
+struct FUSDFrame
+{
+    FUSDFrame* Previous = nullptr;
+    int32      RequestedStack = 0;
+    FString    RequestedPath;
+    FUSDGraph* ParentGraph = nullptr;
+    int32      ParentNode = -1;
+    EUSDArc    ArcType = EUSDArc::Root;
+    bool       bSkipDuplicateNodes = false;
+};
+
+// Walks from a node to its root and on through the frames that built its graph
+struct FUSDFrameIterator
+{
+    FUSDGraph* Graph;
+    int32      Node;
+    FUSDFrame* Frame;
+
+    void Next()
+    {
+        if (Graph->Nodes[Node].Arc != EUSDArc::Root)
+        {
+            Node = Graph->Nodes[Node].Parent;
+        }
+        else
+        {
+            NextFrame();
+        }
+    }
+
+    void NextFrame()
+    {
+        if (Frame)
+        {
+            Graph = Frame->ParentGraph;
+            Node  = Frame->ParentNode;
+            Frame = Frame->Previous;
+        }
+        else
+        {
+            Node = -1;
+        }
+    }
+
+    EUSDArc GetArcType() const
+    {
+        if (Graph->Nodes[Node].Arc != EUSDArc::Root)
+        {
+            return Graph->Nodes[Node].Arc;
+        }
+
+        return Frame ? Frame->ArcType : EUSDArc::Root;
+    }
+};
+
+static bool CanContributeSpecs(const FUSDNode& Node)
+{
+    return !Node.bInert && !Node.bCulled;
+}
+
+// Pcp records the depth a node stops contributing at when it's made inert or culled
+static void RecordRestrictionDepth(FUSDNode& Node, bool bRestricted)
+{
+    if (!bRestricted && CanContributeSpecs(Node))
+    {
+        Node.RestrictionDepth = 0;
+    }
+    else if ((bRestricted || !CanContributeSpecs(Node)) && Node.RestrictionDepth == 0)
+    {
+        Node.RestrictionDepth = CountPathElements(Node.Path);
+    }
+}
+
+static void SetInert(FUSDGraph& Graph, int32 NodeIndex, bool bInert)
+{
+    FUSDNode& Node = Graph.Nodes[NodeIndex];
+    if (Node.bInert != bInert)
+    {
+        Node.bInert = bInert;
+        RecordRestrictionDepth(Node, bInert);
+    }
+}
+
+static void SetCulled(FUSDGraph& Graph, int32 NodeIndex, bool bCulled)
+{
+    FUSDNode& Node = Graph.Nodes[NodeIndex];
+    if (Node.bCulled != bCulled)
+    {
+        Node.bCulled = bCulled;
+        RecordRestrictionDepth(Node, bCulled);
+    }
+}
+
+static void InertSubtree(FUSDGraph& Graph, int32 NodeIndex)
+{
+    SetInert(Graph, NodeIndex, true);
+    const TArray<int32> Children = Graph.Nodes[NodeIndex].Children;
+    for (int32 Child : Children)
+    {
+        InertSubtree(Graph, Child);
+    }
+}
+
+static bool CanContributeAncestralOpinions(const FUSDNode& Node, const FString& AncestralPath)
+{
+    return Node.RestrictionDepth == 0 || Node.RestrictionDepth > CountPathElements(AncestralPath);
+}
+
+static int32 GetDepthBelowIntroduction(const FUSDGraph& Graph, int32 NodeIndex)
+{
+    const FUSDNode& Node = Graph.Nodes[NodeIndex];
+    return Node.Parent < 0 ? 0 : CountNonVariantElements(Graph.Nodes[Node.Parent].Path) - Node.NamespaceDepth;
+}
+
+static FString GetPathAtIntroduction(const FUSDGraph& Graph, int32 NodeIndex)
+{
+    FString Path = Graph.Nodes[NodeIndex].Path;
+    for (int32 Depth = GetDepthBelowIntroduction(Graph, NodeIndex); Depth > 0; --Depth)
+    {
+        Path = GetParentPath(GetPrimPath(Path));
+    }
+
+    return Path;
+}
+
+static bool IsPropagatedSpecializes(const FUSDGraph& Graph, int32 NodeIndex)
+{
+    const FUSDNode& Node = Graph.Nodes[NodeIndex];
+    return Node.Arc == EUSDArc::Specialize && Node.Parent == 0 && Node.Origin >= 0 && Graph.Nodes[Node.Origin].Stack == Node.Stack &&
+           Graph.Nodes[Node.Origin].Path == Node.Path;
+}
+
+// The copy of a specializes node at the root, which its implied classes hang under
+static int32 GetPropagatedSpecializes(const FUSDGraph& Graph, int32 NodeIndex)
+{
+    if (Graph.Nodes[NodeIndex].Arc != EUSDArc::Specialize)
+    {
+        return -1;
+    }
+
+    const TArray<int32>& RootChildren = Graph.Nodes[0].Children;
+    for (int32 Index = RootChildren.Size() - 1; Index >= 0; --Index)
+    {
+        const int32 Child = RootChildren[Index];
+        if (Graph.Nodes[Child].Arc < EUSDArc::Specialize)
+        {
+            break;
+        }
+
+        if (Graph.Nodes[Child].Origin == NodeIndex && IsPropagatedSpecializes(Graph, Child))
+        {
+            return Child;
+        }
+    }
+
+    return -1;
+}
+
+static bool HasClassBasedChild(const FUSDGraph& Graph, int32 NodeIndex)
+{
+    const int32 Propagated = GetPropagatedSpecializes(Graph, NodeIndex);
+    for (int32 Child : Graph.Nodes[Propagated >= 0 ? Propagated : NodeIndex].Children)
+    {
+        if (IsClassBasedArc(Graph.Nodes[Child].Arc))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool HasSpecializesInSubtree(const FUSDGraph& Graph, int32 NodeIndex)
+{
+    if (Graph.Nodes[NodeIndex].Arc == EUSDArc::Specialize)
+    {
+        return true;
+    }
+
+    for (int32 Child : Graph.Nodes[NodeIndex].Children)
+    {
+        if (HasSpecializesInSubtree(Graph, Child))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Pcp_FindStartingNodeOfClassHierarchy: the instance that inherits or specializes the class hierarchy a class-based node belongs to
+static void FindClassHierarchyStart(const FUSDGraph& Graph, int32 NodeIndex, int32& OutInstance, int32& OutClass)
+{
+    OutInstance = NodeIndex;
+    OutClass    = -1;
+    if (IsPropagatedSpecializes(Graph, OutInstance))
+    {
+        OutInstance = Graph.Nodes[OutInstance].Origin;
+    }
+
+    const int32 Depth = GetDepthBelowIntroduction(Graph, OutInstance);
+    while (IsClassBasedArc(Graph.Nodes[OutInstance].Arc) && GetDepthBelowIntroduction(Graph, OutInstance) == Depth)
+    {
+        OutClass    = OutInstance;
+        OutInstance = Graph.Nodes[OutInstance].Parent;
+        if (IsPropagatedSpecializes(Graph, OutInstance))
+        {
+            OutInstance = Graph.Nodes[OutInstance].Origin;
+        }
+    }
+}
+
+// The node implied classes are propagated from so a whole class hierarchy, ancestral ones included, moves as one
+static int32 FindStartingNodeForImpliedClasses(const FUSDGraph& Graph, int32 NodeIndex)
+{
+    int32 Start = NodeIndex;
+    while (IsClassBasedArc(Graph.Nodes[Start].Arc))
+    {
+        int32 Instance = -1;
+        int32 Class    = -1;
+        FindClassHierarchyStart(Graph, Start, Instance, Class);
+        Start = Instance;
+        if (IsClassBasedArc(Graph.Nodes[Instance].Arc) && Class >= 0 && HasPathPrefix(Graph.Nodes[Class].Path, GetPathAtIntroduction(Graph, Instance)))
+        {
+            break;
+        }
+    }
+
+    return Start;
+}
+
+// Which of two origins comes first in strength order: -1 for A, 1 for B
+static int32 OriginIsStronger(const FUSDGraph& Graph, int32 NodeIndex, int32 A, int32 B)
+{
+    if (NodeIndex == A)
+    {
+        return -1;
+    }
+
+    if (NodeIndex == B)
+    {
+        return 1;
+    }
+
+    for (int32 Child : Graph.Nodes[NodeIndex].Children)
+    {
+        const int32 Result = OriginIsStronger(Graph, Child, A, B);
+        if (Result != 0)
+        {
+            return Result;
+        }
+    }
+
+    return 0;
+}
+
+// The node an implied or propagated node's chain of origins starts from, and how long the chain is
+static int32 GetOriginRoot(const FUSDGraph& Graph, int32 NodeIndex, int32& OutDistance)
+{
+    OutDistance = 0;
+    int32 Node = NodeIndex;
+    while (Graph.Nodes[Node].Origin != Graph.Nodes[Node].Parent)
+    {
+        Node = Graph.Nodes[Node].Origin;
+        ++OutDistance;
+    }
+
+    return Node;
+}
+
+static bool AreOriginsNested(const FUSDGraph& Graph, int32 A, int32 B)
+{
+    const auto IsNestedUnder = [&Graph](int32 X, int32 Y)
+    {
+        for (int32 Node = X; Node >= 0; Node = IsPropagatedSpecializes(Graph, Node) ? Graph.Nodes[Node].Origin : Graph.Nodes[Node].Parent)
+        {
+            if (Node == Y)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    return IsNestedUnder(A, B) || IsNestedUnder(B, A);
+}
+
+static int32 GetClassHierarchyNamespaceDepth(const FUSDGraph& Graph, int32 NodeIndex)
+{
+    int32 Instance = -1;
+    int32 Class    = -1;
+    FindClassHierarchyStart(Graph, NodeIndex, Instance, Class);
+    while (Graph.Nodes[Instance].Arc == EUSDArc::Relocate)
+    {
+        Instance = Graph.Nodes[Instance].Parent;
+    }
+
+    return Graph.Nodes[Instance].NamespaceDepth;
+}
+
+// PcpCompareSiblingNodeStrength: arc type, then for specializes their origins, otherwise deeper namespace, then origin strength, then the
+// order the arcs were authored in; -1 when A is stronger
+static int32 CompareSiblings(const FUSDGraph& Graph, int32 A, int32 B)
+{
+    const FUSDNode& NodeA = Graph.Nodes[A];
+    const FUSDNode& NodeB = Graph.Nodes[B];
+    if (A == B)
+    {
+        return 0;
+    }
+
+    if (NodeA.Arc != NodeB.Arc)
+    {
+        return NodeA.Arc < NodeB.Arc ? -1 : 1;
+    }
+
+    if (NodeA.Arc == EUSDArc::Specialize)
+    {
+        int32 DistanceA = 0;
+        int32 DistanceB = 0;
+        const int32 OriginRootA = GetOriginRoot(Graph, A, DistanceA);
+        const int32 OriginRootB = GetOriginRoot(Graph, B, DistanceB);
+        if (!AreOriginsNested(Graph, OriginRootA, OriginRootB) && NodeA.NamespaceDepth != NodeB.NamespaceDepth)
+        {
+            return NodeA.NamespaceDepth > NodeB.NamespaceDepth ? -1 : 1;
+        }
+
+        const bool bAuthoredA = NodeA.Origin == NodeA.Parent;
+        const bool bAuthoredB = NodeB.Origin == NodeB.Parent;
+        if (NodeA.Origin == NodeB.Origin)
+        {
+            if (!bAuthoredA && !bAuthoredB)
+            {
+                const FUSDNode& Origin    = Graph.Nodes[NodeA.Origin];
+                const bool      bImpliedA = NodeA.Stack != Origin.Stack || NodeA.Path != Origin.Path;
+                const bool      bImpliedB = NodeB.Stack != Origin.Stack || NodeB.Path != Origin.Path;
+                return bImpliedA == bImpliedB ? 0 : bImpliedA ? -1 : 1;
+            }
+        }
+        else
+        {
+            if (OriginRootA != OriginRootB)
+            {
+                return OriginIsStronger(Graph, 0, OriginRootA, OriginRootB);
+            }
+
+            const int32 DepthA = bAuthoredA ? 0 : GetClassHierarchyNamespaceDepth(Graph, NodeA.Origin);
+            const int32 DepthB = bAuthoredB ? 0 : GetClassHierarchyNamespaceDepth(Graph, NodeB.Origin);
+            if (DepthA != DepthB)
+            {
+                return DepthA < DepthB ? -1 : 1;
+            }
+
+            if (DistanceA != DistanceB)
+            {
+                return DistanceA > DistanceB ? -1 : 1;
+            }
+
+            if (NodeA.Stack == Graph.Nodes[0].Stack && NodeB.Stack == Graph.Nodes[0].Stack && !bAuthoredA && !bAuthoredB)
+            {
+                const FUSDNode& OriginA   = Graph.Nodes[NodeA.Origin];
+                const FUSDNode& OriginB   = Graph.Nodes[NodeB.Origin];
+                const bool      bImpliedA = NodeA.Stack != OriginA.Stack || NodeA.Path != OriginA.Path;
+                const bool      bImpliedB = NodeB.Stack != OriginB.Stack || NodeB.Path != OriginB.Path;
+                if (bImpliedA != bImpliedB)
+                {
+                    return bImpliedA ? -1 : 1;
+                }
+            }
+
+            return OriginIsStronger(Graph, 0, NodeA.Origin, NodeB.Origin);
+        }
+    }
+    else
+    {
+        if (NodeA.NamespaceDepth != NodeB.NamespaceDepth)
+        {
+            return NodeA.NamespaceDepth > NodeB.NamespaceDepth ? -1 : 1;
+        }
+
+        if (NodeA.Origin != NodeB.Origin)
+        {
+            const int32 Result = OriginIsStronger(Graph, 0, NodeA.Origin, NodeB.Origin);
+            if (Result != 0)
+            {
+                return Result;
+            }
+        }
+    }
+
+    if (NodeA.SiblingNum != NodeB.SiblingNum)
+    {
+        return NodeA.SiblingNum < NodeB.SiblingNum ? -1 : 1;
+    }
+
+    return 0;
+}
+
+// PcpCompareNodeStrength: the sibling arcs the two nodes descend from under their closest common ancestor, an ancestor being stronger
+static int32 CompareNodeStrength(const FUSDGraph& Graph, int32 A, int32 B)
+{
+    if (A == B)
+    {
+        return 0;
+    }
+
+    TArray<int32> PathA;
+    TArray<int32> PathB;
+    for (int32 Node = A; Node >= 0; Node = Graph.Nodes[Node].Parent)
+    {
+        PathA.Insert(0, Node);
+    }
+
+    for (int32 Node = B; Node >= 0; Node = Graph.Nodes[Node].Parent)
+    {
+        PathB.Insert(0, Node);
+    }
+
+    int32 Common = 0;
+    while (Common < PathA.Size() && Common < PathB.Size() && PathA[Common] == PathB[Common])
+    {
+        ++Common;
+    }
+
+    if (Common == PathA.Size())
+    {
+        return -1;
+    }
+
+    if (Common == PathB.Size())
+    {
+        return 1;
+    }
+
+    return CompareSiblings(Graph, PathA[Common], PathB[Common]);
+}
+
+static void InsertInStrengthOrder(FUSDGraph& Graph, int32 Parent, int32 Child)
+{
+    const auto IsStronger = [&Graph](int32 A, int32 B)
+    {
+        const int32 Result = CompareSiblings(Graph, A, B);
+        return Result == 0 ? A < B : Result < 0;
+    };
+
+    TArray<int32>& Children = Graph.Nodes[Parent].Children;
+    int32 Position = Children.Size();
+    if (!Children.IsEmpty() && IsStronger(Child, Children[0]))
+    {
+        Position = 0;
+    }
+    else if (!Children.IsEmpty() && IsStronger(Child, Children.Last()))
+    {
+        for (Position = 1; Position < Children.Size() && !IsStronger(Child, Children[Position]); ++Position)
+        {
+        }
+    }
+
+    Graph.Nodes[Parent].Children.Insert(Position, Child);
+}
+
+static int32 FindNodeUsingSite(const FUSDGraph& Graph, int32 Stack, const FString& Path)
+{
+    for (int32 Index = 0; Index < Graph.Nodes.Size(); ++Index)
+    {
+        const FUSDNode& Node = Graph.Nodes[Index];
+        if (!Node.bInert && !Node.bCulled && Node.Stack == Stack && Node.Path == Path)
+        {
+            return Index;
+        }
+    }
+
+    return -1;
+}
+
+static int32 FindMatchingChild(const FUSDGraph& Graph, int32 Parent, int32 Stack, const FString& Path)
+{
+    for (int32 Child : Graph.Nodes[Parent].Children)
+    {
+        if (Graph.Nodes[Child].Stack == Stack && Graph.Nodes[Child].Path == Path)
+        {
+            return Child;
+        }
+    }
+
+    return -1;
+}
+
+static void AppendStrengthOrder(const FUSDGraph& Graph, int32 NodeIndex, TArray<int32>& OutOrder)
+{
+    OutOrder.Add(NodeIndex);
+    for (int32 Child : Graph.Nodes[NodeIndex].Children)
+    {
+        AppendStrengthOrder(Graph, Child, OutOrder);
+    }
+}
+
+// The graph renumbered in strength order and its culled nodes erased, as PcpPrimIndex_Graph::Finalize leaves it: a culled node another
+// node's chain of origins still needs is kept, culled
+static void FinalizeGraph(FUSDGraph& Graph)
+{
+    TArray<bool> Erase;
+    for (const FUSDNode& Node : Graph.Nodes)
+    {
+        Erase.Add(Node.bCulled);
+    }
+
+    const auto KeepOrigins = [&Graph, &Erase](int32 Start, const auto& Self) -> void
+    {
+        bool bLaterKept = false;
+        for (int32 Node = Start;; Node = Graph.Nodes[Node].Origin)
+        {
+            if (!Erase[Node])
+            {
+                bLaterKept = true;
+            }
+            else if (bLaterKept)
+            {
+                for (int32 Parent = Node; Parent >= 0 && Erase[Parent]; Parent = Graph.Nodes[Parent].Parent)
+                {
+                    Erase[Parent] = false;
+                    if (Parent != Node)
+                    {
+                        Self(Parent, Self);
+                    }
+                }
+            }
+
+            if (Graph.Nodes[Node].Origin == Graph.Nodes[Node].Parent)
+            {
+                break;
+            }
+        }
+    };
+
+    for (int32 Index = 0; Index < Graph.Nodes.Size(); ++Index)
+    {
+        if (Graph.Nodes[Index].Origin >= 0)
+        {
+            KeepOrigins(Index, KeepOrigins);
+        }
+    }
+
+    TArray<int32> Order;
+    AppendStrengthOrder(Graph, 0, Order);
+
+    TArray<int32> NewIndices;
+    NewIndices.Resize(Graph.Nodes.Size());
+    for (int32& Index : NewIndices)
+    {
+        Index = -1;
+    }
+
+    int32 Kept = 0;
+    for (int32 Node : Order)
+    {
+        if (!Erase[Node])
+        {
+            NewIndices[Node] = Kept++;
+        }
+    }
+
+    FUSDGraph Result;
+    for (int32 Node : Order)
+    {
+        if (NewIndices[Node] < 0)
+        {
+            continue;
+        }
+
+        FUSDNode Copy = ::Move(Graph.Nodes[Node]);
+        Copy.Parent = Copy.Parent >= 0 ? NewIndices[Copy.Parent] : -1;
+        Copy.Origin = Copy.Origin >= 0 ? NewIndices[Copy.Origin] : -1;
+        TArray<int32> Children;
+        for (int32 Child : Copy.Children)
+        {
+            if (NewIndices[Child] >= 0)
+            {
+                Children.Add(NewIndices[Child]);
+            }
+        }
+
+        Copy.Children = ::Move(Children);
+        Result.Nodes.Add(::Move(Copy));
+    }
+
+    Result.bInstanceable = Graph.bInstanceable;
+    Graph = ::Move(Result);
+}
+
+// Pcp's indexing tasks, in the order they're evaluated in
+namespace USDTask
+{
+    static constexpr uint32 EvalNodeRelocations          = 1u << 0;
+    static constexpr uint32 EvalImpliedRelocations       = 1u << 1;
+    static constexpr uint32 EvalNodeReferences           = 1u << 2;
+    static constexpr uint32 EvalNodePayloads             = 1u << 3;
+    static constexpr uint32 EvalNodeInherits             = 1u << 4;
+    static constexpr uint32 EvalNodeSpecializes          = 1u << 5;
+    static constexpr uint32 EvalImpliedSpecializes       = 1u << 6;
+    static constexpr uint32 EvalImpliedClasses           = 1u << 7;
+    static constexpr uint32 EvalAncestralVariantSets     = 1u << 8;
+    static constexpr uint32 EvalAncestralVariantAuthored = 1u << 9;
+    static constexpr uint32 EvalAncestralVariantFallback = 1u << 10;
+    static constexpr uint32 EvalAncestralVariantNone     = 1u << 11;
+    static constexpr uint32 EvalNodeVariantSets          = 1u << 13;
+    static constexpr uint32 EvalNodeVariantAuthored      = 1u << 14;
+    static constexpr uint32 EvalNodeVariantFallback      = 1u << 15;
+    static constexpr uint32 EvalNodeVariantNone          = 1u << 16;
+    static constexpr uint32 None                         = 0;
+    static constexpr uint32 All                          = ~0u;
+
+    static constexpr uint32 Variants          = EvalNodeVariantSets;
+    static constexpr uint32 AncestralVariants = EvalAncestralVariantSets;
+    static constexpr uint32 ExpressedArcs     = EvalNodeSpecializes | EvalNodeInherits | EvalNodePayloads | EvalNodeReferences | EvalNodeRelocations;
+}
+
+struct FUSDTask
+{
+    uint32  Type = USDTask::None;
+    int32   Node = -1;
+    FString VariantSetPath;
+    FString VariantSetName;
+    int32   VariantSetNum = 0;
+};
+
+// The state of building one prim index
+struct FUSDIndexer
+{
+    FUSDGraph*       Graph = nullptr;
+    FUSDFrame*       PreviousFrame = nullptr;
+    bool             bEvalImpliedSpecializes = true;
+    bool             bEvalVariants = true;
+    TArray<FUSDTask> Tasks;
+};
+
+struct FUSDArcOptions
+{
+    bool   bContributes      = true;
+    bool   bIncludeAncestral = false;
+    bool   bSkipDuplicates   = false;
+    bool   bCopyAncestorFlag = false;
+    uint32 Tasks             = USDTask::All;
+};
+
+struct FUSDLayerStack
+{
+    TArray<FUSDStackLayer> Layers;
+    double                 TimeCodesPerSecond = 24.0;
+};
+
 class FUSDComposer
 {
 public:
-    FUSDComposer(FUSDLayer& InStage, TArray<FString>& InWarnings)
+    FUSDComposer(FUSDLayer& InStage, const FUSDComposeOptions& InOptions, TArray<FString>& InWarnings)
         : Stage(InStage)
+        , Options(InOptions)
         , Warnings(InWarnings)
     {
     }
@@ -791,18 +2031,29 @@ private:
         return File::IsAbsolutePath(Asset) ? Asset : File::CombinePath(File::GetDirectoryOf(LayerPaths[AnchorLayer]), Asset);
     }
 
-    // A layer and its sublayers, depth first, each with the offset that takes its times to the root's
-    void AddToLayerStack(int32 Layer, double Offset, double Scale, TArray<int32>& Chain, TArray<FUSDStackLayer>& OutStack)
+    // SdfLayer::GetTimeCodesPerSecond: the layer's own rate, or its frame rate, or 24
+    double GetTimeCodesPerSecond(int32 Layer) const
     {
-        if (Chain.Contains(Layer))
+        const FUSDSpec* Root = USD::FindSpec(*Layers[Layer], FString(TEXT("/")));
+        for (const CHAR_T* Name : { TEXT("timeCodesPerSecond"), TEXT("framesPerSecond") })
         {
-            Warn(FString::Printf(TEXT("%s is a sublayer of itself"), *LayerPaths[Layer]));
-            return;
+            const FUSDValue* Value = Root ? USD::FindField(*Root, Name) : nullptr;
+            if (Value && USD::GetNumElements(*Value) > 0)
+            {
+                return USD::GetComponent(*Value, 0);
+            }
         }
 
+        return 24.0;
+    }
+
+    // A layer and its sublayers, depth first, each with the offset that takes its times to the root's, scaled between their rates
+    void AddToLayerStack(int32 Layer, double Offset, double Scale, TArray<int32>& Chain, TArray<FUSDStackLayer>& OutStack)
+    {
         OutStack.Add({ Layer, Offset, Scale });
         Chain.Add(Layer);
-        const FUSDSpec* Root = USD::FindSpec(*Layers[Layer], FString(TEXT("/")));
+        const double     LayerRate = GetTimeCodesPerSecond(Layer);
+        const FUSDSpec*  Root      = USD::FindSpec(*Layers[Layer], FString(TEXT("/")));
         const FUSDValue* SubLayers = Root ? USD::FindField(*Root, TEXT("subLayers")) : nullptr;
         const FUSDValue* Offsets   = Root ? USD::FindField(*Root, TEXT("subLayerOffsets")) : nullptr;
         if (SubLayers)
@@ -810,14 +2061,36 @@ private:
             const TArray<FString> Paths = SubLayers->Strings;
             for (int32 Index = 0; Index < Paths.Size(); ++Index)
             {
-                const bool   bOffset   = Offsets && Offsets->Data.Size() >= (Index + 1) * 16;
-                const double SubOffset = bOffset ? GetDouble(*Offsets, Index * 2) : 0.0;
-                const double SubScale  = bOffset ? GetDouble(*Offsets, Index * 2 + 1) : 1.0;
-                const int32  SubLayer  = LoadLayer(ResolveAssetPath(Layer, Paths[Index]));
-                if (SubLayer >= 0)
+                if (Paths[Index].IsEmpty())
                 {
-                    AddToLayerStack(SubLayer, Offset + Scale * SubOffset, Scale * SubScale, Chain, OutStack);
+                    continue;
                 }
+
+                const int32 SubLayer = LoadLayer(ResolveAssetPath(Layer, Paths[Index]));
+                if (SubLayer < 0)
+                {
+                    continue;
+                }
+
+                if (Chain.Contains(SubLayer))
+                {
+                    Warn(FString::Printf(TEXT("%s is a sublayer of itself"), *LayerPaths[SubLayer]));
+                    continue;
+                }
+
+                const bool bOffset  = Offsets && Offsets->Data.Size() >= (Index + 1) * 16;
+                double     SubOffset = bOffset ? GetDouble(*Offsets, Index * 2) : 0.0;
+                double     SubScale  = bOffset ? GetDouble(*Offsets, Index * 2 + 1) : 1.0;
+                if (SubScale <= 0.0 || !std::isfinite(SubScale) || !std::isfinite(SubOffset))
+                {
+                    Warn(FString::Printf(TEXT("%s is sublayered with an offset that can't be inverted, so it's ignored"), *LayerPaths[SubLayer]));
+                    SubOffset = 0.0;
+                    SubScale  = 1.0;
+                }
+
+                const double SubRate = GetTimeCodesPerSecond(SubLayer);
+                SubScale *= LayerRate != SubRate ? LayerRate / SubRate : 1.0;
+                AddToLayerStack(SubLayer, Offset + Scale * SubOffset, Scale * SubScale, Chain, OutStack);
             }
         }
 
@@ -831,27 +2104,1602 @@ private:
             return *Existing;
         }
 
-        TArray<FUSDStackLayer> Stack;
-        TArray<int32>          Chain;
-        AddToLayerStack(RootLayer, 0.0, 1.0, Chain, Stack);
+        FUSDLayerStack Stack;
+        TArray<int32>  Chain;
+        AddToLayerStack(RootLayer, 0.0, 1.0, Chain, Stack.Layers);
+        for (const FUSDStackLayer& StackLayer : Stack.Layers)
+        {
+            for (const FUSDSpec& Spec : Layers[StackLayer.Layer]->Specs)
+            {
+                if (USD::FindField(Spec, TEXT("relocates")) || USD::FindField(Spec, TEXT("layerRelocates")))
+                {
+                    Fail(FString::Printf(TEXT("%s relocates prims, which isn't composed yet"), *LayerPaths[StackLayer.Layer]));
+                }
+            }
+        }
+
+        Stack.TimeCodesPerSecond = GetTimeCodesPerSecond(RootLayer);
         StackIndices.Add(RootLayer, Stacks.Size());
         Stacks.Add(::Move(Stack));
         return Stacks.Size() - 1;
     }
 
-    // The specs at a node's site, strongest layer first
-    void GetSiteSpecs(const FUSDIndexNode& Node, const FString& Path, TArray<FUSDOpinion>& OutOpinions, int32 NodeIndex) const
+    const FUSDSpec* FindStackSpec(int32 Stack, int32 StackLayer, const FString& Path) const
     {
-        for (const FUSDStackLayer& StackLayer : Stacks[Node.Stack])
+        return USD::FindSpec(*Layers[Stacks[Stack].Layers[StackLayer].Layer], Path);
+    }
+
+    bool HasSpecs(int32 Stack, const FString& Path) const
+    {
+        for (int32 Index = 0; Index < Stacks[Stack].Layers.Size(); ++Index)
         {
-            if (const FUSDSpec* Spec = USD::FindSpec(*Layers[StackLayer.Layer], Path))
+            if (FindStackSpec(Stack, Index, Path))
             {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool HasField(int32 Stack, const FString& Path, const CHAR_T* Field) const
+    {
+        for (int32 Index = 0; Index < Stacks[Stack].Layers.Size(); ++Index)
+        {
+            const FUSDSpec* Spec = FindStackSpec(Stack, Index, Path);
+            if (Spec && USD::FindField(*Spec, Field))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // A list op field composed across a site's layers, weakest first; a reference's or payload's asset path is anchored to its layer first,
+    // so the same path written in two places is two arcs
+    TArray<FUSDListItem> ComposeSiteList(int32 Stack, const FString& Path, const CHAR_T* Field) const
+    {
+        TArray<FUSDListItem> List;
+        for (int32 Index = Stacks[Stack].Layers.Size() - 1; Index >= 0; --Index)
+        {
+            const FUSDSpec*  Spec   = FindStackSpec(Stack, Index, Path);
+            const FUSDValue* ListOp = Spec ? USD::FindField(*Spec, Field) : nullptr;
+            if (!ListOp || !IsListOpType(ListOp->Type))
+            {
+                continue;
+            }
+
+            const int32 Layer = Stacks[Stack].Layers[Index].Layer;
+            if (ListOp->Type != EUSDValueType::ReferenceListOp && ListOp->Type != EUSDValueType::PayloadListOp)
+            {
+                ApplyListOp(List, *ListOp, Layer);
+                continue;
+            }
+
+            FUSDValue Anchored = *ListOp;
+            DetachChildren(Anchored);
+            for (FUSDValue& Part : *Anchored.Children)
+            {
+                if (!Part.Children)
+                {
+                    continue;
+                }
+
+                DetachChildren(Part);
+                for (FUSDValue& Item : *Part.Children)
+                {
+                    Item.Strings[0] = AnchorAssetPath(Item.Strings[0], LayerPaths[Layer]);
+                }
+            }
+
+            ApplyListOp(List, Anchored, Layer);
+        }
+
+        return List;
+    }
+
+    // The specs at a node's site, strongest layer first
+    void GetSiteSpecs(const FUSDGraph& Graph, int32 NodeIndex, const FString& Path, TArray<FUSDOpinion>& OutOpinions) const
+    {
+        const FUSDNode& Node = Graph.Nodes[NodeIndex];
+        for (int32 Index = 0; Index < Stacks[Node.Stack].Layers.Size(); ++Index)
+        {
+            if (const FUSDSpec* Spec = FindStackSpec(Node.Stack, Index, Path))
+            {
+                const FUSDStackLayer& StackLayer = Stacks[Node.Stack].Layers[Index];
                 FUSDOpinion& Opinion = OutOpinions.Emplace();
                 Opinion.Spec   = Spec;
                 Opinion.Node   = NodeIndex;
                 Opinion.Layer  = StackLayer.Layer;
                 Opinion.Offset = Node.Offset + Node.Scale * StackLayer.Offset;
                 Opinion.Scale  = Node.Scale * StackLayer.Scale;
+            }
+        }
+    }
+
+    // ---- Tasks ----------------------------------------------------------------------------------------------------------------------
+
+    static bool IsImpliedTask(uint32 Type)
+    {
+        return Type == USDTask::EvalImpliedClasses || Type == USDTask::EvalImpliedSpecializes;
+    }
+
+    // Task::PriorityOrder: whether A is evaluated after B
+    static bool IsLowerPriority(const FUSDIndexer& Indexer, const FUSDTask& A, const FUSDTask& B)
+    {
+        if (A.Type != B.Type)
+        {
+            return A.Type > B.Type;
+        }
+
+        const FUSDGraph& Graph = *Indexer.Graph;
+        switch (A.Type)
+        {
+        case USDTask::EvalAncestralVariantAuthored:
+        case USDTask::EvalAncestralVariantFallback:
+        case USDTask::EvalNodeVariantAuthored:
+        case USDTask::EvalNodeVariantFallback:
+            if (A.Node != B.Node)
+            {
+                return CompareNodeStrength(Graph, A.Node, B.Node) == 1;
+            }
+
+            if (A.VariantSetPath != B.VariantSetPath)
+            {
+                return A.VariantSetPath.Compare(B.VariantSetPath) > 0;
+            }
+
+            return A.VariantSetNum > B.VariantSetNum;
+
+        case USDTask::EvalAncestralVariantNone:
+        case USDTask::EvalNodeVariantNone:
+            if (A.Node != B.Node)
+            {
+                return A.Node > B.Node;
+            }
+
+            if (A.VariantSetPath != B.VariantSetPath)
+            {
+                return A.VariantSetPath.Compare(B.VariantSetPath) > 0;
+            }
+
+            return A.VariantSetNum > B.VariantSetNum;
+
+        case USDTask::EvalImpliedClasses:
+        {
+            // Descendants before their ancestors, and otherwise the stronger first
+            const auto IsAncestor = [&Graph](int32 X, int32 Y)
+            {
+                for (; Graph.Nodes[Y].Arc != EUSDArc::Root; Y = Graph.Nodes[Y].Parent)
+                {
+                    if (X == Y)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            };
+
+            if (B.Node > A.Node && IsAncestor(A.Node, B.Node))
+            {
+                return true;
+            }
+
+            if (A.Node > B.Node && IsAncestor(B.Node, A.Node))
+            {
+                return false;
+            }
+
+            return CompareNodeStrength(Graph, A.Node, B.Node) == 1;
+        }
+
+        default:
+            return A.Node > B.Node;
+        }
+    }
+
+    static void AddTask(FUSDIndexer& Indexer, FUSDTask&& Task)
+    {
+        if (IsImpliedTask(Task.Type))
+        {
+            for (const FUSDTask& Queued : Indexer.Tasks)
+            {
+                if (Queued.Type == Task.Type && Queued.Node == Task.Node)
+                {
+                    return;
+                }
+            }
+        }
+
+        Indexer.Tasks.Add(::Move(Task));
+    }
+
+    static FUSDTask PopTask(FUSDIndexer& Indexer)
+    {
+        if (Indexer.Tasks.IsEmpty())
+        {
+            return FUSDTask();
+        }
+
+        int32 Best = 0;
+        for (int32 Index = 1; Index < Indexer.Tasks.Size(); ++Index)
+        {
+            if (IsLowerPriority(Indexer, Indexer.Tasks[Best], Indexer.Tasks[Index]))
+            {
+                Best = Index;
+            }
+        }
+
+        FUSDTask Task = ::Move(Indexer.Tasks[Best]);
+        Indexer.Tasks.RemoveAt(Best);
+        return Task;
+    }
+
+    // _ScanArcs: the arc tasks a node's site has fields for
+    uint32 ScanArcs(const FUSDIndexer& Indexer, int32 NodeIndex) const
+    {
+        uint32 Tasks = USDTask::All & ~(USDTask::EvalNodeRelocations | USDTask::EvalNodeInherits | USDTask::EvalNodeVariantSets | USDTask::EvalNodeReferences |
+                                        USDTask::EvalNodePayloads | USDTask::EvalNodeSpecializes);
+        const FUSDNode& Node = Indexer.Graph->Nodes[NodeIndex];
+        if (!CanContributeSpecs(Node) || !Node.bHasSpecs)
+        {
+            return Tasks;
+        }
+
+        for (int32 Index = 0; Index < Stacks[Node.Stack].Layers.Size(); ++Index)
+        {
+            const FUSDSpec* Spec = FindStackSpec(Node.Stack, Index, Node.Path);
+            if (!Spec)
+            {
+                continue;
+            }
+
+            Tasks |= USD::FindField(*Spec, TEXT("inheritPaths")) ? USDTask::EvalNodeInherits : USDTask::None;
+            Tasks |= USD::FindField(*Spec, TEXT("variantSetNames")) ? USDTask::EvalNodeVariantSets : USDTask::None;
+            Tasks |= USD::FindField(*Spec, TEXT("references")) ? USDTask::EvalNodeReferences : USDTask::None;
+            Tasks |= USD::FindField(*Spec, TEXT("payload")) ? USDTask::EvalNodePayloads : USDTask::None;
+            Tasks |= USD::FindField(*Spec, TEXT("specializes")) ? USDTask::EvalNodeSpecializes : USDTask::None;
+        }
+
+        return Tasks;
+    }
+
+    // _ScanAncestralArcs: whether a site's ancestors, those the node still contributes at, author variant sets
+    uint32 ScanAncestralArcs(const FUSDIndexer& Indexer, int32 NodeIndex) const
+    {
+        uint32 Tasks = USDTask::All & ~USDTask::EvalAncestralVariantSets;
+        const FUSDNode& Node = Indexer.Graph->Nodes[NodeIndex];
+        if (Node.Path == TEXT("/"))
+        {
+            return Tasks;
+        }
+
+        FString Path = GetParentPath(Node.Path);
+        if (Node.RestrictionDepth != 0)
+        {
+            for (int32 Count = CountPathElements(Path); Count >= Node.RestrictionDepth && Path != TEXT("/"); --Count)
+            {
+                Path = GetParentPath(Path);
+            }
+        }
+
+        for (; !Path.IsEmpty() && Path != TEXT("/"); Path = GetParentPath(Path))
+        {
+            if (HasField(Node.Stack, Path, TEXT("variantSetNames")))
+            {
+                Tasks |= USDTask::EvalAncestralVariantSets;
+            }
+        }
+
+        return Tasks;
+    }
+
+    void AddTasksForNodeRecursively(FUSDIndexer& Indexer, int32 NodeIndex, uint32 Tasks) const
+    {
+        const TArray<int32> Children = Indexer.Graph->Nodes[NodeIndex].Children;
+        for (int32 Child : Children)
+        {
+            AddTasksForNodeRecursively(Indexer, Child, Tasks);
+        }
+
+        if ((Tasks & USDTask::EvalImpliedRelocations) && Indexer.Graph->Nodes[NodeIndex].Arc != EUSDArc::Relocate)
+        {
+            Tasks &= ~USDTask::EvalImpliedRelocations;
+        }
+
+        Tasks &= ScanArcs(Indexer, NodeIndex);
+        if (Tasks & USDTask::AncestralVariants)
+        {
+            Tasks &= ScanAncestralArcs(Indexer, NodeIndex);
+        }
+
+        for (uint32 Type : { USDTask::EvalNodeVariantSets, USDTask::EvalAncestralVariantSets, USDTask::EvalNodeSpecializes, USDTask::EvalNodeInherits,
+                             USDTask::EvalNodePayloads, USDTask::EvalNodeReferences, USDTask::EvalNodeRelocations, USDTask::EvalImpliedRelocations })
+        {
+            if (Tasks & Type)
+            {
+                FUSDTask Task;
+                Task.Type = Type;
+                Task.Node = NodeIndex;
+                AddTask(Indexer, ::Move(Task));
+            }
+        }
+    }
+
+    void AddTasksForRootNode(FUSDIndexer& Indexer) const
+    {
+        uint32 Tasks = USDTask::All & ~USDTask::AncestralVariants;
+        if (!Indexer.bEvalVariants)
+        {
+            Tasks &= ~USDTask::Variants;
+        }
+
+        AddTasksForNodeRecursively(Indexer, 0, Tasks);
+    }
+
+    void AddTasksForNode(FUSDIndexer& Indexer, int32 NodeIndex, uint32 Tasks) const
+    {
+        const FUSDGraph& Graph = *Indexer.Graph;
+        if (Tasks & USDTask::EvalImpliedClasses)
+        {
+            if (IsClassBasedArc(Graph.Nodes[NodeIndex].Arc))
+            {
+                const int32 Start = FindStartingNodeForImpliedClasses(Graph, NodeIndex);
+                if (Start >= 0)
+                {
+                    FUSDTask Task;
+                    Task.Type = USDTask::EvalImpliedClasses;
+                    Task.Node = Start;
+                    AddTask(Indexer, ::Move(Task));
+                }
+            }
+            else if (HasClassBasedChild(Graph, NodeIndex))
+            {
+                FUSDTask Task;
+                Task.Type = USDTask::EvalImpliedClasses;
+                Task.Node = NodeIndex;
+                AddTask(Indexer, ::Move(Task));
+            }
+        }
+
+        if ((Tasks & USDTask::EvalImpliedSpecializes) && Indexer.bEvalImpliedSpecializes && HasSpecializesInSubtree(Graph, NodeIndex))
+        {
+            FUSDTask Task;
+            Task.Type = USDTask::EvalImpliedSpecializes;
+            Task.Node = NodeIndex;
+            AddTask(Indexer, ::Move(Task));
+        }
+
+        if (!Indexer.bEvalVariants)
+        {
+            Tasks &= ~USDTask::Variants;
+        }
+
+        AddTasksForNodeRecursively(Indexer, NodeIndex, Tasks);
+    }
+
+    // A new variant may author selections that settle sets which fell back, so those are tried again
+    static void RetryVariantTasks(FUSDIndexer& Indexer)
+    {
+        for (FUSDTask& Task : Indexer.Tasks)
+        {
+            if (Task.Type == USDTask::EvalNodeVariantFallback || Task.Type == USDTask::EvalNodeVariantNone)
+            {
+                Task.Type = USDTask::EvalNodeVariantAuthored;
+            }
+            else if (Task.Type == USDTask::EvalAncestralVariantFallback || Task.Type == USDTask::EvalAncestralVariantNone)
+            {
+                Task.Type = USDTask::EvalAncestralVariantAuthored;
+            }
+        }
+    }
+
+    bool RunTasks(FUSDIndexer& Indexer)
+    {
+        for (FUSDTask Task = PopTask(Indexer); Task.Type != USDTask::None; Task = PopTask(Indexer))
+        {
+            if (!Error.IsEmpty())
+            {
+                return false;
+            }
+
+            switch (Task.Type)
+            {
+            case USDTask::EvalNodeReferences:
+                EvalRefOrPayloadArcs(Indexer, Task.Node, EUSDArc::Reference);
+                break;
+            case USDTask::EvalNodePayloads:
+                EvalRefOrPayloadArcs(Indexer, Task.Node, EUSDArc::Payload);
+                break;
+            case USDTask::EvalNodeInherits:
+                EvalClassBasedArcs(Indexer, Task.Node, EUSDArc::Inherit);
+                break;
+            case USDTask::EvalNodeSpecializes:
+                EvalClassBasedArcs(Indexer, Task.Node, EUSDArc::Specialize);
+                break;
+            case USDTask::EvalImpliedClasses:
+                EvalImpliedClasses(Indexer, Task.Node);
+                break;
+            case USDTask::EvalImpliedSpecializes:
+                if (Indexer.Graph->Nodes[Task.Node].Parent >= 0)
+                {
+                    PropagateSpecializesToRoot(Indexer, Task.Node);
+                }
+
+                break;
+            case USDTask::EvalNodeVariantSets:
+                if (CanContributeSpecs(Indexer.Graph->Nodes[Task.Node]))
+                {
+                    EvalVariantSetsAtSite(Indexer, Task.Node, Indexer.Graph->Nodes[Task.Node].Path, false);
+                }
+
+                break;
+            case USDTask::EvalAncestralVariantSets:
+                EvalAncestralVariantSets(Indexer, Task.Node);
+                break;
+            case USDTask::EvalNodeVariantAuthored:
+            case USDTask::EvalAncestralVariantAuthored:
+                EvalAuthoredVariant(Indexer, Task, Task.Type == USDTask::EvalAncestralVariantAuthored);
+                break;
+            case USDTask::EvalNodeVariantFallback:
+            case USDTask::EvalAncestralVariantFallback:
+                EvalFallbackVariant(Indexer, Task, Task.Type == USDTask::EvalAncestralVariantFallback);
+                break;
+            default:
+                break;
+            }
+        }
+
+        return Error.IsEmpty();
+    }
+
+    // ---- Arcs -----------------------------------------------------------------------------------------------------------------------
+
+    // _CheckForCycle: an arc to a site at, above or below one the index already reaches through the chain of nodes and frames above
+    // the new node's parent; variants never make one, and nor do implied classes under a relocation
+    bool IsCycle(const FUSDIndexer& Indexer, int32 Parent, int32 Origin, EUSDArc Arc, int32 Stack, const FString& Path) const
+    {
+        if (IsClassBasedArc(Arc) && Parent != Origin)
+        {
+            FUSDFrameIterator It = { Indexer.Graph, Parent, Indexer.PreviousFrame };
+            while (It.Node >= 0 && IsClassBasedArc(It.GetArcType()))
+            {
+                It.Next();
+            }
+
+            if (It.Node >= 0 && It.GetArcType() == EUSDArc::Relocate)
+            {
+                return false;
+            }
+        }
+
+        if (Arc == EUSDArc::Variant)
+        {
+            return false;
+        }
+
+        FString ChildPath = Path;
+        for (FUSDFrameIterator It = { Indexer.Graph, Parent, Indexer.PreviousFrame }; It.Node >= 0; It.NextFrame())
+        {
+            for (int32 Node = It.Node; Node >= 0; Node = It.Graph->Nodes[Node].Parent)
+            {
+                const FUSDNode& Ancestor = It.Graph->Nodes[Node];
+                if (Ancestor.Stack == Stack && (HasPathPrefix(Ancestor.Path, ChildPath) || HasPathPrefix(ChildPath, Ancestor.Path)))
+                {
+                    return true;
+                }
+            }
+
+            if (It.Frame)
+            {
+                const FString& Current = It.Graph->Nodes[0].Path;
+                ChildPath = Current == ChildPath ? It.Frame->RequestedPath : ReplacePrefix(It.Frame->RequestedPath, Current, ChildPath);
+            }
+        }
+
+        return false;
+    }
+
+    // A non-inert node for the site already in the index, or in those of the frames above it
+    static bool IsDuplicate(const FUSDIndexer& Indexer, int32 Parent, int32 Stack, const FString& Path)
+    {
+        FString SitePath = Path;
+        for (FUSDFrameIterator It = { Indexer.Graph, Parent, Indexer.PreviousFrame }; It.Node >= 0; It.NextFrame())
+        {
+            if (FindNodeUsingSite(*It.Graph, Stack, SitePath) >= 0)
+            {
+                return true;
+            }
+
+            if (It.Frame)
+            {
+                SitePath = ReplacePrefix(It.Frame->RequestedPath, It.Graph->Nodes[0].Path, SitePath);
+            }
+        }
+
+        return false;
+    }
+
+    static void SetArc(FUSDGraph& Graph, FUSDNode& Node, const FUSDArcDesc& Arc)
+    {
+        const FUSDNode& Parent = Graph.Nodes[Arc.Parent];
+        Node.Arc            = Arc.Type;
+        Node.Parent         = Arc.Parent;
+        Node.Origin         = Arc.Origin;
+        Node.NamespaceDepth = Arc.NamespaceDepth;
+        Node.SiblingNum     = Arc.SiblingNum;
+        Node.MapToParent    = Arc.MapToParent;
+        Node.ParentOffset   = Arc.Offset;
+        Node.ParentScale    = Arc.Scale;
+        Node.MapToRoot      = Parent.MapToRoot.Compose(Arc.MapToParent);
+        Node.Offset         = Parent.Offset + Parent.Scale * Arc.Offset;
+        Node.Scale          = Parent.Scale * Arc.Scale;
+    }
+
+    static int32 InsertChildNode(FUSDGraph& Graph, int32 Stack, const FString& Path, const FUSDArcDesc& Arc)
+    {
+        FUSDNode Node;
+        Node.Stack = Stack;
+        Node.Path  = Path;
+        SetArc(Graph, Node, Arc);
+        Graph.Nodes.Add(::Move(Node));
+        const int32 NodeIndex = Graph.Nodes.Size() - 1;
+        InsertInStrengthOrder(Graph, Arc.Parent, NodeIndex);
+        return NodeIndex;
+    }
+
+    // A site's index put under a node: its root takes the arc and everything under it maps on through it
+    static int32 InsertChildSubgraph(FUSDGraph& Graph, FUSDGraph&& Subgraph, const FUSDArcDesc& Arc)
+    {
+        const int32 Base = Graph.Nodes.Size();
+        for (int32 Index = 0; Index < Subgraph.Nodes.Size(); ++Index)
+        {
+            FUSDNode Node = ::Move(Subgraph.Nodes[Index]);
+            for (int32& Child : Node.Children)
+            {
+                Child += Base;
+            }
+
+            if (Index == 0)
+            {
+                SetArc(Graph, Node, Arc);
+            }
+            else
+            {
+                const FUSDNode& Root = Graph.Nodes[Base];
+                Node.Parent   += Base;
+                Node.Origin    = Node.Origin >= 0 ? Node.Origin + Base : -1;
+                Node.MapToRoot = Root.MapToRoot.Compose(Node.MapToRoot);
+                Node.Offset    = Root.Offset + Root.Scale * Node.Offset;
+                Node.Scale     = Root.Scale * Node.Scale;
+            }
+
+            Graph.Nodes.Add(::Move(Node));
+        }
+
+        InsertInStrengthOrder(Graph, Arc.Parent, Base);
+        return Base;
+    }
+
+    // _AddArc: a new node under Parent for the site, with its ancestral opinions built in a prim index of their own when asked, and tasks
+    // queued for everything it brings
+    int32 AddArc(FUSDIndexer& Indexer, EUSDArc Type, int32 Parent, int32 Origin, int32 Stack, const FString& Path, const FUSDMapFunction& Map, double Offset, double Scale,
+                 int32 SiblingNum, int32 NamespaceDepth, FUSDArcOptions ArcOptions)
+    {
+        FUSDGraph& Graph = *Indexer.Graph;
+        if (IsCycle(Indexer, Parent, Origin, Type, Stack, Path))
+        {
+            Warn(FString::Printf(TEXT("an arc to %s in %s makes a cycle, so it's skipped"), *Path, *LayerPaths[Stacks[Stack].Layers[0].Layer]));
+            return -1;
+        }
+
+        ArcOptions.bSkipDuplicates = ArcOptions.bSkipDuplicates || (Indexer.PreviousFrame && Indexer.PreviousFrame->bSkipDuplicateNodes);
+        if (ArcOptions.bSkipDuplicates && IsDuplicate(Indexer, Parent, Stack, Path))
+        {
+            return -1;
+        }
+
+        if (Graph.Nodes.Size() >= MaxIndexNodes)
+        {
+            Fail(FString::Printf(TEXT("a prim's composition has more than %d arcs"), MaxIndexNodes));
+            return -1;
+        }
+
+        FUSDArcDesc Arc;
+        Arc.Type           = Type;
+        Arc.Parent         = Parent;
+        Arc.Origin         = Origin;
+        Arc.MapToParent    = Map;
+        Arc.Offset         = Offset;
+        Arc.Scale          = Scale;
+        Arc.NamespaceDepth = NamespaceDepth;
+        Arc.SiblingNum     = SiblingNum;
+
+        int32 NodeIndex = -1;
+        if (!ArcOptions.bIncludeAncestral)
+        {
+            NodeIndex = InsertChildNode(Graph, Stack, Path, Arc);
+            if (!ArcOptions.bContributes)
+            {
+                SetInert(Graph, NodeIndex, true);
+                Graph.Nodes[NodeIndex].RestrictionDepth = 1;
+            }
+
+            Graph.Nodes[NodeIndex].bHasSpecs = HasSpecs(Stack, Path);
+        }
+        else
+        {
+            FUSDFrame Frame;
+            Frame.Previous            = Indexer.PreviousFrame;
+            Frame.RequestedStack      = Stack;
+            Frame.RequestedPath       = Path;
+            Frame.ParentGraph         = &Graph;
+            Frame.ParentNode          = Parent;
+            Frame.ArcType             = Type;
+            Frame.bSkipDuplicateNodes = ArcOptions.bSkipDuplicates;
+
+            FUSDGraph Subgraph;
+            if (!BuildPrimIndex(Stack, Path, &Frame, false, false, ArcOptions.bContributes, Subgraph))
+            {
+                return -1;
+            }
+
+            if (Graph.Nodes.Size() + Subgraph.Nodes.Size() > MaxIndexNodes)
+            {
+                Fail(FString::Printf(TEXT("a prim's composition has more than %d arcs"), MaxIndexNodes));
+                return -1;
+            }
+
+            NodeIndex = InsertChildSubgraph(Graph, ::Move(Subgraph), Arc);
+        }
+
+        if (ArcOptions.bCopyAncestorFlag)
+        {
+            Graph.Nodes[NodeIndex].bDueToAncestor = Graph.Nodes[Origin].bDueToAncestor;
+            Graph.Nodes[NodeIndex].bDirect        = Graph.Nodes[Origin].bDirect;
+            Graph.Nodes[NodeIndex].bAncestral     = Graph.Nodes[Origin].bAncestral;
+        }
+        else
+        {
+            Graph.Nodes[NodeIndex].bDirect    = true;
+            Graph.Nodes[NodeIndex].bAncestral = Graph.Nodes[Parent].bAncestral;
+        }
+
+        // A subtree built for the arc's ancestral opinions depends directly on this prim as a whole
+        if (ArcOptions.bIncludeAncestral && !Indexer.PreviousFrame)
+        {
+            TArray<int32> Subtree;
+            AppendStrengthOrder(Graph, NodeIndex, Subtree);
+            for (int32 Node : Subtree)
+            {
+                Graph.Nodes[Node].bDirect    = Graph.Nodes[NodeIndex].bDirect || Graph.Nodes[Node].bDirect;
+                Graph.Nodes[Node].bAncestral = Graph.Nodes[NodeIndex].bAncestral || Graph.Nodes[Node].bAncestral;
+            }
+        }
+
+        uint32 Tasks = ArcOptions.Tasks;
+        if (ArcOptions.bIncludeAncestral)
+        {
+            Tasks &= ~USDTask::ExpressedArcs;
+        }
+
+        if (!(Indexer.bEvalVariants && ArcOptions.bIncludeAncestral))
+        {
+            Tasks &= ~USDTask::AncestralVariants;
+        }
+
+        if (!ArcOptions.bIncludeAncestral)
+        {
+            Tasks &= ~USDTask::EvalImpliedSpecializes;
+        }
+
+        AddTasksForNode(Indexer, NodeIndex, Tasks);
+        if (Graph.Nodes[NodeIndex].Path == TEXT("/"))
+        {
+            InertSubtree(Graph, NodeIndex);
+        }
+
+        return NodeIndex;
+    }
+
+    int32 AddArc(FUSDIndexer& Indexer, EUSDArc Type, int32 Parent, int32 Origin, int32 Stack, const FString& Path, const FUSDMapFunction& Map, int32 SiblingNum,
+                 FUSDArcOptions ArcOptions = FUSDArcOptions())
+    {
+        const int32 NamespaceDepth = CountNonVariantElements(Indexer.Graph->Nodes[Parent].Path);
+        return AddArc(Indexer, Type, Parent, Origin, Stack, Path, Map, 0.0, 1.0, SiblingNum, NamespaceDepth, ArcOptions);
+    }
+
+    // Pcp_BuildPrimIndex for a site an arc reaches: its ancestors' index first, carried down to it, then its own arcs, without the
+    // variants and implied specializes the index it joins evaluates
+    bool BuildPrimIndex(int32 Stack, const FString& Path, FUSDFrame* Frame, bool bEvalImpliedSpecializes, bool bEvalVariants, bool bRootContributes, FUSDGraph& OutGraph)
+    {
+        if (Path == TEXT("/") || IsVariantSelectionPath(Path))
+        {
+            OutGraph = FUSDGraph();
+            FUSDNode& Root = OutGraph.Nodes.Emplace();
+            Root.Stack     = Stack;
+            Root.Path      = Path;
+            Root.bHasSpecs = HasSpecs(Stack, Path);
+            if (Path == TEXT("/"))
+            {
+                return true;
+            }
+
+            SetInert(OutGraph, 0, !bRootContributes);
+        }
+        else
+        {
+            if (!BuildPrimIndex(Stack, GetParentPath(Path), Frame, bEvalImpliedSpecializes, bEvalVariants, true, OutGraph))
+            {
+                return false;
+            }
+
+            // A site under an instance sees what the instance's arcs bring, as the instance's own descendants do
+            if (IsInstanceableIndex(OutGraph))
+            {
+                DisableNonInstanceableNodes(OutGraph, 0);
+            }
+
+            AppendChildName(OutGraph, Path);
+            if (!bRootContributes)
+            {
+                SetInert(OutGraph, 0, true);
+            }
+        }
+
+        FUSDIndexer Indexer;
+        Indexer.Graph                   = &OutGraph;
+        Indexer.PreviousFrame           = Frame;
+        Indexer.bEvalImpliedSpecializes = bEvalImpliedSpecializes;
+        Indexer.bEvalVariants           = bEvalVariants;
+        AddTasksForRootNode(Indexer);
+        return RunTasks(Indexer);
+    }
+
+    // The graph of a prim's parent moved down to the prim: every site gets the child's name, and only nodes with specs keep looking for them
+    void AppendChildName(FUSDGraph& Graph, const FString& ChildPath) const
+    {
+        const FString ParentPath = GetParentPath(ChildPath);
+        const FString Name       = GetPathName(ChildPath);
+        for (int32 Index = 0; Index < Graph.Nodes.Size(); ++Index)
+        {
+            FUSDNode& Node = Graph.Nodes[Index];
+            Node.Path = Node.Path == ParentPath ? ChildPath : GetChildPath(Node.Path, Name);
+            if (Node.bHasSpecs)
+            {
+                Node.bHasSpecs = HasSpecs(Node.Stack, Node.Path);
+            }
+
+            if (Index != 0)
+            {
+                Node.bDueToAncestor = true;
+                Node.bDirect        = false;
+                Node.bAncestral     = true;
+            }
+        }
+    }
+
+    // ---- References and payloads ----------------------------------------------------------------------------------------------------
+
+    // _EvalRefOrPayloadArcs: each reference or payload a node's site composes, to its prim or the layer's default prim, with its offset, that
+    // of the layer authoring it and the ratio of their rates
+    void EvalRefOrPayloadArcs(FUSDIndexer& Indexer, int32 NodeIndex, EUSDArc Arc)
+    {
+        const FUSDNode Node = Indexer.Graph->Nodes[NodeIndex];
+        if (!CanContributeSpecs(Node))
+        {
+            return;
+        }
+
+        const TArray<FUSDListItem> Items = ComposeSiteList(Node.Stack, Node.Path, Arc == EUSDArc::Reference ? TEXT("references") : TEXT("payload"));
+        for (int32 Index = 0; Index < Items.Size(); ++Index)
+        {
+            const FUSDValue& Item  = Items[Index].Value;
+            const FString&   Asset = Item.Strings[0];
+            FString          Prim  = Item.Strings[1];
+            if (!Prim.IsEmpty() && (Prim[0] != '/' || ContainsVariantSelection(Prim) || Prim.FindChar('.') >= 0))
+            {
+                Warn(FString::Printf(TEXT("%s names %s, which isn't a prim path, so it's skipped"), *Node.Path, *Prim));
+                continue;
+            }
+
+            double Offset = GetDouble(Item, 0);
+            double Scale  = GetDouble(Item, 1);
+            const bool bInternal = Asset.IsEmpty();
+            if (Scale <= 0.0 || !std::isfinite(Scale) || !std::isfinite(Offset))
+            {
+                Warn(FString::Printf(TEXT("%s has an arc offset that can't be inverted, so it's ignored"), *Node.Path));
+                Offset = 0.0;
+                Scale  = 1.0;
+            }
+            else if (!bInternal)
+            {
+                for (const FUSDStackLayer& StackLayer : Stacks[Node.Stack].Layers)
+                {
+                    if (StackLayer.Layer == Items[Index].Layer)
+                    {
+                        Offset = StackLayer.Offset + StackLayer.Scale * Offset;
+                        Scale  = StackLayer.Scale * Scale;
+                        break;
+                    }
+                }
+            }
+
+            int32 Stack = Node.Stack;
+            if (!bInternal)
+            {
+                const int32 Layer = LoadLayer(ResolveAssetPath(Items[Index].Layer, Asset));
+                if (Layer < 0)
+                {
+                    continue;
+                }
+
+                Stack = GetLayerStack(Layer);
+                const double SourceRate = GetTimeCodesPerSecond(Items[Index].Layer);
+                const double TargetRate = Stacks[Stack].TimeCodesPerSecond;
+                Scale *= SourceRate != TargetRate ? SourceRate / TargetRate : 1.0;
+            }
+
+            if (Prim.IsEmpty())
+            {
+                const FUSDSpec*  Root    = USD::FindSpec(*Layers[Stacks[Stack].Layers[0].Layer], FString(TEXT("/")));
+                const FUSDValue* Default = Root ? USD::FindField(*Root, TEXT("defaultPrim")) : nullptr;
+                if (!Default || Default->Strings.IsEmpty() || Default->Strings[0].IsEmpty())
+                {
+                    Warn(FString::Printf(TEXT("%s has no defaultPrim for the reference from %s"), *LayerPaths[Stacks[Stack].Layers[0].Layer], *Node.Path));
+                    continue;
+                }
+
+                Prim = Default->Strings[0].StartsWith(TEXT("/")) ? Default->Strings[0] : FString(TEXT("/")) + Default->Strings[0];
+            }
+
+            // A reference maps only its prim, an internal one the rest of namespace too
+            FUSDMapFunction Map = FUSDMapFunction::Create(Prim, StripVariantSelections(Node.Path));
+            if (bInternal)
+            {
+                Map = Map.AddRootIdentity();
+            }
+
+            FUSDArcOptions ArcOptions;
+            ArcOptions.bIncludeAncestral = !IsRootPrimPath(Prim);
+            AddArc(Indexer, Arc, NodeIndex, NodeIndex, Stack, Prim, Map, Offset, Scale, Index, CountNonVariantElements(Node.Path), ArcOptions);
+            if (!Error.IsEmpty())
+            {
+                return;
+            }
+        }
+    }
+
+    // ---- Inherits, specializes and implied classes ----------------------------------------------------------------------------------
+
+    void EvalClassBasedArcs(FUSDIndexer& Indexer, int32 NodeIndex, EUSDArc Arc)
+    {
+        const FUSDNode Node = Indexer.Graph->Nodes[NodeIndex];
+        if (!CanContributeSpecs(Node))
+        {
+            return;
+        }
+
+        const TArray<FUSDListItem> Items = ComposeSiteList(Node.Stack, Node.Path, Arc == EUSDArc::Inherit ? TEXT("inheritPaths") : TEXT("specializes"));
+        for (int32 Index = 0; Index < Items.Size(); ++Index)
+        {
+            const FString& Path = Items[Index].Value.Strings[0];
+            if (Path.IsEmpty() || Path[0] != '/' || Path == TEXT("/") || ContainsVariantSelection(Path) || Path.FindChar('.') >= 0)
+            {
+                Warn(FString::Printf(TEXT("%s names %s, which isn't a prim path, so it's skipped"), *Node.Path, *Path));
+                continue;
+            }
+
+            // A class arc maps the class to the instance, and every other path to itself
+            const FUSDMapFunction Map = FUSDMapFunction::Create(Path, StripVariantSelections(Node.Path)).AddRootIdentity();
+            AddClassBasedArc(Indexer, Path, Arc, NodeIndex, NodeIndex, Map, Index, -1, FString());
+            if (!Error.IsEmpty())
+            {
+                return;
+            }
+        }
+    }
+
+    // _AddClassBasedArc: an inherit or specializes arc, unless the parent already has one to the site; a specializes arc below the root
+    // is an inert placeholder whose copy at the root carries its opinions, as specializes are weaker than everything else
+    int32 AddClassBasedArc(FUSDIndexer& Indexer, const FString& InheritPath, EUSDArc Arc, int32 Parent, int32 Origin, const FUSDMapFunction& Map, int32 SiblingNum,
+                           int32 IgnoreStack, const FString& IgnorePath)
+    {
+        FUSDGraph& Graph = *Indexer.Graph;
+        if (InheritPath.IsEmpty())
+        {
+            return -1;
+        }
+
+        const int32 ParentStack = Graph.Nodes[Parent].Stack;
+        const int32 Existing    = FindMatchingChild(Graph, Parent, ParentStack, InheritPath);
+        if (Existing >= 0)
+        {
+            // For a specializes arc implied to the root, the one with the stronger origin is kept
+            const bool bImpliedToRoot = Arc == EUSDArc::Specialize && Parent == 0 && Graph.Nodes[0].Arc == EUSDArc::Root && Parent != Origin;
+            if (!bImpliedToRoot || CompareNodeStrength(Graph, Origin, Graph.Nodes[Existing].Origin) != -1)
+            {
+                return Existing;
+            }
+
+            InertSubtree(Graph, Existing);
+        }
+
+        FUSDArcOptions ArcOptions;
+        if (Arc == EUSDArc::Specialize && (Parent != 0 || Indexer.PreviousFrame))
+        {
+            ArcOptions.bContributes      = false;
+            ArcOptions.bIncludeAncestral = false;
+            ArcOptions.Tasks             = USDTask::None;
+            const int32 Placeholder = AddArc(Indexer, Arc, Parent, Origin, ParentStack, InheritPath, Map, SiblingNum, ArcOptions);
+            if (!Indexer.PreviousFrame && Placeholder >= 0)
+            {
+                const int32 Propagated = PropagateNodeToRoot(Indexer, Placeholder);
+                if (Propagated >= 0 && Graph.Nodes[Propagated].Origin != Placeholder)
+                {
+                    AddTasksForNode(Indexer, Placeholder, USDTask::EvalImpliedClasses);
+                }
+
+                return Propagated;
+            }
+
+            return Placeholder;
+        }
+
+        // An implied arc that maps back to its parent, or to the site it's implied from, only carries the class on up
+        ArcOptions.bContributes      = InheritPath != Graph.Nodes[Parent].Path && !(ParentStack == IgnoreStack && InheritPath == IgnorePath);
+        ArcOptions.bSkipDuplicates   = ArcOptions.bContributes;
+        ArcOptions.bIncludeAncestral = ArcOptions.bContributes && !IsRootPrimPath(InheritPath);
+        return AddArc(Indexer, Arc, Parent, Origin, ParentStack, InheritPath, Map, SiblingNum, ArcOptions);
+    }
+
+    // _PropagateNodeToRoot: a copy of a specializes node under the root, mapped there directly
+    int32 PropagateNodeToRoot(FUSDIndexer& Indexer, int32 Source)
+    {
+        const FUSDNode Node     = Indexer.Graph->Nodes[Source];
+        const int32    Existing = FindMatchingChild(*Indexer.Graph, 0, Node.Stack, Node.Path);
+        if (Existing >= 0)
+        {
+            return Existing;
+        }
+
+        FUSDArcOptions ArcOptions;
+        ArcOptions.bSkipDuplicates   = true;
+        ArcOptions.bIncludeAncestral = !IsRootPrimPath(Node.Path);
+        ArcOptions.bCopyAncestorFlag = true;
+        const int32 NamespaceDepth = CountNonVariantElements(Indexer.Graph->Nodes[0].Path);
+        return AddArc(Indexer, Node.Arc, 0, Source, Node.Stack, Node.Path, Node.MapToRoot, Node.Offset, Node.Scale, Node.SiblingNum, NamespaceDepth, ArcOptions);
+    }
+
+    // _EvalImpliedSpecializes: every specializes node under a node copied to the root
+    void PropagateSpecializesToRoot(FUSDIndexer& Indexer, int32 NodeIndex)
+    {
+        const FUSDNode& Node   = Indexer.Graph->Nodes[NodeIndex];
+        const int32     Parent = Node.Parent;
+        if (Parent >= 0 && Node.Origin != Parent && Indexer.Graph->Nodes[Parent].Arc == EUSDArc::Relocate && Indexer.Graph->Nodes[Parent].Stack == Node.Stack &&
+            Indexer.Graph->Nodes[Parent].Path == Node.Path)
+        {
+            return;
+        }
+
+        if (Node.Arc == EUSDArc::Specialize)
+        {
+            PropagateNodeToRoot(Indexer, NodeIndex);
+        }
+
+        const TArray<int32> Children = Indexer.Graph->Nodes[NodeIndex].Children;
+        for (int32 Child : Children)
+        {
+            PropagateSpecializesToRoot(Indexer, Child);
+        }
+    }
+
+    // _EvalImpliedClasses: the class arcs under a node implied on its parent, across the arc between them with the root identity added, so
+    // the parent's layer stack can override the classes the node's inherits
+    void EvalImpliedClasses(FUSDIndexer& Indexer, int32 NodeIndex)
+    {
+        const FUSDGraph& Graph = *Indexer.Graph;
+        if (Graph.Nodes[NodeIndex].Parent < 0 || !HasClassBasedChild(Graph, NodeIndex))
+        {
+            return;
+        }
+
+        const FUSDMapFunction Transfer = Graph.Nodes[NodeIndex].MapToParent.AddRootIdentity();
+        EvalImpliedClassTree(Indexer, Graph.Nodes[NodeIndex].Parent, NodeIndex, Transfer, true);
+    }
+
+    void EvalImpliedClassTree(FUSDIndexer& Indexer, int32 Destination, int32 Source, const FUSDMapFunction& Transfer, bool bSourceIsStartOfTree)
+    {
+        FUSDGraph& Graph = *Indexer.Graph;
+        if (Graph.Nodes[Destination].Arc == EUSDArc::Relocate)
+        {
+            const FUSDMapFunction Composed = Graph.Nodes[Destination].MapToParent.AddRootIdentity().Compose(Transfer);
+            EvalImpliedClassTree(Indexer, Graph.Nodes[Destination].Parent, Source, Composed, bSourceIsStartOfTree);
+            FUSDTask Task;
+            Task.Type = USDTask::EvalImpliedClasses;
+            Task.Node = Destination;
+            AddTask(Indexer, ::Move(Task));
+            return;
+        }
+
+        const int32         Propagated     = GetPropagatedSpecializes(Graph, Source);
+        const TArray<int32> SourceChildren = Graph.Nodes[Propagated >= 0 ? Propagated : Source].Children;
+        for (int32 SourceChild : SourceChildren)
+        {
+            const FUSDNode Child = Graph.Nodes[SourceChild];
+            if (!IsClassBasedArc(Child.Arc))
+            {
+                continue;
+            }
+
+            // The class the source itself inherits continues the chain the destination already has
+            if (bSourceIsStartOfTree && IsClassBasedArc(Graph.Nodes[Source].Arc) &&
+                GetDepthBelowIntroduction(Graph, Source) == GetDepthBelowIntroduction(Graph, SourceChild))
+            {
+                continue;
+            }
+
+            const FUSDMapFunction ClassMap = FUSDMapFunction::ImpliedClass(Transfer, Child.MapToParent);
+            int32 DestinationChild = -1;
+            for (int32 Existing : Graph.Nodes[Destination].Children)
+            {
+                if (Graph.Nodes[Existing].Origin == SourceChild && !IsPropagatedSpecializes(Graph, Existing))
+                {
+                    DestinationChild = Existing;
+                    break;
+                }
+            }
+
+            if (DestinationChild < 0)
+            {
+                const FString InheritPath = DetermineInheritPath(Graph.Nodes[Destination].Path, Child.Path, Transfer);
+                DestinationChild = AddClassBasedArc(Indexer, InheritPath, Child.Arc, Destination, SourceChild, ClassMap, Child.SiblingNum, Child.Stack, Child.Path);
+                if (!Error.IsEmpty())
+                {
+                    return;
+                }
+            }
+
+            if (DestinationChild >= 0 && HasClassBasedChild(Graph, SourceChild))
+            {
+                const int32 PropagatedChild = GetPropagatedSpecializes(Graph, DestinationChild);
+                EvalImpliedClassTree(Indexer, PropagatedChild >= 0 ? PropagatedChild : DestinationChild, SourceChild, Transfer, false);
+            }
+        }
+    }
+
+    // _DetermineInheritPath: the class's path carried across to the destination, with the destination's variant selections put back
+    static FString DetermineInheritPath(const FString& DestinationParentPath, const FString& SourceChildPath, const FUSDMapFunction& Transfer)
+    {
+        const FString Mapped = Transfer.MapSourceToTarget(StripVariantSelections(SourceChildPath));
+        if (Mapped.IsEmpty() || !ContainsVariantSelection(DestinationParentPath))
+        {
+            return Mapped;
+        }
+
+        FString VariantPath = DestinationParentPath;
+        while (!VariantPath.IsEmpty() && !IsVariantSelectionPath(VariantPath))
+        {
+            VariantPath = GetParentPath(VariantPath);
+        }
+
+        const FString Stripped = StripVariantSelections(VariantPath);
+        return HasPathPrefix(Mapped, Stripped) ? ReplacePrefix(Mapped, Stripped, VariantPath) : Mapped;
+    }
+
+    // ---- Variants -------------------------------------------------------------------------------------------------------------------
+
+    void EvalVariantSetsAtSite(FUSDIndexer& Indexer, int32 NodeIndex, const FString& SitePath, bool bAncestral)
+    {
+        const TArray<FUSDListItem> Sets = ComposeSiteList(Indexer.Graph->Nodes[NodeIndex].Stack, SitePath, TEXT("variantSetNames"));
+        for (int32 Index = 0; Index < Sets.Size(); ++Index)
+        {
+            FUSDTask Task;
+            Task.Type           = bAncestral ? USDTask::EvalAncestralVariantAuthored : USDTask::EvalNodeVariantAuthored;
+            Task.Node           = NodeIndex;
+            Task.VariantSetPath = SitePath;
+            Task.VariantSetName = Sets[Index].Value.Strings[0];
+            Task.VariantSetNum  = Index;
+            AddTask(Indexer, ::Move(Task));
+        }
+    }
+
+    void EvalAncestralVariantSets(FUSDIndexer& Indexer, int32 NodeIndex)
+    {
+        const FUSDNode Node = Indexer.Graph->Nodes[NodeIndex];
+        for (FString Path = GetParentPath(Node.Path); !Path.IsEmpty() && Path != TEXT("/"); Path = GetParentPath(Path))
+        {
+            if (!CanContributeAncestralOpinions(Node, Path))
+            {
+                continue;
+            }
+
+            EvalVariantSetsAtSite(Indexer, NodeIndex, Path, true);
+            if (IsVariantSelectionPath(Path))
+            {
+                break;
+            }
+        }
+    }
+
+    // Pcp_TranslatePathFromNodeToRootOrClosestNode: a path carried up toward the root as far as the arcs map it
+    static void TranslateToRootOrClosest(const FUSDGraph& Graph, int32 NodeIndex, const FString& Path, int32& OutNode, FString& OutPath)
+    {
+        OutNode = NodeIndex;
+        OutPath = Path;
+        if (Graph.Nodes[NodeIndex].Parent < 0)
+        {
+            return;
+        }
+
+        OutPath = StripVariantSelections(Path);
+        const FString AtRoot = Graph.Nodes[NodeIndex].MapToRoot.MapSourceToTarget(OutPath);
+        if (!AtRoot.IsEmpty())
+        {
+            OutNode = 0;
+            OutPath = AtRoot;
+        }
+        else
+        {
+            while (Graph.Nodes[OutNode].Parent >= 0)
+            {
+                const FString InParent = Graph.Nodes[OutNode].MapToParent.MapSourceToTarget(OutPath);
+                if (InParent.IsEmpty())
+                {
+                    break;
+                }
+
+                OutNode = Graph.Nodes[OutNode].Parent;
+                OutPath = InParent;
+            }
+        }
+
+        const FString Introduction = GetPathAtIntroduction(Graph, OutNode);
+        if (ContainsVariantSelection(Introduction))
+        {
+            OutPath = ReplacePrefix(OutPath, StripVariantSelections(Introduction), Introduction);
+        }
+    }
+
+    // Each node under Start in strength order with the path carried into its namespace, as Pcp_TraversalCache walks them; Visit returns
+    // false to stop, and a node the path doesn't reach is passed over with its subtree
+    template <typename VisitorType>
+    static bool TraverseWithPaths(const FUSDGraph& Graph, int32 NodeIndex, const FString& PathInNode, VisitorType&& Visit)
+    {
+        if (PathInNode.IsEmpty())
+        {
+            return true;
+        }
+
+        if (!Visit(NodeIndex, PathInNode))
+        {
+            return false;
+        }
+
+        for (int32 Child : Graph.Nodes[NodeIndex].Children)
+        {
+            if (!TraverseWithPaths(Graph, Child, Graph.Nodes[Child].MapToParent.MapTargetToSource(PathInNode), Visit))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // The selection that wins for a variant set at a node's site: the import's own, a variant node already chosen for it, or the strongest
+    // authored one across the nodes the path reaches
+    FString ComposeVariantSelection(const FUSDGraph& Graph, int32 NodeIndex, const FString& PathInNode, const FString& SetName) const
+    {
+        if (const FString* Chosen = Options.VariantSelections.Find(SetName))
+        {
+            return *Chosen;
+        }
+
+        int32   Start     = 0;
+        FString StartPath;
+        TranslateToRootOrClosest(Graph, NodeIndex, PathInNode, Start, StartPath);
+
+        FString Selection;
+        bool    bFound = false;
+        TraverseWithPaths(Graph, Start, StartPath, [&](int32 Node, const FString& Path)
+        {
+            if (Graph.Nodes[Node].Arc == EUSDArc::Variant)
+            {
+                const FString Introduction = GetPathAtIntroduction(Graph, Node);
+                FString Set;
+                FString Chosen;
+                GetVariantSelection(Introduction, Set, Chosen);
+                if (Set == SetName && GetPrimPath(Introduction) == Path)
+                {
+                    Selection = Chosen;
+                    bFound    = true;
+                    return false;
+                }
+            }
+
+            return true;
+        });
+
+        if (bFound)
+        {
+            return Selection;
+        }
+
+        TraverseWithPaths(Graph, Start, StartPath, [&](int32 Node, const FString& Path)
+        {
+            const FUSDNode& Site = Graph.Nodes[Node];
+            if (!CanContributeAncestralOpinions(Site, Path))
+            {
+                return true;
+            }
+
+            FString SitePath = Path;
+            if (Site.Arc == EUSDArc::Variant)
+            {
+                const FString Introduction = GetPathAtIntroduction(Graph, Node);
+                SitePath = ReplacePrefix(Path, StripVariantSelections(Introduction), Introduction);
+            }
+
+            for (int32 Index = 0; Index < Stacks[Site.Stack].Layers.Size(); ++Index)
+            {
+                const FUSDSpec*  Spec       = FindStackSpec(Site.Stack, Index, SitePath);
+                const FUSDValue* Selections = Spec ? USD::FindField(*Spec, TEXT("variantSelection")) : nullptr;
+                for (int32 Item = 0; Selections && Item + 1 < Selections->Strings.Size(); Item += 2)
+                {
+                    if (Selections->Strings[Item] == SetName)
+                    {
+                        Selection = Selections->Strings[Item + 1];
+                        bFound    = true;
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        });
+
+        return Selection;
+    }
+
+    void EvalAuthoredVariant(FUSDIndexer& Indexer, const FUSDTask& Task, bool bAncestral)
+    {
+        if (!CanContributeAncestralOpinions(Indexer.Graph->Nodes[Task.Node], Task.VariantSetPath))
+        {
+            return;
+        }
+
+        const FString Selection = ComposeVariantSelection(*Indexer.Graph, Task.Node, StripVariantSelections(Task.VariantSetPath), Task.VariantSetName);
+        if (Selection.IsEmpty())
+        {
+            FUSDTask Fallback = Task;
+            Fallback.Type = bAncestral ? USDTask::EvalAncestralVariantFallback : USDTask::EvalNodeVariantFallback;
+            AddTask(Indexer, ::Move(Fallback));
+            return;
+        }
+
+        AddVariantArc(Indexer, Task, Selection, bAncestral);
+    }
+
+    // The first of the import's fallbacks for the set that the site offers
+    void EvalFallbackVariant(FUSDIndexer& Indexer, const FUSDTask& Task, bool bAncestral)
+    {
+        const FUSDNode Node = Indexer.Graph->Nodes[Task.Node];
+        if (!CanContributeAncestralOpinions(Node, Task.VariantSetPath))
+        {
+            return;
+        }
+
+        TArray<FString> Offered;
+        const FString SetPath = AppendVariantSelection(Task.VariantSetPath, Task.VariantSetName, FString());
+        for (int32 Index = 0; Index < Stacks[Node.Stack].Layers.Size(); ++Index)
+        {
+            const FUSDSpec*  Spec     = FindStackSpec(Node.Stack, Index, SetPath);
+            const FUSDValue* Children = Spec ? USD::FindField(*Spec, TEXT("variantChildren")) : nullptr;
+            for (int32 Name = 0; Children && Name < Children->Strings.Size(); ++Name)
+            {
+                if (!Offered.Contains(Children->Strings[Name]))
+                {
+                    Offered.Add(Children->Strings[Name]);
+                }
+            }
+        }
+
+        FString Selection;
+        if (const TArray<FString>* Fallbacks = Options.VariantFallbacks.Find(Task.VariantSetName))
+        {
+            for (const FString& Fallback : *Fallbacks)
+            {
+                if (Offered.Contains(Fallback))
+                {
+                    Selection = Fallback;
+                    break;
+                }
+            }
+        }
+
+        if (Selection.IsEmpty())
+        {
+            FUSDTask None = Task;
+            None.Type = bAncestral ? USDTask::EvalAncestralVariantNone : USDTask::EvalNodeVariantNone;
+            AddTask(Indexer, ::Move(None));
+            return;
+        }
+
+        AddVariantArc(Indexer, Task, Selection, bAncestral);
+    }
+
+    // A variant arc, identity mapped, and for one at an ancestor its ancestral opinions; a variant that authors selections or arcs may
+    // settle sets that fell back, so those are tried again
+    void AddVariantArc(FUSDIndexer& Indexer, const FUSDTask& Task, const FString& Selection, bool bAncestral)
+    {
+        const FUSDNode Node = Indexer.Graph->Nodes[Task.Node];
+        FString        VariantPath;
+        FString        SitePath;
+        int32          Added = -1;
+        if (!bAncestral)
+        {
+            VariantPath = AppendVariantSelection(Node.Path, Task.VariantSetName, Selection);
+            SitePath    = VariantPath;
+            Added = AddArc(Indexer, EUSDArc::Variant, Task.Node, Task.Node, Node.Stack, VariantPath, FUSDMapFunction::Identity(), Task.VariantSetNum);
+        }
+        else
+        {
+            SitePath    = AppendVariantSelection(Task.VariantSetPath, Task.VariantSetName, Selection);
+            VariantPath = ReplacePrefix(Node.Path, Task.VariantSetPath, SitePath);
+
+            FUSDArcOptions ArcOptions;
+            ArcOptions.bIncludeAncestral = true;
+            for (int32 At = Task.Node; Indexer.Graph->Nodes[At].Arc != EUSDArc::Root; At = Indexer.Graph->Nodes[At].Parent)
+            {
+                const FUSDNode& Ancestor = Indexer.Graph->Nodes[At];
+                ArcOptions.bSkipDuplicates = ArcOptions.bSkipDuplicates || (IsClassBasedArc(Ancestor.Arc) && GetDepthBelowIntroduction(*Indexer.Graph, At) == 0 && !Ancestor.bInert &&
+                                                                            !Ancestor.bCulled);
+            }
+
+            Added = AddArc(Indexer, EUSDArc::Variant, Task.Node, Task.Node, Node.Stack, VariantPath, FUSDMapFunction::Identity(), 0.0, 1.0, Task.VariantSetNum,
+                           CountNonVariantElements(Task.VariantSetPath), ArcOptions);
+        }
+
+        if (Added >= 0)
+        {
+            for (const CHAR_T* Field : { TEXT("variantSelection"), TEXT("references"), TEXT("inheritPaths"), TEXT("specializes"), TEXT("payload") })
+            {
+                if (HasField(Node.Stack, SitePath, Field))
+                {
+                    RetryVariantTasks(Indexer);
+                    break;
+                }
+            }
+        }
+    }
+
+    // ---- The stage --------------------------------------------------------------------------------------------------------------------
+
+    // _NodeCanBeCulled: a node an ancestor's arc brought that has no opinions here, nor anything under it that does
+    bool CanBeCulled(const FUSDGraph& Graph, int32 NodeIndex) const
+    {
+        const FUSDNode& Node = Graph.Nodes[NodeIndex];
+        if (Node.bCulled)
+        {
+            return true;
+        }
+
+        if (Node.Parent < 0 || GetDepthBelowIntroduction(Graph, NodeIndex) == 0)
+        {
+            return false;
+        }
+
+        if (CanContributeSpecs(Node) && Node.bHasSpecs && HasField(Node.Stack, Node.Path, TEXT("clips")))
+        {
+            return false;
+        }
+
+        // A local class's inherit is kept, as the prim's descendants may still imply it
+        if (Node.Arc == EUSDArc::Inherit && Node.Stack == Graph.Nodes[0].Stack)
+        {
+            int32 OriginRoot = NodeIndex;
+            if (Node.Origin != Node.Parent)
+            {
+                while (Graph.Nodes[OriginRoot].Origin >= 0 && Graph.Nodes[OriginRoot].Origin != Graph.Nodes[OriginRoot].Parent)
+                {
+                    OriginRoot = Graph.Nodes[OriginRoot].Origin;
+                }
+            }
+
+            if (!IsRootPrimPath(GetPathAtIntroduction(Graph, OriginRoot)))
+            {
+                return false;
+            }
+        }
+
+        for (int32 Child : Node.Children)
+        {
+            if (!Graph.Nodes[Child].bCulled)
+            {
+                return false;
+            }
+        }
+
+        return !(Node.bHasSpecs && CanContributeSpecs(Node));
+    }
+
+    void CullSubtree(FUSDGraph& Graph, int32 NodeIndex) const
+    {
+        const TArray<int32> Children = Graph.Nodes[NodeIndex].Children;
+        for (int32 Child : Children)
+        {
+            CullSubtree(Graph, Child);
+        }
+
+        if (CanBeCulled(Graph, NodeIndex))
+        {
+            SetCulled(Graph, NodeIndex, true);
+        }
+    }
+
+    // Pcp_ChildNodeIsInstanceable: a node this prim's own arcs brought, with opinions it can give
+    static bool IsInstanceableNode(const FUSDNode& Node)
+    {
+        return Node.bDirect && CanContributeSpecs(Node) && Node.bHasSpecs;
+    }
+
+    // Pcp_DisableNonInstanceableNodesVisitor: under an instance only what the instance's arcs bring counts, its own and its
+    // ancestors' local opinions made inert
+    static void DisableNonInstanceableNodes(FUSDGraph& Graph, int32 NodeIndex)
+    {
+        if (Graph.Nodes[NodeIndex].bCulled)
+        {
+            return;
+        }
+
+        if (NodeIndex != 0 && IsInstanceableNode(Graph.Nodes[NodeIndex]))
+        {
+            return;
+        }
+
+        SetInert(Graph, NodeIndex, true);
+        const TArray<int32> Children = Graph.Nodes[NodeIndex].Children;
+        for (int32 Child : Children)
+        {
+            DisableNonInstanceableNodes(Graph, Child);
+        }
+    }
+
+    // Pcp_PrimIndexIsInstanceable: some node holds what an instance would share, and the strongest opinion says instanceable
+    bool IsInstanceableIndex(const FUSDGraph& Graph) const
+    {
+        bool bShared = false;
+        TArray<int32> Order;
+        AppendStrengthOrder(Graph, 0, Order);
+        for (int32 Node : Order)
+        {
+            bShared = bShared || (Node != 0 && IsInstanceableNode(Graph.Nodes[Node]) && !IsUnderCulled(Graph, Node));
+        }
+
+        if (!bShared)
+        {
+            return false;
+        }
+
+        for (int32 Node : Order)
+        {
+            if (!CanContributeSpecs(Graph.Nodes[Node]))
+            {
+                continue;
+            }
+
+            for (int32 Index = 0; Index < Stacks[Graph.Nodes[Node].Stack].Layers.Size(); ++Index)
+            {
+                const FUSDSpec*  Spec  = FindStackSpec(Graph.Nodes[Node].Stack, Index, Graph.Nodes[Node].Path);
+                const FUSDValue* Value = Spec ? USD::FindField(*Spec, TEXT("instanceable")) : nullptr;
+                if (Value)
+                {
+                    return !Value->Data.IsEmpty() && Value->Data[0] != 0;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    static bool IsUnderCulled(const FUSDGraph& Graph, int32 NodeIndex)
+    {
+        for (int32 Node = NodeIndex; Node >= 0; Node = Graph.Nodes[Node].Parent)
+        {
+            if (Graph.Nodes[Node].bCulled)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // A stage prim's index: its parent's carried down to it, then every task its sites bring, culled and put in strength order
+    bool BuildStageIndex(const FUSDGraph& ParentGraph, const FString& StagePath, FUSDGraph& OutGraph)
+    {
+        OutGraph = ParentGraph;
+        OutGraph.bInstanceable = false;
+        if (ParentGraph.bInstanceable)
+        {
+            DisableNonInstanceableNodes(OutGraph, 0);
+        }
+
+        AppendChildName(OutGraph, StagePath);
+
+        FUSDIndexer Indexer;
+        Indexer.Graph = &OutGraph;
+        AddTasksForRootNode(Indexer);
+        if (!RunTasks(Indexer))
+        {
+            return false;
+        }
+
+        const TArray<int32> Children = OutGraph.Nodes[0].Children;
+        for (int32 Child : Children)
+        {
+            CullSubtree(OutGraph, Child);
+        }
+
+        OutGraph.bInstanceable = IsInstanceableIndex(OutGraph);
+        FinalizeGraph(OutGraph);
+        return true;
+    }
+
+    // A path a node's layers author, mapped into the stage's namespace; empty when an arc can't map it
+    static FString MapToStage(const FUSDGraph& Graph, int32 NodeIndex, const FString& Path)
+    {
+        return Graph.Nodes[NodeIndex].MapToRoot.MapSourceToTarget(StripVariantSelections(Path));
+    }
+
+    // Names composed as PcpPrimIndex::ComputePrimChildNames does: the weakest node first, each node's layers weakest first, new names
+    // appended and each layer's order statement applied
+    void ComposeNames(const FUSDGraph& Graph, int32 NodeIndex, const CHAR_T* NamesField, const CHAR_T* OrderField, TArray<FUSDListItem>& OutNames) const
+    {
+        const FUSDNode& Node = Graph.Nodes[NodeIndex];
+        if (Node.bCulled)
+        {
+            return;
+        }
+
+        for (int32 Index = Node.Children.Size() - 1; Index >= 0; --Index)
+        {
+            ComposeNames(Graph, Node.Children[Index], NamesField, OrderField, OutNames);
+        }
+
+        if (!CanContributeSpecs(Node))
+        {
+            return;
+        }
+
+        const TArray<FUSDStackLayer>& Stack = Stacks[Node.Stack].Layers;
+        for (int32 Index = Stack.Size() - 1; Index >= 0; --Index)
+        {
+            const FUSDSpec* Spec = USD::FindSpec(*Layers[Stack[Index].Layer], Node.Path);
+            if (!Spec)
+            {
+                continue;
+            }
+
+            if (const FUSDValue* Names = USD::FindField(*Spec, NamesField))
+            {
+                for (const FString& Name : Names->Strings)
+                {
+                    if (FindListItem(OutNames, Name) < 0)
+                    {
+                        FUSDListItem& Item = OutNames.Emplace();
+                        Item.Key = Name;
+                    }
+                }
+            }
+
+            const FUSDValue* NameOrder = OrderField ? USD::FindField(*Spec, OrderField) : nullptr;
+            if (NameOrder)
+            {
+                ApplyOrdering(OutNames, NameOrder->Strings);
             }
         }
     }
@@ -870,459 +3718,6 @@ private:
         }
 
         return List;
-    }
-
-    // Whether an arc to a site would make the prim index reach a site it's already composing, or one above or below it in namespace
-    static bool IsCycle(const TArray<FUSDIndexNode>& Nodes, int32 Parent, int32 Stack, const FString& Path)
-    {
-        for (int32 At = Parent; At >= 0; At = Nodes[At].Parent)
-        {
-            if (Nodes[At].Stack == Stack && (IsNamespacePrefix(Nodes[At].Path, Path) || IsNamespacePrefix(Path, Nodes[At].Path)))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    bool AddNode(TArray<FUSDIndexNode>& Nodes, FUSDIndexNode&& Node)
-    {
-        if (Node.Arc != EUSDArc::Variant && IsCycle(Nodes, Node.Parent, Node.Stack, Node.Path))
-        {
-            Warn(FString::Printf(TEXT("an arc to %s in %s makes a cycle, so it's skipped"), *Node.Path, *LayerPaths[Stacks[Node.Stack][0].Layer]));
-            return false;
-        }
-
-        if (Nodes.Size() >= MaxIndexNodes)
-        {
-            return Fail(FString::Printf(TEXT("a prim's composition has more than %d arcs"), MaxIndexNodes));
-        }
-
-        Nodes.Add(::Move(Node));
-        return true;
-    }
-
-    // A node's inherits, references and payloads, each a node under it
-    bool AddDirectArcs(TArray<FUSDIndexNode>& Nodes, int32 NodeIndex, int32 Depth)
-    {
-        TArray<FUSDOpinion> Opinions;
-        GetSiteSpecs(Nodes[NodeIndex], Nodes[NodeIndex].Path, Opinions, NodeIndex);
-        if (Opinions.IsEmpty())
-        {
-            return true;
-        }
-
-        for (const FUSDOpinion& Opinion : Opinions)
-        {
-            const FUSDValue* Specializes = USD::FindField(*Opinion.Spec, TEXT("specializes"));
-            if (Specializes && !ComposeList({ Opinion }, TEXT("specializes")).IsEmpty())
-            {
-                return Fail(FString::Printf(TEXT("%s specializes another prim, which isn't composed yet"), *Opinion.Spec->Path));
-            }
-
-            if (USD::FindField(*Opinion.Spec, TEXT("relocates")))
-            {
-                return Fail(FString::Printf(TEXT("%s relocates prims, which isn't composed yet"), *Opinion.Spec->Path));
-            }
-        }
-
-        const TArray<FUSDListItem> Inherits = ComposeList(Opinions, TEXT("inheritPaths"));
-        for (int32 Index = 0; Index < Inherits.Size(); ++Index)
-        {
-            FUSDIndexNode Node;
-            Node.Stack     = Nodes[NodeIndex].Stack;
-            Node.Path      = Inherits[Index].Value.Strings[0];
-            Node.Arc       = EUSDArc::Inherit;
-            Node.Depth     = Depth;
-            Node.Sibling   = Index;
-            Node.Parent    = NodeIndex;
-            Node.Offset    = Nodes[NodeIndex].Offset;
-            Node.Scale     = Nodes[NodeIndex].Scale;
-            Node.MapSource = Node.Path;
-            Node.MapTarget = Nodes[NodeIndex].Path;
-            if (!AddNode(Nodes, ::Move(Node)) && !Error.IsEmpty())
-            {
-                return false;
-            }
-        }
-
-        for (EUSDArc Arc : { EUSDArc::Reference, EUSDArc::Payload })
-        {
-            const TArray<FUSDListItem> Items = ComposeList(Opinions, Arc == EUSDArc::Reference ? TEXT("references") : TEXT("payload"));
-            for (int32 Index = 0; Index < Items.Size(); ++Index)
-            {
-                if (!AddReference(Nodes, NodeIndex, Arc, Items[Index], Index, Depth))
-                {
-                    return false;
-                }
-            }
-        }
-
-        return true;
-    }
-
-    // A reference or payload: its layer stack, external or this node's own for an internal one, and its prim, named or the layer's default
-    bool AddReference(TArray<FUSDIndexNode>& Nodes, int32 NodeIndex, EUSDArc Arc, const FUSDListItem& Item, int32 Sibling, int32 Depth)
-    {
-        const FString& Asset = Item.Value.Strings[0];
-        int32 Stack = Nodes[NodeIndex].Stack;
-        if (!Asset.IsEmpty())
-        {
-            const int32 Layer = LoadLayer(ResolveAssetPath(Item.Layer, Asset));
-            if (Layer < 0)
-            {
-                return true;
-            }
-
-            Stack = GetLayerStack(Layer);
-        }
-
-        FString Prim = Item.Value.Strings[1];
-        if (Prim.IsEmpty())
-        {
-            const FUSDSpec*  Root    = USD::FindSpec(*Layers[Stacks[Stack][0].Layer], FString(TEXT("/")));
-            const FUSDValue* Default = Root ? USD::FindField(*Root, TEXT("defaultPrim")) : nullptr;
-            if (!Default || Default->Strings.IsEmpty() || Default->Strings[0].IsEmpty())
-            {
-                Warn(FString::Printf(TEXT("%s has no defaultPrim for the reference from %s"), *LayerPaths[Stacks[Stack][0].Layer], *Nodes[NodeIndex].Path));
-                return true;
-            }
-
-            Prim = Default->Strings[0].StartsWith(TEXT("/")) ? Default->Strings[0] : FString(TEXT("/")) + Default->Strings[0];
-        }
-
-        // The reference's offset, then that of the layer that authored it within this node's stack
-        double AuthorOffset = 0.0;
-        double AuthorScale  = 1.0;
-        for (const FUSDStackLayer& StackLayer : Stacks[Nodes[NodeIndex].Stack])
-        {
-            if (StackLayer.Layer == Item.Layer)
-            {
-                AuthorOffset = StackLayer.Offset;
-                AuthorScale  = StackLayer.Scale;
-                break;
-            }
-        }
-
-        const double ArcOffset = GetDouble(Item.Value, 0);
-        const double ArcScale  = GetDouble(Item.Value, 1);
-        const double Offset    = AuthorOffset + AuthorScale * ArcOffset;
-        const double Scale     = AuthorScale * ArcScale;
-
-        TArray<FUSDIndexNode> Site;
-        if (!BuildSiteIndex(Stack, Prim, Site))
-        {
-            return Error.IsEmpty();
-        }
-
-        FUSDIndexNode& Node = Site[0];
-        Node.Arc           = Arc;
-        Node.Depth         = Depth;
-        Node.Sibling       = Sibling;
-        Node.Parent        = NodeIndex;
-        Node.MapSource     = Prim;
-        Node.MapTarget     = Nodes[NodeIndex].Path;
-        Node.bIdentityRest = false;
-        return GraftSite(Nodes, ::Move(Site), Nodes[NodeIndex].Offset + Nodes[NodeIndex].Scale * Offset, Nodes[NodeIndex].Scale * Scale) || Error.IsEmpty();
-    }
-
-    // The index of a referenced site, as Pcp includes a referenced prim's ancestral opinions: its root prim's arcs expanded and carried down
-    // to the parent of the site, whose own level is left for the prim's index to expand with the stronger opinions it has
-    bool BuildSiteIndex(int32 Stack, const FString& Path, TArray<FUSDIndexNode>& OutNodes)
-    {
-        TArray<FString> Names;
-        int32 Start = 1;
-        for (int32 Index = 1; Index <= Path.Length(); ++Index)
-        {
-            if (Index == Path.Length() || Path[Index] == '/')
-            {
-                Names.Add(Path.SubString(Start, Index - Start));
-                Start = Index + 1;
-            }
-        }
-
-        for (const FUSDSite& Building : SitesBuilding)
-        {
-            if (Building.Stack == Stack && (IsNamespacePrefix(Building.Path, Path) || IsNamespacePrefix(Path, Building.Path)))
-            {
-                Warn(FString::Printf(TEXT("a reference to %s in %s makes a cycle, so it's skipped"), *Path, *LayerPaths[Stacks[Stack][0].Layer]));
-                return false;
-            }
-        }
-
-        SitesBuilding.Add({ Stack, Path });
-        FUSDIndexNode& Root = OutNodes.Emplace();
-        Root.Stack = Stack;
-        Root.Path  = FString(TEXT("/")) + Names[0];
-        for (int32 Level = 1; Level < Names.Size(); ++Level)
-        {
-            TArray<int32> Order;
-            if (!ExpandIndex(OutNodes, Level, Order))
-            {
-                SitesBuilding.Pop();
-                return false;
-            }
-
-            for (FUSDIndexNode& Node : OutNodes)
-            {
-                Node.Path      = GetChildPath(Node.Path, Names[Level]);
-                Node.bArcsDone = false;
-                Node.VariantSetsDone.Clear();
-            }
-        }
-
-        SitesBuilding.Pop();
-        return true;
-    }
-
-    // A site's index put under a node of the prim's, its times moved by the arc's offset
-    bool GraftSite(TArray<FUSDIndexNode>& Nodes, TArray<FUSDIndexNode>&& Site, double Offset, double Scale)
-    {
-        if (IsCycle(Nodes, Site[0].Parent, Site[0].Stack, Site[0].Path))
-        {
-            Warn(FString::Printf(TEXT("an arc to %s in %s makes a cycle, so it's skipped"), *Site[0].Path, *LayerPaths[Stacks[Site[0].Stack][0].Layer]));
-            return false;
-        }
-
-        if (Nodes.Size() + Site.Size() > MaxIndexNodes)
-        {
-            return Fail(FString::Printf(TEXT("a prim's composition has more than %d arcs"), MaxIndexNodes));
-        }
-
-        const int32 Base = Nodes.Size();
-        for (int32 Index = 0; Index < Site.Size(); ++Index)
-        {
-            FUSDIndexNode Node = ::Move(Site[Index]);
-            if (Index > 0)
-            {
-                Node.Parent += Base;
-            }
-
-            const double NodeOffset = Node.Offset;
-            Node.Offset = Offset + Scale * NodeOffset;
-            Node.Scale  = Scale * Node.Scale;
-            Nodes.Add(::Move(Node));
-        }
-
-        return true;
-    }
-
-    // The nodes in Pcp's strength order: depth first, each node's children by arc type, then deeper namespace first, then authored order
-    static void GetStrengthOrder(const TArray<FUSDIndexNode>& Nodes, int32 NodeIndex, TArray<int32>& OutOrder)
-    {
-        OutOrder.Add(NodeIndex);
-        TArray<int32> Children;
-        for (int32 Index = 0; Index < Nodes.Size(); ++Index)
-        {
-            if (Nodes[Index].Parent == NodeIndex)
-            {
-                Children.Add(Index);
-            }
-        }
-
-        Children.SortWithPredicate([&Nodes](int32 Left, int32 Right)
-        {
-            const FUSDIndexNode& A = Nodes[Left];
-            const FUSDIndexNode& B = Nodes[Right];
-            if (A.Arc != B.Arc)
-            {
-                return A.Arc < B.Arc;
-            }
-
-            if (A.Depth != B.Depth)
-            {
-                return A.Depth > B.Depth;
-            }
-
-            return A.Sibling < B.Sibling;
-        });
-
-        for (int32 Child : Children)
-        {
-            GetStrengthOrder(Nodes, Child, OutOrder);
-        }
-    }
-
-    // A variant set's selection: the strongest opinion among the prim's nodes
-    FString GetVariantSelection(const TArray<FUSDIndexNode>& Nodes, const TArray<int32>& Order, const FString& SetName) const
-    {
-        for (int32 NodeIndex : Order)
-        {
-            TArray<FUSDOpinion> Opinions;
-            GetSiteSpecs(Nodes[NodeIndex], Nodes[NodeIndex].Path, Opinions, NodeIndex);
-            for (const FUSDOpinion& Opinion : Opinions)
-            {
-                const FUSDValue* Selections = USD::FindField(*Opinion.Spec, TEXT("variantSelection"));
-                for (int32 Index = 0; Selections && Index + 1 < Selections->Strings.Size(); Index += 2)
-                {
-                    if (Selections->Strings[Index] == SetName)
-                    {
-                        return Selections->Strings[Index + 1];
-                    }
-                }
-            }
-        }
-
-        return FString();
-    }
-
-    // A variant node for each of a node's variant sets that has a selection the node's layers define
-    bool AddVariantArcs(TArray<FUSDIndexNode>& Nodes, const TArray<int32>& Order, int32 NodeIndex, int32 Depth, bool& bOutAdded)
-    {
-        TArray<FUSDOpinion> Opinions;
-        GetSiteSpecs(Nodes[NodeIndex], Nodes[NodeIndex].Path, Opinions, NodeIndex);
-        const TArray<FUSDListItem> Sets = ComposeList(Opinions, TEXT("variantSetNames"));
-        for (int32 Index = 0; Index < Sets.Size(); ++Index)
-        {
-            const FString& SetName = Sets[Index].Value.Strings[0];
-            if (Nodes[NodeIndex].VariantSetsDone.Contains(SetName))
-            {
-                continue;
-            }
-
-            Nodes[NodeIndex].VariantSetsDone.Add(SetName);
-            const FString Selection = GetVariantSelection(Nodes, Order, SetName);
-            if (Selection.IsEmpty())
-            {
-                continue;
-            }
-
-            const FString VariantPath = Nodes[NodeIndex].Path + TEXT("{") + SetName + TEXT("=") + Selection + TEXT("}");
-            bool bDefined = false;
-            for (const FUSDStackLayer& StackLayer : Stacks[Nodes[NodeIndex].Stack])
-            {
-                bDefined = bDefined || USD::FindSpec(*Layers[StackLayer.Layer], VariantPath) != nullptr;
-            }
-
-            if (!bDefined)
-            {
-                continue;
-            }
-
-            FUSDIndexNode Node;
-            Node.Stack     = Nodes[NodeIndex].Stack;
-            Node.Path      = VariantPath;
-            Node.Arc       = EUSDArc::Variant;
-            Node.Depth     = Depth;
-            Node.Sibling   = Index;
-            Node.Parent    = NodeIndex;
-            Node.Offset    = Nodes[NodeIndex].Offset;
-            Node.Scale     = Nodes[NodeIndex].Scale;
-            Node.MapSource = VariantPath;
-            Node.MapTarget = Nodes[NodeIndex].Path;
-            if (!AddNode(Nodes, ::Move(Node)))
-            {
-                if (!Error.IsEmpty())
-                {
-                    return false;
-                }
-
-                continue;
-            }
-
-            bOutAdded = true;
-        }
-
-        return true;
-    }
-
-    // Every arc of a prim's index: direct arcs of each node, then variants, until nothing new is added
-    bool ExpandIndex(TArray<FUSDIndexNode>& Nodes, int32 Depth, TArray<int32>& OutOrder)
-    {
-        bool bProgress = true;
-        while (bProgress)
-        {
-            bProgress = false;
-            for (int32 Index = 0; Index < Nodes.Size(); ++Index)
-            {
-                if (!Nodes[Index].bArcsDone)
-                {
-                    Nodes[Index].bArcsDone = true;
-                    bProgress = true;
-                    if (!AddDirectArcs(Nodes, Index, Depth))
-                    {
-                        return false;
-                    }
-                }
-            }
-
-            OutOrder.Clear();
-            GetStrengthOrder(Nodes, 0, OutOrder);
-            for (int32 Index = 0; Index < OutOrder.Size(); ++Index)
-            {
-                bool bAdded = false;
-                if (!AddVariantArcs(Nodes, OutOrder, OutOrder[Index], Depth, bAdded))
-                {
-                    return false;
-                }
-
-                bProgress = bProgress || bAdded;
-            }
-        }
-
-        OutOrder.Clear();
-        GetStrengthOrder(Nodes, 0, OutOrder);
-        return true;
-    }
-
-    // A path a node's layers author, mapped arc by arc into the stage's namespace; false when an arc can't map it
-    static bool MapToStage(const TArray<FUSDIndexNode>& Nodes, int32 NodeIndex, const FString& Path, FString& OutPath)
-    {
-        FString Current = Path;
-        for (int32 At = NodeIndex; Nodes[At].Parent >= 0; At = Nodes[At].Parent)
-        {
-            const FUSDIndexNode& Node = Nodes[At];
-            if (IsNamespacePrefix(Node.MapSource, Current))
-            {
-                Current = ReplacePrefix(Current, Node.MapSource, Node.MapTarget);
-            }
-            else if (!Node.bIdentityRest)
-            {
-                return false;
-            }
-        }
-
-        OutPath = StripVariantSelections(Current);
-        return true;
-    }
-
-    // Names composed as PcpComposeSiteChildNames does: from the weakest node to the strongest, each node's layers weakest first, new names
-    // appended and each layer's order statement applied
-    void ComposeNames(const TArray<FUSDIndexNode>& Nodes, const TArray<int32>& Order, const FString& Suffix, const CHAR_T* NamesField, const CHAR_T* OrderField,
-                      TArray<FUSDListItem>& OutNames) const
-    {
-        for (int32 Position = Order.Size() - 1; Position >= 0; --Position)
-        {
-            const FUSDIndexNode& Node = Nodes[Order[Position]];
-            const FString Path = Suffix.IsEmpty() ? Node.Path : Suffix;
-            const TArray<FUSDStackLayer>& Stack = Stacks[Node.Stack];
-            for (int32 Index = Stack.Size() - 1; Index >= 0; --Index)
-            {
-                const FUSDSpec* Spec = USD::FindSpec(*Layers[Stack[Index].Layer], Path);
-                if (!Spec)
-                {
-                    continue;
-                }
-
-                if (const FUSDValue* Names = USD::FindField(*Spec, NamesField))
-                {
-                    for (const FString& Name : Names->Strings)
-                    {
-                        if (FindListItem(OutNames, Name) < 0)
-                        {
-                            FUSDListItem& Item = OutNames.Emplace();
-                            Item.Key = Name;
-                        }
-                    }
-                }
-
-                if (const FUSDValue* NameOrder = USD::FindField(*Spec, OrderField))
-                {
-                    ApplyOrdering(OutNames, NameOrder->Strings);
-                }
-            }
-        }
     }
 
     // A field's value over opinions: list ops composed into an explicit list, dictionaries merged, and otherwise the strongest
@@ -1397,7 +3792,7 @@ private:
     }
 
     // A composed list of paths, each mapped from its node's namespace into the stage's; those an arc can't map are dropped with a warning
-    TArray<FString> ComposePaths(const TArray<FUSDIndexNode>& Nodes, const TArray<FUSDOpinion>& Opinions, const CHAR_T* FieldName, const FString& Owner)
+    TArray<FString> ComposePaths(const FUSDGraph& Graph, const TArray<FUSDOpinion>& Opinions, const CHAR_T* FieldName, const FString& Owner)
     {
         TArray<FUSDListItem> Mapped;
         for (int32 Index = Opinions.Size() - 1; Index >= 0; --Index)
@@ -1415,8 +3810,8 @@ private:
                 TArray<FString> Paths;
                 for (const FString& Path : Part.Strings)
                 {
-                    FString StagePath;
-                    if (MapToStage(Nodes, Opinions[Index].Node, Path, StagePath))
+                    const FString StagePath = MapToStage(Graph, Opinions[Index].Node, Path);
+                    if (!StagePath.IsEmpty())
                     {
                         Paths.Add(StagePath);
                     }
@@ -1443,7 +3838,7 @@ private:
 
     // A property as UsdStage::Flatten writes it: its metadata resolved, a spline or the time samples of the strongest opinion with a value,
     // the strongest default, and connections or targets mapped into the stage
-    void ComposeProperty(const TArray<FUSDIndexNode>& Nodes, const TArray<FUSDOpinion>& PrimOpinions, const FString& StagePrimPath, const FString& Name)
+    void ComposeProperty(const FUSDGraph& Graph, const TArray<FUSDOpinion>& PrimOpinions, const FString& StagePrimPath, const FString& Name)
     {
         TArray<FUSDOpinion> Opinions;
         for (const FUSDOpinion& PrimOpinion : PrimOpinions)
@@ -1476,6 +3871,23 @@ private:
         }
 
         ComposeMetadata(Opinions, Spec);
+
+        // Whether a property is custom, and an attribute's variability, come from its weakest opinion
+        for (FUSDField& Field : Spec.Fields)
+        {
+            if (Field.Name == TEXT("custom") || Field.Name == TEXT("variability"))
+            {
+                for (int32 Index = Opinions.Size() - 1; Index >= 0; --Index)
+                {
+                    if (const FUSDValue* Weakest = USD::FindField(*Opinions[Index].Spec, *Field.Name))
+                    {
+                        Field.Value = *Weakest;
+                        break;
+                    }
+                }
+            }
+        }
+
         const bool bTimeCodes = !TypeName.Strings.IsEmpty() && IsTimeCodeType(TypeName.Strings[0]);
         if (Type == EUSDSpecType::Attribute)
         {
@@ -1518,7 +3930,7 @@ private:
         }
 
         const CHAR_T* ListField = Type == EUSDSpecType::Attribute ? TEXT("connectionPaths") : TEXT("targetPaths");
-        const TArray<FString> Targets = ComposePaths(Nodes, Opinions, ListField, PropertyPath);
+        const TArray<FString> Targets = ComposePaths(Graph, Opinions, ListField, PropertyPath);
         if (!Targets.IsEmpty())
         {
             FUSDValue ListOp = MakeListOp(EUSDValueType::PathListOp);
@@ -1539,19 +3951,28 @@ private:
         }
     }
 
-    // A prim at its place in the stage from its index: its fields, properties and children, the children's indexes derived from its own
-    bool ComposePrim(TArray<FUSDIndexNode>&& Nodes, const FString& StagePath, int32 Depth)
+    // A prim at its place in the stage from its index: its fields, properties and children, the children's indexes derived from its own;
+    // an inactive prim is left out with everything under it, as UsdStage::Flatten leaves it out
+    bool ComposePrim(const FUSDGraph& ParentGraph, const FString& StagePath, bool& bOutComposed)
     {
-        TArray<int32> Order;
-        if (!ExpandIndex(Nodes, Depth, Order))
+        bOutComposed = false;
+        FUSDGraph Graph;
+        if (!BuildStageIndex(ParentGraph, StagePath, Graph))
         {
             return false;
         }
 
+        TArray<int32> Order;
+        AppendStrengthOrder(Graph, 0, Order);
+
         TArray<FUSDOpinion> Opinions;
         for (int32 NodeIndex : Order)
         {
-            GetSiteSpecs(Nodes[NodeIndex], Nodes[NodeIndex].Path, Opinions, NodeIndex);
+            const FUSDNode& Node = Graph.Nodes[NodeIndex];
+            if (CanContributeSpecs(Node) && Node.bHasSpecs)
+            {
+                GetSiteSpecs(Graph, NodeIndex, Node.Path, Opinions);
+            }
         }
 
         if (Opinions.IsEmpty())
@@ -1566,13 +3987,30 @@ private:
             Spec.Path = StagePath;
             Spec.Type = EUSDSpecType::Prim;
 
+            // A defining specifier beats an over, and a class through a direct inherit is weaker than any other, as classness isn't inherited
             uint8 Specifier = static_cast<uint8>(EUSDSpecifier::Over);
             for (const FUSDOpinion& Opinion : Opinions)
             {
                 const FUSDValue* Value = USD::FindField(*Opinion.Spec, TEXT("specifier"));
-                if (Value && !Value->Data.IsEmpty() && Value->Data[0] != static_cast<uint8>(EUSDSpecifier::Over))
+                if (!Value || Value->Data.IsEmpty() || Value->Data[0] == static_cast<uint8>(EUSDSpecifier::Over))
                 {
-                    Specifier = Value->Data[0];
+                    continue;
+                }
+
+                Specifier = Value->Data[0];
+                if (Specifier == static_cast<uint8>(EUSDSpecifier::Def))
+                {
+                    break;
+                }
+
+                bool bDirectInherit = false;
+                for (int32 Node = Opinion.Node; Node >= 0 && !bDirectInherit; Node = Graph.Nodes[Node].Parent)
+                {
+                    bDirectInherit = Graph.Nodes[Node].Arc == EUSDArc::Inherit && !Graph.Nodes[Node].bDueToAncestor;
+                }
+
+                if (!bDirectInherit)
+                {
                     break;
                 }
             }
@@ -1581,7 +4019,7 @@ private:
             for (const FUSDOpinion& Opinion : Opinions)
             {
                 const FUSDValue* TypeName = USD::FindField(*Opinion.Spec, TEXT("typeName"));
-                if (TypeName && !TypeName->Strings.IsEmpty() && !TypeName->Strings[0].IsEmpty())
+                if (TypeName && !TypeName->Strings.IsEmpty() && !TypeName->Strings[0].IsEmpty() && TypeName->Strings[0] != TEXT("__AnyType__"))
                 {
                     Spec.Fields.Add({ FString(TEXT("typeName")), *TypeName });
                     break;
@@ -1591,9 +4029,19 @@ private:
             ComposeMetadata(Opinions, Spec);
         }
 
+        const FUSDValue* Active = USD::FindField(Stage.Specs[SpecIndex], TEXT("active"));
+        if (Active && !Active->Data.IsEmpty() && Active->Data[0] == 0)
+        {
+            Stage.Specs.Pop();
+            Stage.SpecIndices.Remove(StagePath);
+            return true;
+        }
+
+        bOutComposed = true;
+
         // Properties as UsdPrim lists them: in dictionary order, then moved by the prim's property order
         TArray<FUSDListItem> PropertyNames;
-        ComposeNames(Nodes, Order, FString(), TEXT("properties"), TEXT("propertyOrder"), PropertyNames);
+        ComposeNames(Graph, 0, TEXT("properties"), nullptr, PropertyNames);
         PropertyNames.SortWithPredicate([](const FUSDListItem& Left, const FUSDListItem& Right)
         {
             return IsDictionaryLess(std::string(StringCast<char>(*Left.Key).Get()), std::string(StringCast<char>(*Right.Key).Get()));
@@ -1625,68 +4073,51 @@ private:
             Stage.Specs[SpecIndex].Fields.Add({ FString(TEXT("properties")), ::Move(Names) });
             for (const FUSDListItem& Name : PropertyNames)
             {
-                ComposeProperty(Nodes, Opinions, StagePath, Name.Key);
+                ComposeProperty(Graph, Opinions, StagePath, Name.Key);
             }
         }
 
-        // An inactive prim's children aren't composed, as OpenUSD doesn't compose them
-        const FUSDSpec*  Composed = &Stage.Specs[SpecIndex];
-        const FUSDValue* Active   = USD::FindField(*Composed, TEXT("active"));
-        if (Active && !Active->Data.IsEmpty() && Active->Data[0] == 0)
-        {
-            return true;
-        }
-
-        return ComposeChildren(Nodes, Order, SpecIndex, StagePath, Depth);
+        return ComposeChildren(Graph, SpecIndex, StagePath);
     }
 
-    bool ComposeChildren(const TArray<FUSDIndexNode>& Nodes, const TArray<int32>& Order, int32 SpecIndex, const FString& StagePath, int32 Depth)
+    bool ComposeChildren(const FUSDGraph& Graph, int32 SpecIndex, const FString& StagePath)
     {
         TArray<FUSDListItem> ChildNames;
-        ComposeNames(Nodes, Order, FString(), TEXT("primChildren"), TEXT("primOrder"), ChildNames);
-        if (ChildNames.IsEmpty())
-        {
-            return true;
-        }
+        ComposeNames(Graph, 0, TEXT("primChildren"), TEXT("primOrder"), ChildNames);
 
         FUSDValue Names = MakeValue(EUSDValueType::TokenVector);
         for (const FUSDListItem& Name : ChildNames)
         {
-            Names.Strings.Add(Name.Key);
-        }
-
-        Stage.Specs[SpecIndex].Fields.Add({ FString(TEXT("primChildren")), ::Move(Names) });
-        for (const FUSDListItem& Name : ChildNames)
-        {
-            TArray<FUSDIndexNode> ChildNodes;
-            for (const FUSDIndexNode& Node : Nodes)
-            {
-                FUSDIndexNode& Child = ChildNodes.Emplace();
-                Child = Node;
-                Child.Path = GetChildPath(Node.Path, Name.Key);
-                Child.bArcsDone = false;
-                Child.VariantSetsDone.Clear();
-            }
-
-            if (!ComposePrim(::Move(ChildNodes), GetChildPath(StagePath, Name.Key), Depth + 1))
+            bool bComposed = false;
+            if (!ComposePrim(Graph, GetChildPath(StagePath, Name.Key), bComposed))
             {
                 return false;
             }
+
+            if (bComposed)
+            {
+                Names.Strings.Add(Name.Key);
+            }
+        }
+
+        if (!Names.Strings.IsEmpty())
+        {
+            Stage.Specs[SpecIndex].Fields.Add({ FString(TEXT("primChildren")), ::Move(Names) });
         }
 
         return true;
     }
 
-    FUSDLayer&       Stage;
-    TArray<FString>& Warnings;
-    FString          Error;
+    FUSDLayer&                Stage;
+    const FUSDComposeOptions& Options;
+    TArray<FString>&          Warnings;
+    FString                   Error;
 
-    TArray<FUSDSite>               SitesBuilding;
-    TArray<FString>                LayerPaths;
-    TArray<TSharedPtr<FUSDLayer>>  Layers;
-    TMap<FString, int32>           LayerIndices;
-    TArray<TArray<FUSDStackLayer>> Stacks;
-    TMap<int32, int32>             StackIndices;
+    TArray<FString>               LayerPaths;
+    TArray<TSharedPtr<FUSDLayer>> Layers;
+    TMap<FString, int32>          LayerIndices;
+    TArray<FUSDLayerStack>        Stacks;
+    TMap<int32, int32>            StackIndices;
 };
 
 bool FUSDComposer::Compose(const FString& RootPath, FString& OutError)
@@ -1715,14 +4146,13 @@ bool FUSDComposer::Compose(const FString& RootPath, FString& OutError)
         }
     }
 
-    TArray<FUSDIndexNode> Nodes;
-    FUSDIndexNode& Root = Nodes.Emplace();
+    FUSDGraph RootGraph;
+    FUSDNode& Root = RootGraph.Nodes.Emplace();
     Root.Stack     = GetLayerStack(RootLayer);
     Root.Path      = FString(TEXT("/"));
-    Root.bArcsDone = true;
+    Root.bHasSpecs = true;
 
-    TArray<int32> Order = { 0 };
-    if (!ComposeChildren(Nodes, Order, 0, FString(TEXT("/")), 1))
+    if (!ComposeChildren(RootGraph, 0, FString(TEXT("/"))))
     {
         OutError = Error;
         return false;
@@ -1732,8 +4162,13 @@ bool FUSDComposer::Compose(const FString& RootPath, FString& OutError)
     return true;
 }
 
+bool USD::Compose(const FString& RootPath, const FUSDComposeOptions& Options, FUSDLayer& OutStage, TArray<FString>& OutWarnings, FString& OutError)
+{
+    FUSDComposer Composer(OutStage, Options, OutWarnings);
+    return Composer.Compose(RootPath, OutError);
+}
+
 bool USD::Compose(const FString& RootPath, FUSDLayer& OutStage, TArray<FString>& OutWarnings, FString& OutError)
 {
-    FUSDComposer Composer(OutStage, OutWarnings);
-    return Composer.Compose(RootPath, OutError);
+    return Compose(RootPath, FUSDComposeOptions(), OutStage, OutWarnings, OutError);
 }
