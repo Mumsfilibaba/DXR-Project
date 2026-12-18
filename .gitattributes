@@ -8,6 +8,9 @@
 *.dxrmaterial text eol=lf
 dxrengine.json text eol=lf
 
+# USDA layers keep LF, so strings spanning lines read the same on every platform
+*.usda text eol=lf
+
 Assets/Scenes/Bistro/BistroExterior.fbx filter=lfs diff=lfs merge=lfs -text
 Assets/Scenes/EmeraldSquare/EmeraldSquare_Day.fbx filter=lfs diff=lfs merge=lfs -text
 Assets/Scenes/EmeraldSquare/EmeraldSquare_Dusk.fbx filter=lfs diff=lfs merge=lfs -text
