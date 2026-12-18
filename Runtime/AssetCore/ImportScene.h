@@ -165,6 +165,9 @@ struct FImportNode
     int32         Light  = -1;
     int32         Camera = -1;
 
+    /** @brief The scene volume the node places, or -1 for none */
+    int32         Volume = -1;
+
     /** @brief Part of an instancer's prototype, placed only through its instances */
     bool          bPrototype = false;
 };
@@ -184,6 +187,28 @@ struct FImportEnvironment
      * the engine's world space, mirrored as the scene is; the scene that places the sky applies it
      */
     FMatrix4 Orientation = FMatrix4::Identity();
+};
+
+struct FImportVolumeField
+{
+    /** @brief The field's name on its volume, such as density */
+    FString Name;
+
+    /** @brief The grid it reads from its files, by name, and by index among grids of that name */
+    FString GridName;
+    int32   GridIndex = 0;
+
+    /** @brief Its file, or for a field that changes over time a file per time sample, with each sample's time in seconds */
+    TArray<FString> SourcePaths;
+    TArray<double>  Times;
+};
+
+struct FImportVolume
+{
+    FString Name;
+
+    /** @brief The grids the volume reads, which a volume importer such as the OpenVDB one turns into volume assets */
+    TArray<FImportVolumeField> Fields;
 };
 
 struct FImportInstancer
@@ -219,6 +244,9 @@ struct FImportScene
 
     /** @brief Skies the source lights the scene with, such as USD's dome lights */
     TArray<FImportEnvironment> Environments;
+
+    /** @brief Volumes whose grids live in files of their own, such as USD's volumes of OpenVDB fields */
+    TArray<FImportVolume> Volumes;
 
     /** @brief What the importer left out or changed, shown with the import's result */
     TArray<FString>         Warnings;

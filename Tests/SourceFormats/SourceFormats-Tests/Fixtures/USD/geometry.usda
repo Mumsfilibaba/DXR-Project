@@ -1,0 +1,76 @@
+#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def NurbsPatch "Cylinder"
+{
+    point3f[] points = [(2, 0, 0), (2, 2, 0), (0, 2, 0), (-2, 2, 0), (-2, 0, 0), (-2, -2, 0), (0, -2, 0), (2, -2, 0), (2, 0, 0), (2, 0, 3), (2, 2, 3), (0, 2, 3), (-2, 2, 3), (-2, 0, 3), (-2, -2, 3), (0, -2, 3), (2, -2, 3), (2, 0, 3)]
+    double[] pointWeights = [1, 0.7071067811865476, 1, 0.7071067811865476, 1, 0.7071067811865476, 1, 0.7071067811865476, 1, 1, 0.7071067811865476, 1, 0.7071067811865476, 1, 0.7071067811865476, 1, 0.7071067811865476, 1]
+    texCoord2f[] primvars:st = [(0, 0), (0.125, 0), (0.25, 0), (0.375, 0), (0.5, 0), (0.625, 0), (0.75, 0), (0.875, 0), (1, 0), (0, 1), (0.125, 1), (0.25, 1), (0.375, 1), (0.5, 1), (0.625, 1), (0.75, 1), (0.875, 1), (1, 1)] (
+        interpolation = "vertex"
+    )
+    double[] uKnots = [0, 0, 0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1, 1, 1]
+    int uOrder = 3
+    uniform token uForm = "periodic"
+    int uVertexCount = 9
+    double[] vKnots = [0, 0, 1, 1]
+    int vOrder = 2
+    int vVertexCount = 2
+}
+
+def NurbsPatch "Plate"
+{
+    point3f[] points = [(0, 0, 0), (10, 0, 0), (0, 10, 0), (10, 10, 0)]
+    int[] trimCurve:counts = [4, 1]
+    double[] trimCurve:knots = [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1, 1, 1]
+    int[] trimCurve:orders = [2, 2, 2, 2, 3]
+    double3[] trimCurve:points = [(0, 0, 1), (1, 0, 1), (1, 0, 1), (1, 1, 1), (1, 1, 1), (0, 1, 1), (0, 1, 1), (0, 0, 1), (0.75, 0.5, 1), (0.75, 0.75, 0.7071067811865476), (0.5, 0.75, 1), (0.25, 0.75, 0.7071067811865476), (0.25, 0.5, 1), (0.25, 0.25, 0.7071067811865476), (0.5, 0.25, 1), (0.75, 0.25, 0.7071067811865476), (0.75, 0.5, 1)]
+    double2[] trimCurve:ranges = [(0, 1), (0, 1), (0, 1), (0, 1), (0, 1)]
+    int[] trimCurve:vertexCounts = [2, 2, 2, 2, 9]
+    double[] uKnots = [0, 0, 1, 1]
+    int uOrder = 2
+    int uVertexCount = 2
+    double[] vKnots = [0, 0, 1, 1]
+    int vOrder = 2
+    int vVertexCount = 2
+}
+
+def TetMesh "Tets"
+{
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 1)]
+    int4[] tetVertexIndices = [(0, 1, 2, 3), (1, 2, 3, 4)]
+}
+
+def Volume "Smoke"
+{
+    rel field:density = </Smoke/Density>
+    rel field:temperature = </Smoke/Temperature>
+
+    def OpenVDBAsset "Density"
+    {
+        token fieldName = "density"
+        asset filePath.timeSamples = {
+            1: @./smoke_0001.vdb@,
+            2: @./smoke_0002.vdb@,
+        }
+    }
+
+    def Field3DAsset "Temperature"
+    {
+        token fieldName = "temperature"
+        asset filePath = @./smoke.f3d@
+    }
+}
+
+def BasisCurves "Hair"
+{
+    int[] curveVertexCounts = [2]
+    point3f[] points = [(0, 0, 0), (0, 1, 0)]
+}
+
+def Points "Dust"
+{
+    point3f[] points = [(0, 0, 0)]
+}

@@ -1,10 +1,12 @@
 #include "Core/Containers/Map.h"
 #include "Core/Filesystem/File.h"
 #include "Core/Math/Math.h"
+#include "Core/Memory/Memory.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Templates/CString.h"
 #include "Core/Templates/Utility/NonCopyable.h"
 #include "AssetCore/ModelImporters/USDImporter.h"
+#include "SourceFormats/NURBS.h"
 #include "SourceFormats/USD.h"
 #include "SourceFormats/USDPathExpression.h"
 #include "SourceFormats/USDSchemas.h"
@@ -248,9 +250,21 @@ struct FUSDGeneratedMesh
     TArray<double> Points;
     TArray<int32>  Counts;
     TArray<int32>  Indices;
+
+    /** @brief Normals and their interpolation; with none the prim's own normals apply, or else smooth ones from the faces */
     FUSDValue      Normals;
     FString        NormalsInterpolation;
+
+    /** @brief Texture coordinates per point by primvar name, which replace the prim's own; under an empty name, those for a primvar it lacks */
+    TMap<FString, TArray<double>> PointTexCoords;
+
+    /** @brief Whether the faces wind clockwise, and whether GeomSubsets' face indices count these faces */
+    bool           bLeftHanded  = false;
+    bool           bFaceSubsets = true;
 };
+
+// The steps a NURBS patch is tessellated with across each knot span where it isn't linear
+static constexpr int32 NurbsSegmentsPerSpan = 8;
 
 // The radial and axial resolutions HdsiImplicitSurfaceSceneIndex tessellates spheres, cones, cylinders and capsules with
 static constexpr int32 GprimRadialSegments  = 10;
@@ -950,12 +964,13 @@ private:
         return Value && USD::GetNumElements(*Value) > 0 ? USD::GetComponent(*Value, 0) : Fallback;
     }
 
+    // Every component of an attribute's value as integers, so an int4 array gives four per element
     TArray<int32> GetInts(const FString& AttributePath) const
     {
         TArray<int32> Result;
         if (const FUSDValue* Value = GetValue(AttributePath))
         {
-            for (int32 Index = 0; Index < USD::GetNumElements(*Value); ++Index)
+            for (int32 Index = 0; Index < USD::GetNumElements(*Value) * USD::GetNumComponents(Value->Type); ++Index)
             {
                 Result.Add(static_cast<int32>(USD::GetComponent(*Value, Index)));
             }
@@ -1441,8 +1456,26 @@ private:
                 return false;
             }
         }
-        else if (TypeName == TEXT("BasisCurves") || TypeName == TEXT("NurbsCurves") || TypeName == TEXT("Points") || TypeName == TEXT("NurbsPatch") ||
-                 TypeName == TEXT("Volume") || TypeName == TEXT("TetMesh"))
+        else if (TypeName == TEXT("NurbsPatch"))
+        {
+            if (!ConvertNurbsPatch(Path, Node, OutError))
+            {
+                return false;
+            }
+        }
+        else if (TypeName == TEXT("TetMesh"))
+        {
+            if (!ConvertTetMesh(Path, Node, OutError))
+            {
+                return false;
+            }
+        }
+        else if (TypeName == TEXT("Volume"))
+        {
+            Node.Volume = ConvertVolume(Path, Node.Name);
+        }
+        else if (TypeName == TEXT("BasisCurves") || TypeName == TEXT("NurbsCurves") || TypeName == TEXT("HermiteCurves") || TypeName == TEXT("Points") ||
+                 TypeName.StartsWith(TEXT("ParticleField")))
         {
             ++NumOtherGprims;
         }
@@ -2631,6 +2664,352 @@ private:
         }
     }
 
+    TArray<double> GetDoubles(const FString& AttributePath) const
+    {
+        TArray<double> Result;
+        if (const FUSDValue* Value = GetValue(AttributePath))
+        {
+            const int32 Count = USD::GetNumElements(*Value) * USD::GetNumComponents(Value->Type);
+            for (int32 Index = 0; Index < Count; ++Index)
+            {
+                Result.Add(USD::GetComponent(*Value, Index));
+            }
+        }
+
+        return Result;
+    }
+
+    // A NURBS patch as a mesh: its surface tessellated across each knot span and cut along its trim curves, with its normals from its tangents,
+    // and every two-component primvar blended over it as its interpolation says: vertex ones with the surface's basis and weights, varying and
+    // faceVarying ones bilinearly between span corners, uniform ones per span. Without st the coordinates are the patch's parameters
+    bool ConvertNurbsPatch(const FString& Path, FImportNode& Node, FString& OutError)
+    {
+        FNURBSSurface Surface;
+        Surface.UCount = static_cast<int32>(GetNumber(Path + TEXT(".uVertexCount"), 0.0));
+        Surface.VCount = static_cast<int32>(GetNumber(Path + TEXT(".vVertexCount"), 0.0));
+        Surface.UOrder = static_cast<int32>(GetNumber(Path + TEXT(".uOrder"), 0.0));
+        Surface.VOrder = static_cast<int32>(GetNumber(Path + TEXT(".vOrder"), 0.0));
+        Surface.UKnots = GetDoubles(Path + TEXT(".uKnots"));
+        Surface.VKnots = GetDoubles(Path + TEXT(".vKnots"));
+        Surface.Points = GetDoubles(Path + TEXT(".points"));
+        Surface.Weights = GetDoubles(Path + TEXT(".pointWeights"));
+        if (Surface.Weights.Size() != Surface.Points.Size() / 3)
+        {
+            Surface.Weights.Clear();
+        }
+
+        const TArray<double> URange = GetDoubles(Path + TEXT(".uRange"));
+        const TArray<double> VRange = GetDoubles(Path + TEXT(".vRange"));
+        for (int32 Index = 0; Index < 2; ++Index)
+        {
+            Surface.URange[Index] = URange.Size() == 2 ? URange[Index] : 0.0;
+            Surface.VRange[Index] = VRange.Size() == 2 ? VRange[Index] : 0.0;
+        }
+
+        const TArray<int32>  LoopCounts   = GetInts(Path + TEXT(".trimCurve:counts"));
+        const TArray<int32>  Orders       = GetInts(Path + TEXT(".trimCurve:orders"));
+        const TArray<int32>  VertexCounts = GetInts(Path + TEXT(".trimCurve:vertexCounts"));
+        const TArray<double> Knots        = GetDoubles(Path + TEXT(".trimCurve:knots"));
+        const TArray<double> Ranges       = GetDoubles(Path + TEXT(".trimCurve:ranges"));
+        const TArray<double> TrimPoints   = GetDoubles(Path + TEXT(".trimCurve:points"));
+        bool  bTrimsFit = true;
+        int32 Curve = 0;
+        int32 Knot  = 0;
+        int32 Point = 0;
+        for (int32 Count : LoopCounts)
+        {
+            FNURBSTrimLoop& Loop = Surface.TrimLoops.Emplace();
+            for (int32 Index = 0; Index < Count && bTrimsFit; ++Index, ++Curve)
+            {
+                bTrimsFit = Curve < Orders.Size() && Curve < VertexCounts.Size() && Knot + VertexCounts[Curve] + Orders[Curve] <= Knots.Size() &&
+                            (Point + VertexCounts[Curve]) * 3 <= TrimPoints.Size();
+                if (!bTrimsFit)
+                {
+                    break;
+                }
+
+                FNURBSTrimCurve& Trim = Loop.Curves.Emplace();
+                Trim.Order = Orders[Curve];
+                for (int32 Step = 0; Step < VertexCounts[Curve] + Orders[Curve]; ++Step)
+                {
+                    Trim.Knots.Add(Knots[Knot++]);
+                }
+
+                for (int32 Step = 0; Step < VertexCounts[Curve] * 3; ++Step)
+                {
+                    Trim.Points.Add(TrimPoints[Point * 3 + Step]);
+                }
+
+                Point += VertexCounts[Curve];
+                if (Curve * 2 + 1 < Ranges.Size())
+                {
+                    Trim.Range[0] = Ranges[Curve * 2];
+                    Trim.Range[1] = Ranges[Curve * 2 + 1];
+                }
+            }
+        }
+
+        FNURBSTessellation Tessellation;
+        FString            Error;
+        bool bTessellated = bTrimsFit && NURBS::Tessellate(Surface, NurbsSegmentsPerSpan, Tessellation, Error);
+        if (!bTessellated && !Surface.TrimLoops.IsEmpty())
+        {
+            Surface.TrimLoops.Clear();
+            bTessellated = NURBS::Tessellate(Surface, NurbsSegmentsPerSpan, Tessellation, Error);
+            if (bTessellated)
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has trim curves that don't fit together, so it's imported untrimmed"), *Path));
+            }
+        }
+
+        if (!bTessellated)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' can't be tessellated, as %s, so it's left out"), *Path, *Error));
+            return true;
+        }
+
+        FUSDGeneratedMesh Generated;
+        Generated.bLeftHanded  = GetToken(Path + TEXT(".orientation"), TEXT("rightHanded")) == TEXT("leftHanded");
+        Generated.bFaceSubsets = false;
+        Generated.Points       = Tessellation.Positions;
+        Generated.Indices      = Tessellation.Triangles;
+        Generated.Counts.Reset(Tessellation.Triangles.Size() / 3, 3);
+        Generated.NormalsInterpolation = FString(TEXT("vertex"));
+        Generated.Normals.Type   = EUSDValueType::Vec3d;
+        Generated.Normals.bArray = true;
+        for (double Component : Tessellation.Normals)
+        {
+            const double Value = Generated.bLeftHanded ? -Component : Component;
+            Generated.Normals.Data.Append(reinterpret_cast<const uint8*>(&Value), sizeof(double));
+        }
+
+        double MinU, MaxU, MinV, MaxV;
+        NURBS::GetRange(Surface.UKnots, Surface.UCount, Surface.UOrder, Surface.URange, MinU, MaxU);
+        NURBS::GetRange(Surface.VKnots, Surface.VCount, Surface.VOrder, Surface.VRange, MinV, MaxV);
+        const int32 NumVertices = Tessellation.Parameters.Size() / 2;
+        TArray<double>& ParameterCoordinates = Generated.PointTexCoords.FindOrAdd(FString());
+        for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)
+        {
+            ParameterCoordinates.Add((Tessellation.Parameters[Vertex * 2] - MinU) / (MaxU - MinU));
+            ParameterCoordinates.Add((Tessellation.Parameters[Vertex * 2 + 1] - MinV) / (MaxV - MinV));
+        }
+
+        const int32 SpansU = Surface.UCount - Surface.UOrder + 1;
+        const int32 SpansV = Surface.VCount - Surface.VOrder + 1;
+        const FUSDValue* Properties = GetPrimField(Path, TEXT("properties"));
+        for (int32 Property = 0; Properties && Property < Properties->Strings.Size(); ++Property)
+        {
+            const FString& Name = Properties->Strings[Property];
+            if (!Name.StartsWith(TEXT("primvars:")) || Name.EndsWith(TEXT(":indices")))
+            {
+                continue;
+            }
+
+            const FUSDPrimvar Primvar = GetPrimvar(Path + TEXT(".") + Name, TEXT("vertex"));
+            if (!Primvar.Values || Primvar.Count == 0 || USD::GetNumComponents(Primvar.Values->Type) != 2)
+            {
+                continue;
+            }
+
+            // The primvar's values per element its interpolation counts, indices applied
+            const int32 Elements = Primvar.Interpolation == TEXT("constant") ? 1 : Primvar.Interpolation == TEXT("uniform") ? SpansU * SpansV :
+                                   Primvar.Interpolation == TEXT("vertex") ? Surface.UCount * Surface.VCount : (SpansU + 1) * (SpansV + 1);
+            TArray<double> Values;
+            for (int32 Element = 0; Element < Elements; ++Element)
+            {
+                const int32 Source = Primvar.Indices.IsEmpty() ? Element : (Element < Primvar.Indices.Size() ? Primvar.Indices[Element] : -1);
+                const bool  bValid = Source >= 0 && Source < Primvar.Count;
+                Values.Add(bValid ? USD::GetComponent(*Primvar.Values, Source * 2) : 0.0);
+                Values.Add(bValid ? USD::GetComponent(*Primvar.Values, Source * 2 + 1) : 0.0);
+            }
+
+            TArray<double>& PerVertex = Generated.PointTexCoords.FindOrAdd(Name.SubString(9, Name.Length() - 9));
+            PerVertex.Clear();
+            for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)
+            {
+                const double U = Tessellation.Parameters[Vertex * 2];
+                const double V = Tessellation.Parameters[Vertex * 2 + 1];
+                double Value[2] = {};
+                if (Primvar.Interpolation == TEXT("vertex"))
+                {
+                    NURBS::EvaluateControlData(Surface, Values, 2, U, V, Value);
+                }
+                else if (Primvar.Interpolation != TEXT("constant"))
+                {
+                    double FractionU = 0.0, FractionV = 0.0;
+                    const int32 SpanU = NURBS::FindSpan(Surface.UKnots, Surface.UCount, Surface.UOrder, U, FractionU);
+                    const int32 SpanV = NURBS::FindSpan(Surface.VKnots, Surface.VCount, Surface.VOrder, V, FractionV);
+                    for (int32 Axis = 0; Axis < 2; ++Axis)
+                    {
+                        if (Primvar.Interpolation == TEXT("uniform"))
+                        {
+                            Value[Axis] = Values[(SpanV * SpansU + SpanU) * 2 + Axis];
+                            continue;
+                        }
+
+                        const int32  Corner = SpanV * (SpansU + 1) + SpanU;
+                        const double Bottom = Values[Corner * 2 + Axis] * (1.0 - FractionU) + Values[(Corner + 1) * 2 + Axis] * FractionU;
+                        const double Top    = Values[(Corner + SpansU + 1) * 2 + Axis] * (1.0 - FractionU) + Values[(Corner + SpansU + 2) * 2 + Axis] * FractionU;
+                        Value[Axis] = Bottom * (1.0 - FractionV) + Top * FractionV;
+                    }
+                }
+                else
+                {
+                    Value[0] = Values[0];
+                    Value[1] = Values[1];
+                }
+
+                PerVertex.Append({ Value[0], Value[1] });
+            }
+        }
+
+        return ConvertMesh(Path, Node, OutError, &Generated);
+    }
+
+    // A tetrahedral mesh as the mesh of its surface: the faces it authors, or else those UsdGeomTetMesh::ComputeSurfaceFaces finds, each
+    // tetrahedron's faces that no other tetrahedron shares, in their order
+    bool ConvertTetMesh(const FString& Path, FImportNode& Node, FString& OutError)
+    {
+        FUSDGeneratedMesh Generated;
+        Generated.bLeftHanded  = GetToken(Path + TEXT(".orientation"), TEXT("rightHanded")) == TEXT("leftHanded");
+        Generated.bFaceSubsets = false;
+        Generated.Points       = GetDoubles(Path + TEXT(".points"));
+        Generated.Indices      = GetInts(Path + TEXT(".surfaceFaceVertexIndices"));
+        if (Generated.Indices.IsEmpty())
+        {
+            static constexpr int32 TetFaces[4][3] = { { 1, 2, 3 }, { 0, 3, 2 }, { 0, 1, 3 }, { 0, 2, 1 } };
+            const TArray<int32> Tets = GetInts(Path + TEXT(".tetVertexIndices"));
+            TMap<FString, TPair<int32, int32>> Faces;
+            TArray<int32> Triangles;
+            for (int32 Tet = 0; Tet + 4 <= Tets.Size(); Tet += 4)
+            {
+                for (const int32 (&Face)[3] : TetFaces)
+                {
+                    int32 Corners[3] = { Tets[Tet + Face[0]], Tets[Tet + Face[1]], Tets[Tet + Face[2]] };
+                    int32 Sorted[3]  = { Corners[0], Corners[1], Corners[2] };
+                    std::sort(Sorted, Sorted + 3);
+                    const FString Key = FString::Printf(TEXT("%d %d %d"), Sorted[0], Sorted[1], Sorted[2]);
+                    if (TPair<int32, int32>* Existing = Faces.Find(Key))
+                    {
+                        ++Existing->First;
+                        continue;
+                    }
+
+                    Faces.Add(Key, TPair<int32, int32>(1, Triangles.Size()));
+                    Triangles.Append({ Corners[0], Corners[1], Corners[2] });
+                }
+            }
+
+            TArray<int32> Surface;
+            for (int32 Index = 0; Index < Triangles.Size(); Index += 3)
+            {
+                int32 Sorted[3] = { Triangles[Index], Triangles[Index + 1], Triangles[Index + 2] };
+                std::sort(Sorted, Sorted + 3);
+                if (Faces.Find(FString::Printf(TEXT("%d %d %d"), Sorted[0], Sorted[1], Sorted[2]))->First == 1)
+                {
+                    Surface.Add(Index);
+                }
+            }
+
+            // In the order OpenUSD sorts them, by their corners as authored
+            Surface.SortWithPredicate([&Triangles](int32 Left, int32 Right)
+            {
+                for (int32 Corner = 0; Corner < 3; ++Corner)
+                {
+                    if (Triangles[Left + Corner] != Triangles[Right + Corner])
+                    {
+                        return Triangles[Left + Corner] < Triangles[Right + Corner];
+                    }
+                }
+
+                return false;
+            });
+
+            for (int32 Index : Surface)
+            {
+                Generated.Indices.Append({ Triangles[Index], Triangles[Index + 1], Triangles[Index + 2] });
+            }
+        }
+
+        Generated.Counts.Reset(Generated.Indices.Size() / 3, 3);
+        return ConvertMesh(Path, Node, OutError, &Generated);
+    }
+
+    // A volume's fields: each field relationship's field prim, an OpenVDB asset's file or files over time with the grid it names; Field3D
+    // files, which nothing reads, are left out with a warning
+    int32 ConvertVolume(const FString& Path, const FString& Name)
+    {
+        FImportVolume Volume;
+        Volume.Name = Name;
+        const FUSDValue* TimeCodesPerSecond = GetPrimField(FString(TEXT("/")), TEXT("timeCodesPerSecond"));
+        const FUSDValue* FramesPerSecond    = GetPrimField(FString(TEXT("/")), TEXT("framesPerSecond"));
+        const FUSDValue* Rate               = TimeCodesPerSecond ? TimeCodesPerSecond : FramesPerSecond;
+        const double     SecondsPerCode     = 1.0 / (Rate && USD::GetNumElements(*Rate) > 0 && USD::GetComponent(*Rate, 0) > 0.0 ? USD::GetComponent(*Rate, 0) : 24.0);
+
+        const FUSDValue* Properties = GetPrimField(Path, TEXT("properties"));
+        for (int32 Property = 0; Properties && Property < Properties->Strings.Size(); ++Property)
+        {
+            const FString& Relationship = Properties->Strings[Property];
+            const TArray<FString> Targets = Relationship.StartsWith(TEXT("field:")) ? GetForwardedTargets(Path + TEXT(".") + Relationship) : TArray<FString>();
+            if (Targets.IsEmpty())
+            {
+                continue;
+            }
+
+            const FString FieldPath = Targets[0];
+            const FString FieldType = GetPrimToken(FieldPath, TEXT("typeName"));
+            if (FieldType != TEXT("OpenVDBAsset"))
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is a %s field, which isn't read, so volume '%s' goes without it"), *FieldPath, FieldType.IsEmpty() ? TEXT("typeless") : *FieldType, *Name));
+                continue;
+            }
+
+            FImportVolumeField Field;
+            Field.Name      = Relationship.SubString(6, Relationship.Length() - 6);
+            Field.GridName  = GetToken(FieldPath + TEXT(".fieldName"), TEXT(""));
+            Field.GridIndex = static_cast<int32>(GetNumber(FieldPath + TEXT(".fieldIndex"), 0.0));
+
+            const FUSDSpec*  FileSpec = USD::FindSpec(Stage, FieldPath + TEXT(".filePath"));
+            const FUSDValue* Samples  = FileSpec ? USD::FindField(*FileSpec, TEXT("timeSamples")) : nullptr;
+            const FUSDValue* Default  = FileSpec ? USD::FindField(*FileSpec, TEXT("default")) : nullptr;
+            if (Samples && Samples->Children && !Samples->Children->IsEmpty())
+            {
+                for (int32 Sample = 0; Sample < Samples->Children->Size(); ++Sample)
+                {
+                    const FUSDValue& File = (*Samples->Children)[Sample];
+                    if (File.Type == EUSDValueType::AssetPath && !File.Strings.IsEmpty() && !File.Strings[0].IsEmpty() && Samples->Data.Size() >= (Sample + 1) * 8)
+                    {
+                        // A time sample map keeps its times as doubles in its data
+                        double Time = 0.0;
+                        Memory::Memcpy(&Time, Samples->Data.Data() + Sample * sizeof(double), sizeof(double));
+                        Field.SourcePaths.Add(ResolveFile(File::NormalizePath(File.Strings[0])));
+                        Field.Times.Add(Time * SecondsPerCode);
+                    }
+                }
+            }
+            else if (Default && Default->Type == EUSDValueType::AssetPath && !Default->Strings.IsEmpty() && !Default->Strings[0].IsEmpty())
+            {
+                Field.SourcePaths.Add(ResolveFile(File::NormalizePath(Default->Strings[0])));
+            }
+
+            if (Field.SourcePaths.IsEmpty())
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' names no file, so volume '%s' goes without it"), *FieldPath, *Name));
+                continue;
+            }
+
+            Volume.Fields.Add(::Move(Field));
+        }
+
+        if (Volume.Fields.IsEmpty())
+        {
+            return -1;
+        }
+
+        Scene.Volumes.Add(::Move(Volume));
+        return Scene.Volumes.Size() - 1;
+    }
+
     // A mesh's points, faces, normals and primvars, or for a gprim the mesh generated for it with the gprim's own primvars and bindings
     bool ConvertMesh(const FString& Path, FImportNode& Node, FString& OutError, const FUSDGeneratedMesh* Generated = nullptr)
     {
@@ -2679,7 +3058,7 @@ private:
             }
         }
 
-        const bool bLeftHanded = !Generated && GetToken(Path + TEXT(".orientation"), TEXT("rightHanded")) == TEXT("leftHanded");
+        const bool bLeftHanded = Generated ? Generated->bLeftHanded : GetToken(Path + TEXT(".orientation"), TEXT("rightHanded")) == TEXT("leftHanded");
         const bool bDoubleSided = GetNumber(Path + TEXT(".doubleSided"), 0.0) != 0.0;
         TArray<bool> Holes;
         Holes.Reset(Counts.Size(), false);
@@ -2701,7 +3080,8 @@ private:
         TArray<FString> SlotMaterials;
         FaceSlots.Reset(Counts.Size(), 0);
         SlotMaterials.Add(ComputeBinding(Path));
-        if (const FUSDValue* Children = GetPrimField(Path, TEXT("primChildren")))
+        const FUSDValue* Children = !Generated || Generated->bFaceSubsets ? GetPrimField(Path, TEXT("primChildren")) : nullptr;
+        if (Children)
         {
             for (const FString& Name : Children->Strings)
             {
@@ -2744,7 +3124,7 @@ private:
         }
 
         FUSDPrimvar Normals;
-        if (Generated)
+        if (Generated && Generated->Normals.Type != EUSDValueType::Invalid)
         {
             Normals.Values        = &Generated->Normals;
             Normals.Interpolation = Generated->NormalsInterpolation;
@@ -2792,7 +3172,15 @@ private:
         for (int32 Slot = 0; Slot < SlotMaterials.Size(); ++Slot)
         {
             const FUSDCoordinates& Coordinates = SlotCoordinates[Slot];
-            const FUSDPrimvar TexCoords = GetPrimvar(Path + TEXT(".primvars:") + (Coordinates.Primvar.IsEmpty() ? FString(TEXT("st")) : Coordinates.Primvar), TEXT("constant"));
+            const FString         TexCoordName = Coordinates.Primvar.IsEmpty() ? FString(TEXT("st")) : Coordinates.Primvar;
+            const TArray<double>* PointTexCoords = nullptr;
+            if (Generated && !Generated->PointTexCoords.IsEmpty())
+            {
+                PointTexCoords = Generated->PointTexCoords.Find(TexCoordName);
+                PointTexCoords = PointTexCoords ? PointTexCoords : Generated->PointTexCoords.Find(FString());
+            }
+
+            const FUSDPrimvar TexCoords = PointTexCoords ? FUSDPrimvar() : GetPrimvar(Path + TEXT(".primvars:") + TexCoordName, TEXT("constant"));
             const double Cosine = std::cos(Coordinates.Rotation * DegreesToRadians);
             const double Sine   = std::sin(Coordinates.Rotation * DegreesToRadians);
 
@@ -2838,11 +3226,11 @@ private:
                         }
 
                         SourceVertex.Normal = ToEnginePoint(Normal, false);
-                        const int32 TexCoordElement = TexCoords.Values ? LookUp(TexCoords, Face, Point, Corner) : -1;
+                        const int32 TexCoordElement = PointTexCoords ? Point : TexCoords.Values ? LookUp(TexCoords, Face, Point, Corner) : -1;
                         if (TexCoordElement >= 0)
                         {
-                            double U = USD::GetComponent(*TexCoords.Values, TexCoordElement * 2);
-                            double V = USD::GetComponent(*TexCoords.Values, TexCoordElement * 2 + 1);
+                            double U = PointTexCoords ? (*PointTexCoords)[Point * 2] : USD::GetComponent(*TexCoords.Values, TexCoordElement * 2);
+                            double V = PointTexCoords ? (*PointTexCoords)[Point * 2 + 1] : USD::GetComponent(*TexCoords.Values, TexCoordElement * 2 + 1);
                             if (Coordinates.bTransformed)
                             {
                                 // UsdTransform2d: scaled, then rotated counterclockwise, then translated
@@ -3509,7 +3897,7 @@ bool FUSDConverter::Convert(FString& OutError)
 
     if (NumOtherGprims > 0)
     {
-        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d curves, points, NURBS patches, volumes or tetrahedral meshes, which a later step imports, so they're left out"), *Filename, NumOtherGprims));
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d curves, point clouds or particle fields, which import as empty nodes until the engine can draw them"), *Filename, NumOtherGprims));
     }
 
     for (const FString& Wrap : WrappingMaterials.GetKeys())

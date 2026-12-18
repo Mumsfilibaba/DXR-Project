@@ -991,6 +991,83 @@ def Xform "Rig"
         TEST_EXPECT(Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("bogus")); }));
     }
 
+    TEST_SECTION(TEXT("NURBS patches tessellated and trimmed, a tet mesh's surface, a volume's OpenVDB fields, and curves and points as empty nodes"));
+    {
+        FImportScene  Scene;
+        FString       Error;
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/");
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("geometry.usda")), EMeshImportFlags::Default, Scene, Error));
+
+        // The rational cylinder lies on its circle with radial normals, and its st blends as its points do: the control point at a double
+        // knot is on the surface with its own coordinates
+        const int32 Cylinder = FindNode(Scene, TEXT("Cylinder"));
+        TEST_EXPECT(Cylinder >= 0 && Scene.Nodes[Cylinder].Mesh >= 0);
+        if (Cylinder >= 0 && Scene.Nodes[Cylinder].Mesh >= 0)
+        {
+            const FMeshData& Mesh = Scene.Meshes[Scene.Nodes[Cylinder].Mesh];
+            TEST_EXPECT(Mesh.Indices.Size() == 4 * 8 * 2 * 3);
+
+            bool bOnCircle = true;
+            bool bAtControlPoint = false;
+            for (const FSourceVertex& Vertex : Mesh.Vertices)
+            {
+                const float Radius = std::sqrt(Vertex.Position.X * Vertex.Position.X + Vertex.Position.Y * Vertex.Position.Y);
+                bOnCircle = bOnCircle && std::fabs(Radius - 2.0f) < 1e-4f && (Vertex.Normal.X * Vertex.Position.X + Vertex.Normal.Y * Vertex.Position.Y) / Radius > 0.999f;
+                if (std::fabs(Vertex.Position.X) < 1e-5f && std::fabs(Vertex.Position.Y - 2.0f) < 1e-5f && std::fabs(Vertex.Position.Z) < 1e-5f)
+                {
+                    bAtControlPoint = std::fabs(Vertex.TexCoord.X - 0.25f) < 1e-5f && std::fabs(Vertex.TexCoord.Y - 1.0f) < 1e-5f;
+                }
+            }
+
+            TEST_EXPECT(bOnCircle && bAtControlPoint);
+        }
+
+        // The plate keeps its square less the circular hole its second loop cuts, whose polygon is just inside the circle
+        const int32 Plate = FindNode(Scene, TEXT("Plate"));
+        TEST_EXPECT(Plate >= 0 && Scene.Nodes[Plate].Mesh >= 0);
+        if (Plate >= 0 && Scene.Nodes[Plate].Mesh >= 0)
+        {
+            const FMeshData& Mesh = Scene.Meshes[Scene.Nodes[Plate].Mesh];
+            double Area = 0.0;
+            for (int32 Index = 0; Index < Mesh.Indices.Size(); Index += 3)
+            {
+                const FVector3 A = Mesh.Vertices[Mesh.Indices[Index]].Position;
+                const FVector3 B = Mesh.Vertices[Mesh.Indices[Index + 1]].Position;
+                const FVector3 C = Mesh.Vertices[Mesh.Indices[Index + 2]].Position;
+                Area += 0.5 * (B - A).CrossProduct(C - A).GetLength();
+            }
+
+            bool bOutsideHole = true;
+            for (const FSourceVertex& Vertex : Mesh.Vertices)
+            {
+                const float X = Vertex.Position.X - 5.0f;
+                const float Y = Vertex.Position.Y - 5.0f;
+                bOutsideHole = bOutsideHole && std::sqrt(X * X + Y * Y) > 2.5f * 0.995f;
+            }
+
+            TEST_EXPECT(std::fabs(Area - 100.0 * (1.0 - 3.14159265358979323846 / 16.0)) < 0.1 && bOutsideHole);
+        }
+
+        // Two tetrahedra sharing a face leave the six faces OpenUSD's ComputeSurfaceFaces finds
+        const int32 Tets = FindNode(Scene, TEXT("Tets"));
+        TEST_EXPECT(Tets >= 0 && Scene.Nodes[Tets].Mesh >= 0 && Scene.Meshes[Scene.Nodes[Tets].Mesh].Indices.Size() == 6 * 3);
+
+        // The density field's files over time, in seconds at the default 24 time codes a second; the Field3D one is left out
+        const int32 Smoke = FindNode(Scene, TEXT("Smoke"));
+        TEST_EXPECT(Smoke >= 0 && Scene.Nodes[Smoke].Volume == 0 && Scene.Volumes.Size() == 1 && Scene.Volumes[0].Fields.Size() == 1);
+        if (Scene.Volumes.Size() == 1 && Scene.Volumes[0].Fields.Size() == 1)
+        {
+            const FImportVolumeField& Density = Scene.Volumes[0].Fields[0];
+            TEST_EXPECT(Density.Name == TEXT("density") && Density.GridName == TEXT("density") && Density.SourcePaths.Size() == 2 && Density.Times.Size() == 2);
+            TEST_EXPECT(Density.SourcePaths.Size() == 2 && Density.SourcePaths[0].EndsWith(TEXT("smoke_0001.vdb")) && Density.SourcePaths[1].EndsWith(TEXT("smoke_0002.vdb")));
+            TEST_EXPECT(Density.Times.Size() == 2 && std::fabs(Density.Times[0] - 1.0 / 24.0) < 1e-12 && std::fabs(Density.Times[1] - 2.0 / 24.0) < 1e-12);
+        }
+
+        TEST_EXPECT(Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("Field3DAsset")); }));
+        TEST_EXPECT(Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("2 curves, point clouds")); }));
+        TEST_EXPECT(FindNode(Scene, TEXT("Hair")) >= 0 && Scene.Nodes[FindNode(Scene, TEXT("Hair"))].Mesh < 0);
+    }
+
     TEST_SECTION(TEXT("Gprims become the meshes OpenUSD's GeomUtil makes for Hydra, on their axes, sized as authored"));
     {
         FImportScene  Scene;

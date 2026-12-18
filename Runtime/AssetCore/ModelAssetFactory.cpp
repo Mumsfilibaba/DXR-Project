@@ -878,6 +878,13 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         }
     }
 
+    // Volume grids import through a volume importer, which the OpenVDB step adds
+    for (const FImportVolume& Volume : Scene.Volumes)
+    {
+        Context.AddWarning(FString::Printf(TEXT("'%s' is a volume of %d fields in their own files, which a volume importer the engine doesn't have yet imports, so it's left out"),
+                                           *Volume.Name, Volume.Fields.Size()));
+    }
+
     OutSettings = WriteSettings(Settings);
     return true;
 }
