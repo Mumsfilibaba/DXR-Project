@@ -73,11 +73,6 @@ static int32 GetLinesPerChunk(EEXRCompression Compression)
     }
 }
 
-static bool IsDecoded(EEXRCompression Compression)
-{
-    return Compression <= EEXRCompression::HTJ2K32 || Compression == EEXRCompression::ZSTD;
-}
-
 static int32 GetPixelSize(EEXRPixelType Type)
 {
     return Type == EEXRPixelType::Half ? 2 : 4;
@@ -431,7 +426,8 @@ static bool DecompressChunk(EEXRCompression Compression, const FEXRChunkLines& L
 
         case EEXRCompression::HTJ2K256:
         case EEXRCompression::HTJ2K32:
-            return EXRCodecs::DecompressHTJ2K(Lines, Packed, PackedSize, Output, OutputSize);
+        case EEXRCompression::LJ2K:
+            return EXRCodecs::DecompressHTJ2K(Lines, Compression == EEXRCompression::LJ2K, Packed, PackedSize, Output, OutputSize);
 
         case EEXRCompression::DWAA:
         case EEXRCompression::DWAB:
@@ -711,9 +707,9 @@ static bool PreparePart(FEXRImage& Image, TArray<FEXRLevelTiles>& OutLevelTiles,
         return false;
     }
 
-    if (!IsDecoded(Header.Compression))
+    if (Header.Compression > EEXRCompression::ZSTD)
     {
-        OutError = FString::Printf(TEXT("it uses %s compression, which the reader doesn't decode yet"), OpenEXR::GetCompressionName(Header.Compression));
+        OutError = FString::Printf(TEXT("it uses compression %u, which OpenEXR doesn't define"), uint32(Header.Compression));
         return false;
     }
 

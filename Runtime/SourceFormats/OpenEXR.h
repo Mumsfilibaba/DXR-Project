@@ -212,8 +212,8 @@ struct SOURCEFORMATS_API OpenEXR
     NODISCARD static bool IsEXR(const uint8* Data, uint64 Size);
 
     /**
-     * @brief Read a whole file, every part and every level of each, deep ones included. A file using a compression the reader lacks is refused
-     * with it named in OutError
+     * @brief Read a whole file, every part and every level of each, deep ones included, in any of OpenEXR's compressions. What isn't valid is
+     * refused with what is wrong in OutError
      */
     static bool Read(const uint8* Data, uint64 Size, FEXRFile& OutFile, FString& OutError);
 

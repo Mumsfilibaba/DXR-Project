@@ -1070,6 +1070,29 @@ bool OpenEXR_Test()
         }
     }
 
+    TEST_SECTION(TEXT("LJ2K decodes as OpenEXR does: RGB through the irreversible wavelet, colour transform and lookup table, padded, the rest exactly, and OpenEXR 3.5.0's form"));
+    {
+        // Each *_openexr.exr is OpenEXR 3.5's own decode of the fixture, in the same pixel types, written by write_exr_recompressed_fixtures.py;
+        // the legacy ones are the files with HTJ2K's magic OpenEXR 3.5.0 and 3.5.1 wrote, made by write_exr_legacy_lj2k_fixtures.py
+        for (const CHAR_T* Name : { TEXT("rgba_float_lj2k"), TEXT("bw_float_lj2k"), TEXT("noise_half_lj2k"), TEXT("noise_float_lj2k"), TEXT("tiled_noise_half_lj2k"),
+            TEXT("tiled_noise_float_lj2k"), TEXT("noise_half_lj2k_legacy"), TEXT("rgba_float_lj2k_legacy") })
+        {
+            FEXRImage Ours;
+            FEXRImage Theirs;
+            FString   Error;
+            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("%s.exr"), Name), Ours, Error) && ReadFixture(*FString::Printf(TEXT("%s_openexr.exr"), Name), Theirs, Error));
+            TEST_EXPECT(Ours.Header.Compression == EEXRCompression::LJ2K && HasSameSamples(Ours, Theirs));
+        }
+
+        // The noise loses up to about 0.2 in RGB, its alpha nothing
+        FEXRImage Uncompressed;
+        FEXRImage Lossy;
+        FString   Error;
+        TEST_EXPECT(ReadFixture(TEXT("noise_float_none.exr"), Uncompressed, Error) && ReadFixture(TEXT("noise_float_lj2k.exr"), Lossy, Error));
+        TEST_EXPECT(GetLargestDifference(Lossy, Uncompressed, TEXT("R")) > 0.0f && GetLargestDifference(Lossy, Uncompressed, TEXT("R")) < 0.25f);
+        TEST_EXPECT(GetLargestDifference(Lossy, Uncompressed, TEXT("A")) == 0.0f);
+    }
+
     TEST_SECTION(TEXT("A multi-part file reads every part, scanline and tiled, and its pictures are the default view's, across parts and layers"));
     {
         // Parts left and right are the two views, diffuse a tiled part of diffuse.R, G and B, and depth has no colour
@@ -1371,17 +1394,17 @@ bool OpenEXR_Test()
         }
     }
 
-    TEST_SECTION(TEXT("A compression the reader doesn't decode yet is refused by name"));
+    TEST_SECTION(TEXT("A compression OpenEXR doesn't define is refused by its number"));
     {
         FEXRImage Image;
         FString   Error;
         FEXRWriter Writer;
-        Writer.SetCompression(EEXRCompression::LJ2K);
+        Writer.SetCompression(static_cast<EEXRCompression>(14));
         Writer.AddChannel("Y", EEXRPixelType::Half);
 
         TArray<TArray<uint8>> Lines;
         FEXRWriter::AppendHalf(Lines.Emplace(), 1.0f);
-        TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 0, 0, Lines), Image, Error) && Error.Contains(TEXT("LJ2K")));
+        TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 0, 0, Lines), Image, Error) && Error.Contains(TEXT("14")));
     }
 
     TEST_SECTION(TEXT("Luminance, unsigned and subsampled channels in a data window away from the origin"));
