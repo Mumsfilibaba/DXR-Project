@@ -8,6 +8,7 @@
 #include <AssetCore/TextureAssetFactory.h>
 #include <AssetCore/ModelImporters/USDImporter.h>
 #include <Core/Filesystem/File.h>
+#include <Core/Json/Json.h>
 #include <Core/Image/PngWriter.h>
 #include <Core/Math/Math.h>
 #include <Core/Misc/Paths.h>
@@ -876,6 +877,60 @@ def Xform "Rig"
             const FVector3 ToOrigin = -Position.GetNormalized();
             TEST_EXPECT(Forward.DotProduct(ToOrigin) > 0.95f);
         }
+    }
+
+    TEST_SECTION(TEXT("Gprims become the meshes OpenUSD's GeomUtil makes for Hydra, on their axes, sized as authored"));
+    {
+        FImportScene  Scene;
+        FString       Error;
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/");
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("gprims.usda")), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(Scene.Meshes.Size() == 7);
+
+        // Every point GeomUtil generates is a vertex, the stage's Y-up space mirrored into the engine's, and the faces make as many triangles
+        FJsonValue Expected;
+        TEST_EXPECT(Json::LoadFromFile(Fixtures + TEXT("gprims.geomutil.json"), Expected) && Expected.IsObject());
+        for (int32 Member = 0; Member < Expected.NumMembers(); ++Member)
+        {
+            const FString&    Name  = Expected.GetMemberName(Member);
+            const FJsonValue& Shape = Expected.GetMemberValue(Member);
+            const int32       Node  = FindNode(Scene, *Name);
+            TEST_EXPECT(Node >= 0 && Scene.Nodes[Node].Mesh >= 0);
+            if (Node < 0 || Scene.Nodes[Node].Mesh < 0)
+            {
+                continue;
+            }
+
+            const FMeshData& Mesh = Scene.Meshes[Scene.Nodes[Node].Mesh];
+            TEST_EXPECT(Mesh.Indices.Size() / 3 == Shape.Find(TEXT("triangles"))->GetInt64Or(-1));
+
+            const FJsonValue& Points = *Shape.Find(TEXT("points"));
+            for (int32 Index = 0; Index < Points.Num(); ++Index)
+            {
+                const FVector3 Point(float(Points[Index][0].GetDoubleOr(0.0)), float(Points[Index][1].GetDoubleOr(0.0)), -float(Points[Index][2].GetDoubleOr(0.0)));
+                bool bFound = false;
+                for (const FSourceVertex& Vertex : Mesh.Vertices)
+                {
+                    bFound = bFound || (Vertex.Position - Point).GetLength() < 1.0e-4f;
+                }
+
+                TEST_EXPECT(bFound);
+            }
+        }
+
+        // A tapered cylinder's rings keep their own radii, the bottom one mirrored to the engine's +Z
+        const FMeshData& Taper = Scene.Meshes[Scene.Nodes[FindNode(Scene, TEXT("Taper"))].Mesh];
+        float BottomRadius = 0.0f;
+        float TopRadius    = 0.0f;
+        for (const FSourceVertex& Vertex : Taper.Vertices)
+        {
+            const float Radius = FVector2(Vertex.Position.X, Vertex.Position.Y).GetLength();
+            BottomRadius = IsNear(Vertex.Position.Z, 2.0f) ? Math::Max(BottomRadius, Radius) : BottomRadius;
+            TopRadius    = IsNear(Vertex.Position.Z, -2.0f) ? Math::Max(TopRadius, Radius) : TopRadius;
+        }
+
+        TEST_EXPECT(IsNear(BottomRadius, 2.0f) && IsNear(TopRadius, 1.0f));
+        TEST_EXPECT(!HasWarning(Scene, TEXT("gprims")));
     }
 
     TEST_SECTION(TEXT("A USDZ package imports from its root layer, the images inside it carried in the scene as though they lay beside it"));

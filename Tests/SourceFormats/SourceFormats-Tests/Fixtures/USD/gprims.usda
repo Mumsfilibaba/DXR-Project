@@ -1,0 +1,51 @@
+#usda 1.0
+(
+    doc = "Every gprim the importer meshes, with sizes and axes other than their fallbacks"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Cube "Box"
+{
+    double size = 4
+}
+
+def Sphere "Ball"
+{
+    double radius = 3
+}
+
+def Cylinder "Can"
+{
+    uniform token axis = "X"
+    double height = 4
+    double radius = 2
+}
+
+def Cone "Spike"
+{
+    uniform token axis = "Y"
+    double height = 3
+    double radius = 1.5
+}
+
+def Capsule "Pill"
+{
+    double height = 2
+    double radius = 0.5
+}
+
+def Plane "Floor"
+{
+    uniform token axis = "Y"
+    bool doubleSided = 1
+    double length = 6
+    double width = 2
+}
+
+def Cylinder_1 "Taper"
+{
+    double height = 4
+    double radiusBottom = 2
+    double radiusTop = 1
+}

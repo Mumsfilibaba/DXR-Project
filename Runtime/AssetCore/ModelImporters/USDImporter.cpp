@@ -239,6 +239,83 @@ struct FUSDMaterialEntry
 };
 
 // A primvar's values, indices and interpolation, looked up per face, point and face corner
+// A gprim as the mesh OpenUSD's GeomUtil generates for Hydra: points and faces right-handed, with the analytic normals per point, or per
+// face for a cube and a plane
+struct FUSDGeneratedMesh
+{
+    TArray<double> Points;
+    TArray<int32>  Counts;
+    TArray<int32>  Indices;
+    FUSDValue      Normals;
+    FString        NormalsInterpolation;
+};
+
+// The radial and axial resolutions HdsiImplicitSurfaceSceneIndex tessellates spheres, cones, cylinders and capsules with
+static constexpr int32 GprimRadialSegments  = 10;
+static constexpr int32 GprimAxialSegments   = 10;
+static constexpr int32 GprimCapAxialSegments = 4;
+
+namespace GprimCap
+{
+    static constexpr int32 None     = 0;
+    static constexpr int32 Shared   = 1;
+    static constexpr int32 Separate = 2;
+}
+
+// _GenerateCappedQuadTopology for a closed sweep: a fan at the bottom, strips of quads, and a fan at the top
+static void AppendCappedQuadTopology(int32 NumRadial, int32 NumQuadStrips, int32 BottomCap, int32 TopCap, FUSDGeneratedMesh& Mesh)
+{
+    int32 Point = 0;
+    if (BottomCap != GprimCap::None)
+    {
+        const int32 Bottom = Point++;
+        for (int32 Radial = 0; Radial < NumRadial; ++Radial)
+        {
+            Mesh.Counts.Add(3);
+            Mesh.Indices.Append({ Point + (Radial + 1) % NumRadial, Point + Radial, Bottom });
+        }
+
+        Point += BottomCap == GprimCap::Separate ? NumRadial : 0;
+    }
+
+    for (int32 Strip = 0; Strip < NumQuadStrips; ++Strip)
+    {
+        for (int32 Radial = 0; Radial < NumRadial; ++Radial)
+        {
+            Mesh.Counts.Add(4);
+            Mesh.Indices.Append({ Point + Radial, Point + (Radial + 1) % NumRadial, Point + (Radial + 1) % NumRadial + NumRadial, Point + Radial + NumRadial });
+        }
+
+        Point += NumRadial;
+    }
+
+    if (TopCap != GprimCap::None)
+    {
+        Point += NumQuadStrips > 0 && TopCap == GprimCap::Separate ? NumRadial : 0;
+        const int32 Top = Point + NumRadial;
+        for (int32 Radial = 0; Radial < NumRadial; ++Radial)
+        {
+            Mesh.Counts.Add(3);
+            Mesh.Indices.Append({ Point + Radial, Point + (Radial + 1) % NumRadial, Top });
+        }
+    }
+}
+
+// A ring of a circle's points at a height, scaled from the unit circle, along +Z before the gprim's axis turns it
+static void AppendRing(int32 NumRadial, double Scale, double Z, TArray<double>& OutValues)
+{
+    for (int32 Radial = 0; Radial < NumRadial; ++Radial)
+    {
+        const double Angle = 2.0 * Pi * double(Radial) / double(NumRadial);
+        OutValues.Append({ Scale * std::cos(Angle), Scale * std::sin(Angle), Z });
+    }
+}
+
+static void AppendPoint(double X, double Y, double Z, TArray<double>& OutValues)
+{
+    OutValues.Append({ X, Y, Z });
+}
+
 struct FUSDPrimvar
 {
     const FUSDValue* Values = nullptr;
@@ -780,9 +857,18 @@ private:
         {
             ++NumOtherLights;
         }
-        else if (TypeName == TEXT("Cube") || TypeName == TEXT("Sphere") || TypeName == TEXT("Cylinder") || TypeName == TEXT("Cone") || TypeName == TEXT("Capsule") ||
-                 TypeName == TEXT("Plane") || TypeName == TEXT("BasisCurves") || TypeName == TEXT("NurbsCurves") || TypeName == TEXT("Points") ||
-                 TypeName == TEXT("NurbsPatch") || TypeName == TEXT("Volume") || TypeName == TEXT("TetMesh"))
+        else if (TypeName == TEXT("Cube") || TypeName == TEXT("Sphere") || TypeName == TEXT("Cylinder") || TypeName == TEXT("Cylinder_1") || TypeName == TEXT("Cone") ||
+                 TypeName == TEXT("Capsule") || TypeName == TEXT("Capsule_1") || TypeName == TEXT("Plane"))
+        {
+            FUSDGeneratedMesh Generated;
+            GenerateGprim(Path, TypeName, Generated);
+            if (!ConvertMesh(Path, Node, OutError, &Generated))
+            {
+                return false;
+            }
+        }
+        else if (TypeName == TEXT("BasisCurves") || TypeName == TEXT("NurbsCurves") || TypeName == TEXT("Points") || TypeName == TEXT("NurbsPatch") ||
+                 TypeName == TEXT("Volume") || TypeName == TEXT("TetMesh"))
         {
             ++NumOtherGprims;
         }
@@ -1106,23 +1192,199 @@ private:
         return Result;
     }
 
-    bool ConvertMesh(const FString& Path, FImportNode& Node, FString& OutError)
+    // A gprim's mesh as GeomUtil generates it, in its own space with its spine along +Z, then turned onto the gprim's axis as
+    // HdsiImplicitSurfaceSceneIndex turns it: a cylinder's and a capsule's radii may differ top and bottom in their _1 schemas
+    void GenerateGprim(const FString& Path, const FString& TypeName, FUSDGeneratedMesh& Out) const
     {
-        const FUSDValue* PointValues = GetValue(Path + TEXT(".points"));
-        const TArray<int32> Counts   = GetInts(Path + TEXT(".faceVertexCounts"));
-        const TArray<int32> Indices  = GetInts(Path + TEXT(".faceVertexIndices"));
-        if (!PointValues || Counts.IsEmpty() || Indices.IsEmpty())
+        TArray<double> Normals;
+        const int32 Radial = GprimRadialSegments;
+        if (TypeName == TEXT("Cube"))
+        {
+            const double Half = 0.5 * GetNumber(Path + TEXT(".size"), 2.0);
+            static constexpr double Corners[8][3] = { { 1, 1, 1 }, { -1, 1, 1 }, { -1, -1, 1 }, { 1, -1, 1 }, { -1, -1, -1 }, { -1, 1, -1 }, { 1, 1, -1 }, { 1, -1, -1 } };
+            for (const double (&Corner)[3] : Corners)
+            {
+                AppendPoint(Half * Corner[0], Half * Corner[1], Half * Corner[2], Out.Points);
+            }
+
+            Out.Counts.Append({ 4, 4, 4, 4, 4, 4 });
+            Out.Indices.Append({ 0, 1, 2, 3, 4, 5, 6, 7, 0, 6, 5, 1, 4, 7, 3, 2, 0, 3, 7, 6, 4, 2, 1, 5 });
+            Normals.Append({ 0, 0, 1, 0, 0, -1, 0, 1, 0, 0, -1, 0, 1, 0, 0, -1, 0, 0 });
+            Out.NormalsInterpolation = FString(TEXT("uniform"));
+        }
+        else if (TypeName == TEXT("Sphere"))
+        {
+            const double Radius = GetNumber(Path + TEXT(".radius"), 1.0);
+            AppendPoint(0.0, 0.0, -Radius, Out.Points);
+            AppendPoint(0.0, 0.0, -1.0, Normals);
+            for (int32 Axial = 1; Axial < GprimAxialSegments; ++Axial)
+            {
+                const double Latitude = (double(Axial) / double(GprimAxialSegments) - 0.5) * Pi;
+                AppendRing(Radial, Radius * std::cos(Latitude), Radius * std::sin(Latitude), Out.Points);
+                AppendRing(Radial, std::cos(Latitude), std::sin(Latitude), Normals);
+            }
+
+            AppendPoint(0.0, 0.0, Radius, Out.Points);
+            AppendPoint(0.0, 0.0, 1.0, Normals);
+            AppendCappedQuadTopology(Radial, GprimAxialSegments - 2, GprimCap::Shared, GprimCap::Shared, Out);
+            Out.NormalsInterpolation = FString(TEXT("vertex"));
+        }
+        else if (TypeName == TEXT("Cylinder") || TypeName == TEXT("Cylinder_1") || TypeName == TEXT("Cone"))
+        {
+            const bool   bCone   = TypeName == TEXT("Cone");
+            const double Radius  = GetNumber(Path + TEXT(".radius"), 1.0);
+            const double Height  = GetNumber(Path + TEXT(".height"), 2.0);
+            const double Bottom  = TypeName == TEXT("Cylinder_1") ? GetNumber(Path + TEXT(".radiusBottom"), Radius) : Radius;
+            const double Top     = TypeName == TEXT("Cylinder_1") ? GetNumber(Path + TEXT(".radiusTop"), Radius) : bCone ? 0.0 : Radius;
+            const double HalfZ   = 0.5 * Height;
+            const double Slope   = Height != 0.0 ? (Bottom - Top) / Height : 0.0;
+            const double Scale   = Height != 0.0 ? 1.0 / std::sqrt(1.0 + Slope * Slope) : 0.0;
+            const double SideZ   = Height != 0.0 ? Slope * Scale : (Bottom >= Top ? 1.0 : -1.0);
+
+            AppendPoint(0.0, 0.0, -HalfZ, Out.Points);
+            AppendRing(Radial, Bottom, -HalfZ, Out.Points);
+            AppendRing(Radial, Bottom, -HalfZ, Out.Points);
+            AppendPoint(0.0, 0.0, -1.0, Normals);
+            AppendRing(Radial, 0.0, -1.0, Normals);
+            AppendRing(Radial, Scale, SideZ, Normals);
+            if (bCone)
+            {
+                for (int32 Index = 0; Index < Radial; ++Index)
+                {
+                    AppendPoint(0.0, 0.0, HalfZ, Out.Points);
+                }
+
+                AppendRing(Radial, Scale, SideZ, Normals);
+                AppendCappedQuadTopology(Radial, 1, GprimCap::Separate, GprimCap::None, Out);
+            }
+            else
+            {
+                AppendRing(Radial, Top, HalfZ, Out.Points);
+                AppendRing(Radial, Top, HalfZ, Out.Points);
+                AppendPoint(0.0, 0.0, HalfZ, Out.Points);
+                AppendRing(Radial, Scale, SideZ, Normals);
+                AppendRing(Radial, 0.0, 1.0, Normals);
+                AppendPoint(0.0, 0.0, 1.0, Normals);
+                AppendCappedQuadTopology(Radial, 1, GprimCap::Separate, GprimCap::Separate, Out);
+            }
+
+            Out.NormalsInterpolation = FString(TEXT("vertex"));
+        }
+        else if (TypeName == TEXT("Capsule") || TypeName == TEXT("Capsule_1"))
+        {
+            const double Radius = GetNumber(Path + TEXT(".radius"), 0.5);
+            const double Height = GetNumber(Path + TEXT(".height"), 1.0);
+            const double Bottom = TypeName == TEXT("Capsule_1") ? GetNumber(Path + TEXT(".radiusBottom"), Radius) : Radius;
+            const double Top    = TypeName == TEXT("Capsule_1") ? GetNumber(Path + TEXT(".radiusTop"), Radius) : Radius;
+
+            // A tapered capsule's caps are spheres whose centres move along the spine so the sides meet them tangentially
+            double Offset0 = 0.0;
+            double Offset1 = 0.0;
+            double Radius0 = Bottom;
+            double Radius1 = Top;
+            double Range   = 0.0;
+            if (Bottom != Top && Height != 0.0)
+            {
+                const double Slope = (Bottom - Top) / Height;
+                Offset0 = -(Slope * Bottom);
+                Offset1 = -(Slope * Top);
+                Radius0 = std::sqrt(Bottom * Bottom + Offset0 * Offset0);
+                Radius1 = std::sqrt(Top * Top + Offset1 * Offset1);
+                Range   = std::atan(Slope);
+            }
+
+            Offset0 -= 0.5 * Height;
+            Offset1 += 0.5 * Height;
+            const int32 Rounded     = int32(std::round(2.0 * GprimCapAxialSegments * (0.5 * Pi + Range) / Pi));
+            const int32 BottomAxial = Math::Min(Math::Max(Rounded, 1), 2 * GprimCapAxialSegments - 1);
+            const int32 TopAxial    = 2 * GprimCapAxialSegments - BottomAxial;
+
+            AppendPoint(0.0, 0.0, Offset0 - Radius0, Out.Points);
+            AppendPoint(0.0, 0.0, -1.0, Normals);
+            for (int32 Axial = 1; Axial < BottomAxial + 1; ++Axial)
+            {
+                const double Latitude = -0.5 * Pi + (Range + 0.5 * Pi) * double(Axial) / double(BottomAxial);
+                AppendRing(Radial, Radius0 * std::cos(Latitude), Offset0 + Radius0 * std::sin(Latitude), Out.Points);
+                AppendRing(Radial, std::cos(Latitude), std::sin(Latitude), Normals);
+            }
+
+            for (int32 Axial = 0; Axial < TopAxial; ++Axial)
+            {
+                const double Latitude = Range + (0.5 * Pi - Range) * double(Axial) / double(TopAxial);
+                AppendRing(Radial, Radius1 * std::cos(Latitude), Offset1 + Radius1 * std::sin(Latitude), Out.Points);
+                AppendRing(Radial, std::cos(Latitude), std::sin(Latitude), Normals);
+            }
+
+            AppendPoint(0.0, 0.0, Offset1 + Radius1, Out.Points);
+            AppendPoint(0.0, 0.0, 1.0, Normals);
+            AppendCappedQuadTopology(Radial, 2 * (GprimCapAxialSegments - 1) + 1, GprimCap::Shared, GprimCap::Shared, Out);
+            Out.NormalsInterpolation = FString(TEXT("vertex"));
+        }
+        else
+        {
+            const double HalfX = 0.5 * GetNumber(Path + TEXT(".width"), 2.0);
+            const double HalfY = 0.5 * GetNumber(Path + TEXT(".length"), 2.0);
+            Out.Points.Append({ HalfX, HalfY, 0.0, -HalfX, HalfY, 0.0, -HalfX, -HalfY, 0.0, HalfX, -HalfY, 0.0 });
+            Out.Counts.Add(4);
+            Out.Indices.Append({ 0, 1, 2, 3 });
+            Normals.Append({ 0.0, 0.0, 1.0 });
+            Out.NormalsInterpolation = FString(TEXT("uniform"));
+        }
+
+        // _GetBasis: the spine onto the axis, with the other two following round
+        const FString Axis = TypeName == TEXT("Cube") || TypeName == TEXT("Sphere") ? FString(TEXT("Z")) : GetToken(Path + TEXT(".axis"), TEXT("Z"));
+        const int32   Spine = Axis == TEXT("X") ? 0 : Axis == TEXT("Y") ? 1 : 2;
+        const int32   U     = (Spine + 1) % 3;
+        const int32   V     = (Spine + 2) % 3;
+        for (TArray<double>* Values : { &Out.Points, &Normals })
+        {
+            for (int32 Index = 0; Index + 2 < Values->Size(); Index += 3)
+            {
+                double Turned[3];
+                Turned[U]     = (*Values)[Index];
+                Turned[V]     = (*Values)[Index + 1];
+                Turned[Spine] = (*Values)[Index + 2];
+                for (int32 Component = 0; Component < 3; ++Component)
+                {
+                    (*Values)[Index + Component] = Turned[Component];
+                }
+            }
+        }
+
+        Out.Normals.Type   = EUSDValueType::Vec3d;
+        Out.Normals.bArray = true;
+        for (double Value : Normals)
+        {
+            const uint8* Bytes = reinterpret_cast<const uint8*>(&Value);
+            Out.Normals.Data.Append(Bytes, sizeof(double));
+        }
+    }
+
+    // A mesh's points, faces, normals and primvars, or for a gprim the mesh generated for it with the gprim's own primvars and bindings
+    bool ConvertMesh(const FString& Path, FImportNode& Node, FString& OutError, const FUSDGeneratedMesh* Generated = nullptr)
+    {
+        const FUSDValue*    PointValues = Generated ? nullptr : GetValue(Path + TEXT(".points"));
+        const TArray<int32> Counts      = Generated ? Generated->Counts : GetInts(Path + TEXT(".faceVertexCounts"));
+        const TArray<int32> Indices     = Generated ? Generated->Indices : GetInts(Path + TEXT(".faceVertexIndices"));
+        if ((!Generated && !PointValues) || Counts.IsEmpty() || Indices.IsEmpty())
         {
             AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has no points or faces, so it's left out"), *Path));
             return true;
         }
 
-        const int32 NumPoints = USD::GetNumElements(*PointValues);
+        const int32 NumPoints = Generated ? Generated->Points.Size() / 3 : USD::GetNumElements(*PointValues);
         TArray<double> Points;
-        Points.Resize(NumPoints * 3);
-        for (int32 Index = 0; Index < NumPoints * 3; ++Index)
+        if (Generated)
         {
-            Points[Index] = USD::GetComponent(*PointValues, Index);
+            Points = Generated->Points;
+        }
+        else
+        {
+            Points.Resize(NumPoints * 3);
+            for (int32 Index = 0; Index < NumPoints * 3; ++Index)
+            {
+                Points[Index] = USD::GetComponent(*PointValues, Index);
+            }
         }
 
         int32 NumCorners = 0;
@@ -1146,7 +1408,7 @@ private:
             }
         }
 
-        const bool bLeftHanded = GetToken(Path + TEXT(".orientation"), TEXT("rightHanded")) == TEXT("leftHanded");
+        const bool bLeftHanded = !Generated && GetToken(Path + TEXT(".orientation"), TEXT("rightHanded")) == TEXT("leftHanded");
         const bool bDoubleSided = GetNumber(Path + TEXT(".doubleSided"), 0.0) != 0.0;
         TArray<bool> Holes;
         Holes.Reset(Counts.Size(), false);
@@ -1158,7 +1420,7 @@ private:
             }
         }
 
-        if (GetToken(Path + TEXT(".subdivisionScheme"), TEXT("catmullClark")) != TEXT("none"))
+        if (!Generated && GetToken(Path + TEXT(".subdivisionScheme"), TEXT("catmullClark")) != TEXT("none"))
         {
             ++NumSubdivisionMeshes;
         }
@@ -1210,10 +1472,20 @@ private:
             SlotCoordinates.Add(Coordinates);
         }
 
-        FUSDPrimvar Normals = GetPrimvar(Path + TEXT(".primvars:normals"), TEXT("constant"));
-        if (!Normals.Values)
+        FUSDPrimvar Normals;
+        if (Generated)
         {
-            Normals = GetPrimvar(Path + TEXT(".normals"), TEXT("vertex"));
+            Normals.Values        = &Generated->Normals;
+            Normals.Interpolation = Generated->NormalsInterpolation;
+            Normals.Count         = USD::GetNumElements(Generated->Normals);
+        }
+        else
+        {
+            Normals = GetPrimvar(Path + TEXT(".primvars:normals"), TEXT("constant"));
+            if (!Normals.Values)
+            {
+                Normals = GetPrimvar(Path + TEXT(".normals"), TEXT("vertex"));
+            }
         }
 
         // Without normals, smooth ones per point from the faces around it, weighted by their area
@@ -1963,7 +2235,7 @@ bool FUSDConverter::Convert(FString& OutError)
 
     if (NumOtherGprims > 0)
     {
-        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d gprims other than meshes, which a later step imports, so they're left out"), *Filename, NumOtherGprims));
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d curves, points, NURBS patches, volumes or tetrahedral meshes, which a later step imports, so they're left out"), *Filename, NumOtherGprims));
     }
 
     for (const FString& Wrap : WrappingMaterials.GetKeys())
