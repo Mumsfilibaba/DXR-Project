@@ -1,0 +1,7 @@
+#usda 1.0
+
+over "Body"
+{
+    uniform float ordinary
+    custom token subdivisionScheme
+}

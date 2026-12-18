@@ -926,6 +926,12 @@ bool USD_Test()
         TEST_EXPECT(MatchesComposition(TEXT("expressions"), ExpressionWarnings) && ExpressionWarnings.IsEmpty());
     }
 
+    TEST_SECTION(TEXT("Properties a prim's schemas define take the definition's value type and variability and aren't custom, as Flatten writes them"));
+    {
+        TArray<FString> SchemaWarnings;
+        TEST_EXPECT(MatchesComposition(TEXT("schemas"), SchemaWarnings) && SchemaWarnings.IsEmpty());
+    }
+
     TEST_SECTION(TEXT("Refusals, by line"));
     {
         FUSDLayer Layer;

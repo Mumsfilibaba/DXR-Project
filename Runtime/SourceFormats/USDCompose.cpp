@@ -3,6 +3,7 @@
 #include "Core/Math/Math.h"
 #include "Core/Platform/PlatformFile.h"
 #include "SourceFormats/USDPathExpression.h"
+#include "SourceFormats/USDSchemas.h"
 #include "SourceFormats/USDValues.h"
 
 #include <cmath>
@@ -4654,8 +4655,10 @@ private:
     }
 
     // A property as UsdStage::Flatten writes it: its metadata resolved, a spline or the time samples of the strongest opinion with a value,
-    // the strongest default, and connections or targets mapped into the stage
-    void ComposeProperty(const FUSDGraph& Graph, const TArray<FUSDOpinion>& PrimOpinions, const FString& StagePrimPath, const FString& Name)
+    // the strongest default, and connections or targets mapped into the stage. One the prim's definition gives takes the definition's value
+    // type and variability and isn't custom
+    void ComposeProperty(const FUSDGraph& Graph, const TArray<FUSDOpinion>& PrimOpinions, const FString& StagePrimPath, const FString& Name,
+                         const FString& PrimTypeName, const TArray<FString>& AppliedSchemas)
     {
         TArray<FUSDOpinion> Opinions;
         for (const FUSDOpinion& PrimOpinion : PrimOpinions)
@@ -4702,6 +4705,31 @@ private:
                         break;
                     }
                 }
+            }
+        }
+
+        if (const FUSDSchemaProperty* Defined = USDSchemas::FindProperty(PrimTypeName, AppliedSchemas, Name))
+        {
+            const auto SetField = [&Spec](const CHAR_T* FieldName, FUSDValue&& Value)
+            {
+                for (FUSDField& Field : Spec.Fields)
+                {
+                    if (Field.Name == FieldName)
+                    {
+                        Field.Value = ::Move(Value);
+                        return;
+                    }
+                }
+
+                Spec.Fields.Add({ FString(FieldName), ::Move(Value) });
+            };
+
+            SetField(TEXT("custom"), MakeBool(false));
+            if (Type == EUSDSpecType::Attribute && !Defined->bRelationship)
+            {
+                TypeName = MakeText(EUSDValueType::Token, FString(Defined->TypeName));
+                SetField(TEXT("typeName"), FUSDValue(TypeName));
+                SetField(TEXT("variability"), MakeEnum(EUSDValueType::Variability, static_cast<uint8>(Defined->bUniform ? EUSDVariability::Uniform : EUSDVariability::Varying)));
             }
         }
 
@@ -4892,6 +4920,13 @@ private:
 
         if (!PropertyNames.IsEmpty())
         {
+            // The prim's definition, which properties its schemas give are resolved by
+            const FUSDValue* PrimType = USD::FindField(Stage.Specs[SpecIndex], TEXT("typeName"));
+            const FUSDValue* Schemas  = USD::FindField(Stage.Specs[SpecIndex], TEXT("apiSchemas"));
+            const FString    PrimTypeName = PrimType && !PrimType->Strings.IsEmpty() ? PrimType->Strings[0] : FString();
+            TArray<FString>  AppliedSchemas;
+            USDSchemas::GetAppliedSchemas(PrimTypeName, Schemas && Schemas->Children && !Schemas->Children->IsEmpty() ? (*Schemas->Children)[0].Strings : TArray<FString>(), AppliedSchemas);
+
             FUSDValue Names = MakeValue(EUSDValueType::TokenVector);
             for (const FUSDListItem& Name : PropertyNames)
             {
@@ -4901,7 +4936,7 @@ private:
             Stage.Specs[SpecIndex].Fields.Add({ FString(TEXT("properties")), ::Move(Names) });
             for (const FUSDListItem& Name : PropertyNames)
             {
-                ComposeProperty(Graph, Opinions, StagePath, Name.Key);
+                ComposeProperty(Graph, Opinions, StagePath, Name.Key, PrimTypeName, AppliedSchemas);
             }
         }
 

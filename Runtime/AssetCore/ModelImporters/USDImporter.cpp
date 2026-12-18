@@ -7,6 +7,7 @@
 #include "AssetCore/ModelImporters/USDImporter.h"
 #include "SourceFormats/USD.h"
 #include "SourceFormats/USDPathExpression.h"
+#include "SourceFormats/USDSchemas.h"
 
 #include <algorithm>
 #include <cmath>
@@ -340,168 +341,6 @@ struct FUSDBindingsAtPrim
 // The material purpose bindings are resolved for, as Hydra's Storm resolves them: preview, then the bindings for every purpose
 static constexpr const CHAR_T* BindingPurpose = TEXT("preview");
 
-struct FUSDTypedSchema
-{
-    const CHAR_T* Name;
-    bool          bConcrete;
-
-    /** @brief The schema's bases, nearest first, and the API schemas built into it, each a list separated by spaces */
-    const CHAR_T* Bases;
-    const CHAR_T* BuiltinAPIs;
-};
-
-enum class EUSDAPISchemaKind : uint8
-{
-    NonApplied    = 0,
-    SingleApply   = 1,
-    MultipleApply = 2,
-};
-
-struct FUSDAPISchema
-{
-    const CHAR_T*     Name;
-    EUSDAPISchemaKind Kind;
-
-    /** @brief The API schemas this one includes, a list separated by spaces */
-    const CHAR_T*     BuiltinAPIs;
-};
-
-// The typed and API schemas OpenUSD 26.03's schema registry holds with the schema libraries Blender ships, as the isa and hasAPI collection
-// predicates find them: a prim's type only counts when it's concrete, and its built-in API schemas apply as if authored
-static constexpr FUSDTypedSchema TypedSchemas[] =
-{
-    { TEXT("Typed"), false, TEXT(""), TEXT("") },
-    { TEXT("Backdrop"), true,  TEXT("Typed"), TEXT("") },
-    { TEXT("BasisCurves"), true,  TEXT("Curves PointBased Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("BlendShape"), true,  TEXT("Typed"), TEXT("") },
-    { TEXT("Boundable"), false, TEXT("Xformable Imageable Typed"), TEXT("") },
-    { TEXT("BoundableLightBase"), false, TEXT("Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("Camera"), true,  TEXT("Xformable Imageable Typed"), TEXT("") },
-    { TEXT("Capsule"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("Capsule_1"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("Cone"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("Cube"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("Curves"), false, TEXT("PointBased Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("Cylinder"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("CylinderLight"), true,  TEXT("BoundableLightBase Boundable Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
-    { TEXT("Cylinder_1"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("DiskLight"), true,  TEXT("BoundableLightBase Boundable Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
-    { TEXT("DistantLight"), true,  TEXT("NonboundableLightBase Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
-    { TEXT("DomeLight"), true,  TEXT("NonboundableLightBase Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
-    { TEXT("DomeLight_1"), true,  TEXT("NonboundableLightBase Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
-    { TEXT("Field3DAsset"), true,  TEXT("FieldAsset VolumeFieldAsset FieldBase VolumeFieldBase Xformable Imageable Typed"), TEXT("") },
-    { TEXT("FieldAsset"), false, TEXT("VolumeFieldAsset FieldBase VolumeFieldBase Xformable Imageable Typed"), TEXT("") },
-    { TEXT("FieldBase"), false, TEXT("VolumeFieldBase Xformable Imageable Typed"), TEXT("") },
-    { TEXT("GenerativeProcedural"), true,  TEXT("Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("GeomSubset"), true,  TEXT("Typed"), TEXT("") },
-    { TEXT("GeometryLight"), true,  TEXT("NonboundableLightBase Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
-    { TEXT("Gprim"), false, TEXT("Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("HermiteCurves"), true,  TEXT("Curves PointBased Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("Imageable"), false, TEXT("Typed"), TEXT("") },
-    { TEXT("IrFkController"), true,  TEXT("Typed"), TEXT("") },
-    { TEXT("LightFilter"), true,  TEXT("Xformable Imageable Typed"), TEXT("CollectionAPI:filterLink") },
-    { TEXT("Material"), true,  TEXT("NodeGraph Typed"), TEXT("") },
-    { TEXT("Mesh"), true,  TEXT("PointBased Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("NodeGraph"), true,  TEXT("Typed"), TEXT("") },
-    { TEXT("NonboundableLightBase"), false, TEXT("Xformable Imageable Typed"), TEXT("") },
-    { TEXT("NurbsCurves"), true,  TEXT("Curves PointBased Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("NurbsPatch"), true,  TEXT("PointBased Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("OpenVDBAsset"), true,  TEXT("FieldAsset VolumeFieldAsset FieldBase VolumeFieldBase Xformable Imageable Typed"), TEXT("") },
-    { TEXT("ParticleField"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("ParticleField3DGaussianSplat"), true,  TEXT("ParticleField Gprim Boundable Xformable Imageable Typed"), TEXT("ParticleFieldPositionAttributeAPI ParticleFieldPositionBaseAPI ParticleFieldOrientationAttributeAPI ParticleFieldScaleAttributeAPI ParticleFieldOpacityAttributeAPI ParticleFieldKernelGaussianEllipsoidAPI ParticleFieldKernelBaseAPI ParticleFieldSphericalHarmonicsAttributeAPI ParticleFieldRadianceBaseAPI") },
-    { TEXT("PhysicsCollisionGroup"), true,  TEXT("Typed"), TEXT("CollectionAPI:colliders") },
-    { TEXT("PhysicsDistanceJoint"), true,  TEXT("PhysicsJoint Imageable Typed"), TEXT("") },
-    { TEXT("PhysicsFixedJoint"), true,  TEXT("PhysicsJoint Imageable Typed"), TEXT("") },
-    { TEXT("PhysicsJoint"), true,  TEXT("Imageable Typed"), TEXT("") },
-    { TEXT("PhysicsPrismaticJoint"), true,  TEXT("PhysicsJoint Imageable Typed"), TEXT("") },
-    { TEXT("PhysicsRevoluteJoint"), true,  TEXT("PhysicsJoint Imageable Typed"), TEXT("") },
-    { TEXT("PhysicsScene"), true,  TEXT("Typed"), TEXT("") },
-    { TEXT("PhysicsSphericalJoint"), true,  TEXT("PhysicsJoint Imageable Typed"), TEXT("") },
-    { TEXT("Plane"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("PluginLight"), true,  TEXT("Xformable Imageable Typed"), TEXT("NodeDefAPI LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
-    { TEXT("PluginLightFilter"), true,  TEXT("LightFilter Xformable Imageable Typed"), TEXT("NodeDefAPI CollectionAPI:filterLink") },
-    { TEXT("PointBased"), false, TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("PointInstancer"), true,  TEXT("Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("Points"), true,  TEXT("PointBased Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("PortalLight"), true,  TEXT("BoundableLightBase Boundable Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
-    { TEXT("RectLight"), true,  TEXT("BoundableLightBase Boundable Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
-    { TEXT("RenderPass"), true,  TEXT("Typed"), TEXT("CollectionAPI:renderVisibility CollectionAPI:cameraVisibility CollectionAPI:prune CollectionAPI:matte") },
-    { TEXT("RenderProduct"), true,  TEXT("RenderSettingsBase Typed"), TEXT("") },
-    { TEXT("RenderSettings"), true,  TEXT("RenderSettingsBase Typed"), TEXT("") },
-    { TEXT("RenderSettingsBase"), false, TEXT("Typed"), TEXT("") },
-    { TEXT("RenderVar"), true,  TEXT("Typed"), TEXT("") },
-    { TEXT("Scope"), true,  TEXT("Imageable Typed"), TEXT("") },
-    { TEXT("Shader"), true,  TEXT("Typed"), TEXT("NodeDefAPI") },
-    { TEXT("SkelAnimation"), true,  TEXT("Typed"), TEXT("") },
-    { TEXT("SkelRoot"), true,  TEXT("Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("Skeleton"), true,  TEXT("Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("SpatialAudio"), true,  TEXT("Xformable Imageable Typed"), TEXT("") },
-    { TEXT("Sphere"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("SphereLight"), true,  TEXT("BoundableLightBase Boundable Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
-    { TEXT("TetMesh"), true,  TEXT("PointBased Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("Volume"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
-    { TEXT("VolumeFieldAsset"), false, TEXT("FieldBase VolumeFieldBase Xformable Imageable Typed"), TEXT("") },
-    { TEXT("VolumeFieldBase"), false, TEXT("Xformable Imageable Typed"), TEXT("") },
-    { TEXT("Xform"), true,  TEXT("Xformable Imageable Typed"), TEXT("") },
-    { TEXT("Xformable"), false, TEXT("Imageable Typed"), TEXT("") },
-};
-
-static constexpr FUSDAPISchema APISchemas[] =
-{
-    { TEXT("AccessibilityAPI"), EUSDAPISchemaKind::MultipleApply, TEXT("") },
-    { TEXT("AssetPreviewsAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("ClipsAPI"), EUSDAPISchemaKind::NonApplied, TEXT("") },
-    { TEXT("CollectionAPI"), EUSDAPISchemaKind::MultipleApply, TEXT("") },
-    { TEXT("ColorSpaceAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("ColorSpaceDefinitionAPI"), EUSDAPISchemaKind::MultipleApply, TEXT("") },
-    { TEXT("ConnectableAPI"), EUSDAPISchemaKind::NonApplied, TEXT("") },
-    { TEXT("CoordSysAPI"), EUSDAPISchemaKind::MultipleApply, TEXT("") },
-    { TEXT("GeomModelAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("HydraGenerativeProceduralAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("LightAPI"), EUSDAPISchemaKind::SingleApply, TEXT("CollectionAPI:lightLink CollectionAPI:shadowLink") },
-    { TEXT("LightListAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("ListAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("MaterialBindingAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("MaterialXConfigAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("MeshLightAPI"), EUSDAPISchemaKind::SingleApply, TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
-    { TEXT("ModelAPI"), EUSDAPISchemaKind::NonApplied, TEXT("") },
-    { TEXT("MotionAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("NodeDefAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("NodeGraphNodeAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("ParticleFieldKernelBaseAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("ParticleFieldKernelConstantSurfletAPI"), EUSDAPISchemaKind::SingleApply, TEXT("ParticleFieldKernelBaseAPI") },
-    { TEXT("ParticleFieldKernelGaussianEllipsoidAPI"), EUSDAPISchemaKind::SingleApply, TEXT("ParticleFieldKernelBaseAPI") },
-    { TEXT("ParticleFieldKernelGaussianSurfletAPI"), EUSDAPISchemaKind::SingleApply, TEXT("ParticleFieldKernelBaseAPI") },
-    { TEXT("ParticleFieldOpacityAttributeAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("ParticleFieldOrientationAttributeAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("ParticleFieldPositionAttributeAPI"), EUSDAPISchemaKind::SingleApply, TEXT("ParticleFieldPositionBaseAPI") },
-    { TEXT("ParticleFieldPositionBaseAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("ParticleFieldRadianceBaseAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("ParticleFieldScaleAttributeAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("ParticleFieldSphericalHarmonicsAttributeAPI"), EUSDAPISchemaKind::SingleApply, TEXT("ParticleFieldRadianceBaseAPI") },
-    { TEXT("PhysicsArticulationRootAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("PhysicsCollisionAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("PhysicsDriveAPI"), EUSDAPISchemaKind::MultipleApply, TEXT("") },
-    { TEXT("PhysicsFilteredPairsAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("PhysicsLimitAPI"), EUSDAPISchemaKind::MultipleApply, TEXT("") },
-    { TEXT("PhysicsMassAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("PhysicsMaterialAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("PhysicsMeshCollisionAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("PhysicsRigidBodyAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("PrimvarsAPI"), EUSDAPISchemaKind::NonApplied, TEXT("") },
-    { TEXT("RiMaterialAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("RiSplineAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("SceneGraphPrimAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("SemanticsLabelsAPI"), EUSDAPISchemaKind::MultipleApply, TEXT("") },
-    { TEXT("ShadowAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("ShapingAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("SkelBindingAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("StatementsAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("VisibilityAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
-    { TEXT("VolumeLightAPI"), EUSDAPISchemaKind::SingleApply, TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
-    { TEXT("XformCommonAPI"), EUSDAPISchemaKind::NonApplied, TEXT("") },
-};
-
 // The kinds KindRegistry holds without plugins, each with its base
 static constexpr const CHAR_T* Kinds[][2] =
 {
@@ -509,57 +348,11 @@ static constexpr const CHAR_T* Kinds[][2] =
     { TEXT("subcomponent"), TEXT("") },
 };
 
-static const FUSDTypedSchema* FindTypedSchema(const FString& Name)
-{
-    for (const FUSDTypedSchema& Schema : TypedSchemas)
-    {
-        if (Name == Schema.Name)
-        {
-            return &Schema;
-        }
-    }
-
-    return nullptr;
-}
-
-static const FUSDAPISchema* FindAPISchema(const FString& Name)
-{
-    for (const FUSDAPISchema& Schema : APISchemas)
-    {
-        if (Name == Schema.Name)
-        {
-            return &Schema;
-        }
-    }
-
-    return nullptr;
-}
-
-// The words of a list separated by spaces
-static void AppendWords(const CHAR_T* List, TArray<FString>& OutWords)
-{
-    const int32 Length = static_cast<int32>(CString::Strlen(List));
-    for (int32 Start = 0; Start < Length;)
-    {
-        int32 End = Start;
-        while (End < Length && List[End] != ' ')
-        {
-            ++End;
-        }
-
-        if (End > Start)
-        {
-            OutWords.Add(FString(List + Start, End - Start));
-        }
-
-        Start = End + 1;
-    }
-}
-
+// Whether a list of words separated by spaces holds Word
 static bool HasWord(const CHAR_T* List, const FString& Word)
 {
     TArray<FString> Words;
-    AppendWords(List, Words);
+    USDSchemas::AppendWords(List, Words);
     return Words.Contains(Word);
 }
 
@@ -2511,7 +2304,7 @@ private:
 
                     Instance = Arg.String;
                 }
-                else if (Arg.Name.IsEmpty() && Arg.Type == EUSDPredicateArgType::String && (FindTypedSchema(Arg.String) || FindAPISchema(Arg.String)))
+                else if (Arg.Name.IsEmpty() && Arg.Type == EUSDPredicateArgType::String && (USDSchemas::FindTypedSchema(Arg.String) || USDSchemas::FindAPISchema(Arg.String)))
                 {
                     Schemas.Add(Arg.String);
                 }
@@ -2522,7 +2315,7 @@ private:
                 const bool bStrict = IsStrict(Call);
                 return [this, bStrict, Schemas](const FString& Path)
                 {
-                    const FUSDTypedSchema* Type = FindTypedSchema(GetPrimToken(Path, TEXT("typeName")));
+                    const FUSDTypedSchema* Type = USDSchemas::FindTypedSchema(GetPrimToken(Path, TEXT("typeName")));
                     if (!Type || !Type->bConcrete)
                     {
                         return false;
@@ -2545,7 +2338,7 @@ private:
                 const TArray<FString> Applied = GetAppliedSchemas(Path);
                 for (const FString& Schema : Schemas)
                 {
-                    const FUSDAPISchema* API = FindAPISchema(Schema);
+                    const FUSDAPISchema* API = USDSchemas::FindAPISchema(Schema);
                     if (!API || API->Kind == EUSDAPISchemaKind::NonApplied || (API->Kind == EUSDAPISchemaKind::SingleApply && !Instance.IsEmpty()))
                     {
                         continue;
@@ -2661,35 +2454,12 @@ private:
         return IsKindA(Kind->Strings[0], bGroup ? FString(TEXT("group")) : FString(TEXT("model")));
     }
 
-    // The API schemas a prim has as its prim definition lists them: its type's built-in ones, then each it applies with what those include
+    // The API schemas a prim has as its prim definition lists them
     TArray<FString> GetAppliedSchemas(const FString& Path) const
     {
-        TArray<FString> Applied;
-        if (const FUSDTypedSchema* Type = FindTypedSchema(GetPrimToken(Path, TEXT("typeName"))))
-        {
-            if (Type->bConcrete)
-            {
-                AppendWords(Type->BuiltinAPIs, Applied);
-            }
-        }
-
         const FUSDValue* Schemas = GetPrimField(Path, TEXT("apiSchemas"));
-        if (Schemas && Schemas->Children && !Schemas->Children->IsEmpty())
-        {
-            for (const FString& Name : (*Schemas->Children)[0].Strings)
-            {
-                const int32          Colon = Name.FindChar(':');
-                const FUSDAPISchema* API   = FindAPISchema(Colon >= 0 ? Name.SubString(0, Colon) : Name);
-                if (!API || (API->Kind == EUSDAPISchemaKind::MultipleApply) != (Colon > 0) || API->Kind == EUSDAPISchemaKind::NonApplied)
-                {
-                    continue;
-                }
-
-                Applied.Add(Name);
-                AppendWords(API->BuiltinAPIs, Applied);
-            }
-        }
-
+        TArray<FString>  Applied;
+        USDSchemas::GetAppliedSchemas(GetPrimToken(Path, TEXT("typeName")), Schemas && Schemas->Children && !Schemas->Children->IsEmpty() ? (*Schemas->Children)[0].Strings : TArray<FString>(), Applied);
         return Applied;
     }
 

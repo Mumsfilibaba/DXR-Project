@@ -1,0 +1,242 @@
+{
+ "/": {
+  "fields": {
+   "primChildren": [
+    "Body",
+    "Lamp",
+    "Sky",
+    "Untyped"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/Body": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      "CollectionAPI:parts",
+      "SkelBindingAPI"
+     ]
+    }
+   },
+   "properties": [
+    "collection:parts:membershipExpression",
+    "extent",
+    "ordinary",
+    "points",
+    "proxyPrim",
+    "skel:skinningMethod",
+    "subdivisionScheme"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Mesh"
+  },
+  "type": "prim"
+ },
+ "/Body.collection:parts:membershipExpression": {
+  "fields": {
+   "custom": false,
+   "default": "/Body",
+   "typeName": "pathExpression",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Body.extent": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     1.0,
+     1.0,
+     1.0
+    ]
+   ],
+   "typeName": "float3[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Body.ordinary": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Body.points": {
+  "fields": {
+   "custom": false,
+   "default": [
+    [
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "typeName": "point3f[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Body.proxyPrim": {
+  "fields": {
+   "custom": false,
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/Body.skel:skinningMethod": {
+  "fields": {
+   "custom": false,
+   "default": "classicLinear",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Body.subdivisionScheme": {
+  "fields": {
+   "custom": false,
+   "default": "none",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Lamp": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      "LightAPI"
+     ]
+    }
+   },
+   "properties": [
+    "collection:lightLink:expansionRule",
+    "inputs:intensity"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/Lamp.collection:lightLink:expansionRule": {
+  "fields": {
+   "custom": false,
+   "default": "expandPrims",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Lamp.inputs:intensity": {
+  "fields": {
+   "custom": false,
+   "default": 2.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Sky": {
+  "fields": {
+   "properties": [
+    "inputs:exposure",
+    "inputs:texture:format"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "DomeLight"
+  },
+  "type": "prim"
+ },
+ "/Sky.inputs:exposure": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Sky.inputs:texture:format": {
+  "fields": {
+   "custom": false,
+   "default": "latlong",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Untyped": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      "CollectionAPI",
+      "LightAPI:named"
+     ]
+    }
+   },
+   "properties": [
+    "inputs:intensity"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/Untyped.inputs:intensity": {
+  "fields": {
+   "custom": true,
+   "default": 3.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

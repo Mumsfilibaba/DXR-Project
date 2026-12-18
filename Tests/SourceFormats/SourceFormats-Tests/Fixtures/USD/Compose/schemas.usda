@@ -1,0 +1,40 @@
+#usda 1.0
+(
+    subLayers = [
+        @./schemas_weak.usda@
+    ]
+)
+
+def Mesh "Body" (
+    prepend apiSchemas = ["CollectionAPI:parts", "SkelBindingAPI"]
+)
+{
+    pathExpression collection:parts:membershipExpression = "/Body"
+    double3[] extent = [(0, 0, 0), (1, 1, 1)]
+    custom float ordinary = 1
+    uniform point3f[] points = [(0, 0, 0)]
+    custom rel proxyPrim
+    uniform token skel:skinningMethod = "classicLinear"
+    custom token subdivisionScheme = "none"
+}
+
+def Xform "Lamp" (
+    prepend apiSchemas = ["LightAPI"]
+)
+{
+    uniform token collection:lightLink:expansionRule = "expandPrims"
+    double inputs:intensity = 2
+}
+
+def DomeLight "Sky"
+{
+    float inputs:exposure = 1
+    token inputs:texture:format = "latlong"
+}
+
+def Xform "Untyped" (
+    prepend apiSchemas = ["CollectionAPI", "LightAPI:named"]
+)
+{
+    custom double inputs:intensity = 3
+}
