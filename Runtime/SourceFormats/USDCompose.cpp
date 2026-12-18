@@ -5013,11 +5013,21 @@ private:
                 }
             }
 
+            // An animation block hides weaker samples and splines but lets the next default through, a block when there's none
+            bool bAnimationBlocked = false;
+            bool bHasDefault       = false;
             for (int32 Index = 0; Index < Opinions.Size(); ++Index)
             {
                 const FUSDOpinion& Opinion = Opinions[Index];
                 if (const FUSDValue* Default = USD::FindField(*Opinion.Spec, TEXT("default")))
                 {
+                    if (Default->Type == EUSDValueType::AnimationBlock)
+                    {
+                        bAnimationBlocked = true;
+                        continue;
+                    }
+
+                    bHasDefault = true;
                     FUSDValue Value = Default->Type == EUSDValueType::PathExpression && !Default->bArray ? ComposePathExpression(Graph, Opinions, Index) : *Default;
                     if (Value.Type == EUSDValueType::PathExpression && Value.bArray)
                     {
@@ -5033,6 +5043,11 @@ private:
                     Spec.Fields.Add({ FString(TEXT("default")), ::Move(Value) });
                     break;
                 }
+            }
+
+            if (bAnimationBlocked && !bHasDefault)
+            {
+                Spec.Fields.Add({ FString(TEXT("default")), MakeValue(EUSDValueType::ValueBlock) });
             }
         }
 

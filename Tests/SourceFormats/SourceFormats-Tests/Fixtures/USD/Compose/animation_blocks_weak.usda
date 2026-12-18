@@ -1,0 +1,20 @@
+#usda 1.0
+
+def Xform "Thing"
+{
+    double blocksSamples = 3
+    double blocksSamples.timeSamples = {
+        0: 10,
+        10: 20,
+    }
+    double blocksSpline.spline = {
+        0: 1; post linear,
+        5: 2,
+    }
+    double blocksOnly = 4
+    double keepsOwnSamples = 9
+    double strongSamples = AnimationBlock
+    double strongSamples.timeSamples = {
+        0: 100,
+    }
+}

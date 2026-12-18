@@ -2,6 +2,7 @@
 
 #include <Core/Filesystem/File.h>
 #include <Core/Json/Json.h>
+#include <Core/Math/Math.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 #include <SourceFormats/MaterialX.h>
@@ -687,6 +688,109 @@ static bool IsInstruction(const FUSDValue& Instruction, const CHAR_T* Name, cons
     return true;
 }
 
+// A value as write_animation_fixtures.py writes OpenUSD's: numbers as doubles, quaternions imaginary first, a block as null
+static bool MatchesAnimatedValue(const FJsonValue& Expected, bool bHasValue, const FUSDValue& Value)
+{
+    if (Expected.IsNull() || !bHasValue)
+    {
+        return Expected.IsNull() && !bHasValue;
+    }
+
+    if (Expected.IsString())
+    {
+        return !Value.Strings.IsEmpty() && Value.Strings[0] == Expected.GetStringOr(TEXT(""));
+    }
+
+    TArray<double> Numbers;
+    const auto Gather = [&Numbers](const FJsonValue& Item, const auto& Self) -> void
+    {
+        if (Item.IsArray())
+        {
+            for (int32 Index = 0; Index < Item.Num(); ++Index)
+            {
+                Self(Item[Index], Self);
+            }
+        }
+        else
+        {
+            bool bBool = false;
+            Numbers.Add(Item.IsBool() && Item.TryGetBool(bBool) ? (bBool ? 1.0 : 0.0) : Item.GetDoubleOr(0.0));
+        }
+    };
+
+    Gather(Expected, Gather);
+    const int32 Count = USD::GetNumElements(Value) * USD::GetNumComponents(Value.Type);
+    if (Count != Numbers.Size())
+    {
+        return false;
+    }
+
+    for (int32 Index = 0; Index < Count; ++Index)
+    {
+        const double Component = USD::GetComponent(Value, Index);
+        if (std::abs(Component - Numbers[Index]) > 1e-5 * Math::Max(1.0, std::abs(Numbers[Index])))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// Every attribute of the animation fixture at every time, linear and held, against OpenUSD's values for it
+static bool MatchesAnimation(const CHAR_T* Name, FString& OutDifference)
+{
+    FJsonValue Expected;
+    TArray<uint8> Bytes;
+    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(GetFixturePath(Name));
+    FUSDLayer Layer;
+    FString   Error;
+    if (!Json::LoadFromFile(GetFixturePath(TEXT("animation_values.json")), Expected) || !FileHandle || !File::ReadFile(FileHandle.Get(), Bytes) ||
+        !USD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), Layer, Error))
+    {
+        OutDifference = FString::Printf(TEXT("%s or its values couldn't be read: %s"), Name, *Error);
+        return false;
+    }
+
+    const FJsonValue& Times      = *Expected.Find(TEXT("times"));
+    const FJsonValue& Attributes = *Expected.Find(TEXT("attributes"));
+    OutDifference.Clear();
+    for (int32 Member = 0; Member < Attributes.NumMembers(); ++Member)
+    {
+        const FString&  Path = Attributes.GetMemberName(Member);
+        const FUSDSpec* Spec = USD::FindSpec(Layer, Path);
+        if (!Spec)
+        {
+            OutDifference = FString::Printf(TEXT("%s has no %s"), Name, *Path);
+            return false;
+        }
+
+        for (int32 Mode = 0; Mode < 2; ++Mode)
+        {
+            const FJsonValue& Values = *Attributes.GetMemberValue(Member).Find(Mode == 0 ? TEXT("linear") : TEXT("held"));
+            for (int32 Index = 0; Index < Times.Num(); ++Index)
+            {
+                const double Time = Times[Index].GetDoubleOr(0.0);
+                FUSDValue    Value;
+                const bool   bHasValue = USD::GetValueAtTime(*Spec, Time, Value, Mode == 1);
+                if (!MatchesAnimatedValue(Values[Index], bHasValue, Value))
+                {
+                    FString Found = bHasValue ? FString() : FString(TEXT("nothing"));
+                    for (int32 Component = 0; bHasValue && Component < USD::GetNumElements(Value) * USD::GetNumComponents(Value.Type); ++Component)
+                    {
+                        Found += FString::Printf(TEXT("%g "), USD::GetComponent(Value, Component));
+                    }
+
+                    OutDifference += FString::Printf(TEXT("\n%s: %s %s at %g is %s"), Name, *Path, Mode == 0 ? TEXT("linear") : TEXT("held"), Time, *Found);
+                    break;
+                }
+            }
+        }
+    }
+
+    return OutDifference.IsEmpty();
+}
+
 bool USD_Test()
 {
     TEST_BEGIN();
@@ -759,6 +863,21 @@ bool USD_Test()
         TEST_EXPECT(Spline && Spline->Strings[static_cast<int32>(EUSDSplineText::PostExtrapolation)] == TEXT("loopReset") && GetNumber(*Spline, EUSDSplineNumber::PostLoopBoundary) == 5.0);
     }
 
+    TEST_SECTION(TEXT("Values at any time as OpenUSD resolves them: time samples of every type, linear and held, and splines of every kind"));
+    {
+        for (const CHAR_T* Name : { TEXT("animation.usda"), TEXT("animation.usdc") })
+        {
+            FString Difference;
+            const bool bMatches = MatchesAnimation(Name, Difference);
+            if (!bMatches)
+            {
+                LOG_ERROR("%s", *Difference);
+            }
+
+            TEST_EXPECT(bMatches);
+        }
+    }
+
     TEST_SECTION(TEXT("Crate files OpenUSD wrote at every version from 0.0.1 to 0.14.0, read as OpenUSD and the text reader read their sources"));
     {
         TEST_EXPECT(MatchesDump(TEXT("basic.usda")));
@@ -798,6 +917,7 @@ bool USD_Test()
     {
         TArray<FString> Warnings;
         TEST_EXPECT(MatchesComposition(TEXT("sublayers"), Warnings) && Warnings.IsEmpty());
+        TEST_EXPECT(MatchesComposition(TEXT("animation_blocks"), Warnings) && Warnings.IsEmpty());
 
         TArray<FString> ReferenceWarnings;
         TEST_EXPECT(MatchesComposition(TEXT("references"), ReferenceWarnings) && HasWarning(ReferenceWarnings, TEXT("/Elsewhere")));

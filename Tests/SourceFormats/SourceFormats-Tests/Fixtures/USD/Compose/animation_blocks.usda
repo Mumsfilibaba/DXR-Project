@@ -1,0 +1,21 @@
+#usda 1.0
+(
+    subLayers = [
+        @animation_blocks_weak.usda@
+    ]
+)
+
+over "Thing"
+{
+    double blocksSamples = AnimationBlock
+    double blocksSpline = AnimationBlock
+    double blocksOnly = AnimationBlock
+    double keepsOwnSamples = AnimationBlock
+    double keepsOwnSamples.timeSamples = {
+        0: 1,
+        5: 2,
+    }
+    double strongSamples.timeSamples = {
+        0: 7,
+    }
+}

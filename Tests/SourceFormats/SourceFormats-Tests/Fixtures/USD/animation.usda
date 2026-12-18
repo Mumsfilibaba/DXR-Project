@@ -1,0 +1,315 @@
+#usda 1.1
+(
+    endTimeCode = 30
+    startTimeCode = 0
+    timeCodesPerSecond = 24
+)
+
+def Xform "Raw"
+{
+    double autoEase.spline = {
+        bezier,
+        0: 0; post curve (1, 0, autoEase),
+        2: 3; pre (1, 0, autoEase); post curve (1, 0, autoEase),
+        5: 4; pre (1, 0, autoEase); post curve (1, 0, autoEase),
+        6: 1 & 2; pre (1, 0, autoEase); post curve (1, 0, autoEase),
+        9: 0; pre (1, 0, autoEase); post linear,
+    }
+    float autoEaseFloat.spline = {
+        hermite,
+        0: 0.3; post curve (0, autoEase),
+        3: 2.7; pre (0, autoEase); post curve (0, autoEase),
+        4: 2.1; pre (0, autoEase); post curve (0, autoEase),
+        8: -1; pre (0, autoEase),
+    }
+    double regressive.spline = {
+        bezier,
+        1: 0; pre (0, 0); post curve (5, 2),
+        3: 4; pre (6, 1); post curve (0.1, 0),
+        9: 1; pre (0, 0); post held,
+    }
+}
+
+def Xform "Samples"
+{
+    custom double blockedFirst
+    double blockedFirst.timeSamples = {
+        0: None,
+        4: 2,
+        6: 4,
+    }
+    custom bool boolValue
+    bool boolValue.timeSamples = {
+        0: 0,
+        5: 1,
+    }
+    custom double close
+    double close.timeSamples = {
+        1: 0,
+        1.0000005: 10,
+        3: 20,
+    }
+    custom color3h color3h
+    color3h color3h.timeSamples = {
+        1: (0.25, 0.5, 1),
+        3: (1, 0, 0.75),
+    }
+    custom double doubleValue
+    double doubleValue.timeSamples = {
+        0: 1,
+        4: 3,
+        6: None,
+        8: -2,
+        12: 5.5,
+    }
+    custom float[] floatArray
+    float[] floatArray.timeSamples = {
+        0: [1, 2, 3],
+        4: [3, 2, 1],
+        6: [0, 0],
+        9: [5, 5],
+    }
+    custom float floatValue
+    float floatValue.timeSamples = {
+        -2: 0.1,
+        3: 7.25,
+        10: 0.33333334,
+    }
+    custom half halfValue
+    half halfValue.timeSamples = {
+        0: 0.5,
+        5: 8,
+    }
+    custom int3 int3
+    int3 int3.timeSamples = {
+        0: (1, 2, 3),
+        5: (4, 5, 6),
+    }
+    custom int intValue
+    int intValue.timeSamples = {
+        0: 1,
+        5: 10,
+    }
+    custom matrix2d matrix2d
+    matrix2d matrix2d.timeSamples = {
+        0: ( (1, 2), (3, 4) ),
+        2: ( (-1, 0), (5, 2) ),
+    }
+    custom matrix4d matrix4d
+    matrix4d matrix4d.timeSamples = {
+        0: ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) ),
+        4: ( (-2.220446049250313e-16, 0, -1.0000000000000002, 0), (0, 1, 0, 0), (1.0000000000000002, 0, -2.220446049250313e-16, 0), (1, 2, 3, 1) ),
+    }
+    custom point3f point3f
+    point3f point3f.timeSamples = {
+        0: (0, 0, 0),
+        10: (10, 20, -30),
+    }
+    custom point3f[] points
+    point3f[] points.timeSamples = {
+        0: [(0, 0, 0), (1, 1, 1)],
+        5: [(2, 0, 0), (1, 3, 1)],
+    }
+    custom quatd quatd
+    quatd quatd.timeSamples = {
+        0: (1, 0, 0, 0),
+        4: (0.5, 0.5, 0.5, 0.5),
+        8: (-0.7071068, 0, 0.7071068, 0),
+    }
+    custom quatf quatf
+    quatf quatf.timeSamples = {
+        0: (0.9238795, 0.3826834, 0, 0),
+        6: (0.9238795, 0.3826834, 0.0001, 0),
+    }
+    custom quath quath
+    quath quath.timeSamples = {
+        0: (1, 0, 0, 0),
+        3: (0, 0, 1, 0),
+    }
+    custom float single
+    float single.timeSamples = {
+        3: 2.5,
+    }
+    custom timecode timeCode
+    timecode timeCode.timeSamples = {
+        1: 10,
+        7: 40,
+    }
+    custom token token
+    token token.timeSamples = {
+        0: "a",
+        5: "b",
+    }
+    custom double2 vec2d
+    double2 vec2d.timeSamples = {
+        0: (1, 2),
+        5: (-3, 4),
+    }
+    custom float3 vec3f
+    float3 vec3f.timeSamples = {
+        0: (1, 2, 3),
+        2: (0.1, -5, 9),
+        9: (4, 4, 4),
+    }
+    custom half4 vec4h
+    half4 vec4h.timeSamples = {
+        0: (1, 2, 3, 4),
+        6: (-1, 0.5, 7, 2),
+    }
+}
+
+def Xform "Splines"
+{
+    custom double bezier
+    double bezier.spline = {
+        bezier,
+        1: 0; pre (0, 0); post curve (1, 2),
+        4: 3; pre (1, 0.5); post curve (1.5, -1),
+        7: 1; pre (0.5, 1); post linear,
+        9: 2; post held,
+        11: -1; post curve (0, 0),
+    }
+    custom double blocked
+    double blocked.spline = {
+        pre: none,
+        post: none,
+        0: 1; pre (0, 0); post linear,
+        2: 3; post none,
+        5: 4; post linear,
+        6: 6; post curve (0, 0),
+    }
+    custom double dual
+    double dual.spline = {
+        bezier,
+        pre: linear,
+        post: linear,
+        0: 1; pre (0, 0); post linear,
+        3: 2 & 5; post curve (1, 0),
+        6: 0; pre (1, 1); post held,
+    }
+    custom double extrapolationHeld
+    double extrapolationHeld.spline = {
+        bezier,
+        0: 0; pre (0, 0); post curve (1, 2),
+        3: 2; pre (1, 1); post linear,
+        5: 1; post curve (0, 0),
+    }
+    custom double extrapolationLinear
+    double extrapolationLinear.spline = {
+        bezier,
+        pre: linear,
+        post: linear,
+        0: 0; pre (0, 0); post curve (1, 2),
+        3: 2; pre (1, 1); post linear,
+        5: 1; post curve (0, 0),
+    }
+    custom double extrapolationLoopOscillate
+    double extrapolationLoopOscillate.spline = {
+        bezier,
+        pre: loop oscillate,
+        post: loop oscillate,
+        0: 0; pre (0, 0); post curve (1, 2),
+        3: 2; pre (1, 1); post linear,
+        5: 1; post curve (0, 0),
+    }
+    custom double extrapolationLoopRepeat
+    double extrapolationLoopRepeat.spline = {
+        bezier,
+        pre: loop repeat,
+        post: loop repeat,
+        0: 0; pre (0, 0); post curve (1, 2),
+        3: 2; pre (1, 1); post linear,
+        5: 1; post curve (0, 0),
+    }
+    custom double extrapolationLoopReset
+    double extrapolationLoopReset.spline = {
+        bezier,
+        pre: loop reset,
+        post: loop reset,
+        0: 0; pre (0, 0); post curve (1, 2),
+        3: 2; pre (1, 1); post linear,
+        5: 1; post curve (0, 0),
+    }
+    custom float floatBezier
+    float floatBezier.spline = {
+        bezier,
+        0: 0.1; pre (0, 0); post curve (2, 1.3),
+        5: 2.2; pre (1, -0.4); post curve (0, 0),
+    }
+    custom half halfHermite
+    half halfHermite.spline = {
+        hermite,
+        0: 0.5; pre (0); post curve (2),
+        4: 1.5; pre (0); post curve (0),
+    }
+    custom double hermite
+    double hermite.spline = {
+        hermite,
+        1: 0; pre (0); post curve (2),
+        4: 3; pre (0.5); post curve (-1),
+        7: 1; pre (1); post linear,
+        9: 2; post held,
+        11: -1; post curve (0),
+    }
+    custom double innerLoops
+    double innerLoops.spline = {
+        bezier,
+        loop: (2, 5, 1, 2, 1.5),
+        0: 0; pre (0, 0); post linear,
+        2: 1; post curve (0.5, 1),
+        4: 3; pre (0.5, 0); post linear,
+        5: 2; post linear,
+        9: 6; post curve (0, 0),
+        14: 2; pre (0, 0); post curve (0, 0),
+    }
+    custom double innerLoopsExtrapolated
+    double innerLoopsExtrapolated.spline = {
+        bezier,
+        pre: loop repeat,
+        post: loop oscillate,
+        loop: (2, 5, 1, 1, -0.5),
+        0: 0; pre (0, 0); post linear,
+        2: 1; post curve (0.5, 1),
+        4: 3; pre (0.5, 0); post linear,
+        5: 2; post linear,
+        9: 6; post curve (0, 0),
+        14: 2; pre (0, 0); post curve (0, 0),
+    }
+    custom double innerLoopsHermite
+    double innerLoopsHermite.spline = {
+        hermite,
+        pre: linear,
+        post: loop reset,
+        loop: (4, 9, 2, 1, 0.75),
+        0: 0; pre (0); post linear,
+        2: 1; post curve (1),
+        4: 3; pre (0); post linear,
+        5: 2; post linear,
+        9: 6; post curve (0),
+        14: 2; pre (0); post curve (0),
+    }
+    custom double single
+    double single.spline = {
+        pre: linear,
+        post: sloped(0.5),
+        2: 4; pre (0, 0); post curve (0, 0),
+    }
+    custom double sloped
+    double sloped.spline = {
+        pre: sloped(-1.5),
+        post: sloped(0.25),
+        0: 0; pre (0, 0); post linear,
+        3: 2; post curve (0, 0),
+    }
+    custom timecode timeCodeSpline
+    timecode timeCodeSpline.spline = {
+        0: 10; pre (0, 0); post linear,
+        10: 30; post curve (0, 0),
+    }
+    custom double withDefault = 7
+    double withDefault.spline = {
+        0: 1; pre (0, 0); post linear,
+        4: 5; post curve (0, 0),
+    }
+}
+

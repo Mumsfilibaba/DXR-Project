@@ -451,4 +451,16 @@ struct SOURCEFORMATS_API USD
 
     /** @brief A component of a numeric value as a double: Index counts components across the elements */
     NODISCARD static double GetComponent(const FUSDValue& Value, int32 Index);
+
+    /** @brief The value a spline gives at Time as OpenUSD's Ts evaluates it, in its value type's precision; false where it's blocked */
+    static bool EvaluateSpline(const FUSDValue& Spline, double Time, double& OutValue);
+
+    /**
+     * @brief The value time samples give at Time as UsdStage resolves it: held at the samples' ends, and between two samples interpolated
+     * linearly for the floating-point types (quaternions by slerp, arrays of one size) unless bHeld, held otherwise; false where it's blocked
+     */
+    static bool EvaluateTimeSamples(const FUSDValue& Samples, double Time, bool bHeld, FUSDValue& OutValue);
+
+    /** @brief A flattened attribute's value at Time: from its time samples, else its spline, else its default; false when it has none */
+    static bool GetValueAtTime(const FUSDSpec& Attribute, double Time, FUSDValue& OutValue, bool bHeld = false);
 };
