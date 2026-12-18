@@ -1,0 +1,43 @@
+#usda 1.0
+
+def "Shape" (
+    variants = {
+        string geo = "sphere"
+    }
+    prepend variantSets = ["geo", "look"]
+)
+{
+    variantSet "geo" = {
+        "cube" {
+            def Cube "Geom"
+            {
+            }
+        }
+        "sphere" (
+            variants = {
+                string detail = "high"
+            }
+            prepend variantSets = "detail"
+        ) {
+            def Sphere "Geom"
+            {
+                double radius = 2
+            }
+
+            variantSet "detail" = {
+                "high" {
+                    int level = 3
+                }
+            }
+        }
+    }
+    variantSet "look" = {
+        "red" {
+            color3f[] primvars:displayColor = [(1, 0, 0)]
+        }
+        "referenced" (
+            references = @./references_inner.usda@</Inner>
+        ) {
+        }
+    }
+}

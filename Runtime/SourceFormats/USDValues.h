@@ -45,6 +45,15 @@ inline TArray<FUSDValue>& GetChildren(FUSDValue& Value)
     return *Value.Children;
 }
 
+// A value's own copy of its children, which copies of a value otherwise share, so changing them leaves the value it was copied from as it was
+inline void DetachChildren(FUSDValue& Value)
+{
+    if (Value.Children)
+    {
+        Value.Children = MakeSharedPtr<TArray<FUSDValue>>(*Value.Children);
+    }
+}
+
 inline FUSDValue MakeEnum(EUSDValueType Type, uint8 Value)
 {
     FUSDValue Enum = MakeValue(Type);

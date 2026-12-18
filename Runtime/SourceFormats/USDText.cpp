@@ -2528,6 +2528,11 @@ private:
         const FString Path   = GetChildPath(ParentPath, Name);
         bool          bAdded = false;
         const int32   Index  = FindOrAddSpec(Path, EUSDSpecType::Prim, bAdded);
+        if (!bAdded)
+        {
+            return Fail("a prim is declared twice in one parent");
+        }
+
         AppendName(ParentIndex, TEXT("primChildren"), Name);
         SetField(Index, FString(TEXT("specifier")), MakeEnum(EUSDValueType::Specifier, static_cast<uint8>(Specifier)));
         if (!TypeName.IsEmpty())

@@ -604,6 +604,42 @@ static bool MatchesCrate(const CHAR_T* CrateName, const CHAR_T* TextName, bool b
     return true;
 }
 
+// A composition fixture composed and flattened, compared with UsdStage::Flatten's layer of it
+static bool MatchesComposition(const CHAR_T* Name, TArray<FString>& OutWarnings)
+{
+    const FString Root = GetFixturePath(TEXT("Compose/")) + Name;
+    FUSDLayer Stage;
+    FString   Error;
+    if (!USD::Compose(Root + TEXT(".usda"), Stage, OutWarnings, Error))
+    {
+        LOG_ERROR("%s: %s", Name, *Error);
+        return false;
+    }
+
+    FJsonValue Expected;
+    FString    Difference;
+    if (!Json::LoadFromFile(Root + TEXT(".flattened.json"), Expected) || !MatchesCanonical(Expected, MakeCanonicalLayer(Stage), FString(Name), Difference))
+    {
+        LOG_ERROR("%s", *Difference);
+        return false;
+    }
+
+    return true;
+}
+
+static bool HasWarning(const TArray<FString>& Warnings, const CHAR_T* Text)
+{
+    for (const FString& Warning : Warnings)
+    {
+        if (Warning.Contains(Text))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 static double GetNumber(const FUSDValue& Value, EUSDSplineNumber Number)
 {
     return USD::GetComponent(Value, static_cast<int32>(Number));
@@ -751,6 +787,32 @@ bool USD_Test()
         TEST_EXPECT(!USD::Read(reinterpret_cast<const uint8*>("PLY format"), 10, Layer, Error) && Error.Contains(TEXT("neither")));
     }
 
+    TEST_SECTION(TEXT("Composition flattened as UsdStage::Flatten writes it: sublayers, references and payloads, inherits and variants"));
+    {
+        TArray<FString> Warnings;
+        TEST_EXPECT(MatchesComposition(TEXT("sublayers"), Warnings) && Warnings.IsEmpty());
+
+        TArray<FString> ReferenceWarnings;
+        TEST_EXPECT(MatchesComposition(TEXT("references"), ReferenceWarnings) && HasWarning(ReferenceWarnings, TEXT("/Elsewhere")));
+
+        TArray<FString> InheritWarnings;
+        TEST_EXPECT(MatchesComposition(TEXT("inherits"), InheritWarnings) && InheritWarnings.IsEmpty());
+
+        TArray<FString> VariantWarnings;
+        TEST_EXPECT(MatchesComposition(TEXT("variants"), VariantWarnings) && VariantWarnings.IsEmpty());
+
+        TArray<FString> PayloadWarnings;
+        TEST_EXPECT(MatchesComposition(TEXT("payloads"), PayloadWarnings) && PayloadWarnings.IsEmpty());
+
+        TArray<FString> CycleWarnings;
+        TEST_EXPECT(MatchesComposition(TEXT("cycle"), CycleWarnings) && HasWarning(CycleWarnings, TEXT("cycle")) && HasWarning(CycleWarnings, TEXT("nope.usda")));
+
+        FUSDLayer       Stage;
+        FString         Error;
+        TArray<FString> GrammarWarnings;
+        TEST_EXPECT(!USD::Compose(GetFixturePath(TEXT("grammar.usda")), Stage, GrammarWarnings, Error) && (Error.Contains(TEXT("specializes")) || Error.Contains(TEXT("relocates"))));
+    }
+
     TEST_SECTION(TEXT("Refusals, by line"));
     {
         FUSDLayer Layer;
@@ -760,6 +822,7 @@ bool USD_Test()
         TEST_EXPECT(!ReadString("#usda 1.0\ndef \"A\" {\n    float x = (1, 2)\n}\n", Layer, Error) && Error.Contains(TEXT("line 3")));
         TEST_EXPECT(!ReadString("#usda 1.0\ndef \"A\" {\n    prepend rel r = None\n}\n", Layer, Error) && Error.Contains(TEXT("explicit")));
         TEST_EXPECT(!ReadString("#usda 1.0\ndef \"A\" {\n    blob x = 1\n}\n", Layer, Error) && Error.Contains(TEXT("type name")));
+        TEST_EXPECT(!ReadString("#usda 1.0\ndef \"A\" {\n}\nover \"A\" {\n}\n", Layer, Error) && Error.Contains(TEXT("declared twice")));
         TEST_EXPECT(!ReadString("#usda 1.0\ndef \"A\" {\n    string s = \"open\n\"\n}\n", Layer, Error) && Error.Contains(TEXT("string")));
     }
 

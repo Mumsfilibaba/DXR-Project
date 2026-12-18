@@ -1,0 +1,27 @@
+#usda 1.0
+
+def Xform "World" (
+    append apiSchemas = ["WeakAPI"]
+    customData = {
+        int a = 0
+        int b = 2
+        dictionary nested = {
+            string weak = "w"
+        }
+    }
+    kind = "group"
+)
+{
+    float size = 1
+    float anim = 5
+    float blocked = 1
+    timecode frame = 4
+
+    def Scope "Child"
+    {
+    }
+}
+
+def "Other"
+{
+}

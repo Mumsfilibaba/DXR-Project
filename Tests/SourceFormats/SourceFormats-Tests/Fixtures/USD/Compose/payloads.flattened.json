@@ -1,0 +1,66 @@
+{
+ "/": {
+  "fields": {
+   "primChildren": [
+    "Heavy"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/Heavy": {
+  "fields": {
+   "primChildren": [
+    "Deep"
+   ],
+   "properties": [
+    "inner",
+    "shared"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Heavy.inner": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      0.0,
+      10.0
+     ],
+     [
+      2.0,
+      20.0
+     ]
+    ]
+   },
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Heavy.shared": {
+  "fields": {
+   "custom": false,
+   "default": 8.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Heavy/Deep": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ }
+}

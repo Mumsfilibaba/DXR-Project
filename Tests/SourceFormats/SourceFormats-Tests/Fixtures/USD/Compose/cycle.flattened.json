@@ -1,0 +1,88 @@
+{
+ "/": {
+  "fields": {
+   "primChildren": [
+    "A",
+    "B",
+    "Missing"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/A": {
+  "fields": {
+   "properties": [
+    "a",
+    "b"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/A.a": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/A.b": {
+  "fields": {
+   "custom": false,
+   "default": 2.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/B": {
+  "fields": {
+   "properties": [
+    "a",
+    "b"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/B.a": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/B.b": {
+  "fields": {
+   "custom": false,
+   "default": 2.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Missing": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ }
+}

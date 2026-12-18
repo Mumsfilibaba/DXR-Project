@@ -1,0 +1,102 @@
+{
+ "/": {
+  "fields": {
+   "primChildren": [
+    "Shape"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/Shape": {
+  "fields": {
+   "primChildren": [
+    "Deep",
+    "Geom"
+   ],
+   "properties": [
+    "inner",
+    "level",
+    "shared"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Shape.inner": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      0.0,
+      10.0
+     ],
+     [
+      2.0,
+      20.0
+     ]
+    ]
+   },
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Shape.level": {
+  "fields": {
+   "custom": false,
+   "default": 3.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Shape.shared": {
+  "fields": {
+   "custom": false,
+   "default": 7.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Shape/Deep": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Shape/Geom": {
+  "fields": {
+   "properties": [
+    "radius"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Sphere"
+  },
+  "type": "prim"
+ },
+ "/Shape/Geom.radius": {
+  "fields": {
+   "custom": false,
+   "default": 2.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

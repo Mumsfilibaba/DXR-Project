@@ -1,0 +1,29 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+)
+
+def Xform "World"
+{
+    def "Asset" (
+        references = @./references_asset.usda@ (offset = 5)
+    )
+    {
+        over "Mesh"
+        {
+            float extra = 1
+        }
+    }
+
+    def "Looks" (
+        references = @./references_asset.usda@</Asset/Looks>
+    )
+    {
+    }
+
+    def "Copy" (
+        references = </World/Asset>
+    )
+    {
+    }
+}

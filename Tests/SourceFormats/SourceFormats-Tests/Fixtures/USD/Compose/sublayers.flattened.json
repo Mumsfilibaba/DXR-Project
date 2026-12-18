@@ -1,0 +1,142 @@
+{
+ "/": {
+  "fields": {
+   "defaultPrim": "World",
+   "primChildren": [
+    "Other",
+    "World"
+   ],
+   "upAxis": "Z"
+  },
+  "type": "pseudoRoot"
+ },
+ "/Other": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      "StrongAPI",
+      "WeakAPI"
+     ]
+    }
+   },
+   "customData": {
+    "dict": {
+     "a": 1.0,
+     "b": 2.0,
+     "nested": {
+      "dict": {
+       "strong": "s",
+       "weak": "w"
+      }
+     }
+    }
+   },
+   "kind": "group",
+   "primChildren": [
+    "Second",
+    "Child"
+   ],
+   "primOrder": [
+    "Second",
+    "Child"
+   ],
+   "properties": [
+    "anim",
+    "blocked",
+    "frame",
+    "size"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/World.anim": {
+  "fields": {
+   "custom": false,
+   "default": 5.0,
+   "timeSamples": {
+    "samples": [
+     [
+      10.0,
+      1.0
+     ],
+     [
+      30.0,
+      2.0
+     ]
+    ]
+   },
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World.blocked": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "block": true
+   },
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World.frame": {
+  "fields": {
+   "custom": false,
+   "default": 4.0,
+   "typeName": "timecode",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World.size": {
+  "fields": {
+   "custom": false,
+   "default": 3.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Child": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Scope"
+  },
+  "type": "prim"
+ },
+ "/World/Second": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Scope"
+  },
+  "type": "prim"
+ }
+}

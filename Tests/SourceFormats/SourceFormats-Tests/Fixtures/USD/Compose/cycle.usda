@@ -1,0 +1,21 @@
+#usda 1.0
+
+def "A" (
+    references = </B>
+)
+{
+    float a = 1
+}
+
+def "B" (
+    references = </A>
+)
+{
+    float b = 2
+}
+
+def "Missing" (
+    references = @./nope.usda@
+)
+{
+}

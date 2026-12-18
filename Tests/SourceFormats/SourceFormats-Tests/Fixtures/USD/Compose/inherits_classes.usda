@@ -1,0 +1,11 @@
+#usda 1.0
+
+over "_class_Thing"
+{
+    float y = 3
+
+    def "FromClass"
+    {
+        float z = 4
+    }
+}

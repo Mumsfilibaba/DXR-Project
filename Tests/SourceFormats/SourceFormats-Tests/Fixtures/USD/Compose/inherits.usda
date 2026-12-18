@@ -1,0 +1,28 @@
+#usda 1.0
+(
+    subLayers = [
+        @./inherits_classes.usda@,
+    ]
+)
+
+class "_class_Thing"
+{
+    float x = 1
+}
+
+def "A" (
+    inherits = </_class_Thing>
+)
+{
+}
+
+def "B" (
+    inherits = </_class_Thing>
+)
+{
+    float x = 2
+
+    def "Child"
+    {
+    }
+}

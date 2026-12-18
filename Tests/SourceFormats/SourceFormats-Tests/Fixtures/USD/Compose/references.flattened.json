@@ -1,0 +1,546 @@
+{
+ "/": {
+  "fields": {
+   "defaultPrim": "World",
+   "primChildren": [
+    "World"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/World": {
+  "fields": {
+   "primChildren": [
+    "Asset",
+    "Looks",
+    "Copy"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/World/Asset": {
+  "fields": {
+   "primChildren": [
+    "Deep",
+    "Mesh",
+    "Looks"
+   ],
+   "properties": [
+    "inner",
+    "kind_note",
+    "shared"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/World/Asset.inner": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      6.0,
+      10.0
+     ],
+     [
+      10.0,
+      20.0
+     ]
+    ]
+   },
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset.kind_note": {
+  "fields": {
+   "custom": false,
+   "default": "from the class",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset.shared": {
+  "fields": {
+   "custom": false,
+   "default": 7.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset/Deep": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Asset/Looks": {
+  "fields": {
+   "primChildren": [
+    "M"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Scope"
+  },
+  "type": "prim"
+ },
+ "/World/Asset/Looks/M": {
+  "fields": {
+   "primChildren": [
+    "S"
+   ],
+   "properties": [
+    "outputs:surface"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Material"
+  },
+  "type": "prim"
+ },
+ "/World/Asset/Looks/M.outputs:surface": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/World/Asset/Looks/M/S.outputs:surface"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset/Looks/M.outputs:surface[/World/Asset/Looks/M/S.outputs:surface]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/World/Asset/Looks/M/S": {
+  "fields": {
+   "properties": [
+    "outputs:surface"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/World/Asset/Looks/M/S.outputs:surface": {
+  "fields": {
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset/Mesh": {
+  "fields": {
+   "properties": [
+    "anim",
+    "extra",
+    "material:binding",
+    "outside"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Mesh"
+  },
+  "type": "prim"
+ },
+ "/World/Asset/Mesh.anim": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      5.0,
+      0.0
+     ],
+     [
+      6.0,
+      1.0
+     ]
+    ]
+   },
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset/Mesh.extra": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Asset/Mesh.material:binding": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/World/Asset/Looks/M"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/World/Asset/Mesh.material:binding[/World/Asset/Looks/M]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/World/Asset/Mesh.outside": {
+  "fields": {
+   "custom": false,
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/World/Copy": {
+  "fields": {
+   "primChildren": [
+    "Deep",
+    "Mesh",
+    "Looks"
+   ],
+   "properties": [
+    "inner",
+    "kind_note",
+    "shared"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/World/Copy.inner": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      6.0,
+      10.0
+     ],
+     [
+      10.0,
+      20.0
+     ]
+    ]
+   },
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Copy.kind_note": {
+  "fields": {
+   "custom": false,
+   "default": "from the class",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Copy.shared": {
+  "fields": {
+   "custom": false,
+   "default": 7.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Copy/Deep": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Copy/Looks": {
+  "fields": {
+   "primChildren": [
+    "M"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Scope"
+  },
+  "type": "prim"
+ },
+ "/World/Copy/Looks/M": {
+  "fields": {
+   "primChildren": [
+    "S"
+   ],
+   "properties": [
+    "outputs:surface"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Material"
+  },
+  "type": "prim"
+ },
+ "/World/Copy/Looks/M.outputs:surface": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/World/Copy/Looks/M/S.outputs:surface"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Copy/Looks/M.outputs:surface[/World/Copy/Looks/M/S.outputs:surface]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/World/Copy/Looks/M/S": {
+  "fields": {
+   "properties": [
+    "outputs:surface"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/World/Copy/Looks/M/S.outputs:surface": {
+  "fields": {
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Copy/Mesh": {
+  "fields": {
+   "properties": [
+    "anim",
+    "extra",
+    "material:binding",
+    "outside"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Mesh"
+  },
+  "type": "prim"
+ },
+ "/World/Copy/Mesh.anim": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      5.0,
+      0.0
+     ],
+     [
+      6.0,
+      1.0
+     ]
+    ]
+   },
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Copy/Mesh.extra": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Copy/Mesh.material:binding": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/World/Copy/Looks/M"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/World/Copy/Mesh.material:binding[/World/Copy/Looks/M]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/World/Copy/Mesh.outside": {
+  "fields": {
+   "custom": false,
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/World/Looks": {
+  "fields": {
+   "primChildren": [
+    "M"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Scope"
+  },
+  "type": "prim"
+ },
+ "/World/Looks/M": {
+  "fields": {
+   "primChildren": [
+    "S"
+   ],
+   "properties": [
+    "outputs:surface"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Material"
+  },
+  "type": "prim"
+ },
+ "/World/Looks/M.outputs:surface": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/World/Looks/M/S.outputs:surface"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Looks/M.outputs:surface[/World/Looks/M/S.outputs:surface]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/World/Looks/M/S": {
+  "fields": {
+   "properties": [
+    "outputs:surface"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/World/Looks/M/S.outputs:surface": {
+  "fields": {
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

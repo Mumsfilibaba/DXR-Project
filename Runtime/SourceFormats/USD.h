@@ -235,6 +235,14 @@ struct SOURCEFORMATS_API USD
      */
     static bool ReadUSDC(const uint8* Data, uint64 Size, FUSDLayer& OutLayer, FString& OutError);
 
+    /**
+     * @brief Compose the stage the layer at RootPath roots and flatten it into OutStage as UsdStage::Flatten writes one: sublayers,
+     * references, payloads, inherits and variant selections resolved, each prim's fields and properties as the stage has them, paths mapped
+     * into the stage's namespace and time samples moved by their layer offsets. A layer that can't be read, a reference without a prim and
+     * an arc that makes a cycle are skipped with a warning in OutWarnings; specializes and relocates are refused by name in OutError
+     */
+    static bool Compose(const FString& RootPath, FUSDLayer& OutStage, TArray<FString>& OutWarnings, FString& OutError);
+
     NODISCARD static const FUSDSpec* FindSpec(const FUSDLayer& Layer, const FString& Path);
 
     NODISCARD static const FUSDValue* FindField(const FUSDSpec& Spec, const CHAR_T* Name);

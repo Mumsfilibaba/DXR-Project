@@ -1,0 +1,198 @@
+{
+ "/": {
+  "fields": {
+   "primChildren": [
+    "_class_Thing",
+    "A",
+    "B"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/A": {
+  "fields": {
+   "primChildren": [
+    "FromClass"
+   ],
+   "properties": [
+    "x",
+    "y"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/A.x": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/A.y": {
+  "fields": {
+   "custom": false,
+   "default": 3.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/A/FromClass": {
+  "fields": {
+   "properties": [
+    "z"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/A/FromClass.z": {
+  "fields": {
+   "custom": false,
+   "default": 4.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/B": {
+  "fields": {
+   "primChildren": [
+    "FromClass",
+    "Child"
+   ],
+   "properties": [
+    "x",
+    "y"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/B.x": {
+  "fields": {
+   "custom": false,
+   "default": 2.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/B.y": {
+  "fields": {
+   "custom": false,
+   "default": 3.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/B/Child": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/B/FromClass": {
+  "fields": {
+   "properties": [
+    "z"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/B/FromClass.z": {
+  "fields": {
+   "custom": false,
+   "default": 4.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/_class_Thing": {
+  "fields": {
+   "primChildren": [
+    "FromClass"
+   ],
+   "properties": [
+    "x",
+    "y"
+   ],
+   "specifier": {
+    "enum": "SpecifierClass"
+   }
+  },
+  "type": "prim"
+ },
+ "/_class_Thing.x": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/_class_Thing.y": {
+  "fields": {
+   "custom": false,
+   "default": 3.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/_class_Thing/FromClass": {
+  "fields": {
+   "properties": [
+    "z"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/_class_Thing/FromClass.z": {
+  "fields": {
+   "custom": false,
+   "default": 4.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}
