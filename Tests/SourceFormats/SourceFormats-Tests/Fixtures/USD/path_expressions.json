@@ -1,0 +1,513 @@
+{
+ "cases": [
+  {
+   "input": "",
+   "text": "",
+   "absolute": ""
+  },
+  {
+   "input": "/",
+   "text": "/",
+   "absolute": "/"
+  },
+  {
+   "input": "//",
+   "text": "//",
+   "absolute": "//"
+  },
+  {
+   "input": ".",
+   "text": ".",
+   "absolute": "/World/Anchor"
+  },
+  {
+   "input": "..",
+   "text": "..",
+   "absolute": "/World"
+  },
+  {
+   "input": ".//",
+   "text": ".//",
+   "absolute": "/World/Anchor//"
+  },
+  {
+   "input": "..//",
+   "text": "..//",
+   "absolute": "/World//"
+  },
+  {
+   "input": "../..//",
+   "text": "../..//",
+   "absolute": "//"
+  },
+  {
+   "input": "/A",
+   "text": "/A",
+   "absolute": "/A"
+  },
+  {
+   "input": "/A/B",
+   "text": "/A/B",
+   "absolute": "/A/B"
+  },
+  {
+   "input": "A",
+   "text": "A",
+   "absolute": "/World/Anchor/A"
+  },
+  {
+   "input": "A/B",
+   "text": "A/B",
+   "absolute": "/World/Anchor/A/B"
+  },
+  {
+   "input": "../A",
+   "text": "../A",
+   "absolute": "/World/A"
+  },
+  {
+   "input": "../../A//B",
+   "text": "../../A//B",
+   "absolute": "/A//B"
+  },
+  {
+   "input": "/A//",
+   "text": "/A//",
+   "absolute": "/A//"
+  },
+  {
+   "input": "/A//B",
+   "text": "/A//B",
+   "absolute": "/A//B"
+  },
+  {
+   "input": "//B",
+   "text": "//B",
+   "absolute": "//B"
+  },
+  {
+   "input": "//B//",
+   "text": "//B//",
+   "absolute": "//B//"
+  },
+  {
+   "input": "/A/B*/C?",
+   "text": "/A/B*/C?",
+   "absolute": "/A/B*/C?"
+  },
+  {
+   "input": "/A/b[a-c]d",
+   "text": "/A/b[a-c]d",
+   "absolute": "/A/b[a-c]d"
+  },
+  {
+   "input": "/A/b[!x]*",
+   "text": "/A/b[!x]*",
+   "absolute": "/A/b[!x]*"
+  },
+  {
+   "input": "/A.prop",
+   "text": "/A.prop",
+   "absolute": "/A.prop"
+  },
+  {
+   "input": "/A.ns:prop*",
+   "text": "/A.ns:prop*",
+   "absolute": "/A.ns:prop*"
+  },
+  {
+   "input": "/A//.x",
+   "text": null
+  },
+  {
+   "input": "/A{model}",
+   "text": "/A{model}",
+   "absolute": "/A{model}"
+  },
+  {
+   "input": "/A{model}//B",
+   "text": "/A{model}//B",
+   "absolute": "/A{model}//B"
+  },
+  {
+   "input": "//{kind:component}",
+   "text": "//{kind:\"component\"}",
+   "absolute": "//{kind:\"component\"}"
+  },
+  {
+   "input": "/{abstract}",
+   "text": "/{abstract}",
+   "absolute": "/{abstract}"
+  },
+  {
+   "input": "{defined}",
+   "text": "{defined}",
+   "absolute": "/World/Anchor/{defined}"
+  },
+  {
+   "input": "A/{x}/B",
+   "text": "A/{x}/B",
+   "absolute": "/World/Anchor/A/{x}/B"
+  },
+  {
+   "input": "/A//{a}//B{b}//",
+   "text": "/A//{a}//B{b}//",
+   "absolute": "/A//{a}//B{b}//"
+  },
+  {
+   "input": "/A/B{not not a}",
+   "text": "/A/B{not not a}",
+   "absolute": "/A/B{not not a}"
+  },
+  {
+   "input": "/A{a and (b or c)}",
+   "text": "/A{a and (b or c)}",
+   "absolute": "/A{a and (b or c)}"
+  },
+  {
+   "input": "/A{(a and b) or c}",
+   "text": "/A{a and b or c}",
+   "absolute": "/A{a and b or c}"
+  },
+  {
+   "input": "/A{a b and c}",
+   "text": "/A{a b and c}",
+   "absolute": "/A{a b and c}"
+  },
+  {
+   "input": "/A{not (a b)}",
+   "text": "/A{not (a b)}",
+   "absolute": "/A{not (a b)}"
+  },
+  {
+   "input": "/A{a or b c}",
+   "text": "/A{a or b c}",
+   "absolute": "/A{a or b c}"
+  },
+  {
+   "input": "/A{kind:component,group}",
+   "text": "/A{kind:\"component\",\"group\"}",
+   "absolute": "/A{kind:\"component\",\"group\"}"
+  },
+  {
+   "input": "/A{f:}",
+   "text": "/A{f:\"\"}",
+   "absolute": "/A{f:\"\"}"
+  },
+  {
+   "input": "/A{f()}",
+   "text": "/A{f(\"\")}",
+   "absolute": "/A{f(\"\")}"
+  },
+  {
+   "input": "/A{f( )}",
+   "text": "/A{f(\"\")}",
+   "absolute": "/A{f(\"\")}"
+  },
+  {
+   "input": "/A{ f ( 1 ,2 ) }",
+   "text": "/A{f(1, 2)}",
+   "absolute": "/A{f(1, 2)}"
+  },
+  {
+   "input": "/A{f(1, k=2)}",
+   "text": "/A{f(1, k=2)}",
+   "absolute": "/A{f(1, k=2)}"
+  },
+  {
+   "input": "/A{f(k = 2, j=3)}",
+   "text": "/A{f(k=2, j=3)}",
+   "absolute": "/A{f(k=2, j=3)}"
+  },
+  {
+   "input": "/A{f(1e-6, 1e-7, 1e15, 1e14, 123.456, 0.1, -0.0, 1E3, inf, -inf)}",
+   "text": "/A{f(0.000001, 1e-7, 1e15, 100000000000000, 123.456, 0.1, -0, 1000, inf, -inf)}",
+   "absolute": "/A{f(0.000001, 1e-7, 1e15, 100000000000000, 123.456, 0.1, -0, 1000, inf, -inf)}"
+  },
+  {
+   "input": "/A{f(00012, -0, 1.50, 12345678901234567890)}",
+   "text": "/A{f(12, 0, 1.5, \"12345678901234567890\")}",
+   "absolute": "/A{f(12, 0, 1.5, \"12345678901234567890\")}"
+  },
+  {
+   "input": "/A{f('a\\tb', \"c'd\", 'e\\\\f', 'q\"r')}",
+   "text": "/A{f(\"a\\tb\", \"c'd\", \"e\\\\f\", 'q\"r')}",
+   "absolute": "/A{f(\"a\\tb\", \"c'd\", \"e\\\\f\", 'q\"r')}"
+  },
+  {
+   "input": "/A{f(-infinity, yes, -, x.y/z)}",
+   "text": "/A{f(\"-infinity\", \"yes\", \"-\", \"x.y/z\")}",
+   "absolute": "/A{f(\"-infinity\", \"yes\", \"-\", \"x.y/z\")}"
+  },
+  {
+   "input": "/A{f:a b}",
+   "text": "/A{f:\"a\" b}",
+   "absolute": "/A{f:\"a\" b}"
+  },
+  {
+   "input": "/A{isa('Gprim', strict=1)}",
+   "text": "/A{isa(\"Gprim\", strict=1)}",
+   "absolute": "/A{isa(\"Gprim\", strict=1)}"
+  },
+  {
+   "input": "/A{f(1.)}",
+   "text": null
+  },
+  {
+   "input": "/A{f(1e)}",
+   "text": null
+  },
+  {
+   "input": "/A{f(a=1,2)}",
+   "text": null
+  },
+  {
+   "input": "/A{not}",
+   "text": null
+  },
+  {
+   "input": "/A{a and}",
+   "text": null
+  },
+  {
+   "input": "/A{(a}",
+   "text": null
+  },
+  {
+   "input": "/A{a",
+   "text": null
+  },
+  {
+   "input": "/A/",
+   "text": null
+  },
+  {
+   "input": "/A.",
+   "text": null
+  },
+  {
+   "input": "A///B",
+   "text": null
+  },
+  {
+   "input": "~",
+   "text": null
+  },
+  {
+   "input": "a +",
+   "text": null
+  },
+  {
+   "input": "a b",
+   "text": "a b",
+   "absolute": "/World/Anchor/a /World/Anchor/b"
+  },
+  {
+   "input": "a  +  b",
+   "text": "a + b",
+   "absolute": "/World/Anchor/a + /World/Anchor/b"
+  },
+  {
+   "input": "a-b",
+   "text": "a - b",
+   "absolute": "/World/Anchor/a - /World/Anchor/b"
+  },
+  {
+   "input": "a & b + c",
+   "text": "a & b + c",
+   "absolute": "/World/Anchor/a & /World/Anchor/b + /World/Anchor/c"
+  },
+  {
+   "input": "a + b & c",
+   "text": "a + b & c",
+   "absolute": "/World/Anchor/a + /World/Anchor/b & /World/Anchor/c"
+  },
+  {
+   "input": "a - b - c",
+   "text": "a - b - c",
+   "absolute": "/World/Anchor/a - /World/Anchor/b - /World/Anchor/c"
+  },
+  {
+   "input": "a - (b - c)",
+   "text": "a - (b - c)",
+   "absolute": "/World/Anchor/a - (/World/Anchor/b - /World/Anchor/c)"
+  },
+  {
+   "input": "(a - b) - (c + d)",
+   "text": "a - b - c + d",
+   "absolute": "/World/Anchor/a - /World/Anchor/b - /World/Anchor/c + /World/Anchor/d"
+  },
+  {
+   "input": "~a",
+   "text": "~a",
+   "absolute": "~/World/Anchor/a"
+  },
+  {
+   "input": "~(~a)",
+   "text": "a",
+   "absolute": "/World/Anchor/a"
+  },
+  {
+   "input": "~(a b)",
+   "text": "~(a b)",
+   "absolute": "~(/World/Anchor/a /World/Anchor/b)"
+  },
+  {
+   "input": "~a b",
+   "text": "~a b",
+   "absolute": "~/World/Anchor/a /World/Anchor/b"
+  },
+  {
+   "input": "a ~b",
+   "text": "a ~b",
+   "absolute": "/World/Anchor/a ~/World/Anchor/b"
+  },
+  {
+   "input": "(a)",
+   "text": "a",
+   "absolute": "/World/Anchor/a"
+  },
+  {
+   "input": "((a) (b))",
+   "text": "a b",
+   "absolute": "/World/Anchor/a /World/Anchor/b"
+  },
+  {
+   "input": "a + //",
+   "text": "//",
+   "absolute": "//"
+  },
+  {
+   "input": "// - a",
+   "text": "~a",
+   "absolute": "~/World/Anchor/a"
+  },
+  {
+   "input": "a - //",
+   "text": "",
+   "absolute": ""
+  },
+  {
+   "input": "%_",
+   "text": "%_",
+   "absolute": "%_"
+  },
+  {
+   "input": "%:name",
+   "text": "%:name",
+   "absolute": "%:name"
+  },
+  {
+   "input": "%/A/B:c",
+   "text": "%/A/B:c",
+   "absolute": "%/A/B:c"
+  },
+  {
+   "input": "%../A:c",
+   "text": "%../A:c",
+   "absolute": "%/World/A:c"
+  },
+  {
+   "input": "%..:c",
+   "text": "%..:c",
+   "absolute": "%/World:c"
+  },
+  {
+   "input": "%_ + /B",
+   "text": "%_ + /B",
+   "absolute": "%_ + /B"
+  },
+  {
+   "input": "~%_",
+   "text": "~%_",
+   "absolute": "~%_"
+  },
+  {
+   "input": "%/A:c - %:d",
+   "text": "%/A:c - %:d",
+   "absolute": "%/A:c - %:d"
+  },
+  {
+   "input": "%foo",
+   "text": null
+  },
+  {
+   "input": "%_x",
+   "text": null
+  },
+  {
+   "input": "%/A",
+   "text": null
+  },
+  {
+   "input": "a\n",
+   "text": "a",
+   "absolute": "/World/Anchor/a"
+  },
+  {
+   "input": "a\r\nb",
+   "text": "a",
+   "absolute": "/World/Anchor/a"
+  },
+  {
+   "input": " a ",
+   "text": "a",
+   "absolute": "/World/Anchor/a"
+  },
+  {
+   "input": "\ta\t",
+   "text": "a",
+   "absolute": "/World/Anchor/a"
+  },
+  {
+   "input": "/A/B..",
+   "text": null
+  },
+  {
+   "input": "...",
+   "text": null
+  }
+ ],
+ "compositions": [
+  {
+   "strong": "%_ + /B",
+   "weak": "/A",
+   "text": "/A + /B"
+  },
+  {
+   "strong": "~%_ + /AAA",
+   "weak": "%_ - /AA",
+   "text": "~(%_ - /AA) + /AAA"
+  },
+  {
+   "strong": "/B3 %_",
+   "weak": "%_ & %_ + /B1",
+   "text": "/B3 (%_ & %_ + /B1)"
+  },
+  {
+   "strong": "%_ //",
+   "weak": "",
+   "text": "//"
+  },
+  {
+   "strong": "~%_",
+   "weak": "",
+   "text": "//"
+  },
+  {
+   "strong": "/X",
+   "weak": "/Y",
+   "text": "/X"
+  },
+  {
+   "strong": "%_ & %_",
+   "weak": "/A + /B",
+   "text": "/A + /B & /A + /B"
+  },
+  {
+   "strong": "(%_ - /C) /D",
+   "weak": "~/E",
+   "text": "(~/E - /C) /D"
+  }
+ ]
+}

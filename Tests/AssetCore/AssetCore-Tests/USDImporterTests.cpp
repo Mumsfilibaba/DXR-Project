@@ -963,6 +963,34 @@ def Xform "Rig"
         }
     }
 
+    TEST_SECTION(TEXT("Collections whose path expressions choose their members: patterns, references, modes and every collection predicate"));
+    {
+        FImportScene  Scene;
+        FString       Error;
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/");
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("expression_bindings.usda")), EMeshImportFlags::Default, Scene, Error));
+
+        FJsonValue Expected;
+        TEST_EXPECT(Json::LoadFromFile(Fixtures + TEXT("expression_bindings.results.json"), Expected) && Expected.NumMembers() == 238);
+        for (int32 Member = 0; Member < Expected.NumMembers(); ++Member)
+        {
+            const int32   Node     = FindNode(Scene, *Expected.GetMemberName(Member));
+            const FString Material = Expected.GetMemberValue(Member).GetStringOr(TEXT("?"));
+            const int32   Index    = Node >= 0 && Scene.Nodes[Node].Materials.Size() == 1 ? Scene.Nodes[Node].Materials[0] : -2;
+            const bool    bMatches = Material.IsEmpty() ? Index == -1 : (Index >= 0 && Scene.Materials[Index].Name == Material);
+            if (!bMatches)
+            {
+                LOG_ERROR("%s is bound to %s rather than %s", *Expected.GetMemberName(Member), Index >= 0 ? *Scene.Materials[Index].Name : TEXT("nothing"), *Material);
+            }
+
+            TEST_EXPECT(bMatches);
+        }
+
+        // A collection that refers to itself, and predicates that don't bind, are named
+        TEST_EXPECT(Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("/Case21.collection:c")) && Warning.Contains(TEXT("through itself")); }));
+        TEST_EXPECT(Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("bogus")); }));
+    }
+
     TEST_SECTION(TEXT("Gprims become the meshes OpenUSD's GeomUtil makes for Hydra, on their axes, sized as authored"));
     {
         FImportScene  Scene;

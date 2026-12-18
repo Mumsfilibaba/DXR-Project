@@ -1,0 +1,12 @@
+#usda 1.0
+
+over "World"
+{
+    over "Composed"
+    {
+        uniform pathExpression b = "%_ & %_ + /B1"
+        uniform pathExpression c = None
+        uniform pathExpression collection:a:membershipExpression = "%_ - /World/AA"
+        uniform pathExpression e = "~%_"
+    }
+}

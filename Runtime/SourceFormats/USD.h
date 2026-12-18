@@ -261,6 +261,15 @@ struct FUSDComposeOptions
     TMap<FString, TArray<FString>> VariantFallbacks;
 };
 
+struct FUSDCompositionInfo
+{
+    /**
+     * @brief The variant selections each prim's own variant arcs make, as UsdVariantSet::GetVariantSelection reads them: pairs of set and
+     * variant, the strongest arc's for each set, fallbacks included. A prim without variant arcs of its own has no entry
+     */
+    TMap<FString, TArray<FString>> VariantSelections;
+};
+
 struct SOURCEFORMATS_API USD
 {
     /** @return Returns true when the bytes start with the text format's header, #usda */
@@ -296,12 +305,16 @@ struct SOURCEFORMATS_API USD
     /**
      * @brief Compose the stage the layer at RootPath roots and flatten it into OutStage as UsdStage::Flatten writes one: sublayers,
      * references, payloads, inherits, specializes, implied classes, relocates, instancing and variant selections resolved as OpenUSD's Pcp
-     * resolves them, each prim's fields and properties as the stage has them, paths mapped into the stage's namespace, asset paths anchored
-     * to the layers that author them and time samples moved by their layer offsets and rates. Instances are composed in full rather than
-     * written as shared prototypes. A layer that can't be read, a reference without a prim, an arc that makes a cycle and a relocate that
-     * conflicts are skipped with a warning in OutWarnings
+     * resolves them, each prim's fields and properties as the stage has them, paths and path expressions mapped into the stage's namespace,
+     * a path expression composed over weaker ones where it says %_, asset paths anchored to the layers that author them and time samples
+     * moved by their layer offsets and rates. Instances are composed in full rather than written as shared prototypes. A layer that can't be
+     * read, a reference without a prim, an arc that makes a cycle and a relocate that conflicts are skipped with a warning in OutWarnings
      */
     static bool Compose(const FString& RootPath, const FUSDComposeOptions& Options, FUSDLayer& OutStage, TArray<FString>& OutWarnings, FString& OutError);
+
+    /** @brief Compose as above and keep in OutInfo what the stage's prim indexes know that its flattened layer doesn't */
+    static bool Compose(const FString& RootPath, const FUSDComposeOptions& Options, FUSDLayer& OutStage, FUSDCompositionInfo& OutInfo, TArray<FString>& OutWarnings,
+                        FString& OutError);
 
     /** @brief Compose with no variant selections or fallbacks of the import's own */
     static bool Compose(const FString& RootPath, FUSDLayer& OutStage, TArray<FString>& OutWarnings, FString& OutError);

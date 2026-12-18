@@ -1,0 +1,232 @@
+{
+ "/": {
+  "fields": {
+   "primChildren": [
+    "World"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/World": {
+  "fields": {
+   "primChildren": [
+    "Composed",
+    "Car"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/World/Car": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      "CollectionAPI:parts",
+      "CollectionAPI:other"
+     ]
+    }
+   },
+   "primChildren": [
+    "Paint",
+    "Geo"
+   ],
+   "properties": [
+    "collection:other:membershipExpression",
+    "collection:parts:membershipExpression",
+    "list",
+    "timed"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/World/Car.collection:other:membershipExpression": {
+  "fields": {
+   "custom": false,
+   "default": "/World/Car/Geo//*Wheel*",
+   "typeName": "pathExpression",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Car.collection:parts:membershipExpression": {
+  "fields": {
+   "custom": false,
+   "default": "/World/Car/Geo/Body /World/Car//Geo{kind:\"component\"} //Leaf %/World/Car:other %:other //X",
+   "typeName": "pathExpression",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Car.list": {
+  "fields": {
+   "custom": false,
+   "default": [
+    "/World/Car/Geo",
+    ""
+   ],
+   "typeName": "pathExpression[]",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Car.timed": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      1.0,
+      "/World/Car/Geo"
+     ],
+     [
+      2.0,
+      "//Y"
+     ]
+    ]
+   },
+   "typeName": "pathExpression",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Car/Geo": {
+  "fields": {
+   "kind": "component",
+   "primChildren": [
+    "Body"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/World/Car/Geo/Body": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/World/Car/Paint": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/World/Composed": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      "CollectionAPI:a"
+     ]
+    }
+   },
+   "properties": [
+    "b",
+    "c",
+    "collection:a:membershipExpression",
+    "d",
+    "e",
+    "parsed"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/World/Composed.b": {
+  "fields": {
+   "custom": false,
+   "default": "/B3",
+   "typeName": "pathExpression",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Composed.c": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "block": true
+   },
+   "typeName": "pathExpression",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Composed.collection:a:membershipExpression": {
+  "fields": {
+   "custom": false,
+   "default": "//",
+   "typeName": "pathExpression",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Composed.d": {
+  "fields": {
+   "custom": false,
+   "default": "//",
+   "typeName": "pathExpression",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Composed.e": {
+  "fields": {
+   "custom": false,
+   "default": "//",
+   "typeName": "pathExpression",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/World/Composed.parsed": {
+  "fields": {
+   "custom": false,
+   "default": "/World/Composed/a - /World/Composed/b - (/World/Composed/c + /World/Composed/d) /X /World/Composed/x{f(1, -2.5, \"q\", k=1)} /World/Composed/y{g:\"a b\",3}",
+   "typeName": "pathExpression",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ }
+}

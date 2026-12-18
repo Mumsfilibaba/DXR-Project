@@ -1,0 +1,3550 @@
+#usda 1.0
+(
+    defaultPrim = "Looks"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Scope "Looks"
+{
+    def Material "Mat1"
+    {
+    }
+
+    def Material "Mat2"
+    {
+    }
+
+    def Material "Mat3"
+    {
+    }
+
+    def Material "Mat4"
+    {
+    }
+
+    def Material "Mat5"
+    {
+    }
+
+    def Material "Mat6"
+    {
+    }
+
+    def Material "Mat7"
+    {
+    }
+
+    def Material "Mat8"
+    {
+    }
+
+    def Material "Mat9"
+    {
+    }
+
+    def Material "Mat10"
+    {
+    }
+
+    def Material "Mat11"
+    {
+    }
+
+    def Material "Mat12"
+    {
+    }
+
+    def Material "Mat13"
+    {
+    }
+
+    def Material "Mat14"
+    {
+    }
+
+    def Material "Mat15"
+    {
+    }
+
+    def Material "Mat16"
+    {
+    }
+
+    def Material "Mat17"
+    {
+    }
+
+    def Material "Mat18"
+    {
+    }
+
+    def Material "Mat19"
+    {
+    }
+
+    def Material "Mat20"
+    {
+    }
+
+    def Material "Mat21"
+    {
+    }
+
+    def Material "Mat22"
+    {
+    }
+
+    def Material "Mat23"
+    {
+    }
+
+    def Material "Mat24"
+    {
+    }
+
+    def Material "Mat25"
+    {
+    }
+
+    def Material "Mat26"
+    {
+    }
+
+    def Material "Mat27"
+    {
+    }
+
+    def Material "Mat28"
+    {
+    }
+
+    def Material "Mat29"
+    {
+    }
+
+    def Material "Mat30"
+    {
+    }
+
+    def Material "Mat31"
+    {
+    }
+
+    def Material "Mat32"
+    {
+    }
+
+    def Material "Mat33"
+    {
+    }
+
+    def Material "Mat34"
+    {
+    }
+}
+
+def Xform "Case1" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "Asm//"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case1.collection:c>,
+        </Looks/Mat1>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C1_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C1_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C1_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C1_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C1_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C1_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C1_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case2" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//*Wheel*"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case2.collection:c>,
+        </Looks/Mat2>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C2_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C2_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C2_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C2_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C2_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C2_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C2_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case3" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{kind:component}//"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case3.collection:c>,
+        </Looks/Mat3>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C3_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C3_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C3_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C3_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C3_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C3_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C3_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case4" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{model}//"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case4.collection:c>,
+        </Looks/Mat4>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C4_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C4_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C4_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C4_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C4_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C4_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C4_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case5" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{group}/*"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case5.collection:c>,
+        </Looks/Mat5>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C5_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C5_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C5_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C5_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C5_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C5_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C5_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case6" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{kind:model}//"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case6.collection:c>,
+        </Looks/Mat6>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C6_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C6_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C6_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C6_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C6_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C6_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C6_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case7" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{kind(model, strict=1)}//"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case7.collection:c>,
+        </Looks/Mat7>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C7_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C7_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C7_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C7_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C7_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C7_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C7_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case8" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{kind('model', strict='yes')}//"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case8.collection:c>,
+        </Looks/Mat8>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C8_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C8_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C8_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C8_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C8_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C8_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C8_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case9" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{isa:Gprim}"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case9.collection:c>,
+        </Looks/Mat9>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C9_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C9_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C9_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C9_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C9_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C9_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C9_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case10" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{isa(Xform, strict=true)}/*"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case10.collection:c>,
+        </Looks/Mat10>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C10_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C10_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C10_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C10_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C10_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C10_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C10_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case11" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{hasAPI:SkelBindingAPI}"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case11.collection:c>,
+        </Looks/Mat11>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C11_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C11_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C11_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C11_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C11_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C11_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C11_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case12" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{hasAPI(CollectionAPI, instanceName=foo)}"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case12.collection:c>,
+        </Looks/Mat12>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C12_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C12_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C12_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C12_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C12_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C12_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C12_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case13" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{hasAPI:LightAPI}/*"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case13.collection:c>,
+        </Looks/Mat13>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C13_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C13_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C13_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C13_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C13_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C13_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C13_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case14" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{hasAPI:MaterialBindingAPI}"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case14.collection:c>,
+        </Looks/Mat14>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C14_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C14_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C14_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C14_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C14_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C14_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C14_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case15" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{variant(look=red)}//"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case15.collection:c>,
+        </Looks/Mat15>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C15_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C15_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C15_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C15_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C15_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C15_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C15_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case16" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{variant(look='b*')}//"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case16.collection:c>,
+        </Looks/Mat16>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C16_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C16_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C16_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C16_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C16_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C16_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C16_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case17" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{variant(look='[rb]e*')}//"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case17.collection:c>,
+        </Looks/Mat17>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C17_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C17_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C17_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C17_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C17_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C17_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C17_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case18" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "~(//*Wheel*) & //{model}//"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case18.collection:c>,
+        </Looks/Mat18>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C18_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C18_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C18_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C18_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C18_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C18_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C18_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case19" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{model}// - //Comp/*"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case19.collection:c>,
+        </Looks/Mat19>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C19_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C19_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C19_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C19_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C19_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C19_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C19_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case20" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "%:other + //*Top"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case20.collection:c>,
+        </Looks/Mat20>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C20_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C20_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C20_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C20_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C20_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C20_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C20_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case21" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "%:c"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case21.collection:c>,
+        </Looks/Mat21>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C21_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C21_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C21_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C21_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C21_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C21_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C21_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case22" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "%_ + Loose//"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case22.collection:c>,
+        </Looks/Mat22>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C22_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C22_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C22_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C22_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C22_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C22_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C22_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case23" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{bogus} + //{model(1, 2)} + Loose//"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case23.collection:c>,
+        </Looks/Mat23>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C23_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C23_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C23_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C23_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C23_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C23_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C23_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case24" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case24.collection:c>,
+        </Looks/Mat24>,
+    ]
+    uniform token collection:c:mode = "relationship"
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C24_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C24_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C24_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C24_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C24_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C24_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C24_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case25" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "Asm/Comp/*"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case25.collection:c>,
+        </Looks/Mat25>,
+    ]
+    uniform token collection:c:mode = "expression"
+        rel collection:c:includes = </Case25/Loose>
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C25_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C25_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C25_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C25_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C25_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C25_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C25_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case26" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "Asm//"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case26.collection:c>,
+        </Looks/Mat26>,
+    ]
+    rel collection:c:includes = </Case26/Loose>
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C26_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C26_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C26_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C26_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C26_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C26_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C26_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case27" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{specifier:def}/*Top + //{specifier:over}//"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case27.collection:c>,
+        </Looks/Mat27>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C27_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C27_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C27_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C27_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C27_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C27_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C27_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case28" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{abstract:false}//*Body + //{defined}/*Bulb"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case28.collection:c>,
+        </Looks/Mat28>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C28_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C28_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C28_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C28_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C28_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C28_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C28_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case29" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "Asm//{kind:component}/*Body + //{kind:component}/*Wheel*"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case29.collection:c>,
+        </Looks/Mat29>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C29_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C29_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C29_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C29_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C29_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C29_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C29_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case30" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//*.points + //*Frame.*"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case30.collection:c>,
+        </Looks/Mat30>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C30_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C30_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C30_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C30_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C30_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C30_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C30_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case31" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "/Case31//*Frame"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case31.collection:c>,
+        </Looks/Mat31>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C31_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C31_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C31_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C31_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C31_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C31_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C31_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case32" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = ".//*Part"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case32.collection:c>,
+        </Looks/Mat32>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C32_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C32_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C32_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C32_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C32_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C32_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C32_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case33" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "//{not model}/*"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case33.collection:c>,
+        </Looks/Mat33>,
+    ]
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "red"
+            }
+        )
+        {
+                def Mesh "C33_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C33_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C33_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C33_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C33_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C33_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C33_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Case34" (
+    kind = "group"
+    prepend apiSchemas = ["CollectionAPI:c", "CollectionAPI:other", "MaterialBindingAPI"]
+)
+{
+    uniform pathExpression collection:c:membershipExpression = "Loose//"
+    uniform pathExpression collection:other:membershipExpression = "Asm/Comp/*Wheel*"
+    rel material:binding:collection:c = [
+        </Case34.collection:c>,
+        </Looks/Mat34>,
+    ]
+    rel collection:c:includes = </Case34.collection:other>
+
+    def Xform "Asm" (
+        kind = "assembly"
+    )
+    {
+        def Xform "Comp" (
+            kind = "component"
+            prepend variantSets = "look"
+            variants = {
+                string look = "blue"
+            }
+        )
+        {
+                def Mesh "C34_Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C34_WheelFront"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+                def Mesh "C34_WheelBack" (
+                    prepend apiSchemas = ["SkelBindingAPI"]
+                )
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+
+            variantSet "look" = {
+                "blue" {
+                }
+                "red" {
+                }
+            }
+        }
+
+            def Mesh "C34_Frame" (
+                prepend apiSchemas = ["CollectionAPI:foo"]
+            )
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Xform "Loose"
+    {
+        def Xform "Inner" (
+            kind = "component"
+        )
+        {
+                def Mesh "C34_Part"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                }
+        }
+    }
+
+    def SphereLight "Lamp"
+    {
+            def Mesh "C34_Bulb"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+    }
+
+    def Mesh "C34_Top"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}

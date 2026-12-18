@@ -2,6 +2,7 @@
 #include "Core/Containers/StringConversion.h"
 #include "Core/Math/Math.h"
 #include "Core/Platform/PlatformFile.h"
+#include "SourceFormats/USDPathExpression.h"
 #include "SourceFormats/USDValues.h"
 
 #include <cmath>
@@ -2173,9 +2174,10 @@ static bool IsValidRelocate(const FString& Source, const FString& Target, FStrin
 class FUSDComposer
 {
 public:
-    FUSDComposer(FUSDLayer& InStage, const FUSDComposeOptions& InOptions, TArray<FString>& InWarnings)
+    FUSDComposer(FUSDLayer& InStage, const FUSDComposeOptions& InOptions, FUSDCompositionInfo* InInfo, TArray<FString>& InWarnings)
         : Stage(InStage)
         , Options(InOptions)
+        , Info(InInfo)
         , Warnings(InWarnings)
     {
     }
@@ -4418,6 +4420,107 @@ private:
         }
     }
 
+    // A path expression moved into the stage's namespace as UsdStage moves an opinion's, through its node's map to the root
+    static void MapPathExpression(const FUSDGraph& Graph, int32 NodeIndex, FUSDValue& InOutValue)
+    {
+        if (InOutValue.Type != EUSDValueType::PathExpression)
+        {
+            return;
+        }
+
+        for (FString& Text : InOutValue.Strings)
+        {
+            FUSDPathExpression Expression;
+            FString            ExpressionError;
+            if (FUSDPathExpression::Parse(Text, Expression, ExpressionError))
+            {
+                Text = Expression.MapPaths([&Graph, NodeIndex](const FString& Path) { return MapToStage(Graph, NodeIndex, Path); }).GetText();
+            }
+        }
+    }
+
+    // A path expression's default as UsdAttribute::Get resolves it: each opinion's moved into the stage's namespace, and while the result
+    // refers to a weaker opinion with %_ it's composed over the next weaker one; a block below ends it blocked, and %_ left over is nothing
+    static FUSDValue ComposePathExpression(const FUSDGraph& Graph, const TArray<FUSDOpinion>& Opinions, int32 Strongest)
+    {
+        FUSDPathExpression Composed;
+        bool               bStarted = false;
+        for (int32 Index = Strongest; Index < Opinions.Size(); ++Index)
+        {
+            const FUSDValue* Default = USD::FindField(*Opinions[Index].Spec, TEXT("default"));
+            if (!Default)
+            {
+                continue;
+            }
+
+            if (Default->Type == EUSDValueType::ValueBlock)
+            {
+                return *Default;
+            }
+
+            if (Default->Type != EUSDValueType::PathExpression || Default->bArray || Default->Strings.IsEmpty())
+            {
+                continue;
+            }
+
+            FUSDPathExpression Expression;
+            FString            ExpressionError;
+            FUSDPathExpression::Parse(Default->Strings[0], Expression, ExpressionError);
+            const int32 Node = Opinions[Index].Node;
+            Expression = Expression.MapPaths([&Graph, Node](const FString& Path) { return MapToStage(Graph, Node, Path); });
+            Composed   = bStarted ? Composed.ComposeOver(Expression) : Expression;
+            bStarted   = true;
+            if (!Composed.ContainsWeakerReference())
+            {
+                break;
+            }
+        }
+
+        if (Composed.ContainsWeakerReference())
+        {
+            Composed = Composed.ComposeOver(FUSDPathExpression());
+        }
+
+        FUSDValue Result = MakeValue(EUSDValueType::PathExpression);
+        Result.Strings.Add(Composed.GetText());
+        return Result;
+    }
+
+    // The selections a prim's variant arcs make, in strength order and the strongest for each set, as UsdVariantSet::GetVariantSelection
+    // finds them; an ancestor's arc, whose path goes on past its selection, isn't the prim's own
+    void RecordVariantSelections(const FUSDGraph& Graph, const TArray<int32>& Order, const FString& StagePath)
+    {
+        TArray<FString> Selections;
+        for (int32 NodeIndex : Order)
+        {
+            const FUSDNode& Node = Graph.Nodes[NodeIndex];
+            if (Node.Arc != EUSDArc::Variant || Node.bCulled || Node.Path.IsEmpty() || Node.Path.Last() != '}')
+            {
+                continue;
+            }
+
+            FString Set;
+            FString Selection;
+            GetVariantSelection(Node.Path, Set, Selection);
+            bool bSeen = false;
+            for (int32 Index = 0; Index < Selections.Size() && !bSeen; Index += 2)
+            {
+                bSeen = Selections[Index] == Set;
+            }
+
+            if (!bSeen)
+            {
+                Selections.Add(Set);
+                Selections.Add(Selection);
+            }
+        }
+
+        if (!Selections.IsEmpty())
+        {
+            Info->VariantSelections.Add(StagePath, ::Move(Selections));
+        }
+    }
+
     // A list op field composed over opinions, weakest first
     static TArray<FUSDListItem> ComposeList(const TArray<FUSDOpinion>& Opinions, const CHAR_T* FieldName)
     {
@@ -4613,6 +4716,11 @@ private:
                 {
                     FUSDValue Moved = OffsetTimeSamples(*Samples, Opinion.Offset, Opinion.Scale, bTimeCodes);
                     AnchorAssetPaths(Moved, LayerPaths[Opinion.Layer]);
+                    for (FUSDValue& Sample : GetChildren(Moved))
+                    {
+                        MapPathExpression(Graph, Opinion.Node, Sample);
+                    }
+
                     Spec.Fields.Add({ FString(TEXT("timeSamples")), ::Move(Moved) });
                 }
                 else if (Spline)
@@ -4626,11 +4734,17 @@ private:
                 }
             }
 
-            for (const FUSDOpinion& Opinion : Opinions)
+            for (int32 Index = 0; Index < Opinions.Size(); ++Index)
             {
+                const FUSDOpinion& Opinion = Opinions[Index];
                 if (const FUSDValue* Default = USD::FindField(*Opinion.Spec, TEXT("default")))
                 {
-                    FUSDValue Value = *Default;
+                    FUSDValue Value = Default->Type == EUSDValueType::PathExpression && !Default->bArray ? ComposePathExpression(Graph, Opinions, Index) : *Default;
+                    if (Value.Type == EUSDValueType::PathExpression && Value.bArray)
+                    {
+                        MapPathExpression(Graph, Opinion.Node, Value);
+                    }
+
                     AnchorAssetPaths(Value, LayerPaths[Opinion.Layer]);
                     if (bTimeCodes)
                     {
@@ -4678,6 +4792,10 @@ private:
 
         TArray<int32> Order;
         AppendStrengthOrder(Graph, 0, Order);
+        if (Info)
+        {
+            RecordVariantSelections(Graph, Order, StagePath);
+        }
 
         TArray<FUSDOpinion> Opinions;
         for (int32 NodeIndex : Order)
@@ -4828,6 +4946,7 @@ private:
 
     FUSDLayer&                Stage;
     const FUSDComposeOptions& Options;
+    FUSDCompositionInfo*      Info;
     TArray<FString>&          Warnings;
     FString                   Error;
 
@@ -4881,9 +5000,17 @@ bool FUSDComposer::Compose(const FString& RootPath, FString& OutError)
     return true;
 }
 
+bool USD::Compose(const FString& RootPath, const FUSDComposeOptions& Options, FUSDLayer& OutStage, FUSDCompositionInfo& OutInfo, TArray<FString>& OutWarnings,
+                  FString& OutError)
+{
+    OutInfo = FUSDCompositionInfo();
+    FUSDComposer Composer(OutStage, Options, &OutInfo, OutWarnings);
+    return Composer.Compose(RootPath, OutError);
+}
+
 bool USD::Compose(const FString& RootPath, const FUSDComposeOptions& Options, FUSDLayer& OutStage, TArray<FString>& OutWarnings, FString& OutError)
 {
-    FUSDComposer Composer(OutStage, Options, OutWarnings);
+    FUSDComposer Composer(OutStage, Options, nullptr, OutWarnings);
     return Composer.Compose(RootPath, OutError);
 }
 

@@ -5,6 +5,7 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 #include <SourceFormats/USD.h>
+#include <SourceFormats/USDPathExpression.h>
 
 #include "TestCommon/TestMacros.h"
 
@@ -879,6 +880,50 @@ bool USD_Test()
         TEST_EXPECT(USD::Compose(GetFixturePath(TEXT("Compose/fallbacks.usda")), Chosen, Stage, ChosenWarnings, Error));
         const FUSDValue* Color = FindValue(Stage, TEXT("/Inherited.color"), TEXT("default"));
         TEST_EXPECT(Color && USD::GetComponent(*Color, 0) == 0.0 && USD::GetComponent(*Color, 2) == 1.0);
+    }
+
+    TEST_SECTION(TEXT("Path expressions as Sdf parses and writes them, made absolute, composed over weaker ones and mapped through references"));
+    {
+        FJsonValue Expected;
+        TEST_EXPECT(Json::LoadFromFile(GetFixturePath(TEXT("path_expressions.json")), Expected));
+        const FJsonValue* Cases = Expected.Find(TEXT("cases"));
+        TEST_EXPECT(Cases && Cases->Num() == 97);
+        for (int32 Index = 0; Cases && Index < Cases->Num(); ++Index)
+        {
+            const FJsonValue& Case     = (*Cases)[Index];
+            const FString     Input    = Case.Find(TEXT("input"))->GetStringOr(TEXT(""));
+            const FJsonValue* Text     = Case.Find(TEXT("text"));
+            const FJsonValue* Absolute = Case.Find(TEXT("absolute"));
+
+            FUSDPathExpression Expression;
+            FString            Error;
+            const bool bParsed = FUSDPathExpression::Parse(Input, Expression, Error);
+            const bool bMatches = Text && Text->IsString() ? bParsed && Expression.GetText() == Text->GetStringOr(TEXT("")) &&
+                Expression.MakeAbsolute(FString(TEXT("/World/Anchor"))).GetText() == Absolute->GetStringOr(TEXT("")) : !bParsed;
+            if (!bMatches)
+            {
+                LOG_ERROR("Path expression '%s' reads as '%s' (%s)", *Input, *Expression.GetText(), *Error);
+            }
+
+            TEST_EXPECT(bMatches);
+        }
+
+        const FJsonValue* Compositions = Expected.Find(TEXT("compositions"));
+        TEST_EXPECT(Compositions && Compositions->Num() == 8);
+        for (int32 Index = 0; Compositions && Index < Compositions->Num(); ++Index)
+        {
+            const FJsonValue&  Case = (*Compositions)[Index];
+            FUSDPathExpression Strong;
+            FUSDPathExpression Weak;
+            FString            Error;
+            TEST_EXPECT(FUSDPathExpression::Parse(Case.Find(TEXT("strong"))->GetStringOr(TEXT("")), Strong, Error));
+            TEST_EXPECT(FUSDPathExpression::Parse(Case.Find(TEXT("weak"))->GetStringOr(TEXT("")), Weak, Error));
+            TEST_EXPECT(Strong.ComposeOver(Weak).GetText() == Case.Find(TEXT("text"))->GetStringOr(TEXT("?")));
+        }
+
+        // An opinion's expression maps through its reference, a prefix outside it meaning nothing, and composes over a sublayer's with %_
+        TArray<FString> ExpressionWarnings;
+        TEST_EXPECT(MatchesComposition(TEXT("expressions"), ExpressionWarnings) && ExpressionWarnings.IsEmpty());
     }
 
     TEST_SECTION(TEXT("Refusals, by line"));

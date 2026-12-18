@@ -1,0 +1,35 @@
+#usda 1.0
+(
+    defaultPrim = "Asset"
+)
+
+def Xform "Asset" (
+    prepend apiSchemas = ["CollectionAPI:parts", "CollectionAPI:other"]
+    prepend variantSets = "look"
+)
+{
+    uniform pathExpression collection:other:membershipExpression = "Geo//*Wheel*"
+    uniform pathExpression collection:parts:membershipExpression = "Geo/Body .//Geo{kind:component} //Leaf %/Asset:other %:other ../Outside /Elsewhere ..//X"
+    uniform pathExpression[] list = ["Geo", "/Elsewhere"]
+    pathExpression timed.timeSamples = {
+        1: "/Asset/Geo",
+        2: "/Elsewhere + //Y",
+    }
+
+    def Xform "Geo" (
+        kind = "component"
+    )
+    {
+        def Xform "Body"
+        {
+        }
+    }
+
+    variantSet "look" = {
+        "red" {
+            def Xform "Paint"
+            {
+            }
+        }
+    }
+}

@@ -6,6 +6,7 @@
 #include "Core/Templates/Utility/NonCopyable.h"
 #include "AssetCore/ModelImporters/USDImporter.h"
 #include "SourceFormats/USD.h"
+#include "SourceFormats/USDPathExpression.h"
 
 #include <algorithm>
 #include <cmath>
@@ -339,6 +340,751 @@ struct FUSDBindingsAtPrim
 // The material purpose bindings are resolved for, as Hydra's Storm resolves them: preview, then the bindings for every purpose
 static constexpr const CHAR_T* BindingPurpose = TEXT("preview");
 
+struct FUSDTypedSchema
+{
+    const CHAR_T* Name;
+    bool          bConcrete;
+
+    /** @brief The schema's bases, nearest first, and the API schemas built into it, each a list separated by spaces */
+    const CHAR_T* Bases;
+    const CHAR_T* BuiltinAPIs;
+};
+
+enum class EUSDAPISchemaKind : uint8
+{
+    NonApplied    = 0,
+    SingleApply   = 1,
+    MultipleApply = 2,
+};
+
+struct FUSDAPISchema
+{
+    const CHAR_T*     Name;
+    EUSDAPISchemaKind Kind;
+
+    /** @brief The API schemas this one includes, a list separated by spaces */
+    const CHAR_T*     BuiltinAPIs;
+};
+
+// The typed and API schemas OpenUSD 26.03's schema registry holds with the schema libraries Blender ships, as the isa and hasAPI collection
+// predicates find them: a prim's type only counts when it's concrete, and its built-in API schemas apply as if authored
+static constexpr FUSDTypedSchema TypedSchemas[] =
+{
+    { TEXT("Typed"), false, TEXT(""), TEXT("") },
+    { TEXT("Backdrop"), true,  TEXT("Typed"), TEXT("") },
+    { TEXT("BasisCurves"), true,  TEXT("Curves PointBased Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("BlendShape"), true,  TEXT("Typed"), TEXT("") },
+    { TEXT("Boundable"), false, TEXT("Xformable Imageable Typed"), TEXT("") },
+    { TEXT("BoundableLightBase"), false, TEXT("Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("Camera"), true,  TEXT("Xformable Imageable Typed"), TEXT("") },
+    { TEXT("Capsule"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("Capsule_1"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("Cone"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("Cube"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("Curves"), false, TEXT("PointBased Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("Cylinder"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("CylinderLight"), true,  TEXT("BoundableLightBase Boundable Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
+    { TEXT("Cylinder_1"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("DiskLight"), true,  TEXT("BoundableLightBase Boundable Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
+    { TEXT("DistantLight"), true,  TEXT("NonboundableLightBase Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
+    { TEXT("DomeLight"), true,  TEXT("NonboundableLightBase Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
+    { TEXT("DomeLight_1"), true,  TEXT("NonboundableLightBase Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
+    { TEXT("Field3DAsset"), true,  TEXT("FieldAsset VolumeFieldAsset FieldBase VolumeFieldBase Xformable Imageable Typed"), TEXT("") },
+    { TEXT("FieldAsset"), false, TEXT("VolumeFieldAsset FieldBase VolumeFieldBase Xformable Imageable Typed"), TEXT("") },
+    { TEXT("FieldBase"), false, TEXT("VolumeFieldBase Xformable Imageable Typed"), TEXT("") },
+    { TEXT("GenerativeProcedural"), true,  TEXT("Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("GeomSubset"), true,  TEXT("Typed"), TEXT("") },
+    { TEXT("GeometryLight"), true,  TEXT("NonboundableLightBase Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
+    { TEXT("Gprim"), false, TEXT("Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("HermiteCurves"), true,  TEXT("Curves PointBased Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("Imageable"), false, TEXT("Typed"), TEXT("") },
+    { TEXT("IrFkController"), true,  TEXT("Typed"), TEXT("") },
+    { TEXT("LightFilter"), true,  TEXT("Xformable Imageable Typed"), TEXT("CollectionAPI:filterLink") },
+    { TEXT("Material"), true,  TEXT("NodeGraph Typed"), TEXT("") },
+    { TEXT("Mesh"), true,  TEXT("PointBased Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("NodeGraph"), true,  TEXT("Typed"), TEXT("") },
+    { TEXT("NonboundableLightBase"), false, TEXT("Xformable Imageable Typed"), TEXT("") },
+    { TEXT("NurbsCurves"), true,  TEXT("Curves PointBased Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("NurbsPatch"), true,  TEXT("PointBased Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("OpenVDBAsset"), true,  TEXT("FieldAsset VolumeFieldAsset FieldBase VolumeFieldBase Xformable Imageable Typed"), TEXT("") },
+    { TEXT("ParticleField"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("ParticleField3DGaussianSplat"), true,  TEXT("ParticleField Gprim Boundable Xformable Imageable Typed"), TEXT("ParticleFieldPositionAttributeAPI ParticleFieldPositionBaseAPI ParticleFieldOrientationAttributeAPI ParticleFieldScaleAttributeAPI ParticleFieldOpacityAttributeAPI ParticleFieldKernelGaussianEllipsoidAPI ParticleFieldKernelBaseAPI ParticleFieldSphericalHarmonicsAttributeAPI ParticleFieldRadianceBaseAPI") },
+    { TEXT("PhysicsCollisionGroup"), true,  TEXT("Typed"), TEXT("CollectionAPI:colliders") },
+    { TEXT("PhysicsDistanceJoint"), true,  TEXT("PhysicsJoint Imageable Typed"), TEXT("") },
+    { TEXT("PhysicsFixedJoint"), true,  TEXT("PhysicsJoint Imageable Typed"), TEXT("") },
+    { TEXT("PhysicsJoint"), true,  TEXT("Imageable Typed"), TEXT("") },
+    { TEXT("PhysicsPrismaticJoint"), true,  TEXT("PhysicsJoint Imageable Typed"), TEXT("") },
+    { TEXT("PhysicsRevoluteJoint"), true,  TEXT("PhysicsJoint Imageable Typed"), TEXT("") },
+    { TEXT("PhysicsScene"), true,  TEXT("Typed"), TEXT("") },
+    { TEXT("PhysicsSphericalJoint"), true,  TEXT("PhysicsJoint Imageable Typed"), TEXT("") },
+    { TEXT("Plane"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("PluginLight"), true,  TEXT("Xformable Imageable Typed"), TEXT("NodeDefAPI LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
+    { TEXT("PluginLightFilter"), true,  TEXT("LightFilter Xformable Imageable Typed"), TEXT("NodeDefAPI CollectionAPI:filterLink") },
+    { TEXT("PointBased"), false, TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("PointInstancer"), true,  TEXT("Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("Points"), true,  TEXT("PointBased Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("PortalLight"), true,  TEXT("BoundableLightBase Boundable Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
+    { TEXT("RectLight"), true,  TEXT("BoundableLightBase Boundable Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
+    { TEXT("RenderPass"), true,  TEXT("Typed"), TEXT("CollectionAPI:renderVisibility CollectionAPI:cameraVisibility CollectionAPI:prune CollectionAPI:matte") },
+    { TEXT("RenderProduct"), true,  TEXT("RenderSettingsBase Typed"), TEXT("") },
+    { TEXT("RenderSettings"), true,  TEXT("RenderSettingsBase Typed"), TEXT("") },
+    { TEXT("RenderSettingsBase"), false, TEXT("Typed"), TEXT("") },
+    { TEXT("RenderVar"), true,  TEXT("Typed"), TEXT("") },
+    { TEXT("Scope"), true,  TEXT("Imageable Typed"), TEXT("") },
+    { TEXT("Shader"), true,  TEXT("Typed"), TEXT("NodeDefAPI") },
+    { TEXT("SkelAnimation"), true,  TEXT("Typed"), TEXT("") },
+    { TEXT("SkelRoot"), true,  TEXT("Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("Skeleton"), true,  TEXT("Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("SpatialAudio"), true,  TEXT("Xformable Imageable Typed"), TEXT("") },
+    { TEXT("Sphere"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("SphereLight"), true,  TEXT("BoundableLightBase Boundable Xformable Imageable Typed"), TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
+    { TEXT("TetMesh"), true,  TEXT("PointBased Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("Volume"), true,  TEXT("Gprim Boundable Xformable Imageable Typed"), TEXT("") },
+    { TEXT("VolumeFieldAsset"), false, TEXT("FieldBase VolumeFieldBase Xformable Imageable Typed"), TEXT("") },
+    { TEXT("VolumeFieldBase"), false, TEXT("Xformable Imageable Typed"), TEXT("") },
+    { TEXT("Xform"), true,  TEXT("Xformable Imageable Typed"), TEXT("") },
+    { TEXT("Xformable"), false, TEXT("Imageable Typed"), TEXT("") },
+};
+
+static constexpr FUSDAPISchema APISchemas[] =
+{
+    { TEXT("AccessibilityAPI"), EUSDAPISchemaKind::MultipleApply, TEXT("") },
+    { TEXT("AssetPreviewsAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("ClipsAPI"), EUSDAPISchemaKind::NonApplied, TEXT("") },
+    { TEXT("CollectionAPI"), EUSDAPISchemaKind::MultipleApply, TEXT("") },
+    { TEXT("ColorSpaceAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("ColorSpaceDefinitionAPI"), EUSDAPISchemaKind::MultipleApply, TEXT("") },
+    { TEXT("ConnectableAPI"), EUSDAPISchemaKind::NonApplied, TEXT("") },
+    { TEXT("CoordSysAPI"), EUSDAPISchemaKind::MultipleApply, TEXT("") },
+    { TEXT("GeomModelAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("HydraGenerativeProceduralAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("LightAPI"), EUSDAPISchemaKind::SingleApply, TEXT("CollectionAPI:lightLink CollectionAPI:shadowLink") },
+    { TEXT("LightListAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("ListAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("MaterialBindingAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("MaterialXConfigAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("MeshLightAPI"), EUSDAPISchemaKind::SingleApply, TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
+    { TEXT("ModelAPI"), EUSDAPISchemaKind::NonApplied, TEXT("") },
+    { TEXT("MotionAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("NodeDefAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("NodeGraphNodeAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("ParticleFieldKernelBaseAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("ParticleFieldKernelConstantSurfletAPI"), EUSDAPISchemaKind::SingleApply, TEXT("ParticleFieldKernelBaseAPI") },
+    { TEXT("ParticleFieldKernelGaussianEllipsoidAPI"), EUSDAPISchemaKind::SingleApply, TEXT("ParticleFieldKernelBaseAPI") },
+    { TEXT("ParticleFieldKernelGaussianSurfletAPI"), EUSDAPISchemaKind::SingleApply, TEXT("ParticleFieldKernelBaseAPI") },
+    { TEXT("ParticleFieldOpacityAttributeAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("ParticleFieldOrientationAttributeAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("ParticleFieldPositionAttributeAPI"), EUSDAPISchemaKind::SingleApply, TEXT("ParticleFieldPositionBaseAPI") },
+    { TEXT("ParticleFieldPositionBaseAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("ParticleFieldRadianceBaseAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("ParticleFieldScaleAttributeAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("ParticleFieldSphericalHarmonicsAttributeAPI"), EUSDAPISchemaKind::SingleApply, TEXT("ParticleFieldRadianceBaseAPI") },
+    { TEXT("PhysicsArticulationRootAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("PhysicsCollisionAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("PhysicsDriveAPI"), EUSDAPISchemaKind::MultipleApply, TEXT("") },
+    { TEXT("PhysicsFilteredPairsAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("PhysicsLimitAPI"), EUSDAPISchemaKind::MultipleApply, TEXT("") },
+    { TEXT("PhysicsMassAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("PhysicsMaterialAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("PhysicsMeshCollisionAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("PhysicsRigidBodyAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("PrimvarsAPI"), EUSDAPISchemaKind::NonApplied, TEXT("") },
+    { TEXT("RiMaterialAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("RiSplineAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("SceneGraphPrimAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("SemanticsLabelsAPI"), EUSDAPISchemaKind::MultipleApply, TEXT("") },
+    { TEXT("ShadowAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("ShapingAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("SkelBindingAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("StatementsAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("VisibilityAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
+    { TEXT("VolumeLightAPI"), EUSDAPISchemaKind::SingleApply, TEXT("LightAPI CollectionAPI:lightLink CollectionAPI:shadowLink") },
+    { TEXT("XformCommonAPI"), EUSDAPISchemaKind::NonApplied, TEXT("") },
+};
+
+// The kinds KindRegistry holds without plugins, each with its base
+static constexpr const CHAR_T* Kinds[][2] =
+{
+    { TEXT("model"), TEXT("") }, { TEXT("component"), TEXT("model") }, { TEXT("group"), TEXT("model") }, { TEXT("assembly"), TEXT("group") },
+    { TEXT("subcomponent"), TEXT("") },
+};
+
+static const FUSDTypedSchema* FindTypedSchema(const FString& Name)
+{
+    for (const FUSDTypedSchema& Schema : TypedSchemas)
+    {
+        if (Name == Schema.Name)
+        {
+            return &Schema;
+        }
+    }
+
+    return nullptr;
+}
+
+static const FUSDAPISchema* FindAPISchema(const FString& Name)
+{
+    for (const FUSDAPISchema& Schema : APISchemas)
+    {
+        if (Name == Schema.Name)
+        {
+            return &Schema;
+        }
+    }
+
+    return nullptr;
+}
+
+// The words of a list separated by spaces
+static void AppendWords(const CHAR_T* List, TArray<FString>& OutWords)
+{
+    const int32 Length = static_cast<int32>(CString::Strlen(List));
+    for (int32 Start = 0; Start < Length;)
+    {
+        int32 End = Start;
+        while (End < Length && List[End] != ' ')
+        {
+            ++End;
+        }
+
+        if (End > Start)
+        {
+            OutWords.Add(FString(List + Start, End - Start));
+        }
+
+        Start = End + 1;
+    }
+}
+
+static bool HasWord(const CHAR_T* List, const FString& Word)
+{
+    TArray<FString> Words;
+    AppendWords(List, Words);
+    return Words.Contains(Word);
+}
+
+static bool IsKnownKind(const FString& Kind)
+{
+    for (const CHAR_T* const (&Entry)[2] : Kinds)
+    {
+        if (Kind == Entry[0])
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// KindRegistry::IsA: the kind itself or one of its bases; a kind the registry doesn't hold is only itself
+static bool IsKindA(const FString& Kind, const FString& Base)
+{
+    FString Current = Kind;
+    while (!Current.IsEmpty())
+    {
+        if (Current == Base)
+        {
+            return true;
+        }
+
+        FString Next;
+        for (const CHAR_T* const (&Entry)[2] : Kinds)
+        {
+            if (Current == Entry[0])
+            {
+                Next = Entry[1];
+            }
+        }
+
+        Current = Next;
+    }
+
+    return false;
+}
+
+static bool IsPlainIdentifier(const FString& Text)
+{
+    if (Text.IsEmpty() || !((Text[0] >= 'a' && Text[0] <= 'z') || (Text[0] >= 'A' && Text[0] <= 'Z') || Text[0] == '_'))
+    {
+        return false;
+    }
+
+    for (int32 Index = 1; Index < Text.Length(); ++Index)
+    {
+        const CHAR_T Char = Text[Index];
+        if (!((Char >= 'a' && Char <= 'z') || (Char >= 'A' && Char <= 'Z') || (Char >= '0' && Char <= '9') || Char == '_'))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// How SdfPredicateLibrary binds a predicate's one boolean parameter: a positional argument or the parameter by name, as a boolean or
+// number, else the default true; more than one argument, or text, doesn't bind
+static bool BindBoolArgument(const FUSDPredicateCall& Call, const FString& Parameter, bool& OutValue)
+{
+    OutValue = true;
+    if (Call.Args.Size() > 1)
+    {
+        return false;
+    }
+
+    if (Call.Args.IsEmpty() || (!Call.Args[0].Name.IsEmpty() && Call.Args[0].Name != Parameter))
+    {
+        return true;
+    }
+
+    const FUSDPredicateArg& Arg = Call.Args[0];
+    if (Arg.Type == EUSDPredicateArgType::String)
+    {
+        return false;
+    }
+
+    OutValue = Arg.Type == EUSDPredicateArgType::Double ? Arg.Double != 0.0 : Arg.Int != 0;
+    return true;
+}
+
+// The strict argument as the kind and isa predicates read it: a boolean, or text starting 1, y or Y; a number doesn't count
+static bool IsStrict(const FUSDPredicateCall& Call)
+{
+    for (const FUSDPredicateArg& Arg : Call.Args)
+    {
+        if (Arg.Name == TEXT("strict"))
+        {
+            if (Arg.Type == EUSDPredicateArgType::Bool)
+            {
+                return Arg.Int != 0;
+            }
+
+            return Arg.Type == EUSDPredicateArgType::String && !Arg.String.IsEmpty() && (Arg.String[0] == '1' || Arg.String[0] == 'y' || Arg.String[0] == 'Y');
+        }
+    }
+
+    return false;
+}
+
+// A variant selection glob as ArchRegex's GLOB flag reads one: made a POSIX extended regex, . escaped, * as .* and ? as ., which is then
+// searched for anywhere in a selection rather than matched against all of it
+class FUSDSelectionGlob
+{
+public:
+    bool Compile(const FString& Glob)
+    {
+        Pattern = FString();
+        for (int32 Index = 0; Index < Glob.Length(); ++Index)
+        {
+            const CHAR_T Char = Glob[Index];
+            if (Char == '.')
+            {
+                Pattern += TEXT("\\.");
+            }
+            else if (Char == '*')
+            {
+                Pattern += TEXT(".*");
+            }
+            else
+            {
+                Pattern.Append(Char == '?' ? CHAR_T('.') : Char);
+            }
+        }
+
+        Nodes.Clear();
+        Sequences.Clear();
+        Position = 0;
+        bValid   = true;
+        Root     = ParseAlternation();
+        bValid   = bValid && Position == Pattern.Length();
+        return bValid;
+    }
+
+    bool Search(const FString& Text) const
+    {
+        for (int32 Start = 0; Start <= Text.Length(); ++Start)
+        {
+            if (MatchOnce(Text, Root, Start, [](int32) { return true; }))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+private:
+    enum class EType : uint8
+    {
+        Literal   = 0,
+        Any       = 1,
+        Class     = 2,
+        Group     = 3,
+        LineStart = 4,
+        LineEnd   = 5,
+    };
+
+    struct FNode
+    {
+        EType  Type = EType::Literal;
+        CHAR_T Char = 0;
+        bool   bNegated = false;
+        bool   bQuantified = false;
+        int32  Min = 1;
+        int32  Max = 1;
+
+        /** @brief A class's ranges as pairs of first and last character, and a group's alternatives as sequences */
+        TArray<int32> Ranges;
+        TArray<int32> Alternatives;
+    };
+
+    CHAR_T Peek() const
+    {
+        return Position < Pattern.Length() ? Pattern[Position] : CHAR_T(0);
+    }
+
+    int32 ParseAlternation()
+    {
+        const int32 Group = Nodes.Size();
+        Nodes.Emplace().Type = EType::Group;
+        for (;;)
+        {
+            const int32 Sequence = Sequences.Size();
+            Sequences.Emplace();
+            Nodes[Group].Alternatives.Add(Sequence);
+            ParseSequence(Sequence);
+            if (Peek() != '|')
+            {
+                return Group;
+            }
+
+            ++Position;
+        }
+    }
+
+    void ParseSequence(int32 Sequence)
+    {
+        while (bValid && Position < Pattern.Length() && Peek() != '|' && Peek() != ')')
+        {
+            const CHAR_T Char = Peek();
+            if (Char == '*' || Char == '+' || Char == '?' || Char == '{')
+            {
+                bValid = false;
+                return;
+            }
+
+            int32 Atom = -1;
+            if (Char == '(')
+            {
+                ++Position;
+                Atom = ParseAlternation();
+                if (Peek() != ')')
+                {
+                    bValid = false;
+                    return;
+                }
+
+                ++Position;
+            }
+            else
+            {
+                Atom = Nodes.Size();
+                Nodes.Emplace();
+                ++Position;
+                if (Char == '.')
+                {
+                    Nodes[Atom].Type = EType::Any;
+                }
+                else if (Char == '^')
+                {
+                    Nodes[Atom].Type = EType::LineStart;
+                }
+                else if (Char == '$')
+                {
+                    Nodes[Atom].Type = EType::LineEnd;
+                }
+                else if (Char == '[')
+                {
+                    ParseBracket(Atom);
+                }
+                else if (Char == '\\')
+                {
+                    if (Position >= Pattern.Length())
+                    {
+                        bValid = false;
+                        return;
+                    }
+
+                    Nodes[Atom].Char = Pattern[Position++];
+                }
+                else
+                {
+                    Nodes[Atom].Char = Char;
+                }
+            }
+
+            ParseQuantifiers(Atom);
+            Sequences[Sequence].Add(Atom);
+        }
+    }
+
+    void ParseBracket(int32 Atom)
+    {
+        Nodes[Atom].Type = EType::Class;
+        if (Peek() == '^')
+        {
+            Nodes[Atom].bNegated = true;
+            ++Position;
+        }
+
+        for (bool bFirst = true; bValid; bFirst = false)
+        {
+            if (Position >= Pattern.Length())
+            {
+                bValid = false;
+                return;
+            }
+
+            if (Peek() == ']' && !bFirst)
+            {
+                ++Position;
+                return;
+            }
+
+            if (Peek() == '[' && Position + 1 < Pattern.Length() && Pattern[Position + 1] == ':')
+            {
+                const int32 Close = Pattern.Find(TEXT(":]"), Position + 2);
+                if (Close < 0)
+                {
+                    bValid = false;
+                    return;
+                }
+
+                AppendNamedClass(Atom, Pattern.SubString(Position + 2, Close - Position - 2));
+                Position = Close + 2;
+                continue;
+            }
+
+            const CHAR_T Low = Pattern[Position++];
+            CHAR_T High = Low;
+            if (Peek() == '-' && Position + 1 < Pattern.Length() && Pattern[Position + 1] != ']')
+            {
+                High = Pattern[Position + 1];
+                Position += 2;
+                bValid = Low <= High;
+            }
+
+            Nodes[Atom].Ranges.Add(int32(Low));
+            Nodes[Atom].Ranges.Add(int32(High));
+        }
+    }
+
+    // POSIX's named classes in ASCII
+    void AppendNamedClass(int32 Atom, const FString& Name)
+    {
+        TArray<int32>& Ranges = Nodes[Atom].Ranges;
+        const auto AddRange = [&Ranges](int32 Low, int32 High)
+        {
+            Ranges.Add(Low);
+            Ranges.Add(High);
+        };
+
+        const bool bLetters = Name == TEXT("alpha") || Name == TEXT("alnum");
+        if (bLetters || Name == TEXT("upper"))
+        {
+            AddRange('A', 'Z');
+        }
+
+        if (bLetters || Name == TEXT("lower"))
+        {
+            AddRange('a', 'z');
+        }
+
+        if (Name == TEXT("digit") || Name == TEXT("alnum") || Name == TEXT("xdigit"))
+        {
+            AddRange('0', '9');
+        }
+
+        if (Name == TEXT("xdigit"))
+        {
+            AddRange('a', 'f');
+            AddRange('A', 'F');
+        }
+
+        if (Name == TEXT("space"))
+        {
+            AddRange(' ', ' ');
+            AddRange('\t', '\r');
+        }
+
+        if (Name == TEXT("blank"))
+        {
+            AddRange(' ', ' ');
+            AddRange('\t', '\t');
+        }
+
+        if (Name == TEXT("punct"))
+        {
+            AddRange('!', '/');
+            AddRange(':', '@');
+            AddRange('[', '`');
+            AddRange('{', '~');
+        }
+
+        if (Name == TEXT("print") || Name == TEXT("graph"))
+        {
+            AddRange(Name == TEXT("print") ? ' ' : '!', '~');
+        }
+
+        if (Name == TEXT("cntrl"))
+        {
+            AddRange(0, 31);
+            AddRange(127, 127);
+        }
+    }
+
+    void ParseQuantifiers(int32 Atom)
+    {
+        while (bValid && (Peek() == '*' || Peek() == '+' || Peek() == '?' || Peek() == '{'))
+        {
+            FNode& Node = Nodes[Atom];
+            if (Node.bQuantified)
+            {
+                bValid = false;
+                return;
+            }
+
+            Node.bQuantified = true;
+            const CHAR_T Char = Pattern[Position++];
+            if (Char != '{')
+            {
+                Node.Min = Char == '+' ? 1 : 0;
+                Node.Max = Char == '?' ? 1 : -1;
+                continue;
+            }
+
+            Node.Min = ReadCount();
+            Node.Max = Node.Min;
+            if (Peek() == ',')
+            {
+                ++Position;
+                Node.Max = Peek() == '}' ? -1 : ReadCount();
+            }
+
+            if (Node.Min < 0 || Peek() != '}' || (Node.Max >= 0 && Node.Max < Node.Min))
+            {
+                bValid = false;
+                return;
+            }
+
+            ++Position;
+        }
+    }
+
+    int32 ReadCount()
+    {
+        if (!(Peek() >= '0' && Peek() <= '9'))
+        {
+            return -1;
+        }
+
+        int32 Count = 0;
+        while (Peek() >= '0' && Peek() <= '9' && Count < 100000)
+        {
+            Count = Count * 10 + (Pattern[Position++] - '0');
+        }
+
+        return Count;
+    }
+
+    bool MatchSequence(const FString& Text, int32 Sequence, int32 Index, int32 Start, TFunctionRef<bool(int32)> Next) const
+    {
+        if (Index == Sequences[Sequence].Size())
+        {
+            return Next(Start);
+        }
+
+        return MatchRepeat(Text, Sequences[Sequence][Index], 0, Start, [&](int32 After) { return MatchSequence(Text, Sequence, Index + 1, After, Next); });
+    }
+
+    // Greedy repetition, the longest first; a repeat that matched nothing only counts toward the minimum
+    bool MatchRepeat(const FString& Text, int32 NodeIndex, int32 Count, int32 Start, TFunctionRef<bool(int32)> Next) const
+    {
+        const FNode& Node = Nodes[NodeIndex];
+        if (Node.Max < 0 || Count < Node.Max)
+        {
+            const bool bMatched = MatchOnce(Text, NodeIndex, Start, [&](int32 After)
+            {
+                return (After != Start || Count < Node.Min) && MatchRepeat(Text, NodeIndex, Count + 1, After, Next);
+            });
+
+            if (bMatched)
+            {
+                return true;
+            }
+        }
+
+        return Count >= Node.Min && Next(Start);
+    }
+
+    bool MatchOnce(const FString& Text, int32 NodeIndex, int32 Start, TFunctionRef<bool(int32)> Next) const
+    {
+        const FNode& Node = Nodes[NodeIndex];
+        if (Node.Type == EType::Group)
+        {
+            for (int32 Sequence : Node.Alternatives)
+            {
+                if (MatchSequence(Text, Sequence, 0, Start, Next))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (Node.Type == EType::LineStart || Node.Type == EType::LineEnd)
+        {
+            return Start == (Node.Type == EType::LineStart ? 0 : Text.Length()) && Next(Start);
+        }
+
+        if (Start >= Text.Length())
+        {
+            return false;
+        }
+
+        const CHAR_T Char = Text[Start];
+        bool bMatched = Node.Type == EType::Any ? Char != '\n' : Char == Node.Char;
+        if (Node.Type == EType::Class)
+        {
+            bMatched = false;
+            for (int32 Index = 0; Index + 1 < Node.Ranges.Size(); Index += 2)
+            {
+                bMatched |= int32(Char) >= Node.Ranges[Index] && int32(Char) <= Node.Ranges[Index + 1];
+            }
+
+            bMatched = bMatched != Node.bNegated;
+        }
+
+        return bMatched && Next(Start + 1);
+    }
+
+    FString               Pattern;
+    TArray<FNode>         Nodes;
+    TArray<TArray<int32>> Sequences;
+    int32                 Root = 0;
+    int32                 Position = 0;
+    bool                  bValid = true;
+};
+
+// A collection's membership as UsdCollectionAPI's membership query has it: the rules its relationships make, or else the expression its
+// membershipExpression resolves to, made ready to match
+struct FUSDCollection
+{
+    TMap<FString, FString>                  Rules;
+    TSharedPtr<FUSDPathExpressionEvaluator> Evaluator;
+    bool                                    bRelationships = true;
+};
+
 struct FUSDPrimvar
 {
     const FUSDValue* Values = nullptr;
@@ -350,8 +1096,9 @@ struct FUSDPrimvar
 class FUSDConverter : public FNonCopyable
 {
 public:
-    FUSDConverter(const FUSDLayer& InStage, const FString& InFilename, EMeshImportFlags InFlags, FImportScene& InScene)
+    FUSDConverter(const FUSDLayer& InStage, const FUSDCompositionInfo& InComposition, const FString& InFilename, EMeshImportFlags InFlags, FImportScene& InScene)
         : Stage(InStage)
+        , Composition(InComposition)
         , Filename(InFilename)
         , Flags(InFlags)
         , Scene(InScene)
@@ -1497,31 +2244,24 @@ private:
         return FString();
     }
 
-    // UsdCollectionAPI's membership as its rule map has it: includes with the collection's expansion rule, the root when it's included,
-    // excludes, and the collections it includes merged in; the nearest rule up a prim's ancestors decides, an explicitOnly one only for
-    // the path itself
+    // UsdCollectionAPI's membership: in relationship mode the nearest rule up a prim's ancestors decides, an explicitOnly one only for the
+    // path itself; in expression mode the collection's resolved membershipExpression matches the prim
     bool IsInCollection(const FString& CollectionPath, const FString& PrimPath) const
     {
-        const TMap<FString, FString>* Rules = GetCollectionRules(CollectionPath);
-        if (!Rules)
+        const FUSDCollection* Collection = GetCollection(CollectionPath);
+        if (!Collection)
         {
             return false;
         }
 
-        if (Rules->Size() == 0)
+        if (!Collection->bRelationships)
         {
-            const FUSDValue* Expression = GetValue(CollectionPath + TEXT(":membershipExpression"));
-            if (Expression && !Expression->Strings.IsEmpty() && !Expression->Strings[0].IsEmpty())
-            {
-                AddWarningOnce(Scene, FString::Printf(TEXT("%s chooses its members by a path expression, which a later part of this step reads, so it binds nothing"), *CollectionPath));
-            }
-
-            return false;
+            return Collection->Evaluator && Collection->Evaluator->Match(PrimPath);
         }
 
         for (FString Path = PrimPath;; Path = GetParentPath(Path))
         {
-            if (const FString* Rule = Rules->Find(Path))
+            if (const FString* Rule = Collection->Rules.Find(Path))
             {
                 if (*Rule == TEXT("exclude"))
                 {
@@ -1541,9 +2281,11 @@ private:
         }
     }
 
-    const TMap<FString, FString>* GetCollectionRules(const FString& CollectionPath) const
+    // A collection's membership query as ComputeMembershipQuery makes it: its mode, automatic unless it says relationship or expression,
+    // takes the rules its relationships make when they make any, and its membershipExpression otherwise
+    const FUSDCollection* GetCollection(const FString& CollectionPath) const
     {
-        if (const TMap<FString, FString>* Existing = CollectionRules.Find(CollectionPath))
+        if (const FUSDCollection* Existing = CollectionQueries.Find(CollectionPath))
         {
             return Existing;
         }
@@ -1557,11 +2299,25 @@ private:
             return nullptr;
         }
 
-        TArray<FString> Chain;
-        TMap<FString, FString> Rules;
-        CollectRules(CollectionPath, Chain, Rules);
-        CollectionRules.Add(CollectionPath, ::Move(Rules));
-        return CollectionRules.Find(CollectionPath);
+        const FString Mode = GetToken(CollectionPath + TEXT(":mode"), TEXT("automatic"));
+        FUSDCollection Collection;
+        if (Mode != TEXT("expression"))
+        {
+            TArray<FString> Chain;
+            CollectRules(CollectionPath, Chain, Collection.Rules);
+        }
+
+        Collection.bRelationships = Mode == TEXT("relationship") || (Mode != TEXT("expression") && Collection.Rules.Size() > 0);
+        if (!Collection.bRelationships)
+        {
+            TArray<FString> Visited;
+            Visited.Add(CollectionPath);
+            const FUSDPathExpression Expression = ResolveMembershipExpression(CollectionPath, CollectionPath, Visited);
+            Collection.Evaluator = MakeSharedPtr<FUSDPathExpressionEvaluator>(Expression, [this](const FUSDPredicateCall& Call) { return BindPredicate(Call); });
+        }
+
+        CollectionQueries.Add(CollectionPath, ::Move(Collection));
+        return CollectionQueries.Find(CollectionPath);
     }
 
     void CollectRules(const FString& CollectionPath, TArray<FString>& Chain, TMap<FString, FString>& InOutRules) const
@@ -1602,6 +2358,339 @@ private:
         }
 
         Chain.Pop();
+    }
+
+    // ResolveCompleteMembershipExpression: references to other collections, %/path:name or %:name for one on the same prim, replaced by
+    // their own resolved expressions; the weaker reference, a missing collection and one already being resolved mean nothing
+    FUSDPathExpression ResolveMembershipExpression(const FString& Original, const FString& CollectionPath, TArray<FString>& Visited) const
+    {
+        const FUSDValue* Value = GetValue(CollectionPath + TEXT(":membershipExpression"));
+        FUSDPathExpression Expression;
+        FString            ExpressionError;
+        if (!Value || Value->Type != EUSDValueType::PathExpression || Value->Strings.IsEmpty() ||
+            !FUSDPathExpression::Parse(Value->Strings[0], Expression, ExpressionError))
+        {
+            return FUSDPathExpression();
+        }
+
+        const FString Prim = CollectionPath.SubString(0, CollectionPath.FindChar('.'));
+        return Expression.ResolveReferences([&](const FUSDExpressionReference& Reference)
+        {
+            if (Reference.Name.IsEmpty() || Reference.Name == TEXT("_"))
+            {
+                return FUSDPathExpression();
+            }
+
+            const FString ReferencedPrim = Reference.Path.IsEmpty() ? Prim : Reference.Path;
+            const FString Referenced     = ReferencedPrim + TEXT(".collection:") + Reference.Name;
+            if (!USD::FindSpec(Stage, ReferencedPrim))
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("%s refers to %s, which isn't on the stage, so that reference matches nothing"), *Original, *Referenced));
+                return FUSDPathExpression();
+            }
+
+            if (Visited.Contains(Referenced))
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("%s refers to %s through itself, so that reference matches nothing"), *Original, *Referenced));
+                return FUSDPathExpression();
+            }
+
+            Visited.Add(Referenced);
+            FUSDPathExpression Resolved = ResolveMembershipExpression(Original, Referenced, Visited);
+            Visited.Remove(Referenced);
+            return Resolved;
+        });
+    }
+
+    // The collection predicates as UsdGetCollectionPredicateLibrary defines them, bound to their arguments; a call that names none of them,
+    // or whose arguments don't fit it, binds nothing, which makes its whole predicate expression false
+    FUSDPredicateFunction BindPredicate(const FUSDPredicateCall& Call) const
+    {
+        const FString& Name = Call.Name;
+        if (Name == TEXT("abstract") || Name == TEXT("defined") || Name == TEXT("model") || Name == TEXT("group"))
+        {
+            const FString Parameter = FString(TEXT("is")) + FString(Name.SubString(0, 1)).ToUpper() + Name.SubString(1, Name.Length() - 1);
+            bool bWanted = true;
+            if (!BindBoolArgument(Call, Parameter, bWanted))
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("A collection's predicate %s has arguments it doesn't take, so it holds for nothing"), *Name));
+                return FUSDPredicateFunction();
+            }
+
+            if (Name == TEXT("abstract"))
+            {
+                return [this, bWanted](const FString& Path) { return IsAbstractPrim(Path) == bWanted; };
+            }
+
+            if (Name == TEXT("defined"))
+            {
+                return [this, bWanted](const FString& Path) { return IsDefinedPrim(Path) == bWanted; };
+            }
+
+            if (Name == TEXT("model"))
+            {
+                return [this, bWanted](const FString& Path) { return IsModelPrim(Path, false) == bWanted; };
+            }
+
+            return [this, bWanted](const FString& Path) { return IsModelPrim(Path, true) == bWanted; };
+        }
+
+        if (Name == TEXT("kind"))
+        {
+            const bool bStrict = IsStrict(Call);
+            TArray<FString> Wanted;
+            for (const FUSDPredicateArg& Arg : Call.Args)
+            {
+                if (Arg.Name.IsEmpty() && Arg.Type == EUSDPredicateArgType::String && IsKnownKind(Arg.String))
+                {
+                    Wanted.Add(Arg.String);
+                }
+            }
+
+            if (Wanted.IsEmpty())
+            {
+                AddWarningOnce(Scene, FString(TEXT("A collection's kind predicate names no kind the registry holds, so it holds for nothing")));
+                return FUSDPredicateFunction();
+            }
+
+            return [this, bStrict, Wanted](const FString& Path)
+            {
+                const FUSDValue* Kind = GetPrimField(Path, TEXT("kind"));
+                if (!Kind || Kind->Strings.IsEmpty())
+                {
+                    return false;
+                }
+
+                for (const FString& Query : Wanted)
+                {
+                    if (bStrict ? Kind->Strings[0] == Query : IsKindA(Kind->Strings[0], Query))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            };
+        }
+
+        if (Name == TEXT("specifier"))
+        {
+            bool bSpecifiers[3] = { false, false, false };
+            for (const FUSDPredicateArg& Arg : Call.Args)
+            {
+                const int32 Specifier = Arg.String == TEXT("def") ? 0 : Arg.String == TEXT("over") ? 1 : Arg.String == TEXT("class") ? 2 : -1;
+                if (!Arg.Name.IsEmpty() || Arg.Type != EUSDPredicateArgType::String || Specifier < 0)
+                {
+                    AddWarningOnce(Scene, FString(TEXT("A collection's specifier predicate has an argument other than def, over or class, so it holds for nothing")));
+                    return FUSDPredicateFunction();
+                }
+
+                bSpecifiers[Specifier] = true;
+            }
+
+            return [this, bDef = bSpecifiers[0], bOver = bSpecifiers[1], bClass = bSpecifiers[2]](const FString& Path)
+            {
+                const int32 Specifier = GetSpecifier(Path);
+                return Specifier == 0 ? bDef : Specifier == 1 ? bOver : bClass;
+            };
+        }
+
+        if (Name == TEXT("isa") || Name == TEXT("hasAPI"))
+        {
+            TArray<FString> Schemas;
+            FString         Instance;
+            for (const FUSDPredicateArg& Arg : Call.Args)
+            {
+                if (Arg.Name == TEXT("instanceName") && Name == TEXT("hasAPI") && Instance.IsEmpty())
+                {
+                    if (Arg.Type != EUSDPredicateArgType::String)
+                    {
+                        AddWarningOnce(Scene, FString(TEXT("A collection's hasAPI predicate has an instance name that isn't text, so it holds for nothing")));
+                        return FUSDPredicateFunction();
+                    }
+
+                    Instance = Arg.String;
+                }
+                else if (Arg.Name.IsEmpty() && Arg.Type == EUSDPredicateArgType::String && (FindTypedSchema(Arg.String) || FindAPISchema(Arg.String)))
+                {
+                    Schemas.Add(Arg.String);
+                }
+            }
+
+            if (Name == TEXT("isa"))
+            {
+                const bool bStrict = IsStrict(Call);
+                return [this, bStrict, Schemas](const FString& Path)
+                {
+                    const FUSDTypedSchema* Type = FindTypedSchema(GetPrimToken(Path, TEXT("typeName")));
+                    if (!Type || !Type->bConcrete)
+                    {
+                        return false;
+                    }
+
+                    for (const FString& Schema : Schemas)
+                    {
+                        if (Schema == Type->Name || (!bStrict && HasWord(Type->Bases, Schema)))
+                        {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                };
+            }
+
+            return [this, Instance, Schemas](const FString& Path)
+            {
+                const TArray<FString> Applied = GetAppliedSchemas(Path);
+                for (const FString& Schema : Schemas)
+                {
+                    const FUSDAPISchema* API = FindAPISchema(Schema);
+                    if (!API || API->Kind == EUSDAPISchemaKind::NonApplied || (API->Kind == EUSDAPISchemaKind::SingleApply && !Instance.IsEmpty()))
+                    {
+                        continue;
+                    }
+
+                    if (API->Kind == EUSDAPISchemaKind::SingleApply ? Applied.Contains(Schema) : !Instance.IsEmpty() ? Applied.Contains(Schema + TEXT(":") + Instance) :
+                        Applied.ContainsWithPredicate([&Schema](const FString& Entry) { return Entry.StartsWith(Schema + TEXT(":")); }))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            };
+        }
+
+        if (Name == TEXT("variant"))
+        {
+            TArray<FString>                   Sets;
+            TArray<FString>                   Selections;
+            TArray<TSharedPtr<FUSDSelectionGlob>> Globs;
+            for (const FUSDPredicateArg& Arg : Call.Args)
+            {
+                if (Arg.Name.IsEmpty() || Arg.Type != EUSDPredicateArgType::String)
+                {
+                    AddWarningOnce(Scene, FString(TEXT("A collection's variant predicate takes only set=selection arguments, so this one holds for nothing")));
+                    return FUSDPredicateFunction();
+                }
+
+                TSharedPtr<FUSDSelectionGlob> Glob;
+                if (!IsPlainIdentifier(Arg.String))
+                {
+                    Glob = MakeSharedPtr<FUSDSelectionGlob>();
+                    if (!Glob->Compile(Arg.String))
+                    {
+                        AddWarningOnce(Scene, FString::Printf(TEXT("A collection's variant predicate has the selection pattern %s, which isn't valid, so it holds for nothing"), *Arg.String));
+                        return FUSDPredicateFunction();
+                    }
+                }
+
+                Sets.Add(Arg.Name);
+                Selections.Add(Arg.String);
+                Globs.Add(Glob);
+            }
+
+            return [this, Sets, Selections, Globs](const FString& Path)
+            {
+                const TArray<FString>* Composed = Composition.VariantSelections.Find(Path);
+                for (int32 Index = 0; Index < Sets.Size(); ++Index)
+                {
+                    FString Selected;
+                    for (int32 Pair = 0; Composed && Pair + 1 < Composed->Size(); Pair += 2)
+                    {
+                        if ((*Composed)[Pair] == Sets[Index])
+                        {
+                            Selected = (*Composed)[Pair + 1];
+                            break;
+                        }
+                    }
+
+                    if (Globs[Index] ? !Globs[Index]->Search(Selected) : Selected != Selections[Index])
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            };
+        }
+
+        AddWarningOnce(Scene, FString::Printf(TEXT("A collection's expression calls %s, which isn't a collection predicate, so that predicate holds for nothing"), *Name));
+        return FUSDPredicateFunction();
+    }
+
+    // The prim's composed specifier: 0 def, 1 over, 2 class
+    int32 GetSpecifier(const FString& Path) const
+    {
+        const FUSDValue* Specifier = GetPrimField(Path, TEXT("specifier"));
+        return Specifier && !Specifier->Data.IsEmpty() ? Specifier->Data[0] : 1;
+    }
+
+    // UsdPrim's flags as Usd_PrimData composes them down from the pseudo-root: abstract when it or an ancestor is a class, defined when it and
+    // every ancestor are def or class
+    bool IsAbstractPrim(const FString& Path) const
+    {
+        return Path != TEXT("/") && !Path.IsEmpty() && (GetSpecifier(Path) == 2 || IsAbstractPrim(GetParentPath(Path)));
+    }
+
+    bool IsDefinedPrim(const FString& Path) const
+    {
+        return Path == TEXT("/") || Path.IsEmpty() || (GetSpecifier(Path) != 1 && IsDefinedPrim(GetParentPath(Path)));
+    }
+
+    // A model, or with bGroup a group, as Usd_PrimData decides: only under a group, the pseudo-root being one, by its kind
+    bool IsModelPrim(const FString& Path, bool bGroup) const
+    {
+        if (Path == TEXT("/") || Path.IsEmpty())
+        {
+            return true;
+        }
+
+        if (!IsModelPrim(GetParentPath(Path), true))
+        {
+            return false;
+        }
+
+        const FUSDValue* Kind = GetPrimField(Path, TEXT("kind"));
+        if (!Kind || Kind->Strings.IsEmpty() || Kind->Strings[0].IsEmpty())
+        {
+            return false;
+        }
+
+        return IsKindA(Kind->Strings[0], bGroup ? FString(TEXT("group")) : FString(TEXT("model")));
+    }
+
+    // The API schemas a prim has as its prim definition lists them: its type's built-in ones, then each it applies with what those include
+    TArray<FString> GetAppliedSchemas(const FString& Path) const
+    {
+        TArray<FString> Applied;
+        if (const FUSDTypedSchema* Type = FindTypedSchema(GetPrimToken(Path, TEXT("typeName"))))
+        {
+            if (Type->bConcrete)
+            {
+                AppendWords(Type->BuiltinAPIs, Applied);
+            }
+        }
+
+        const FUSDValue* Schemas = GetPrimField(Path, TEXT("apiSchemas"));
+        if (Schemas && Schemas->Children && !Schemas->Children->IsEmpty())
+        {
+            for (const FString& Name : (*Schemas->Children)[0].Strings)
+            {
+                const int32          Colon = Name.FindChar(':');
+                const FUSDAPISchema* API   = FindAPISchema(Colon >= 0 ? Name.SubString(0, Colon) : Name);
+                if (!API || (API->Kind == EUSDAPISchemaKind::MultipleApply) != (Colon > 0) || API->Kind == EUSDAPISchemaKind::NonApplied)
+                {
+                    continue;
+                }
+
+                Applied.Add(Name);
+                AppendWords(API->BuiltinAPIs, Applied);
+            }
+        }
+
+        return Applied;
     }
 
     // A gprim's mesh as GeomUtil generates it, in its own space with its spine along +Z, then turned onto the gprim's axis as
@@ -2580,10 +3669,11 @@ private:
         }
     }
 
-    const FUSDLayer&  Stage;
-    FString           Filename;
-    EMeshImportFlags  Flags;
-    FImportScene&     Scene;
+    const FUSDLayer&           Stage;
+    const FUSDCompositionInfo& Composition;
+    FString                    Filename;
+    EMeshImportFlags           Flags;
+    FImportScene&              Scene;
 
     FUSDMatrix UpRotation    = MakeIdentity();
     FUSDMatrix UpInverse     = MakeIdentity();
@@ -2592,7 +3682,7 @@ private:
 
     TMap<FString, FUSDMaterialEntry>        Materials;
     mutable TMap<FString, FUSDBindingsAtPrim>     BindingsCache;
-    mutable TMap<FString, TMap<FString, FString>> CollectionRules;
+    mutable TMap<FString, FUSDCollection>         CollectionQueries;
     TMap<FString, int32>                    TextureIndices;
     TMap<FString, TArray<FString>>          DirectoryFiles;
     TMap<FString, TSharedPtr<FUSDZPackage>> Packages;
@@ -2669,10 +3759,11 @@ bool FUSDConverter::Convert(FString& OutError)
 bool FUSDImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError)
 {
     const FString Filename = File::NormalizePath(FString(InFilename));
-    FUSDLayer       Stage;
-    TArray<FString> Warnings;
-    FString         Error;
-    if (!USD::Compose(Filename, Stage, Warnings, Error))
+    FUSDLayer           Stage;
+    FUSDCompositionInfo Composition;
+    TArray<FString>     Warnings;
+    FString             Error;
+    if (!USD::Compose(Filename, FUSDComposeOptions(), Stage, Composition, Warnings, Error))
     {
         OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Filename, *Error);
         return false;
@@ -2683,7 +3774,7 @@ bool FUSDImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         AddWarningOnce(OutScene, Warning);
     }
 
-    FUSDConverter Converter(Stage, Filename, Flags, OutScene);
+    FUSDConverter Converter(Stage, Composition, Filename, Flags, OutScene);
     if (!Converter.Convert(OutError))
     {
         OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Filename, *OutError);

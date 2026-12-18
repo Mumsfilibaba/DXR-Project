@@ -2,6 +2,7 @@
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "SourceFormats/USDPathExpression.h"
 #include "SourceFormats/USDValues.h"
 
 #include <cctype>
@@ -2334,6 +2335,18 @@ private:
             if (!ParseTypedValue(TypeName, Default, 1))
             {
                 return false;
+            }
+
+            // As _SetDefault: a path expression's relative paths are made absolute against the attribute's prim, and one that doesn't
+            // parse becomes the empty expression without failing the layer
+            if (Default.Type == EUSDValueType::PathExpression)
+            {
+                for (FString& Text : Default.Strings)
+                {
+                    FUSDPathExpression Expression;
+                    FString            ExpressionError;
+                    Text = FUSDPathExpression::Parse(Text, Expression, ExpressionError) ? Expression.MakeAbsolute(PrimPath).GetText() : FString();
+                }
             }
 
             SetField(Index, FString(TEXT("default")), ::Move(Default));
