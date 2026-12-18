@@ -7,6 +7,8 @@ FImportMaterial::FImportMaterial()
     , AmbientFactor(1.0f)
     , Roughness(1.0f)
     , Metallic(0.0f)
+    , Opacity(1.0f)
+    , bAlphaBlend(false)
     , MaterialFlags(EMaterialFlags::None)
 {
     for (int32& Texture : Textures)

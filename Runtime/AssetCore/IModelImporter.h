@@ -23,6 +23,7 @@ struct IModelImporter
 {
     virtual ~IModelImporter() = default;
 
-    virtual bool ImportFromFile(const FStringView& Filename, EMeshImportFlags Flags, FImportScene& OutScene) = 0;
+    /** @return Returns false when the file can't be imported, with OutError saying why */
+    virtual bool ImportFromFile(const FStringView& Filename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError) = 0;
     virtual bool MatchExtenstion(const FStringView& FileName) = 0;
 };

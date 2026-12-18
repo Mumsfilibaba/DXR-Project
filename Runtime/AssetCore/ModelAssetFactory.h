@@ -30,6 +30,10 @@ struct FModelImportSettings
 
     /** @brief The largest width or height a texture keeps, or 0 for its source's size */
     int32 MaxTextureResolution = 0;
+
+    /** @brief Alpha-test the materials the source alpha-blends, which the engine can't import blended, at BlendMaskCutoff; otherwise they're opaque */
+    bool  bBlendAsMask    = true;
+    float BlendMaskCutoff = 0.5f;
 };
 
 class ASSETCORE_API FModelAssetFactory final : public IAssetFactory

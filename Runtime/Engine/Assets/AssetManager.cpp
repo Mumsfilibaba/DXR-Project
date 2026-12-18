@@ -17,6 +17,7 @@
 #include "Engine/Assets/AssetImporters/TextureImporterDDS.h"
 #include "Engine/Assets/AssetImporters/TextureImporterBase.h"
 #include "AssetCore/ModelImporters/FBXImporter.h"
+#include "AssetCore/ModelImporters/GLTFImporter.h"
 #include "AssetCore/ModelImporters/OBJImporter.h"
 
 FAssetManager* FAssetManager::AssetManager = nullptr;
@@ -63,6 +64,7 @@ bool FAssetManager::Initialize()
         // Importers for models
         AssetManager->RegisterModelImporter(MakeSharedPtr<FFBXImporter>());
         AssetManager->RegisterModelImporter(MakeSharedPtr<FOBJImporter>());
+        AssetManager->RegisterModelImporter(MakeSharedPtr<FGLTFImporter>());
 
         TSharedPtr<FGPUTextureBlockCompressor> Compressor     = MakeSharedPtr<FGPUTextureBlockCompressor>();
         TSharedPtr<FTextureAssetFactory>       TextureFactory = MakeSharedPtr<FTextureAssetFactory>(Compressor);
@@ -215,10 +217,16 @@ TSharedPtr<FModel> FAssetManager::LoadModel(const FString& Filename, EMeshImport
             if (Importer->MatchExtenstion(FileNameView))
             {
                 FImportScene Scene;
-                bResult = Importer->ImportFromFile(FileNameView, Flags, Scene) && ImportSceneBaking::BakeToModelData(Scene, NewModelData, [this](const FString& TexturePath)
+                FString      Error;
+                bResult = Importer->ImportFromFile(FileNameView, Flags, Scene, Error) && ImportSceneBaking::BakeToModelData(Scene, NewModelData, [this](const FString& TexturePath)
                 {
                     return StaticCastSharedPtr<FTexture2D>(LoadTexture(TexturePath));
                 });
+
+                if (!Error.IsEmpty())
+                {
+                    LOG_ERROR("[FAssetManager]: %s", *Error);
+                }
 
                 break;
             }

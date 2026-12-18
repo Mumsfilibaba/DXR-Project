@@ -53,14 +53,14 @@ static bool DoesFlipHandness(const FMatrix4& Matrix)
 }
 #endif
 
-bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags InFlags, FImportScene& OutScene)
+bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags InFlags, FImportScene& OutScene, FString& OutError)
 {
     const FString Filename = FString(InFilename);
 
     TFileRef<IPlatformFile> File = FPlatformFile::OpenForRead(Filename);
     if (!File)
     {
-        LOG_ERROR("[FFBXImporter]: Failed to open '%s'", *Filename);
+        OutError = FString::Printf(TEXT("'%s' can't be opened"), *Filename);
         return false;
     }
 
@@ -71,7 +71,7 @@ bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
     const int32 NumBytesRead = File->Read(FileContent.Data(), FileSize);
     if (NumBytesRead <= 0)
     {
-        LOG_ERROR("[FFBXImporter]: Failed to load '%s'", *Filename);
+        OutError = FString::Printf(TEXT("'%s' can't be read"), *Filename);
         return false;
     }
 
@@ -79,7 +79,7 @@ bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
     if (!FBXScene)
     {
         const ANSICHAR* ErrorString = ofbx::getError();
-        LOG_ERROR("[FFBXImporter]: Failed to load content '%s', error '%s'", *Filename, StringCast<CHAR_T>(ErrorString).Get());
+        OutError = FString::Printf(TEXT("'%s' isn't an FBX file that can be read: %s"), *Filename, StringCast<CHAR_T>(ErrorString).Get());
         return false;
     }
 

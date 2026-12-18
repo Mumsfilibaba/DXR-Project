@@ -61,7 +61,7 @@ private:
     FString Directory;
 };
 
-bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags /* Flags */, FImportScene& OutScene)
+bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags /* Flags */, FImportScene& OutScene, FString& OutError)
 {
     // Load Scene File
     std::string                      Warning;
@@ -79,7 +79,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
     std::string Text;
     if (!ReadText(Filename, Text))
     {
-        LOG_ERROR("[FOBJImporter]: Failed to open '%s'", *Filename);
+        OutError = FString::Printf(TEXT("'%s' can't be opened"), *Filename);
         return false;
     }
 
@@ -87,7 +87,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
     FOBJMaterialReader MaterialReader(MTLFiledir);
     if (!tinyobj::LoadObj(&Attributes, &Shapes, &Materials, &Warning, &Error, &TextStream, &MaterialReader, true, false))
     {
-        LOG_ERROR("[FOBJImporter]: Failed to load '%s'. Warning: %s Error: %s", *Filename, StringCast<CHAR_T>(Warning.c_str()).Get(), StringCast<CHAR_T>(Error.c_str()).Get());
+        OutError = FString::Printf(TEXT("'%s' can't be read: %s %s"), *Filename, StringCast<CHAR_T>(Error.c_str()).Get(), StringCast<CHAR_T>(Warning.c_str()).Get());
         return false;
     }
 

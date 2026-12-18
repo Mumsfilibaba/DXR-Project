@@ -42,8 +42,11 @@ struct FMaterialSourceRoute
 
 struct FImportTexture
 {
-    /** @brief The image file on disk */
+    /** @brief The image file on disk, or for an image embedded in the source a path beside the source naming it, such as "Car/wheel.png" */
     FString SourcePath;
+
+    /** @brief The encoded image of an embedded texture, such as a glTF data URI or a GLB buffer view; empty for a file on disk */
+    TArray<uint8> EmbeddedData;
 };
 
 struct FImportMaterial
@@ -59,7 +62,56 @@ struct FImportMaterial
     float                AmbientFactor;
     float                Roughness;
     float                Metallic;
+
+    /** @brief Multiplies the opacity the alpha test compares with its cutoff of 0.5, so a source cutoff c becomes a factor of 0.5 / c */
+    float                Opacity;
+
+    /** @brief The source blends with its opacity, which the engine doesn't yet; the import settings make it alpha-tested or opaque */
+    bool                 bAlphaBlend;
+
     EMaterialFlags       MaterialFlags;
+};
+
+enum class EImportLightType : uint8
+{
+    Directional,
+    Point,
+    Spot,
+};
+
+struct FImportLight
+{
+    FString          Name;
+    EImportLightType Type = EImportLightType::Point;
+    FVector3         Color = FVector3(1.0f, 1.0f, 1.0f);
+
+    /** @brief In candela for point and spot lights and in lux for directional ones, as glTF's KHR_lights_punctual has them */
+    float            Intensity = 1.0f;
+
+    /** @brief Where the light reaches zero, or 0 for no limit */
+    float            Range = 0.0f;
+
+    /** @brief A spot light's cone angles from its axis, in radians */
+    float            InnerConeAngle = 0.0f;
+    float            OuterConeAngle = 0.785398163f;
+};
+
+struct FImportCamera
+{
+    FString Name;
+    bool    bOrthographic = false;
+
+    /** @brief A perspective camera's vertical field of view in radians, and its aspect ratio or 0 for the viewport's */
+    float   VerticalFov = 0.785398163f;
+    float   AspectRatio = 0.0f;
+
+    /** @brief An orthographic camera's half width and half height */
+    float   OrthographicWidth  = 1.0f;
+    float   OrthographicHeight = 1.0f;
+
+    /** @brief The far plane is 0 for an infinite perspective projection */
+    float   NearPlane = 0.01f;
+    float   FarPlane  = 0.0f;
 };
 
 struct FImportNode
@@ -77,6 +129,13 @@ struct FImportNode
 
     /** @brief The scene material of each of the mesh's material slots, which its submeshes' MaterialIndex picks, or -1 for none */
     TArray<int32> Materials;
+
+    /**
+     * @brief The scene light and camera the node places, or -1 for none. They look down the node's -Z axis as the source has it, which is
+     * +Z once the import mirrors the scene into the engine's left-handed space
+     */
+    int32         Light  = -1;
+    int32         Camera = -1;
 };
 
 struct FImportScene
@@ -87,6 +146,14 @@ struct FImportScene
     TArray<FMeshData>       Meshes;
     TArray<FImportMaterial> Materials;
     TArray<FImportTexture>  Textures;
+    TArray<FImportLight>    Lights;
+    TArray<FImportCamera>   Cameras;
+
+    /** @brief What the importer left out or changed, shown with the import's result */
+    TArray<FString>         Warnings;
+
+    /** @brief Files besides the source and its textures that the import read, such as a glTF's buffers, which a reimport watches */
+    TArray<FString>         CompanionFiles;
 };
 
 struct ASSETCORE_API ImportScenes

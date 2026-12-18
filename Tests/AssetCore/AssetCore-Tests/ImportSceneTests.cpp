@@ -68,7 +68,8 @@ bool ImportScene_Test()
 
         FOBJImporter Importer;
         FImportScene Scene;
-        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Crate.obj")), EMeshImportFlags::Default, Scene));
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Crate.obj")), EMeshImportFlags::Default, Scene, Error));
 
         TEST_EXPECT(Scene.Nodes.Size() == 2 && Scene.Meshes.Size() == 2 && Scene.Materials.Size() == 2 && Scene.Textures.Size() == 2);
         if (Scene.Nodes.Size() == 2 && Scene.Meshes.Size() == 2 && Scene.Materials.Size() == 2 && Scene.Textures.Size() == 2)

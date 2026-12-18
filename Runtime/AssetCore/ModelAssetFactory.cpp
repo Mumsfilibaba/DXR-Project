@@ -3,6 +3,7 @@
 #include "Core/Json/Json.h"
 #include "Core/Platform/PlatformFile.h"
 #include "AssetCore/ModelImporters/FBXImporter.h"
+#include "AssetCore/ModelImporters/GLTFImporter.h"
 #include "AssetCore/ModelImporters/OBJImporter.h"
 #include "AssetCore/MaterialAsset.h"
 #include "AssetCore/MeshAsset.h"
@@ -12,7 +13,7 @@ static constexpr const CHAR_T* MeshFolder     = TEXT("Meshes/");
 static constexpr const CHAR_T* MaterialFolder = TEXT("Materials/");
 static constexpr const CHAR_T* TextureFolder  = TEXT("Textures/");
 
-static constexpr EMaterialFlags ImportedMaterialFlags = EMaterialFlags::EnableHeight | EMaterialFlags::EnableAlpha | EMaterialFlags::EnableNormalMapping | EMaterialFlags::DoubleSided | EMaterialFlags::ForceForwardPass;
+static constexpr EMaterialFlags ImportedMaterialFlags = EMaterialFlags::EnableHeight | EMaterialFlags::EnableAlpha | EMaterialFlags::EnableNormalMapping | EMaterialFlags::NormalMapPositiveY | EMaterialFlags::DoubleSided | EMaterialFlags::ForceForwardPass;
 
 class FAssetNames
 {
@@ -146,6 +147,23 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         Settings.MaxTextureResolution = static_cast<int32>(Resolution);
     }
 
+    if (!ReadBool(Value, TEXT("BlendAsMask"), Settings.bBlendAsMask, OutError))
+    {
+        return false;
+    }
+
+    if (const FJsonValue* Cutoff = Value.IsObject() ? Value.Find(TEXT("BlendMaskCutoff")) : nullptr)
+    {
+        double CutoffValue = 0.0;
+        if (!Cutoff->TryGetDouble(CutoffValue) || CutoffValue <= 0.0 || CutoffValue > 1.0)
+        {
+            OutError = FString(TEXT("BlendMaskCutoff isn't an opacity above 0 and at most 1"));
+            return false;
+        }
+
+        Settings.BlendMaskCutoff = static_cast<float>(CutoffValue);
+    }
+
     OutSettings = ::Move(Settings);
     return true;
 }
@@ -167,6 +185,8 @@ FJsonValue FModelAssetFactory::WriteSettings(const FModelImportSettings& Setting
     Value.AddMember(TEXT("RecalculateTangents"), FJsonValue(Settings.bRecalculateTangents));
     Value.AddMember(TEXT("CompressTextures"), FJsonValue(Settings.bCompressTextures));
     Value.AddMember(TEXT("MaxTextureResolution"), FJsonValue(Settings.MaxTextureResolution));
+    Value.AddMember(TEXT("BlendAsMask"), FJsonValue(Settings.bBlendAsMask));
+    Value.AddMember(TEXT("BlendMaskCutoff"), FJsonValue(double(Settings.BlendMaskCutoff)));
     return Value;
 }
 
@@ -207,6 +227,7 @@ FModelAssetFactory::FModelAssetFactory(const TSharedPtr<FTextureAssetFactory>& I
 {
     Importers.Add(MakeSharedPtr<FOBJImporter>());
     Importers.Add(MakeSharedPtr<FFBXImporter>());
+    Importers.Add(MakeSharedPtr<FGLTFImporter>());
 }
 
 FModelAssetFactory::~FModelAssetFactory() = default;
@@ -218,7 +239,7 @@ const CHAR_T* FModelAssetFactory::GetName() const
 
 TArray<FString> FModelAssetFactory::GetExtensions() const
 {
-    return { FString(TEXT(".obj")), FString(TEXT(".fbx")) };
+    return { FString(TEXT(".obj")), FString(TEXT(".fbx")), FString(TEXT(".gltf")), FString(TEXT(".glb")) };
 }
 
 TArray<EAssetType> FModelAssetFactory::GetAssetTypes() const
@@ -268,14 +289,20 @@ void FModelAssetFactory::GetCompanionFiles(const FString& SourcePath, TArray<FSt
     }
 
     FImportScene Scene;
-    if (Importer->ImportFromFile(FStringView(SourcePath), EMeshImportFlags::Default, Scene))
+    FString      Error;
+    if (Importer->ImportFromFile(FStringView(SourcePath), EMeshImportFlags::Default, Scene, Error))
     {
         for (const FImportTexture& Texture : Scene.Textures)
         {
-            if (FPlatformFile::IsFile(*Texture.SourcePath))
+            if (Texture.EmbeddedData.IsEmpty() && FPlatformFile::IsFile(*Texture.SourcePath))
             {
                 OutFiles.AddUnique(Texture.SourcePath);
             }
+        }
+
+        for (const FString& File : Scene.CompanionFiles)
+        {
+            OutFiles.AddUnique(File);
         }
     }
 }
@@ -318,10 +345,16 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     }
 
     FImportScene Scene;
-    if (!Importer->ImportFromFile(FStringView(Context.GetSourcePath()), Flags, Scene))
+    FString      ImportError;
+    if (!Importer->ImportFromFile(FStringView(Context.GetSourcePath()), Flags, Scene, ImportError))
     {
-        OutError = FString(TEXT("it couldn't be read"));
+        OutError = FString::Printf(TEXT("it couldn't be read: %s"), *ImportError);
         return false;
+    }
+
+    for (const FString& Warning : Scene.Warnings)
+    {
+        Context.AddWarning(Warning);
     }
 
     TArray<bool> SelectedNodes;
@@ -436,8 +469,9 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         TextureSettings.MaxResolution = Settings.MaxTextureResolution;
 
         FTextureBuildJob& Job = Jobs.Emplace();
-        Job.SourcePath = Scene.Textures[TextureIndex].SourcePath;
-        Job.Settings   = FTextureAssetFactory::WriteSettings(TextureSettings);
+        Job.SourcePath  = Scene.Textures[TextureIndex].SourcePath;
+        Job.SourceBytes = Scene.Textures[TextureIndex].EmbeddedData;
+        Job.Settings    = FTextureAssetFactory::WriteSettings(TextureSettings);
         JobTextures.Add(TextureIndex);
     }
 
@@ -482,7 +516,19 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Material.Info.AmbientOcclusion = Source.AmbientFactor;
         Material.Info.Metallic         = Source.Metallic;
         Material.Info.Roughness        = Source.Roughness;
+        Material.Info.Opacity          = Source.Opacity;
         Material.Info.MaterialFlags    = Source.MaterialFlags & ImportedMaterialFlags;
+
+        // The alpha test passes where the opacity times its factor reaches 0.5, so a cutoff c scales the factor by 0.5 / c
+        if (Source.bAlphaBlend && Settings.bBlendAsMask)
+        {
+            Material.Info.MaterialFlags |= EMaterialFlags::EnableAlpha;
+            Material.Info.Opacity       *= 0.5f / Settings.BlendMaskCutoff;
+        }
+        else if (Source.bAlphaBlend)
+        {
+            Context.AddWarning(FString::Printf(TEXT("'%s' blends with its opacity, which the engine doesn't import, so it's opaque"), *Source.Name));
+        }
 
         EMaterialTextureSlot::Type SourceSlots[EMaterialTexture::Count];
         EMaterialTextureSlot::Type NextMaskSlot = EMaterialTextureSlot::MaskA;

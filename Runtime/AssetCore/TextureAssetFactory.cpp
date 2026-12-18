@@ -342,14 +342,18 @@ static bool HasMipSizes(const TArray<FTextureMip>& Mips, const TArray<FTextureMi
 
 static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAssetData& OutTexture, bool& bOutCompress)
 {
-    TArray<uint8>           Bytes;
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Job.SourcePath);
-
-    if (!FileHandle || !File::ReadFile(FileHandle.Get(), Bytes) || Bytes.IsEmpty())
+    TArray<uint8> FileBytes;
+    if (Job.SourceBytes.IsEmpty())
     {
-        Job.Error = FString::Printf(TEXT("Couldn't read '%s'"), *Job.SourcePath);
-        return false;
+        TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Job.SourcePath);
+        if (!FileHandle || !File::ReadFile(FileHandle.Get(), FileBytes) || FileBytes.IsEmpty())
+        {
+            Job.Error = FString::Printf(TEXT("Couldn't read '%s'"), *Job.SourcePath);
+            return false;
+        }
     }
+
+    const TArray<uint8>& Bytes = Job.SourceBytes.IsEmpty() ? FileBytes : Job.SourceBytes;
 
     int32 Width    = 0;
     int32 Height   = 0;
@@ -384,7 +388,8 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         return false;
     }
 
-    Bytes.Clear(true);
+    FileBytes.Clear(true);
+    Job.SourceBytes.Clear(true);
 
     while (Levels.Last().Width > 1 || Levels.Last().Height > 1)
     {

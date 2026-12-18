@@ -36,6 +36,9 @@ struct FTextureBuildJob
 {
     FString SourcePath;
 
+    /** @brief The encoded image, read instead of SourcePath when set, for one embedded in another file; SourcePath then only names it. Freed once decoded */
+    TArray<uint8> SourceBytes;
+
     /** @brief The settings asked for, a JSON object; empty for the defaults, which depend on the source */
     FJsonValue Settings;
 

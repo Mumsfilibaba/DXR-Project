@@ -6,6 +6,7 @@ local AssetCoreModule = ModuleBuildRules("AssetCore")
 
 AssetCoreModule.AddExternalIncludeDirs({
     CreateExternalThirdpartyPath("stb_image"),
+    CreateExternalThirdpartyPath("cgltf"),
 })
 
 AssetCoreModule.AddModules({

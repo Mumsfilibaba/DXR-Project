@@ -1,0 +1,378 @@
+#include "GLTFImporterTests.h"
+
+#include <AssetCore/AssetImporter.h>
+#include <AssetCore/MaterialAsset.h>
+#include <AssetCore/ModelAssetFactory.h>
+#include <AssetCore/TextureAssetFactory.h>
+#include <AssetCore/ModelImporters/GLTFImporter.h>
+#include <Core/Containers/StringConversion.h>
+#include <Core/Filesystem/File.h>
+#include <Core/Image/PngWriter.h>
+#include <Core/Math/Math.h>
+#include <Core/Platform/PlatformFile.h>
+
+#include "TestCommon/TestMacros.h"
+
+static bool WriteText(const FString& Filename, const FString& Text)
+{
+    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
+    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
+    return FileHandle && File::WriteTextFile(FileHandle.Get(), Text);
+}
+
+static bool WriteBytes(const FString& Filename, const TArray<uint8>& Bytes)
+{
+    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
+    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
+    return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
+}
+
+static bool ReadBytes(const FString& Filename, TArray<uint8>& OutBytes)
+{
+    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
+    return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
+}
+
+static bool WritePng(const FString& Filename)
+{
+    TArray<uint8> Pixels;
+    for (int32 Index = 0; Index < 4 * 4; ++Index)
+    {
+        Pixels.Append({ static_cast<uint8>(Index * 16), 200, 100, static_cast<uint8>(255 - Index * 16) });
+    }
+
+    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
+
+    FPngWriter Writer;
+    return Writer.WriteToFile(Filename, FImageView(Pixels.Data(), 4, 4));
+}
+
+static void AppendFloats(TArray<uint8>& Buffer, std::initializer_list<float> Values)
+{
+    for (float Value : Values)
+    {
+        Buffer.Append(reinterpret_cast<const uint8*>(&Value), sizeof(float));
+    }
+}
+
+static void AppendShorts(TArray<uint8>& Buffer, std::initializer_list<uint16> Values)
+{
+    for (uint16 Value : Values)
+    {
+        Buffer.Append(reinterpret_cast<const uint8*>(&Value), sizeof(uint16));
+    }
+}
+
+static void PadTo4(TArray<uint8>& Buffer, uint8 Padding)
+{
+    while (Buffer.Size() % 4 != 0)
+    {
+        Buffer.Add(Padding);
+    }
+}
+
+// A GLB: the header, the JSON chunk padded with spaces and the binary chunk padded with zeros
+static TArray<uint8> MakeGlb(const FString& Json, TArray<uint8> Binary)
+{
+    TArray<uint8> Text;
+    const TStringConversion<ANSICHAR, CHAR_T> Ansi = StringCast<ANSICHAR>(*Json);
+    Text.Append(reinterpret_cast<const uint8*>(Ansi.Get()), Ansi.Length());
+    PadTo4(Text, ' ');
+    PadTo4(Binary, 0);
+
+    const uint32 Header[5] = { 0x46546C67, 2, uint32(12 + 8 + Text.Size() + 8 + Binary.Size()), uint32(Text.Size()), 0x4E4F534A };
+    const uint32 BinaryHeader[2] = { uint32(Binary.Size()), 0x004E4942 };
+
+    TArray<uint8> Glb;
+    Glb.Append(reinterpret_cast<const uint8*>(Header), sizeof(Header));
+    Glb.Append(Text);
+    Glb.Append(reinterpret_cast<const uint8*>(BinaryHeader), sizeof(BinaryHeader));
+    Glb.Append(Binary);
+    return Glb;
+}
+
+static bool IsNear(float Value, float Expected)
+{
+    return Math::Abs(Value - Expected) < 1.0e-4f;
+}
+
+bool GLTFImporter_Test()
+{
+    TEST_BEGIN();
+
+    const FString Root = File::MakeAbsolute(TEXT("GLTFImporterTests.Scratch"));
+    File::DeleteDirectoryTree(Root);
+
+    FGLTFImporter Importer;
+
+    TEST_SECTION(TEXT("A .gltf with an external buffer and image imports its hierarchy, shared mesh, material and texture, mirrored left-handed"));
+    {
+        TArray<uint8> Buffer;
+        AppendFloats(Buffer, { 0, 0, 1,  1, 0, 1,  0, 1, 1 });                    // POSITION @0
+        AppendFloats(Buffer, { 0, 0, 1,  0, 0, 1,  0, 0, 1 });                    // NORMAL @36
+        AppendFloats(Buffer, { 1, 0, 0, 1,  1, 0, 0, 1,  1, 0, 0, 1 });           // TANGENT @72
+        AppendFloats(Buffer, { 0, 0,  1, 0,  0, 1 });                             // TEXCOORD_0 @120
+        AppendShorts(Buffer, { 0, 1, 2 });                                        // indices @144
+        PadTo4(Buffer, 0);
+
+        TEST_EXPECT(WriteBytes(Root + TEXT("/Plant/plant.bin"), Buffer));
+        TEST_EXPECT(WritePng(Root + TEXT("/Plant/leaf mask.png")));
+        TEST_EXPECT(WriteText(Root + TEXT("/Plant/plant.gltf"), FString(TEXT(R"({
+            "asset": { "version": "2.0" },
+            "scene": 0,
+            "scenes": [ { "nodes": [ 0 ] } ],
+            "nodes": [
+                { "name": "Root", "translation": [ 1, 2, 3 ], "mesh": 0, "children": [ 1 ] },
+                { "name": "Child", "matrix": [ 2, 0, 0, 0,  0, 2, 0, 0,  0, 0, 2, 0,  0, 0, 0, 1 ], "mesh": 0 }
+            ],
+            "meshes": [ { "name": "Leaf", "primitives": [ { "attributes": { "POSITION": 0, "NORMAL": 1, "TANGENT": 2, "TEXCOORD_0": 3 }, "indices": 4, "material": 0 } ] } ],
+            "materials": [ {
+                "name": "Leaves",
+                "pbrMetallicRoughness": { "baseColorFactor": [ 1, 1, 1, 0.8 ], "baseColorTexture": { "index": 0 }, "metallicRoughnessTexture": { "index": 0 } },
+                "alphaMode": "MASK", "alphaCutoff": 0.25, "doubleSided": true
+            } ],
+            "textures": [ { "source": 0 } ],
+            "images": [ { "uri": "leaf%20mask.png" } ],
+            "buffers": [ { "uri": "plant.bin", "byteLength": 152 } ],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+                { "buffer": 0, "byteOffset": 36, "byteLength": 36 },
+                { "buffer": 0, "byteOffset": 72, "byteLength": 48 },
+                { "buffer": 0, "byteOffset": 120, "byteLength": 24 },
+                { "buffer": 0, "byteOffset": 144, "byteLength": 6 }
+            ],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [ 0, 0, 1 ], "max": [ 1, 1, 1 ] },
+                { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3" },
+                { "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4" },
+                { "bufferView": 3, "componentType": 5126, "count": 3, "type": "VEC2" },
+                { "bufferView": 4, "componentType": 5123, "count": 3, "type": "SCALAR" }
+            ]
+        })"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Plant/plant.gltf")), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(Error.IsEmpty());
+
+        TEST_EXPECT(Scene.Nodes.Size() == 2 && Scene.Meshes.Size() == 1 && Scene.Materials.Size() == 1 && Scene.Textures.Size() == 1);
+        TEST_EXPECT(Scene.Nodes[0].Name.Equals(TEXT("Root")) && Scene.Nodes[1].Parent == 0 && Scene.Nodes[0].Mesh == 0 && Scene.Nodes[1].Mesh == 0);
+        TEST_EXPECT(Scene.Nodes[1].Materials.Size() == 1 && Scene.Nodes[1].Materials[0] == 0);
+
+        const FVector3 Translation = Scene.Nodes[0].LocalTransform.GetTranslation();
+        TEST_EXPECT(IsNear(Translation.X, 1.0f) && IsNear(Translation.Y, 2.0f) && IsNear(Translation.Z, -3.0f));
+
+        const FMeshData& Mesh = Scene.Meshes[0];
+        TEST_EXPECT(Mesh.Name.Equals(TEXT("Leaf")) && Mesh.Vertices.Size() == 3 && Mesh.Indices.Size() == 3 && Mesh.SubMeshes.Size() == 1);
+        TEST_EXPECT(Mesh.Indices[0] == 0 && Mesh.Indices[1] == 2 && Mesh.Indices[2] == 1);
+        TEST_EXPECT(IsNear(Mesh.Vertices[1].Position.X, 1.0f) && IsNear(Mesh.Vertices[1].Position.Z, -1.0f));
+        TEST_EXPECT(IsNear(Mesh.Vertices[0].Normal.Z, -1.0f));
+        TEST_EXPECT(IsNear(Mesh.Vertices[2].TexCoord.Y, 1.0f));
+
+        // w = 1 has the bitangent up the image, the engine's sign for down it is -1, and mirroring the mesh flips it again
+        TEST_EXPECT(IsNear(Mesh.Vertices[0].TangentSign, 1.0f));
+
+        const FImportMaterial& Material = Scene.Materials[0];
+        TEST_EXPECT(Material.Name.Equals(TEXT("Leaves")) && IsNear(Material.Opacity, 0.8f * 0.5f / 0.25f) && !Material.bAlphaBlend);
+        TEST_EXPECT(IsEnumFlagSet(Material.MaterialFlags, EMaterialFlags::EnableAlpha) && IsEnumFlagSet(Material.MaterialFlags, EMaterialFlags::DoubleSided));
+        TEST_EXPECT(IsEnumFlagSet(Material.MaterialFlags, EMaterialFlags::NormalMapPositiveY));
+        TEST_EXPECT(Material.Textures[EMaterialTexture::Diffuse] == 0 && Material.Textures[EMaterialTexture::Roughness] == 0);
+        TEST_EXPECT(Material.Routes[EMaterialScalar::Roughness].Texture == EMaterialTexture::Roughness && Material.Routes[EMaterialScalar::Roughness].Channel == ETextureChannel::G);
+        TEST_EXPECT(Material.Routes[EMaterialScalar::Metallic].Channel == ETextureChannel::B);
+
+        TEST_EXPECT(Scene.Textures[0].SourcePath.Equals(Root + TEXT("/Plant/leaf mask.png")) && Scene.Textures[0].EmbeddedData.IsEmpty());
+        TEST_EXPECT(Scene.CompanionFiles.Size() == 1 && Scene.CompanionFiles[0].Equals(Root + TEXT("/Plant/plant.bin")));
+    }
+
+    TEST_SECTION(TEXT("Strips, fans, primitives without indices or normals, sparse accessors and quantized coordinates become flat-shaded triangles"));
+    {
+        TArray<uint8> Buffer;
+        AppendFloats(Buffer, { 0, 0, 0,  1, 0, 0,  0, 1, 0,  1, 1, 0 });          // POSITION @0, 48 bytes
+        AppendShorts(Buffer, { 0, 0,  65535, 0,  0, 65535,  65535, 65535 });     // TEXCOORD_0 as normalized shorts @48, 16 bytes
+        AppendShorts(Buffer, { 3, 0 });                                           // sparse indices @64
+        AppendFloats(Buffer, { 5, 5, 0 });                                        // sparse values @68, 12 bytes
+
+        TEST_EXPECT(WriteBytes(Root + TEXT("/Strips/strips.bin"), Buffer));
+        TEST_EXPECT(WriteText(Root + TEXT("/Strips/strips.gltf"), FString(TEXT(R"({
+            "asset": { "version": "2.0" },
+            "extensionsUsed": [ "KHR_mesh_quantization" ],
+            "extensionsRequired": [ "KHR_mesh_quantization" ],
+            "nodes": [ { "mesh": 0 } ],
+            "meshes": [ { "primitives": [
+                { "attributes": { "POSITION": 0 }, "mode": 5 },
+                { "attributes": { "POSITION": 1, "TEXCOORD_0": 2 }, "mode": 6 }
+            ] } ],
+            "buffers": [ { "uri": "strips.bin", "byteLength": 80 } ],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": 48 },
+                { "buffer": 0, "byteOffset": 48, "byteLength": 16 },
+                { "buffer": 0, "byteOffset": 64, "byteLength": 2 },
+                { "buffer": 0, "byteOffset": 68, "byteLength": 12 }
+            ],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [ 0, 0, 0 ], "max": [ 1, 1, 0 ] },
+                { "bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [ 0, 0, 0 ], "max": [ 5, 5, 0 ],
+                  "sparse": { "count": 1, "indices": { "bufferView": 2, "componentType": 5123 }, "values": { "bufferView": 3 } } },
+                { "bufferView": 1, "componentType": 5123, "normalized": true, "count": 4, "type": "VEC2" }
+            ]
+        })"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Strips/strips.gltf")), EMeshImportFlags::Default, Scene, Error));
+
+        TEST_EXPECT(Scene.Nodes.Size() == 1 && Scene.Nodes[0].Name.Equals(TEXT("Node0")) && Scene.Meshes.Size() == 1);
+        TEST_EXPECT(Scene.Nodes[0].Materials.Size() == 2 && Scene.Nodes[0].Materials[0] == -1 && Scene.Nodes[0].Materials[1] == -1);
+
+        const FMeshData& Mesh = Scene.Meshes[0];
+        TEST_EXPECT(Mesh.SubMeshes.Size() == 2 && Mesh.SubMeshes[0].IndexCount == 6 && Mesh.SubMeshes[0].VertexCount == 6 && Mesh.SubMeshes[1].IndexCount == 6);
+        TEST_EXPECT(Mesh.SubMeshes[1].MaterialIndex == 1 && Mesh.SubMeshes[1].BaseVertex == 6);
+
+        // The first strip triangle is (0, 1, 2), facing +Z before the mesh is mirrored
+        TEST_EXPECT(IsNear(Mesh.Vertices[0].Normal.Z, -1.0f));
+
+        bool bFoundSparse  = false;
+        bool bFoundOneUV   = false;
+        for (uint32 Vertex = Mesh.SubMeshes[1].BaseVertex; Vertex < Mesh.SubMeshes[1].BaseVertex + Mesh.SubMeshes[1].VertexCount; ++Vertex)
+        {
+            bFoundSparse = bFoundSparse || IsNear(Mesh.Vertices[Vertex].Position.X, 5.0f);
+            bFoundOneUV  = bFoundOneUV || (IsNear(Mesh.Vertices[Vertex].TexCoord.X, 1.0f) && IsNear(Mesh.Vertices[Vertex].TexCoord.Y, 1.0f));
+        }
+
+        TEST_EXPECT(bFoundSparse && bFoundOneUV);
+    }
+
+    TEST_SECTION(TEXT("A file requiring an extension the importer doesn't support fails, naming it"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Draco/draco.gltf"), FString(TEXT(R"({
+            "asset": { "version": "2.0" },
+            "extensionsUsed": [ "KHR_draco_mesh_compression" ],
+            "extensionsRequired": [ "KHR_draco_mesh_compression" ]
+        })"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/Draco/draco.gltf")), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(Error.Contains(TEXT("KHR_draco_mesh_compression")) && Error.Contains(TEXT("compressed geometry")));
+
+        TEST_EXPECT(WriteText(Root + TEXT("/Unknown/unknown.gltf"), FString(TEXT(R"({ "asset": { "version": "2.0" }, "extensionsRequired": [ "EXT_made_up" ] })"))));
+        TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/Unknown/unknown.gltf")), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(Error.Contains(TEXT("EXT_made_up")));
+
+        TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/Missing/missing.gltf")), EMeshImportFlags::Default, Scene, Error) && Error.Contains(TEXT("missing.gltf")));
+    }
+
+    // A quad in a GLB, with an embedded image, a texture transform, a blended material, a spot light and a camera
+    TArray<uint8> Png;
+    TEST_EXPECT(WritePng(Root + TEXT("/Lamp/source.png")) && ReadBytes(Root + TEXT("/Lamp/source.png"), Png));
+
+    TArray<uint8> Binary;
+    AppendFloats(Binary, { 0, 0, 0,  1, 0, 0,  0, 1, 0 });                        // POSITION @0
+    AppendFloats(Binary, { 0, 0, 1,  0, 0, 1,  0, 0, 1 });                        // NORMAL @36
+    AppendFloats(Binary, { 0, 0,  1, 0,  0, 1 });                                 // TEXCOORD_0 @72
+    const int32 ImageOffset = Binary.Size();                                      // @96
+    Binary.Append(Png);
+
+    const FString LampJson = FString::Printf(TEXT(R"({
+        "asset": { "version": "2.0" },
+        "extensionsUsed": [ "KHR_texture_transform", "KHR_lights_punctual" ],
+        "extensionsRequired": [ "KHR_texture_transform" ],
+        "extensions": { "KHR_lights_punctual": { "lights": [ { "name": "Bulb", "type": "spot", "color": [ 1, 0.5, 0 ], "intensity": 20, "range": 10,
+            "spot": { "innerConeAngle": 0.1, "outerConeAngle": 0.5 } } ] } },
+        "nodes": [
+            { "name": "Shade", "mesh": 0, "children": [ 1, 2 ] },
+            { "name": "BulbNode", "extensions": { "KHR_lights_punctual": { "light": 0 } } },
+            { "name": "View", "camera": 0 }
+        ],
+        "cameras": [ { "type": "perspective", "perspective": { "yfov": 0.8, "znear": 0.1, "aspectRatio": 1.5 } } ],
+        "meshes": [ { "primitives": [ { "attributes": { "POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2 }, "material": 0 } ] } ],
+        "materials": [ { "name": "Glass", "alphaMode": "BLEND", "pbrMetallicRoughness": { "baseColorFactor": [ 1, 1, 1, 0.5 ],
+            "baseColorTexture": { "index": 0, "extensions": { "KHR_texture_transform": { "offset": [ 0.5, 0 ], "scale": [ 2, 2 ] } } } } } ],
+        "textures": [ { "source": 0 } ],
+        "images": [ { "name": "shade", "bufferView": 3, "mimeType": "image/png" } ],
+        "buffers": [ { "byteLength": %d } ],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+            { "buffer": 0, "byteOffset": 36, "byteLength": 36 },
+            { "buffer": 0, "byteOffset": 72, "byteLength": 24 },
+            { "buffer": 0, "byteOffset": %d, "byteLength": %d }
+        ],
+        "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [ 0, 0, 0 ], "max": [ 1, 1, 0 ] },
+            { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2" }
+        ]
+    })"), Binary.Size() + (4 - Binary.Size() % 4) % 4, ImageOffset, Png.Size());
+
+    TEST_EXPECT(WriteBytes(Root + TEXT("/Lamp/lamp.glb"), MakeGlb(LampJson, Binary)));
+
+    TEST_SECTION(TEXT("A GLB's embedded image, texture transform, blended material, light and camera are imported"));
+    {
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Lamp/lamp.glb")), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(Error.IsEmpty());
+
+        TEST_EXPECT(Scene.Textures.Size() == 1 && Scene.Textures[0].EmbeddedData.Size() == Png.Size() && Scene.Textures[0].SourcePath.Equals(Root + TEXT("/Lamp/shade.png")));
+        TEST_EXPECT(Scene.CompanionFiles.IsEmpty());
+
+        // u' = 0.5 + 2u, v' = 2v
+        const FMeshData& Mesh = Scene.Meshes[0];
+        TEST_EXPECT(IsNear(Mesh.Vertices[1].TexCoord.X, 2.5f) && IsNear(Mesh.Vertices[2].TexCoord.Y, 2.0f) && IsNear(Mesh.Vertices[0].TexCoord.X, 0.5f));
+
+        TEST_EXPECT(Scene.Materials[0].bAlphaBlend && IsNear(Scene.Materials[0].Opacity, 0.5f) && !IsEnumFlagSet(Scene.Materials[0].MaterialFlags, EMaterialFlags::EnableAlpha));
+
+        TEST_EXPECT(Scene.Lights.Size() == 1 && Scene.Lights[0].Type == EImportLightType::Spot && Scene.Lights[0].Name.Equals(TEXT("Bulb")));
+        TEST_EXPECT(IsNear(Scene.Lights[0].Intensity, 20.0f) && IsNear(Scene.Lights[0].Range, 10.0f) && IsNear(Scene.Lights[0].Color.Y, 0.5f));
+        TEST_EXPECT(IsNear(Scene.Lights[0].InnerConeAngle, 0.1f) && IsNear(Scene.Lights[0].OuterConeAngle, 0.5f));
+
+        TEST_EXPECT(Scene.Cameras.Size() == 1 && !Scene.Cameras[0].bOrthographic && IsNear(Scene.Cameras[0].VerticalFov, 0.8f));
+        TEST_EXPECT(IsNear(Scene.Cameras[0].AspectRatio, 1.5f) && IsNear(Scene.Cameras[0].NearPlane, 0.1f) && Scene.Cameras[0].FarPlane == 0.0f);
+
+        TEST_EXPECT(Scene.Nodes.Size() == 3 && Scene.Nodes[1].Light == 0 && Scene.Nodes[1].Parent == 0 && Scene.Nodes[2].Camera == 0 && Scene.Nodes[0].Light == -1);
+    }
+
+    TEST_SECTION(TEXT("Imported as assets, the embedded image is a texture and the blended material is alpha-tested, or opaque with a warning"));
+    {
+        const FString Content = Root + TEXT("/Game/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        TSharedPtr<FModelAssetFactory>   ModelFactory   = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(ModelFactory);
+
+        const FAssetImportResult Result = AssetImporter.ImportFile(Root + TEXT("/Lamp/lamp.glb"), TEXT("/Project/Lamp"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None);
+        TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Lamp/Textures/shade.dxrasset"))));
+        TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Lamp/Materials/Glass.dxrmaterial"))));
+
+        FMaterialAssetData Glass;
+        FString            Error;
+        TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/Lamp/Materials/Glass.dxrmaterial"), Glass, Error));
+        TEST_EXPECT(IsEnumFlagSet(Glass.Info.MaterialFlags, EMaterialFlags::EnableAlpha) && IsNear(Glass.Info.Opacity, 0.5f));
+        TEST_EXPECT(Glass.Info.Routes[EMaterialScalar::Opacity].Slot == EMaterialTextureSlot::BaseColor && Glass.Info.Routes[EMaterialScalar::Opacity].Channel == ETextureChannel::A);
+
+        FAssetImportOptions Options;
+        Options.Settings = FJsonValue::MakeObject();
+        Options.Settings.AddMember(TEXT("BlendAsMask"), FJsonValue(false));
+
+        const FAssetImportResult Opaque = AssetImporter.ImportFile(Root + TEXT("/Lamp/lamp.glb"), TEXT("/Project/LampOpaque"), Options);
+        TEST_EXPECT(Opaque.Error == EAssetImportError::None);
+        TEST_EXPECT(Opaque.Warnings.Size() == 1 && Opaque.Warnings[0].Contains(TEXT("blends")));
+        TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/LampOpaque/Materials/Glass.dxrmaterial"), Glass, Error));
+        TEST_EXPECT(!IsEnumFlagSet(Glass.Info.MaterialFlags, EMaterialFlags::EnableAlpha));
+
+        TArray<FString> Companions;
+        ModelFactory->GetCompanionFiles(Root + TEXT("/Plant/plant.gltf"), Companions);
+        TEST_EXPECT(Companions.Contains(Root + TEXT("/Plant/plant.bin")) && Companions.Contains(Root + TEXT("/Plant/leaf mask.png")));
+    }
+
+    File::DeleteDirectoryTree(Root);
+    TEST_END();
+}
