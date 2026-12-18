@@ -75,7 +75,7 @@ static int32 GetLinesPerChunk(EEXRCompression Compression)
 
 static bool IsDecoded(EEXRCompression Compression)
 {
-    return Compression <= EEXRCompression::DWAB || Compression == EEXRCompression::ZSTD;
+    return Compression <= EEXRCompression::HTJ2K32 || Compression == EEXRCompression::ZSTD;
 }
 
 static int32 GetPixelSize(EEXRPixelType Type)
@@ -428,6 +428,10 @@ static bool DecompressChunk(EEXRCompression Compression, const FEXRChunkLines& L
 
         case EEXRCompression::ZSTD:
             return EXRCodecs::DecompressZSTD(Lines, Packed, PackedSize, Output, OutputSize);
+
+        case EEXRCompression::HTJ2K256:
+        case EEXRCompression::HTJ2K32:
+            return EXRCodecs::DecompressHTJ2K(Lines, Packed, PackedSize, Output, OutputSize);
 
         case EEXRCompression::DWAA:
         case EEXRCompression::DWAB:

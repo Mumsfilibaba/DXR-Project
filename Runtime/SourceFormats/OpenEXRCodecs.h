@@ -39,6 +39,9 @@ struct EXRCodecs
     /** @brief Undo B44 or B44A: each half channel's 4x4 blocks and the other channels as stored, back into the chunk's lines */
     static bool DecompressB44(const FEXRChunkLines& Lines, const uint8* Packed, uint64 PackedSize, uint8* Output, uint64 OutputSize);
 
+    /** @brief Undo HTJ2K256 or HTJ2K32: OpenEXR's channel map, then the JPEG 2000 codestream, a component a channel */
+    static bool DecompressHTJ2K(const FEXRChunkLines& Lines, const uint8* Packed, uint64 PackedSize, uint8* Output, uint64 OutputSize);
+
     /** @brief Undo ZSTD: OpenEXR's header, the Zstandard frame, the byte planes, the differences and the sorting by value size */
     static bool DecompressZSTD(const FEXRChunkLines& Lines, const uint8* Packed, uint64 PackedSize, uint8* Output, uint64 OutputSize);
 };

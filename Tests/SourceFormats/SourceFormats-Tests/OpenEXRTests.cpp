@@ -856,10 +856,10 @@ bool OpenEXR_Test()
         TEST_EXPECT(Float.Header.Channels[0].Type == EEXRPixelType::Float && MatchesFixture(Float, 1.0e-6f));
     }
 
-    TEST_SECTION(TEXT("RLE, ZIPS, ZIP, PIZ and ZSTD files decode to the same samples as the uncompressed copy, in half and in float"));
+    TEST_SECTION(TEXT("RLE, ZIPS, ZIP, PIZ, ZSTD and HTJ2K files decode to the same samples as the uncompressed copy, in half and in float"));
     {
         const CHAR_T* Depths[] = { TEXT("half"), TEXT("float") };
-        const CHAR_T* Codecs[] = { TEXT("rle"), TEXT("zips"), TEXT("zip"), TEXT("piz"), TEXT("zstd") };
+        const CHAR_T* Codecs[] = { TEXT("rle"), TEXT("zips"), TEXT("zip"), TEXT("piz"), TEXT("zstd"), TEXT("htj2k"), TEXT("htj2k256") };
         for (const CHAR_T* Depth : Depths)
         {
             FEXRImage Uncompressed;
@@ -883,7 +883,7 @@ bool OpenEXR_Test()
     TEST_SECTION(TEXT("Noise, with more distinct values than PIZ's 14-bit wavelet takes, decodes the same in every lossless codec"));
     {
         const CHAR_T* Depths[] = { TEXT("half"), TEXT("float") };
-        const CHAR_T* Codecs[] = { TEXT("rle"), TEXT("zips"), TEXT("zip"), TEXT("piz"), TEXT("zstd") };
+        const CHAR_T* Codecs[] = { TEXT("rle"), TEXT("zips"), TEXT("zip"), TEXT("piz"), TEXT("zstd"), TEXT("htj2k"), TEXT("htj2k256") };
         for (const CHAR_T* Depth : Depths)
         {
             FEXRImage Uncompressed;
@@ -1286,7 +1286,7 @@ bool OpenEXR_Test()
         const int32 RoundedDown[] = { 69, 37, 34, 18, 17, 9, 8, 4, 4, 2, 2, 1, 1, 1 };
         const int32 RoundedUp[]   = { 69, 37, 35, 19, 18, 10, 9, 5, 5, 3, 3, 2, 2, 1, 1, 1 };
 
-        for (const CHAR_T* Codec : { TEXT("none"), TEXT("zip"), TEXT("zstd") })
+        for (const CHAR_T* Codec : { TEXT("none"), TEXT("zip"), TEXT("zstd"), TEXT("htj2k256") })
         {
             FEXRImage Image;
             FString   Error;
@@ -1375,7 +1375,13 @@ bool OpenEXR_Test()
     {
         FEXRImage Image;
         FString   Error;
-        TEST_EXPECT(!ReadFixture(TEXT("rgba_half_htj2k.exr"), Image, Error) && Error.Contains(TEXT("HTJ2K32")));
+        FEXRWriter Writer;
+        Writer.SetCompression(EEXRCompression::LJ2K);
+        Writer.AddChannel("Y", EEXRPixelType::Half);
+
+        TArray<TArray<uint8>> Lines;
+        FEXRWriter::AppendHalf(Lines.Emplace(), 1.0f);
+        TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 0, 0, Lines), Image, Error) && Error.Contains(TEXT("LJ2K")));
     }
 
     TEST_SECTION(TEXT("Luminance, unsigned and subsampled channels in a data window away from the origin"));
