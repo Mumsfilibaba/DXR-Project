@@ -1,0 +1,151 @@
+{
+ "/": {
+  "fields": {
+   "documentation": "A rig's animation interface relocated out of the rig, and a prim relocated to nowhere",
+   "primChildren": [
+    "Char"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/Char": {
+  "fields": {
+   "primChildren": [
+    "Rig",
+    "Anim"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Char/Anim": {
+  "fields": {
+   "primChildren": [
+    "Curve"
+   ],
+   "properties": [
+    "driver",
+    "other",
+    "weight"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Char/Anim.driver": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/Char/Rig/Control"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/Char/Anim.driver[/Char/Rig/Control]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/Char/Anim.other": {
+  "fields": {
+   "custom": false,
+   "default": 3.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Char/Anim.weight": {
+  "fields": {
+   "custom": false,
+   "default": 2.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Char/Anim/Curve": {
+  "fields": {
+   "properties": [
+    "value"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Char/Anim/Curve.value": {
+  "fields": {
+   "custom": false,
+   "default": 0.5,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Char/Rig": {
+  "fields": {
+   "primChildren": [
+    "Control"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Char/Rig/Control": {
+  "fields": {
+   "properties": [
+    "target"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Char/Rig/Control.target": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/Char/Anim/Curve"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/Char/Rig/Control.target[/Char/Anim/Curve]": {
+  "fields": {},
+  "type": "target"
+ }
+}

@@ -1,0 +1,18 @@
+#usda 1.0
+(
+    doc = "A rig's animation interface relocated out of the rig, and a prim relocated to nowhere"
+    relocates = {
+        </Char/Rig/Anim>: </Char/Anim>,
+        </Char/Rig/Old>: <>
+    }
+)
+
+def "Char" (
+    references = @./relocates_rig.usda@</Rig>
+)
+{
+    over "Anim"
+    {
+        float weight = 2
+    }
+}

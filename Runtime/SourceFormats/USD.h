@@ -246,10 +246,11 @@ struct SOURCEFORMATS_API USD
 
     /**
      * @brief Compose the stage the layer at RootPath roots and flatten it into OutStage as UsdStage::Flatten writes one: sublayers,
-     * references, payloads, inherits, specializes, implied classes and variant selections resolved as OpenUSD's Pcp resolves them, each prim's
-     * fields and properties as the stage has them, paths mapped into the stage's namespace, asset paths anchored to the layers that author
-     * them and time samples moved by their layer offsets and rates. A layer that can't be read, a reference without a prim and an arc that
-     * makes a cycle are skipped with a warning in OutWarnings; relocates are refused by name in OutError
+     * references, payloads, inherits, specializes, implied classes, relocates, instancing and variant selections resolved as OpenUSD's Pcp
+     * resolves them, each prim's fields and properties as the stage has them, paths mapped into the stage's namespace, asset paths anchored
+     * to the layers that author them and time samples moved by their layer offsets and rates. Instances are composed in full rather than
+     * written as shared prototypes. A layer that can't be read, a reference without a prim, an arc that makes a cycle and a relocate that
+     * conflicts are skipped with a warning in OutWarnings
      */
     static bool Compose(const FString& RootPath, const FUSDComposeOptions& Options, FUSDLayer& OutStage, TArray<FString>& OutWarnings, FString& OutError);
 

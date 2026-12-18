@@ -812,13 +812,15 @@ bool USD_Test()
         TArray<FString> CycleWarnings;
         TEST_EXPECT(MatchesComposition(TEXT("cycle"), CycleWarnings) && HasWarning(CycleWarnings, TEXT("cycle")) && HasWarning(CycleWarnings, TEXT("nope.usda")));
 
+        // Every construct of the grammar composes; prims' own relocates are the legacy form a stage ignores, and the layers it names that
+        // don't exist are warnings
         FUSDLayer       Stage;
         FString         Error;
         TArray<FString> GrammarWarnings;
-        TEST_EXPECT(!USD::Compose(GetFixturePath(TEXT("grammar.usda")), Stage, GrammarWarnings, Error) && Error.Contains(TEXT("relocates")));
+        TEST_EXPECT(USD::Compose(GetFixturePath(TEXT("grammar.usda")), Stage, GrammarWarnings, Error) && HasWarning(GrammarWarnings, TEXT("heavy.usdc")));
     }
 
-    TEST_SECTION(TEXT("Composition as Pcp indexes it: specializes, classes implied across references, local classes, internal references, rates"));
+    TEST_SECTION(TEXT("Composition as Pcp indexes it: specializes, classes implied across references, local classes, internal references, rates, relocates"));
     {
         // A referenced asset's own opinions beat the stage's on a class it specializes, but not on one it inherits; a target the
         // inherited class names outside the rig's scope is dropped, as OpenUSD drops it
@@ -827,6 +829,10 @@ bool USD_Test()
 
         TArray<FString> RateWarnings;
         TEST_EXPECT(MatchesComposition(TEXT("rates"), RateWarnings) && RateWarnings.IsEmpty());
+
+        // A layer's relocates move a rig's animation interface out of it, targets following, and remove a prim
+        TArray<FString> RelocateWarnings;
+        TEST_EXPECT(MatchesComposition(TEXT("relocates"), RelocateWarnings) && RelocateWarnings.IsEmpty());
 
         // Fallbacks in order, the first a set offers winning; a reference to a prim under one with a selected variant carries it
         FUSDComposeOptions Fallbacks;
