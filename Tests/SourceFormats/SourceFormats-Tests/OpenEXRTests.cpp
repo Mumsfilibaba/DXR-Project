@@ -363,6 +363,35 @@ public:
         AppendInt(ChannelList, YSampling);
     }
 
+    /**
+     * @brief A deep scanline file of lines grouped LinesPerChunk to a chunk, each chunk given as its packed sample count table and samples, and
+     * the samples' unpacked size
+     */
+    TArray<uint8> WriteDeep(int32 MinX, int32 MinY, int32 MaxX, int32 MaxY, int32 LinesPerChunk, const TArray<TArray<uint8>>& Tables, const TArray<TArray<uint8>>& Samples,
+        const TArray<uint64>& UnpackedSizes)
+    {
+        TArray<uint8> File = WriteHeader(MinX, MinY, MaxX, MaxY, 0x800, {}, true);
+
+        uint64 Offset = uint64(File.Size()) + uint64(Tables.Size()) * 8;
+        for (int32 Index = 0; Index < Tables.Size(); ++Index)
+        {
+            AppendInt64(File, Offset);
+            Offset += 4 + 24 + uint64(Tables[Index].Size()) + uint64(Samples[Index].Size());
+        }
+
+        for (int32 Index = 0; Index < Tables.Size(); ++Index)
+        {
+            AppendInt(File, MinY + Index * LinesPerChunk);
+            AppendInt64(File, uint64(Tables[Index].Size()));
+            AppendInt64(File, uint64(Samples[Index].Size()));
+            AppendInt64(File, UnpackedSizes[Index]);
+            File.Append(Tables[Index]);
+            File.Append(Samples[Index]);
+        }
+
+        return File;
+    }
+
     /** @brief The compression the header names; the chunks given have to be compressed that way already */
     void SetCompression(EEXRCompression InCompression)
     {
@@ -371,7 +400,7 @@ public:
 
     TArray<uint8> Write(int32 MinX, int32 MinY, int32 MaxX, int32 MaxY, uint32 Flags, const TArray<TArray<uint8>>& Lines)
     {
-        TArray<uint8> File = WriteHeader(MinX, MinY, MaxX, MaxY, Flags, {});
+        TArray<uint8> File = WriteHeader(MinX, MinY, MaxX, MaxY, Flags, {}, false);
 
         uint64 Offset = uint64(File.Size()) + uint64(Lines.Size()) * 8;
         for (const TArray<uint8>& Line : Lines)
@@ -398,7 +427,7 @@ public:
         AppendInt(TileDesc, TileHeight);
         TileDesc.Add(Mode);
 
-        TArray<uint8> File = WriteHeader(MinX, MinY, MaxX, MaxY, 0x200, TileDesc);
+        TArray<uint8> File = WriteHeader(MinX, MinY, MaxX, MaxY, 0x200, TileDesc, false);
 
         TArray<uint64> Offsets;
         Offsets.Resize(Tiles.Size());
@@ -448,7 +477,7 @@ private:
         Bytes.Append(Value);
     }
 
-    TArray<uint8> WriteHeader(int32 MinX, int32 MinY, int32 MaxX, int32 MaxY, uint32 Flags, const TArray<uint8>& TileDesc) const
+    TArray<uint8> WriteHeader(int32 MinX, int32 MinY, int32 MaxX, int32 MaxY, uint32 Flags, const TArray<uint8>& TileDesc, bool bDeep) const
     {
         TArray<uint8> File;
         AppendInt(File, 20000630);
@@ -471,6 +500,12 @@ private:
         if (!TileDesc.IsEmpty())
         {
             AppendAttribute(File, "tiles", "tiledesc", TileDesc);
+        }
+
+        if (bDeep)
+        {
+            const ANSICHAR* Type = "deepscanline";
+            AppendAttribute(File, "type", "string", TArray<uint8>(reinterpret_cast<const uint8*>(Type), 12));
         }
 
         File.Add(0);
@@ -637,6 +672,102 @@ static bool MatchesZstdImage(const FEXRImage& Image)
     TArray<float> Chroma;
     OpenEXR::GetChannelFloats(Image, ChromaIndex, Chroma);
     return Chroma.Size() == 4 && Chroma[0] == 0.0f && Chroma[1] == -2.0f && Chroma[2] == -2.0f && Chroma[3] == -4.0f;
+}
+
+// The deep fixtures' samples, written by Fixtures/EXR/write_exr_deep_fixtures.py: (x + 2y) % 4 at each pixel, sample S holding these
+static int32 GetDeepCount(int32 X, int32 Y)
+{
+    return (X + 2 * Y) % 4;
+}
+
+static float GetDeepValue(const CHAR_T* Channel, int32 X, int32 Y, int32 Sample)
+{
+    const FString Name(Channel);
+    if (Name.Equals(TEXT("A")))
+    {
+        return float(Sample + 1) / 4.0f;
+    }
+    else if (Name.Equals(TEXT("R")))
+    {
+        return float((X + Sample) % 4) / 4.0f;
+    }
+    else if (Name.Equals(TEXT("G")))
+    {
+        return float((Y + Sample) % 4) / 4.0f;
+    }
+    else if (Name.Equals(TEXT("B")))
+    {
+        return float(Sample) / 4.0f;
+    }
+    else if (Name.Equals(TEXT("ID")))
+    {
+        return float(X * 100 + Y * 10 + Sample);
+    }
+
+    return 1.0f + 2.0f * float(Sample) + float(X % 3) / 4.0f;
+}
+
+// The deep fixtures' pixel composited as OpenEXR does: each sample adds what the alpha in front of it leaves
+static float GetDeepComposite(const CHAR_T* Channel, int32 X, int32 Y)
+{
+    float Value = 0.0f;
+    float Alpha = 0.0f;
+    for (int32 Sample = 0; Sample < GetDeepCount(X, Y); ++Sample)
+    {
+        Value += (1.0f - Alpha) * GetDeepValue(Channel, X, Y, Sample);
+        Alpha += (1.0f - Alpha) * GetDeepValue(TEXT("A"), X, Y, Sample);
+    }
+
+    return Value;
+}
+
+// Whether a deep fixture holds every sample it should, and flattens to their composite
+static bool MatchesDeepFixture(const FEXRImage& Image)
+{
+    const FEXRLevel& Level = Image.Levels[0];
+    for (int32 Pixel = 0; Pixel < Level.SampleCounts.Size(); ++Pixel)
+    {
+        if (int32(Level.SampleCounts[Pixel]) != GetDeepCount(Pixel % Level.Width, Pixel / Level.Width))
+        {
+            return false;
+        }
+    }
+
+    FEXRImage Flat;
+    OpenEXR::Flatten(Image, Flat);
+    for (const CHAR_T* Channel : { TEXT("A"), TEXT("B"), TEXT("G"), TEXT("ID"), TEXT("R"), TEXT("Z") })
+    {
+        TArray<float> Samples;
+        TArray<float> Composites;
+        OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(Channel)), Samples);
+        OpenEXR::GetChannelFloats(Flat, OpenEXR::FindChannel(Flat, FString(Channel)), Composites);
+
+        int32 Index = 0;
+        for (int32 Pixel = 0; Pixel < Level.Width * Level.Height; ++Pixel)
+        {
+            const int32 X = Pixel % Level.Width;
+            const int32 Y = Pixel / Level.Width;
+            for (int32 Sample = 0; Sample < GetDeepCount(X, Y); ++Sample)
+            {
+                if (Index >= Samples.Size() || Samples[Index++] != GetDeepValue(Channel, X, Y, Sample))
+                {
+                    return false;
+                }
+            }
+
+            if (Composites.Size() != Level.Width * Level.Height || Composites[Pixel] != GetDeepComposite(Channel, X, Y))
+            {
+                return false;
+            }
+        }
+
+        if (Index != Samples.Size())
+        {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 // The level number the tests' ripmaps give GetTiledValue, different for every level across and down
@@ -1054,6 +1185,99 @@ bool OpenEXR_Test()
         TEST_EXPECT(Image.Levels.Size() == 1 && Image.Levels[0].Width == 12 && Image.Levels[0].Height == 8);
     }
 
+    TEST_SECTION(TEXT("Deep scanline and tiled files hold every sample OpenEXR wrote, and flatten as OpenEXR composites them"));
+    {
+        for (const CHAR_T* Name : { TEXT("deep_scanline_none"), TEXT("deep_scanline_zips"), TEXT("deep_tiled_none"), TEXT("deep_tiled_zips") })
+        {
+            FEXRImage Image;
+            FString   Error;
+            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("%s.exr"), Name), Image, Error) && Error.IsEmpty());
+
+            const bool bTiled = FString(Name).Contains(TEXT("tiled"));
+            TEST_EXPECT(Image.Header.Type == (bTiled ? EEXRPartType::DeepTiled : EEXRPartType::DeepScanline) && Image.Header.DataWindow.MinX == 3);
+            TEST_EXPECT(Image.Levels.Size() == 1 && Image.Levels[0].Width == 11 && Image.Levels[0].Height == 7 && MatchesDeepFixture(Image));
+        }
+    }
+
+    TEST_SECTION(TEXT("Deep ZIP chunks hold 16 lines and ZSTD chunks one, and samples stored back to front still composite front to back"));
+    {
+        // 3 x 2 pixels of half A and float Z, holding 1, 0, 2 and 3, 1, 0 samples; the pixel with three stores them furthest first
+        const int32 Counts[6] = { 1, 0, 2, 3, 1, 0 };
+        TArray<TArray<uint8>> Tables[2];
+        TArray<TArray<uint8>> Lines;
+        for (int32 Y = 0; Y < 2; ++Y)
+        {
+            TArray<uint8>& Table  = Tables[0].Emplace();
+            TArray<uint8>& Alphas = Lines.Emplace();
+            TArray<uint8>  Depths;
+            int32          Total = 0;
+            for (int32 X = 0; X < 3; ++X)
+            {
+                const int32 Count = Counts[Y * 3 + X];
+                for (int32 Sample = 0; Sample < Count; ++Sample)
+                {
+                    const bool bBackToFront = Count == 3;
+                    FEXRWriter::AppendHalf(Alphas, 0.5f);
+                    FEXRWriter::AppendFloat(Depths, float(bBackToFront ? Count - Sample : Sample + 1) + float(X));
+                }
+
+                Total += Count;
+                FEXRWriter::AppendInt(Table, Total);
+            }
+
+            Lines.Add(Depths);
+        }
+
+        FEXRWriter Writer;
+        Writer.AddChannel("A", EEXRPixelType::Half);
+        Writer.AddChannel("Z", EEXRPixelType::Float);
+
+        // ZIP: both lines in one chunk, stored as they are since that's no bigger
+        TArray<uint8> Table = Tables[0][0];
+        Table.Append(Tables[0][1]);
+        TArray<uint8> Samples;
+        for (const TArray<uint8>& Line : Lines)
+        {
+            Samples.Append(Line);
+        }
+
+        // ZSTD: a line to a chunk, the count table as one 32-bit channel and the samples, every channel with the line's count, in OpenEXR's
+        // sorted format without differences, as it writes deep data
+        TArray<TArray<uint8>> ZstdTables;
+        TArray<TArray<uint8>> ZstdSamples;
+        TArray<uint64>        ZstdSizes;
+        for (int32 Y = 0; Y < 2; ++Y)
+        {
+            ZstdTables.Add(MakeZstdChunk({ { Tables[0][Y] } }, { 4 }, false));
+            ZstdSamples.Add(MakeZstdChunk({ { Lines[Y * 2], Lines[Y * 2 + 1] } }, { 2, 4 }, false));
+            ZstdSizes.Add(uint64(Lines[Y * 2].Size() + Lines[Y * 2 + 1].Size()));
+        }
+
+        for (int32 Variant = 0; Variant < 2; ++Variant)
+        {
+            Writer.SetCompression(Variant == 0 ? EEXRCompression::ZIP : EEXRCompression::ZSTD);
+            const TArray<uint8> Bytes = Variant == 0 ? Writer.WriteDeep(0, 0, 2, 1, 16, { Table }, { Samples }, { uint64(Samples.Size()) }) :
+                                                       Writer.WriteDeep(0, 0, 2, 1, 1, ZstdTables, ZstdSamples, ZstdSizes);
+
+            FEXRImage Image;
+            FString   Error;
+            TEST_EXPECT(ReadBytes(Bytes, Image, Error) && Error.IsEmpty() && Image.Header.Type == EEXRPartType::DeepScanline);
+            TEST_EXPECT(Image.Levels.Size() == 1 && Image.Levels[0].SampleCounts.Size() == 6 && Image.Levels[0].SampleCounts[3] == 3 && Image.Levels[0].SampleCounts[5] == 0);
+
+            TArray<float> Depths;
+            OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(TEXT("Z"))), Depths);
+            TEST_EXPECT(Depths.Size() == 7 && Depths[0] == 1.0f && Depths[1] == 3.0f && Depths[3] == 3.0f && Depths[5] == 1.0f && Depths[6] == 2.0f);
+
+            // Deep samples are premultiplied, so each adds what the alpha in front of it leaves: sorted, the furthest-first pixel's Z 1, 2 and 3 at
+            // alpha 0.5 each composite to 1 + 0.5 * 2 + 0.25 * 3, where as stored they would make 4.25
+            FEXRImage Flat;
+            OpenEXR::Flatten(Image, Flat);
+            TArray<float> Flattened;
+            OpenEXR::GetChannelFloats(Flat, OpenEXR::FindChannel(Flat, FString(TEXT("Z"))), Flattened);
+            TEST_EXPECT(Flattened.Size() == 6 && Flattened[3] == 2.75f && Flattened[1] == 0.0f && Flattened[0] == 1.0f && Flattened[2] == 5.0f);
+        }
+    }
+
     TEST_SECTION(TEXT("Tiled files hold every level OpenEXR wrote, with one level or mipmaps rounding down or up, in every lossless codec"));
     {
         // 69 x 37 halves to 34 x 18, 17 x 9, 8 x 4, 4 x 2, 2 x 1 and 1 x 1 rounding down, and to 35 x 19, 18 x 10, 9 x 5, 5 x 3, 3 x 2, 2 x 1
@@ -1228,7 +1452,7 @@ bool OpenEXR_Test()
         TEST_EXPECT(Values.Size() == 3 && Values[0] == 0.0f && Values[1] == 1.0f && Values[2] == 2.0f);
     }
 
-    TEST_SECTION(TEXT("Parts and deep data are refused by name, and damaged files with what is wrong"));
+    TEST_SECTION(TEXT("Parts and deep data that don't name their type are refused, and damaged files with what is wrong"));
     {
         FEXRWriter Writer;
         Writer.AddChannel("Y", EEXRPixelType::Half);
@@ -1239,7 +1463,7 @@ bool OpenEXR_Test()
         FEXRImage Image;
         FString   Error;
         TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 0, 0x1000, Lines), Image, Error) && Error.Contains(TEXT("part ")));
-        TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 0, 0x800, Lines), Image, Error) && Error.Contains(TEXT("deep")));
+        TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 0, 0x800, Lines), Image, Error) && Error.Contains(TEXT("type")));
         TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 0, 0x200, Lines), Image, Error) && Error.Contains(TEXT("tiles attribute")));
 
         // A tile of a level a one-level file doesn't have, and a subsampled channel, which tiles can't hold

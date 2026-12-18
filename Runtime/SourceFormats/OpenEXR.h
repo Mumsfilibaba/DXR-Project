@@ -163,9 +163,12 @@ struct FEXRLevel
 
     /**
      * @brief Each channel's samples, row by row over the level at the channel's sampling, in its pixel type: 16-bit halves, 32-bit floats or
-     * 32-bit unsigned integers, in the machine's byte order
+     * 32-bit unsigned integers, in the machine's byte order. A deep part's hold every pixel's samples in turn, row by row
      */
     TArray<TArray<uint8>> ChannelData;
+
+    /** @brief A deep part's number of samples at each pixel, row by row; empty for other parts */
+    TArray<uint32> SampleCounts;
 };
 
 struct FEXRImage
@@ -209,10 +212,17 @@ struct SOURCEFORMATS_API OpenEXR
     NODISCARD static bool IsEXR(const uint8* Data, uint64 Size);
 
     /**
-     * @brief Read a whole file, every part and every level of each. A file using what the reader doesn't read yet (deep data or a compression
-     * it lacks) is refused with what it uses named in OutError
+     * @brief Read a whole file, every part and every level of each, deep ones included. A file using a compression the reader lacks is refused
+     * with it named in OutError
      */
     static bool Read(const uint8* Data, uint64 Size, FEXRFile& OutFile, FString& OutError);
+
+    /**
+     * @brief Composite a deep part into an ordinary one of float channels, as OpenEXR's CompositeDeepScanLine does: each pixel's samples front
+     * to back, sorted by Z and then ZBack, each channel adding its value times what alpha in front of it leaves, until that reaches 1. Without
+     * Z the samples keep their order, and without A each is opaque, so the front one shows
+     */
+    static void Flatten(const FEXRImage& Deep, FEXRImage& OutFlat);
 
     /**
      * @return Returns the pictures in the file's default view, every part's in order: the first view a part lists, or else the first part's

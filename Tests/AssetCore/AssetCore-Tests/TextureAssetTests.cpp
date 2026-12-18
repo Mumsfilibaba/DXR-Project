@@ -331,7 +331,7 @@ bool TextureAsset_Test()
     TEST_SECTION(TEXT("An OpenEXR imports its display window, in Rec. 709, the picture its Layer setting names, and an environment's cube as a panorama"));
     {
         const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/EXR/");
-        for (const CHAR_T* Name : { TEXT("windows_inside"), TEXT("windows_outside"), TEXT("chromaticities_aces"), TEXT("multipart_views"), TEXT("envmap_cube") })
+        for (const CHAR_T* Name : { TEXT("windows_inside"), TEXT("windows_outside"), TEXT("chromaticities_aces"), TEXT("multipart_views"), TEXT("envmap_cube"), TEXT("deep_tiled_zips") })
         {
             TEST_EXPECT(FPlatformFile::CopyFile(*(Fixtures + Name + TEXT(".exr")), *(Sources + TEXT("/") + Name + TEXT(".exr")), true));
         }
@@ -377,6 +377,11 @@ bool TextureAsset_Test()
 
         // Imported as a texture it stays the strip of faces
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/envmap_cube.exr"), FJsonValue(), Texture) && Texture.Mips[0].Width == 4 && Texture.Mips[0].Height == 24);
+
+        // A deep image imports as its composite: pixel (2, 0) holds red 0.5 at alpha 0.25 in front of red 0.75 at alpha 0.5, which make red
+        // 0.5 + 0.75 * 0.75 over alpha 0.25 + 0.75 * 0.5
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/deep_tiled_zips.exr"), FJsonValue(), Texture) && Texture.Mips[0].Width == 11 && Texture.Mips[0].Height == 7);
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && ReadHalf(Texture.Mips[0], 2 * 4) == FFloat16((0.5f + 0.75f * 0.75f) / (0.25f + 0.75f * 0.5f)).Encoded);
     }
 
     TEST_SECTION(TEXT("A tiled OpenEXR's own mips are used when asked for and they have a texture's mip sizes, and generated otherwise"));

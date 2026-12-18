@@ -207,6 +207,20 @@ static bool FindEXRLayer(const FEXRFile& File, const FString& Name, FEXRLayer& O
     return false;
 }
 
+// A deep part imports as the ordinary image its samples composite to
+static void FlattenEXRDeepParts(FEXRFile& File)
+{
+    for (FEXRImage& Part : File.Parts)
+    {
+        if (Part.Header.Type == EEXRPartType::DeepScanline || Part.Header.Type == EEXRPartType::DeepTiled)
+        {
+            FEXRImage Flat;
+            OpenEXR::Flatten(Part, Flat);
+            Part = ::Move(Flat);
+        }
+    }
+}
+
 static int32 CountEXRColorChannels(const FEXRLayer& Layer)
 {
     int32 Count = 0;
@@ -618,7 +632,13 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     const bool bEXR = OpenEXR::IsEXR(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
     if (bEXR)
     {
-        if (!OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), EXR, Job.Error) || !FindEXRLayer(EXR, FString(), EXRLayer, Job.Error))
+        const bool bRead = OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), EXR, Job.Error);
+        if (bRead)
+        {
+            FlattenEXRDeepParts(EXR);
+        }
+
+        if (!bRead || !FindEXRLayer(EXR, FString(), EXRLayer, Job.Error))
         {
             Job.Error = FString::Printf(TEXT("'%s' isn't an OpenEXR image that can be read: %s"), *Job.SourcePath, *Job.Error);
             return false;

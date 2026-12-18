@@ -11,6 +11,9 @@ struct FEXRChunkLines
     int32 MaxX   = -1;
     int32 FirstY = 0;
     int32 LastY  = -1;
+
+    /** @brief For deep samples, each line's number of them, which every channel has on it; null for ordinary lines */
+    const uint64* DeepLineSamples = nullptr;
 };
 
 struct EXRCodecs

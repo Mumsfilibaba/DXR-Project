@@ -90,12 +90,14 @@ bool EXRCodecs::DecompressZSTD(const FEXRChunkLines& Lines, const uint8* Packed,
         for (int32 Index = 0; Index < NumChannels; ++Index)
         {
             const FEXRChannel& Channel = (*Lines.Channels)[Index];
-            if (PositiveModulo(Y, Channel.YSampling) != 0)
+            if (!Lines.DeepLineSamples && PositiveModulo(Y, Channel.YSampling) != 0)
             {
                 continue;
             }
 
-            const uint64 RowSize = uint64(CountSamples(Channel.XSampling, Lines.MinX, Lines.MaxX)) * (Channel.Type == EEXRPixelType::Half ? 2 : 4);
+            // Deep samples have the line's number of them in every channel
+            const uint64 NumSamples = Lines.DeepLineSamples ? Lines.DeepLineSamples[Y - Lines.FirstY] : uint64(CountSamples(Channel.XSampling, Lines.MinX, Lines.MaxX));
+            const uint64 RowSize    = NumSamples * (Channel.Type == EEXRPixelType::Half ? 2 : 4);
             RowSizes[(Y - Lines.FirstY) * NumChannels + Index] = RowSize;
             NarrowSize += Channel.Type == EEXRPixelType::Half ? RowSize : 0;
             TotalSize  += RowSize;

@@ -1,9 +1,10 @@
-# Writes the fixtures for a file's structure through OpenEXR 3.5's own Python bindings, and the luminance/chroma ones, which they can't write
-# (they refuse subsampled channels), byte by byte. Each colour channel c of picture k holds ((x * 3 + y * 5 + c * 7 + k * 11) % 16) / 16 at
+# Writes the fixtures for a file's structure through OpenEXR 3.5's own Python bindings, and the luminance/chroma ones, which they can't
+# write (they refuse subsampled channels), byte by byte. Each colour channel c of picture k holds ((x * 3 + y * 5 + c * 7 + k * 11) % 16) / 16 at
 # pixel (x, y) from the data window's corner:
 #   multipart_views.exr     parts left (view left, k 0) and right (view right, k 1), R, G, B, ZIP; diffuse (tiled 16 x 8, diffuse.R, G, B,
 #                           k 2) and depth (Z only), 20 x 12
-#   multiview_single.exr    one part viewing left and right: R, G, B (k 0), right.R, G, B (k 1), spec.R, G, B (k 3), spec.right.R, G, B (k 4)
+#   multiview_single.exr    one part viewing left and right: R, G, B (k 0), right.R, G, B (k 1), spec.R, G, B (k 3) and
+#                           spec.right.R, G, B (k 4)
 #   windows_inside.exr      RGBA (k 0) over data x 4..11, y 2..7 inside the display window 0..15, 0..9
 #   windows_outside.exr     RGBA (k 0) over data x -2..9, y -1..6 beyond the display window 0..7, 0..5
 #   chromaticities_aces.exr RGB in ACES AP0 primaries with its adopted neutral: red, green, blue, white and 18% grey, then black
@@ -71,8 +72,8 @@ write('chromaticities_xyz.exr', header(chromaticities=(1.0, 0.0, 0.0, 1.0, 0.0, 
 faces = np.concatenate([np.tile(np.array([(f + 1) / 8, 1 - f / 8, f / 16], np.float16), (4, 4, 1)) for f in range(6)], axis=0)
 write('envmap_cube.exr', header(envmap=OpenEXR.ENVMAP_CUBE), split('', faces))
 
-# Luminance and chroma, written byte by byte: RGB with a saturated block for OpenEXR's saturation fix, as Y, (R - Y) / Y and (B - Y) / Y, the
-# chroma at every other pixel and line
+# Luminance and chroma, written byte by byte: RGB with a saturated block for OpenEXR's saturation fix, as Y, (R - Y) / Y and (B - Y) / Y,
+# the chroma at every other pixel and line
 def write_luminance_chroma(name, x0, y0, w, h, chromaticities, alpha):
     rx, ry, gx, gy, bx, by, wx, wy = chromaticities
     X, Z = wx / wy, (1 - wx - wy) / wy
