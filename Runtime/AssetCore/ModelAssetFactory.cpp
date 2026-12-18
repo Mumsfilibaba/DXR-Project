@@ -548,11 +548,19 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
                 continue;
             }
 
-            // A texture one material reads one channel of and another reads more of keeps them all
-            if (TextureUsages[TextureIndex] < 0 || 
-                (TextureUsages[TextureIndex] == int32(ETextureUsage::Single) && Usage == ETextureUsage::Mask))
+            // A texture one material reads one channel of and another reads more of keeps them all, and its UDIM tiles are read as it is
+            for (int32 Tile = -1; Tile < Material.UDIMTiles.Size(); ++Tile)
             {
-                TextureUsages[TextureIndex] = int32(Usage);
+                const int32 Index = Tile < 0 ? TextureIndex : Material.UDIMTiles[Tile].Texture;
+                if (Index < 0 || (Tile >= 0 && Material.UDIMTiles[Tile].Slot != SourceTexture))
+                {
+                    continue;
+                }
+
+                if (TextureUsages[Index] < 0 || (TextureUsages[Index] == int32(ETextureUsage::Single) && Usage == ETextureUsage::Mask))
+                {
+                    TextureUsages[Index] = int32(Usage);
+                }
             }
         }
     }
@@ -688,6 +696,25 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         if (Material.Textures[EMaterialTextureSlot::Normal].IsSet())
         {
             Material.Info.MaterialFlags |= EMaterialFlags::EnableNormalMapping;
+        }
+
+        // UDIM tiles under the texture field their source texture went to; textures sharing a mask slot share their tiles
+        for (const FImportUDIMTile& Tile : Source.UDIMTiles)
+        {
+            const bool bTranslucency = Tile.Slot == EMaterialTexture::Translucency;
+            if (Tile.Texture < 0 || !TextureRefs[Tile.Texture].IsSet() || (!bTranslucency && SourceSlots[Tile.Slot] == EMaterialTextureSlot::Count))
+            {
+                continue;
+            }
+
+            FMaterialUDIMTile Imported;
+            Imported.Slot    = bTranslucency ? FString(TEXT("TranslucencyTexture")) : FString(MaterialAssets::GetTextureSlotName(SourceSlots[Tile.Slot]));
+            Imported.Tile    = Tile.Tile;
+            Imported.Texture = TextureRefs[Tile.Texture];
+            if (!Material.UDIMTiles.Contains(Imported))
+            {
+                Material.UDIMTiles.Add(::Move(Imported));
+            }
         }
 
         for (int32 Scalar = 0; Scalar < EMaterialScalar::Count; ++Scalar)

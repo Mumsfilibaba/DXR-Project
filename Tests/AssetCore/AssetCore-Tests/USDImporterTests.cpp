@@ -657,6 +657,87 @@ def PointInstancer "Scatter" (
         TEST_EXPECT(Bark.TranslucencyTexture.IsSet() && Bark.Textures[EMaterialTextureSlot::BaseColor].IsSet());
     }
 
+    TEST_SECTION(TEXT("A texture in UDIM tiles: each tile found from 1001 to 1100 a texture of its own, recorded on the material, the lowest shown"));
+    {
+        TEST_EXPECT(WritePng(Root + TEXT("/Tiles/Textures/paint.1001.png")) && WritePng(Root + TEXT("/Tiles/Textures/paint.1002.png")));
+        TEST_EXPECT(WritePng(Root + TEXT("/Tiles/Textures/paint.1011.png")) && WritePng(Root + TEXT("/Tiles/Textures/paint.1101.png")));
+        TEST_EXPECT(WriteText(Root + TEXT("/Tiles/tiles.usda"), FString(TEXT(R"(#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Mesh "Panel" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    rel material:binding = </Paint>
+}
+
+def Material "Paint"
+{
+    token outputs:surface.connect = </Paint/Surface.outputs:surface>
+
+    def Shader "Surface"
+    {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor.connect = </Paint/Color.outputs:rgb>
+        token outputs:surface
+    }
+
+    def Shader "Color"
+    {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @./Textures/paint.<UDIM>.png@
+        float3 outputs:rgb
+    }
+}
+)"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Tiles/tiles.usda")), EMeshImportFlags::Default, Scene, Error) && Scene.Materials.Size() == 1);
+        if (Scene.Materials.Size() == 1)
+        {
+            const FImportMaterial& Paint = Scene.Materials[0];
+            TEST_EXPECT(Paint.UDIMTiles.Size() == 3 && Scene.Textures.Size() == 3);
+            if (Paint.UDIMTiles.Size() == 3)
+            {
+                TEST_EXPECT(Paint.UDIMTiles[0].Tile == 1001 && Paint.UDIMTiles[1].Tile == 1002 && Paint.UDIMTiles[2].Tile == 1011);
+                TEST_EXPECT(Paint.Textures[EMaterialTexture::Diffuse] == Paint.UDIMTiles[0].Texture && Paint.UDIMTiles[2].Slot == EMaterialTexture::Diffuse);
+                TEST_EXPECT(Scene.Textures[Paint.UDIMTiles[2].Texture].SourcePath.EndsWith(TEXT("paint.1011.png")));
+            }
+        }
+
+        TEST_EXPECT(Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("3 UDIM tiles")) && Warning.Contains(TEXT("tile 1001")); }));
+
+        // As assets, every tile is a texture the material lists under the field its lowest tile fills, and depends on
+        const FString Content = Root + TEXT("/TilesGame/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        TSharedPtr<FModelAssetFactory>   ModelFactory   = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(ModelFactory);
+        const FAssetImportResult Result = AssetImporter.ImportFile(Root + TEXT("/Tiles/tiles.usda"), TEXT("/Project/Tiles"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None);
+
+        FMaterialAssetData Material;
+        TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/Tiles/Materials/Paint.dxrmaterial"), Material, Error));
+        TEST_EXPECT(Material.UDIMTiles.Size() == 3 && Material.Textures[EMaterialTextureSlot::BaseColor].IsSet());
+        if (Material.UDIMTiles.Size() == 3)
+        {
+            TEST_EXPECT(Material.UDIMTiles[0].Slot == TEXT("BaseColor") && Material.UDIMTiles[0].Texture == Material.Textures[EMaterialTextureSlot::BaseColor]);
+            TEST_EXPECT(Material.UDIMTiles[2].Tile == 1011 && Material.UDIMTiles[2].Texture.IsSet() && !(Material.UDIMTiles[2].Texture == Material.UDIMTiles[1].Texture));
+        }
+    }
+
     TEST_SECTION(TEXT("Cameras and lights with UsdLux's quantities, looking down the axis they had in a Z-up stage, and dome lights as environments"));
     {
         TEST_EXPECT(WriteText(Root + TEXT("/Lights/lights.usda"), FString(TEXT(R"(#usda 1.0

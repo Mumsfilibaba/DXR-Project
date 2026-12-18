@@ -213,6 +213,7 @@ void FMaterialAssetData::Serialize(FJsonArchive& Archive)
     Archive.Field(TEXT("EmissiveTexture"), EmissiveTexture);
     Archive.Field(TEXT("TranslucencyTexture"), TranslucencyTexture);
     Archive.Field(TEXT("MultiplyVertexColor"), bMultiplyVertexColor, false);
+    Archive.Field(TEXT("UDIMTiles"), UDIMTiles, TArray<FMaterialUDIMTile>());
 
     if (Archive.IsSaving())
     {
@@ -235,8 +236,28 @@ void FMaterialAssetData::Serialize(FJsonArchive& Archive)
             Dependencies.AddUnique(TranslucencyTexture.GetGuid());
         }
 
+        for (const FMaterialUDIMTile& Tile : UDIMTiles)
+        {
+            if (Tile.Texture.IsSet())
+            {
+                Dependencies.AddUnique(Tile.Texture.GetGuid());
+            }
+        }
+
         Archive.Field(TEXT("Dependencies"), Dependencies, TArray<FGuid>());
     }
+}
+
+void FMaterialUDIMTile::Serialize(FJsonArchive& Archive)
+{
+    Archive.Field(TEXT("Slot"), Slot);
+    Archive.Field(TEXT("Tile"), Tile);
+    Archive.Field(TEXT("Texture"), Texture);
+}
+
+bool FMaterialUDIMTile::operator==(const FMaterialUDIMTile& Other) const
+{
+    return Slot == Other.Slot && Tile == Other.Tile && Texture == Other.Texture;
 }
 
 FJsonValue MaterialAssets::ToJson(const FMaterialAssetData& Material)

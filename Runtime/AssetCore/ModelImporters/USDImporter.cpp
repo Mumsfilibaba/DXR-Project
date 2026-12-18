@@ -3507,6 +3507,50 @@ private:
         return Scene.Textures.Size() - 1;
     }
 
+    // A material's texture, or for a path with <UDIM> in it the tiles UsdShadeUdimUtils finds, 1001 to 1100 with the number in its place:
+    // each a texture of its own, recorded on the material, the lowest standing for them all until the engine can sample tiles
+    int32 AddMaterialTexture(FImportMaterial& Material, EMaterialTexture::Type Slot, const FString& Path, bool bLinear)
+    {
+        const int32 Pattern = Path.Find(TEXT("<UDIM>"));
+        if (Pattern < 0)
+        {
+            return AddTexture(Path, bLinear);
+        }
+
+        int32 First = -1;
+        int32 Count = 0;
+        for (int32 Tile = 1001; Tile <= 1100; ++Tile)
+        {
+            const FString TilePath = Path.SubString(0, Pattern) + FString::Printf(TEXT("%d"), Tile) + Path.SubString(Pattern + 6, Path.Length() - Pattern - 6);
+            const FString Resolved = ResolveFile(File::NormalizePath(TilePath));
+            FString Package;
+            FString Inner;
+            const bool bPackaged = USD::SplitPackagePath(Resolved, Package, Inner) && !Inner.IsEmpty();
+            const FUSDZPackage* Opened = bPackaged ? OpenPackage(Package) : nullptr;
+            if (bPackaged ? !(Opened && Opened->Find(Inner)) : !FPlatformFile::IsFile(*Resolved))
+            {
+                continue;
+            }
+
+            FImportUDIMTile& Imported = Material.UDIMTiles.Emplace();
+            Imported.Slot    = Slot;
+            Imported.Tile    = Tile;
+            Imported.Texture = AddTexture(Resolved, bLinear);
+            First = First < 0 ? Imported.Texture : First;
+            ++Count;
+        }
+
+        if (First < 0)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' names UDIM tiles in '%s', but no tile from 1001 to 1100 is there, so it's left out"), *Material.Name, *Path));
+            return -1;
+        }
+
+        AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has a texture in %d UDIM tiles, which the engine can't sample yet, so it shows tile %d"), *Material.Name, Count,
+                                              Material.UDIMTiles[Material.UDIMTiles.Size() - Count].Tile));
+        return First;
+    }
+
     static ETextureChannel GetChannel(const FString& Output)
     {
         if (Output == TEXT("g"))
@@ -3622,7 +3666,7 @@ private:
         FUSDTextureInput Texture;
         if (GetTextureInput(Input(TEXT("diffuseColor")), Texture, OutCoordinates, Material.Name))
         {
-            Material.Textures[EMaterialTexture::Diffuse] = AddTexture(Texture.File, Texture.ColorSpace == TEXT("raw"));
+            Material.Textures[EMaterialTexture::Diffuse] = AddMaterialTexture(Material, EMaterialTexture::Diffuse, Texture.File, Texture.ColorSpace == TEXT("raw"));
             Material.Diffuse = FVector3(static_cast<float>(Texture.Scale[0]), static_cast<float>(Texture.Scale[1]), static_cast<float>(Texture.Scale[2]));
             WarnBias(Texture, Material.Name, TEXT("base colour"));
         }
@@ -3646,7 +3690,7 @@ private:
             FUSDTextureInput ScalarTexture;
             if (GetTextureInput(Input(Scalar.Name), ScalarTexture, OutCoordinates, Material.Name))
             {
-                Material.Textures[Scalar.Slot] = AddTexture(ScalarTexture.File, true);
+                Material.Textures[Scalar.Slot] = AddMaterialTexture(Material, Scalar.Slot, ScalarTexture.File, true);
                 Material.Routes[Scalar.Scalar] = FMaterialSourceRoute(Scalar.Slot, GetChannel(ScalarTexture.Output));
                 continue;
             }
@@ -3665,7 +3709,7 @@ private:
         FUSDTextureInput NormalTexture;
         if (GetTextureInput(Input(TEXT("normal")), NormalTexture, OutCoordinates, Material.Name))
         {
-            Material.Textures[EMaterialTexture::Normal] = AddTexture(NormalTexture.File, true);
+            Material.Textures[EMaterialTexture::Normal] = AddMaterialTexture(Material, EMaterialTexture::Normal, NormalTexture.File, true);
             const bool bStandard = std::fabs(NormalTexture.Scale[0] - 2.0) < 1.0e-3 && std::fabs(NormalTexture.Bias[0] + 1.0) < 1.0e-3;
             if (!bStandard)
             {
@@ -3686,7 +3730,7 @@ private:
             }
             else
             {
-                Material.Textures[EMaterialTexture::AlphaMask] = AddTexture(OpacityTexture.File, true);
+                Material.Textures[EMaterialTexture::AlphaMask] = AddMaterialTexture(Material, EMaterialTexture::AlphaMask, OpacityTexture.File, true);
                 Material.Routes[EMaterialScalar::Opacity]      = FMaterialSourceRoute(EMaterialTexture::AlphaMask, GetChannel(OpacityTexture.Output));
             }
         }
@@ -3715,7 +3759,7 @@ private:
         FUSDTextureInput EmissiveTexture;
         if (GetTextureInput(Input(TEXT("emissiveColor")), EmissiveTexture, OutCoordinates, Material.Name))
         {
-            Material.Textures[EMaterialTexture::Emissive] = AddTexture(EmissiveTexture.File, EmissiveTexture.ColorSpace == TEXT("raw"));
+            Material.Textures[EMaterialTexture::Emissive] = AddMaterialTexture(Material, EMaterialTexture::Emissive, EmissiveTexture.File, EmissiveTexture.ColorSpace == TEXT("raw"));
         }
         else
         {

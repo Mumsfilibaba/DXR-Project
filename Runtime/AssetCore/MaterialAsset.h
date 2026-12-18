@@ -5,6 +5,18 @@
 
 class FJsonArchive;
 
+struct ASSETCORE_API FMaterialUDIMTile
+{
+    void Serialize(FJsonArchive& Archive);
+
+    NODISCARD bool operator==(const FMaterialUDIMTile& Other) const;
+
+    /** @brief The texture field the tile is part of, as the file names it, such as "BaseColor" or "TranslucencyTexture" */
+    FString   Slot;
+    int32     Tile = 1001;
+    FAssetRef Texture;
+};
+
 struct ASSETCORE_API FMaterialAssetData
 {
     void Serialize(FJsonArchive& Archive);
@@ -21,6 +33,9 @@ struct ASSETCORE_API FMaterialAssetData
     /** @brief Light let through a thin surface such as a leaf, read and written but not yet rendered */
     FAssetRef TranslucencyTexture;
     bool                bMultiplyVertexColor = false;
+
+    /** @brief The tiles of textures split into UDIM tiles, read and written but not yet sampled; each slot shows its lowest tile */
+    TArray<FMaterialUDIMTile> UDIMTiles;
 };
 
 struct ASSETCORE_API MaterialAssets

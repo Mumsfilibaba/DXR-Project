@@ -55,6 +55,14 @@ struct FImportTexture
     bool bLinear = false;
 };
 
+struct FImportUDIMTile
+{
+    /** @brief The material texture the tile is part of, its UDIM number from 1001, and its scene texture */
+    EMaterialTexture::Type Slot    = EMaterialTexture::Diffuse;
+    int32                  Tile    = 1001;
+    int32                  Texture = -1;
+};
+
 struct FImportMaterial
 {
     FImportMaterial();
@@ -76,6 +84,9 @@ struct FImportMaterial
     bool                 bAlphaBlend;
 
     EMaterialFlags       MaterialFlags;
+
+    /** @brief Every tile of a texture split into UDIM tiles, the lowest of which is the texture its slot shows until the engine samples tiles */
+    TArray<FImportUDIMTile> UDIMTiles;
 };
 
 enum class EImportLightType : uint8
