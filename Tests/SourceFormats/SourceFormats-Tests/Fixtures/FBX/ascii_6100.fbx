@@ -1,0 +1,49 @@
+; FBX 6.1.0 project file
+; A hand-made file: version 6's text
+; ----------------------------------------------------
+
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 6100
+}
+
+Objects:  {
+	Model: "Model::Cube", "Mesh" {
+		Version: 232
+		Properties60:  {
+			Property: "QuaternionInterpolate", "bool", "",0
+			Property: "Lcl Translation", "Lcl Translation", "A+",0,0,-1.5
+		}
+		MultiLayer: 0
+		Shading: Y
+		Culling: "CullingOff"
+		Vertices: 1.000000,1.000000,-1.000000,1.000000,-1.000000,-1.000000,-1.000000,-1.000000,-1.000000
+,-1.000000,1.000000,-1.000000
+		PolygonVertexIndex: 0,1,2,-4,
+4,7,6,-6
+		LayerElementUV: 0 {
+			UV: 0.5,0.25
+		}
+	}
+}
+
+Takes:  {
+	Current: "Take 001"
+	Take: "Take 001" {
+		FileName: "Take_001.tak"
+		LocalTime: 0,46186158000
+		Model: "Model::Cube" {
+			Channel: "Transform" {
+				Channel: "T" {
+					Channel: "X" {
+						Default: 0
+						KeyVer: 4005
+						KeyCount: 2
+						Key: 0,0,L,46186158000,1.5,L
+						Color: 1,0,0
+					}
+				}
+			}
+		}
+	}
+}

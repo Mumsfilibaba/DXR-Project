@@ -31,6 +31,7 @@ static int32 RunSourceFormatsTests()
     RUN_TEST(TEXT("MaterialX"), MaterialX_Test());
     RUN_TEST(TEXT("Subdivision"), Subdivision_Test());
     RUN_TEST(TEXT("USDSkel"), USDSkel_Test());
+    RUN_TEST(TEXT("FBX"), FBX_Test());
 
     const int32 ExitCode = TestHarness::Report();
     TestHarness::Shutdown();

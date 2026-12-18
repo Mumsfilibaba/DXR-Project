@@ -1,0 +1,349 @@
+{
+ "versions": [
+  7300
+ ],
+ "nodes": [
+  {
+   "name": "FBXHeaderExtension",
+   "props": [],
+   "children": [
+    {
+     "name": "FBXHeaderVersion",
+     "props": [
+      [
+       "L",
+       1003
+      ]
+     ],
+     "children": []
+    },
+    {
+     "name": "FBXVersion",
+     "props": [
+      [
+       "L",
+       7300
+      ]
+     ],
+     "children": []
+    },
+    {
+     "name": "Creator",
+     "props": [
+      [
+       "S",
+       "48616e642d6d6164653b207769746820612073656d69636f6c6f6e"
+      ]
+     ],
+     "children": []
+    },
+    {
+     "name": "SceneInfo",
+     "props": [
+      [
+       "S",
+       "476c6f62616c496e666f3a3a5363656e65496e666f"
+      ],
+      [
+       "S",
+       "5573657244617461"
+      ]
+     ],
+     "children": [
+      {
+       "name": "Type",
+       "props": [
+        [
+         "S",
+         "5573657244617461"
+        ]
+       ],
+       "children": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Objects",
+   "props": [],
+   "children": [
+    {
+     "name": "Geometry",
+     "props": [
+      [
+       "L",
+       140371
+      ],
+      [
+       "S",
+       "47656f6d657472793a3a43756265"
+      ],
+      [
+       "S",
+       "4d657368"
+      ]
+     ],
+     "children": [
+      {
+       "name": "Vertices",
+       "props": [
+        [
+         "d",
+         [
+          -1,
+          -1,
+          1.5,
+          1e-05,
+          -225.0,
+          3,
+          0.0,
+          0,
+          "inf",
+          "-inf",
+          7,
+          8
+         ]
+        ]
+       ],
+       "children": []
+      },
+      {
+       "name": "PolygonVertexIndex",
+       "props": [
+        [
+         "l",
+         [
+          0,
+          1,
+          2,
+          -4
+         ]
+        ]
+       ],
+       "children": []
+      },
+      {
+       "name": "Empty",
+       "props": [
+        [
+         "l",
+         []
+        ]
+       ],
+       "children": []
+      },
+      {
+       "name": "GeometryVersion",
+       "props": [
+        [
+         "L",
+         124
+        ]
+       ],
+       "children": []
+      },
+      {
+       "name": "LayerElementNormal",
+       "props": [
+        [
+         "L",
+         0
+        ]
+       ],
+       "children": [
+        {
+         "name": "Name",
+         "props": [
+          [
+           "S",
+           "51756f74652022696e736964652220616e64200a6c696e65"
+          ]
+         ],
+         "children": []
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Model",
+     "props": [
+      [
+       "L",
+       2349858
+      ],
+      [
+       "S",
+       "4d6f64656c3a3a43756265"
+      ],
+      [
+       "S",
+       "4d657368"
+      ]
+     ],
+     "children": [
+      {
+       "name": "Properties70",
+       "props": [],
+       "children": [
+        {
+         "name": "P",
+         "props": [
+          [
+           "S",
+           "4c636c205472616e736c6174696f6e"
+          ],
+          [
+           "S",
+           "4c636c205472616e736c6174696f6e"
+          ],
+          [
+           "S",
+           ""
+          ],
+          [
+           "S",
+           "41"
+          ],
+          [
+           "D",
+           1.5
+          ],
+          [
+           "L",
+           -2
+          ],
+          [
+           "D",
+           300.0
+          ]
+         ],
+         "children": []
+        },
+        {
+         "name": "P",
+         "props": [
+          [
+           "S",
+           "5669736962696c697479"
+          ],
+          [
+           "S",
+           "5669736962696c697479"
+          ],
+          [
+           "S",
+           ""
+          ],
+          [
+           "S",
+           "41"
+          ],
+          [
+           "L",
+           1
+          ]
+         ],
+         "children": []
+        },
+        {
+         "name": "P",
+         "props": [
+          [
+           "S",
+           "426967"
+          ],
+          [
+           "S",
+           "696e74"
+          ],
+          [
+           "S",
+           "496e7465676572"
+          ],
+          [
+           "S",
+           ""
+          ],
+          [
+           "L",
+           9223372036854775807
+          ]
+         ],
+         "children": []
+        }
+       ]
+      },
+      {
+       "name": "Shading",
+       "props": [
+        [
+         "C",
+         84
+        ]
+       ],
+       "children": []
+      },
+      {
+       "name": "Culling",
+       "props": [
+        [
+         "S",
+         "43756c6c696e674f6666"
+        ]
+       ],
+       "children": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Connections",
+   "props": [],
+   "children": [
+    {
+     "name": "C",
+     "props": [
+      [
+       "S",
+       "4f4f"
+      ],
+      [
+       "L",
+       2349858
+      ],
+      [
+       "L",
+       0
+      ]
+     ],
+     "children": []
+    },
+    {
+     "name": "C",
+     "props": [
+      [
+       "S",
+       "4f50"
+      ],
+      [
+       "L",
+       140371
+      ],
+      [
+       "L",
+       2349858
+      ],
+      [
+       "S",
+       "47656f6d65747279"
+      ]
+     ],
+     "children": []
+    }
+   ]
+  }
+ ]
+}

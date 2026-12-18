@@ -1,0 +1,442 @@
+{
+ "versions": [
+  6100
+ ],
+ "nodes": [
+  {
+   "name": "FBXHeaderExtension",
+   "props": [],
+   "children": [
+    {
+     "name": "FBXHeaderVersion",
+     "props": [
+      [
+       "L",
+       1003
+      ]
+     ],
+     "children": []
+    },
+    {
+     "name": "FBXVersion",
+     "props": [
+      [
+       "L",
+       6100
+      ]
+     ],
+     "children": []
+    }
+   ]
+  },
+  {
+   "name": "Objects",
+   "props": [],
+   "children": [
+    {
+     "name": "Model",
+     "props": [
+      [
+       "S",
+       "4d6f64656c3a3a43756265"
+      ],
+      [
+       "S",
+       "4d657368"
+      ]
+     ],
+     "children": [
+      {
+       "name": "Version",
+       "props": [
+        [
+         "L",
+         232
+        ]
+       ],
+       "children": []
+      },
+      {
+       "name": "Properties60",
+       "props": [],
+       "children": [
+        {
+         "name": "Property",
+         "props": [
+          [
+           "S",
+           "5175617465726e696f6e496e746572706f6c617465"
+          ],
+          [
+           "S",
+           "626f6f6c"
+          ],
+          [
+           "S",
+           ""
+          ],
+          [
+           "L",
+           0
+          ]
+         ],
+         "children": []
+        },
+        {
+         "name": "Property",
+         "props": [
+          [
+           "S",
+           "4c636c205472616e736c6174696f6e"
+          ],
+          [
+           "S",
+           "4c636c205472616e736c6174696f6e"
+          ],
+          [
+           "S",
+           "412b"
+          ],
+          [
+           "L",
+           0
+          ],
+          [
+           "L",
+           0
+          ],
+          [
+           "D",
+           -1.5
+          ]
+         ],
+         "children": []
+        }
+       ]
+      },
+      {
+       "name": "MultiLayer",
+       "props": [
+        [
+         "L",
+         0
+        ]
+       ],
+       "children": []
+      },
+      {
+       "name": "Shading",
+       "props": [
+        [
+         "C",
+         89
+        ]
+       ],
+       "children": []
+      },
+      {
+       "name": "Culling",
+       "props": [
+        [
+         "S",
+         "43756c6c696e674f6666"
+        ]
+       ],
+       "children": []
+      },
+      {
+       "name": "Vertices",
+       "props": [
+        [
+         "D",
+         1
+        ],
+        [
+         "D",
+         1
+        ],
+        [
+         "D",
+         -1
+        ],
+        [
+         "D",
+         1
+        ],
+        [
+         "D",
+         -1
+        ],
+        [
+         "D",
+         -1
+        ],
+        [
+         "D",
+         -1
+        ],
+        [
+         "D",
+         -1
+        ],
+        [
+         "D",
+         -1
+        ],
+        [
+         "D",
+         -1
+        ],
+        [
+         "D",
+         1
+        ],
+        [
+         "D",
+         -1
+        ]
+       ],
+       "children": []
+      },
+      {
+       "name": "PolygonVertexIndex",
+       "props": [
+        [
+         "L",
+         0
+        ],
+        [
+         "L",
+         1
+        ],
+        [
+         "L",
+         2
+        ],
+        [
+         "L",
+         -4
+        ],
+        [
+         "L",
+         4
+        ],
+        [
+         "L",
+         7
+        ],
+        [
+         "L",
+         6
+        ],
+        [
+         "L",
+         -6
+        ]
+       ],
+       "children": []
+      },
+      {
+       "name": "LayerElementUV",
+       "props": [
+        [
+         "L",
+         0
+        ]
+       ],
+       "children": [
+        {
+         "name": "UV",
+         "props": [
+          [
+           "D",
+           0.5
+          ],
+          [
+           "D",
+           0.25
+          ]
+         ],
+         "children": []
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Takes",
+   "props": [],
+   "children": [
+    {
+     "name": "Current",
+     "props": [
+      [
+       "S",
+       "54616b6520303031"
+      ]
+     ],
+     "children": []
+    },
+    {
+     "name": "Take",
+     "props": [
+      [
+       "S",
+       "54616b6520303031"
+      ]
+     ],
+     "children": [
+      {
+       "name": "FileName",
+       "props": [
+        [
+         "S",
+         "54616b655f3030312e74616b"
+        ]
+       ],
+       "children": []
+      },
+      {
+       "name": "LocalTime",
+       "props": [
+        [
+         "L",
+         0
+        ],
+        [
+         "L",
+         46186158000
+        ]
+       ],
+       "children": []
+      },
+      {
+       "name": "Model",
+       "props": [
+        [
+         "S",
+         "4d6f64656c3a3a43756265"
+        ]
+       ],
+       "children": [
+        {
+         "name": "Channel",
+         "props": [
+          [
+           "S",
+           "5472616e73666f726d"
+          ]
+         ],
+         "children": [
+          {
+           "name": "Channel",
+           "props": [
+            [
+             "S",
+             "54"
+            ]
+           ],
+           "children": [
+            {
+             "name": "Channel",
+             "props": [
+              [
+               "S",
+               "58"
+              ]
+             ],
+             "children": [
+              {
+               "name": "Default",
+               "props": [
+                [
+                 "L",
+                 0
+                ]
+               ],
+               "children": []
+              },
+              {
+               "name": "KeyVer",
+               "props": [
+                [
+                 "L",
+                 4005
+                ]
+               ],
+               "children": []
+              },
+              {
+               "name": "KeyCount",
+               "props": [
+                [
+                 "L",
+                 2
+                ]
+               ],
+               "children": []
+              },
+              {
+               "name": "Key",
+               "props": [
+                [
+                 "L",
+                 0
+                ],
+                [
+                 "L",
+                 0
+                ],
+                [
+                 "C",
+                 76
+                ],
+                [
+                 "L",
+                 46186158000
+                ],
+                [
+                 "D",
+                 1.5
+                ],
+                [
+                 "C",
+                 76
+                ]
+               ],
+               "children": []
+              },
+              {
+               "name": "Color",
+               "props": [
+                [
+                 "L",
+                 1
+                ],
+                [
+                 "L",
+                 0
+                ],
+                [
+                 "L",
+                 0
+                ]
+               ],
+               "children": []
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

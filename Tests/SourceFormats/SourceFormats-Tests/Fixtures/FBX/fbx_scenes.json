@@ -1,0 +1,38 @@
+{
+ "Assets/Scenes/Bistro/BistroExterior.fbx": {
+  "version": 7500,
+  "nodes": 112812,
+  "properties": 215965,
+  "crc32": 874429228
+ },
+ "Assets/Scenes/Bistro/BistroInterior.fbx": {
+  "version": 7500,
+  "nodes": 82802,
+  "properties": 143827,
+  "crc32": 1265692860
+ },
+ "Assets/Scenes/Bistro/BistroInterior_Wine.fbx": {
+  "version": 7500,
+  "nodes": 95142,
+  "properties": 167717,
+  "crc32": 2270193233
+ },
+ "Assets/Scenes/EmeraldSquare/EmeraldSquare_Day.fbx": {
+  "version": 7300,
+  "nodes": 389625,
+  "properties": 1248411,
+  "crc32": 4250578346
+ },
+ "Assets/Scenes/EmeraldSquare/EmeraldSquare_Dusk.fbx": {
+  "version": 7300,
+  "nodes": 390254,
+  "properties": 1249962,
+  "crc32": 915099910
+ },
+ "Assets/Scenes/SunTemple/SunTemple.fbx": {
+  "version": 7500,
+  "nodes": 38659,
+  "properties": 71402,
+  "crc32": 2620433826
+ }
+}

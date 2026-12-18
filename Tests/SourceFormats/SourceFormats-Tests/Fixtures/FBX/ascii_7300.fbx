@@ -1,0 +1,47 @@
+; FBX 7.3.0 project file
+; A hand-made file: every construct of version 7's text
+; ----------------------------------------------------
+
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7300
+	Creator: "Hand-made; with a semicolon"
+	SceneInfo: "GlobalInfo::SceneInfo", "UserData" {
+		Type: "UserData"
+	}
+}
+
+; Object definitions
+Objects:  {
+	Geometry: 140371, "Geometry::Cube", "Mesh" {
+		Vertices: *12 {
+			a: -1,-1,1.5,1e-005,
+-2.25e+002,3,0.0,-0,1.#INF,-1.#INF,7,8
+		}
+		PolygonVertexIndex: *4 {
+			a: 0,1,2,-4
+		}
+		Empty: *0 {
+			a:
+		}
+		GeometryVersion: 124
+		LayerElementNormal: 0 {
+			Name: "Quote &quot;inside&quot; and &lf;line"
+		}
+	}
+	Model: 2349858, "Model::Cube", "Mesh" {
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",1.5,-2,3e2
+			P: "Visibility", "Visibility", "", "A",1
+			P: "Big", "int", "Integer", "",9223372036854775807
+		}
+		Shading: T
+		Culling: "CullingOff"
+	}
+}
+
+Connections:  {
+	;Model::Cube, Model::RootNode
+	C: "OO",2349858,0
+	C: "OP",140371,2349858, "Geometry"
+}
