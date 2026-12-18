@@ -820,6 +820,35 @@ bool USD_Test()
         TEST_EXPECT(USD::Compose(GetFixturePath(TEXT("grammar.usda")), Stage, GrammarWarnings, Error) && HasWarning(GrammarWarnings, TEXT("heavy.usdc")));
     }
 
+    TEST_SECTION(TEXT("USDZ packages: their files in the archive's order, the first the root layer, layers and assets inside them anchored there"));
+    {
+        FUSDZPackage Package;
+        FString      Error;
+        TEST_EXPECT(Package.Open(GetFixturePath(TEXT("package.usdz")), Error) && Package.GetEntries().Size() == 3);
+        TEST_EXPECT(Package.GetRootLayer() && Package.GetRootLayer()->Name == TEXT("model.usda"));
+
+        const FUSDZEntry* Texture = Package.Find(FString(TEXT("Textures/Checker.png")));
+        TArray<uint8>     Bytes;
+        TEST_EXPECT(Texture && Texture->Size == 75 && Package.Read(*Texture, Bytes) && Bytes.Size() == 75 && Bytes[1] == 'P' && Bytes[2] == 'N' && Bytes[3] == 'G');
+
+        FString PackagePath;
+        FString Inner;
+        TEST_EXPECT(USD::SplitPackagePath(FString(TEXT("C:/Cars/Car.usdz[Textures/Paint.png]")), PackagePath, Inner) && PackagePath == TEXT("C:/Cars/Car.usdz") && Inner == TEXT("Textures/Paint.png"));
+        TEST_EXPECT(USD::SplitPackagePath(FString(TEXT("C:/Cars/Car.usdz")), PackagePath, Inner) && Inner.IsEmpty() && !USD::SplitPackagePath(FString(TEXT("C:/Cars/Car.usda")), PackagePath, Inner));
+
+        // The package composes from its root layer, the layer it references in a folder of its own included
+        FUSDLayer       Stage;
+        TArray<FString> Warnings;
+        TEST_EXPECT(USD::Compose(GetFixturePath(TEXT("package.usdz")), Stage, Warnings, Error) && Warnings.IsEmpty());
+        TEST_EXPECT(USD::FindSpec(Stage, FString(TEXT("/Model/Quad"))) && FindValue(Stage, TEXT("/Model/Attached.xformOp:translate"), TEXT("default")));
+        const FUSDValue* File = FindValue(Stage, TEXT("/Model/Looks/Checker/Image.inputs:file"), TEXT("default"));
+        TEST_EXPECT(File && !File->Strings.IsEmpty() && File->Strings[0].EndsWith(TEXT("package.usdz[textures/checker.png]")));
+
+        // A package whose files are compressed isn't one USDZ allows
+        FUSDZPackage Compressed;
+        TEST_EXPECT(!Compressed.Open(GetFixturePath(TEXT("compressed.usdz")), Error) && Error.Contains(TEXT("model.usda")) && Error.Contains(TEXT("compressed")));
+    }
+
     TEST_SECTION(TEXT("Composition as Pcp indexes it: specializes, classes implied across references, local classes, internal references, rates, relocates"));
     {
         // A referenced asset's own opinions beat the stage's on a class it specializes, but not on one it inherits; a target the

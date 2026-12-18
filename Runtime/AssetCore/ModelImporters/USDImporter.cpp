@@ -1499,7 +1499,9 @@ private:
     // A file found whatever the case of its name, as JungleRuins names one texture in a different case than the file on disk
     FString ResolveFile(const FString& Path)
     {
-        if (FPlatformFile::IsFile(*Path))
+        FString Package;
+        FString Inner;
+        if (FPlatformFile::IsFile(*Path) || (USD::SplitPackagePath(Path, Package, Inner) && !Inner.IsEmpty()))
         {
             return Path;
         }
@@ -1549,6 +1551,26 @@ private:
         FImportTexture Texture;
         Texture.SourcePath = Resolved;
         Texture.bLinear    = bLinear;
+
+        // An image in a USDZ package is carried in the scene, named as though it lay beside the package
+        FString Package;
+        FString Inner;
+        if (USD::SplitPackagePath(Resolved, Package, Inner) && !Inner.IsEmpty())
+        {
+            const FUSDZPackage* Opened = OpenPackage(Package);
+            const FUSDZEntry*   Entry  = Opened ? Opened->Find(Inner) : nullptr;
+            if (Entry)
+            {
+                Opened->Read(*Entry, Texture.EmbeddedData);
+            }
+            else
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' isn't in its package, so it's left out"), *Resolved));
+            }
+
+            Texture.SourcePath = File::CombinePath(File::GetDirectoryOf(Package), Inner);
+        }
+
         TextureIndices.Add(Resolved, Scene.Textures.Size());
         Scene.Textures.Add(::Move(Texture));
         return Scene.Textures.Size() - 1;
@@ -1785,10 +1807,30 @@ private:
 
     // Maps the layers don't name but that lie beside the base colour with the same stem and a known suffix, such as JungleRuins'
     // _Translucency maps, which UsdPreviewSurface has no input for
+    const FUSDZPackage* OpenPackage(const FString& Path)
+    {
+        if (const TSharedPtr<FUSDZPackage>* Existing = Packages.Find(Path))
+        {
+            return Existing->Get();
+        }
+
+        TSharedPtr<FUSDZPackage> Package = MakeSharedPtr<FUSDZPackage>();
+        FString PackageError;
+        if (!Package->Open(Path, PackageError))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' can't be read: %s"), *Path, *PackageError));
+            Package = nullptr;
+        }
+
+        Packages.Add(Path, Package);
+        return Package.Get();
+    }
+
+    // Companion maps are looked for beside a base colour on disk, not inside a package
     void FindCompanionMaps(FImportMaterial& Material)
     {
         const int32 Diffuse = Material.Textures[EMaterialTexture::Diffuse];
-        if (Diffuse < 0)
+        if (Diffuse < 0 || !Scene.Textures[Diffuse].EmbeddedData.IsEmpty())
         {
             return;
         }
@@ -1864,9 +1906,10 @@ private:
     double     MetersPerUnit = DefaultMetersPerUnit;
     bool       bUpright      = true;
 
-    TMap<FString, FUSDMaterialEntry> Materials;
-    TMap<FString, int32>             TextureIndices;
-    TMap<FString, TArray<FString>>   DirectoryFiles;
+    TMap<FString, FUSDMaterialEntry>        Materials;
+    TMap<FString, int32>                    TextureIndices;
+    TMap<FString, TArray<FString>>          DirectoryFiles;
+    TMap<FString, TSharedPtr<FUSDZPackage>> Packages;
 
     /** @brief The materials that wrap a texture other than by repeating it, by wrap mode, for one warning per mode */
     TMap<FString, TArray<FString>> WrappingMaterials;
@@ -1940,12 +1983,6 @@ bool FUSDConverter::Convert(FString& OutError)
 bool FUSDImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError)
 {
     const FString Filename = File::NormalizePath(FString(InFilename));
-    if (File::ExtractExtension(Filename).Equals(TEXT(".usdz"), EStringCaseType::NoCase))
-    {
-        OutError = FString::Printf(TEXT("'%s' is a USDZ package, which a later step reads; extract it and import its layer"), *Filename);
-        return false;
-    }
-
     FUSDLayer       Stage;
     TArray<FString> Warnings;
     FString         Error;

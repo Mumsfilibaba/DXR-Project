@@ -1239,11 +1239,56 @@ static bool IsDictionaryLess(const std::string& Left, const std::string& Right)
 
 // An asset path made absolute against the layer that authored it, as OpenUSD anchors them when it flattens: one starting ./ or ../ always,
 // another relative one only when the file is there, and absolute paths and URIs as they are
+// A path inside a package with its "." and ".." steps resolved
+static FString NormalizeInnerPath(const FString& Path)
+{
+    TArray<FString> Parts;
+    int32 Start = 0;
+    for (int32 Index = 0; Index <= Path.Length(); ++Index)
+    {
+        if (Index == Path.Length() || Path[Index] == '/' || Path[Index] == '\\')
+        {
+            const FString Part = Path.SubString(Start, Index - Start);
+            if (Part == TEXT(".."))
+            {
+                if (!Parts.IsEmpty())
+                {
+                    Parts.Pop();
+                }
+            }
+            else if (!Part.IsEmpty() && Part != TEXT("."))
+            {
+                Parts.Add(Part);
+            }
+
+            Start = Index + 1;
+        }
+    }
+
+    FString Result;
+    for (const FString& Part : Parts)
+    {
+        Result += (Result.IsEmpty() ? FString() : FString(TEXT("/"))) + Part;
+    }
+
+    return Result;
+}
+
+// An asset path a layer authors made absolute as SdfComputeAssetPathRelativeToLayer makes it: beside the layer, or for a layer in a
+// package, inside the package beside it
 static FString AnchorAssetPath(const FString& Path, const FString& LayerPath)
 {
     if (Path.IsEmpty() || File::IsAbsolutePath(Path) || Path.Contains(TEXT("://")))
     {
         return Path;
+    }
+
+    FString Package;
+    FString Inner;
+    if (USD::SplitPackagePath(LayerPath, Package, Inner) && !Inner.IsEmpty())
+    {
+        const int32 Slash = Inner.FindLast(TEXT("/"));
+        return Package + TEXT("[") + NormalizeInnerPath((Slash >= 0 ? Inner.SubString(0, Slash + 1) : FString()) + Path) + TEXT("]");
     }
 
     const FString Anchored = File::NormalizePath(File::CombinePath(File::GetDirectoryOf(LayerPath), Path));
@@ -2157,23 +2202,57 @@ private:
     }
 
     // A layer read once and shared by every arc that reaches it, by its normalized absolute path
+    // A layer read once and shared by every arc that reaches it, by its normalized absolute path; a package's path names its root layer,
+    // and a package-relative path a layer inside it
     int32 LoadLayer(const FString& Path)
     {
-        const FString Normalized = File::NormalizePath(File::MakeAbsolute(Path));
+        FString    Package;
+        FString    Inner;
+        const bool bPackaged  = USD::SplitPackagePath(Path, Package, Inner);
+        FString    Normalized = File::NormalizePath(File::MakeAbsolute(bPackaged ? Package : Path));
+        const FUSDZPackage* Opened = nullptr;
+        if (bPackaged)
+        {
+            Opened = OpenPackage(Normalized);
+            const FUSDZEntry* Root = Opened ? Opened->GetRootLayer() : nullptr;
+            if (Opened && Inner.IsEmpty() && !Root)
+            {
+                Warn(FString::Printf(TEXT("%s doesn't start with a USD layer, so it has no root layer"), *Normalized));
+            }
+
+            Inner      = Inner.IsEmpty() && Root ? Root->Name : NormalizeInnerPath(Inner);
+            Normalized = Normalized + TEXT("[") + Inner + TEXT("]");
+        }
+
         if (const int32* Existing = LayerIndices.Find(Normalized))
         {
             return *Existing;
         }
 
         TArray<uint8> Bytes;
-        TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Normalized);
-        FUSDLayer Layer;
-        FString   LayerError;
-        if (!FileHandle || !File::ReadFile(FileHandle.Get(), Bytes))
+        FUSDLayer     Layer;
+        FString       LayerError;
+        if (bPackaged)
         {
-            LayerIndices.Add(Normalized, -1);
-            Warn(FString::Printf(TEXT("%s can't be opened"), *Normalized));
-            return -1;
+            const FUSDZEntry* Entry = Opened ? Opened->Find(Inner) : nullptr;
+            if (!Entry)
+            {
+                LayerIndices.Add(Normalized, -1);
+                Warn(FString::Printf(TEXT("%s can't be opened"), *Normalized));
+                return -1;
+            }
+
+            Opened->Read(*Entry, Bytes);
+        }
+        else
+        {
+            TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Normalized);
+            if (!FileHandle || !File::ReadFile(FileHandle.Get(), Bytes))
+            {
+                LayerIndices.Add(Normalized, -1);
+                Warn(FString::Printf(TEXT("%s can't be opened"), *Normalized));
+                return -1;
+            }
         }
 
         if (!USD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), Layer, LayerError))
@@ -2189,8 +2268,34 @@ private:
         return LayerPaths.Size() - 1;
     }
 
+    const FUSDZPackage* OpenPackage(const FString& Path)
+    {
+        if (const TSharedPtr<FUSDZPackage>* Existing = Packages.Find(Path))
+        {
+            return Existing->Get();
+        }
+
+        TSharedPtr<FUSDZPackage> Package = MakeSharedPtr<FUSDZPackage>();
+        FString PackageError;
+        if (!Package->Open(Path, PackageError))
+        {
+            Warn(FString::Printf(TEXT("%s can't be read as a USDZ package: %s"), *Path, *PackageError));
+            Package = nullptr;
+        }
+
+        Packages.Add(Path, Package);
+        return Package.Get();
+    }
+
     FString ResolveAssetPath(int32 AnchorLayer, const FString& Asset) const
     {
+        FString Package;
+        FString Inner;
+        if (!File::IsAbsolutePath(Asset) && USD::SplitPackagePath(LayerPaths[AnchorLayer], Package, Inner) && !Inner.IsEmpty())
+        {
+            return AnchorAssetPath(Asset, LayerPaths[AnchorLayer]);
+        }
+
         return File::IsAbsolutePath(Asset) ? Asset : File::CombinePath(File::GetDirectoryOf(LayerPaths[AnchorLayer]), Asset);
     }
 
@@ -4726,11 +4831,12 @@ private:
     TArray<FString>&          Warnings;
     FString                   Error;
 
-    TArray<FString>               LayerPaths;
-    TArray<TSharedPtr<FUSDLayer>> Layers;
-    TMap<FString, int32>          LayerIndices;
-    TArray<FUSDLayerStack>        Stacks;
-    TMap<int32, int32>            StackIndices;
+    TArray<FString>                         LayerPaths;
+    TArray<TSharedPtr<FUSDLayer>>           Layers;
+    TMap<FString, TSharedPtr<FUSDZPackage>> Packages;
+    TMap<FString, int32>                    LayerIndices;
+    TArray<FUSDLayerStack>                  Stacks;
+    TMap<int32, int32>                      StackIndices;
 };
 
 bool FUSDComposer::Compose(const FString& RootPath, FString& OutError)

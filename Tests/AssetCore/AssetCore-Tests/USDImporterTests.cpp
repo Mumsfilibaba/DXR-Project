@@ -878,11 +878,18 @@ def Xform "Rig"
         }
     }
 
-    TEST_SECTION(TEXT("A USDZ package is refused by name until its step"));
+    TEST_SECTION(TEXT("A USDZ package imports from its root layer, the images inside it carried in the scene as though they lay beside it"));
     {
-        FImportScene Scene;
-        FString      Error;
-        TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/package.usdz")), EMeshImportFlags::Default, Scene, Error) && Error.Contains(TEXT("USDZ")));
+        FImportScene  Scene;
+        FString       Error;
+        const FString Package = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/package.usdz");
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Package), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(Scene.Meshes.Size() == 1 && Scene.Materials.Size() == 1 && Scene.Textures.Size() == 1);
+        TEST_EXPECT(Scene.Textures[0].EmbeddedData.Size() == 75 && Scene.Textures[0].SourcePath.EndsWith(TEXT("Fixtures/USD/textures/checker.png")));
+        TEST_EXPECT(Scene.Materials[0].Textures[EMaterialTexture::Diffuse] == 0 && FindNode(Scene, TEXT("Attached")) >= 0);
+        TEST_EXPECT(IsNear(Scene.Nodes[FindNode(Scene, TEXT("Attached"))].LocalTransform.GetTranslation().Z, -2.0f));
+
+        TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/missing.usdz")), EMeshImportFlags::Default, Scene, Error));
         TEST_EXPECT(Importer.MatchExtenstion(FStringView(FString(TEXT("a.usdc")))) && Importer.MatchExtenstion(FStringView(FString(TEXT("b.USD")))) && !Importer.MatchExtenstion(FStringView(FString(TEXT("c.fbx")))));
     }
 

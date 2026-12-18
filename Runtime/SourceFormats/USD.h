@@ -212,6 +212,46 @@ struct FUSDLayer
     TMap<FString, int32> SpecIndices;
 };
 
+struct FUSDZEntry
+{
+    /** @brief The file's path inside the package, such as "Textures/Paint.png" */
+    FString Name;
+
+    /** @brief Where the file's bytes start in the package and how many there are, stored as USDZ requires */
+    uint64  Offset = 0;
+    uint64  Size   = 0;
+};
+
+// A USDZ package: a zip archive of uncompressed files, the first of them its root layer, read whole and kept to read files from
+class SOURCEFORMATS_API FUSDZPackage
+{
+public:
+    /** @brief Read the package at Path and its directory; a compressed or encrypted file, which USDZ doesn't allow, is refused by name */
+    bool Open(const FString& Path, FString& OutError);
+
+    /** @brief The same from bytes already read */
+    bool Open(TArray<uint8>&& InBytes, FString& OutError);
+
+    /** @return Returns the file at Name inside the package, matched exactly or else ignoring case, or nullptr */
+    NODISCARD const FUSDZEntry* Find(const FString& Name) const;
+
+    /** @brief Copy a file's bytes out of the package */
+    bool Read(const FUSDZEntry& Entry, TArray<uint8>& OutBytes) const;
+
+    /** @return Returns the package's root layer, its first file, or nullptr when that isn't a USD layer */
+    NODISCARD const FUSDZEntry* GetRootLayer() const;
+
+    /** @return Returns every file in the package in the archive's order */
+    FORCEINLINE const TArray<FUSDZEntry>& GetEntries() const
+    {
+        return Entries;
+    }
+
+private:
+    TArray<uint8>      Bytes;
+    TArray<FUSDZEntry> Entries;
+};
+
 struct FUSDComposeOptions
 {
     /** @brief A selection for each variant set by its name, which wins over the selections the stage authors for a set of that name */
@@ -228,6 +268,15 @@ struct SOURCEFORMATS_API USD
 
     /** @return Returns true when the bytes start with the crate format's identifier, PXR-USDC */
     NODISCARD static bool IsUSDC(const uint8* Data, uint64 Size);
+
+    /** @return Returns true when the bytes start as a zip archive's do, as a USDZ package's do */
+    NODISCARD static bool IsUSDZ(const uint8* Data, uint64 Size);
+
+    /**
+     * @brief Split a package-relative path such as "Car.usdz[Textures/Paint.png]" into the package's path and the path inside it; a
+     * package's own path splits with an empty inner path. False for a path that isn't in or of a package
+     */
+    static bool SplitPackagePath(const FString& Path, FString& OutPackage, FString& OutInner);
 
     /** @brief Read a layer in whichever of the two formats it's in */
     static bool Read(const uint8* Data, uint64 Size, FUSDLayer& OutLayer, FString& OutError);
