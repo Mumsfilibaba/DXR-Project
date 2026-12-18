@@ -350,8 +350,13 @@ private:
     TArray<FUSDZEntry> Entries;
 };
 
+class FMaterialXDocument;
+
 struct FUSDComposeOptions
 {
+    /** @brief MaterialX's standard libraries, which a .mtlx layer's nodes are matched to their definitions in, as usdMtlx matches them */
+    const FMaterialXDocument* MaterialXLibrary = nullptr;
+
     /** @brief A selection for each variant set by its name, which wins over the selections the stage authors for a set of that name */
     TMap<FString, FString> VariantSelections;
 
@@ -423,6 +428,13 @@ struct SOURCEFORMATS_API USD
 
     /** @brief Compose with no variant selections or fallbacks of the import's own */
     static bool Compose(const FString& RootPath, FUSDLayer& OutStage, TArray<FString>& OutWarnings, FString& OutError);
+
+    /**
+     * @brief Read a MaterialX document into a layer as usdMtlx's file format does: materials under /MaterialX/Materials referencing their
+     * shaders in /MaterialX/Shaders, node graphs in /MaterialX/NodeGraphs referenced where they're connected, collections, material variants,
+     * and looks as the LookVariant set of /ModelRoot; nodes matched to definitions in the document and then the standard library
+     */
+    static bool ReadMaterialX(const FMaterialXDocument& Document, const FMaterialXDocument* StandardLibrary, FUSDLayer& OutLayer, TArray<FString>& OutWarnings);
 
     NODISCARD static const FUSDSpec* FindSpec(const FUSDLayer& Layer, const FString& Path);
 

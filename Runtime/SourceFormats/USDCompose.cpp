@@ -4,6 +4,7 @@
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Tasks/TaskGraph.h"
 #include "Core/Tasks/Tasks.h"
+#include "SourceFormats/MaterialX.h"
 #include "SourceFormats/USDPathExpression.h"
 #include "SourceFormats/USDSchemas.h"
 #include "SourceFormats/USDValues.h"
@@ -2259,7 +2260,31 @@ private:
             }
         }
 
-        if (!USD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), Layer, LayerError))
+        // A .mtlx file is a layer through usdMtlx's file format
+        const bool bMaterialX = File::ExtractExtension(bPackaged ? Inner : Normalized).Equals(TEXT(".mtlx"), EStringCaseType::NoCase);
+        bool bRead = false;
+        if (bMaterialX)
+        {
+            FMaterialXDocument Document;
+            bRead = bPackaged ? FMaterialXDocument::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), TArray<FString>(), Document, LayerError)
+                              : FMaterialXDocument::ReadFile(Normalized, TArray<FString>(), Document, LayerError);
+            if (bRead)
+            {
+                Document.FlattenFilenames();
+                TArray<FString> MaterialXWarnings;
+                USD::ReadMaterialX(Document, Options.MaterialXLibrary, Layer, MaterialXWarnings);
+                for (const FString& Warning : MaterialXWarnings)
+                {
+                    Warn(FString::Printf(TEXT("%s: %s"), *Normalized, *Warning));
+                }
+            }
+        }
+        else
+        {
+            bRead = USD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), Layer, LayerError);
+        }
+
+        if (!bRead)
         {
             LayerIndices.Add(Normalized, -1);
             Warn(FString::Printf(TEXT("%s can't be read: %s"), *Normalized, *LayerError));

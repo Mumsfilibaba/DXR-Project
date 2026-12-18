@@ -909,7 +909,7 @@ const FString& FMaterialXElement::GetType() const
     return GetAttribute(TEXT("type"));
 }
 
-FString FMaterialXElement::GetResolvedValueString() const
+FString FMaterialXElement::GetResolvedValueString(bool bFilePrefix) const
 {
     const FString& Type = GetType();
     const bool bFilename = Type == TEXT("filename");
@@ -960,7 +960,7 @@ FString FMaterialXElement::GetResolvedValueString() const
         Value = FMaterialXStrings::Replace(Value, Keys[Index], Values[Index]);
     }
 
-    return GetActiveFilePrefix() + Value;
+    return bFilePrefix ? GetActiveFilePrefix() + Value : Value;
 }
 
 FMaterialXElement* FMaterialXElement::GetConnectedNode() const
@@ -1430,6 +1430,27 @@ bool FMaterialXDocument::ImportLibrary(const FMaterialXDocument& Library, FStrin
     }
 
     return true;
+}
+
+void FMaterialXDocument::FlattenFilenames()
+{
+    for (FMaterialXTreeWalk Walk(Root.Get()); FMaterialXElement* Element = Walk.Get(); Walk.Next())
+    {
+        const FString Value = Element->GetValueString();
+        if (!Element->IsValueElement() || Element->GetType() != TEXT("filename") || Value.IsEmpty())
+        {
+            continue;
+        }
+
+        // FilePath's absolute paths in Windows' format, which MaterialX parses paths in there: a drive or a network share
+        const bool bAbsolute = (Value.Length() > 1 && Value[1] == ':') || Value.StartsWith(TEXT("\\\\"));
+        Element->SetAttribute(TEXT("value"), Element->GetResolvedValueString(!bAbsolute));
+    }
+
+    for (FMaterialXTreeWalk Walk(Root.Get()); FMaterialXElement* Element = Walk.Get(); Walk.Next())
+    {
+        Element->RemoveAttribute(TEXT("fileprefix"));
+    }
 }
 
 TArray<FMaterialXElement*> FMaterialXDocument::GetMatchingNodeDefs(const FString& NodeName) const

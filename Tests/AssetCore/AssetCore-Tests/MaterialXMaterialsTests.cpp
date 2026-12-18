@@ -350,6 +350,31 @@ bool MaterialXMaterials_Test()
         TEST_EXPECT(HasSceneWarning(Scene, TEXT("'Unknown' reads ND_my_custom_thing from /World/Materials/Unknown/Custom, which isn't a MaterialX node definition")));
     }
 
+    TEST_SECTION(TEXT("A .mtlx file a stage references, read as a layer as usdMtlx reads one, its materials bound and converted"));
+    {
+        FUSDImporter Importer;
+        FImportScene Scene;
+        const FString Fixture = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/materialx_reference.usda");
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixture), EMeshImportFlags::Default, Scene, Error));
+
+        const int32 Wood = FindSceneMaterial(Scene, TEXT("M_Wood"));
+        TEST_EXPECT(Wood >= 0);
+        if (Wood >= 0)
+        {
+            const FImportMaterial& Material = Scene.Materials[Wood];
+            const int32 Color = Material.Textures[EMaterialTexture::Diffuse];
+            const int32 Rough = Material.Textures[EMaterialTexture::Roughness];
+            TEST_EXPECT(Color >= 0 && Scene.Textures[Color].SourcePath.EndsWith(TEXT("textures/wood_color.png")) && !Scene.Textures[Color].bLinear);
+            TEST_EXPECT(Rough >= 0 && Scene.Textures[Rough].SourcePath.EndsWith(TEXT("textures/wood_rough.png")) && Scene.Textures[Rough].bLinear);
+            TEST_EXPECT(IsRoute(Material, EMaterialScalar::Roughness, EMaterialTexture::Roughness, ETextureChannel::R) && IsNear(Material.Metallic, 0.1f));
+            TEST_EXPECT(HasSceneWarning(Scene, TEXT("'M_Wood' reads a texture with the clamp address mode")));
+        }
+
+        const int32 Gltf = FindSceneMaterial(Scene, TEXT("M_Gltf"));
+        TEST_EXPECT(Gltf >= 0 && IsNear(Scene.Materials[Gltf].Diffuse.X, 0.5f) && IsNear(Scene.Materials[Gltf].Metallic, 1.0f) && IsNear(Scene.Materials[Gltf].Roughness, 1.0f));
+        TEST_EXPECT(Scene.Meshes.Size() == 2);
+    }
+
     TEST_SECTION(TEXT("Imported as assets: a material and its texture, no mesh, the included library a companion file"));
     {
         const FString Root = File::MakeAbsolute(TEXT("MaterialXMaterialsTests.Scratch"));

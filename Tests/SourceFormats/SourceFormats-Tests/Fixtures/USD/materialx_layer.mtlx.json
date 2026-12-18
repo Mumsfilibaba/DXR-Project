@@ -1,0 +1,5662 @@
+{
+ "/": {
+  "fields": {
+   "colorConfiguration": {
+    "asset": "config.ocio"
+   },
+   "colorManagementSystem": "ocio",
+   "customLayerData": {
+    "dict": {
+     "colorSpace": "lin_rec709"
+    }
+   },
+   "primChildren": [
+    "MaterialX",
+    "ModelRoot"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/MaterialX": {
+  "fields": {
+   "primChildren": [
+    "NodeGraphs",
+    "Materials",
+    "Shaders",
+    "Collections",
+    "Looks"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Collections": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      "CollectionAPI:tables",
+      "CollectionAPI:furniture",
+      "CollectionAPI:geom_1",
+      "CollectionAPI:geom_2"
+     ]
+    }
+   },
+   "properties": [
+    "collection:tables:includes",
+    "collection:tables:excludes",
+    "collection:furniture:includes",
+    "collection:geom_1:includes",
+    "collection:geom_2:includes"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Collections.collection:furniture:includes": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "path": "/MaterialX/Collections.collection:tables"
+      },
+      {
+       "path": "/MaterialX/Collections/Chair"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/MaterialX/Collections.collection:furniture:includes[/MaterialX/Collections.collection:tables]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Collections.collection:furniture:includes[/MaterialX/Collections/Chair]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Collections.collection:geom_1:includes": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "path": "/MaterialX/Collections/Room/Floor"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/MaterialX/Collections.collection:geom_1:includes[/MaterialX/Collections/Room/Floor]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Collections.collection:geom_2:includes": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "path": "/MaterialX/Collections/Lamp"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/MaterialX/Collections.collection:geom_2:includes[/MaterialX/Collections/Lamp]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Collections.collection:tables:excludes": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "path": "/MaterialX/Collections/Room/Desk/Legs"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/MaterialX/Collections.collection:tables:excludes[/MaterialX/Collections/Room/Desk/Legs]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Collections.collection:tables:includes": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "path": "/MaterialX/Collections/Room/Table"
+      },
+      {
+       "path": "/MaterialX/Collections/Room/Desk"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/MaterialX/Collections.collection:tables:includes[/MaterialX/Collections/Room/Desk]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Collections.collection:tables:includes[/MaterialX/Collections/Room/Table]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Looks": {
+  "fields": {
+   "primChildren": [
+    "day",
+    "night"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Looks/day": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      "MaterialBindingAPI"
+     ]
+    }
+   },
+   "primChildren": [
+    "Materials"
+   ],
+   "properties": [
+    "material:binding:collection:wood",
+    "material:binding:collection:floor"
+   ],
+   "propertyOrder": [
+    "material:binding:collection:wood",
+    "material:binding:collection:floor"
+   ],
+   "references": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "reference": {
+        "asset": "",
+        "offset": 0.0,
+        "prim": "/MaterialX/Collections",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Looks/day.material:binding:collection:floor": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Looks/day.collection:geom_1"
+      },
+      {
+       "path": "/MaterialX/Looks/day/Materials/floor"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/MaterialX/Looks/day.material:binding:collection:floor[/MaterialX/Looks/day.collection:geom_1]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Looks/day.material:binding:collection:floor[/MaterialX/Looks/day/Materials/floor]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Looks/day.material:binding:collection:wood": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Looks/day.collection:furniture"
+      },
+      {
+       "path": "/MaterialX/Looks/day/Materials/wood"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/MaterialX/Looks/day.material:binding:collection:wood[/MaterialX/Looks/day.collection:furniture]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Looks/day.material:binding:collection:wood[/MaterialX/Looks/day/Materials/wood]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Looks/day/Materials": {
+  "fields": {
+   "primChildren": [
+    "wood",
+    "floor"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Looks/day/Materials/floor": {
+  "fields": {
+   "references": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "reference": {
+        "asset": "",
+        "offset": 0.0,
+        "prim": "/MaterialX/Materials/M_Stained",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Looks/day/Materials/wood": {
+  "fields": {
+   "references": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "reference": {
+        "asset": "",
+        "offset": 0.0,
+        "prim": "/MaterialX/Materials/M_Wood",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "variantSelection": {
+    "dict": {
+     "finish": "gloss"
+    }
+   }
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Looks/night": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      "MaterialBindingAPI"
+     ]
+    }
+   },
+   "primChildren": [
+    "Materials"
+   ],
+   "properties": [
+    "material:binding:collection:wood_1"
+   ],
+   "propertyOrder": [
+    "material:binding:collection:wood_1",
+    "material:binding:collection:wood",
+    "material:binding:collection:floor"
+   ],
+   "references": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "reference": {
+        "asset": "",
+        "offset": 0.0,
+        "prim": "/MaterialX/Looks/day",
+        "scale": 1.0
+       }
+      },
+      {
+       "reference": {
+        "asset": "",
+        "offset": 0.0,
+        "prim": "/MaterialX/Collections",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Looks/night.material:binding:collection:wood_1": {
+  "fields": {
+   "custom": false,
+   "targetPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Looks/night.collection:geom_2"
+      },
+      {
+       "path": "/MaterialX/Looks/night/Materials/wood_1"
+      }
+     ]
+    }
+   },
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "relationship"
+ },
+ "/MaterialX/Looks/night.material:binding:collection:wood_1[/MaterialX/Looks/night.collection:geom_2]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Looks/night.material:binding:collection:wood_1[/MaterialX/Looks/night/Materials/wood_1]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Looks/night/Materials": {
+  "fields": {
+   "primChildren": [
+    "wood_1"
+   ],
+   "specifier": {
+    "enum": "SpecifierOver"
+   }
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Looks/night/Materials/wood_1": {
+  "fields": {
+   "references": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "reference": {
+        "asset": "",
+        "offset": 0.0,
+        "prim": "/MaterialX/Materials/M_Gltf",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Materials": {
+  "fields": {
+   "primChildren": [
+    "M_Wood",
+    "M_Stained",
+    "M_Gltf"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Materials/M_Gltf": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      "MaterialXConfigAPI"
+     ]
+    }
+   },
+   "primChildren": [
+    "SR_gltf"
+   ],
+   "properties": [
+    "config:mtlx:version",
+    "inputs:base_color",
+    "inputs:metallic",
+    "inputs:roughness",
+    "inputs:normal",
+    "inputs:tangent",
+    "inputs:occlusion",
+    "inputs:transmission",
+    "inputs:specular",
+    "inputs:specular_color",
+    "inputs:ior",
+    "inputs:alpha",
+    "inputs:alpha_mode",
+    "inputs:alpha_cutoff",
+    "inputs:iridescence",
+    "inputs:iridescence_ior",
+    "inputs:iridescence_thickness",
+    "inputs:sheen_color",
+    "inputs:sheen_roughness",
+    "inputs:clearcoat",
+    "inputs:clearcoat_roughness",
+    "inputs:clearcoat_normal",
+    "inputs:emissive",
+    "inputs:emissive_strength",
+    "inputs:thickness",
+    "inputs:attenuation_distance",
+    "inputs:attenuation_color",
+    "inputs:anisotropy_strength",
+    "inputs:anisotropy_rotation",
+    "outputs:mtlx:surface"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Material"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Materials/M_Gltf.config:mtlx:version": {
+  "fields": {
+   "custom": false,
+   "default": "1.39",
+   "typeName": "string",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:alpha": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:alpha_cutoff": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:alpha_mode": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:anisotropy_rotation": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:anisotropy_strength": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:attenuation_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:attenuation_distance": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:base_color": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.5,
+    0.5,
+    0.5
+   ],
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:clearcoat": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:clearcoat_normal": {
+  "fields": {
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:clearcoat_roughness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:emissive": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:emissive_strength": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:ior": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:iridescence": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:iridescence_ior": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:iridescence_thickness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:metallic": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:normal": {
+  "fields": {
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:occlusion": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:roughness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:sheen_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:sheen_roughness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:specular": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:specular_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:tangent": {
+  "fields": {
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:thickness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.inputs:transmission": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.outputs:mtlx:surface": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf/SR_gltf.outputs:surface"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf.outputs:mtlx:surface[/MaterialX/Materials/M_Gltf/SR_gltf.outputs:surface]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf": {
+  "fields": {
+   "properties": [
+    "inputs:base_color",
+    "inputs:metallic",
+    "inputs:roughness",
+    "inputs:normal",
+    "inputs:tangent",
+    "inputs:occlusion",
+    "inputs:transmission",
+    "inputs:specular",
+    "inputs:specular_color",
+    "inputs:ior",
+    "inputs:alpha",
+    "inputs:alpha_mode",
+    "inputs:alpha_cutoff",
+    "inputs:iridescence",
+    "inputs:iridescence_ior",
+    "inputs:iridescence_thickness",
+    "inputs:sheen_color",
+    "inputs:sheen_roughness",
+    "inputs:clearcoat",
+    "inputs:clearcoat_roughness",
+    "inputs:clearcoat_normal",
+    "inputs:emissive",
+    "inputs:emissive_strength",
+    "inputs:thickness",
+    "inputs:attenuation_distance",
+    "inputs:attenuation_color",
+    "inputs:anisotropy_strength",
+    "inputs:anisotropy_rotation"
+   ],
+   "references": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "reference": {
+        "asset": "",
+        "offset": 0.0,
+        "prim": "/MaterialX/Shaders/SR_gltf",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:alpha": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:alpha"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:alpha[/MaterialX/Materials/M_Gltf.inputs:alpha]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:alpha_cutoff": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:alpha_cutoff"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:alpha_cutoff[/MaterialX/Materials/M_Gltf.inputs:alpha_cutoff]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:alpha_mode": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:alpha_mode"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:alpha_mode[/MaterialX/Materials/M_Gltf.inputs:alpha_mode]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:anisotropy_rotation": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:anisotropy_rotation"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:anisotropy_rotation[/MaterialX/Materials/M_Gltf.inputs:anisotropy_rotation]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:anisotropy_strength": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:anisotropy_strength"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:anisotropy_strength[/MaterialX/Materials/M_Gltf.inputs:anisotropy_strength]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:attenuation_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:attenuation_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:attenuation_color[/MaterialX/Materials/M_Gltf.inputs:attenuation_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:attenuation_distance": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:attenuation_distance"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:attenuation_distance[/MaterialX/Materials/M_Gltf.inputs:attenuation_distance]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:base_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:base_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:base_color[/MaterialX/Materials/M_Gltf.inputs:base_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:clearcoat": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:clearcoat"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:clearcoat[/MaterialX/Materials/M_Gltf.inputs:clearcoat]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:clearcoat_normal": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:clearcoat_normal"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:clearcoat_normal[/MaterialX/Materials/M_Gltf.inputs:clearcoat_normal]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:clearcoat_roughness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:clearcoat_roughness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:clearcoat_roughness[/MaterialX/Materials/M_Gltf.inputs:clearcoat_roughness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:emissive": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:emissive"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:emissive[/MaterialX/Materials/M_Gltf.inputs:emissive]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:emissive_strength": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:emissive_strength"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:emissive_strength[/MaterialX/Materials/M_Gltf.inputs:emissive_strength]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:ior": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:ior"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:ior[/MaterialX/Materials/M_Gltf.inputs:ior]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:iridescence": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:iridescence"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:iridescence[/MaterialX/Materials/M_Gltf.inputs:iridescence]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:iridescence_ior": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:iridescence_ior"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:iridescence_ior[/MaterialX/Materials/M_Gltf.inputs:iridescence_ior]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:iridescence_thickness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:iridescence_thickness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:iridescence_thickness[/MaterialX/Materials/M_Gltf.inputs:iridescence_thickness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:metallic": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:metallic"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:metallic[/MaterialX/Materials/M_Gltf.inputs:metallic]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:normal": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:normal"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:normal[/MaterialX/Materials/M_Gltf.inputs:normal]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:occlusion": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:occlusion"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:occlusion[/MaterialX/Materials/M_Gltf.inputs:occlusion]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:roughness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:roughness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:roughness[/MaterialX/Materials/M_Gltf.inputs:roughness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:sheen_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:sheen_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:sheen_color[/MaterialX/Materials/M_Gltf.inputs:sheen_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:sheen_roughness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:sheen_roughness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:sheen_roughness[/MaterialX/Materials/M_Gltf.inputs:sheen_roughness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:specular": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:specular"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:specular[/MaterialX/Materials/M_Gltf.inputs:specular]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:specular_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:specular_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:specular_color[/MaterialX/Materials/M_Gltf.inputs:specular_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:tangent": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:tangent"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:tangent[/MaterialX/Materials/M_Gltf.inputs:tangent]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:thickness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:thickness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:thickness[/MaterialX/Materials/M_Gltf.inputs:thickness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:transmission": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Gltf.inputs:transmission"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Gltf/SR_gltf.inputs:transmission[/MaterialX/Materials/M_Gltf.inputs:transmission]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      "MaterialXConfigAPI"
+     ]
+    }
+   },
+   "primChildren": [
+    "SR_stain"
+   ],
+   "properties": [
+    "config:mtlx:version",
+    "inputs:base",
+    "inputs:base_color",
+    "inputs:diffuse_roughness",
+    "inputs:metalness",
+    "inputs:specular",
+    "inputs:specular_color",
+    "inputs:specular_roughness",
+    "inputs:specular_IOR",
+    "inputs:specular_anisotropy",
+    "inputs:specular_rotation",
+    "inputs:transmission",
+    "inputs:transmission_color",
+    "inputs:transmission_depth",
+    "inputs:transmission_scatter",
+    "inputs:transmission_scatter_anisotropy",
+    "inputs:transmission_dispersion",
+    "inputs:transmission_extra_roughness",
+    "inputs:subsurface",
+    "inputs:subsurface_color",
+    "inputs:subsurface_radius",
+    "inputs:subsurface_scale",
+    "inputs:subsurface_anisotropy",
+    "inputs:sheen",
+    "inputs:sheen_color",
+    "inputs:sheen_roughness",
+    "inputs:coat",
+    "inputs:coat_color",
+    "inputs:coat_roughness",
+    "inputs:coat_anisotropy",
+    "inputs:coat_rotation",
+    "inputs:coat_IOR",
+    "inputs:coat_normal",
+    "inputs:coat_affect_color",
+    "inputs:coat_affect_roughness",
+    "inputs:thin_film_thickness",
+    "inputs:thin_film_IOR",
+    "inputs:emission",
+    "inputs:emission_color",
+    "inputs:opacity",
+    "inputs:thin_walled",
+    "inputs:normal",
+    "inputs:tangent",
+    "outputs:mtlx:surface"
+   ],
+   "specializes": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood"
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Material"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Materials/M_Stained.config:mtlx:version": {
+  "fields": {
+   "custom": false,
+   "default": "1.39",
+   "typeName": "string",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:base": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:base_color": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.20000000298023224,
+    0.10000000149011612,
+    0.05000000074505806
+   ],
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:coat": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:coat_IOR": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:coat_affect_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:coat_affect_roughness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:coat_anisotropy": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:coat_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:coat_normal": {
+  "fields": {
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:coat_rotation": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:coat_roughness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:diffuse_roughness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:emission": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:emission_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:metalness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:normal": {
+  "fields": {
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:opacity": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:sheen": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:sheen_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:sheen_roughness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:specular": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:specular_IOR": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:specular_anisotropy": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:specular_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:specular_rotation": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:specular_roughness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:subsurface": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:subsurface_anisotropy": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:subsurface_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:subsurface_radius": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:subsurface_scale": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:tangent": {
+  "fields": {
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:thin_film_IOR": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:thin_film_thickness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:thin_walled": {
+  "fields": {
+   "custom": false,
+   "typeName": "bool",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:transmission": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:transmission_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:transmission_depth": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:transmission_dispersion": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:transmission_extra_roughness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:transmission_scatter": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.inputs:transmission_scatter_anisotropy": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.outputs:mtlx:surface": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained/SR_stain.outputs:surface"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained.outputs:mtlx:surface[/MaterialX/Materials/M_Stained/SR_stain.outputs:surface]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain": {
+  "fields": {
+   "properties": [
+    "inputs:base",
+    "inputs:base_color",
+    "inputs:diffuse_roughness",
+    "inputs:metalness",
+    "inputs:specular",
+    "inputs:specular_color",
+    "inputs:specular_roughness",
+    "inputs:specular_IOR",
+    "inputs:specular_anisotropy",
+    "inputs:specular_rotation",
+    "inputs:transmission",
+    "inputs:transmission_color",
+    "inputs:transmission_depth",
+    "inputs:transmission_scatter",
+    "inputs:transmission_scatter_anisotropy",
+    "inputs:transmission_dispersion",
+    "inputs:transmission_extra_roughness",
+    "inputs:subsurface",
+    "inputs:subsurface_color",
+    "inputs:subsurface_radius",
+    "inputs:subsurface_scale",
+    "inputs:subsurface_anisotropy",
+    "inputs:sheen",
+    "inputs:sheen_color",
+    "inputs:sheen_roughness",
+    "inputs:coat",
+    "inputs:coat_color",
+    "inputs:coat_roughness",
+    "inputs:coat_anisotropy",
+    "inputs:coat_rotation",
+    "inputs:coat_IOR",
+    "inputs:coat_normal",
+    "inputs:coat_affect_color",
+    "inputs:coat_affect_roughness",
+    "inputs:thin_film_thickness",
+    "inputs:thin_film_IOR",
+    "inputs:emission",
+    "inputs:emission_color",
+    "inputs:opacity",
+    "inputs:thin_walled",
+    "inputs:normal",
+    "inputs:tangent"
+   ],
+   "references": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "reference": {
+        "asset": "",
+        "offset": 0.0,
+        "prim": "/MaterialX/Shaders/SR_stain",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:base": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:base"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:base[/MaterialX/Materials/M_Stained.inputs:base]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:base_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:base_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:base_color[/MaterialX/Materials/M_Stained.inputs:base_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:coat"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat[/MaterialX/Materials/M_Stained.inputs:coat]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat_IOR": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:coat_IOR"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat_IOR[/MaterialX/Materials/M_Stained.inputs:coat_IOR]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat_affect_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:coat_affect_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat_affect_color[/MaterialX/Materials/M_Stained.inputs:coat_affect_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat_affect_roughness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:coat_affect_roughness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat_affect_roughness[/MaterialX/Materials/M_Stained.inputs:coat_affect_roughness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat_anisotropy": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:coat_anisotropy"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat_anisotropy[/MaterialX/Materials/M_Stained.inputs:coat_anisotropy]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:coat_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat_color[/MaterialX/Materials/M_Stained.inputs:coat_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat_normal": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:coat_normal"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat_normal[/MaterialX/Materials/M_Stained.inputs:coat_normal]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat_rotation": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:coat_rotation"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat_rotation[/MaterialX/Materials/M_Stained.inputs:coat_rotation]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat_roughness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:coat_roughness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:coat_roughness[/MaterialX/Materials/M_Stained.inputs:coat_roughness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:diffuse_roughness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:diffuse_roughness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:diffuse_roughness[/MaterialX/Materials/M_Stained.inputs:diffuse_roughness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:emission": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:emission"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:emission[/MaterialX/Materials/M_Stained.inputs:emission]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:emission_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:emission_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:emission_color[/MaterialX/Materials/M_Stained.inputs:emission_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:metalness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:metalness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:metalness[/MaterialX/Materials/M_Stained.inputs:metalness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:normal": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:normal"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:normal[/MaterialX/Materials/M_Stained.inputs:normal]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:opacity": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:opacity"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:opacity[/MaterialX/Materials/M_Stained.inputs:opacity]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:sheen": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:sheen"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:sheen[/MaterialX/Materials/M_Stained.inputs:sheen]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:sheen_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:sheen_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:sheen_color[/MaterialX/Materials/M_Stained.inputs:sheen_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:sheen_roughness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:sheen_roughness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:sheen_roughness[/MaterialX/Materials/M_Stained.inputs:sheen_roughness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:specular": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:specular"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:specular[/MaterialX/Materials/M_Stained.inputs:specular]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:specular_IOR": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:specular_IOR"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:specular_IOR[/MaterialX/Materials/M_Stained.inputs:specular_IOR]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:specular_anisotropy": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:specular_anisotropy"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:specular_anisotropy[/MaterialX/Materials/M_Stained.inputs:specular_anisotropy]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:specular_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:specular_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:specular_color[/MaterialX/Materials/M_Stained.inputs:specular_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:specular_rotation": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:specular_rotation"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:specular_rotation[/MaterialX/Materials/M_Stained.inputs:specular_rotation]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:specular_roughness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:specular_roughness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:specular_roughness[/MaterialX/Materials/M_Stained.inputs:specular_roughness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:subsurface": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:subsurface"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:subsurface[/MaterialX/Materials/M_Stained.inputs:subsurface]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:subsurface_anisotropy": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:subsurface_anisotropy"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:subsurface_anisotropy[/MaterialX/Materials/M_Stained.inputs:subsurface_anisotropy]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:subsurface_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:subsurface_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:subsurface_color[/MaterialX/Materials/M_Stained.inputs:subsurface_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:subsurface_radius": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:subsurface_radius"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:subsurface_radius[/MaterialX/Materials/M_Stained.inputs:subsurface_radius]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:subsurface_scale": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:subsurface_scale"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:subsurface_scale[/MaterialX/Materials/M_Stained.inputs:subsurface_scale]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:tangent": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:tangent"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:tangent[/MaterialX/Materials/M_Stained.inputs:tangent]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:thin_film_IOR": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:thin_film_IOR"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:thin_film_IOR[/MaterialX/Materials/M_Stained.inputs:thin_film_IOR]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:thin_film_thickness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:thin_film_thickness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:thin_film_thickness[/MaterialX/Materials/M_Stained.inputs:thin_film_thickness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:thin_walled": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:thin_walled"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "bool",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:thin_walled[/MaterialX/Materials/M_Stained.inputs:thin_walled]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:transmission": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:transmission"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:transmission[/MaterialX/Materials/M_Stained.inputs:transmission]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:transmission_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:transmission_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:transmission_color[/MaterialX/Materials/M_Stained.inputs:transmission_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:transmission_depth": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:transmission_depth"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:transmission_depth[/MaterialX/Materials/M_Stained.inputs:transmission_depth]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:transmission_dispersion": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:transmission_dispersion"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:transmission_dispersion[/MaterialX/Materials/M_Stained.inputs:transmission_dispersion]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:transmission_extra_roughness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:transmission_extra_roughness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:transmission_extra_roughness[/MaterialX/Materials/M_Stained.inputs:transmission_extra_roughness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:transmission_scatter": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:transmission_scatter"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:transmission_scatter[/MaterialX/Materials/M_Stained.inputs:transmission_scatter]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:transmission_scatter_anisotropy": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Stained.inputs:transmission_scatter_anisotropy"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Stained/SR_stain.inputs:transmission_scatter_anisotropy[/MaterialX/Materials/M_Stained.inputs:transmission_scatter_anisotropy]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood": {
+  "fields": {
+   "apiSchemas": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      "MaterialXConfigAPI"
+     ]
+    }
+   },
+   "documentation": "A wooden material",
+   "primChildren": [
+    "SR_wood",
+    "NG_wood",
+    "NodeGraphs"
+   ],
+   "properties": [
+    "config:mtlx:version",
+    "inputs:base",
+    "inputs:base_color",
+    "inputs:diffuse_roughness",
+    "inputs:metalness",
+    "inputs:specular",
+    "inputs:specular_color",
+    "inputs:specular_roughness",
+    "inputs:specular_IOR",
+    "inputs:specular_anisotropy",
+    "inputs:specular_rotation",
+    "inputs:transmission",
+    "inputs:transmission_color",
+    "inputs:transmission_depth",
+    "inputs:transmission_scatter",
+    "inputs:transmission_scatter_anisotropy",
+    "inputs:transmission_dispersion",
+    "inputs:transmission_extra_roughness",
+    "inputs:subsurface",
+    "inputs:subsurface_color",
+    "inputs:subsurface_radius",
+    "inputs:subsurface_scale",
+    "inputs:subsurface_anisotropy",
+    "inputs:sheen",
+    "inputs:sheen_color",
+    "inputs:sheen_roughness",
+    "inputs:coat",
+    "inputs:coat_color",
+    "inputs:coat_roughness",
+    "inputs:coat_anisotropy",
+    "inputs:coat_rotation",
+    "inputs:coat_IOR",
+    "inputs:coat_normal",
+    "inputs:coat_affect_color",
+    "inputs:coat_affect_roughness",
+    "inputs:thin_film_thickness",
+    "inputs:thin_film_IOR",
+    "inputs:emission",
+    "inputs:emission_color",
+    "inputs:opacity",
+    "inputs:thin_walled",
+    "inputs:normal",
+    "inputs:tangent",
+    "primvars:variety",
+    "outputs:mtlx:surface"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Material",
+   "variantSetChildren": [
+    "finish"
+   ],
+   "variantSetNames": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      "finish"
+     ]
+    }
+   }
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Materials/M_Wood.config:mtlx:version": {
+  "fields": {
+   "custom": false,
+   "default": "1.39",
+   "typeName": "string",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:base": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:base_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:coat": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:coat_IOR": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:coat_affect_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:coat_affect_roughness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:coat_anisotropy": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:coat_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:coat_normal": {
+  "fields": {
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:coat_rotation": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:coat_roughness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:diffuse_roughness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:emission": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:emission_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:metalness": {
+  "fields": {
+   "custom": false,
+   "default": 0.10000000149011612,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:normal": {
+  "fields": {
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:opacity": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:sheen": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:sheen_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:sheen_roughness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:specular": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:specular_IOR": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:specular_anisotropy": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:specular_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:specular_rotation": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:specular_roughness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:subsurface": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:subsurface_anisotropy": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:subsurface_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:subsurface_radius": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:subsurface_scale": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:tangent": {
+  "fields": {
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:thin_film_IOR": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:thin_film_thickness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:thin_walled": {
+  "fields": {
+   "custom": false,
+   "typeName": "bool",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:transmission": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:transmission_color": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:transmission_depth": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:transmission_dispersion": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:transmission_extra_roughness": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:transmission_scatter": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.inputs:transmission_scatter_anisotropy": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.outputs:mtlx:surface": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood/SR_wood.outputs:surface"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood.outputs:mtlx:surface[/MaterialX/Materials/M_Wood/SR_wood.outputs:surface]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood.primvars:variety": {
+  "fields": {
+   "custom": false,
+   "default": "oak",
+   "typeName": "string",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/NG_wood": {
+  "fields": {
+   "references": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "reference": {
+        "asset": "",
+        "offset": 0.0,
+        "prim": "/MaterialX/NodeGraphs/NG_wood",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Materials/M_Wood/NodeGraphs": {
+  "fields": {
+   "references": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "reference": {
+        "asset": "",
+        "offset": 0.0,
+        "prim": "/MaterialX/NodeGraphs",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood": {
+  "fields": {
+   "properties": [
+    "inputs:base",
+    "inputs:base_color",
+    "inputs:diffuse_roughness",
+    "inputs:metalness",
+    "inputs:specular",
+    "inputs:specular_color",
+    "inputs:specular_roughness",
+    "inputs:specular_IOR",
+    "inputs:specular_anisotropy",
+    "inputs:specular_rotation",
+    "inputs:transmission",
+    "inputs:transmission_color",
+    "inputs:transmission_depth",
+    "inputs:transmission_scatter",
+    "inputs:transmission_scatter_anisotropy",
+    "inputs:transmission_dispersion",
+    "inputs:transmission_extra_roughness",
+    "inputs:subsurface",
+    "inputs:subsurface_color",
+    "inputs:subsurface_radius",
+    "inputs:subsurface_scale",
+    "inputs:subsurface_anisotropy",
+    "inputs:sheen",
+    "inputs:sheen_color",
+    "inputs:sheen_roughness",
+    "inputs:coat",
+    "inputs:coat_color",
+    "inputs:coat_roughness",
+    "inputs:coat_anisotropy",
+    "inputs:coat_rotation",
+    "inputs:coat_IOR",
+    "inputs:coat_normal",
+    "inputs:coat_affect_color",
+    "inputs:coat_affect_roughness",
+    "inputs:thin_film_thickness",
+    "inputs:thin_film_IOR",
+    "inputs:emission",
+    "inputs:emission_color",
+    "inputs:opacity",
+    "inputs:thin_walled",
+    "inputs:normal",
+    "inputs:tangent"
+   ],
+   "references": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "reference": {
+        "asset": "",
+        "offset": 0.0,
+        "prim": "/MaterialX/Shaders/SR_wood",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:base": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:base"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:base[/MaterialX/Materials/M_Wood.inputs:base]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:base_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood/NG_wood.outputs:out_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:base_color[/MaterialX/Materials/M_Wood/NG_wood.outputs:out_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood/NodeGraphs/coat_amount.outputs:out"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat[/MaterialX/Materials/M_Wood/NodeGraphs/coat_amount.outputs:out]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat_IOR": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:coat_IOR"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat_IOR[/MaterialX/Materials/M_Wood.inputs:coat_IOR]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat_affect_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:coat_affect_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat_affect_color[/MaterialX/Materials/M_Wood.inputs:coat_affect_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat_affect_roughness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:coat_affect_roughness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat_affect_roughness[/MaterialX/Materials/M_Wood.inputs:coat_affect_roughness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat_anisotropy": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:coat_anisotropy"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat_anisotropy[/MaterialX/Materials/M_Wood.inputs:coat_anisotropy]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood/NG_wood.outputs:out_tint"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat_color[/MaterialX/Materials/M_Wood/NG_wood.outputs:out_tint]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat_normal": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:coat_normal"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat_normal[/MaterialX/Materials/M_Wood.inputs:coat_normal]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat_rotation": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:coat_rotation"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat_rotation[/MaterialX/Materials/M_Wood.inputs:coat_rotation]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat_roughness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:coat_roughness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:coat_roughness[/MaterialX/Materials/M_Wood.inputs:coat_roughness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:diffuse_roughness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:diffuse_roughness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:diffuse_roughness[/MaterialX/Materials/M_Wood.inputs:diffuse_roughness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:emission": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:emission"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:emission[/MaterialX/Materials/M_Wood.inputs:emission]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:emission_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:emission_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:emission_color[/MaterialX/Materials/M_Wood.inputs:emission_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:metalness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:metalness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:metalness[/MaterialX/Materials/M_Wood.inputs:metalness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:normal": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:normal"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:normal[/MaterialX/Materials/M_Wood.inputs:normal]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:opacity": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:opacity"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:opacity[/MaterialX/Materials/M_Wood.inputs:opacity]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:sheen": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:sheen"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:sheen[/MaterialX/Materials/M_Wood.inputs:sheen]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:sheen_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:sheen_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:sheen_color[/MaterialX/Materials/M_Wood.inputs:sheen_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:sheen_roughness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:sheen_roughness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:sheen_roughness[/MaterialX/Materials/M_Wood.inputs:sheen_roughness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:specular": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:specular"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:specular[/MaterialX/Materials/M_Wood.inputs:specular]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:specular_IOR": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:specular_IOR"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:specular_IOR[/MaterialX/Materials/M_Wood.inputs:specular_IOR]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:specular_anisotropy": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:specular_anisotropy"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:specular_anisotropy[/MaterialX/Materials/M_Wood.inputs:specular_anisotropy]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:specular_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:specular_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:specular_color[/MaterialX/Materials/M_Wood.inputs:specular_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:specular_rotation": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:specular_rotation"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:specular_rotation[/MaterialX/Materials/M_Wood.inputs:specular_rotation]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:specular_roughness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood/NG_wood.outputs:out_rough"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:specular_roughness[/MaterialX/Materials/M_Wood/NG_wood.outputs:out_rough]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:subsurface": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:subsurface"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:subsurface[/MaterialX/Materials/M_Wood.inputs:subsurface]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:subsurface_anisotropy": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:subsurface_anisotropy"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:subsurface_anisotropy[/MaterialX/Materials/M_Wood.inputs:subsurface_anisotropy]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:subsurface_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:subsurface_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:subsurface_color[/MaterialX/Materials/M_Wood.inputs:subsurface_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:subsurface_radius": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:subsurface_radius"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:subsurface_radius[/MaterialX/Materials/M_Wood.inputs:subsurface_radius]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:subsurface_scale": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:subsurface_scale"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:subsurface_scale[/MaterialX/Materials/M_Wood.inputs:subsurface_scale]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:tangent": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:tangent"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:tangent[/MaterialX/Materials/M_Wood.inputs:tangent]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:thin_film_IOR": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:thin_film_IOR"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:thin_film_IOR[/MaterialX/Materials/M_Wood.inputs:thin_film_IOR]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:thin_film_thickness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:thin_film_thickness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:thin_film_thickness[/MaterialX/Materials/M_Wood.inputs:thin_film_thickness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:thin_walled": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:thin_walled"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "bool",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:thin_walled[/MaterialX/Materials/M_Wood.inputs:thin_walled]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:transmission": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:transmission"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:transmission[/MaterialX/Materials/M_Wood.inputs:transmission]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:transmission_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:transmission_color"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:transmission_color[/MaterialX/Materials/M_Wood.inputs:transmission_color]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:transmission_depth": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:transmission_depth"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:transmission_depth[/MaterialX/Materials/M_Wood.inputs:transmission_depth]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:transmission_dispersion": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:transmission_dispersion"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:transmission_dispersion[/MaterialX/Materials/M_Wood.inputs:transmission_dispersion]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:transmission_extra_roughness": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:transmission_extra_roughness"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:transmission_extra_roughness[/MaterialX/Materials/M_Wood.inputs:transmission_extra_roughness]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:transmission_scatter": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:transmission_scatter"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:transmission_scatter[/MaterialX/Materials/M_Wood.inputs:transmission_scatter]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:transmission_scatter_anisotropy": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/Materials/M_Wood.inputs:transmission_scatter_anisotropy"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood/SR_wood.inputs:transmission_scatter_anisotropy[/MaterialX/Materials/M_Wood.inputs:transmission_scatter_anisotropy]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/Materials/M_Wood{finish=gloss}": {
+  "fields": {
+   "properties": [
+    "inputs:coat",
+    "inputs:specular_roughness"
+   ],
+   "specifier": {
+    "enum": "SpecifierOver"
+   }
+  },
+  "type": "variant"
+ },
+ "/MaterialX/Materials/M_Wood{finish=gloss}.inputs:coat": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood{finish=gloss}.inputs:specular_roughness": {
+  "fields": {
+   "custom": false,
+   "default": 0.10000000149011612,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Materials/M_Wood{finish=}": {
+  "fields": {
+   "variantChildren": [
+    "gloss"
+   ]
+  },
+  "type": "variantSet"
+ },
+ "/MaterialX/NodeGraphs": {
+  "fields": {
+   "primChildren": [
+    "ND_tint_wood",
+    "NG_wood",
+    "coat_amount"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "NodeGraph"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/NodeGraphs/ND_tint_wood": {
+  "fields": {
+   "primChildren": [
+    "c",
+    "m"
+   ],
+   "properties": [
+    "inputs:amount",
+    "outputs:out"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "NodeGraph"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/NodeGraphs/ND_tint_wood.inputs:amount": {
+  "fields": {
+   "custom": false,
+   "default": 0.5,
+   "displayGroup": "Tint:Strength",
+   "displayName": "Amount",
+   "documentation": "How much tint",
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/ND_tint_wood.outputs:out": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/NodeGraphs/ND_tint_wood/m.outputs:out"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/ND_tint_wood.outputs:out[/MaterialX/NodeGraphs/ND_tint_wood/m.outputs:out]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/NodeGraphs/ND_tint_wood/c": {
+  "fields": {
+   "properties": [
+    "info:id",
+    "inputs:value",
+    "outputs:out"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/NodeGraphs/ND_tint_wood/c.info:id": {
+  "fields": {
+   "custom": false,
+   "default": "ND_constant_color3",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/ND_tint_wood/c.inputs:value": {
+  "fields": {
+   "custom": false,
+   "default": [
+    0.800000011920929,
+    0.6000000238418579,
+    0.4000000059604645
+   ],
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/ND_tint_wood/c.outputs:out": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/ND_tint_wood/m": {
+  "fields": {
+   "properties": [
+    "info:id",
+    "inputs:in1",
+    "inputs:in2",
+    "outputs:out"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/NodeGraphs/ND_tint_wood/m.info:id": {
+  "fields": {
+   "custom": false,
+   "default": "ND_multiply_color3FA",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/ND_tint_wood/m.inputs:in1": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/NodeGraphs/ND_tint_wood/c.outputs:out"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/ND_tint_wood/m.inputs:in1[/MaterialX/NodeGraphs/ND_tint_wood/c.outputs:out]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/NodeGraphs/ND_tint_wood/m.inputs:in2": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/NodeGraphs/ND_tint_wood.inputs:amount"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/ND_tint_wood/m.inputs:in2[/MaterialX/NodeGraphs/ND_tint_wood.inputs:amount]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/NodeGraphs/ND_tint_wood/m.outputs:out": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood": {
+  "fields": {
+   "documentation": "The wood's maps",
+   "primChildren": [
+    "color",
+    "rough",
+    "tint"
+   ],
+   "properties": [
+    "inputs:scale",
+    "outputs:out_color",
+    "outputs:out_rough",
+    "outputs:out_tint"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "NodeGraph"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/NodeGraphs/NG_wood.inputs:scale": {
+  "fields": {
+   "custom": false,
+   "default": [
+    2.0,
+    2.0
+   ],
+   "typeName": "float2",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood.outputs:out_color": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/NodeGraphs/NG_wood/color.outputs:out"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood.outputs:out_color[/MaterialX/NodeGraphs/NG_wood/color.outputs:out]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/NodeGraphs/NG_wood.outputs:out_rough": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/NodeGraphs/NG_wood/rough.outputs:out"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood.outputs:out_rough[/MaterialX/NodeGraphs/NG_wood/rough.outputs:out]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/NodeGraphs/NG_wood.outputs:out_tint": {
+  "fields": {
+   "connectionPaths": {
+    "listOp": {
+     "explicit": true,
+     "explicitItems": [
+      {
+       "path": "/MaterialX/NodeGraphs/NG_wood/tint.outputs:out"
+      }
+     ]
+    }
+   },
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood.outputs:out_tint[/MaterialX/NodeGraphs/NG_wood/tint.outputs:out]": {
+  "fields": {},
+  "type": "target"
+ },
+ "/MaterialX/NodeGraphs/NG_wood/color": {
+  "fields": {
+   "properties": [
+    "info:id",
+    "inputs:file",
+    "inputs:uaddressmode",
+    "outputs:out"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/NodeGraphs/NG_wood/color.info:id": {
+  "fields": {
+   "custom": false,
+   "default": "ND_image_color3",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood/color.inputs:file": {
+  "fields": {
+   "colorSpace": "srgb_texture",
+   "custom": false,
+   "default": {
+    "asset": "textures/wood_color.png"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood/color.inputs:uaddressmode": {
+  "fields": {
+   "allowedTokens": [
+    "constant",
+    "clamp",
+    "periodic",
+    "mirror"
+   ],
+   "custom": false,
+   "default": "clamp",
+   "typeName": "string",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood/color.outputs:out": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood/rough": {
+  "fields": {
+   "properties": [
+    "info:id",
+    "inputs:file",
+    "outputs:out"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/NodeGraphs/NG_wood/rough.info:id": {
+  "fields": {
+   "custom": false,
+   "default": "ND_image_float",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood/rough.inputs:file": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "textures/wood_rough.png"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood/rough.outputs:out": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood/tint": {
+  "fields": {
+   "properties": [
+    "info:id",
+    "info:implementationSource",
+    "info:mtlx:sourceAsset",
+    "info:mtlx:sourceAsset:subIdentifier",
+    "inputs:amount",
+    "outputs:out"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/NodeGraphs/NG_wood/tint.info:id": {
+  "fields": {
+   "custom": false,
+   "default": "ND_tint_wood",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood/tint.info:implementationSource": {
+  "fields": {
+   "custom": false,
+   "default": "sourceAsset",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood/tint.info:mtlx:sourceAsset": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FIXTURE}"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood/tint.info:mtlx:sourceAsset:subIdentifier": {
+  "fields": {
+   "custom": false,
+   "default": "ND_tint_wood",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood/tint.inputs:amount": {
+  "fields": {
+   "custom": false,
+   "default": 0.25,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/NG_wood/tint.outputs:out": {
+  "fields": {
+   "custom": false,
+   "typeName": "color3f",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/coat_amount": {
+  "fields": {
+   "properties": [
+    "info:id",
+    "inputs:value",
+    "outputs:out"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/NodeGraphs/coat_amount.info:id": {
+  "fields": {
+   "custom": false,
+   "default": "ND_constant_float",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/coat_amount.inputs:value": {
+  "fields": {
+   "custom": false,
+   "default": 0.30000001192092896,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/NodeGraphs/coat_amount.outputs:out": {
+  "fields": {
+   "custom": false,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Shaders": {
+  "fields": {
+   "primChildren": [
+    "SR_wood",
+    "SR_stain",
+    "SR_gltf"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Shaders/SR_gltf": {
+  "fields": {
+   "properties": [
+    "info:id",
+    "outputs:surface"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Shaders/SR_gltf.info:id": {
+  "fields": {
+   "custom": false,
+   "default": "ND_gltf_pbr_surfaceshader",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Shaders/SR_gltf.outputs:surface": {
+  "fields": {
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Shaders/SR_stain": {
+  "fields": {
+   "properties": [
+    "info:id",
+    "outputs:surface"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Shaders/SR_stain.info:id": {
+  "fields": {
+   "custom": false,
+   "default": "ND_standard_surface_surfaceshader",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Shaders/SR_stain.outputs:surface": {
+  "fields": {
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Shaders/SR_wood": {
+  "fields": {
+   "documentation": "Wood",
+   "properties": [
+    "info:id",
+    "outputs:surface"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Shader"
+  },
+  "type": "prim"
+ },
+ "/MaterialX/Shaders/SR_wood.info:id": {
+  "fields": {
+   "custom": false,
+   "default": "ND_standard_surface_surfaceshader",
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityUniform"
+   }
+  },
+  "type": "attribute"
+ },
+ "/MaterialX/Shaders/SR_wood.outputs:surface": {
+  "fields": {
+   "custom": false,
+   "typeName": "token",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/ModelRoot": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "variantSetChildren": [
+    "LookVariant"
+   ],
+   "variantSetNames": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      "LookVariant"
+     ]
+    }
+   }
+  },
+  "type": "prim"
+ },
+ "/ModelRoot{LookVariant=day}": {
+  "fields": {
+   "references": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "reference": {
+        "asset": "",
+        "offset": 0.0,
+        "prim": "/MaterialX/Looks/day",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierOver"
+   }
+  },
+  "type": "variant"
+ },
+ "/ModelRoot{LookVariant=night}": {
+  "fields": {
+   "references": {
+    "listOp": {
+     "explicit": false,
+     "prependedItems": [
+      {
+       "reference": {
+        "asset": "",
+        "offset": 0.0,
+        "prim": "/MaterialX/Looks/night",
+        "scale": 1.0
+       }
+      }
+     ]
+    }
+   },
+   "specifier": {
+    "enum": "SpecifierOver"
+   }
+  },
+  "type": "variant"
+ },
+ "/ModelRoot{LookVariant=}": {
+  "fields": {
+   "variantChildren": [
+    "day",
+    "night"
+   ]
+  },
+  "type": "variantSet"
+ }
+}

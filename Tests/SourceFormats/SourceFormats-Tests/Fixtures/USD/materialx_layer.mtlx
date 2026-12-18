@@ -1,0 +1,82 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709" fileprefix="textures/" cms="ocio" cmsconfig="config.ocio">
+  <!-- A .mtlx file read as a USD layer the way usdMtlx reads one: materials and their shaders, node graphs explicit, implicit and with
+       definitions, a local custom node, material inheritance, variants, collections and looks -->
+  <nodedef name="ND_tint_wood" node="tint_wood">
+    <input name="amount" type="float" value="0.5" uiname="Amount" uifolder="Tint/Strength" doc="How much tint"/>
+    <output name="out" type="color3"/>
+  </nodedef>
+  <nodegraph name="NG_tint_wood" nodedef="ND_tint_wood">
+    <constant name="c" type="color3">
+      <input name="value" type="color3" value="0.8, 0.6, 0.4"/>
+    </constant>
+    <multiply name="m" type="color3">
+      <input name="in1" type="color3" nodename="c"/>
+      <input name="in2" type="float" interfacename="amount"/>
+    </multiply>
+    <output name="out" type="color3" nodename="m"/>
+  </nodegraph>
+  <nodegraph name="NG_wood" doc="The wood's maps">
+    <input name="scale" type="vector2" value="2, 2"/>
+    <image name="color" type="color3">
+      <input name="file" type="filename" value="wood_color.png" colorspace="srgb_texture"/>
+      <input name="uaddressmode" type="string" value="clamp" enum="constant,clamp,periodic,mirror"/>
+    </image>
+    <image name="rough" type="float">
+      <input name="file" type="filename" value="wood_rough.png"/>
+    </image>
+    <tint_wood name="tint" type="color3">
+      <input name="amount" type="float" value="0.25"/>
+    </tint_wood>
+    <output name="out_color" type="color3" nodename="color"/>
+    <output name="out_rough" type="float" nodename="rough"/>
+    <output name="out_tint" type="color3" nodename="tint"/>
+  </nodegraph>
+  <constant name="coat_amount" type="float">
+    <input name="value" type="float" value="0.3"/>
+  </constant>
+  <standard_surface name="SR_wood" type="surfaceshader" doc="Wood">
+    <input name="base_color" type="color3" nodegraph="NG_wood" output="out_color"/>
+    <input name="specular_roughness" type="float" nodegraph="NG_wood" output="out_rough"/>
+    <input name="coat_color" type="color3" nodegraph="NG_wood" output="out_tint"/>
+    <input name="coat" type="float" nodename="coat_amount"/>
+    <input name="metalness" type="float" value="0.1"/>
+    <token name="variety" type="string" value="oak"/>
+  </standard_surface>
+  <surfacematerial name="M_Wood" type="material" doc="A wooden material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_wood"/>
+  </surfacematerial>
+  <standard_surface name="SR_stain" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.2, 0.1, 0.05"/>
+  </standard_surface>
+  <surfacematerial name="M_Stained" type="material" inherit="M_Wood">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_stain"/>
+  </surfacematerial>
+  <gltf_pbr name="SR_gltf" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.5, 0.5, 0.5"/>
+    <input name="alpha_mode" type="integer" value="1"/>
+  </gltf_pbr>
+  <surfacematerial name="M_Gltf" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_gltf"/>
+  </surfacematerial>
+  <variantset name="finish">
+    <variant name="matte">
+      <input name="specular_roughness" type="float" value="0.9"/>
+    </variant>
+    <variant name="gloss">
+      <input name="specular_roughness" type="float" value="0.1"/>
+      <input name="coat" type="float" value="1"/>
+    </variant>
+  </variantset>
+  <collection name="tables" includegeom="/Room/Table, /Room/Desk" excludegeom="/Room/Desk/Legs"/>
+  <collection name="furniture" includecollection="tables" includegeom="Chair"/>
+  <look name="day">
+    <materialassign name="wood" material="M_Wood" collection="furniture">
+      <variantassign name="va" variantset="finish" variant="gloss"/>
+    </materialassign>
+    <materialassign name="floor" material="M_Stained" geom="/Room/Floor, /Room/Floor"/>
+  </look>
+  <look name="night" inherit="day">
+    <materialassign name="wood" material="M_Gltf" geom="Lamp"/>
+  </look>
+</materialx>

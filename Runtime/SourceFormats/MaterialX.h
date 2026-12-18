@@ -136,7 +136,7 @@ public:
     NODISCARD const FString& GetType() const;
 
     /** @return Returns a value element's value with its file prefix and tokens applied, for filenames and geometry names */
-    NODISCARD FString GetResolvedValueString() const;
+    NODISCARD FString GetResolvedValueString(bool bFilePrefix = true) const;
 
     /** @return Returns the node a port connects to, following an input through its interface input and through outputs */
     NODISCARD FMaterialXElement* GetConnectedNode() const;
@@ -326,6 +326,12 @@ public:
 
     /** @brief Upgrades a document of version 1.22 to 1.38 to 1.39 as MaterialX's upgradeVersion does */
     bool UpgradeVersion(FString& OutError);
+
+    /**
+     * @brief Resolve every filename's file prefix and tokens into its value, a prefix left off an absolute path, and take the file prefixes
+     * away, as MaterialX's flattenFilenames does without search paths
+     */
+    void FlattenFilenames();
 
     /** @return Returns the node definitions whose node is a name, the data library's first */
     NODISCARD TArray<FMaterialXElement*> GetMatchingNodeDefs(const FString& NodeName) const;

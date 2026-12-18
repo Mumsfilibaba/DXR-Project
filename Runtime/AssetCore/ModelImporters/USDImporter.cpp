@@ -4360,6 +4360,7 @@ bool FUSDImporter::ImportFromFile(const FStringView& InFilename, const FModelImp
     const EMeshImportFlags Flags    = Options.Flags;
     const FString          Filename = File::NormalizePath(FString(InFilename));
     FUSDComposeOptions ComposeOptions;
+    ComposeOptions.MaterialXLibrary = FMaterialXMaterialConverter::GetStandardLibrary();
     ComposeOptions.VariantSelections = Options.VariantSelections;
 
     FUSDLayer           Stage;

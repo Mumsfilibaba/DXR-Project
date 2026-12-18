@@ -4,6 +4,7 @@
 #include <Core/Json/Json.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
+#include <SourceFormats/MaterialX.h>
 #include <SourceFormats/USD.h>
 #include <SourceFormats/USDPathExpression.h>
 
@@ -994,6 +995,85 @@ bool USD_Test()
             TEST_EXPECT(USD::GetComponent(*Values, 3) == 123456789012345678901234567890.0 && USD::GetComponent(*Values, 4) == 9007199254740993.0);
             TEST_EXPECT(USD::GetComponent(*Values, 5) == 2.2250738585072014e-308);
         }
+    }
+
+    TEST_SECTION(TEXT("A .mtlx file read as a layer as usdMtlx's file format reads one: materials, node graphs, custom nodes, variants and looks"));
+    {
+        // The standard libraries the engine ships, as the import passes them to composition
+        FMaterialXDocument Library;
+        TArray<FString> LibraryFiles;
+        File::IterateDirectoryTree(Paths::GetEngineDir() + TEXT("/Assets/MaterialX/libraries"), [&LibraryFiles](const FString& Path, bool bIsDirectory)
+        {
+            if (!bIsDirectory && Path.EndsWith(TEXT(".mtlx")))
+            {
+                LibraryFiles.Add(Path);
+            }
+
+            return true;
+        });
+
+        LibraryFiles.Sort();
+        FString Error;
+        for (const FString& Path : LibraryFiles)
+        {
+            FMaterialXDocument File;
+            TEST_EXPECT(FMaterialXDocument::ReadFile(Path, TArray<FString>(), File, Error) && Library.ImportLibrary(File, Error));
+        }
+
+        const FString Source = GetFixturePath(TEXT("materialx_layer.mtlx"));
+        FMaterialXDocument Document;
+        TEST_EXPECT(FMaterialXDocument::ReadFile(Source, TArray<FString>(), Document, Error));
+        Document.FlattenFilenames();
+        FUSDLayer Layer;
+        TArray<FString> Warnings;
+        TEST_EXPECT(USD::ReadMaterialX(Document, &Library, Layer, Warnings));
+
+        // The dump holds the fixture's path, which a local custom node's source asset is, as {FIXTURE}; it's the path read, in Windows' form
+        TArray<CHAR_T> Text;
+        TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Source + TEXT(".json"));
+        TEST_EXPECT(Handle && File::ReadTextFile(Handle.Get(), Text));
+        FString Native = Source;
+        for (int32 Index = 0; Index < Native.Length(); ++Index)
+        {
+            Native[Index] = Native[Index] == '/' ? '\\' : Native[Index];
+        }
+
+        FString Escaped;
+        for (int32 Index = 0; Index < Native.Length(); ++Index)
+        {
+            if (Native[Index] == '\\')
+            {
+                Escaped += '\\';
+            }
+
+            Escaped += Native[Index];
+        }
+
+        const FString Original(Text.Data());
+        const FString Placeholder = TEXT("{FIXTURE}");
+        FString Dump;
+        for (int32 Index = 0; Index < Original.Length(); ++Index)
+        {
+            if (Index + Placeholder.Length() <= Original.Length() && Original.SubString(Index, Placeholder.Length()) == Placeholder)
+            {
+                Dump += Escaped;
+                Index += Placeholder.Length() - 1;
+            }
+            else
+            {
+                Dump += Original[Index];
+            }
+        }
+        FJsonValue Expected;
+        FString Difference;
+        TEST_EXPECT(Json::Parse(FStringView(Dump), Expected));
+        const bool bMatches = MatchesCanonical(Expected, MakeCanonicalLayer(Layer), FString(TEXT("materialx_layer.mtlx")), Difference);
+        if (!bMatches)
+        {
+            LOG_ERROR("%s", *Difference);
+        }
+
+        TEST_EXPECT(bMatches && Layer.Specs.Size() == 449);
     }
 
     TEST_END();
