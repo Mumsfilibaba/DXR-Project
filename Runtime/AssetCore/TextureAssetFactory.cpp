@@ -7,6 +7,7 @@
 #include "Core/Memory/Memory.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Tasks/ParallelFor.h"
+#include "SourceFormats/OpenEXR.h"
 
 // Static, so the copy Engine compiles for its legacy importers doesn't clash with this one
 #define STB_IMAGE_STATIC
@@ -159,6 +160,106 @@ static bool DecodeImage(const TArray<uint8>& Bytes, bool bFloat, FImageLevel& Ou
     OutLevel.Width  = Width;
     OutLevel.Height = Height;
     return true;
+}
+
+// An EXR's R, G, B and A, or Y as grey, its colour divided by its alpha, since OpenEXR premultiplies and textures don't; a missing alpha is
+// opaque, and a channel sampled more coarsely than the image covers the pixels it spans
+static bool DecodeEXRColors(const FEXRImage& Image, TArray<float>& OutColors, FString& OutError)
+{
+    const int32 Red       = OpenEXR::FindChannel(Image, FString(TEXT("R")));
+    const int32 Green     = OpenEXR::FindChannel(Image, FString(TEXT("G")));
+    const int32 Blue      = OpenEXR::FindChannel(Image, FString(TEXT("B")));
+    const int32 Alpha     = OpenEXR::FindChannel(Image, FString(TEXT("A")));
+    const int32 Luminance = OpenEXR::FindChannel(Image, FString(TEXT("Y")));
+
+    const bool bGrey = Red < 0 && Green < 0 && Blue < 0;
+    if (bGrey && Luminance < 0)
+    {
+        OutError = FString(TEXT("it has no R, G, B or Y channel"));
+        return false;
+    }
+
+    const int32 Sources[4] = { bGrey ? Luminance : Red, bGrey ? Luminance : Green, bGrey ? Luminance : Blue, Alpha };
+
+    OutColors.Resize(Image.Width * Image.Height * 4);
+    for (int32 Channel = 0; Channel < 4; ++Channel)
+    {
+        if (Sources[Channel] < 0)
+        {
+            for (int32 Pixel = 0; Pixel < Image.Width * Image.Height; ++Pixel)
+            {
+                OutColors[Pixel * 4 + Channel] = Channel == 3 ? 1.0f : 0.0f;
+            }
+
+            continue;
+        }
+
+        const FEXRChannel& Source = Image.Header.Channels[Sources[Channel]];
+        const int32        Stride = Image.Width / Source.XSampling;
+
+        TArray<float> Values;
+        OpenEXR::GetChannelFloats(Image, Sources[Channel], Values);
+        for (int32 Y = 0; Y < Image.Height; ++Y)
+        {
+            for (int32 X = 0; X < Image.Width; ++X)
+            {
+                OutColors[(Y * Image.Width + X) * 4 + Channel] = Values[(Y / Source.YSampling) * Stride + X / Source.XSampling];
+            }
+        }
+    }
+
+    if (Alpha >= 0)
+    {
+        for (int32 Pixel = 0; Pixel < Image.Width * Image.Height; ++Pixel)
+        {
+            const float PixelAlpha = OutColors[Pixel * 4 + 3];
+            for (int32 Channel = 0; Channel < 3 && PixelAlpha > 0.0f; ++Channel)
+            {
+                OutColors[Pixel * 4 + Channel] /= PixelAlpha;
+            }
+        }
+    }
+
+    return true;
+}
+
+// An EXR as the factory's float image for HDR use, or quantized to 8 bits like any other source, through the sRGB curve when it's stored as sRGB
+static bool DecodeEXR(const FEXRImage& Image, bool bFloat, bool bSRGB, FImageLevel& OutLevel, FString& OutError)
+{
+    TArray<float> Colors;
+    if (!DecodeEXRColors(Image, Colors, OutError))
+    {
+        return false;
+    }
+
+    OutLevel.Width  = Image.Width;
+    OutLevel.Height = Image.Height;
+
+    if (bFloat)
+    {
+        OutLevel.Colors = ::Move(Colors);
+        return true;
+    }
+
+    OutLevel.Pixels.ResizeUninitialized(Colors.Size());
+    for (int32 Index = 0; Index < Colors.Size(); ++Index)
+    {
+        const bool bColor = bSRGB && Index % 4 != 3;
+        OutLevel.Pixels[Index] = ToByte(bColor ? LinearToSRGB(Math::Max(Colors[Index], 0.0f)) : Colors[Index]);
+    }
+
+    return true;
+}
+
+static int32 CountEXRColorChannels(const FEXRImage& Image)
+{
+    int32 Count = 0;
+    for (const CHAR_T* Name : { TEXT("R"), TEXT("G"), TEXT("B"), TEXT("A"), TEXT("Y") })
+    {
+        Count += OpenEXR::FindChannel(Image, FString(Name)) >= 0 ? 1 : 0;
+    }
+
+    return Count;
 }
 
 static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, bool bSRGB, FImageLevel& OutLevel)
@@ -359,7 +460,21 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     int32 Height   = 0;
     int32 Channels = 0;
 
-    if (!stbi_info_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels))
+    FEXRImage  EXR;
+    const bool bEXR = OpenEXR::IsEXR(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+    if (bEXR)
+    {
+        if (!OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), EXR, Job.Error))
+        {
+            Job.Error = FString::Printf(TEXT("'%s' isn't an OpenEXR image that can be read: %s"), *Job.SourcePath, *Job.Error);
+            return false;
+        }
+
+        Width    = EXR.Width;
+        Height   = EXR.Height;
+        Channels = CountEXRColorChannels(EXR);
+    }
+    else if (!stbi_info_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels))
     {
         Job.Error = FString::Printf(TEXT("'%s' isn't an image that can be read: %s"), *Job.SourcePath, *StringCast<CHAR_T>(stbi_failure_reason()).ToString());
         return false;
@@ -371,8 +486,13 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         return false;
     }
 
-    const bool          bHDR         = stbi_is_hdr_from_memory(Bytes.Data(), Bytes.Size()) != 0;
-    const ETextureUsage DefaultUsage = FTextureAssetFactory::GuessUsage(Job.SourcePath, Channels, bHDR);
+    // An EXR is a float image unless its name says it holds normals, masks or one channel, like a .hdr otherwise
+    const bool    bHDR         = !bEXR && stbi_is_hdr_from_memory(Bytes.Data(), Bytes.Size()) != 0;
+    ETextureUsage DefaultUsage = FTextureAssetFactory::GuessUsage(Job.SourcePath, Channels, bHDR);
+    if (bEXR && DefaultUsage == ETextureUsage::Color)
+    {
+        DefaultUsage = ETextureUsage::HDR;
+    }
 
     FTextureImportSettings Settings;
     if (!FTextureAssetFactory::ReadSettings(Job.Settings, DefaultUsage, Settings, Job.Error))
@@ -382,7 +502,10 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     TArray<FImageLevel> Levels;
-    if (!DecodeImage(Bytes, Settings.Usage == ETextureUsage::HDR, Levels.Emplace(), Job.Error))
+    const bool bDecoded = bEXR ? DecodeEXR(EXR, Settings.Usage == ETextureUsage::HDR, Settings.bSRGB, Levels.Emplace(), Job.Error) : DecodeImage(Bytes, Settings.Usage == ETextureUsage::HDR, Levels.Emplace(), Job.Error);
+    EXR = FEXRImage();
+
+    if (!bDecoded)
     {
         Job.Error = FString::Printf(TEXT("'%s' couldn't be decoded: %s"), *Job.SourcePath, *Job.Error);
         return false;
@@ -557,6 +680,7 @@ TArray<FString> FTextureAssetFactory::GetExtensions() const
         FString(TEXT(".psd")),
         FString(TEXT(".gif")),
         FString(TEXT(".hdr")),
+        FString(TEXT(".exr")),
     };
 }
 

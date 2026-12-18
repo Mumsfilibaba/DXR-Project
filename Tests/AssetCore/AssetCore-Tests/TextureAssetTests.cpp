@@ -7,6 +7,8 @@
 #include <Core/Filesystem/File.h>
 #include <Core/Image/PngWriter.h>
 #include <Core/Math/Float.h>
+#include <Core/Math/Math.h>
+#include <Core/Misc/Paths.h>
 #include <Core/Platform/CriticalSection.h>
 #include <Core/Platform/PlatformFile.h>
 #include <Core/Threading/ScopedLock.h>
@@ -290,6 +292,32 @@ bool TextureAsset_Test()
 
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Grey.tga"), MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color"))), Texture));
         TEST_EXPECT(Texture.Usage == ETextureUsage::Color && Texture.Format == ETextureFormat::R8G8B8A8_UNorm && Texture.bSRGB);
+    }
+
+    TEST_SECTION(TEXT("An OpenEXR image builds as half floats with its colour unpremultiplied, or as 8-bit data its name or settings ask for"));
+    {
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/EXR/");
+        TEST_EXPECT(File::CreateDirectoryTree(Sources));
+        TEST_EXPECT(FPlatformFile::CopyFile(*(Fixtures + TEXT("rgba_half_zip.exr")), *(Sources + TEXT("/Panel.exr")), true));
+        TEST_EXPECT(FPlatformFile::CopyFile(*(Fixtures + TEXT("bw_half_zip.exr")), *(Sources + TEXT("/Panel_rough.exr")), true));
+
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+
+        // The fixture's first pixel is R 0, G 1, B 0.25 and A 0.25, so the stored colour is 0, 4, 1
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Panel.exr"), FJsonValue(), Texture));
+        TEST_EXPECT(Texture.Usage == ETextureUsage::HDR && Texture.Format == ETextureFormat::R16G16B16A16_Float && Texture.Mips.Size() == 6);
+        TEST_EXPECT(Texture.Mips.Size() == 6 && Texture.Mips[0].Width == 37 && Texture.Mips[0].Height == 21);
+        TEST_EXPECT(Texture.Mips.Size() == 6 && ReadHalf(Texture.Mips[0], 0) == FFloat16(0.0f).Encoded && ReadHalf(Texture.Mips[0], 1) == FFloat16(4.0f).Encoded);
+        TEST_EXPECT(Texture.Mips.Size() == 6 && ReadHalf(Texture.Mips[0], 2) == FFloat16(1.0f).Encoded && ReadHalf(Texture.Mips[0], 3) == FFloat16(0.25f).Encoded);
+
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Panel_rough.exr"), FJsonValue(), Texture));
+        TEST_EXPECT(Texture.Usage == ETextureUsage::Single && Texture.Format == ETextureFormat::R8_UNorm && Texture.Mips.Size() == 6);
+
+        // The second pixel's red, 1/36 over its alpha of 0.75, is 0.037 linear, 54 through the sRGB curve
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Panel.exr"), MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color"))), Texture));
+        TEST_EXPECT(Texture.Usage == ETextureUsage::Color && Texture.Format == ETextureFormat::R8G8B8A8_UNorm && Texture.bSRGB);
+        TEST_EXPECT(Texture.Mips.Size() == 6 && Math::Abs(int32(Texture.Mips[0].Data[4]) - 54) <= 1 && Texture.Mips[0].Data[5] == 255 && Texture.Mips[0].Data[7] == 191);
     }
 
     TEST_SECTION(TEXT("A maximum resolution halves the image until it fits, and mips can be left out"));

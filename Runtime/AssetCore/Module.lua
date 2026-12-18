@@ -12,5 +12,6 @@ AssetCoreModule.AddExternalIncludeDirs({
 AssetCoreModule.AddModules({
     "Core",
     "OpenFBX",
+    "SourceFormats",
     "tinyobjloader",
 })
