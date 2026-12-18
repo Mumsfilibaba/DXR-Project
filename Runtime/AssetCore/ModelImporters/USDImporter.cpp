@@ -13,7 +13,8 @@
 // The schemas as UsdGeom, UsdShade and UsdPreviewSurface define them (Apache 2.0 modified, Copyright Pixar): xform ops composed for row
 // vectors with the last op in xformOpOrder applied first, primvars by their interpolation, and the preview surface's inputs and fallbacks
 
-static constexpr double DegreesToRadians = 3.14159265358979323846 / 180.0;
+static constexpr double Pi               = 3.14159265358979323846;
+static constexpr double DegreesToRadians = Pi / 180.0;
 
 // UsdGeom's fallbacks for a stage that doesn't author its units or up axis
 static constexpr double DefaultMetersPerUnit = 0.01;
@@ -734,6 +735,28 @@ private:
         Node.LocalTransform = ToEngineTransform(Local);
         Node.bPrototype     = bInPrototype;
 
+        // Cameras and lights look down their own -Z axis, which turning the stage upright mustn't turn with it; a prim with children gets the
+        // turn on a node of its own, so the children keep their place
+        const bool       bLooksDownZ  = TypeName == TEXT("Camera") || TypeName == TEXT("DistantLight") || TypeName == TEXT("SphereLight");
+        const FUSDValue* ChildNames   = GetPrimField(Path, TEXT("primChildren"));
+        const bool       bHasChildren = ChildNames && !ChildNames->Strings.IsEmpty();
+        FImportNode*     Looker       = &Node;
+        FImportNode      LookerNode;
+        if (bLooksDownZ && !bUpright)
+        {
+            if (bHasChildren)
+            {
+                LookerNode.Name           = Node.Name;
+                LookerNode.LocalTransform = ToEngineTransform(UpRotation);
+                LookerNode.bPrototype     = bInPrototype;
+                Looker = &LookerNode;
+            }
+            else
+            {
+                Node.LocalTransform = ToEngineTransform(Multiply(UpRotation, Local));
+            }
+        }
+
         if (TypeName == TEXT("Mesh"))
         {
             if (!ConvertMesh(Path, Node, OutError))
@@ -741,9 +764,21 @@ private:
                 return false;
             }
         }
-        else if (TypeName == TEXT("Camera") || TypeName.EndsWith(TEXT("Light")))
+        else if (TypeName == TEXT("Camera"))
         {
-            ++NumLightsAndCameras;
+            Looker->Camera = ConvertCamera(Path);
+        }
+        else if (TypeName == TEXT("DistantLight") || TypeName == TEXT("SphereLight"))
+        {
+            Looker->Light = ConvertLight(Path, TypeName);
+        }
+        else if (TypeName == TEXT("DomeLight") || TypeName == TEXT("DomeLight_1"))
+        {
+            ConvertDomeLight(Path, TypeName, World);
+        }
+        else if (TypeName.EndsWith(TEXT("Light")))
+        {
+            ++NumOtherLights;
         }
         else if (TypeName == TEXT("Cube") || TypeName == TEXT("Sphere") || TypeName == TEXT("Cylinder") || TypeName == TEXT("Cone") || TypeName == TEXT("Capsule") ||
                  TypeName == TEXT("Plane") || TypeName == TEXT("BasisCurves") || TypeName == TEXT("NurbsCurves") || TypeName == TEXT("Points") ||
@@ -754,9 +789,15 @@ private:
 
         const int32 NodeIndex = Scene.Nodes.Size();
         Scene.Nodes.Add(::Move(Node));
-        if (const FUSDValue* Children = GetPrimField(Path, TEXT("primChildren")))
+        if (Looker == &LookerNode)
         {
-            const TArray<FString> Names = Children->Strings;
+            LookerNode.Parent = NodeIndex;
+            Scene.Nodes.Add(::Move(LookerNode));
+        }
+
+        if (bHasChildren)
+        {
+            const TArray<FString> Names = ChildNames->Strings;
             for (const FString& Name : Names)
             {
                 if (!ConvertPrim(Path == TEXT("/") ? FString(TEXT("/")) + Name : Path + TEXT("/") + Name, NodeIndex, World, OutError))
@@ -767,6 +808,135 @@ private:
         }
 
         return true;
+    }
+
+    // A light's input, read from its inputs: name or, in files older than UsdLux's connectable inputs, its plain name
+    double GetLightNumber(const FString& Path, const CHAR_T* Name, double Fallback) const
+    {
+        const FString Input = Path + TEXT(".inputs:") + Name;
+        return USD::FindSpec(Stage, Input) ? GetNumber(Input, Fallback) : GetNumber(Path + TEXT(".") + Name, Fallback);
+    }
+
+    // A camera as UsdGeomCamera defines one: its field of view from its focal length and apertures, which share their unit, and its clipping
+    // range in stage units
+    int32 ConvertCamera(const FString& Path)
+    {
+        const double FocalLength = GetNumber(Path + TEXT(".focalLength"), 50.0);
+        const double Horizontal  = GetNumber(Path + TEXT(".horizontalAperture"), 20.955);
+        const double Vertical    = GetNumber(Path + TEXT(".verticalAperture"), 15.2908);
+        const FUSDValue* Clipping = GetValue(Path + TEXT(".clippingRange"));
+
+        FImportCamera& Camera = Scene.Cameras.Emplace();
+        Camera.Name          = GetName(Path);
+        Camera.bOrthographic = GetToken(Path + TEXT(".projection"), TEXT("perspective")) == TEXT("orthographic");
+        Camera.VerticalFov   = static_cast<float>(2.0 * std::atan(Vertical / (2.0 * FocalLength)));
+        Camera.AspectRatio   = static_cast<float>(Horizontal / Vertical);
+        Camera.NearPlane     = static_cast<float>((Clipping ? USD::GetComponent(*Clipping, 0) : 1.0) * MetersPerUnit);
+        Camera.FarPlane      = static_cast<float>((Clipping ? USD::GetComponent(*Clipping, 1) : 1000000.0) * MetersPerUnit);
+
+        // An orthographic camera's apertures are tenths of a stage unit across
+        Camera.OrthographicWidth  = static_cast<float>(Horizontal * 0.1 * 0.5 * MetersPerUnit);
+        Camera.OrthographicHeight = static_cast<float>(Vertical * 0.1 * 0.5 * MetersPerUnit);
+        return Scene.Cameras.Size() - 1;
+    }
+
+    // A distant light as a directional one in lux and a sphere light as a point light in candela, a spot light when it's shaped into a cone,
+    // with UsdLux's quantities: the intensity is the luminance in nits, divided by the light's size when normalized; a sphere seen from afar
+    // shines its luminance through its silhouette, and a distant light through the solid angle of its disc
+    int32 ConvertLight(const FString& Path, const FString& TypeName)
+    {
+        FImportLight& Light = Scene.Lights.Emplace();
+        Light.Name = GetName(Path);
+
+        double Color[4] = { 1.0, 1.0, 1.0, 1.0 };
+        ReadVector4(Path + (USD::FindSpec(Stage, Path + TEXT(".inputs:color")) ? FString(TEXT(".inputs:color")) : FString(TEXT(".color"))), Color);
+        Light.Color = FVector3(static_cast<float>(Color[0]), static_cast<float>(Color[1]), static_cast<float>(Color[2]));
+        if (GetLightNumber(Path, TEXT("enableColorTemperature"), 0.0) != 0.0)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is tinted by a colour temperature, which the import leaves out"), *Light.Name));
+        }
+
+        const bool   bNormalize = GetLightNumber(Path, TEXT("normalize"), 0.0) != 0.0;
+        const double Luminance  = GetLightNumber(Path, TEXT("intensity"), TypeName == TEXT("DistantLight") ? 50000.0 : 1.0) * std::pow(2.0, GetLightNumber(Path, TEXT("exposure"), 0.0));
+        if (TypeName == TEXT("DistantLight"))
+        {
+            const double HalfAngle = Math::Clamp(GetLightNumber(Path, TEXT("angle"), 0.53) * DegreesToRadians * 0.5, 0.0, Pi);
+            const double Sine      = std::sin(HalfAngle);
+            const double SolidSize = HalfAngle <= Pi * 0.5 ? Sine * Sine * Pi : (2.0 - Sine * Sine) * Pi;
+
+            Light.Type      = EImportLightType::Directional;
+            Light.Intensity = static_cast<float>(bNormalize || HalfAngle <= 0.0 ? Luminance : Luminance * SolidSize);
+            return Scene.Lights.Size() - 1;
+        }
+
+        // A sphere of no radius has no silhouette, so its intensity is taken as the candela it would have seen through one of unit area
+        const double Radius     = GetLightNumber(Path, TEXT("radius"), 0.5) * MetersPerUnit;
+        const double Silhouette = Pi * Radius * Radius;
+        Light.Type      = EImportLightType::Point;
+        Light.Intensity = static_cast<float>(Radius <= 0.0 ? Luminance : bNormalize ? Luminance * 0.25 : Luminance * Silhouette);
+
+        if (USD::FindSpec(Stage, Path + TEXT(".inputs:shaping:cone:angle")) || USD::FindSpec(Stage, Path + TEXT(".shaping:cone:angle")))
+        {
+            const double Angle    = Math::Clamp(GetLightNumber(Path, TEXT("shaping:cone:angle"), 90.0), 0.0, 180.0) * DegreesToRadians;
+            const double Softness = Math::Clamp(GetLightNumber(Path, TEXT("shaping:cone:softness"), 0.0), 0.0, 1.0);
+            Light.Type           = EImportLightType::Spot;
+            Light.OuterConeAngle = static_cast<float>(Angle);
+            Light.InnerConeAngle = static_cast<float>(Angle * (1.0 - Softness));
+        }
+
+        return Scene.Lights.Size() - 1;
+    }
+
+    // A dome light's panorama, which imports as an environment asset, turned the way the dome is: its pole along +Y for a DomeLight, along
+    // the stage's up axis for a DomeLight_1, or as an authored poleAxis says, which tools write on either
+    void ConvertDomeLight(const FString& Path, const FString& TypeName, const FUSDMatrix& World)
+    {
+        const FUSDValue* Texture = GetValue(Path + TEXT(".inputs:texture:file"));
+        if (!Texture)
+        {
+            Texture = GetValue(Path + TEXT(".texture:file"));
+        }
+
+        if (!Texture || Texture->Strings.IsEmpty() || Texture->Strings[0].IsEmpty())
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is a dome light without a texture, so it's left out"), *GetName(Path)));
+            return;
+        }
+
+        const FString Format = GetToken(Path + TEXT(".inputs:texture:format"), TEXT("automatic"));
+        if (Format != TEXT("automatic") && Format != TEXT("latlong"))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' maps its panorama as %s, which the import reads as latitude-longitude"), *GetName(Path), *Format));
+        }
+
+        double Color[4] = { 1.0, 1.0, 1.0, 1.0 };
+        ReadVector4(Path + TEXT(".inputs:color"), Color);
+        if (Color[0] != 1.0 || Color[1] != 1.0 || Color[2] != 1.0)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' tints its panorama, which the import leaves out"), *GetName(Path)));
+        }
+
+        const FString PoleAxis = GetToken(Path + TEXT(".poleAxis"), TypeName == TEXT("DomeLight_1") ? TEXT("scene") : TEXT("Y"));
+        const bool    bPoleZ   = PoleAxis == TEXT("Z") || (PoleAxis == TEXT("scene") && !bUpright);
+
+        // The dome's turn without its position or scale, as a sky is infinitely far
+        FUSDMatrix Frame = World;
+        for (int32 Row = 0; Row < 3; ++Row)
+        {
+            const double Length = std::sqrt(Frame.M[Row][0] * Frame.M[Row][0] + Frame.M[Row][1] * Frame.M[Row][1] + Frame.M[Row][2] * Frame.M[Row][2]);
+            for (int32 Column = 0; Column < 3 && Length > 0.0; ++Column)
+            {
+                Frame.M[Row][Column] /= Length;
+            }
+
+            Frame.M[3][Row] = 0.0;
+        }
+
+        FImportEnvironment& Environment = Scene.Environments.Emplace();
+        Environment.Name        = GetName(Path);
+        Environment.SourcePath  = ResolveFile(File::NormalizePath(Texture->Strings[0]));
+        Environment.Intensity   = static_cast<float>(GetLightNumber(Path, TEXT("intensity"), 1.0) * std::pow(2.0, GetLightNumber(Path, TEXT("exposure"), 0.0)));
+        Environment.Orientation = ToMatrix4(Multiply(Multiply(bPoleZ ? MakeRotation(0, 90.0) : MakeIdentity(), Frame), GetEngineBasis()));
     }
 
     // A primvar or the normals attribute, with its indices and interpolation, its fallback interpolation as the schema has it
@@ -1692,6 +1862,7 @@ private:
     FUSDMatrix UpRotation    = MakeIdentity();
     FUSDMatrix UpInverse     = MakeIdentity();
     double     MetersPerUnit = DefaultMetersPerUnit;
+    bool       bUpright      = true;
 
     TMap<FString, FUSDMaterialEntry> Materials;
     TMap<FString, int32>             TextureIndices;
@@ -1702,12 +1873,12 @@ private:
 
     int32 NumInstancers        = 0;
     int64 TotalInstances       = 0;
+    int32 NumOtherLights       = 0;
+    int32 NumOtherGprims       = 0;
+    int32 NumSubdivisionMeshes = 0;
 
     /** @brief The prims being converted belong to a prototype, so they're imported whatever their specifier and never placed */
     bool bInPrototype = false;
-    int32 NumLightsAndCameras  = 0;
-    int32 NumOtherGprims       = 0;
-    int32 NumSubdivisionMeshes = 0;
 };
 
 bool FUSDConverter::Convert(FString& OutError)
@@ -1717,6 +1888,7 @@ bool FUSDConverter::Convert(FString& OutError)
     {
         UpRotation = MakeRotation(0, -90.0);
         UpInverse  = MakeRotation(0, 90.0);
+        bUpright   = false;
     }
 
     if (const FUSDValue* Units = GetPrimField(FString(TEXT("/")), TEXT("metersPerUnit")))
@@ -1741,9 +1913,9 @@ bool FUSDConverter::Convert(FString& OutError)
         Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d PointInstancers placing %lld instances, which are imported but not placed until the engine draws instances"), *Filename, NumInstancers, TotalInstances));
     }
 
-    if (NumLightsAndCameras > 0)
+    if (NumOtherLights > 0)
     {
-        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d lights and cameras, which a later step imports, so they're left out"), *Filename, NumLightsAndCameras));
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d disk, rect, cylinder, portal or geometry lights, which a later step imports, so they're left out"), *Filename, NumOtherLights));
     }
 
     if (NumOtherGprims > 0)

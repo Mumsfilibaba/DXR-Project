@@ -15,6 +15,8 @@
 
 #include "TestCommon/TestMacros.h"
 
+#include <cmath>
+
 static bool WriteText(const FString& Filename, const FString& Text)
 {
     File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
@@ -103,6 +105,73 @@ static bool HasWarning(const FImportScene& Scene, const CHAR_T* Text)
 
     return false;
 }
+
+// A node's axis in the world, the row of its world transform, against an expected direction
+static bool HasWorldAxis(const FImportScene& Scene, int32 Node, int32 Axis, float X, float Y, float Z)
+{
+    const FMatrix4 World = ImportScenes::GetWorldTransform(Scene, Node);
+    return IsNear(World.M[Axis][0], X) && IsNear(World.M[Axis][1], Y) && IsNear(World.M[Axis][2], Z);
+}
+
+static int32 FindLightNode(const FImportScene& Scene, const CHAR_T* Name)
+{
+    for (int32 Index = 0; Index < Scene.Nodes.Size(); ++Index)
+    {
+        if (Scene.Nodes[Index].Light >= 0 && Scene.Lights[Scene.Nodes[Index].Light].Name == Name)
+        {
+            return Index;
+        }
+    }
+
+    return -1;
+}
+
+static int32 FindCameraNode(const FImportScene& Scene)
+{
+    for (int32 Index = 0; Index < Scene.Nodes.Size(); ++Index)
+    {
+        if (Scene.Nodes[Index].Camera >= 0)
+        {
+            return Index;
+        }
+    }
+
+    return -1;
+}
+
+// Stands in for the editor's environment factory, which the engine owns: it records the panorama it was given
+class FRecordingEnvironmentFactory final : public IAssetFactory
+{
+public:
+    virtual const CHAR_T* GetName() const override final
+    {
+        return TEXT("Recording");
+    }
+
+    virtual TArray<FString> GetExtensions() const override final
+    {
+        return { FString(TEXT(".hdr")) };
+    }
+
+    virtual TArray<EAssetType> GetAssetTypes() const override final
+    {
+        return { EAssetType::Environment };
+    }
+
+    virtual bool Import(FAssetImportContext& Context, TArray<FImportedAsset>& OutAssets, FJsonValue& /*OutSettings*/, FString& /*OutError*/) override final
+    {
+        SourcePaths.Add(Context.GetSourcePath());
+
+        FImportedAsset& Asset = OutAssets.Emplace();
+        Asset.Name = Context.GetImportName();
+        Asset.Type = EAssetType::Environment;
+        Asset.Guid = Context.GetGuid(Asset.Name, Asset.Type);
+        Asset.Data.Append({ 1, 2, 3, 4 });
+        return true;
+    }
+
+    TArray<FString> SourcePaths;
+};
 
 bool USDImporter_Test()
 {
@@ -587,7 +656,201 @@ def PointInstancer "Scatter" (
         TEST_EXPECT(Bark.TranslucencyTexture.IsSet() && Bark.Textures[EMaterialTextureSlot::BaseColor].IsSet());
     }
 
-    TEST_SECTION(TEXT("Blender's default scene imports its cube with its material, the camera and light left out with a warning"));
+    TEST_SECTION(TEXT("Cameras and lights with UsdLux's quantities, looking down the axis they had in a Z-up stage, and dome lights as environments"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Lights/lights.usda"), FString(TEXT(R"(#usda 1.0
+(
+    metersPerUnit = 0.01
+    upAxis = "Z"
+)
+
+def Xform "Rig"
+{
+    double3 xformOp:translate = (100, 200, 300)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+    def Mesh "Floor"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (100, 0, 0), (0, 100, 0)]
+    }
+
+    def Camera "Lens"
+    {
+        float2 clippingRange = (10, 5000)
+        float focalLength = 25
+        float horizontalAperture = 40
+        float verticalAperture = 20
+    }
+
+    def Camera "Flat"
+    {
+        float horizontalAperture = 200
+        token projection = "orthographic"
+        float verticalAperture = 100
+    }
+
+    def DistantLight "Sun"
+    {
+        float inputs:angle = 0
+        color3f inputs:color = (1, 0.5, 0.25)
+        float inputs:exposure = 1
+        float inputs:intensity = 2
+    }
+
+    def DistantLight "Disc"
+    {
+        float inputs:angle = 1
+        float inputs:intensity = 1000
+    }
+
+    def DistantLight "Default"
+    {
+        bool inputs:normalize = 1
+    }
+
+    def SphereLight "Bulb"
+    {
+        float inputs:intensity = 100
+        float inputs:radius = 10
+    }
+
+    def SphereLight "Normalized"
+    {
+        float inputs:intensity = 100
+        bool inputs:normalize = 1
+        float inputs:radius = 10
+    }
+
+    def SphereLight "Spot" (
+        prepend apiSchemas = ["ShapingAPI"]
+    )
+    {
+        float inputs:intensity = 7
+        float inputs:radius = 0
+        float inputs:shaping:cone:angle = 30
+        float inputs:shaping:cone:softness = 0.5
+    }
+
+    def SphereLight "Legacy"
+    {
+        float exposure = 2
+        float intensity = 3
+        float radius = 0
+    }
+
+    def SphereLight "Holder"
+    {
+        float inputs:radius = 0
+
+        def Xform "Held"
+        {
+            double3 xformOp:translate = (0, 0, 10)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+
+    def DomeLight "Sky"
+    {
+        float inputs:intensity = 2
+        asset inputs:texture:file = @sky.hdr@
+    }
+
+    def DomeLight "Bare"
+    {
+    }
+
+    def DomeLight_1 "Upright"
+    {
+        asset inputs:texture:file = @sky.hdr@
+    }
+
+    def RectLight "Panel"
+    {
+    }
+}
+)"))));
+        TEST_EXPECT(WriteText(Root + TEXT("/Lights/sky.hdr"), FString(TEXT("#?RADIANCE\n"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Lights/lights.usda")), EMeshImportFlags::Default, Scene, Error));
+
+        // The vertical field of view from the focal length and aperture, the clipping range in metres, the orthographic half size in tenths
+        TEST_EXPECT(Scene.Cameras.Size() == 2 && Scene.Cameras[0].Name == TEXT("Lens") && !Scene.Cameras[0].bOrthographic);
+        TEST_EXPECT(IsNear(Scene.Cameras[0].VerticalFov, 2.0f * std::atan(20.0f / 50.0f)) && IsNear(Scene.Cameras[0].AspectRatio, 2.0f));
+        TEST_EXPECT(IsNear(Scene.Cameras[0].NearPlane, 0.1f) && IsNear(Scene.Cameras[0].FarPlane, 50.0f));
+        TEST_EXPECT(Scene.Cameras[1].bOrthographic && IsNear(Scene.Cameras[1].OrthographicWidth, 0.1f) && IsNear(Scene.Cameras[1].OrthographicHeight, 0.05f));
+
+        // An unturned camera in a Z-up stage looks down at the ground, with the stage's +Y as its up; mirrored, it looks down the node's +Z
+        const int32 Lens = FindNode(Scene, TEXT("Lens"));
+        TEST_EXPECT(Lens >= 0 && Scene.Nodes[Lens].Camera == 0);
+        TEST_EXPECT(HasWorldAxis(Scene, Lens, 2, 0.0f, -1.0f, 0.0f) && HasWorldAxis(Scene, Lens, 1, 0.0f, 0.0f, 1.0f));
+        TEST_EXPECT(HasWorldTransform(Scene, TEXT("Lens"), { 1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f, 0.0f,  0.0f, -1.0f, 0.0f, 0.0f,  1.0f, 3.0f, 2.0f, 1.0f }));
+
+        // A parallel distant light's intensity is its illuminance, and one with a disc shines through its solid angle
+        TEST_EXPECT(Scene.Lights.Size() == 8);
+        const FImportLight& Sun = Scene.Lights[Scene.Nodes[FindLightNode(Scene, TEXT("Sun"))].Light];
+        TEST_EXPECT(Sun.Type == EImportLightType::Directional && IsNear(Sun.Intensity, 4.0f) && IsNear(Sun.Color.Y, 0.5f) && IsNear(Sun.Color.Z, 0.25f));
+        const float DiscSine = std::sin(0.5f * 3.14159265f / 180.0f);
+        TEST_EXPECT(IsNear(Scene.Lights[Scene.Nodes[FindLightNode(Scene, TEXT("Disc"))].Light].Intensity, 1000.0f * DiscSine * DiscSine * 3.14159265f));
+        TEST_EXPECT(IsNear(Scene.Lights[Scene.Nodes[FindLightNode(Scene, TEXT("Default"))].Light].Intensity, 50000.0f));
+        TEST_EXPECT(HasWorldAxis(Scene, FindLightNode(Scene, TEXT("Sun")), 2, 0.0f, -1.0f, 0.0f));
+
+        // A sphere shines its luminance through its silhouette, a tenth of a metre across here, or a quarter of it when normalized
+        const FImportLight& Bulb = Scene.Lights[Scene.Nodes[FindLightNode(Scene, TEXT("Bulb"))].Light];
+        TEST_EXPECT(Bulb.Type == EImportLightType::Point && IsNear(Bulb.Intensity, 100.0f * 3.14159265f * 0.01f));
+        TEST_EXPECT(IsNear(Scene.Lights[Scene.Nodes[FindLightNode(Scene, TEXT("Normalized"))].Light].Intensity, 25.0f));
+
+        const FImportLight& Spot = Scene.Lights[Scene.Nodes[FindLightNode(Scene, TEXT("Spot"))].Light];
+        TEST_EXPECT(Spot.Type == EImportLightType::Spot && IsNear(Spot.Intensity, 7.0f));
+        TEST_EXPECT(IsNear(Spot.OuterConeAngle, 30.0f * 3.14159265f / 180.0f) && IsNear(Spot.InnerConeAngle, 15.0f * 3.14159265f / 180.0f));
+        TEST_EXPECT(IsNear(Scene.Lights[Scene.Nodes[FindLightNode(Scene, TEXT("Legacy"))].Light].Intensity, 12.0f));
+
+        // A light with children looks through a node of its own, so the children keep their place
+        const int32 Holder = FindNode(Scene, TEXT("Holder"));
+        const int32 Looker = FindLightNode(Scene, TEXT("Holder"));
+        TEST_EXPECT(Holder >= 0 && Scene.Nodes[Holder].Light < 0 && Looker >= 0 && Scene.Nodes[Looker].Parent == Holder);
+        TEST_EXPECT(HasWorldAxis(Scene, Looker, 2, 0.0f, -1.0f, 0.0f));
+        TEST_EXPECT(HasWorldTransform(Scene, TEXT("Held"), { 1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f, 0.0f,  1.0f, 3.1f, 2.0f, 1.0f }));
+
+        TEST_EXPECT(Scene.Environments.Size() == 2 && Scene.Environments[0].Name == TEXT("Sky") && IsNear(Scene.Environments[0].Intensity, 2.0f));
+        TEST_EXPECT(Scene.Environments[0].SourcePath.EndsWith(TEXT("sky.hdr")));
+
+        // A DomeLight's pole is the stage's +Y whatever its up axis, which lies along the engine's +Z once turned and mirrored, while a
+        // DomeLight_1's pole is the stage's up axis, with longitude 0 along the stage's -Y, which mirrored is the engine's -Z
+        const FMatrix4& Sideways = Scene.Environments[0].Orientation;
+        const FMatrix4& Upright  = Scene.Environments[1].Orientation;
+        TEST_EXPECT(IsNear(Sideways.M[1][2], 1.0f) && IsNear(Upright.M[1][1], 1.0f) && IsNear(Upright.M[2][2], -1.0f) && IsNear(Upright.M[0][0], 1.0f));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'Bare' is a dome light without a texture")) && HasWarning(Scene, TEXT("1 disk, rect, cylinder")));
+
+        // Imported as assets, the dome's panorama goes to the environment factory, and without one it's a warning
+        const FString Content = Root + TEXT("/LitGame/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+
+        TSharedPtr<FTextureAssetFactory>         TextureFactory     = MakeSharedPtr<FTextureAssetFactory>();
+        TSharedPtr<FModelAssetFactory>           ModelFactory       = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+        TSharedPtr<FRecordingEnvironmentFactory> EnvironmentFactory = MakeSharedPtr<FRecordingEnvironmentFactory>();
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(ModelFactory);
+
+        FAssetImportResult Result = AssetImporter.ImportFile(Root + TEXT("/Lights/lights.usda"), TEXT("/Project/Lit"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None && EnvironmentFactory->SourcePaths.IsEmpty());
+        TEST_EXPECT(Result.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("only the editor imports")); }));
+
+        ModelFactory->SetEnvironmentFactory(EnvironmentFactory);
+        Result = AssetImporter.ImportFile(Root + TEXT("/Lights/lights.usda"), TEXT("/Project/Sky"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None);
+        TEST_EXPECT(EnvironmentFactory->SourcePaths.Size() == 2 && EnvironmentFactory->SourcePaths[0].EndsWith(TEXT("sky.hdr")));
+        TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Sky/Environments/Sky.dxrasset"))) && Result.WrittenAssets.Contains(FString(TEXT("/Project/Sky/Environments/Upright.dxrasset"))));
+    }
+
+    TEST_SECTION(TEXT("Blender's default scene imports its cube with its material, its camera, its light and its dome light"));
     {
         FImportScene Scene;
         FString      Error;
@@ -595,7 +858,24 @@ def PointInstancer "Scatter" (
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Blender), EMeshImportFlags::Default, Scene, Error));
 
         TEST_EXPECT(Scene.Meshes.Size() == 1 && Scene.Meshes[0].Indices.Size() == 36 && Scene.Meshes[0].Vertices.Size() == 24);
-        TEST_EXPECT(Scene.Materials.Size() == 1 && HasWarning(Scene, TEXT("lights and cameras")));
+        TEST_EXPECT(Scene.Materials.Size() == 1);
+
+        // Blender's 1000 W point light written as a normalized sphere: 1000 / 4π, and its 50 mm lens on a 36 mm sensor, 16:9
+        TEST_EXPECT(Scene.Lights.Size() == 1 && Scene.Lights[0].Type == EImportLightType::Point && Math::Abs(Scene.Lights[0].Intensity - 79.5775f) < 1.0e-3f);
+        TEST_EXPECT(Scene.Cameras.Size() == 1 && IsNear(Scene.Cameras[0].VerticalFov, 2.0f * std::atan(20.25f / 100.0f)) && IsNear(Scene.Cameras[0].AspectRatio, 16.0f / 9.0f));
+        TEST_EXPECT(Scene.Environments.Size() == 1 && Scene.Environments[0].SourcePath.EndsWith(TEXT("textures/color_0C0C0C.exr")));
+
+        // The default camera looks at the cube at the origin
+        const int32 Camera = FindCameraNode(Scene);
+        TEST_EXPECT(Camera >= 0);
+        if (Camera >= 0)
+        {
+            const FMatrix4 World    = ImportScenes::GetWorldTransform(Scene, Camera);
+            const FVector3 Position = World.GetTranslation();
+            const FVector3 Forward  = FVector3(World.M[2][0], World.M[2][1], World.M[2][2]);
+            const FVector3 ToOrigin = -Position.GetNormalized();
+            TEST_EXPECT(Forward.DotProduct(ToOrigin) > 0.95f);
+        }
     }
 
     TEST_SECTION(TEXT("A USDZ package is refused by name until its step"));

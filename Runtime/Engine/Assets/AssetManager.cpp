@@ -18,6 +18,7 @@
 #include "Engine/Assets/AssetImporters/TextureImporterBase.h"
 #include "AssetCore/ModelImporters/FBXImporter.h"
 #include "AssetCore/ModelImporters/GLTFImporter.h"
+#include "AssetCore/ModelImporters/USDImporter.h"
 #include "AssetCore/ModelImporters/OBJImporter.h"
 
 FAssetManager* FAssetManager::AssetManager = nullptr;
@@ -65,12 +66,16 @@ bool FAssetManager::Initialize()
         AssetManager->RegisterModelImporter(MakeSharedPtr<FFBXImporter>());
         AssetManager->RegisterModelImporter(MakeSharedPtr<FOBJImporter>());
         AssetManager->RegisterModelImporter(MakeSharedPtr<FGLTFImporter>());
+        AssetManager->RegisterModelImporter(MakeSharedPtr<FUSDImporter>());
 
         TSharedPtr<FGPUTextureBlockCompressor> Compressor     = MakeSharedPtr<FGPUTextureBlockCompressor>();
         TSharedPtr<FTextureAssetFactory>       TextureFactory = MakeSharedPtr<FTextureAssetFactory>(Compressor);
         AssetManager->AssetImporter.RegisterFactory(TextureFactory);
-        AssetManager->AssetImporter.RegisterFactory(MakeSharedPtr<FModelAssetFactory>(TextureFactory));
-        AssetManager->AssetImporter.RegisterFactory(MakeSharedPtr<FEnvironmentAssetFactory>(TextureFactory, Compressor));
+        TSharedPtr<FModelAssetFactory>       ModelFactory       = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+        TSharedPtr<FEnvironmentAssetFactory> EnvironmentFactory = MakeSharedPtr<FEnvironmentAssetFactory>(TextureFactory, Compressor);
+        ModelFactory->SetEnvironmentFactory(EnvironmentFactory);
+        AssetManager->AssetImporter.RegisterFactory(ModelFactory);
+        AssetManager->AssetImporter.RegisterFactory(EnvironmentFactory);
         AssetManager->AssetLoader.RegisterLoader<FTexture>(&TextureAssetLoader::Load);
         AssetManager->AssetLoader.RegisterLoader<FMaterial>(&MaterialAssetLoader::Load);
         AssetManager->AssetLoader.RegisterLoader<FMesh>(&MeshAssetLoader::Load);

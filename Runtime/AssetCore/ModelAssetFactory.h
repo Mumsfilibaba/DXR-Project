@@ -61,9 +61,13 @@ public:
     virtual void GetCompanionFiles(const FString& SourcePath, TArray<FString>& OutFiles) const override;
     virtual bool Import(FAssetImportContext& Context, TArray<FImportedAsset>& OutAssets, FJsonValue& OutSettings, FString& OutError) override;
 
+    /** @brief The factory a source's skies, such as USD's dome lights, import with as environment assets; without one they're left out with a warning */
+    void SetEnvironmentFactory(const TSharedPtr<IAssetFactory>& InEnvironmentFactory);
+
 private:
     NODISCARD IModelImporter* FindImporter(const FString& SourcePath) const;
 
     TSharedPtr<FTextureAssetFactory>   TextureFactory;
+    TSharedPtr<IAssetFactory>          EnvironmentFactory;
     TArray<TSharedPtr<IModelImporter>> Importers;
 };

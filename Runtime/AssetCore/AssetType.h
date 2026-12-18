@@ -3,13 +3,13 @@
 
 enum class EAssetType : uint32
 {
-    Unknown     = 0,
-    Texture     = 1,
-    Mesh        = 2,
-    Material    = 3,
-    Model       = 4,
-    Scene       = 5,
-    Environment = 6,
+    Unknown      = 0,
+    Texture      = 1,
+    Mesh         = 2,
+    Material     = 3,
+    Model        = 4,
+    Scene        = 5,
+    Environment  = 6,
     InstanceList = 7,
 };
 

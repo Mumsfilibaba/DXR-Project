@@ -147,6 +147,23 @@ struct FImportNode
     bool          bPrototype = false;
 };
 
+struct FImportEnvironment
+{
+    FString Name;
+
+    /** @brief The panorama a dome light shows, which imports as an environment asset */
+    FString SourcePath;
+
+    /** @brief The dome light's intensity, its exposure applied */
+    float    Intensity = 1.0f;
+
+    /**
+     * @brief The turn from the panorama's own frame, OpenEXR's latitude-longitude one with its pole along +Y and longitude 0 along +Z, to
+     * the engine's world space, mirrored as the scene is; the scene that places the sky applies it
+     */
+    FMatrix4 Orientation = FMatrix4::Identity();
+};
+
 struct FImportInstancer
 {
     FString Name;
@@ -177,6 +194,9 @@ struct FImportScene
 
     /** @brief Instancers, such as USD's PointInstancers, which place their prototypes many times without a node for each */
     TArray<FImportInstancer> Instancers;
+
+    /** @brief Skies the source lights the scene with, such as USD's dome lights */
+    TArray<FImportEnvironment> Environments;
 
     /** @brief What the importer left out or changed, shown with the import's result */
     TArray<FString>         Warnings;

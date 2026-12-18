@@ -72,6 +72,18 @@ public:
         return SourcePath;
     }
 
+    /** @return Returns the folder the assets are written to, as a virtual path such as "/Project/Rocks/" */
+    FORCEINLINE const FString& GetDestinationFolder() const
+    {
+        return DestinationFolder;
+    }
+
+    /** @return Returns the directory on disk the assets are written to */
+    FORCEINLINE const FString& GetDestinationDirectory() const
+    {
+        return DestinationDirectory;
+    }
+
     /** @return Returns the settings to import with, a JSON object that is empty for the factory's defaults */
     FORCEINLINE const FJsonValue& GetSettings() const
     {

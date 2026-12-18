@@ -320,7 +320,7 @@ TArray<FString> FModelAssetFactory::GetExtensions() const
 
 TArray<EAssetType> FModelAssetFactory::GetAssetTypes() const
 {
-    return { EAssetType::Mesh, EAssetType::Material, EAssetType::Texture, EAssetType::InstanceList };
+    return { EAssetType::Mesh, EAssetType::Material, EAssetType::Texture, EAssetType::InstanceList, EAssetType::Environment };
 }
 
 void FModelAssetFactory::GetCompanionFiles(const FString& SourcePath, TArray<FString>& OutFiles) const
@@ -837,8 +837,54 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         }
     }
 
+    // Each sky as an environment asset beside the model's, imported by the environment factory with its defaults; skies sharing a name are
+    // numbered apart
+    TArray<FString> EnvironmentNames;
+    for (const FImportEnvironment& Environment : Scene.Environments)
+    {
+        if (!EnvironmentFactory)
+        {
+            Context.AddWarning(FString::Printf(TEXT("'%s' lights the scene with '%s', which only the editor imports as an environment"), *Environment.Name, *Environment.SourcePath));
+            continue;
+        }
+
+        FString EnvironmentName = MakeFileName(Environment.Name);
+        for (int32 Number = 2; EnvironmentNames.ContainsWithPredicate([&EnvironmentName](const FString& Name) { return Name.Equals(EnvironmentName, EStringCaseType::NoCase); }); ++Number)
+        {
+            EnvironmentName = MakeFileName(Environment.Name) + FString::Printf(TEXT("_%d"), Number);
+        }
+
+        EnvironmentNames.Add(EnvironmentName);
+
+        FAssetImportContext    EnvironmentContext(Environment.SourcePath, Context.GetDestinationFolder(), Context.GetDestinationDirectory(), FJsonValue(), FString(TEXT("Environments/")) + EnvironmentName);
+        TArray<FImportedAsset> EnvironmentAssets;
+        FJsonValue             EnvironmentSettings;
+        FString                EnvironmentError;
+        if (!EnvironmentFactory->Import(EnvironmentContext, EnvironmentAssets, EnvironmentSettings, EnvironmentError))
+        {
+            Context.AddWarning(FString::Printf(TEXT("'%s' couldn't import '%s' as an environment: %s"), *Environment.Name, *Environment.SourcePath, *EnvironmentError));
+            continue;
+        }
+
+        for (const FString& Warning : EnvironmentContext.GetWarnings())
+        {
+            Context.AddWarning(Warning);
+        }
+
+        for (FImportedAsset& Asset : EnvironmentAssets)
+        {
+            Context.RequestGuid(Asset.Name, Asset.Guid);
+            OutAssets.Add(::Move(Asset));
+        }
+    }
+
     OutSettings = WriteSettings(Settings);
     return true;
+}
+
+void FModelAssetFactory::SetEnvironmentFactory(const TSharedPtr<IAssetFactory>& InEnvironmentFactory)
+{
+    EnvironmentFactory = InEnvironmentFactory;
 }
 
 IModelImporter* FModelAssetFactory::FindImporter(const FString& SourcePath) const
