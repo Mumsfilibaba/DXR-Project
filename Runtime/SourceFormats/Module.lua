@@ -4,6 +4,10 @@ include "BuildTool.lua"
 
 local SourceFormatsModule = ModuleBuildRules("SourceFormats")
 
+SourceFormatsModule.AddExternalIncludeDirs({
+    CreateExternalThirdpartyPath("stb_image"),
+})
+
 SourceFormatsModule.AddModules({
     "Core",
     "libdeflate",

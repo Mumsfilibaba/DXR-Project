@@ -21,6 +21,9 @@ struct FTIFFImage
 
     /** @brief RGBA floats, row by row from the top, for deeper samples: integers over their range, floats as they are */
     TArray<float> Colors;
+
+    /** @brief What was converted in a way the file may not mean, such as CMYK without colour management; empty when nothing was */
+    FString Warning;
 };
 
 struct SOURCEFORMATS_API TIFF
@@ -29,7 +32,8 @@ struct SOURCEFORMATS_API TIFF
     NODISCARD static bool IsTIFF(const uint8* Data, uint64 Size);
 
     /**
-     * @brief Read a TIFF's first page into RGBA. What it doesn't read is refused with the feature named in OutError
+     * @brief Read a TIFF's first full-resolution page into RGBA, oriented as its Orientation says. What it doesn't read is refused with the
+     * feature named in OutError
      * @param bDecode Decode the pixels; without it only the size, channels and sample kind are read
      */
     static bool Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutImage, FString& OutError);

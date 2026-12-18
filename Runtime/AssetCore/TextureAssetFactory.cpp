@@ -5,6 +5,7 @@
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/OutputDeviceManager.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Tasks/ParallelFor.h"
 #include "SourceFormats/DDS.h"
@@ -992,6 +993,11 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     else if (bTIFF)
     {
         bDecoded = TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, TIFFImage, Job.Error);
+        if (bDecoded && !TIFFImage.Warning.IsEmpty())
+        {
+            LOG_WARNING("[FTextureAssetFactory]: '%s': %s", *Job.SourcePath, *TIFFImage.Warning);
+        }
+
         ConvertTIFFImage(::Move(TIFFImage), bFloat, Levels.Emplace());
     }
     else if (bEXR)

@@ -361,6 +361,49 @@ static TArray<uint8> EncodeLiteralLZW(const TArray<uint8>& Bytes, bool bOldStyle
     return Output;
 }
 
+// A Zstandard frame of raw blocks, which every decoder takes
+static TArray<uint8> MakeZstdFrame(const TArray<uint8>& Content)
+{
+    TArray<uint8> Frame = { 0x28, 0xB5, 0x2F, 0xFD, 0xA0 };
+    for (int32 Byte = 0; Byte < 4; ++Byte)
+    {
+        Frame.Add(static_cast<uint8>(Content.Size() >> (8 * Byte)));
+    }
+
+    const uint32 Header = (uint32(Content.Size()) << 3) | 1u;
+    Frame.Append({ static_cast<uint8>(Header), static_cast<uint8>(Header >> 8), static_cast<uint8>(Header >> 16) });
+    Frame.Append(Content);
+    return Frame;
+}
+
+// The biggest difference between two fixtures' bytes
+static int32 GetLargestDifference(const FTIFFImage& First, const FTIFFImage& Second)
+{
+    if (First.Pixels.Size() != Second.Pixels.Size() || First.Pixels.IsEmpty())
+    {
+        return 255;
+    }
+
+    int32 Largest = 0;
+    for (int32 Index = 0; Index < First.Pixels.Size(); ++Index)
+    {
+        Largest = Math::Max(Largest, Math::Abs(int32(First.Pixels[Index]) - int32(Second.Pixels[Index])));
+    }
+
+    return Largest;
+}
+
+static bool HasGrey(const FTIFFImage& Image, const TArray<uint8>& Values)
+{
+    bool bSame = Image.Pixels.Size() == Values.Size() * 4;
+    for (int32 Index = 0; bSame && Index < Values.Size(); ++Index)
+    {
+        bSame = Image.Pixels[Index * 4] == Values[Index] && Image.Pixels[Index * 4 + 1] == Values[Index] && Image.Pixels[Index * 4 + 3] == 255;
+    }
+
+    return bSame;
+}
+
 static bool ReadBytes(const TArray<uint8>& Bytes, FTIFFImage& OutImage, FString& OutError)
 {
     return TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, OutImage, OutError);
@@ -513,22 +556,121 @@ bool TIFF_Test()
         }
     }
 
-    TEST_SECTION(TEXT("What isn't read yet, and files that aren't valid, are refused naming why"));
+    TEST_SECTION(TEXT("JPEG strips sharing their tables and whole JPEG tiles, ZSTD, and BigTIFF"));
+    {
+        FTIFFImage Image;
+        FTIFFImage Reference;
+        FString    Error;
+
+        // stb_image's JPEG decode against libjpeg-turbo's, which round their inverse DCTs apart
+        for (const CHAR_T* Name : { TEXT("rgb8_jpeg_strips"), TEXT("rgb8_jpeg_tiles") })
+        {
+            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("%s.tif"), Name), Image, Error) && ReadFixture(*FString::Printf(TEXT("%s_libjpeg.tif"), Name), Reference, Error));
+            TEST_EXPECT(Image.NumChannels == 3 && GetLargestDifference(Image, Reference) <= 2);
+        }
+
+        TEST_EXPECT(ReadFixture(TEXT("rgba8_bigtiff_lzw.tif"), Image, Error) && MatchesPattern8(Image, 4, false));
+
+        FTestPage Zstd = MakePage(2, 1, 3, 2, MakeZstdFrame({ 1, 2, 3, 4, 5, 6 }));
+        Zstd.Fields.Add(MakeField(259, { 50000 }));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ Zstd }), Image, Error) && HasPixel(Image, 0, 1, 2, 3, 255) && HasPixel(Image, 1, 4, 5, 6, 255));
+    }
+
+    TEST_SECTION(TEXT("Palettes, 1, 2 and 4-bit samples either fill order, CMYK as RGB with a warning, and every orientation"));
+    {
+        FTIFFImage Image;
+        FString    Error;
+
+        // 1-bit MinIsBlack, its bits filled from the highest or the lowest, and MinIsWhite
+        const TArray<uint8> Bits = { 255, 0, 255, 255, 0, 0, 0, 0, 0, 255 };
+        FTestPage OneBit = MakePage(10, 1, 1, 1, { 0xB0, 0x40 });
+        SetField(OneBit, MakeField(258, { 1 }));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ OneBit }), Image, Error) && HasGrey(Image, Bits) && Image.NumChannels == 1);
+        FTestPage Reversed = MakePage(10, 1, 1, 1, { 0x0D, 0x02 });
+        SetField(Reversed, MakeField(258, { 1 }));
+        Reversed.Fields.Add(MakeField(266, { 2 }));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(true).Write({ Reversed }), Image, Error) && HasGrey(Image, Bits));
+        FTestPage White = MakePage(2, 1, 1, 0, { 0x80 });
+        SetField(White, MakeField(258, { 1 }));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ White }), Image, Error) && HasGrey(Image, { 0, 255 }));
+
+        FTestPage TwoBit = MakePage(4, 1, 1, 1, { 0x1B });
+        SetField(TwoBit, MakeField(258, { 2 }));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ TwoBit }), Image, Error) && HasGrey(Image, { 0, 85, 170, 255 }));
+        FTestPage FourBit = MakePage(3, 1, 1, 1, { 0x0F, 0x80 });
+        SetField(FourBit, MakeField(258, { 4 }));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ FourBit }), Image, Error) && HasGrey(Image, { 0, 255, 136 }));
+        FTestPage FourBitRGB = MakePage(1, 1, 3, 2, { 0xF0, 0x80 });
+        SetField(FourBitRGB, MakeField(258, { 4, 4, 4 }));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ FourBitRGB }), Image, Error) && HasPixel(Image, 0, 255, 0, 136, 255));
+
+        // A 2-bit palette of 16-bit entries, and an 8-bit one with alpha
+        TArray<uint32> Map;
+        for (int32 Channel = 0; Channel < 3; ++Channel)
+        {
+            for (uint32 Entry = 0; Entry < 4; ++Entry)
+            {
+                Map.Add(Channel == 0 ? Entry * 0x5555u : (Channel == 1 ? 0xFFFFu - Entry * 0x5555u : Entry * 0x1234u));
+            }
+        }
+
+        const auto Narrow = [](uint32 Value) { return static_cast<uint8>((Value * 255u + 32767u) / 65535u); };
+        FTestPage Palette = MakePage(3, 1, 1, 3, { 0x70 });
+        SetField(Palette, MakeField(258, { 2 }));
+        Palette.Fields.Add(MakeField(320, Map));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(true).Write({ Palette }), Image, Error) && Image.NumChannels == 3);
+        TEST_EXPECT(HasPixel(Image, 0, Narrow(0x5555), Narrow(0xAAAA), Narrow(0x1234), 255) && HasPixel(Image, 1, 255, 0, Narrow(0x369C), 255) && HasPixel(Image, 2, 0, 255, 0, 255));
+
+        TArray<uint32> Wide;
+        Wide.Reset(768, 0);
+        Wide[7]       = 0xFFFF;
+        Wide[512 + 7] = 0x8080;
+        FTestPage Indexed = MakePage(1, 1, 2, 3, { 7, 100 });
+        Indexed.Fields.Add(MakeField(320, Wide));
+        Indexed.Fields.Add(MakeField(338, { 2 }));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ Indexed }), Image, Error) && HasPixel(Image, 0, 255, 0, 128, 100) && Image.NumChannels == 4);
+
+        // CMYK without colour management: each colour (1 - ink)(1 - black)
+        FTestPage CMYK = MakePage(1, 1, 5, 5, { 0, 255, 128, 64, 200 });
+        CMYK.Fields.Add(MakeField(338, { 2 }));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ CMYK }), Image, Error) && Image.NumChannels == 4 && !Image.Warning.IsEmpty());
+        TEST_EXPECT(HasPixel(Image, 0, static_cast<uint8>((255 * 191 + 127) / 255), 0, static_cast<uint8>((127 * 191 + 127) / 255), 200));
+
+        // A 3x2 image, its stored pixel (column c, row r) 10r + c, as each orientation shows it
+        const TArray<uint8> Shown[8] =
+        {
+            { 0, 1, 2, 10, 11, 12 }, { 2, 1, 0, 12, 11, 10 }, { 12, 11, 10, 2, 1, 0 }, { 10, 11, 12, 0, 1, 2 },
+            { 0, 10, 1, 11, 2, 12 }, { 10, 0, 11, 1, 12, 2 }, { 12, 2, 11, 1, 10, 0 }, { 2, 12, 1, 11, 0, 10 },
+        };
+
+        for (uint32 Orientation = 1; Orientation <= 8; ++Orientation)
+        {
+            FTestPage Turned = MakePage(3, 2, 1, 1, { 0, 1, 2, 10, 11, 12 });
+            Turned.Fields.Add(MakeField(274, { Orientation }));
+            const bool bSwapped = Orientation >= 5;
+            TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ Turned }), Image, Error) && Image.Width == (bSwapped ? 2 : 3) && Image.Height == (bSwapped ? 3 : 2));
+            TEST_EXPECT(HasGrey(Image, Shown[Orientation - 1]));
+        }
+    }
+
+    TEST_SECTION(TEXT("What isn't read, and files that aren't valid, are refused naming why"));
     {
         FTIFFImage Image;
         FString    Error;
 
         FTestPage Page = MakePage(1, 1, 1, 1, { 1 });
-        SetField(Page, MakeField(259, { 7 }));
-        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("JPEG")));
+        SetField(Page, MakeField(259, { 6 }));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("old-style JPEG")));
+        SetField(Page, MakeField(259, { 4 }));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("CCITT fax 4")));
         SetField(Page, MakeField(259, { 1 }));
         SetField(Page, MakeField(317, { 3 }));
-        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("predictor 3 on integer")));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("predictor 3 on 8-bit integer")));
         SetField(Page, MakeField(317, { 1 }));
         SetField(Page, MakeField(259, { 34676 }));
         TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("LogLuv")));
 
-        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ MakePage(1, 1, 1, 1, { 1 }) }, 43), Image, Error) && Error.Contains(TEXT("BigTIFF")));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ MakePage(1, 1, 1, 1, { 1 }) }, 43), Image, Error) && Error.Contains(TEXT("BigTIFF header")));
 
         FTestPage Tiled = MakePage(1, 1, 1, 1, { 1 });
         Tiled.Fields.Add(MakeField(322, { 16 }));
@@ -536,7 +678,7 @@ bool TIFF_Test()
 
         FTestPage Planar = MakePage(1, 1, 3, 2, { 1, 2, 3 });
         Planar.Fields.Add(MakeField(284, { 3 }));
-        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Planar }), Image, Error) && Error.Contains(TEXT("planar configuration is 3")));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Planar }), Image, Error) && Error.Contains(TEXT("planar configuration 3")));
 
         FTestPage Deep = MakePage(1, 1, 1, 1, { 1, 2, 3 });
         SetField(Deep, MakeField(258, { 24 }));
@@ -546,13 +688,30 @@ bool TIFF_Test()
         SetField(FloatDifferences, MakeField(258, { 32 }));
         FloatDifferences.Fields.Add(MakeField(339, { 3 }));
         FloatDifferences.Fields.Add(MakeField(317, { 2 }));
-        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ FloatDifferences }), Image, Error) && Error.Contains(TEXT("predictor 2 on float")));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ FloatDifferences }), Image, Error) && Error.Contains(TEXT("predictor 2 on 32-bit float")));
 
         FTestPage Mixed = MakePage(1, 1, 3, 2, { 1, 2, 3 });
         SetField(Mixed, MakeField(258, { 8, 8, 16 }));
         TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Mixed }), Image, Error) && Error.Contains(TEXT("differs between samples")));
 
-        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ MakePage(1, 1, 4, 5, { 1, 2, 3, 4 }) }), Image, Error) && Error.Contains(TEXT("photometric interpretation is 5")));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ MakePage(1, 1, 3, 8, { 1, 2, 3 }) }), Image, Error) && Error.Contains(TEXT("CIELab")));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ MakePage(1, 1, 3, 32845, { 1, 2, 3 }) }), Image, Error) && Error.Contains(TEXT("LogLuv")));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ MakePage(1, 1, 3, 6, { 1, 2, 3 }) }), Image, Error) && Error.Contains(TEXT("YCbCr without JPEG")));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ MakePage(1, 1, 1, 3, { 1 }) }), Image, Error) && Error.Contains(TEXT("palette")));
+
+        FTestPage Inks = MakePage(1, 1, 4, 5, { 1, 2, 3, 4 });
+        Inks.Fields.Add(MakeField(332, { 2 }));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Inks }), Image, Error) && Error.Contains(TEXT("ink set 2")));
+
+        FTestPage NibbleDifferences = MakePage(2, 1, 1, 1, { 0x12 });
+        SetField(NibbleDifferences, MakeField(258, { 4 }));
+        NibbleDifferences.Fields.Add(MakeField(317, { 2 }));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ NibbleDifferences }), Image, Error) && Error.Contains(TEXT("predictor 2 on 4-bit")));
+
+        FTestPage DeepJPEG = MakePage(1, 1, 1, 1, { 1, 2 });
+        SetField(DeepJPEG, MakeField(258, { 16 }));
+        DeepJPEG.Fields.Add(MakeField(259, { 7 }));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ DeepJPEG }), Image, Error) && Error.Contains(TEXT("as JPEG")));
         TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ MakePage(2, 2, 1, 1, { 1, 2, 3 }) }), Image, Error) && Error.Contains(TEXT("strip 0's 3 bytes")));
 
         FTestPage OnlyThumbnail = MakePage(1, 1, 1, 1, { 1 });
