@@ -1,0 +1,156 @@
+#usda 1.0
+(
+    doc = "Material bindings by purpose, strength and collection, which the importer resolves for preview as Storm does"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Scope "Looks"
+{
+    def Material "A"
+    {
+    }
+
+    def Material "B"
+    {
+    }
+
+    def Material "C"
+    {
+    }
+
+    def Material "D"
+    {
+    }
+
+    def Material "E"
+    {
+    }
+
+    def Material "F"
+    {
+    }
+
+    def Material "G"
+    {
+    }
+
+    def Scope "NotAMaterial"
+    {
+    }
+}
+
+def Xform "World" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    rel material:binding = </Looks/A>
+
+    def Mesh "Inherits"
+    {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+
+    def Mesh "Own" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        rel material:binding = </Looks/B>
+    }
+
+    def Mesh "FullOnly"
+    {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        rel material:binding:full = </Looks/C>
+    }
+
+    def Mesh "Preview"
+    {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        rel material:binding = </Looks/B>
+        rel material:binding:preview = </Looks/D>
+    }
+
+    def Mesh "Unbound"
+    {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        rel material:binding = None
+    }
+
+    def Mesh "NotMaterial"
+    {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        rel material:binding = </Looks/NotAMaterial>
+    }
+
+    def Xform "Strong"
+    {
+        rel material:binding = </Looks/E> (
+            bindMaterialAs = "strongerThanDescendants"
+        )
+
+        def Mesh "Overruled"
+        {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            rel material:binding = </Looks/B>
+        }
+    }
+
+    def Xform "Grouped" (
+        prepend apiSchemas = ["CollectionAPI:red", "CollectionAPI:blue", "CollectionAPI:tips", "CollectionAPI:all"]
+    )
+    {
+        rel collection:all:includes = </World/Grouped/Collected>
+        rel collection:all:excludes = </World/Grouped/Collected/Tip>
+        uniform bool collection:all:includeRoot = 1
+        uniform token collection:tips:expansionRule = "explicitOnly"
+        rel collection:tips:includes = </World/Grouped/Collected>
+        rel collection:red:includes = [</World/Grouped/Collected>, </World/Grouped/Direct>]
+        rel collection:blue:includes = </World/Grouped.collection:tips>
+        rel material:binding:collection:red = [</World/Grouped.collection:red>, </Looks/F>]
+        rel material:binding:collection:preview:blue = [</Looks/G>, </World/Grouped.collection:blue>]
+
+        def Mesh "Collected"
+        {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            def Mesh "Tip"
+            {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            }
+        }
+
+        def Mesh "Direct"
+        {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            rel material:binding = </Looks/B>
+        }
+
+        def Mesh "Outside"
+        {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        }
+    }
+}

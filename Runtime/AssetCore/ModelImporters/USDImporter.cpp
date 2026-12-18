@@ -316,6 +316,29 @@ static void AppendPoint(double X, double Y, double Z, TArray<double>& OutValues)
     OutValues.Append({ X, Y, Z });
 }
 
+// A binding relationship that resolved: the material it binds, the prim it's on, whether it's stronger than its descendants' and its purpose
+struct FUSDBinding
+{
+    FString Material;
+    FString Collection;
+    FString Owner;
+    FString Purpose;
+    bool    bStronger = false;
+};
+
+// UsdShadeMaterialBindingAPI::BindingsAtPrim: a prim's direct binding for a purpose, or else for every purpose, and its collection
+// bindings for the purpose and for every purpose, in property order
+struct FUSDBindingsAtPrim
+{
+    bool                bDirect = false;
+    FUSDBinding         Direct;
+    TArray<FUSDBinding> PurposeCollections;
+    TArray<FUSDBinding> AllPurposeCollections;
+};
+
+// The material purpose bindings are resolved for, as Hydra's Storm resolves them: preview, then the bindings for every purpose
+static constexpr const CHAR_T* BindingPurpose = TEXT("preview");
+
 struct FUSDPrimvar
 {
     const FUSDValue* Values = nullptr;
@@ -907,6 +930,13 @@ private:
         return true;
     }
 
+    bool HasAppliedSchemaInstance(const FString& Path, const CHAR_T* Schema, const FString& Instance) const
+    {
+        const FUSDValue* Schemas = GetPrimField(Path, TEXT("apiSchemas"));
+        const FString    Name    = FString(Schema) + TEXT(":") + Instance;
+        return Schemas && Schemas->Children && (*Schemas->Children)[0].Strings.Contains(Name);
+    }
+
     // Whether the prim's composed apiSchemas apply a schema, any instance of a multiple-apply one included
     bool HasAppliedSchema(const FString& Path, const CHAR_T* Schema) const
     {
@@ -1306,28 +1336,272 @@ private:
         }
     }
 
-    // The material bound to a prim as UsdShade resolves a binding: the nearest one up its ancestors, unless an ancestor's is stronger than
-    // its descendants'
-    FString ComputeBinding(const FString& PrimPath) const
+    // A binding relationship's targets, a target that's itself a relationship forwarded to its own targets
+    TArray<FString> GetForwardedTargets(const FString& RelationshipPath, int32 Depth = 0) const
     {
-        FString Result;
-        for (FString Path = PrimPath; Path != TEXT("/") && !Path.IsEmpty(); Path = GetParentPath(Path))
+        TArray<FString> Result;
+        for (const FString& Target : GetPaths(RelationshipPath, TEXT("targetPaths")))
         {
-            const TArray<FString> Targets = GetPaths(Path + TEXT(".material:binding"), TEXT("targetPaths"));
-            if (Targets.IsEmpty())
+            const FUSDSpec* Spec = Depth < 16 ? USD::FindSpec(Stage, Target) : nullptr;
+            if (Spec && Spec->Type == EUSDSpecType::Relationship)
             {
-                continue;
+                Result.Append(GetForwardedTargets(Target, Depth + 1));
             }
-
-            const FUSDSpec*  Relationship = USD::FindSpec(Stage, Path + TEXT(".material:binding"));
-            const FUSDValue* Strength     = Relationship ? USD::FindField(*Relationship, TEXT("bindMaterialAs")) : nullptr;
-            if (Result.IsEmpty() || (Strength && !Strength->Strings.IsEmpty() && Strength->Strings[0] == TEXT("strongerThanDescendants")))
+            else
             {
-                Result = Targets[0];
+                Result.Add(Target);
             }
         }
 
         return Result;
+    }
+
+    static bool IsPrimPathOnly(const FString& Path)
+    {
+        return Path.StartsWith(TEXT("/")) && Path.FindChar('.') < 0 && Path.FindChar('[') < 0;
+    }
+
+    bool MakeBinding(const FString& Owner, const FString& Name, bool bCollection, FUSDBinding& OutBinding) const
+    {
+        const FString         Relationship = Owner + TEXT(".") + Name;
+        const TArray<FString> Targets      = GetForwardedTargets(Relationship);
+        OutBinding.Owner = Owner;
+        const FUSDSpec*  Spec     = USD::FindSpec(Stage, Relationship);
+        const FUSDValue* Strength = Spec ? USD::FindField(*Spec, TEXT("bindMaterialAs")) : nullptr;
+        OutBinding.bStronger = Strength && !Strength->Strings.IsEmpty() && Strength->Strings[0] == TEXT("strongerThanDescendants");
+
+        // material:binding:collection:[purpose:]name or material:binding[:purpose]
+        TArray<FString> Parts;
+        int32 Start = 0;
+        for (int32 Index = 0; Index <= Name.Length(); ++Index)
+        {
+            if (Index == Name.Length() || Name[Index] == ':')
+            {
+                Parts.Add(Name.SubString(Start, Index - Start));
+                Start = Index + 1;
+            }
+        }
+
+        OutBinding.Purpose = Parts.Size() == 5 ? Parts[3] : Parts.Size() == 3 ? Parts[2] : FString(TEXT("allPurpose"));
+        if (!bCollection)
+        {
+            OutBinding.Material = Targets.Size() == 1 && IsPrimPathOnly(Targets[0]) ? Targets[0] : FString();
+            return !OutBinding.Material.IsEmpty();
+        }
+
+        if (Targets.Size() != 2 || IsPrimPathOnly(Targets[0]) == IsPrimPathOnly(Targets[1]))
+        {
+            return false;
+        }
+
+        OutBinding.Material   = IsPrimPathOnly(Targets[0]) ? Targets[0] : Targets[1];
+        OutBinding.Collection = IsPrimPathOnly(Targets[0]) ? Targets[1] : Targets[0];
+        return true;
+    }
+
+    const FUSDBindingsAtPrim& GetBindingsAtPrim(const FString& Path) const
+    {
+        if (const FUSDBindingsAtPrim* Existing = BindingsCache.Find(Path))
+        {
+            return *Existing;
+        }
+
+        FUSDBindingsAtPrim Bindings;
+        const FUSDValue*   Properties = GetPrimField(Path, TEXT("properties"));
+        TArray<FString>    Names;
+        for (int32 Index = 0; Properties && Index < Properties->Strings.Size(); ++Index)
+        {
+            if (Properties->Strings[Index].StartsWith(TEXT("material:binding")))
+            {
+                Names.Add(Properties->Strings[Index]);
+            }
+        }
+
+        const FString Purposed = FString(TEXT("material:binding:")) + BindingPurpose;
+        Bindings.bDirect = Names.Contains(Purposed) && MakeBinding(Path, Purposed, false, Bindings.Direct);
+        if (!Bindings.bDirect && Names.Contains(FString(TEXT("material:binding"))))
+        {
+            Bindings.bDirect = MakeBinding(Path, FString(TEXT("material:binding")), false, Bindings.Direct);
+        }
+
+        const FString PurposePrefix = FString(TEXT("material:binding:collection:")) + BindingPurpose + TEXT(":");
+        const FString AllPrefix     = FString(TEXT("material:binding:collection:"));
+        for (const FString& Name : Names)
+        {
+            FUSDBinding Binding;
+            if (Name.StartsWith(PurposePrefix) && Name.Length() > PurposePrefix.Length())
+            {
+                if (MakeBinding(Path, Name, true, Binding))
+                {
+                    Bindings.PurposeCollections.Add(::Move(Binding));
+                }
+            }
+            else if (Name.StartsWith(AllPrefix) && Name.Length() > AllPrefix.Length() && Name.FindChar(':', AllPrefix.Length()) < 0)
+            {
+                if (MakeBinding(Path, Name, true, Binding))
+                {
+                    Bindings.AllPurposeCollections.Add(::Move(Binding));
+                }
+            }
+        }
+
+        BindingsCache.Add(Path, ::Move(Bindings));
+        return *BindingsCache.Find(Path);
+    }
+
+    // The material bound to a prim as UsdShadeMaterialBindingAPI::ComputeBoundMaterial resolves it: the purpose's bindings, then every
+    // purpose's, each time walking up from the prim, a binding nearer the prim winning unless one further up is stronger than its
+    // descendants', a collection binding counting where its collection includes the prim; a binding to something that isn't a Material
+    // binds nothing
+    FString ComputeBinding(const FString& PrimPath) const
+    {
+        for (const CHAR_T* Purpose : { BindingPurpose, TEXT("allPurpose") })
+        {
+            FString Bound;
+            FString Winner;
+            bool    bValid = false;
+            for (FString Path = PrimPath; Path != TEXT("/") && !Path.IsEmpty(); Path = GetParentPath(Path))
+            {
+                const FUSDBindingsAtPrim& Bindings = GetBindingsAtPrim(Path);
+                if (Bindings.bDirect && Bindings.Direct.Purpose == Purpose && (!bValid || Bindings.Direct.bStronger))
+                {
+                    bValid = true;
+                    Bound  = Bindings.Direct.Material;
+                    Winner = Path;
+                }
+
+                const TArray<FUSDBinding>& Collections = FString(Purpose) == TEXT("allPurpose") ? Bindings.AllPurposeCollections : Bindings.PurposeCollections;
+                for (const FUSDBinding& Binding : Collections)
+                {
+                    if (!IsInCollection(Binding.Collection, PrimPath))
+                    {
+                        continue;
+                    }
+
+                    if (!bValid || Winner == Path || Binding.bStronger)
+                    {
+                        bValid = true;
+                        Bound  = Binding.Material;
+                        Winner = Path;
+                        break;
+                    }
+                }
+            }
+
+            if (bValid)
+            {
+                return GetPrimToken(Bound, TEXT("typeName")) == TEXT("Material") ? Bound : FString();
+            }
+        }
+
+        return FString();
+    }
+
+    // UsdCollectionAPI's membership as its rule map has it: includes with the collection's expansion rule, the root when it's included,
+    // excludes, and the collections it includes merged in; the nearest rule up a prim's ancestors decides, an explicitOnly one only for
+    // the path itself
+    bool IsInCollection(const FString& CollectionPath, const FString& PrimPath) const
+    {
+        const TMap<FString, FString>* Rules = GetCollectionRules(CollectionPath);
+        if (!Rules)
+        {
+            return false;
+        }
+
+        if (Rules->Size() == 0)
+        {
+            const FUSDValue* Expression = GetValue(CollectionPath + TEXT(":membershipExpression"));
+            if (Expression && !Expression->Strings.IsEmpty() && !Expression->Strings[0].IsEmpty())
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("%s chooses its members by a path expression, which a later part of this step reads, so it binds nothing"), *CollectionPath));
+            }
+
+            return false;
+        }
+
+        for (FString Path = PrimPath;; Path = GetParentPath(Path))
+        {
+            if (const FString* Rule = Rules->Find(Path))
+            {
+                if (*Rule == TEXT("exclude"))
+                {
+                    return false;
+                }
+
+                if (*Rule != TEXT("explicitOnly") || Path == PrimPath)
+                {
+                    return true;
+                }
+            }
+
+            if (Path == TEXT("/") || Path.IsEmpty())
+            {
+                return false;
+            }
+        }
+    }
+
+    const TMap<FString, FString>* GetCollectionRules(const FString& CollectionPath) const
+    {
+        if (const TMap<FString, FString>* Existing = CollectionRules.Find(CollectionPath))
+        {
+            return Existing;
+        }
+
+        // A collection is only one when its prim applies CollectionAPI with its name
+        const int32   Dot  = CollectionPath.FindChar('.');
+        const FString Prim = Dot >= 0 ? CollectionPath.SubString(0, Dot) : FString();
+        const FString Name = Dot >= 0 && CollectionPath.SubString(Dot + 1, 11) == TEXT("collection:") ? CollectionPath.SubString(Dot + 12, CollectionPath.Length() - Dot - 12) : FString();
+        if (Prim.IsEmpty() || Name.IsEmpty() || !HasAppliedSchemaInstance(Prim, TEXT("CollectionAPI"), Name))
+        {
+            return nullptr;
+        }
+
+        TArray<FString> Chain;
+        TMap<FString, FString> Rules;
+        CollectRules(CollectionPath, Chain, Rules);
+        CollectionRules.Add(CollectionPath, ::Move(Rules));
+        return CollectionRules.Find(CollectionPath);
+    }
+
+    void CollectRules(const FString& CollectionPath, TArray<FString>& Chain, TMap<FString, FString>& InOutRules) const
+    {
+        Chain.Add(CollectionPath);
+        const FString ExpansionRule = GetToken(CollectionPath + TEXT(":expansionRule"), TEXT("expandPrims"));
+        TArray<FString> Includes = GetForwardedTargets(CollectionPath + TEXT(":includes"));
+        if (ExpansionRule != TEXT("explicitOnly") && GetNumber(CollectionPath + TEXT(":includeRoot"), 0.0) != 0.0)
+        {
+            Includes.Add(FString(TEXT("/")));
+        }
+
+        for (const FString& Included : Includes)
+        {
+            const int32 Dot = Included.FindChar('.');
+            if (Dot >= 0 && Included.SubString(Dot + 1, 11) == TEXT("collection:"))
+            {
+                if (Chain.Contains(Included))
+                {
+                    AddWarningOnce(Scene, FString::Printf(TEXT("%s includes itself through other collections, so that inclusion is ignored"), *Included));
+                    continue;
+                }
+
+                if (USD::FindSpec(Stage, Included.SubString(0, Dot)))
+                {
+                    CollectRules(Included, Chain, InOutRules);
+                }
+
+                continue;
+            }
+
+            InOutRules.Add(Included, ExpansionRule);
+        }
+
+        for (const FString& Excluded : GetForwardedTargets(CollectionPath + TEXT(":excludes")))
+        {
+            InOutRules.Add(Excluded, FString(TEXT("exclude")));
+        }
+
+        Chain.Pop();
     }
 
     // A gprim's mesh as GeomUtil generates it, in its own space with its spine along +Z, then turned onto the gprim's axis as
@@ -2317,6 +2591,8 @@ private:
     bool       bUpright      = true;
 
     TMap<FString, FUSDMaterialEntry>        Materials;
+    mutable TMap<FString, FUSDBindingsAtPrim>     BindingsCache;
+    mutable TMap<FString, TMap<FString, FString>> CollectionRules;
     TMap<FString, int32>                    TextureIndices;
     TMap<FString, TArray<FString>>          DirectoryFiles;
     TMap<FString, TSharedPtr<FUSDZPackage>> Packages;

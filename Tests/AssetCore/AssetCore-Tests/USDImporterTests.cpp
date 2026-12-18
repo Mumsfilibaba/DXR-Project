@@ -941,6 +941,28 @@ def Xform "Rig"
         }
     }
 
+    TEST_SECTION(TEXT("Bindings resolve for the preview purpose as UsdShade does: purposes, strengths, collections and their expansion rules"));
+    {
+        FImportScene  Scene;
+        FString       Error;
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/");
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("bindings.usda")), EMeshImportFlags::Default, Scene, Error));
+
+        FJsonValue Expected;
+        TEST_EXPECT(Json::LoadFromFile(Fixtures + TEXT("bindings.results.json"), Expected) && Expected.NumMembers() == 11);
+        for (int32 Member = 0; Member < Expected.NumMembers(); ++Member)
+        {
+            const int32   Node     = FindNode(Scene, *Expected.GetMemberName(Member));
+            const FString Material = Expected.GetMemberValue(Member).GetStringOr(TEXT("?"));
+            TEST_EXPECT(Node >= 0 && Scene.Nodes[Node].Materials.Size() == 1);
+            if (Node >= 0 && Scene.Nodes[Node].Materials.Size() == 1)
+            {
+                const int32 Index = Scene.Nodes[Node].Materials[0];
+                TEST_EXPECT(Material.IsEmpty() ? Index < 0 : (Index >= 0 && Scene.Materials[Index].Name == Material));
+            }
+        }
+    }
+
     TEST_SECTION(TEXT("Gprims become the meshes OpenUSD's GeomUtil makes for Hydra, on their axes, sized as authored"));
     {
         FImportScene  Scene;
