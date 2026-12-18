@@ -102,6 +102,19 @@
         _Pragma("GCC diagnostic pop")
 #endif
 
+// -------------------------------------------------------------------------------------------------
+// Floating Point Control Macros
+// -------------------------------------------------------------------------------------------------
+
+// Disable fast floating point math, so results are rounded as written: no fused multiply-adds, reordering or approximate division
+#if !defined(DISABLE_FAST_FLOAT_MATH)
+    #define DISABLE_FAST_FLOAT_MATH \
+        _Pragma("GCC push_options") \
+        _Pragma("GCC optimize(\"no-fast-math\", \"fp-contract=off\")")
+    #define ENABLE_FAST_FLOAT_MATH \
+        _Pragma("GCC pop_options")
+#endif
+
 // Include default definitions
 #include "CoreDefinesDefault.h"
 

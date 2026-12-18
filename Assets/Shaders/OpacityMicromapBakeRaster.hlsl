@@ -125,12 +125,12 @@ void RasterPS(FRasterVaryings Input)
     }
 
     uint Bits = 0;
-    if (Bounds.x < Constants.Cutoff + OPACITY_FILTER_MARGIN)
+    if (Bounds.x < Constants.Cutoff + Constants.Margin)
     {
         Bits |= RASTER_FLAG_NOT_OPAQUE;
     }
 
-    if (Bounds.y >= Constants.Cutoff - OPACITY_FILTER_MARGIN)
+    if (Bounds.y >= Constants.Cutoff - Constants.Margin)
     {
         Bits |= RASTER_FLAG_NOT_TRANSPARENT;
     }

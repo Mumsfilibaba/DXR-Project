@@ -30,9 +30,6 @@
 #define OPACITY_ADDRESS_MIRROR (2)
 #define OPACITY_ADDRESS_CLAMP  (3)
 
-// Covers the 8 bits of sub-texel position and weight precision the texture filter is required to have
-#define OPACITY_FILTER_MARGIN (1.0f / 128.0f)
-
 #define OPACITY_MAX_POLYGON_VERTICES (8)
 #define OPACITY_EMPTY_BOUNDS         float2(1.0e30f, -1.0e30f)
 
@@ -56,9 +53,11 @@ SHADER_CONSTANT_BLOCK_BEGIN
     uint AddressModeV;
     uint Level;
     uint LevelListOffset;
-    // 64-72
+    // 64-76
     float ViewportSize;
     float RasterWrapPeriod;
+    // FOpacityMicromapBaker::GetMargin of the texture's format
+    float Margin;
 SHADER_CONSTANT_BLOCK_END
 
 StructuredBuffer<FVertexAttributes> Attributes    : register(t0);
@@ -118,15 +117,21 @@ void GetMicroTriangleBarycentrics(uint MicroTriangle, uint SubdivisionLevel, out
     OutBarycentrics2 = float2(Vertex2) * Scale;
 }
 
+// The float math the classification depends on is precise, so no compiler fuses or reorders it and the CPU bake, which rounds every operation
+// as written, classifies every micro-triangle the same
+
 // Positions are in texels, where texel centres are whole numbers, as the bilinear filter sees them
 void LoadTrianglePositions(uint Triangle, out float2 OutPosition0, out float2 OutPosition1, out float2 OutPosition2)
 {
     const uint3  VertexIndices = Indices.Load3((Constants.FirstIndex + Triangle * 3) * OPACITY_UINT_SIZE);
     const float2 TextureSize   = float2(Constants.TextureSize);
 
-    OutPosition0 = Attributes[VertexIndices.x].TexCoord * TextureSize - 0.5f;
-    OutPosition1 = Attributes[VertexIndices.y].TexCoord * TextureSize - 0.5f;
-    OutPosition2 = Attributes[VertexIndices.z].TexCoord * TextureSize - 0.5f;
+    precise const float2 Position0 = Attributes[VertexIndices.x].TexCoord * TextureSize - 0.5f;
+    precise const float2 Position1 = Attributes[VertexIndices.y].TexCoord * TextureSize - 0.5f;
+    precise const float2 Position2 = Attributes[VertexIndices.z].TexCoord * TextureSize - 0.5f;
+    OutPosition0 = Position0;
+    OutPosition1 = Position1;
+    OutPosition2 = Position2;
 }
 
 void GetMicroTriangleCorners(float2 Position0, float2 Edge1, float2 Edge2, uint MicroTriangle, uint SubdivisionLevel, out float2 OutCorner0, out float2 OutCorner1, out float2 OutCorner2)
@@ -136,12 +141,17 @@ void GetMicroTriangleCorners(float2 Position0, float2 Edge1, float2 Edge2, uint 
     float2 Barycentrics2;
     GetMicroTriangleBarycentrics(MicroTriangle, SubdivisionLevel, Barycentrics0, Barycentrics1, Barycentrics2);
 
-    OutCorner0 = Position0 + Edge1 * Barycentrics0.x + Edge2 * Barycentrics0.y;
-    OutCorner1 = Position0 + Edge1 * Barycentrics1.x + Edge2 * Barycentrics1.y;
-    OutCorner2 = Position0 + Edge1 * Barycentrics2.x + Edge2 * Barycentrics2.y;
+    precise const float2 Corner0 = Position0 + Edge1 * Barycentrics0.x + Edge2 * Barycentrics0.y;
+    precise const float2 Corner1 = Position0 + Edge1 * Barycentrics1.x + Edge2 * Barycentrics1.y;
+    precise const float2 Corner2 = Position0 + Edge1 * Barycentrics2.x + Edge2 * Barycentrics2.y;
+    OutCorner0 = Corner0;
+    OutCorner1 = Corner1;
+    OutCorner2 = Corner2;
 }
 
-// The level at which a micro-triangle covers about TexelsPerMicroTriangle texels, or the maximum level when that is zero
+// The level at which a micro-triangle covers about TexelsPerMicroTriangle texels, or the maximum level when that is zero: each level
+// quarters the area, so the level is half the log2 of the area over TexelsPerMicroTriangle, rounded, which steps up where the area reaches
+// TexelsPerMicroTriangle times 2^(2 Level + 1). Comparing with those powers needs no division or log2, so the CPU bake finds the same level
 uint GetSubdivisionLevel(float2 TexelEdge1, float2 TexelEdge2)
 {
     if (Constants.TexelsPerMicroTriangle <= 0.0f)
@@ -149,15 +159,15 @@ uint GetSubdivisionLevel(float2 TexelEdge1, float2 TexelEdge2)
         return Constants.MaxSubdivisionLevel;
     }
 
-    const float TexelArea = 0.5f * abs(TexelEdge1.x * TexelEdge2.y - TexelEdge1.y * TexelEdge2.x);
-    const float Ratio     = TexelArea / Constants.TexelsPerMicroTriangle;
+    precise const float TexelArea = 0.5f * abs(TexelEdge1.x * TexelEdge2.y - TexelEdge1.y * TexelEdge2.x);
 
-    if (Ratio <= 1.0f)
+    uint Level = 0;
+    while (Level < Constants.MaxSubdivisionLevel && TexelArea >= Constants.TexelsPerMicroTriangle * float(2u << (2 * Level)))
     {
-        return 0;
+        ++Level;
     }
 
-    return min(uint(round(0.5f * log2(Ratio))), Constants.MaxSubdivisionLevel);
+    return Level;
 }
 
 uint ResolveTexel(int Texel, uint Size, uint AddressMode)
@@ -194,7 +204,8 @@ float LoadOpacity(int2 Texel)
 
 float EvaluateBilinear(float4 Corners, float2 Position)
 {
-    return lerp(lerp(Corners.x, Corners.y, Position.x), lerp(Corners.z, Corners.w, Position.x), Position.y);
+    precise const float Value = lerp(lerp(Corners.x, Corners.y, Position.x), lerp(Corners.z, Corners.w, Position.x), Position.y);
+    return Value;
 }
 
 // Keeps the part of a polygon on one side of an axis-aligned line
@@ -218,8 +229,9 @@ void ClipPolygon(inout float2 Vertices[OPACITY_MAX_POLYGON_VERTICES], inout uint
 
         if ((CurrentDistance >= 0.0f) != (NextDistance >= 0.0f) && NumClipped < OPACITY_MAX_POLYGON_VERTICES)
         {
-            const float Fraction = CurrentDistance / (CurrentDistance - NextDistance);
-            Clipped[NumClipped++] = lerp(Current, Next, Fraction);
+            precise const float  Fraction = CurrentDistance / (CurrentDistance - NextDistance);
+            precise const float2 Point    = lerp(Current, Next, Fraction);
+            Clipped[NumClipped++] = Point;
         }
     }
 
@@ -258,13 +270,13 @@ bool AccumulateCellBounds(float2 Corner0, float2 Corner1, float2 Corner2, int2 C
     const float CornerMin = min(min(Corners.x, Corners.y), min(Corners.z, Corners.w));
     const float CornerMax = max(max(Corners.x, Corners.y), max(Corners.z, Corners.w));
 
-    if (CornerMin >= Constants.Cutoff + OPACITY_FILTER_MARGIN || CornerMax < Constants.Cutoff - OPACITY_FILTER_MARGIN)
+    if (CornerMin >= Constants.Cutoff + Constants.Margin || CornerMax < Constants.Cutoff - Constants.Margin)
     {
         Bounds = float2(min(Bounds.x, CornerMin), max(Bounds.y, CornerMax));
         return true;
     }
 
-    const float Bilinear = Corners.x - Corners.y - Corners.z + Corners.w;
+    precise const float Bilinear = Corners.x - Corners.y - Corners.z + Corners.w;
     for (uint Index = 0; Index < NumVertices; ++Index)
     {
         const float2 Start = Polygon[Index];
@@ -274,15 +286,16 @@ bool AccumulateCellBounds(float2 Corner0, float2 Corner1, float2 Corner2, int2 C
         Bounds = float2(min(Bounds.x, StartValue), max(Bounds.y, StartValue));
 
         // Along the edge the opacity is StartValue + Linear t + Quadratic t^2
-        const float Quadratic = Bilinear * Delta.x * Delta.y;
-        const float Linear    = (Corners.y - Corners.x) * Delta.x + (Corners.z - Corners.x) * Delta.y + Bilinear * (Start.x * Delta.y + Start.y * Delta.x);
+        precise const float Quadratic = Bilinear * Delta.x * Delta.y;
+        precise const float Linear    = (Corners.y - Corners.x) * Delta.x + (Corners.z - Corners.x) * Delta.y + Bilinear * (Start.x * Delta.y + Start.y * Delta.x);
 
         if (abs(Quadratic) > 1e-12f)
         {
-            const float Extreme = -Linear / (2.0f * Quadratic);
+            precise const float Extreme = -Linear / (2.0f * Quadratic);
             if (Extreme > 0.0f && Extreme < 1.0f)
             {
-                const float ExtremeValue = EvaluateBilinear(Corners, Start + Delta * Extreme);
+                precise const float2 ExtremePosition = Start + Delta * Extreme;
+                const float ExtremeValue = EvaluateBilinear(Corners, ExtremePosition);
                 Bounds = float2(min(Bounds.x, ExtremeValue), max(Bounds.y, ExtremeValue));
             }
         }
@@ -294,7 +307,7 @@ bool AccumulateCellBounds(float2 Corner0, float2 Corner1, float2 Corner2, int2 C
 // Neither opaque nor transparent, which more cells can't change, as they only widen the bounds
 bool IsUnknown(float2 Bounds)
 {
-    return Bounds.x < Constants.Cutoff + OPACITY_FILTER_MARGIN && Bounds.y >= Constants.Cutoff - OPACITY_FILTER_MARGIN;
+    return Bounds.x < Constants.Cutoff + Constants.Margin && Bounds.y >= Constants.Cutoff - Constants.Margin;
 }
 
 void AddVertexToRowSpan(float2 Vertex, float RowMin, float RowMax, inout float2 Span)
@@ -309,7 +322,7 @@ void AddEdgeToRowSpan(float2 Start, float2 End, float RowY, inout float2 Span)
 {
     if ((Start.y - RowY) * (End.y - RowY) <= 0.0f && Start.y != End.y)
     {
-        const float X = Start.x + (End.x - Start.x) * ((RowY - Start.y) / (End.y - Start.y));
+        precise const float X = Start.x + (End.x - Start.x) * ((RowY - Start.y) / (End.y - Start.y));
         Span = float2(min(Span.x, X), max(Span.y, X));
     }
 }
@@ -374,18 +387,20 @@ float SampleBilinearOpacity(float2 Position)
 // An unknown micro-triangle leans to the side its centre is on
 uint GetUnknownState(float2 Corner0, float2 Corner1, float2 Corner2)
 {
-    return SampleBilinearOpacity((Corner0 + Corner1 + Corner2) / 3.0f) >= Constants.Cutoff ? OPACITY_STATE_UNKNOWN_OPAQUE : OPACITY_STATE_UNKNOWN_TRANSPARENT;
+    // Multiplied rather than divided, since a GPU's division isn't rounded exactly and the CPU bake must pick the same side
+    precise const float2 Centre = (Corner0 + Corner1 + Corner2) * (1.0f / 3.0f);
+    return SampleBilinearOpacity(Centre) >= Constants.Cutoff ? OPACITY_STATE_UNKNOWN_OPAQUE : OPACITY_STATE_UNKNOWN_TRANSPARENT;
 }
 
 uint ClassifyMicroTriangle(float2 Corner0, float2 Corner1, float2 Corner2)
 {
     const float2 Bounds = GetOpacityBounds(Corner0, Corner1, Corner2);
-    if (Bounds.x >= Constants.Cutoff + OPACITY_FILTER_MARGIN)
+    if (Bounds.x >= Constants.Cutoff + Constants.Margin)
     {
         return OPACITY_STATE_OPAQUE;
     }
 
-    if (Bounds.y < Constants.Cutoff - OPACITY_FILTER_MARGIN)
+    if (Bounds.y < Constants.Cutoff - Constants.Margin)
     {
         return OPACITY_STATE_TRANSPARENT;
     }

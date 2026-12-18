@@ -5,6 +5,7 @@
 #include "Core/Templates/Utility/NonCopyable.h"
 #include "RHI/RHIResources.h"
 #include "RHI/RHISamplerState.h"
+#include "RHI/RHIShader.h"
 #include "RHI/RayTracing/RHIOpacityMicromap.h"
 
 class FRHICommandList;
@@ -107,7 +108,43 @@ class RENDERERCORE_API FOpacityMicromapBaker : public FNonCopyable
 public:
 
     /** Raised whenever a bake gives a different result from the same inputs, such as after a change to the bake shaders, the packing or the cutoff */
-    static constexpr uint32 Version = 1;
+    static constexpr uint32 Version = 2;
+
+    /** RAY_TRACING_ALPHA_CUTOFF, the cutoff of the alpha test the micromaps stand in for */
+    static constexpr float Cutoff = 0.5f;
+
+    static constexpr uint32 MaxSubdivisionLevel = 6;
+
+    /**
+     * How far the filtered opacity must stay from the cutoff for a micro-triangle to be opaque or transparent, covering the 8 bits of sub-texel
+     * position and weight precision the texture filter is required to have
+     */
+    static constexpr float FilterMargin = 1.0f / 128.0f;
+
+    /**
+     * How far a GPU's own decoding may stray from the specification's in the formats the APIs only define within a tolerance (BC1 to BC5).
+     * An RTX 5080 decodes BC4 up to 0.0111 away from it
+     */
+    static constexpr float DecodeTolerance = 1.0f / 64.0f;
+
+    /** @return Returns false for a sampler the bake doesn't model, whose requests aren't baked */
+    NODISCARD static bool CanBake(ESamplerMode AddressU, ESamplerMode AddressV, ESamplerFilter Filter);
+
+    /**
+     * @return Returns the margin around the cutoff for a mask in TextureFormat: FilterMargin, widened by DecodeTolerance where GPUs may decode the
+     * format differently, so a bake holds for the alpha test on any GPU and not only for the decoder it read the mask through
+     */
+    NODISCARD static float GetMargin(EFormat TextureFormat);
+
+    /** @return Returns the 32-bit words of 2-bit states a bake writes for each triangle, given the finest level any triangle takes */
+    NODISCARD static uint32 GetWordsPerTriangle(uint32 FinestLevel);
+
+    /**
+     * @brief Pack what a bake writes into its result: each triangle's micro-triangles as 2-bit states in WordsPerTriangle words of Data,
+     * and in States a bit for each state the triangle holds with its level above them. Triangles are lowered a level at a time to fit the
+     * size limit, uniform ones take special indices, and triangles with the same data share an entry.
+     */
+    static void PackResult(const uint8* Data, const uint32* States, uint32 NumTriangles, uint32 WordsPerTriangle, const FOpacityMicromapBakeSettings& Settings, FOpacityMicromapBakeResult& OutResult);
 
     /** @brief Pack a bake's per-triangle indices as its index buffer holds them, 16-bit where they fit */
     static void PackIndices(const FOpacityMicromapBakeResult& Result, TArray<uint8>& OutBytes, EOpacityMicromapIndexFormat& OutIndexFormat);

@@ -63,3 +63,13 @@
     #define DISABLE_HIDES_PREVIOUS_LOCAL_DEFINITION_WARNING
     #define ENABLE_HIDES_PREVIOUS_LOCAL_DEFINITION_WARNING
 #endif
+
+// -------------------------------------------------------------------------------------------------
+// Floating Point Control Macros
+// -------------------------------------------------------------------------------------------------
+
+// Disable fast floating point math
+#if !defined(DISABLE_FAST_FLOAT_MATH)
+    #define DISABLE_FAST_FLOAT_MATH
+    #define ENABLE_FAST_FLOAT_MATH
+#endif

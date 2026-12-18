@@ -96,6 +96,20 @@
         __pragma(warning(pop))
 #endif
 
+// -------------------------------------------------------------------------------------------------
+// Floating Point Control Macros
+// -------------------------------------------------------------------------------------------------
+
+// Disable fast floating point math, so results are rounded as written: no fused multiply-adds, reordering or approximate division
+#if !defined(DISABLE_FAST_FLOAT_MATH)
+    #define DISABLE_FAST_FLOAT_MATH \
+        __pragma(float_control(precise, on, push)) \
+        __pragma(fp_contract(off))
+    #define ENABLE_FAST_FLOAT_MATH \
+        __pragma(float_control(pop)) \
+        __pragma(fp_contract(on))
+#endif
+
 // Include default definitions
 #include "CoreDefinesDefault.h"
 

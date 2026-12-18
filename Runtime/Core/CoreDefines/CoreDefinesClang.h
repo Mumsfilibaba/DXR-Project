@@ -106,6 +106,19 @@
         _Pragma("clang diagnostic pop")
 #endif
 
+// -------------------------------------------------------------------------------------------------
+// Floating Point Control Macros
+// -------------------------------------------------------------------------------------------------
+
+// Disable fast floating point math, so results are rounded as written: no fused multiply-adds, reordering or approximate division
+#if !defined(DISABLE_FAST_FLOAT_MATH)
+    #define DISABLE_FAST_FLOAT_MATH \
+        _Pragma("float_control(precise, on, push)") \
+        _Pragma("clang fp contract(off)")
+    #define ENABLE_FAST_FLOAT_MATH \
+        _Pragma("float_control(pop)")
+#endif
+
 // Include default definitions
 #include "CoreDefinesDefault.h"
 

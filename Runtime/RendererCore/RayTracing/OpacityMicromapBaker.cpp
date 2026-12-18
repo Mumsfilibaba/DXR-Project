@@ -70,11 +70,11 @@ struct FOpacityMicromapBakeConstants
     uint32 LevelListOffset;
     float  ViewportSize;
     float  RasterWrapPeriod;
+    float  Margin;
 };
 
-// Matches RAY_TRACING_ALPHA_CUTOFF, the cutoff of the alpha test the micromaps stand in for
-static constexpr float  AlphaCutoff                = 0.5f;
-static constexpr uint32 MaxSubdivisionLevel        = 6;
+static constexpr float  AlphaCutoff                = FOpacityMicromapBaker::Cutoff;
+static constexpr uint32 MaxSubdivisionLevel        = FOpacityMicromapBaker::MaxSubdivisionLevel;
 static constexpr uint32 MaxThreadGroupsPerDispatch = 65535;
 static constexpr uint32 MaxSixteenBitEntries       = 0xFFFC;
 
@@ -363,8 +363,44 @@ static void WriteEntryData(const TBitArray<uint8>& States, uint32 ByteOffset, ui
     }
 }
 
+bool FOpacityMicromapBaker::CanBake(ESamplerMode AddressU, ESamplerMode AddressV, ESamplerFilter Filter)
+{
+    return IsAddressModeModelled(AddressU) && IsAddressModeModelled(AddressV) && IsFilterModelled(Filter);
+}
+
+float FOpacityMicromapBaker::GetMargin(EFormat TextureFormat)
+{
+    switch (TextureFormat)
+    {
+        case EFormat::BC1_Typeless:
+        case EFormat::BC1_UNorm:
+        case EFormat::BC1_UNorm_SRGB:
+        case EFormat::BC2_Typeless:
+        case EFormat::BC2_UNorm:
+        case EFormat::BC2_UNorm_SRGB:
+        case EFormat::BC3_Typeless:
+        case EFormat::BC3_UNorm:
+        case EFormat::BC3_UNorm_SRGB:
+        case EFormat::BC4_Typeless:
+        case EFormat::BC4_UNorm:
+        case EFormat::BC4_SNorm:
+        case EFormat::BC5_Typeless:
+        case EFormat::BC5_UNorm:
+        case EFormat::BC5_SNorm:
+            return FilterMargin + DecodeTolerance;
+
+        default:
+            return FilterMargin;
+    }
+}
+
+uint32 FOpacityMicromapBaker::GetWordsPerTriangle(uint32 FinestLevel)
+{
+    return Math::Max<uint32>(GetNumMicroTriangles(Math::Min(FinestLevel, MaxSubdivisionLevel)) / MicroTrianglesPerWord, 1);
+}
+
 // Turns the classified micro-triangles of a sub-mesh into its entries, data and per-triangle indices
-static void PackBakeResult(const uint8* Data, const uint32* GPUStates, uint32 NumTriangles, uint32 WordsPerTriangle, const FOpacityMicromapBakeSettings& Settings, FOpacityMicromapBakeResult& OutResult)
+void FOpacityMicromapBaker::PackResult(const uint8* Data, const uint32* GPUStates, uint32 NumTriangles, uint32 WordsPerTriangle, const FOpacityMicromapBakeSettings& Settings, FOpacityMicromapBakeResult& OutResult)
 {
     FStateByteTables Tables;
     BuildStateByteTables(Settings, Tables);
@@ -835,7 +871,7 @@ bool FOpacityMicromapBaker::Bake(
         FinestLevel = Math::Max(FinestLevel, Request.MaxSubdivisionLevel.GetValueOrDefault(0u));
     }
 
-    const uint32 WordsPerTriangle = Math::Max<uint32>(GetNumMicroTriangles(Math::Min(FinestLevel, MaxSubdivisionLevel)) / MicroTrianglesPerWord, 1);
+    const uint32 WordsPerTriangle = GetWordsPerTriangle(FinestLevel);
     const bool   bRaster          = Settings.Mode == EOpacityMicromapBakeMode::Raster && RasterPipeline;
 
     FRHICommandList          CommandList;
@@ -853,7 +889,7 @@ bool FOpacityMicromapBaker::Bake(
         const uint32 MaxLevel               = Math::Min(Request.MaxSubdivisionLevel.GetValueOrDefault(Settings.MaxSubdivisionLevel), MaxSubdivisionLevel);
         const float  TexelsPerMicroTriangle = Request.TexelsPerMicroTriangle.GetValueOrDefault(Settings.TexelsPerMicroTriangle);
 
-        if (!TextureView || NumTriangles == 0 || !IsAddressModeModelled(Mask.AddressU) || !IsAddressModeModelled(Mask.AddressV) || !IsFilterModelled(Mask.Filter))
+        if (!TextureView || NumTriangles == 0 || !CanBake(Mask.AddressU, Mask.AddressV, Mask.Filter))
         {
             continue;
         }
@@ -890,6 +926,7 @@ bool FOpacityMicromapBaker::Bake(
         Constants.AddressModeV           = static_cast<uint32>(Mask.AddressV);
         Constants.ViewportSize           = float(RasterViewportSize);
         Constants.RasterWrapPeriod       = float(RasterWrapPeriod);
+        Constants.Margin                 = GetMargin(Mask.Texture->GetDesc().Format);
 
         if (bRaster)
         {
@@ -958,7 +995,7 @@ bool FOpacityMicromapBaker::Bake(
 
         if (Data && States)
         {
-            PackBakeResult(Data, States, Readback.NumTriangles, WordsPerTriangle, Settings, Result);
+            PackResult(Data, States, Readback.NumTriangles, WordsPerTriangle, Settings, Result);
         }
 
         if (Data)
