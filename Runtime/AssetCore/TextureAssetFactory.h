@@ -30,6 +30,12 @@ struct FTextureImportSettings
     int32 MaxResolution = 0;
 
     bool bGenerateMips = true;
+
+    /**
+     * @brief Take the mips from the source instead of generating them, when it stores every one at the size a texture's mip has: an OpenEXR
+     * file with mipmap or ripmap levels whose sizes round down, or halve evenly
+     */
+    bool bUseSourceMips = false;
 };
 
 struct FTextureBuildJob

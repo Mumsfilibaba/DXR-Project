@@ -162,10 +162,12 @@ static bool DecodeImage(const TArray<uint8>& Bytes, bool bFloat, FImageLevel& Ou
     return true;
 }
 
-// An EXR's R, G, B and A, or Y as grey, its colour divided by its alpha, since OpenEXR premultiplies and textures don't; a missing alpha is
-// opaque, and a channel sampled more coarsely than the image covers the pixels it spans
-static bool DecodeEXRColors(const FEXRImage& Image, TArray<float>& OutColors, FString& OutError)
+// An EXR level's R, G, B and A, or Y as grey, its colour divided by its alpha, since OpenEXR premultiplies and textures don't; a missing
+// alpha is opaque, and a channel sampled more coarsely than the image covers the pixels it spans
+static bool DecodeEXRColors(const FEXRImage& Image, int32 LevelIndex, TArray<float>& OutColors, FString& OutError)
 {
+    const FEXRLevel& Level = Image.Levels[LevelIndex];
+
     const int32 Red       = OpenEXR::FindChannel(Image, FString(TEXT("R")));
     const int32 Green     = OpenEXR::FindChannel(Image, FString(TEXT("G")));
     const int32 Blue      = OpenEXR::FindChannel(Image, FString(TEXT("B")));
@@ -181,12 +183,12 @@ static bool DecodeEXRColors(const FEXRImage& Image, TArray<float>& OutColors, FS
 
     const int32 Sources[4] = { bGrey ? Luminance : Red, bGrey ? Luminance : Green, bGrey ? Luminance : Blue, Alpha };
 
-    OutColors.Resize(Image.Width * Image.Height * 4);
+    OutColors.Resize(Level.Width * Level.Height * 4);
     for (int32 Channel = 0; Channel < 4; ++Channel)
     {
         if (Sources[Channel] < 0)
         {
-            for (int32 Pixel = 0; Pixel < Image.Width * Image.Height; ++Pixel)
+            for (int32 Pixel = 0; Pixel < Level.Width * Level.Height; ++Pixel)
             {
                 OutColors[Pixel * 4 + Channel] = Channel == 3 ? 1.0f : 0.0f;
             }
@@ -195,22 +197,22 @@ static bool DecodeEXRColors(const FEXRImage& Image, TArray<float>& OutColors, FS
         }
 
         const FEXRChannel& Source = Image.Header.Channels[Sources[Channel]];
-        const int32        Stride = Image.Width / Source.XSampling;
+        const int32        Stride = Level.Width / Source.XSampling;
 
         TArray<float> Values;
-        OpenEXR::GetChannelFloats(Image, Sources[Channel], Values);
-        for (int32 Y = 0; Y < Image.Height; ++Y)
+        OpenEXR::GetChannelFloats(Image, Sources[Channel], Values, LevelIndex);
+        for (int32 Y = 0; Y < Level.Height; ++Y)
         {
-            for (int32 X = 0; X < Image.Width; ++X)
+            for (int32 X = 0; X < Level.Width; ++X)
             {
-                OutColors[(Y * Image.Width + X) * 4 + Channel] = Values[(Y / Source.YSampling) * Stride + X / Source.XSampling];
+                OutColors[(Y * Level.Width + X) * 4 + Channel] = Values[(Y / Source.YSampling) * Stride + X / Source.XSampling];
             }
         }
     }
 
     if (Alpha >= 0)
     {
-        for (int32 Pixel = 0; Pixel < Image.Width * Image.Height; ++Pixel)
+        for (int32 Pixel = 0; Pixel < Level.Width * Level.Height; ++Pixel)
         {
             const float PixelAlpha = OutColors[Pixel * 4 + 3];
             for (int32 Channel = 0; Channel < 3 && PixelAlpha > 0.0f; ++Channel)
@@ -223,17 +225,18 @@ static bool DecodeEXRColors(const FEXRImage& Image, TArray<float>& OutColors, FS
     return true;
 }
 
-// An EXR as the factory's float image for HDR use, or quantized to 8 bits like any other source, through the sRGB curve when it's stored as sRGB
-static bool DecodeEXR(const FEXRImage& Image, bool bFloat, bool bSRGB, FImageLevel& OutLevel, FString& OutError)
+// An EXR level as the factory's float image for HDR use, or quantized to 8 bits like any other source, through the sRGB curve when it's
+// stored as sRGB
+static bool DecodeEXR(const FEXRImage& Image, int32 LevelIndex, bool bFloat, bool bSRGB, FImageLevel& OutLevel, FString& OutError)
 {
     TArray<float> Colors;
-    if (!DecodeEXRColors(Image, Colors, OutError))
+    if (!DecodeEXRColors(Image, LevelIndex, Colors, OutError))
     {
         return false;
     }
 
-    OutLevel.Width  = Image.Width;
-    OutLevel.Height = Image.Height;
+    OutLevel.Width  = Image.Levels[LevelIndex].Width;
+    OutLevel.Height = Image.Levels[LevelIndex].Height;
 
     if (bFloat)
     {
@@ -246,6 +249,34 @@ static bool DecodeEXR(const FEXRImage& Image, bool bFloat, bool bSRGB, FImageLev
     {
         const bool bColor = bSRGB && Index % 4 != 3;
         OutLevel.Pixels[Index] = ToByte(bColor ? LinearToSRGB(Math::Max(Colors[Index], 0.0f)) : Colors[Index]);
+    }
+
+    return true;
+}
+
+// The levels of a tiled EXR that make up a texture's whole mip chain, each half the one before rounded down, found by size, when it stores
+// every one. A mipmap that rounds up only has those sizes where they halve evenly
+static bool FindEXRMips(const FEXRImage& Image, TArray<int32>& OutLevelIndices)
+{
+    int32 Width  = Image.Levels[0].Width;
+    int32 Height = Image.Levels[0].Height;
+    while (Width > 1 || Height > 1)
+    {
+        Width  = Math::Max(Width / 2, 1);
+        Height = Math::Max(Height / 2, 1);
+
+        int32 Found = -1;
+        for (int32 Index = 1; Index < Image.Levels.Size() && Found < 0; ++Index)
+        {
+            Found = (Image.Levels[Index].Width == Width && Image.Levels[Index].Height == Height) ? Index : -1;
+        }
+
+        if (Found < 0)
+        {
+            return false;
+        }
+
+        OutLevelIndices.Add(Found);
     }
 
     return true;
@@ -470,8 +501,8 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
             return false;
         }
 
-        Width    = EXR.Width;
-        Height   = EXR.Height;
+        Width    = EXR.Levels[0].Width;
+        Height   = EXR.Levels[0].Height;
         Channels = CountEXRColorChannels(EXR);
     }
     else if (!stbi_info_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels))
@@ -501,8 +532,28 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         return false;
     }
 
+    // An EXR's own mips replace the generated ones when asked for and it stores the whole chain
+    TArray<int32> EXRLevels = { 0 };
+    if (bEXR && Settings.bGenerateMips && Settings.bUseSourceMips && !FindEXRMips(EXR, EXRLevels))
+    {
+        EXRLevels = { 0 };
+    }
+
+    const bool          bFloat   = Settings.Usage == ETextureUsage::HDR;
     TArray<FImageLevel> Levels;
-    const bool bDecoded = bEXR ? DecodeEXR(EXR, Settings.Usage == ETextureUsage::HDR, Settings.bSRGB, Levels.Emplace(), Job.Error) : DecodeImage(Bytes, Settings.Usage == ETextureUsage::HDR, Levels.Emplace(), Job.Error);
+    bool                bDecoded = true;
+    if (bEXR)
+    {
+        for (int32 Index = 0; bDecoded && Index < EXRLevels.Size(); ++Index)
+        {
+            bDecoded = DecodeEXR(EXR, EXRLevels[Index], bFloat, Settings.bSRGB, Levels.Emplace(), Job.Error);
+        }
+    }
+    else
+    {
+        bDecoded = DecodeImage(Bytes, bFloat, Levels.Emplace(), Job.Error);
+    }
+
     EXR = FEXRImage();
 
     if (!bDecoded)
@@ -619,7 +670,8 @@ bool FTextureAssetFactory::ReadSettings(const FJsonValue& Value, ETextureUsage D
     Settings.bSRGB = Settings.Usage == ETextureUsage::Color;
     if (!ReadBool(Value, TEXT("SRGB"), Settings.bSRGB, OutError) ||
         !ReadBool(Value, TEXT("Compress"), Settings.bCompress, OutError) ||
-        !ReadBool(Value, TEXT("GenerateMips"), Settings.bGenerateMips, OutError))
+        !ReadBool(Value, TEXT("GenerateMips"), Settings.bGenerateMips, OutError) ||
+        !ReadBool(Value, TEXT("UseSourceMips"), Settings.bUseSourceMips, OutError))
     {
         return false;
     }
@@ -653,6 +705,7 @@ FJsonValue FTextureAssetFactory::WriteSettings(const FTextureImportSettings& Set
     Value.AddMember(TEXT("Compress"), FJsonValue(Settings.bCompress));
     Value.AddMember(TEXT("MaxResolution"), FJsonValue(Settings.MaxResolution));
     Value.AddMember(TEXT("GenerateMips"), FJsonValue(Settings.bGenerateMips));
+    Value.AddMember(TEXT("UseSourceMips"), FJsonValue(Settings.bUseSourceMips));
     return Value;
 }
 

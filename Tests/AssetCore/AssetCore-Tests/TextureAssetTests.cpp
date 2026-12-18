@@ -320,6 +320,28 @@ bool TextureAsset_Test()
         TEST_EXPECT(Texture.Mips.Size() == 6 && Math::Abs(int32(Texture.Mips[0].Data[4]) - 54) <= 1 && Texture.Mips[0].Data[5] == 255 && Texture.Mips[0].Data[7] == 191);
     }
 
+    TEST_SECTION(TEXT("A tiled OpenEXR's own mips are used when asked for and they have a texture's mip sizes, and generated otherwise"));
+    {
+        // Level l of the tiled fixtures starts with red ((l * 9) % 64) / 64, where a generated mip 1 averages 0, 1, 2 and 3 over 64 into 3/128.
+        // The mipmap rounding up halves 69 x 37 into 35 x 19, not a mip's 34 x 18
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/EXR/");
+        TEST_EXPECT(FPlatformFile::CopyFile(*(Fixtures + TEXT("tiled_mipdown_zip.exr")), *(Sources + TEXT("/Tiles.exr")), true));
+        TEST_EXPECT(FPlatformFile::CopyFile(*(Fixtures + TEXT("tiled_mipup_zip.exr")), *(Sources + TEXT("/TilesUp.exr")), true));
+
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Tiles.exr"), MakeSettings(TEXT("UseSourceMips"), FJsonValue(true)), Texture));
+        TEST_EXPECT(Texture.Mips.Size() == 7 && Texture.Mips[1].Width == 34 && Texture.Mips[1].Height == 18 && ReadHalf(Texture.Mips[1], 0) == FFloat16(9.0f / 64.0f).Encoded);
+        TEST_EXPECT(Texture.Mips.Size() == 7 && Texture.Mips[6].Width == 1 && ReadHalf(Texture.Mips[6], 0) == FFloat16(54.0f / 64.0f).Encoded);
+
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Tiles.exr"), FJsonValue(), Texture));
+        TEST_EXPECT(Texture.Mips.Size() == 7 && ReadHalf(Texture.Mips[1], 0) == FFloat16(3.0f / 128.0f).Encoded);
+
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/TilesUp.exr"), MakeSettings(TEXT("UseSourceMips"), FJsonValue(true)), Texture));
+        TEST_EXPECT(Texture.Mips.Size() == 7 && Texture.Mips[1].Width == 34 && ReadHalf(Texture.Mips[1], 0) == FFloat16(3.0f / 128.0f).Encoded);
+    }
+
     TEST_SECTION(TEXT("A maximum resolution halves the image until it fits, and mips can be left out"));
     {
         FTextureAssetFactory Factory;

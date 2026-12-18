@@ -28,6 +28,13 @@ static float GetFixtureValue(int32 X, int32 Row, int32 Channel)
     }
 }
 
+// The tiled fixtures' value at a level's pixel, written by Fixtures/EXR/write_exr_tiled_fixtures.py, for channel R, G, B or Z, 0 to 3; the
+// tests' own ripmaps use it too
+static float GetTiledValue(int32 X, int32 Y, int32 Channel, int32 Level)
+{
+    return float((X + Y * 2 + Channel * 5 + Level * 9) % 64) / 64.0f;
+}
+
 static FString GetFixturePath(const CHAR_T* Name)
 {
     return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/EXR/") + Name;
@@ -106,15 +113,77 @@ static float GetLargestDifference(const FEXRImage& First, const FEXRImage& Secon
 
 static bool HasSameSamples(const FEXRImage& First, const FEXRImage& Second)
 {
-    if (First.ChannelData.Size() != Second.ChannelData.Size())
+    if (First.Levels.Size() != Second.Levels.Size())
     {
         return false;
     }
 
-    for (int32 Index = 0; Index < First.ChannelData.Size(); ++Index)
+    for (int32 LevelIndex = 0; LevelIndex < First.Levels.Size(); ++LevelIndex)
     {
-        if (First.ChannelData[Index].Size() != Second.ChannelData[Index].Size() ||
-            Memory::Memcmp(First.ChannelData[Index].Data(), Second.ChannelData[Index].Data(), First.ChannelData[Index].Size()) != 0)
+        const TArray<TArray<uint8>>& FirstData  = First.Levels[LevelIndex].ChannelData;
+        const TArray<TArray<uint8>>& SecondData = Second.Levels[LevelIndex].ChannelData;
+        if (FirstData.Size() != SecondData.Size())
+        {
+            return false;
+        }
+
+        for (int32 Index = 0; Index < FirstData.Size(); ++Index)
+        {
+            if (FirstData[Index].Size() != SecondData[Index].Size() || Memory::Memcmp(FirstData[Index].Data(), SecondData[Index].Data(), FirstData[Index].Size()) != 0)
+            {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// Whether a DWA decode matches OpenEXR's own in R, G and B over every level, to the rounding of its inverse DCT: OpenEXR's SIMD inverse DCT
+// orders its float operations differently from the scalar one this reader follows, so a few samples round to a neighbouring half
+static bool MatchesOpenEXRDecode(const FEXRImage& Ours, const FEXRImage& Theirs)
+{
+    if (Ours.Levels.Size() != Theirs.Levels.Size())
+    {
+        return false;
+    }
+
+    for (const CHAR_T* Name : { TEXT("R"), TEXT("G"), TEXT("B") })
+    {
+        const int32 OurIndex   = OpenEXR::FindChannel(Ours, FString(Name));
+        const int32 TheirIndex = OpenEXR::FindChannel(Theirs, FString(Name));
+        if (OurIndex < 0 || TheirIndex < 0)
+        {
+            return false;
+        }
+
+        int32 NumDifferent = 0;
+        int32 NumSamples   = 0;
+        for (int32 LevelIndex = 0; LevelIndex < Ours.Levels.Size(); ++LevelIndex)
+        {
+            TArray<float> OurValues;
+            TArray<float> TheirValues;
+            OpenEXR::GetChannelFloats(Ours, OurIndex, OurValues, LevelIndex);
+            OpenEXR::GetChannelFloats(Theirs, TheirIndex, TheirValues, LevelIndex);
+            if (OurValues.Size() != TheirValues.Size() || OurValues.IsEmpty())
+            {
+                return false;
+            }
+
+            for (int32 Index = 0; Index < OurValues.Size(); ++Index)
+            {
+                if (Math::Abs(OurValues[Index] - TheirValues[Index]) > 0.004f * Math::Max(1.0f, Math::Abs(TheirValues[Index])))
+                {
+                    return false;
+                }
+
+                NumDifferent += OurValues[Index] != TheirValues[Index] ? 1 : 0;
+            }
+
+            NumSamples += OurValues.Size();
+        }
+
+        if (NumDifferent * 100 > NumSamples)
         {
             return false;
         }
@@ -123,10 +192,97 @@ static bool HasSameSamples(const FEXRImage& First, const FEXRImage& Second)
     return true;
 }
 
-// Builds a small scanline EXR with no compression, for what Blender doesn't write
+// Whether every level holds the tiled fixtures' value in one channel, 0 to 3 for R, G, B and Z, LevelBase giving each level's number in it
+static bool MatchesTiledChannel(const FEXRImage& Image, int32 Channel, int32 (*LevelBase)(const FEXRLevel&))
+{
+    const CHAR_T* Names[4] = { TEXT("R"), TEXT("G"), TEXT("B"), TEXT("Z") };
+    const int32   Index    = OpenEXR::FindChannel(Image, FString(Names[Channel]));
+    if (Index < 0)
+    {
+        return false;
+    }
+
+    for (int32 LevelIndex = 0; LevelIndex < Image.Levels.Size(); ++LevelIndex)
+    {
+        const FEXRLevel& Level = Image.Levels[LevelIndex];
+
+        TArray<float> Values;
+        OpenEXR::GetChannelFloats(Image, Index, Values, LevelIndex);
+        if (Values.Size() != Level.Width * Level.Height)
+        {
+            return false;
+        }
+
+        for (int32 Y = 0; Y < Level.Height; ++Y)
+        {
+            for (int32 X = 0; X < Level.Width; ++X)
+            {
+                if (Values[Y * Level.Width + X] != GetTiledValue(X, Y, Channel, LevelBase(Level)))
+                {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+// Whether a tiled fixture's R, G, B and Z hold its value in every level, which the file stores as B, G, R and Z
+static bool MatchesTiledFixture(const FEXRImage& Image)
+{
+    const auto MipLevel = [](const FEXRLevel& Level) { return Level.LevelX; };
+    return MatchesTiledChannel(Image, 0, MipLevel) && MatchesTiledChannel(Image, 1, MipLevel) && MatchesTiledChannel(Image, 2, MipLevel) && MatchesTiledChannel(Image, 3, MipLevel);
+}
+
+// Whether the image stores exactly these mipmap levels, Sizes holding each one's width and height in turn
+static bool HasMipLevels(const FEXRImage& Image, const int32* Sizes, int32 NumLevels)
+{
+    if (Image.Levels.Size() != NumLevels)
+    {
+        return false;
+    }
+
+    for (int32 Index = 0; Index < NumLevels; ++Index)
+    {
+        const FEXRLevel& Level = Image.Levels[Index];
+        if (Level.LevelX != Index || Level.LevelY != Index || Level.Width != Sizes[Index * 2] || Level.Height != Sizes[Index * 2 + 1])
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// Builds a small scanline or tiled EXR with no compression, for what Blender doesn't write
 class FEXRWriter
 {
 public:
+    struct FTile
+    {
+        int32         TileX  = 0;
+        int32         TileY  = 0;
+        int32         LevelX = 0;
+        int32         LevelY = 0;
+        TArray<uint8> Data;
+    };
+
+    static void AppendInt(TArray<uint8>& Bytes, int32 Value)
+    {
+        for (int32 Byte = 0; Byte < 4; ++Byte)
+        {
+            Bytes.Add(static_cast<uint8>(uint32(Value) >> (Byte * 8)));
+        }
+    }
+
+    static void AppendHalf(TArray<uint8>& Bytes, float Value)
+    {
+        const FFloat16 Half(Value);
+        Bytes.Add(static_cast<uint8>(Half.Encoded & 0xFF));
+        Bytes.Add(static_cast<uint8>(Half.Encoded >> 8));
+    }
+
     void AddChannel(const ANSICHAR* Name, EEXRPixelType Type, int32 XSampling = 1, int32 YSampling = 1)
     {
         AppendString(ChannelList, Name);
@@ -138,25 +294,7 @@ public:
 
     TArray<uint8> Write(int32 MinX, int32 MinY, int32 MaxX, int32 MaxY, uint32 Flags, const TArray<TArray<uint8>>& Lines)
     {
-        TArray<uint8> File;
-        AppendInt(File, 20000630);
-        AppendInt(File, int32(2 | Flags));
-
-        TArray<uint8> Channels = ChannelList;
-        Channels.Add(0);
-
-        TArray<uint8> Box;
-        for (int32 Value : { MinX, MinY, MaxX, MaxY })
-        {
-            AppendInt(Box, Value);
-        }
-
-        AppendAttribute(File, "channels", "chlist", Channels);
-        AppendAttribute(File, "compression", "compression", { 0 });
-        AppendAttribute(File, "dataWindow", "box2i", Box);
-        AppendAttribute(File, "displayWindow", "box2i", Box);
-        AppendAttribute(File, "lineOrder", "lineOrder", { 0 });
-        File.Add(0);
+        TArray<uint8> File = WriteHeader(MinX, MinY, MaxX, MaxY, Flags, {});
 
         uint64 Offset = uint64(File.Size()) + uint64(Lines.Size()) * 8;
         for (const TArray<uint8>& Line : Lines)
@@ -179,19 +317,46 @@ public:
         return File;
     }
 
-    static void AppendInt(TArray<uint8>& Bytes, int32 Value)
+    /** @brief Tiles in the offset table's order, which the file stores last to first; Mode is the level mode plus the rounding times 16 */
+    TArray<uint8> WriteTiled(int32 MinX, int32 MinY, int32 MaxX, int32 MaxY, int32 TileWidth, int32 TileHeight, uint8 Mode, const TArray<FTile>& Tiles)
     {
-        for (int32 Byte = 0; Byte < 4; ++Byte)
-        {
-            Bytes.Add(static_cast<uint8>(uint32(Value) >> (Byte * 8)));
-        }
-    }
+        TArray<uint8> TileDesc;
+        AppendInt(TileDesc, TileWidth);
+        AppendInt(TileDesc, TileHeight);
+        TileDesc.Add(Mode);
 
-    static void AppendHalf(TArray<uint8>& Bytes, float Value)
-    {
-        const FFloat16 Half(Value);
-        Bytes.Add(static_cast<uint8>(Half.Encoded & 0xFF));
-        Bytes.Add(static_cast<uint8>(Half.Encoded >> 8));
+        TArray<uint8> File = WriteHeader(MinX, MinY, MaxX, MaxY, 0x200, TileDesc);
+
+        TArray<uint64> Offsets;
+        Offsets.Resize(Tiles.Size());
+
+        uint64 Offset = uint64(File.Size()) + uint64(Tiles.Size()) * 8;
+        for (int32 Index = Tiles.Size() - 1; Index >= 0; --Index)
+        {
+            Offsets[Index] = Offset;
+            Offset        += 20 + uint64(Tiles[Index].Data.Size());
+        }
+
+        for (uint64 TileOffset : Offsets)
+        {
+            for (int32 Byte = 0; Byte < 8; ++Byte)
+            {
+                File.Add(static_cast<uint8>(TileOffset >> (Byte * 8)));
+            }
+        }
+
+        for (int32 Index = Tiles.Size() - 1; Index >= 0; --Index)
+        {
+            const FTile& Tile = Tiles[Index];
+            for (int32 Value : { Tile.TileX, Tile.TileY, Tile.LevelX, Tile.LevelY, Tile.Data.Size() })
+            {
+                AppendInt(File, Value);
+            }
+
+            File.Append(Tile.Data);
+        }
+
+        return File;
     }
 
 private:
@@ -213,12 +378,107 @@ private:
         Bytes.Append(Value);
     }
 
+    TArray<uint8> WriteHeader(int32 MinX, int32 MinY, int32 MaxX, int32 MaxY, uint32 Flags, const TArray<uint8>& TileDesc) const
+    {
+        TArray<uint8> File;
+        AppendInt(File, 20000630);
+        AppendInt(File, int32(2 | Flags));
+
+        TArray<uint8> Channels = ChannelList;
+        Channels.Add(0);
+
+        TArray<uint8> Box;
+        for (int32 Value : { MinX, MinY, MaxX, MaxY })
+        {
+            AppendInt(Box, Value);
+        }
+
+        AppendAttribute(File, "channels", "chlist", Channels);
+        AppendAttribute(File, "compression", "compression", { 0 });
+        AppendAttribute(File, "dataWindow", "box2i", Box);
+        AppendAttribute(File, "displayWindow", "box2i", Box);
+        AppendAttribute(File, "lineOrder", "lineOrder", { 0 });
+        if (!TileDesc.IsEmpty())
+        {
+            AppendAttribute(File, "tiles", "tiledesc", TileDesc);
+        }
+
+        File.Add(0);
+        return File;
+    }
+
     TArray<uint8> ChannelList;
 };
 
 static bool ReadBytes(const TArray<uint8>& Bytes, FEXRImage& OutImage, FString& OutError)
 {
     return OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), OutImage, OutError);
+}
+
+// The level number the tests' ripmaps give GetTiledValue, different for every level across and down
+static int32 GetRipmapLevelBase(int32 LevelX, int32 LevelY)
+{
+    return LevelX * 3 + LevelY * 5;
+}
+
+static void AddRipmapTile(int32 LevelX, int32 LevelY, int32 TileX, int32 TileY, int32 LevelWidth, int32 LevelHeight, int32 TileSize, TArray<FEXRWriter::FTile>& OutTiles)
+{
+    FEXRWriter::FTile& Tile = OutTiles.Emplace();
+    Tile.TileX  = TileX;
+    Tile.TileY  = TileY;
+    Tile.LevelX = LevelX;
+    Tile.LevelY = LevelY;
+
+    for (int32 Y = TileY * TileSize; Y < Math::Min((TileY + 1) * TileSize, LevelHeight); ++Y)
+    {
+        for (int32 X = TileX * TileSize; X < Math::Min((TileX + 1) * TileSize, LevelWidth); ++X)
+        {
+            FEXRWriter::AppendHalf(Tile.Data, GetTiledValue(X, Y, 0, GetRipmapLevelBase(LevelX, LevelY)));
+        }
+    }
+}
+
+// A one-channel ripmap's tiles in the offset table's order, given its levels' widths across and heights down
+static TArray<FEXRWriter::FTile> MakeRipmapTiles(const TArray<int32>& Widths, const TArray<int32>& Heights, int32 TileSize)
+{
+    TArray<FEXRWriter::FTile> Tiles;
+    for (int32 LevelY = 0; LevelY < Heights.Size(); ++LevelY)
+    {
+        for (int32 LevelX = 0; LevelX < Widths.Size(); ++LevelX)
+        {
+            for (int32 TileY = 0; TileY * TileSize < Heights[LevelY]; ++TileY)
+            {
+                for (int32 TileX = 0; TileX * TileSize < Widths[LevelX]; ++TileX)
+                {
+                    AddRipmapTile(LevelX, LevelY, TileX, TileY, Widths[LevelX], Heights[LevelY], TileSize, Tiles);
+                }
+            }
+        }
+    }
+
+    return Tiles;
+}
+
+// Whether the image stores exactly a ripmap's levels, row by row, with these widths across and heights down
+static bool HasRipmapLevels(const FEXRImage& Image, const TArray<int32>& Widths, const TArray<int32>& Heights)
+{
+    if (Image.Levels.Size() != Widths.Size() * Heights.Size())
+    {
+        return false;
+    }
+
+    for (int32 Index = 0; Index < Image.Levels.Size(); ++Index)
+    {
+        const FEXRLevel& Level  = Image.Levels[Index];
+        const int32      LevelX = Index % Widths.Size();
+        const int32      LevelY = Index / Widths.Size();
+        if (Level.LevelX != LevelX || Level.LevelY != LevelY || Level.Width != Widths[LevelX] || Level.Height != Heights[LevelY])
+        {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool OpenEXR_Test()
@@ -231,7 +491,8 @@ bool OpenEXR_Test()
         FEXRImage Float;
         FString   Error;
         TEST_EXPECT(ReadFixture(TEXT("rgba_half_none.exr"), Half, Error) && Error.IsEmpty());
-        TEST_EXPECT(Half.Width == FixtureWidth && Half.Height == FixtureHeight && Half.Header.Channels.Size() == 4);
+        TEST_EXPECT(Half.Levels.Size() == 1 && Half.Levels[0].Width == FixtureWidth && Half.Levels[0].Height == FixtureHeight && Half.Header.Channels.Size() == 4);
+        TEST_EXPECT(!Half.Header.Tiles.HasValue() && Half.Levels[0].LevelX == 0 && Half.Levels[0].LevelY == 0);
         TEST_EXPECT(Half.Header.Channels[0].Name.Equals(TEXT("A")) && Half.Header.Channels[3].Name.Equals(TEXT("R")) && Half.Header.Channels[0].Type == EEXRPixelType::Half);
         TEST_EXPECT(Half.Header.Compression == EEXRCompression::None && Half.Header.DataWindow.MaxX == FixtureWidth - 1);
         TEST_EXPECT(MatchesFixture(Half, 1.0e-3f));
@@ -272,7 +533,7 @@ bool OpenEXR_Test()
         {
             FEXRImage Uncompressed;
             FString   Error;
-            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("noise_%s_none.exr"), Depth), Uncompressed, Error) && Uncompressed.Width == 256 && Uncompressed.Height == 32);
+            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("noise_%s_none.exr"), Depth), Uncompressed, Error) && Uncompressed.Levels[0].Width == 256 && Uncompressed.Levels[0].Height == 32);
 
             for (const CHAR_T* Codec : Codecs)
             {
@@ -316,8 +577,7 @@ bool OpenEXR_Test()
 
     TEST_SECTION(TEXT("DWA decodes as OpenEXR does, to the rounding of its inverse DCT"));
     {
-        // Each *_openexr.exr is OpenEXR's own decode of the fixture, written by decode_with_openexr.py. OpenEXR's SIMD inverse DCT orders its
-        // float operations differently from the scalar one this reader follows, so a few samples round to a neighbouring half
+        // Each *_openexr.exr is OpenEXR's own decode of the fixture, written by decode_with_openexr.py
         const CHAR_T* Names[] = { TEXT("rgba_half_dwaa"), TEXT("rgba_half_dwab"), TEXT("rgba_float_dwaa"), TEXT("bw_float_dwaa"), TEXT("noise_half_dwaa") };
         for (const CHAR_T* Name : Names)
         {
@@ -325,25 +585,100 @@ bool OpenEXR_Test()
             FEXRImage Theirs;
             FString   Error;
             TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("%s.exr"), Name), Ours, Error) && ReadFixture(*FString::Printf(TEXT("%s_openexr.exr"), Name), Theirs, Error));
+            TEST_EXPECT(MatchesOpenEXRDecode(Ours, Theirs));
+        }
+    }
 
-            for (const CHAR_T* Channel : { TEXT("R"), TEXT("G"), TEXT("B") })
+    TEST_SECTION(TEXT("Tiled files hold every level OpenEXR wrote, with one level or mipmaps rounding down or up, in every lossless codec"));
+    {
+        // 69 x 37 halves to 34 x 18, 17 x 9, 8 x 4, 4 x 2, 2 x 1 and 1 x 1 rounding down, and to 35 x 19, 18 x 10, 9 x 5, 5 x 3, 3 x 2, 2 x 1
+        // and 1 x 1 rounding up
+        const int32 OneLevel[]    = { 69, 37 };
+        const int32 RoundedDown[] = { 69, 37, 34, 18, 17, 9, 8, 4, 4, 2, 2, 1, 1, 1 };
+        const int32 RoundedUp[]   = { 69, 37, 35, 19, 18, 10, 9, 5, 5, 3, 3, 2, 2, 1, 1, 1 };
+
+        for (const CHAR_T* Codec : { TEXT("none"), TEXT("zip") })
+        {
+            FEXRImage Image;
+            FString   Error;
+            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("tiled_one_%s.exr"), Codec), Image, Error) && Error.IsEmpty());
+
+            const FEXRTileDesc* Tiles = Image.Header.Tiles.TryGetValue();
+            TEST_EXPECT(Tiles && Tiles->Width == 32 && Tiles->Height == 16 && Tiles->LevelMode == EEXRLevelMode::OneLevel && Image.Header.DataWindow.MinX == -3);
+            TEST_EXPECT(HasMipLevels(Image, OneLevel, 1) && MatchesTiledFixture(Image));
+        }
+
+        for (const CHAR_T* Codec : { TEXT("none"), TEXT("rle"), TEXT("zips"), TEXT("zip"), TEXT("piz") })
+        {
+            FEXRImage Image;
+            FString   Error;
+            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("tiled_mipdown_%s.exr"), Codec), Image, Error) && Error.IsEmpty());
+
+            const FEXRTileDesc* Tiles = Image.Header.Tiles.TryGetValue();
+            TEST_EXPECT(Tiles && Tiles->LevelMode == EEXRLevelMode::Mipmap && Tiles->Rounding == EEXRLevelRounding::Down);
+            TEST_EXPECT(HasMipLevels(Image, RoundedDown, 7) && MatchesTiledFixture(Image));
+        }
+
+        for (const CHAR_T* Codec : { TEXT("none"), TEXT("zip"), TEXT("piz") })
+        {
+            FEXRImage Image;
+            FString   Error;
+            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("tiled_mipup_%s.exr"), Codec), Image, Error) && Error.IsEmpty());
+
+            const FEXRTileDesc* Tiles = Image.Header.Tiles.TryGetValue();
+            TEST_EXPECT(Tiles && Tiles->LevelMode == EEXRLevelMode::Mipmap && Tiles->Rounding == EEXRLevelRounding::Up);
+            TEST_EXPECT(HasMipLevels(Image, RoundedUp, 8) && MatchesTiledFixture(Image));
+            TEST_EXPECT(OpenEXR::FindLevel(Image, 7, 7) == 7 && OpenEXR::FindLevel(Image, 1, 0) == -1);
+        }
+    }
+
+    TEST_SECTION(TEXT("Tiled DWAA and DWAB mipmaps decode as OpenEXR does, their float Z losslessly"));
+    {
+        for (const CHAR_T* Codec : { TEXT("dwaa"), TEXT("dwab") })
+        {
+            FEXRImage Ours;
+            FEXRImage Theirs;
+            FString   Error;
+            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("tiled_mipdown_%s.exr"), Codec), Ours, Error) && ReadFixture(*FString::Printf(TEXT("tiled_mipdown_%s_openexr.exr"), Codec), Theirs, Error));
+            TEST_EXPECT(MatchesOpenEXRDecode(Ours, Theirs) && MatchesTiledChannel(Ours, 3, [](const FEXRLevel& Level) { return Level.LevelX; }));
+        }
+    }
+
+    TEST_SECTION(TEXT("Ripmaps rounding down and up hold every level across and down, whatever order the file stores their tiles in"));
+    {
+        // 13 x 6 pixels in 4 x 4 tiles: 13, 6, 3 and 1 across and 6, 3 and 1 down rounding down, or 13, 7, 4, 2 and 1 across and 6, 3, 2 and 1
+        // down rounding up
+        const TArray<int32> Widths[2]  = { { 13, 6, 3, 1 }, { 13, 7, 4, 2, 1 } };
+        const TArray<int32> Heights[2] = { { 6, 3, 1 }, { 6, 3, 2, 1 } };
+        const auto          LevelBase  = [](const FEXRLevel& Level) { return GetRipmapLevelBase(Level.LevelX, Level.LevelY); };
+        for (int32 Rounding = 0; Rounding < 2; ++Rounding)
+        {
+            FEXRWriter Writer;
+            Writer.AddChannel("R", EEXRPixelType::Half);
+
+            const TArray<FEXRWriter::FTile> Tiles = MakeRipmapTiles(Widths[Rounding], Heights[Rounding], 4);
+            TArray<uint8>                   Bytes = Writer.WriteTiled(2, -1, 14, 4, 4, 4, static_cast<uint8>(2 | (Rounding << 4)), Tiles);
+
+            FEXRImage Image;
+            FString   Error;
+            TEST_EXPECT(ReadBytes(Bytes, Image, Error) && Error.IsEmpty());
+            TEST_EXPECT(HasRipmapLevels(Image, Widths[Rounding], Heights[Rounding]) && MatchesTiledChannel(Image, 0, LevelBase));
+            TEST_EXPECT(OpenEXR::FindLevel(Image, Widths[Rounding].Size() - 1, 1) == Widths[Rounding].Size() * 2 - 1 && OpenEXR::FindLevel(Image, Widths[Rounding].Size(), 0) == -1);
+
+            // An unfinished offset table is rebuilt from the tiles
+            int32 ChunkBytes = 0;
+            for (const FEXRWriter::FTile& Tile : Tiles)
             {
-                TArray<float> OurValues;
-                TArray<float> TheirValues;
-                OpenEXR::GetChannelFloats(Ours, OpenEXR::FindChannel(Ours, FString(Channel)), OurValues);
-                OpenEXR::GetChannelFloats(Theirs, OpenEXR::FindChannel(Theirs, FString(Channel)), TheirValues);
-                TEST_EXPECT(OurValues.Size() == TheirValues.Size() && !OurValues.IsEmpty());
-
-                int32 NumDifferent = 0;
-                bool  bClose       = true;
-                for (int32 Index = 0; Index < Math::Min(OurValues.Size(), TheirValues.Size()); ++Index)
-                {
-                    NumDifferent += OurValues[Index] != TheirValues[Index] ? 1 : 0;
-                    bClose        = bClose && Math::Abs(OurValues[Index] - TheirValues[Index]) <= 0.004f * Math::Max(1.0f, Math::Abs(TheirValues[Index]));
-                }
-
-                TEST_EXPECT(bClose && NumDifferent * 100 <= OurValues.Size());
+                ChunkBytes += 20 + Tile.Data.Size();
             }
+
+            const int32 TableStart = Bytes.Size() - ChunkBytes - Tiles.Size() * 8;
+            for (int32 Byte = TableStart; Byte < TableStart + Tiles.Size() * 8; ++Byte)
+            {
+                Bytes[Byte] = 0;
+            }
+
+            TEST_EXPECT(ReadBytes(Bytes, Image, Error) && HasRipmapLevels(Image, Widths[Rounding], Heights[Rounding]) && MatchesTiledChannel(Image, 0, LevelBase));
         }
     }
 
@@ -387,7 +722,7 @@ bool OpenEXR_Test()
         FEXRImage Image;
         FString   Error;
         TEST_EXPECT(ReadBytes(Writer.Write(4, -2, 7, 1, 0, Lines), Image, Error) && Error.IsEmpty());
-        TEST_EXPECT(Image.Width == 4 && Image.Height == 4 && Image.Header.DataWindow.MinY == -2);
+        TEST_EXPECT(Image.Levels[0].Width == 4 && Image.Levels[0].Height == 4 && Image.Header.DataWindow.MinY == -2);
 
         TArray<float> Luminance;
         TArray<float> Chroma;
@@ -429,7 +764,7 @@ bool OpenEXR_Test()
         TEST_EXPECT(Values.Size() == 3 && Values[0] == 0.0f && Values[1] == 1.0f && Values[2] == 2.0f);
     }
 
-    TEST_SECTION(TEXT("Parts, deep data and tiles are refused by name, and damaged files with what is wrong"));
+    TEST_SECTION(TEXT("Parts and deep data are refused by name, and damaged files with what is wrong"));
     {
         FEXRWriter Writer;
         Writer.AddChannel("Y", EEXRPixelType::Half);
@@ -441,7 +776,24 @@ bool OpenEXR_Test()
         FString   Error;
         TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 0, 0x1000, Lines), Image, Error) && Error.Contains(TEXT("several parts")));
         TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 0, 0x800, Lines), Image, Error) && Error.Contains(TEXT("deep")));
-        TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 0, 0x200, Lines), Image, Error) && Error.Contains(TEXT("tiled")));
+        TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 0, 0x200, Lines), Image, Error) && Error.Contains(TEXT("tiles attribute")));
+
+        // A tile of a level a one-level file doesn't have, and a subsampled channel, which tiles can't hold
+        TArray<FEXRWriter::FTile> Tiles;
+        FEXRWriter::FTile& Tile = Tiles.Emplace();
+        Tile.LevelX = 1;
+        Tile.LevelY = 1;
+        FEXRWriter::AppendHalf(Tile.Data, 1.0f);
+        TEST_EXPECT(!ReadBytes(Writer.WriteTiled(0, 0, 0, 0, 1, 1, 0, Tiles), Image, Error) && Error.Contains(TEXT("isn't valid")));
+
+        Tiles[0].LevelX = 0;
+        Tiles[0].LevelY = 0;
+        TEST_EXPECT(ReadBytes(Writer.WriteTiled(0, 0, 0, 0, 1, 1, 0, Tiles), Image, Error));
+        TEST_EXPECT(!ReadBytes(Writer.WriteTiled(0, 0, 0, 0, 0, 1, 0, Tiles), Image, Error) && Error.Contains(TEXT("tiles")));
+
+        FEXRWriter Subsampled;
+        Subsampled.AddChannel("Y", EEXRPixelType::Half, 2, 2);
+        TEST_EXPECT(!ReadBytes(Subsampled.WriteTiled(0, 0, 1, 1, 2, 2, 0, Tiles), Image, Error) && Error.Contains(TEXT("subsampled")));
 
         TArray<uint8> Truncated = Writer.Write(0, 0, 0, 0, 0, Lines);
         Truncated.Resize(Truncated.Size() - 1);
