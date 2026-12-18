@@ -6,6 +6,7 @@
 #include <AssetCore/TextureAssetFactory.h>
 #include <AssetCore/ModelImporters/MaterialXImporter.h>
 #include <AssetCore/ModelImporters/MaterialXMaterials.h>
+#include <AssetCore/ModelImporters/USDImporter.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Image/PngWriter.h>
 #include <Core/Math/Math.h>
@@ -83,6 +84,19 @@ static bool HasSceneWarning(const FImportScene& Scene, const CHAR_T* Text)
     }
 
     return false;
+}
+
+static int32 FindSceneMaterial(const FImportScene& Scene, const CHAR_T* Name)
+{
+    for (int32 Index = 0; Index < Scene.Materials.Size(); ++Index)
+    {
+        if (Scene.Materials[Index].Name == Name)
+        {
+            return Index;
+        }
+    }
+
+    return -1;
 }
 
 static bool IsNear(float Value, float Expected)
@@ -242,11 +256,13 @@ bool MaterialXMaterials_Test()
         TEST_EXPECT(IsNear(Material.Metallic, 0.25f) && Textures.Warnings.Size() == 2);
 
         FMaterialXTestTextures NoShaderTextures;
-        TEST_EXPECT(Convert(TEXT("NO_Shader"), NoShaderTextures, Material, Coordinates) && IsNear(Material.Diffuse.X, 0.18f));
+        FImportMaterial NoShader;
+        TEST_EXPECT(Convert(TEXT("NO_Shader"), NoShaderTextures, NoShader, Coordinates) && IsNear(NoShader.Diffuse.X, 0.18f));
         TEST_EXPECT(NoShaderTextures.HasWarning(TEXT("'NO_Shader' has no surface shader")));
 
         FMaterialXTestTextures UnknownTextures;
-        TEST_EXPECT(Convert(TEXT("SF_Unknown"), UnknownTextures, Material, Coordinates) && IsNear(Material.Diffuse.X, 0.18f));
+        FImportMaterial Unknown;
+        TEST_EXPECT(Convert(TEXT("SF_Unknown"), UnknownTextures, Unknown, Coordinates) && IsNear(Unknown.Diffuse.X, 0.18f));
         TEST_EXPECT(UnknownTextures.HasWarning(TEXT("is a surface surface, which the import doesn't read")));
     }
 
@@ -260,13 +276,15 @@ bool MaterialXMaterials_Test()
         TEST_EXPECT(IsNear(Material.Metallic, 1.0f) && IsNear(Material.Roughness, 0.5f));
 
         FMaterialXTestTextures UnlitTextures;
-        TEST_EXPECT(Convert(TEXT("UL_Unlit"), UnlitTextures, Material, Coordinates) && UnlitTextures.HasWarning(TEXT("is unlit")) && UnlitTextures.Warnings.Size() == 1);
-        TEST_EXPECT(IsTexture(UnlitTextures, Material, EMaterialTexture::Diffuse, TEXT("textures/unlit.png"), false) && IsNear(Material.Diffuse.X, 2.0f));
-        TEST_EXPECT(IsNear(Material.Roughness, 1.0f) && IsNear(Material.Metallic, 0.0f));
+        FImportMaterial Unlit;
+        TEST_EXPECT(Convert(TEXT("UL_Unlit"), UnlitTextures, Unlit, Coordinates) && UnlitTextures.HasWarning(TEXT("'UL_Unlit' is unlit")) && UnlitTextures.Warnings.Size() == 1);
+        TEST_EXPECT(IsTexture(UnlitTextures, Unlit, EMaterialTexture::Diffuse, TEXT("textures/unlit.png"), false) && IsNear(Unlit.Diffuse.X, 2.0f));
+        TEST_EXPECT(IsNear(Unlit.Roughness, 1.0f) && IsNear(Unlit.Metallic, 0.0f));
 
         FMaterialXTestTextures GeometricTextures;
-        TEST_EXPECT(Convert(TEXT("GN_Geometric"), GeometricTextures, Material, Coordinates) && GeometricTextures.Warnings.IsEmpty());
-        TEST_EXPECT(Material.Textures[EMaterialTexture::Normal] < 0);
+        FImportMaterial Geometric;
+        TEST_EXPECT(Convert(TEXT("GN_Geometric"), GeometricTextures, Geometric, Coordinates) && GeometricTextures.Warnings.IsEmpty());
+        TEST_EXPECT(Geometric.Textures[EMaterialTexture::Normal] < 0);
     }
 
     TEST_SECTION(TEXT("A .mtlx file imported on its own: each material with the textures it reads, found beside the file, and no geometry"));
@@ -286,6 +304,50 @@ bool MaterialXMaterials_Test()
         FImportScene LibraryScene;
         TEST_EXPECT(!Importer.ImportFromFile(FStringView(Fixtures + TEXT("/queries_library.mtlx")), EMeshImportFlags::Default, LibraryScene, Error));
         TEST_EXPECT(Error == TEXT("it has no materials or surface shaders"));
+    }
+
+    TEST_SECTION(TEXT("MaterialX networks in USD: the mtlx surface before the universal one, shaders by their node definition ids, a placed st"));
+    {
+        FUSDImporter Importer;
+        FImportScene Scene;
+        const FString Fixture = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/materialx_network.usda");
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixture), EMeshImportFlags::Default, Scene, Error));
+
+        const int32 Brick = FindSceneMaterial(Scene, TEXT("Brick"));
+        TEST_EXPECT(Brick >= 0);
+        if (Brick >= 0)
+        {
+            const FImportMaterial& Material = Scene.Materials[Brick];
+            const int32 Color = Material.Textures[EMaterialTexture::Diffuse];
+            const int32 Metal = Material.Textures[EMaterialTexture::Metallic];
+            TEST_EXPECT(Color >= 0 && Scene.Textures[Color].SourcePath.EndsWith(TEXT("USD/textures/brick.png")) && !Scene.Textures[Color].bLinear);
+            TEST_EXPECT(Metal >= 0 && Scene.Textures[Metal].SourcePath.EndsWith(TEXT("USD/textures/brick_orm.png")) && Scene.Textures[Metal].bLinear);
+            TEST_EXPECT(IsRoute(Material, EMaterialScalar::Metallic, EMaterialTexture::Metallic, ETextureChannel::B) && IsNear(Material.Roughness, 0.35f));
+            TEST_EXPECT(IsNear(Material.Diffuse.X, 1.0f) && HasSceneWarning(Scene, TEXT("'Brick' reads its textures through different texture coordinates")));
+        }
+
+        // The base colour's place2d halves its scale, so st is read doubled; the importer flips v
+        bool bDoubled = false;
+        for (const FMeshData& Mesh : Scene.Meshes)
+        {
+            for (const FSourceVertex& Vertex : Mesh.Vertices)
+            {
+                bDoubled = bDoubled || (IsNear(Vertex.TexCoord.X, 2.0f) && IsNear(Vertex.TexCoord.Y, -1.0f));
+            }
+        }
+
+        TEST_EXPECT(bDoubled);
+
+        const int32 Both = FindSceneMaterial(Scene, TEXT("Both"));
+        TEST_EXPECT(Both >= 0 && IsNear(Scene.Materials[Both].Diffuse.Y, 1.0f) && IsNear(Scene.Materials[Both].Diffuse.X, 0.0f));
+        TEST_EXPECT(Both >= 0 && IsNear(Scene.Materials[Both].Roughness, 0.6f) && IsNear(Scene.Materials[Both].Metallic, 0.0f));
+
+        const int32 Universal = FindSceneMaterial(Scene, TEXT("Universal"));
+        TEST_EXPECT(Universal >= 0 && IsNear(Scene.Materials[Universal].Diffuse.Z, 1.0f) && IsNear(Scene.Materials[Universal].Roughness, 0.3f));
+
+        const int32 Unknown = FindSceneMaterial(Scene, TEXT("Unknown"));
+        TEST_EXPECT(Unknown >= 0 && IsNear(Scene.Materials[Unknown].Diffuse.X, 0.8f));
+        TEST_EXPECT(HasSceneWarning(Scene, TEXT("'Unknown' reads ND_my_custom_thing from /World/Materials/Unknown/Custom, which isn't a MaterialX node definition")));
     }
 
     TEST_SECTION(TEXT("Imported as assets: a material and its texture, no mesh, the included library a companion file"));

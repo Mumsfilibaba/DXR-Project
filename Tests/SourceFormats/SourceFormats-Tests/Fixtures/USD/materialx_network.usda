@@ -1,0 +1,168 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Mesh "BrickQuad" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1, 0, -1), (1, 0, -1), (1, 0, 1), (-1, 0, 1)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "vertex"
+        )
+        rel material:binding = </World/Materials/Brick>
+    }
+
+    def Mesh "BothQuad" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(2, 0, -1), (4, 0, -1), (4, 0, 1), (2, 0, 1)]
+        rel material:binding = </World/Materials/Both>
+    }
+
+    def Mesh "UniversalQuad" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(5, 0, -1), (7, 0, -1), (7, 0, 1), (5, 0, 1)]
+        rel material:binding = </World/Materials/Universal>
+    }
+
+    def Mesh "UnknownQuad" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(8, 0, -1), (10, 0, -1), (10, 0, 1), (8, 0, 1)]
+        rel material:binding = </World/Materials/Unknown>
+    }
+
+    def Scope "Materials"
+    {
+        def Material "Brick"
+        {
+            token outputs:mtlx:surface.connect = </World/Materials/Brick/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color.connect = </World/Materials/Brick/Graph.outputs:color>
+                float inputs:metalness.connect = </World/Materials/Brick/Graph.outputs:metal>
+                float inputs:specular_roughness = 0.35
+                token outputs:out
+            }
+
+            def NodeGraph "Graph"
+            {
+                asset inputs:map = @./textures/brick.png@ (
+                    colorSpace = "srgb_texture"
+                )
+                color3f outputs:color.connect = </World/Materials/Brick/Graph/Image.outputs:out>
+                float outputs:metal.connect = </World/Materials/Brick/Graph/Extract.outputs:out>
+
+                def Shader "Coords"
+                {
+                    uniform token info:id = "ND_geompropvalue_vector2"
+                    string inputs:geomprop = "st"
+                    float2 outputs:out
+                }
+
+                def Shader "Place"
+                {
+                    uniform token info:id = "ND_place2d_vector2"
+                    float2 inputs:scale = (0.5, 0.5)
+                    float2 inputs:texcoord.connect = </World/Materials/Brick/Graph/Coords.outputs:out>
+                    float2 outputs:out
+                }
+
+                def Shader "Image"
+                {
+                    uniform token info:id = "ND_image_color3"
+                    asset inputs:file.connect = </World/Materials/Brick/Graph.inputs:map>
+                    float2 inputs:texcoord.connect = </World/Materials/Brick/Graph/Place.outputs:out>
+                    color3f outputs:out
+                }
+
+                def Shader "Metal"
+                {
+                    uniform token info:id = "ND_image_color3"
+                    asset inputs:file = @./textures/brick_orm.png@
+                    color3f outputs:out
+                }
+
+                def Shader "Extract"
+                {
+                    uniform token info:id = "ND_extract_color3"
+                    color3f inputs:in.connect = </World/Materials/Brick/Graph/Metal.outputs:out>
+                    int inputs:index = 2
+                    float outputs:out
+                }
+            }
+        }
+
+        def Material "Both"
+        {
+            token outputs:mtlx:surface.connect = </World/Materials/Both/Mtlx.outputs:out>
+            token outputs:surface.connect = </World/Materials/Both/Preview.outputs:surface>
+
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (1, 0, 0)
+                token outputs:surface
+            }
+
+            def Shader "Mtlx"
+            {
+                uniform token info:id = "ND_gltf_pbr_surfaceshader"
+                color3f inputs:base_color = (0, 1, 0)
+                float inputs:metallic = 0
+                float inputs:roughness = 0.6
+                token outputs:out
+            }
+        }
+
+        def Material "Universal"
+        {
+            token outputs:surface.connect = </World/Materials/Universal/Shader.outputs:out>
+
+            def Shader "Shader"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0, 0, 1)
+                token outputs:out
+            }
+        }
+
+        def Material "Unknown"
+        {
+            token outputs:mtlx:surface.connect = </World/Materials/Unknown/Shader.outputs:out>
+
+            def Shader "Shader"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color.connect = </World/Materials/Unknown/Custom.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Custom"
+            {
+                uniform token info:id = "ND_my_custom_thing"
+                color3f outputs:out
+            }
+        }
+    }
+}

@@ -6,6 +6,7 @@
 #include "Core/Templates/CString.h"
 #include "Core/Templates/Utility/NonCopyable.h"
 #include "AssetCore/ModelImporters/ImportTextureFiles.h"
+#include "AssetCore/ModelImporters/MaterialXMaterials.h"
 #include "AssetCore/ModelImporters/USDImporter.h"
 #include "SourceFormats/NURBS.h"
 #include "SourceFormats/USD.h"
@@ -209,13 +210,12 @@ struct FUSDTextureInput
 };
 
 // The texture coordinates a material reads: its primvar and the UsdTransform2d on the way
+// The primvar a material's textures read and the affine transform they read it through: u' = T[0] u + T[1] v + T[2], v' = T[3] u + T[4] v + T[5]
 struct FUSDCoordinates
 {
     FString Primvar;
     bool    bTransformed = false;
-    double  Scale[2]       = { 1.0, 1.0 };
-    double  Rotation       = 0.0;
-    double  Translation[2] = { 0.0, 0.0 };
+    double  Transform[6] = { 1.0, 0.0, 0.0, 0.0, 1.0, 0.0 };
 };
 
 struct FUSDScalarInput
@@ -901,8 +901,28 @@ struct FUSDPrimvar
     int32            Count = 0;
 };
 
+class FUSDConverter;
+
+// A MaterialX network's textures, added as the USD importer adds a preview surface's
+class FUSDMaterialXTextures final : public IMaterialXTextures
+{
+public:
+    explicit FUSDMaterialXTextures(FUSDConverter& InConverter)
+        : Converter(InConverter)
+    {
+    }
+
+    virtual int32 AddTexture(FImportMaterial& Material, EMaterialTexture::Type Slot, const FString& File, bool bLinear) override;
+    virtual void AddWarning(const FString& Warning) override;
+
+private:
+    FUSDConverter& Converter;
+};
+
 class FUSDConverter : public FNonCopyable, public IImportFilePackages
 {
+    friend class FUSDMaterialXTextures;
+
 public:
     FUSDConverter(const FUSDLayer& InStage, const FUSDCompositionInfo& InComposition, const FString& InFilename, EMeshImportFlags InFlags, FImportScene& InScene)
         : Stage(InStage)
@@ -3391,8 +3411,6 @@ private:
             }
 
             const FUSDPrimvar TexCoords = PointTexCoords ? FUSDPrimvar() : GetPrimvar(Path + TEXT(".primvars:") + TexCoordName, TEXT("constant"));
-            const double Cosine = std::cos(Coordinates.Rotation * DegreesToRadians);
-            const double Sine   = std::sin(Coordinates.Rotation * DegreesToRadians);
 
             FSubMesh SubMesh;
             SubMesh.BaseVertex    = static_cast<uint32>(Mesh.Vertices.Size());
@@ -3443,11 +3461,10 @@ private:
                             double V = PointTexCoords ? (*PointTexCoords)[Point * 2 + 1] : USD::GetComponent(*TexCoords.Values, TexCoordElement * 2 + 1);
                             if (Coordinates.bTransformed)
                             {
-                                // UsdTransform2d: scaled, then rotated counterclockwise, then translated
-                                const double ScaledU = U * Coordinates.Scale[0];
-                                const double ScaledV = V * Coordinates.Scale[1];
-                                U = Cosine * ScaledU - Sine * ScaledV + Coordinates.Translation[0];
-                                V = Sine * ScaledU + Cosine * ScaledV + Coordinates.Translation[1];
+                                const double* const Transform = Coordinates.Transform;
+                                const double TransformedU = Transform[0] * U + Transform[1] * V + Transform[2];
+                                V = Transform[3] * U + Transform[4] * V + Transform[5];
+                                U = TransformedU;
                             }
 
                             SourceVertex.TexCoord = FVector2(static_cast<float>(U), static_cast<float>(1.0 - V));
@@ -3613,18 +3630,24 @@ private:
             InOutCoordinates.bTransformed = true;
             double Scale[4]       = { 1.0, 1.0, 0.0, 0.0 };
             double Translation[4] = {};
+            double Degrees        = 0.0;
             ReadVector4(Reader + TEXT(".inputs:scale"), Scale);
             ReadVector4(Reader + TEXT(".inputs:translation"), Translation);
-            InOutCoordinates.Scale[0]       = Scale[0];
-            InOutCoordinates.Scale[1]       = Scale[1];
-            InOutCoordinates.Translation[0] = Translation[0];
-            InOutCoordinates.Translation[1] = Translation[1];
             const FUSDValue* Rotation = nullptr;
             FString Unused;
             FString UnusedOutput;
             if (ResolveInput(Reader + TEXT(".inputs:rotation"), Rotation, Unused, UnusedOutput) && Rotation)
             {
-                InOutCoordinates.Rotation = USD::GetComponent(*Rotation, 0);
+                Degrees = USD::GetComponent(*Rotation, 0);
+            }
+
+            // UsdTransform2d: scaled, then rotated counterclockwise, then translated
+            const double Cosine = std::cos(Degrees * DegreesToRadians);
+            const double Sine   = std::sin(Degrees * DegreesToRadians);
+            const double Transform[6] = { Cosine * Scale[0], -Sine * Scale[1], Translation[0], Sine * Scale[0], Cosine * Scale[1], Translation[1] };
+            for (int32 Element = 0; Element < 6; ++Element)
+            {
+                InOutCoordinates.Transform[Element] = Transform[Element];
             }
 
             if (!ResolveInput(Reader + TEXT(".inputs:in"), StValue, Reader, ReaderOutput) || Reader.IsEmpty())
@@ -3769,21 +3792,32 @@ private:
         Material.MaterialFlags = EMaterialFlags::NormalMapPositiveY;
         Material.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute();
 
+        // MaterialX's render context first, as the fuller of a material's networks, then the universal surface
         const FUSDValue* SurfaceValue = nullptr;
         FString Surface;
         FString SurfaceOutput;
-        if (!ResolveInput(MaterialPath + TEXT(".outputs:surface"), SurfaceValue, Surface, SurfaceOutput) || Surface.IsEmpty())
+        if (!ResolveInput(MaterialPath + TEXT(".outputs:mtlx:surface"), SurfaceValue, Surface, SurfaceOutput) || Surface.IsEmpty())
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has no universal surface output, so it's grey"), *Material.Name));
+            ResolveInput(MaterialPath + TEXT(".outputs:surface"), SurfaceValue, Surface, SurfaceOutput);
         }
-        else if (GetToken(Surface + TEXT(".info:id"), TEXT("")) != TEXT("UsdPreviewSurface"))
+
+        const FString SurfaceId = Surface.IsEmpty() ? FString() : GetToken(Surface + TEXT(".info:id"), TEXT(""));
+        if (Surface.IsEmpty())
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is a %s surface, which comes with MaterialX in a later step, so it's grey"), *Material.Name,
-                *GetToken(Surface + TEXT(".info:id"), TEXT("custom"))));
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has no universal or MaterialX surface output, so it's grey"), *Material.Name));
+        }
+        else if (SurfaceId == TEXT("UsdPreviewSurface"))
+        {
+            ConvertPreviewSurface(Surface, Material, OutCoordinates);
+        }
+        else if (SurfaceId.StartsWith(TEXT("ND_")))
+        {
+            ConvertMaterialXSurface(Surface, Material, OutCoordinates);
         }
         else
         {
-            ConvertPreviewSurface(Surface, Material, OutCoordinates);
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is a %s surface, which the import doesn't read, so it's grey"), *Material.Name,
+                SurfaceId.IsEmpty() ? TEXT("custom") : *SurfaceId));
         }
 
         if ((Flags & EMeshImportFlags::FindCompanionMaps) != EMeshImportFlags::None)
@@ -3792,6 +3826,181 @@ private:
         }
 
         return true;
+    }
+
+    // A MaterialX network, its shaders' node definitions named by their ids, rebuilt as a MaterialX document and converted as a .mtlx file's is
+    void ConvertMaterialXSurface(const FString& Surface, FImportMaterial& Material, FUSDCoordinates& OutCoordinates)
+    {
+        FString LibraryError;
+        const FMaterialXDocument* Library = FMaterialXMaterialConverter::GetStandardLibrary(&LibraryError);
+        if (!Library)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is a MaterialX network, but MaterialX's libraries can't be read, so it's grey: %s"), *Material.Name, *LibraryError));
+            return;
+        }
+
+        FMaterialXDocument Document;
+        Document.SetDataLibrary(Library);
+        TMap<FString, FString> NodeNames;
+        const FString SurfaceNode = AddMaterialXNode(Document, *Library, Surface, Material.Name, NodeNames, 0);
+        const FMaterialXElement* Node = SurfaceNode.IsEmpty() ? nullptr : Document.GetRoot().GetChild(SurfaceNode);
+        if (!Node)
+        {
+            return;
+        }
+
+        FUSDMaterialXTextures Textures(*this);
+        FMaterialXMaterialConverter Converter(Textures);
+        FImportMaterial Converted;
+        FMaterialXCoordinates Coordinates;
+        Converted.Name = Material.Name;
+        Converter.Convert(*Node, Converted, Coordinates);
+        Material = ::Move(Converted);
+
+        // MaterialX's first texture coordinate set is the st primvar, as Hydra reads it
+        OutCoordinates.Primvar      = Coordinates.Name;
+        OutCoordinates.bTransformed = Coordinates.IsTransformed();
+        for (int32 Element = 0; Element < 6; ++Element)
+        {
+            OutCoordinates.Transform[Element] = Coordinates.Transform[Element];
+        }
+
+        if (Coordinates.Name.IsEmpty() && Coordinates.Index != 0)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' reads texture coordinate set %d, which the import reads as st"), *Material.Name, Coordinates.Index));
+        }
+    }
+
+    // A shader of a MaterialX network as a node: typed and defaulted by its definition, its inputs' values and the shaders they connect to
+    FString AddMaterialXNode(FMaterialXDocument& Document, const FMaterialXDocument& Library, const FString& Prim, const FString& MaterialName, TMap<FString, FString>& NodeNames,
+                             int32 Depth)
+    {
+        if (const FString* Existing = NodeNames.Find(Prim))
+        {
+            return *Existing;
+        }
+
+        const FString Id = GetToken(Prim + TEXT(".info:id"), TEXT(""));
+        const FMaterialXElement* NodeDef = Library.GetRoot().GetChildOfClass(EMaterialXElementClass::NodeDef, Id);
+        if (!NodeDef || Depth > 64)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' reads %s from %s, which isn't a MaterialX node definition, so the input it feeds keeps its default"),
+                                                  *MaterialName, Id.IsEmpty() ? TEXT("a shader with no id") : *Id, *Prim));
+            NodeNames.Add(Prim, FString());
+            return FString();
+        }
+
+        FMaterialXElement& Root = Document.GetRoot();
+        const FString Name = Root.CreateValidChildName(GetName(Prim));
+        FMaterialXElement* Node = Root.AddChildOfCategory(NodeDef->GetAttribute(TEXT("node")), Name);
+        Node->SetAttribute(TEXT("type"), NodeDef->GetType());
+        Node->SetAttribute(TEXT("nodedef"), Id);
+        NodeNames.Add(Prim, Name);
+
+        const FUSDValue* Properties = GetPrimField(Prim, TEXT("properties"));
+        for (int32 Property = 0; Properties && Property < Properties->Strings.Size(); ++Property)
+        {
+            const FString& PropertyName = Properties->Strings[Property];
+            if (!PropertyName.StartsWith(TEXT("inputs:")))
+            {
+                continue;
+            }
+
+            const FString InputName = PropertyName.SubString(7, PropertyName.Length() - 7);
+            const FMaterialXElement* DefinitionInput = NodeDef->GetActiveInput(InputName);
+            const FUSDValue* Value = nullptr;
+            FString Source;
+            FString SourceOutput;
+            if (!DefinitionInput || !ResolveInput(Prim + TEXT(".") + PropertyName, Value, Source, SourceOutput))
+            {
+                continue;
+            }
+
+            const FString& Type = DefinitionInput->GetType();
+            if (!Source.IsEmpty())
+            {
+                const FString Upstream = AddMaterialXNode(Document, Library, Source, MaterialName, NodeNames, Depth + 1);
+                const FMaterialXElement* UpstreamNode = Upstream.IsEmpty() ? nullptr : Root.GetChild(Upstream);
+                if (!UpstreamNode)
+                {
+                    continue;
+                }
+
+                FMaterialXElement* Input = Node->AddChildOfClass(EMaterialXElementClass::Input, InputName);
+                Input->SetAttribute(TEXT("type"), Type);
+                Input->SetAttribute(TEXT("nodename"), Upstream);
+                if (UpstreamNode->GetType() == TEXT("multioutput") || SourceOutput != TEXT("out"))
+                {
+                    Input->SetAttribute(TEXT("output"), SourceOutput);
+                }
+            }
+            else if (Value)
+            {
+                FMaterialXElement* Input = Node->AddChildOfClass(EMaterialXElementClass::Input, InputName);
+                Input->SetAttribute(TEXT("type"), Type);
+                Input->SetAttribute(TEXT("value"), FormatMaterialXValue(*Value, Type));
+
+                const FString ColorSpace = FindColorSpace(Prim + TEXT(".") + PropertyName);
+                if (!ColorSpace.IsEmpty())
+                {
+                    Input->SetAttribute(TEXT("colorspace"), ColorSpace);
+                }
+            }
+        }
+
+        return Name;
+    }
+
+    // An attribute's colorSpace, or that of the interface input it's connected to, where a node graph passes a file down
+    FString FindColorSpace(FString AttributePath) const
+    {
+        for (int32 Depth = 0; Depth < 32; ++Depth)
+        {
+            const FUSDSpec*  Spec       = USD::FindSpec(Stage, AttributePath);
+            const FUSDValue* ColorSpace = Spec ? USD::FindField(*Spec, TEXT("colorSpace")) : nullptr;
+            if (ColorSpace && !ColorSpace->Strings.IsEmpty())
+            {
+                return ColorSpace->Strings[0];
+            }
+
+            const TArray<FString> Connections = GetPaths(AttributePath, TEXT("connectionPaths"));
+            if (Connections.IsEmpty() || !Connections[0].Contains(TEXT(".inputs:")))
+            {
+                break;
+            }
+
+            AttributePath = Connections[0];
+        }
+
+        return FString();
+    }
+
+    // A USD value as MaterialX writes one of a type: numbers separated by commas, booleans as words, strings and paths as they are
+    static FString FormatMaterialXValue(const FUSDValue& Value, const FString& Type)
+    {
+        if (!Value.Strings.IsEmpty())
+        {
+            return Value.Strings[0];
+        }
+
+        if (Type == TEXT("boolean"))
+        {
+            return USD::GetNumElements(Value) > 0 && USD::GetComponent(Value, 0) != 0.0 ? FString(TEXT("true")) : FString(TEXT("false"));
+        }
+
+        if (Type == TEXT("integer"))
+        {
+            return FString::Printf(TEXT("%d"), USD::GetNumElements(Value) > 0 ? static_cast<int32>(USD::GetComponent(Value, 0)) : 0);
+        }
+
+        FString Text;
+        const int32 NumComponents = USD::GetNumComponents(Value.Type);
+        for (int32 Index = 0; Index < NumComponents; ++Index)
+        {
+            Text += FString::Printf(Index > 0 ? TEXT(", %.9g") : TEXT("%.9g"), USD::GetComponent(Value, Index));
+        }
+
+        return Text;
     }
 
     // A preview surface's inputs as UsdPreviewSurface defines them, each a value or a texture channel
@@ -4050,6 +4259,16 @@ private:
     /** @brief The scene instancer each native instance prototype is placed through */
     TMap<int32, int32> NativeInstancers;
 };
+
+int32 FUSDMaterialXTextures::AddTexture(FImportMaterial& Material, EMaterialTexture::Type Slot, const FString& File, bool bLinear)
+{
+    return Converter.AddMaterialTexture(Material, Slot, File, bLinear);
+}
+
+void FUSDMaterialXTextures::AddWarning(const FString& Warning)
+{
+    AddWarningOnce(Converter.Scene, Warning);
+}
 
 bool FUSDConverter::Convert(FString& OutError)
 {

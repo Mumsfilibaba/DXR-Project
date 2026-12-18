@@ -55,8 +55,10 @@ public:
 
     /**
      * @brief Convert a material node, or a surface shader node, of a document whose data library is the standard library: standard_surface,
-     * open_pbr_surface, gltf_pbr and UsdPreviewSurface, each input followed through its graph down to a texture or a constant. An input whose
-     * graph doesn't come down to one keeps its default, with a warning naming the node
+     * open_pbr_surface, gltf_pbr, UsdPreviewSurface, disney_principled and surface_unlit, each input followed through its graph down to a
+     * texture or a constant. An input whose
+     * graph doesn't come down to one keeps its default, with a warning naming the node. The material keeps a name the caller gives it, and
+     * otherwise takes the node's
      */
     bool Convert(const FMaterialXElement& Node, FImportMaterial& OutMaterial, FMaterialXCoordinates& OutCoordinates);
 

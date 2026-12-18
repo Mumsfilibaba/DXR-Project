@@ -1339,7 +1339,7 @@ FMaterialXMaterialConverter::~FMaterialXMaterialConverter() = default;
 
 bool FMaterialXMaterialConverter::Convert(const FMaterialXElement& Node, FImportMaterial& OutMaterial, FMaterialXCoordinates& OutCoordinates)
 {
-    OutMaterial.Name          = Node.GetName();
+    OutMaterial.Name          = OutMaterial.Name.IsEmpty() ? Node.GetName() : OutMaterial.Name;
     OutMaterial.Diffuse       = FVector3(0.18f, 0.18f, 0.18f);
     OutMaterial.Roughness     = 0.5f;
     OutMaterial.Metallic      = 0.0f;
