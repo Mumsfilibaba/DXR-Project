@@ -20,6 +20,8 @@ bool TestQuaternion();
 
 bool TestFormatStructs();
 
+bool TestFloat16();
+
 bool TestCameraBasis();
 
 static int32 RunMathTests()
@@ -44,6 +46,8 @@ static int32 RunMathTests()
     RUN_TEST(TEXT("Quaternion"), TestQuaternion());
 
     RUN_TEST(TEXT("FormatStructs"), TestFormatStructs());
+
+    RUN_TEST(TEXT("Float16"), TestFloat16());
 
     RUN_TEST(TEXT("CameraBasis"), TestCameraBasis());
 

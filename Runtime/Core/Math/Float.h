@@ -398,22 +398,9 @@ struct FFloat16
             }
             else
             {
-                // Subnormal number, Normalize the mantissa
-                uint16 TempMantissa = Mantissa;
-                int32  TempExponent = -14;
-                while ((TempMantissa & (1 << (FP16_MANTISSA_BITS))) == 0)
-                {
-                    TempMantissa <<= 1;
-                    TempExponent--;
-                }
-
-                TempMantissa &= (FP16_MANTISSA_MASK); // Remove the leading 1
-                TempExponent++;                       // Adjust exponent
-                TempExponent += FP32_EXPONENT_BIAS - FP16_EXPONENT_BIAS;
-
-                OutFloat32.Bits.Sign     = Sign;
-                OutFloat32.Bits.Exponent = static_cast<uint32>(TempExponent);
-                OutFloat32.Bits.Mantissa = static_cast<uint32>(TempMantissa) << FP16_MANTISSA_SHIFT; // Align mantissa to float32
+                // A subnormal half counts steps of 2^-24, which a float holds exactly
+                const float Magnitude = static_cast<float>(Mantissa) * 5.9604644775390625e-8f;
+                OutFloat32.Float32 = Sign ? -Magnitude : Magnitude;
             }
         }
         else // Normalized number
