@@ -1,0 +1,9 @@
+#usda 1.0
+
+over "Model"
+{
+    double x.timeSamples = {
+        3: 30,
+        4: 31,
+    }
+}

@@ -1,0 +1,31 @@
+#usda 1.0
+
+over "Model"
+{
+    double x.timeSamples = {
+        0: 1000,
+        4: None,
+        10: 2000,
+    }
+    float3 position.timeSamples = {
+        0: (-1, -1, -1),
+        5: (1, 1, 1),
+    }
+    timecode frame.timeSamples = {
+        0: 0,
+        10: 10,
+    }
+    asset texture.timeSamples = {
+        3: @tex_c.png@,
+    }
+    double y.timeSamples = {
+        0: 3,
+    }
+
+    over "Child"
+    {
+        double z.timeSamples = {
+            5: 55,
+        }
+    }
+}

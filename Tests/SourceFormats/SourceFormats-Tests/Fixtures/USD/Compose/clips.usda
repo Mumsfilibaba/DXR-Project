@@ -1,0 +1,63 @@
+#usda 1.0
+(
+    subLayers = [
+        @clips_weak.usda@
+    ]
+)
+
+def Xform "Shot"
+{
+    def "Character" (
+        references = @clips_asset.usda@</Model> (offset = 5; scale = 2)
+    )
+    {
+    }
+}
+
+def Xform "Direct" (
+    clips = {
+        dictionary b = {
+            asset[] assetPaths = [@clips/clip1.usda@, @clips/clip2.usda@]
+            double2[] active = [(0, 0), (6, 1)]
+            string primPath = "/Model"
+        }
+        dictionary a = {
+            asset[] assetPaths = [@clips/clip2.usda@]
+            double2[] active = [(0, 0)]
+            string primPath = "/Model"
+            bool interpolateMissingClipValues = 1
+        }
+    }
+    clipSets = ["b", "a"]
+)
+{
+    double x
+    double strongDefault = 3
+    double strongSamples.timeSamples = {
+        1: 100,
+    }
+}
+
+def Xform "Templated" (
+    clips = {
+        dictionary frames = {
+            string templateAssetPath = "clips/frames/frame.##.usda"
+            double templateStartTime = 1
+            double templateEndTime = 9
+            double templateStride = 2
+            double templateActiveOffset = 0.5
+            string primPath = "/Model"
+        }
+        dictionary plain = {
+            string templateAssetPath = "clips/frames/frame.##.usda"
+            double templateStartTime = 1
+            double templateEndTime = 5
+            double templateStride = 2
+            string primPath = "/Model"
+        }
+    }
+    clipSets = ["plain", "frames"]
+)
+{
+    double x
+}

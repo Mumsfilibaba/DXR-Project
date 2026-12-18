@@ -918,6 +918,7 @@ bool USD_Test()
         TArray<FString> Warnings;
         TEST_EXPECT(MatchesComposition(TEXT("sublayers"), Warnings) && Warnings.IsEmpty());
         TEST_EXPECT(MatchesComposition(TEXT("animation_blocks"), Warnings) && Warnings.IsEmpty());
+        TEST_EXPECT(MatchesComposition(TEXT("clips"), Warnings) && Warnings.IsEmpty());
 
         TArray<FString> ReferenceWarnings;
         TEST_EXPECT(MatchesComposition(TEXT("references"), ReferenceWarnings) && HasWarning(ReferenceWarnings, TEXT("/Elsewhere")));

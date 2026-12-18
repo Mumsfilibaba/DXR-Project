@@ -1,0 +1,18 @@
+#usda 1.0
+
+over "Model"
+{
+    double x
+    float3 position
+    timecode frame
+    asset texture
+    double onlyFirst = 42
+    double defaulted
+    double localSamples
+    uniform double notVarying
+
+    over "Child"
+    {
+        double z
+    }
+}

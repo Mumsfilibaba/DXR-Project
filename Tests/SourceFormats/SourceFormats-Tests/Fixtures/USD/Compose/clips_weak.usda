@@ -1,0 +1,10 @@
+#usda 1.0
+
+over "Direct"
+{
+    double weakSamples.timeSamples = {
+        0: -1,
+        9: -9,
+    }
+    double y
+}

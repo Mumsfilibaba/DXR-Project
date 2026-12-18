@@ -10,6 +10,7 @@
 #include "SourceFormats/USDValues.h"
 
 #include <cmath>
+#include <limits>
 #include <string>
 
 // Composition as OpenUSD's Pcp does it, flattened as UsdStage::Flatten writes a stage: layer stacks of sublayers, prim indexes built by
@@ -42,8 +43,9 @@ struct FUSDStackLayer
 struct FUSDOpinion
 {
     const FUSDSpec* Spec = nullptr;
-    int32  Node   = 0;
-    int32  Layer  = 0;
+    int32  Node       = 0;
+    int32  Layer      = 0;
+    int32  StackLayer = 0;
     double Offset = 0.0;
     double Scale  = 1.0;
 };
@@ -54,6 +56,42 @@ struct FUSDListItem
     FString   Key;
     FUSDValue Value;
     int32     Layer = 0;
+};
+
+// A value clip set's mapping from stage time to the time inside its clips, the first of two mappings at one stage time moved just
+// before it and marked as a jump
+struct FUSDTimeMapping
+{
+    double External = 0.0;
+    double Internal = 0.0;
+    bool   bJump    = false;
+};
+
+// One clip of a set: its layer, or -1 when it can't be read, and the stage times it's active over
+struct FUSDClip
+{
+    int32  Layer             = -1;
+    double AuthoredStartTime = 0.0;
+    double StartTime         = 0.0;
+    double EndTime           = 0.0;
+};
+
+// A clip set as Usd_ClipSet holds it: where it's anchored (a layer of a layer stack, at a prim whose descendants it reaches too), the
+// prim in its clips that stands for that prim, its clips in time order, its time mapping and its manifest of the attributes it gives
+struct FUSDClipSet
+{
+    FString Name;
+    int32   SourceStack      = 0;
+    FString SourcePrimPath;
+    int32   AnchorStackLayer = 0;
+    int32   AnchorLayer      = 0;
+    FString ClipPrimPath;
+
+    TArray<FUSDClip>        Clips;
+    TArray<FUSDTimeMapping> Times;
+    int32                   ManifestLayer = -1;
+    TSharedPtr<FUSDLayer>   GeneratedManifest;
+    bool                    bInterpolateMissing = false;
 };
 
 static bool IsClassBasedArc(EUSDArc Arc)
@@ -1320,6 +1358,113 @@ static void AnchorAssetPaths(FUSDValue& Value, const FString& LayerPath)
             AnchorAssetPaths(Child, LayerPath);
         }
     }
+}
+
+// Value clips' ends of time and UsdTimeCode::SafeStep, which moves the first of two mappings at one stage time just before it
+static constexpr double ClipTimesEarliest = -std::numeric_limits<double>::max();
+static constexpr double ClipTimesLatest   = std::numeric_limits<double>::max();
+static constexpr double TimeCodeSafeStep  = std::numeric_limits<double>::epsilon() * 1e6 * 10.0 * 2.0;
+
+// A clip set's definition as one node and then all of a prim's nodes compose it: where its asset paths are anchored, its order among the
+// sets that layer stack names, and its info dictionary, stronger opinions over weaker
+struct FUSDClipSetDefinition
+{
+    FString Name;
+    bool    bAnchored  = false;
+    int32   Stack      = 0;
+    FString PrimPath;
+    int32   StackLayer = 0;
+    int32   Layer      = 0;
+    int32   Order      = 0;
+    TMap<FString, FUSDValue> Info;
+};
+
+static const FUSDValue* FindClipInfo(const FUSDClipSetDefinition& Definition, const CHAR_T* Key, EUSDValueType Type, bool bArray)
+{
+    const FUSDValue* Value = Definition.Info.Find(FString(Key));
+    return Value && Value->Type == Type && Value->bArray == bArray ? Value : nullptr;
+}
+
+// A time between two mappings carried from one side of them to the other, as Usd_Clip translates times both ways
+static double MapClipTime(double Time, double FromFirst, double FromSecond, double ToFirst, double ToSecond)
+{
+    if (FromFirst == FromSecond || Time == FromFirst)
+    {
+        return ToFirst;
+    }
+
+    if (Time == FromSecond)
+    {
+        return ToSecond;
+    }
+
+    return (ToSecond - ToFirst) / (FromSecond - FromFirst) * (Time - FromFirst) + ToFirst;
+}
+
+static bool GetBracketingMappings(const TArray<FUSDTimeMapping>& Times, double Time, int32& OutFirst, int32& OutSecond)
+{
+    if (Times.Size() < 2)
+    {
+        return false;
+    }
+
+    if (Time <= Times[0].External)
+    {
+        OutFirst  = 0;
+        OutSecond = 1;
+    }
+    else if (Time >= Times.Last().External)
+    {
+        OutFirst  = Times.Size() - 2;
+        OutSecond = Times.Size() - 1;
+    }
+    else
+    {
+        OutSecond = 0;
+        while (Times[OutSecond].External < Time)
+        {
+            ++OutSecond;
+        }
+
+        OutFirst = OutSecond - 1;
+    }
+
+    return true;
+}
+
+// A mapping's far end: after a jump, the stage time the jump moved its first mapping before
+static double GetMappingEnd(const FUSDClipSet& Set, int32 Second)
+{
+    return Set.Times[Second].bJump && Second + 1 < Set.Times.Size() ? Set.Times[Second + 1].External : Set.Times[Second].External;
+}
+
+static double ToClipTime(const FUSDClipSet& Set, double Time)
+{
+    int32 First  = 0;
+    int32 Second = 0;
+    if (!GetBracketingMappings(Set.Times, Time, First, Second))
+    {
+        return Time;
+    }
+
+    return MapClipTime(Time, Set.Times[First].External, GetMappingEnd(Set, Second), Set.Times[First].Internal, Set.Times[Second].Internal);
+}
+
+static double ToStageTime(const FUSDClipSet& Set, double Time, int32 First, int32 Second)
+{
+    return MapClipTime(Time, Set.Times[First].Internal, Set.Times[Second].Internal, Set.Times[First].External, GetMappingEnd(Set, Second));
+}
+
+static FString ToClipPath(const FUSDClipSet& Set, const FString& Path)
+{
+    return Set.ClipPrimPath + Path.SubString(Set.SourcePrimPath.Length(), Path.Length() - Set.SourcePrimPath.Length());
+}
+
+static const FUSDValue* GetLayerSamples(const FUSDLayer* Layer, const FString& Path)
+{
+    const FUSDSpec*  Spec    = Layer ? USD::FindSpec(*Layer, Path) : nullptr;
+    const FUSDValue* Samples = Spec ? USD::FindField(*Spec, TEXT("timeSamples")) : nullptr;
+    return Samples && Samples->Type == EUSDValueType::TimeSamples && Samples->Children && !Samples->Children->IsEmpty() ? Samples : nullptr;
 }
 
 static bool IsTimeCodeType(const FString& TypeName)
@@ -2804,9 +2949,10 @@ private:
                 FUSDOpinion& Opinion = OutOpinions.Emplace();
                 Opinion.Spec   = Spec;
                 Opinion.Node   = NodeIndex;
-                Opinion.Layer  = StackLayer.Layer;
-                Opinion.Offset = Node.Offset + Node.Scale * StackLayer.Offset;
-                Opinion.Scale  = Node.Scale * StackLayer.Scale;
+                Opinion.Layer      = StackLayer.Layer;
+                Opinion.StackLayer = Index;
+                Opinion.Offset     = Node.Offset + Node.Scale * StackLayer.Offset;
+                Opinion.Scale      = Node.Scale * StackLayer.Scale;
             }
         }
     }
@@ -4905,11 +5051,725 @@ private:
         return Result;
     }
 
+    // ---- Value clips ------------------------------------------------------------------------------------------------------------------
+
+    const FUSDLayer* GetClipLayer(int32 Layer) const
+    {
+        return Layer >= 0 ? Layers[Layer].Get() : nullptr;
+    }
+
+    const FUSDLayer* GetManifest(const FUSDClipSet& Set) const
+    {
+        return Set.GeneratedManifest ? Set.GeneratedManifest.Get() : GetClipLayer(Set.ManifestLayer);
+    }
+
+    // Whether the manifest lists an attribute as varying, the attributes a clip set gives values for
+    bool ClipSetHasAttribute(const FUSDClipSet& Set, const FString& Path) const
+    {
+        const FUSDLayer* Manifest    = GetManifest(Set);
+        const FUSDSpec*  Spec        = Manifest ? USD::FindSpec(*Manifest, ToClipPath(Set, Path)) : nullptr;
+        const FUSDValue* Variability = Spec && Spec->Type == EUSDSpecType::Attribute ? USD::FindField(*Spec, TEXT("variability")) : nullptr;
+        return Variability && !Variability->Data.IsEmpty() && Variability->Data[0] == static_cast<uint8>(EUSDVariability::Varying);
+    }
+
+    // The manifest's default for an attribute: 0 for none, 1 for a value, 2 for a block
+    int32 GetManifestDefault(const FUSDClipSet& Set, const FString& Path, FUSDValue* OutValue) const
+    {
+        const FUSDLayer* Manifest = GetManifest(Set);
+        const FUSDSpec*  Spec     = Manifest ? USD::FindSpec(*Manifest, ToClipPath(Set, Path)) : nullptr;
+        const FUSDValue* Default  = Spec ? USD::FindField(*Spec, TEXT("default")) : nullptr;
+        if (!Default || Default->Type == EUSDValueType::AnimationBlock)
+        {
+            return 0;
+        }
+
+        if (Default->Type == EUSDValueType::ValueBlock)
+        {
+            return 2;
+        }
+
+        if (OutValue)
+        {
+            *OutValue = *Default;
+        }
+
+        return 1;
+    }
+
+    bool IsManifestBlockedAt(const FUSDClipSet& Set, const FString& Path, double Time) const
+    {
+        const FUSDValue* Samples = GetLayerSamples(GetManifest(Set), ToClipPath(Set, Path));
+        for (int32 Index = 0; Samples && Index < Samples->Children->Size(); ++Index)
+        {
+            if (GetDouble(*Samples, Index) == Time)
+            {
+                return (*Samples->Children)[Index].Type == EUSDValueType::ValueBlock;
+            }
+        }
+
+        return false;
+    }
+
+    // Usd_ClipSet::_ClipContributesValue: with missing values interpolated, a clip without samples or a default leaves its time to its neighbours
+    bool ClipContributes(const FUSDClipSet& Set, const FUSDClip& Clip, const FString& Path) const
+    {
+        if (!Set.bInterpolateMissing)
+        {
+            return true;
+        }
+
+        if (!IsManifestBlockedAt(Set, Path, Clip.AuthoredStartTime) && GetLayerSamples(GetClipLayer(Clip.Layer), ToClipPath(Set, Path)))
+        {
+            return true;
+        }
+
+        return GetManifestDefault(Set, Path, nullptr) != 0;
+    }
+
+    // Usd_Clip::ListTimeSamplesForPath: the clip's own samples where the mapping reaches them, the mapping's times and the clip's start
+    void ListClipTimes(const FUSDClipSet& Set, const FUSDClip& Clip, const FString& Path, TArray<double>& InOutTimes) const
+    {
+        const auto InClip = [&Clip](double Time) { return Time >= Clip.StartTime && Time < Clip.EndTime; };
+        const auto Add = [&InOutTimes](double Time)
+        {
+            if (!InOutTimes.Contains(Time))
+            {
+                InOutTimes.Add(Time);
+            }
+        };
+
+        if (const FUSDValue* Samples = GetLayerSamples(GetClipLayer(Clip.Layer), ToClipPath(Set, Path)))
+        {
+            for (int32 Index = 0; Index < Samples->Children->Size(); ++Index)
+            {
+                const double Time = GetDouble(*Samples, Index);
+                if (Set.Times.IsEmpty())
+                {
+                    if (InClip(Time))
+                    {
+                        Add(Time);
+                    }
+
+                    continue;
+                }
+
+                for (int32 Mapping = 0; Mapping + 1 < Set.Times.Size(); ++Mapping)
+                {
+                    const FUSDTimeMapping& First  = Set.Times[Mapping];
+                    const FUSDTimeMapping& Second = Set.Times[Mapping + 1];
+                    if (First.bJump || !(First.External < Clip.EndTime && Second.External >= Clip.StartTime))
+                    {
+                        continue;
+                    }
+
+                    if (Math::Min(First.Internal, Second.Internal) <= Time && Time <= Math::Max(First.Internal, Second.Internal))
+                    {
+                        if (First.Internal == Second.Internal)
+                        {
+                            if (InClip(First.External))
+                            {
+                                Add(First.External);
+                            }
+
+                            if (InClip(Second.External))
+                            {
+                                Add(Second.External);
+                            }
+                        }
+                        else if (InClip(ToStageTime(Set, Time, Mapping, Mapping + 1)))
+                        {
+                            Add(ToStageTime(Set, Time, Mapping, Mapping + 1));
+                        }
+                    }
+                }
+            }
+        }
+
+        for (const FUSDTimeMapping& Mapping : Set.Times)
+        {
+            if (InClip(Mapping.External))
+            {
+                Add(Mapping.External);
+            }
+        }
+
+        Add(Clip.AuthoredStartTime);
+    }
+
+    // The samples a clip set gives an attribute, at each time it lists: the active clip's value, else the manifest's default, else a block
+    FUSDValue GetClipSetSamples(const FUSDClipSet& Set, const FString& Path) const
+    {
+        TArray<double> Times;
+        for (const FUSDClip& Clip : Set.Clips)
+        {
+            if (ClipContributes(Set, Clip, Path))
+            {
+                ListClipTimes(Set, Clip, Path, Times);
+            }
+        }
+
+        if (Times.IsEmpty())
+        {
+            Times.Add(Set.Clips[0].AuthoredStartTime);
+        }
+
+        Times.SortWithPredicate([](double Left, double Right) { return Left < Right; });
+        FUSDValue Samples = MakeValue(EUSDValueType::TimeSamples);
+        TArray<FUSDValue>& Values = GetChildren(Samples);
+        for (double Time : Times)
+        {
+            AppendBytes(Samples.Data, Time);
+            int32 Index = 0;
+            while (Index + 1 < Set.Clips.Size() && Set.Clips[Index + 1].StartTime <= Time)
+            {
+                ++Index;
+            }
+
+            const FUSDClip&  Clip        = Set.Clips[Index];
+            const double     ClipTime    = ToClipTime(Set, Time);
+            const FUSDValue* ClipSamples = GetLayerSamples(GetClipLayer(Clip.Layer), ToClipPath(Set, Path));
+            FUSDValue Value;
+            if (ClipSamples)
+            {
+                if (!USD::EvaluateTimeSamples(*ClipSamples, ClipTime, false, Value))
+                {
+                    Value = MakeValue(EUSDValueType::ValueBlock);
+                }
+                else if (Value.Type == EUSDValueType::TimeCode)
+                {
+                    // A time code moves with the clip's time, so it names the same moment on the stage
+                    for (int32 Element = 0; Element < USD::GetNumElements(Value); ++Element)
+                    {
+                        const double Moved = GetDouble(Value, Element) + (Time - ClipTime);
+                        Memory::Memcpy(Value.Data.Data() + Element * static_cast<int32>(sizeof(double)), &Moved, sizeof(double));
+                    }
+                }
+                else
+                {
+                    AnchorAssetPaths(Value, LayerPaths[Clip.Layer]);
+                }
+            }
+            else if (GetManifestDefault(Set, Path, &Value) != 1)
+            {
+                Value = MakeValue(EUSDValueType::ValueBlock);
+            }
+
+            Values.Add(::Move(Value));
+        }
+
+        return Samples;
+    }
+
+    // Usd_GenerateClipManifest: every attribute under the clip prim that has samples in some clip, with its type and variability
+    TSharedPtr<FUSDLayer> GenerateManifest(const FUSDClipSet& Set) const
+    {
+        TSharedPtr<FUSDLayer> Manifest = MakeSharedPtr<FUSDLayer>();
+        for (const FUSDClip& Clip : Set.Clips)
+        {
+            const FUSDLayer* Layer = GetClipLayer(Clip.Layer);
+            for (int32 Index = 0; Layer && Index < Layer->Specs.Size(); ++Index)
+            {
+                const FUSDSpec&  Spec        = Layer->Specs[Index];
+                const FUSDValue* TypeName    = USD::FindField(Spec, TEXT("typeName"));
+                const FUSDValue* Variability = USD::FindField(Spec, TEXT("variability"));
+                if (Spec.Type != EUSDSpecType::Attribute || !HasPathPrefix(Spec.Path, Set.ClipPrimPath) || !TypeName || !Variability ||
+                    !GetLayerSamples(Layer, Spec.Path) || Manifest->SpecIndices.Contains(Spec.Path))
+                {
+                    continue;
+                }
+
+                Manifest->SpecIndices.Add(Spec.Path, Manifest->Specs.Size());
+                FUSDSpec& Added = Manifest->Specs.Emplace();
+                Added.Path = Spec.Path;
+                Added.Type = EUSDSpecType::Attribute;
+                Added.Fields.Add({ FString(TEXT("typeName")), *TypeName });
+                Added.Fields.Add({ FString(TEXT("variability")), *Variability });
+            }
+        }
+
+        return Manifest;
+    }
+
+    // _DeriveClipInfo: a template's clips, one each stride from its start time to its end that exists beside the anchor layer
+    bool DeriveTemplateClips(const FUSDClipSetDefinition& Definition, const FString& Template, double Stride, const double* ActiveOffset, double StartTime,
+                             double EndTime, TArray<FString>& OutAssets, TArray<double>& OutActive, TArray<double>& OutTimes)
+    {
+        if (Stride <= 0 || (ActiveOffset && std::abs(*ActiveOffset) > Stride) || StartTime > EndTime)
+        {
+            Warn(FString::Printf(TEXT("%s's clip set '%s' has a template it can't expand"), *Definition.PrimPath, *Definition.Name));
+            return false;
+        }
+
+        const int32   Slash    = Template.FindLast(TEXT("/"));
+        const FString Folder   = Slash >= 0 ? Template.SubString(0, Slash + 1) : FString();
+        const FString BaseName = Slash >= 0 ? Template.SubString(Slash + 1, Template.Length() - Slash - 1) : Template;
+        TArray<FString> Tokens;
+        for (int32 Index = 0, Start = 0; Index <= BaseName.Length(); ++Index)
+        {
+            if (Index == BaseName.Length() || BaseName[Index] == '.')
+            {
+                Tokens.Add(BaseName.SubString(Start, Index - Start));
+                Start = Index + 1;
+            }
+        }
+
+        int32 IntegerToken = -1;
+        int32 DecimalToken = -1;
+        int32 Groups       = 0;
+        for (int32 Index = 0; Index < Tokens.Size(); ++Index)
+        {
+            bool bHashes = true;
+            for (int32 Character = 0; Character < Tokens[Index].Length(); ++Character)
+            {
+                bHashes = bHashes && Tokens[Index][Character] == '#';
+            }
+
+            if (bHashes)
+            {
+                (IntegerToken < 0 ? IntegerToken : DecimalToken) = Index;
+                ++Groups;
+            }
+        }
+
+        if ((Groups != 1 && Groups != 2) || (Groups == 2 && IntegerToken != DecimalToken - 1))
+        {
+            Warn(FString::Printf(TEXT("%s's clip set '%s' has the template '%s', which isn't of the form name.###.usd or name.###.###.usd"), *Definition.PrimPath, *Definition.Name, *Template));
+            return false;
+        }
+
+        const int32 IntegerDigits = Tokens[IntegerToken].Length();
+        const int32 DecimalDigits = DecimalToken >= 0 ? Tokens[DecimalToken].Length() : 0;
+        constexpr double Promotion = 10000;
+        if (ActiveOffset)
+        {
+            const double ClipTime = (StartTime * Promotion - std::abs(*ActiveOffset) * Promotion) / Promotion;
+            OutTimes.Append({ ClipTime, ClipTime });
+        }
+
+        int32 ActiveIndex = 0;
+        for (double Time = StartTime * Promotion; Time <= EndTime * Promotion; Time += Stride * Promotion)
+        {
+            const double ClipTime = Time / Promotion;
+            Tokens[IntegerToken] = FString::Printf(TEXT("%0*d"), IntegerDigits, static_cast<int32>(ClipTime));
+            if (DecimalToken >= 0)
+            {
+                const FString Decimal = FString::Printf(TEXT("%.*f"), DecimalDigits, ClipTime);
+                const int32   Dot     = Decimal.FindChar('.');
+                Tokens[DecimalToken] = Dot >= 0 ? Decimal.SubString(Dot + 1, Decimal.Length() - Dot - 1) : FString();
+            }
+
+            FString Name = Tokens[0];
+            for (int32 Index = 1; Index < Tokens.Size(); ++Index)
+            {
+                Name += TEXT(".") + Tokens[Index];
+            }
+
+            const FString Path = File::NormalizePath(File::MakeAbsolute(ResolveAssetPath(Definition.Layer, Folder + Name)));
+            if (!FPlatformFile::IsFile(*Path))
+            {
+                continue;
+            }
+
+            OutAssets.Add(Path);
+            OutTimes.Append({ ClipTime, ClipTime });
+            OutActive.Append({ ActiveOffset ? (Time + *ActiveOffset * Promotion) / Promotion : ClipTime, static_cast<double>(ActiveIndex++) });
+        }
+
+        if (ActiveOffset)
+        {
+            const double ClipTime = (EndTime * Promotion + std::abs(*ActiveOffset) * Promotion) / Promotion;
+            OutTimes.Append({ ClipTime, ClipTime });
+        }
+
+        return true;
+    }
+
+    // Usd_ComputeClipSetDefinitionsForPrimIndex: each node's clip sets from its layers, weakest first, kept when the layers' clipSets
+    // name them; then across the nodes, strongest first, each set anchored where its asset paths come from
+    void ComputeClipSets(const FUSDGraph& Graph, const TArray<int32>& Order, TArray<FUSDClipSet>& OutClipSets)
+    {
+        TArray<FUSDClipSetDefinition> Composed;
+        for (int32 NodeIndex : Order)
+        {
+            const FUSDNode& Node = Graph.Nodes[NodeIndex];
+            if (!CanContributeSpecs(Node) || !Node.bHasSpecs)
+            {
+                continue;
+            }
+
+            TArray<FUSDClipSetDefinition> InNode;
+            TArray<FUSDListItem>          Added;
+            const FUSDLayerStack&         Stack = Stacks[Node.Stack];
+            for (int32 Index = Stack.Layers.Size() - 1; Index >= 0; --Index)
+            {
+                const FUSDSpec* Spec = FindStackSpec(Node.Stack, Index, Node.Path);
+                if (!Spec)
+                {
+                    continue;
+                }
+
+                const FUSDStackLayer& StackLayer = Stack.Layers[Index];
+                const double Offset = Node.Offset + Node.Scale * StackLayer.Offset;
+                const double Scale  = Node.Scale * StackLayer.Scale;
+                const FUSDValue* Clips = USD::FindField(*Spec, TEXT("clips"));
+                if (Clips && Clips->Type == EUSDValueType::Dictionary && Clips->Children)
+                {
+                    TArray<FString> InLayer;
+                    for (int32 Entry = 0; Entry < Clips->Strings.Size() && Entry < Clips->Children->Size(); ++Entry)
+                    {
+                        const FString&   Name = Clips->Strings[Entry];
+                        const FUSDValue& ClipInfo = (*Clips->Children)[Entry];
+                        if (Name.IsEmpty() || ClipInfo.Type != EUSDValueType::Dictionary || !ClipInfo.Children)
+                        {
+                            Warn(FString::Printf(TEXT("%s has a clip set without a name or a dictionary of its info, so it's left out"), *Node.Path));
+                            continue;
+                        }
+
+                        int32 Found = InNode.FindWithPredicate([&Name](const FUSDClipSetDefinition& Definition) { return Definition.Name == Name; });
+                        if (Found < 0)
+                        {
+                            Found = InNode.Size();
+                            InNode.AddDefault().Name = Name;
+                        }
+
+                        FUSDClipSetDefinition&   Definition = InNode[Found];
+                        TMap<FString, FUSDValue> LayerInfo;
+                        for (int32 Key = 0; Key < ClipInfo.Strings.Size() && Key < ClipInfo.Children->Size(); ++Key)
+                        {
+                            FUSDValue Value = (*ClipInfo.Children)[Key];
+                            if ((ClipInfo.Strings[Key] == TEXT("active") || ClipInfo.Strings[Key] == TEXT("times")) && Value.Type == EUSDValueType::Vec2d && Value.bArray)
+                            {
+                                for (int32 Element = 0; Element < USD::GetNumElements(Value); ++Element)
+                                {
+                                    const double Moved = Offset + Scale * GetDouble(Value, Element * 2);
+                                    Memory::Memcpy(Value.Data.Data() + Element * 2 * static_cast<int32>(sizeof(double)), &Moved, sizeof(double));
+                                }
+                            }
+
+                            LayerInfo.Add(ClipInfo.Strings[Key], ::Move(Value));
+                        }
+
+                        const FUSDValue* AssetPaths = LayerInfo.Find(FString(TEXT("assetPaths")));
+                        const FUSDValue* Template   = LayerInfo.Find(FString(TEXT("templateAssetPath")));
+                        if ((AssetPaths && AssetPaths->Type == EUSDValueType::AssetPath && AssetPaths->bArray) || (Template && Template->Type == EUSDValueType::String && !Template->bArray))
+                        {
+                            Definition.bAnchored  = true;
+                            Definition.Stack      = Node.Stack;
+                            Definition.PrimPath   = Node.Path;
+                            Definition.StackLayer = Index;
+                            Definition.Layer      = StackLayer.Layer;
+                        }
+
+                        for (const TPair<const FString&, FUSDValue&>& Weaker : Definition.Info)
+                        {
+                            if (!LayerInfo.Contains(Weaker.First))
+                            {
+                                LayerInfo.Add(Weaker.First, Weaker.Second);
+                            }
+                        }
+
+                        Definition.Info = ::Move(LayerInfo);
+                        InLayer.Add(Name);
+                    }
+
+                    InLayer.SortWithPredicate([](const FString& Left, const FString& Right) { return Left.Compare(Right) < 0; });
+                    for (const FString& Name : InLayer)
+                    {
+                        if (FindListItem(Added, Name) < 0)
+                        {
+                            Added.Add({ Name, MakeText(EUSDValueType::String, Name), StackLayer.Layer });
+                        }
+                    }
+                }
+
+                const FUSDValue* ClipSets = USD::FindField(*Spec, TEXT("clipSets"));
+                if (ClipSets && ClipSets->Type == EUSDValueType::StringListOp && ClipSets->Children)
+                {
+                    ApplyListOp(Added, *ClipSets, StackLayer.Layer);
+                }
+            }
+
+            for (FUSDClipSetDefinition& Definition : InNode)
+            {
+                const int32 Position = FindListItem(Added, Definition.Name);
+                if (Position < 0)
+                {
+                    continue;
+                }
+
+                Definition.Order = Position;
+                int32 Found = Composed.FindWithPredicate([&Definition](const FUSDClipSetDefinition& Other) { return Other.Name == Definition.Name; });
+                if (Found < 0)
+                {
+                    Found = Composed.Size();
+                    Composed.AddDefault().Name = Definition.Name;
+                }
+
+                FUSDClipSetDefinition& Target = Composed[Found];
+                if (!Target.bAnchored && Definition.bAnchored)
+                {
+                    Target.bAnchored  = true;
+                    Target.Stack      = Definition.Stack;
+                    Target.PrimPath   = Definition.PrimPath;
+                    Target.StackLayer = Definition.StackLayer;
+                    Target.Layer      = Definition.Layer;
+                    Target.Order      = Definition.Order;
+                }
+
+                for (const TPair<const FString&, FUSDValue&>& Weaker : Definition.Info)
+                {
+                    if (!Target.Info.Contains(Weaker.First))
+                    {
+                        Target.Info.Add(Weaker.First, Weaker.Second);
+                    }
+                }
+            }
+        }
+
+        Composed.SortWithPredicate([](const FUSDClipSetDefinition& Left, const FUSDClipSetDefinition& Right)
+        {
+            if (Left.Stack != Right.Stack)
+            {
+                return Left.Stack < Right.Stack;
+            }
+
+            const int32 Paths = Left.PrimPath.Compare(Right.PrimPath);
+            return Paths != 0 ? Paths < 0 : Left.Order < Right.Order;
+        });
+
+        for (const FUSDClipSetDefinition& Definition : Composed)
+        {
+            if (Definition.bAnchored)
+            {
+                BuildClipSet(Definition, OutClipSets);
+            }
+        }
+    }
+
+    // Usd_ClipSet::New: a set needs its asset paths, its prim path and when each clip is active, all valid, and makes a manifest of its
+    // clips' attributes when it names none
+    void BuildClipSet(const FUSDClipSetDefinition& Definition, TArray<FUSDClipSet>& OutClipSets)
+    {
+        TArray<FString> Assets;
+        TArray<double>  Active;
+        TArray<double>  Times;
+        if (const FUSDValue* AssetPaths = FindClipInfo(Definition, TEXT("assetPaths"), EUSDValueType::AssetPath, true))
+        {
+            for (const FString& Asset : AssetPaths->Strings)
+            {
+                Assets.Add(Asset.IsEmpty() ? Asset : File::NormalizePath(File::MakeAbsolute(ResolveAssetPath(Definition.Layer, Asset))));
+            }
+
+            const FUSDValue* ActiveValue = FindClipInfo(Definition, TEXT("active"), EUSDValueType::Vec2d, true);
+            if (!ActiveValue)
+            {
+                return;
+            }
+
+            for (int32 Index = 0; Index < USD::GetNumElements(*ActiveValue) * 2; ++Index)
+            {
+                Active.Add(GetDouble(*ActiveValue, Index));
+            }
+
+            if (const FUSDValue* TimesValue = FindClipInfo(Definition, TEXT("times"), EUSDValueType::Vec2d, true))
+            {
+                for (int32 Index = 0; Index < USD::GetNumElements(*TimesValue) * 2; ++Index)
+                {
+                    Times.Add(GetDouble(*TimesValue, Index));
+                }
+            }
+        }
+        else if (const FUSDValue* Template = FindClipInfo(Definition, TEXT("templateAssetPath"), EUSDValueType::String, false))
+        {
+            const FUSDValue* Stride       = FindClipInfo(Definition, TEXT("templateStride"), EUSDValueType::Double, false);
+            const FUSDValue* StartTime    = FindClipInfo(Definition, TEXT("templateStartTime"), EUSDValueType::Double, false);
+            const FUSDValue* EndTime      = FindClipInfo(Definition, TEXT("templateEndTime"), EUSDValueType::Double, false);
+            const FUSDValue* ActiveOffset = FindClipInfo(Definition, TEXT("templateActiveOffset"), EUSDValueType::Double, false);
+            const double     Offset       = ActiveOffset ? GetDouble(*ActiveOffset, 0) : 0.0;
+            if (!Stride || !StartTime || !EndTime || Template->Strings.IsEmpty() ||
+                !DeriveTemplateClips(Definition, Template->Strings[0], GetDouble(*Stride, 0), ActiveOffset ? &Offset : nullptr, GetDouble(*StartTime, 0), GetDouble(*EndTime, 0), Assets, Active, Times))
+            {
+                return;
+            }
+        }
+        else
+        {
+            return;
+        }
+
+        const FUSDValue* PrimPath = FindClipInfo(Definition, TEXT("primPath"), EUSDValueType::String, false);
+        if (!PrimPath || PrimPath->Strings.IsEmpty())
+        {
+            return;
+        }
+
+        // _ValidateClipFields
+        const FString ClipPrimPath = PrimPath->Strings[0];
+        FString Reason;
+        if (ClipPrimPath.IsEmpty() || !ClipPrimPath.StartsWith(TEXT("/")) || ClipPrimPath == TEXT("/") || ClipPrimPath.FindChar('.') >= 0)
+        {
+            Reason = FString::Printf(TEXT("its prim path '%s' isn't an absolute prim path"), *ClipPrimPath);
+        }
+
+        for (const FString& Asset : Assets)
+        {
+            Reason = Asset.IsEmpty() && Reason.IsEmpty() ? FString(TEXT("an asset path is empty")) : Reason;
+        }
+
+        for (int32 Index = 0; Index + 1 < Active.Size() && Reason.IsEmpty(); Index += 2)
+        {
+            if (Active[Index + 1] < 0 || Active[Index + 1] >= Assets.Size())
+            {
+                Reason = FString::Printf(TEXT("it makes clip %d active, which it doesn't have"), static_cast<int32>(Active[Index + 1]));
+            }
+
+            for (int32 Other = 0; Other < Index && Reason.IsEmpty(); Other += 2)
+            {
+                Reason = Active[Other] == Active[Index] ? FString::Printf(TEXT("two clips are active at %g"), Active[Index]) : Reason;
+            }
+        }
+
+        for (int32 Index = 0; Index + 1 < Times.Size() && Reason.IsEmpty(); Index += 2)
+        {
+            int32 Count = 0;
+            for (int32 Other = 0; Other + 1 < Times.Size(); Other += 2)
+            {
+                Count += Times[Other] == Times[Index] ? 1 : 0;
+            }
+
+            Reason = Count > 2 ? FString::Printf(TEXT("its times map stage time %g more than twice"), Times[Index]) : Reason;
+        }
+
+        if (!Reason.IsEmpty())
+        {
+            Warn(FString::Printf(TEXT("%s's clip set '%s' is left out: %s"), *Definition.PrimPath, *Definition.Name, *Reason));
+            return;
+        }
+
+        FUSDClipSet Set;
+        Set.Name             = Definition.Name;
+        Set.SourceStack      = Definition.Stack;
+        Set.SourcePrimPath   = Definition.PrimPath;
+        Set.AnchorStackLayer = Definition.StackLayer;
+        Set.AnchorLayer      = Definition.Layer;
+        Set.ClipPrimPath     = ClipPrimPath;
+        if (const FUSDValue* Interpolate = FindClipInfo(Definition, TEXT("interpolateMissingClipValues"), EUSDValueType::Bool, false))
+        {
+            Set.bInterpolateMissing = !Interpolate->Data.IsEmpty() && Interpolate->Data[0] != 0;
+        }
+
+        // The mapping in stage time order, two at one stage time making a jump, its ends held before the first and after the last
+        for (int32 Index = 0; Index + 1 < Times.Size(); Index += 2)
+        {
+            Set.Times.Add({ Times[Index], Times[Index + 1], false });
+        }
+
+        for (int32 Index = 1; Index < Set.Times.Size(); ++Index)
+        {
+            for (int32 Moving = Index; Moving > 0 && Set.Times[Moving].External < Set.Times[Moving - 1].External; --Moving)
+            {
+                Swap(Set.Times[Moving], Set.Times[Moving - 1]);
+            }
+        }
+        for (int32 Index = 0; Index + 1 < Set.Times.Size(); ++Index)
+        {
+            if (Set.Times[Index].External == Set.Times[Index + 1].External)
+            {
+                Set.Times[Index].External -= TimeCodeSafeStep;
+                Set.Times[Index].bJump     = true;
+            }
+        }
+
+        if (!Set.Times.IsEmpty())
+        {
+            const FUSDTimeMapping First = Set.Times[0];
+            const FUSDTimeMapping Last  = Set.Times.Last();
+            Set.Times.Insert(0, First);
+            Set.Times.Add(Last);
+        }
+
+        // Clips by the time they become active, each until the next does, the first from the beginning of time and the last to its end
+        TArray<int32> ActiveOrder;
+        for (int32 Index = 0; Index + 1 < Active.Size(); Index += 2)
+        {
+            ActiveOrder.Add(Index);
+        }
+
+        ActiveOrder.SortWithPredicate([&Active](int32 Left, int32 Right) { return Active[Left] < Active[Right]; });
+        for (int32 Position = 0; Position < ActiveOrder.Size(); ++Position)
+        {
+            const int32 Index = ActiveOrder[Position];
+            FUSDClip& Clip = Set.Clips.AddDefault();
+            Clip.Layer             = LoadLayer(Assets[static_cast<int32>(Active[Index + 1])]);
+            Clip.AuthoredStartTime = Active[Index];
+            Clip.StartTime         = Position == 0 ? ClipTimesEarliest : Active[Index];
+            Clip.EndTime           = Position + 1 == ActiveOrder.Size() ? ClipTimesLatest : Active[ActiveOrder[Position + 1]];
+        }
+
+        if (Set.Clips.IsEmpty())
+        {
+            return;
+        }
+
+        const FUSDValue* Manifest = FindClipInfo(Definition, TEXT("manifestAssetPath"), EUSDValueType::AssetPath, false);
+        if (Manifest && !Manifest->Strings.IsEmpty() && !Manifest->Strings[0].IsEmpty())
+        {
+            Set.ManifestLayer = LoadLayer(File::NormalizePath(File::MakeAbsolute(ResolveAssetPath(Definition.Layer, Manifest->Strings[0]))));
+        }
+        else
+        {
+            Set.GeneratedManifest = GenerateManifest(Set);
+        }
+
+        OutClipSets.Add(::Move(Set));
+    }
+
+    // Whether an attribute takes its samples from a clip set ahead of every weaker opinion: walking the nodes and their layers in strength
+    // order, a set anchored at a layer with no value of its own for the attribute, applying to that node and listing the attribute
+    bool ResolveClipSamples(const FUSDGraph& Graph, const TArray<int32>& Order, const TArray<FUSDOpinion>& Opinions, const TArray<FUSDClipSet>& ClipSets,
+                            const FString& Name, FUSDValue& OutSamples) const
+    {
+        for (int32 NodeIndex : Order)
+        {
+            const FUSDNode& Node = Graph.Nodes[NodeIndex];
+            if (!CanContributeSpecs(Node))
+            {
+                continue;
+            }
+
+            const FString SpecPath = Node.Path + TEXT(".") + Name;
+            for (int32 Index = 0; Index < Stacks[Node.Stack].Layers.Size(); ++Index)
+            {
+                for (const FUSDOpinion& Opinion : Opinions)
+                {
+                    const FUSDValue* Samples = Opinion.Node == NodeIndex && Opinion.StackLayer == Index ? USD::FindField(*Opinion.Spec, TEXT("timeSamples")) : nullptr;
+                    const bool bHasValue = Opinion.Node == NodeIndex && Opinion.StackLayer == Index &&
+                                           ((Samples && Samples->Children && !Samples->Children->IsEmpty()) || USD::FindField(*Opinion.Spec, TEXT("spline")) || USD::FindField(*Opinion.Spec, TEXT("default")));
+                    if (bHasValue)
+                    {
+                        return false;
+                    }
+                }
+
+                for (const FUSDClipSet& Set : ClipSets)
+                {
+                    if (Set.SourceStack == Node.Stack && Set.AnchorStackLayer == Index && HasPathPrefix(Node.Path, Set.SourcePrimPath) && ClipSetHasAttribute(Set, SpecPath))
+                    {
+                        OutSamples = GetClipSetSamples(Set, SpecPath);
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
     // A property as UsdStage::Flatten writes it: its metadata resolved, a spline or the time samples of the strongest opinion with a value,
     // the strongest default, and connections or targets mapped into the stage. One the prim's definition gives takes the definition's value
     // type and variability and isn't custom
     void ComposeProperty(const FUSDGraph& Graph, const TArray<FUSDOpinion>& PrimOpinions, const FString& StagePrimPath, const FString& Name,
-                         const FString& PrimTypeName, const TArray<FString>& AppliedSchemas)
+                         const FString& PrimTypeName, const TArray<FString>& AppliedSchemas, const TArray<int32>& Order, const TArray<FUSDClipSet>& ClipSets)
     {
         TArray<FUSDOpinion> Opinions;
         for (const FUSDOpinion& PrimOpinion : PrimOpinions)
@@ -4985,10 +5845,18 @@ private:
         }
 
         const bool bTimeCodes = !TypeName.Strings.IsEmpty() && IsTimeCodeType(TypeName.Strings[0]);
+        FUSDValue  ClipSamples;
+        const bool bFromClips = Type == EUSDSpecType::Attribute && !ClipSets.IsEmpty() && ResolveClipSamples(Graph, Order, Opinions, ClipSets, Name, ClipSamples);
+        if (bFromClips)
+        {
+            Spec.Fields.Add({ FString(TEXT("timeSamples")), ::Move(ClipSamples) });
+        }
+
         if (Type == EUSDSpecType::Attribute)
         {
-            for (const FUSDOpinion& Opinion : Opinions)
+            for (int32 Index = 0; !bFromClips && Index < Opinions.Size(); ++Index)
             {
+                const FUSDOpinion& Opinion = Opinions[Index];
                 const FUSDValue* Samples = USD::FindField(*Opinion.Spec, TEXT("timeSamples"));
                 const FUSDValue* Spline  = USD::FindField(*Opinion.Spec, TEXT("spline"));
                 if (Samples)
@@ -5105,6 +5973,23 @@ private:
             }
         }
 
+        // The prim's own clip sets, then those of its nearest ancestor with any, which reach down to it
+        TArray<FUSDClipSet> ClipSets;
+        ComputeClipSets(Graph, Order, ClipSets);
+        for (FString Ancestor = GetParentPath(StagePath); !Ancestor.IsEmpty() && Ancestor != TEXT("/"); Ancestor = GetParentPath(Ancestor))
+        {
+            if (const TArray<FUSDClipSet>* Inherited = PrimClipSets.Find(Ancestor))
+            {
+                ClipSets.Append(*Inherited);
+                break;
+            }
+        }
+
+        if (!ClipSets.IsEmpty())
+        {
+            PrimClipSets.Add(StagePath, ClipSets);
+        }
+
         // A child name is a prim even when every opinion about it was elided, as a relocate can leave it, and it's written as an over
         const int32 SpecIndex = Stage.Specs.Size();
         Stage.SpecIndices.Add(StagePath, SpecIndex);
@@ -5206,7 +6091,7 @@ private:
             Stage.Specs[SpecIndex].Fields.Add({ FString(TEXT("properties")), ::Move(Names) });
             for (const FUSDListItem& Name : PropertyNames)
             {
-                ComposeProperty(Graph, Opinions, StagePath, Name.Key, PrimTypeName, AppliedSchemas);
+                ComposeProperty(Graph, Opinions, StagePath, Name.Key, PrimTypeName, AppliedSchemas, Order, ClipSets);
             }
         }
 
@@ -5261,6 +6146,9 @@ private:
     TMap<FString, TSharedPtr<FUSDZPackage>> Packages;
     TMap<FString, int32>                    LayerIndices;
     TArray<FUSDLayerStack>                  Stacks;
+
+    /** @brief Each prim's clip sets, its own and those it takes from its nearest ancestor with any */
+    TMap<FString, TArray<FUSDClipSet>>      PrimClipSets;
     TMap<int32, int32>                      StackIndices;
 };
 

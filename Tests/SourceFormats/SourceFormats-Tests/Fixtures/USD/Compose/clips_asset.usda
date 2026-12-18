@@ -1,0 +1,29 @@
+#usda 1.0
+
+def Xform "Model" (
+    clips = {
+        dictionary default = {
+            asset[] assetPaths = [@clips/clip1.usda@, @clips/clip2.usda@]
+            double2[] active = [(0, 0), (10, 1)]
+            double2[] times = [(0, 0), (10, 10), (10, 0), (20, 10)]
+            string primPath = "/Model"
+            asset manifestAssetPath = @clips/manifest.usda@
+        }
+    }
+)
+{
+    double x
+    float3 position
+    timecode frame
+    asset texture
+    double onlyFirst
+    double defaulted = 2
+    double localSamples.timeSamples = {
+        3: 30,
+    }
+
+    def Xform "Child"
+    {
+        double z
+    }
+}

@@ -1,0 +1,501 @@
+{
+ "/": {
+  "fields": {
+   "primChildren": [
+    "Direct",
+    "Shot",
+    "Templated"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/Direct": {
+  "fields": {
+   "properties": [
+    "strongDefault",
+    "strongSamples",
+    "weakSamples",
+    "x",
+    "y"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/Direct.strongDefault": {
+  "fields": {
+   "custom": false,
+   "default": 3.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Direct.strongSamples": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      1.0,
+      100.0
+     ]
+    ]
+   },
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Direct.weakSamples": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      0.0,
+      -1.0
+     ],
+     [
+      9.0,
+      -9.0
+     ]
+    ]
+   },
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Direct.x": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      5.0,
+      50.0
+     ],
+     [
+      6.0,
+      {
+       "block": true
+      }
+     ],
+     [
+      10.0,
+      2000.0
+     ]
+    ]
+   },
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Direct.y": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      0.0,
+      {
+       "block": true
+      }
+     ],
+     [
+      6.0,
+      3.0
+     ]
+    ]
+   },
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Shot": {
+  "fields": {
+   "primChildren": [
+    "Character"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/Shot/Character": {
+  "fields": {
+   "primChildren": [
+    "Child"
+   ],
+   "properties": [
+    "defaulted",
+    "frame",
+    "localSamples",
+    "onlyFirst",
+    "position",
+    "texture",
+    "x"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/Shot/Character.defaulted": {
+  "fields": {
+   "custom": false,
+   "default": 2.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Shot/Character.frame": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      5.0,
+      7.0
+     ],
+     [
+      9.0,
+      9.0
+     ],
+     [
+      21.0,
+      21.0
+     ],
+     [
+      24.999999995559108,
+      22.999999997779554
+     ],
+     [
+      25.0,
+      25.0
+     ],
+     [
+      45.0,
+      45.0
+     ]
+    ]
+   },
+   "typeName": "timecode",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Shot/Character.localSamples": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      11.0,
+      30.0
+     ]
+    ]
+   },
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Shot/Character.onlyFirst": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      5.0,
+      1.0
+     ],
+     [
+      7.0,
+      1.0
+     ],
+     [
+      23.0,
+      9.0
+     ],
+     [
+      24.999999995559108,
+      9.0
+     ],
+     [
+      25.0,
+      42.0
+     ],
+     [
+      45.0,
+      42.0
+     ]
+    ]
+   },
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Shot/Character.position": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      5.0,
+      [
+       0.0,
+       0.0,
+       0.0
+      ]
+     ],
+     [
+      24.999999995559108,
+      [
+       10.0,
+       20.0,
+       30.0
+      ]
+     ],
+     [
+      25.0,
+      [
+       -1.0,
+       -1.0,
+       -1.0
+      ]
+     ],
+     [
+      35.0,
+      [
+       1.0,
+       1.0,
+       1.0
+      ]
+     ],
+     [
+      45.0,
+      [
+       1.0,
+       1.0,
+       1.0
+      ]
+     ]
+    ]
+   },
+   "typeName": "float3",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Shot/Character.texture": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      5.0,
+      {
+       "asset": "tex_a.png"
+      }
+     ],
+     [
+      17.0,
+      {
+       "asset": "tex_b.png"
+      }
+     ],
+     [
+      24.999999995559108,
+      {
+       "asset": "tex_b.png"
+      }
+     ],
+     [
+      25.0,
+      {
+       "asset": "tex_c.png"
+      }
+     ],
+     [
+      31.0,
+      {
+       "asset": "tex_c.png"
+      }
+     ],
+     [
+      45.0,
+      {
+       "asset": "tex_c.png"
+      }
+     ]
+    ]
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Shot/Character.x": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      5.0,
+      0.0
+     ],
+     [
+      15.0,
+      50.0
+     ],
+     [
+      24.999999995559108,
+      99.99999997779554
+     ],
+     [
+      25.0,
+      1000.0
+     ],
+     [
+      33.0,
+      {
+       "block": true
+      }
+     ],
+     [
+      45.0,
+      2000.0
+     ]
+    ]
+   },
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Shot/Character/Child": {
+  "fields": {
+   "properties": [
+    "z"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/Shot/Character/Child.z": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      5.0,
+      7.0
+     ],
+     [
+      24.999999995559108,
+      16.999999997779554
+     ],
+     [
+      25.0,
+      55.0
+     ],
+     [
+      35.0,
+      55.0
+     ],
+     [
+      45.0,
+      55.0
+     ]
+    ]
+   },
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Templated": {
+  "fields": {
+   "properties": [
+    "x"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/Templated.x": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      1.0,
+      10.0
+     ],
+     [
+      2.0,
+      11.0
+     ],
+     [
+      3.0,
+      30.0
+     ]
+    ]
+   },
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}
