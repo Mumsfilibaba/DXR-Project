@@ -24,6 +24,7 @@ static int32 RunSourceFormatsTests()
     RUN_TEST(TEXT("OpenEXR"), OpenEXR_Test());
     RUN_TEST(TEXT("BlockDecoding"), BlockDecoding_Test());
     RUN_TEST(TEXT("DDS"), DDS_Test());
+    RUN_TEST(TEXT("TIFF"), TIFF_Test());
 
     const int32 ExitCode = TestHarness::Report();
     TestHarness::Shutdown();

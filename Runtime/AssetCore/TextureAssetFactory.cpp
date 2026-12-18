@@ -9,6 +9,7 @@
 #include "Core/Tasks/ParallelFor.h"
 #include "SourceFormats/DDS.h"
 #include "SourceFormats/OpenEXR.h"
+#include "SourceFormats/TIFF.h"
 
 // Static, so the copy Engine compiles for its legacy importers doesn't clash with this one
 #define STB_IMAGE_STATIC
@@ -508,6 +509,38 @@ static void ConvertDDSColors(TArray<float>&& Colors, int32 Width, int32 Height, 
     }
 }
 
+// A TIFF's pixels as a level: bytes as stored, or made linear floats for HDR; deeper samples as floats, or bytes for anything but HDR
+static void ConvertTIFFImage(FTIFFImage&& Image, bool bFloat, FImageLevel& OutLevel)
+{
+    OutLevel.Width  = Image.Width;
+    OutLevel.Height = Image.Height;
+    if (bFloat && !Image.bDeep)
+    {
+        OutLevel.Colors.Resize(Image.Pixels.Size());
+        for (int32 Index = 0; Index < Image.Pixels.Size(); ++Index)
+        {
+            const float Value = static_cast<float>(Image.Pixels[Index]) / 255.0f;
+            OutLevel.Colors[Index] = (Index % 4) == 3 ? Value : LinearizeSRGB(Value);
+        }
+    }
+    else if (bFloat)
+    {
+        OutLevel.Colors = ::Move(Image.Colors);
+    }
+    else if (Image.bDeep)
+    {
+        OutLevel.Pixels.Resize(Image.Colors.Size());
+        for (int32 Index = 0; Index < Image.Colors.Size(); ++Index)
+        {
+            OutLevel.Pixels[Index] = ToByte(Image.Colors[Index]);
+        }
+    }
+    else
+    {
+        OutLevel.Pixels = ::Move(Image.Pixels);
+    }
+}
+
 static void DecodeDDSLevel(const FDDSFile& File, int32 Layer, int32 Mip, bool bFloat, FImageLevel& OutLevel)
 {
     const int32        SurfaceIndex = DDS::GetSurfaceIndex(File, Layer, Mip);
@@ -805,6 +838,9 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     // A DDS's own mips are taken unless asked otherwise, and its blocks kept when the asset holds them
     FDDSFile   DDSFile;
     const bool bDDS = !bEXR && DDS::IsDDS(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+
+    FTIFFImage TIFFImage;
+    const bool bTIFF = !bEXR && !bDDS && TIFF::IsTIFF(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
     if (bEXR)
     {
         const bool bRead = OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), EXR, Job.Error);
@@ -843,6 +879,18 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         Height   = bCube ? DDSFile.Width * 2 : DDSFile.Height;
         Channels = DDS::GetNumChannels(DDSFile);
     }
+    else if (bTIFF)
+    {
+        if (!TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, TIFFImage, Job.Error))
+        {
+            Job.Error = FString::Printf(TEXT("'%s' isn't a TIFF image that can be read: %s"), *Job.SourcePath, *Job.Error);
+            return false;
+        }
+
+        Width    = TIFFImage.Width;
+        Height   = TIFFImage.Height;
+        Channels = TIFFImage.NumChannels;
+    }
     else if (!stbi_info_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels))
     {
         Job.Error = FString::Printf(TEXT("'%s' isn't an image that can be read: %s"), *Job.SourcePath, *StringCast<CHAR_T>(stbi_failure_reason()).ToString());
@@ -856,7 +904,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     // An EXR is a float image unless its name says it holds normals, masks or one channel, like a .hdr otherwise
-    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (!bEXR && stbi_is_hdr_from_memory(Bytes.Data(), Bytes.Size()) != 0);
+    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (bTIFF ? TIFFImage.bHDR : (!bEXR && stbi_is_hdr_from_memory(Bytes.Data(), Bytes.Size()) != 0));
     ETextureUsage DefaultUsage = FTextureAssetFactory::GuessUsage(Job.SourcePath, Channels, bHDR);
     if (bEXR && DefaultUsage == ETextureUsage::Color)
     {
@@ -940,6 +988,11 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
                 DecodeDDSLevel(DDSFile, 0, Mip, bFloat, Levels.Emplace());
             }
         }
+    }
+    else if (bTIFF)
+    {
+        bDecoded = TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, TIFFImage, Job.Error);
+        ConvertTIFFImage(::Move(TIFFImage), bFloat, Levels.Emplace());
     }
     else if (bEXR)
     {
@@ -1174,6 +1227,8 @@ TArray<FString> FTextureAssetFactory::GetExtensions() const
         FString(TEXT(".hdr")),
         FString(TEXT(".exr")),
         FString(TEXT(".dds")),
+        FString(TEXT(".tif")),
+        FString(TEXT(".tiff")),
     };
 }
 

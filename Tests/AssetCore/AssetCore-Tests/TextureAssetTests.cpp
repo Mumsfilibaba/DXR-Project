@@ -618,6 +618,20 @@ bool TextureAsset_Test()
         TEST_EXPECT(FaceRed(0, 1) == 5.0f / 8.0f && FaceRed(7, 2) == 5.0f / 8.0f && FaceRed(2, 1) == 1.0f / 8.0f && FaceRed(4, 2) == 6.0f / 8.0f && FaceRed(6, 1) == 2.0f / 8.0f);
     }
 
+    TEST_SECTION(TEXT("A TIFF imports as its pixels, its usage guessed from its channels"));
+    {
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        const FString        Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/TIFF");
+
+        // rgba8.tif's samples are (x * 7 + y * 13 + c * 61 + 5) & 255
+        TEST_EXPECT(BuildOne(Factory, Fixtures + TEXT("/rgba8.tif"), FJsonValue(), Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm && Texture.Usage == ETextureUsage::Color);
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && Texture.Mips[0].Width == 37 && Texture.Mips[0].Height == 21);
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && Texture.Mips[0].Data[(5 * 37 + 3) * 4 + 2] == ((3 * 7 + 5 * 13 + 2 * 61 + 5) & 255));
+
+        TEST_EXPECT(BuildOne(Factory, Fixtures + TEXT("/grey8.tif"), FJsonValue(), Texture) && Texture.Usage == ETextureUsage::Single && Texture.Format == ETextureFormat::R8_UNorm);
+    }
+
     TEST_SECTION(TEXT("Settings that aren't valid fail the import, naming the source"));
     {
         FTextureAssetFactory Factory;
