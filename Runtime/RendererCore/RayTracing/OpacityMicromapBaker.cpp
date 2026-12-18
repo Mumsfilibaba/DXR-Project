@@ -15,6 +15,15 @@ class FOpacityMicromapBakeComputeCS
 
 IMPLEMENT_SHADER_TYPE(FOpacityMicromapBakeComputeCS, TEXT("Shaders/OpacityMicromapBakeCompute.hlsl"), TEXT("Main"), EShaderModel::SM_6_2);
 
+class FOpacityMicromapReadMaskCS
+{
+    DECLARE_SHADER_TYPE(FOpacityMicromapReadMaskCS, EShaderStage::Compute);
+
+    using FPermutation = TShaderPermutation<>;
+};
+
+IMPLEMENT_SHADER_TYPE(FOpacityMicromapReadMaskCS, TEXT("Shaders/OpacityMicromapBakeCompute.hlsl"), TEXT("ReadMask"), EShaderModel::SM_6_2);
+
 class FOpacityMicromapBakeRasterSetupCS
 {
     DECLARE_SHADER_TYPE(FOpacityMicromapBakeRasterSetupCS, EShaderStage::Compute);
@@ -77,6 +86,9 @@ static constexpr float  AlphaCutoff                = FOpacityMicromapBaker::Cuto
 static constexpr uint32 MaxSubdivisionLevel        = FOpacityMicromapBaker::MaxSubdivisionLevel;
 static constexpr uint32 MaxThreadGroupsPerDispatch = 65535;
 static constexpr uint32 MaxSixteenBitEntries       = 0xFFFC;
+
+// OPACITY_READ_MASK_GROUP_SIZE
+static constexpr uint32 ReadMaskGroupSize = 8;
 
 // The raster bake's viewport, in texel cells, and the period micro-triangles are wrapped by to keep their place on the texel grid inside it
 static constexpr uint32 RasterViewportSize = 16384;
@@ -811,6 +823,11 @@ bool FOpacityMicromapBaker::Initialize()
         return false;
     }
 
+    if (!CreateComputePipeline<FOpacityMicromapReadMaskCS>(ReadMaskShader, ReadMaskPipeline))
+    {
+        LOG_WARNING("[FOpacityMicromapBaker]: Failed to create the mask read-back, so masks can't be read as the GPU decodes them");
+    }
+
     if (RHI::bSupportsConservativeRasterization && RHI::bSupportsPixelShaderUnorderedAccess && RHI::bSupportsDrawIndirect && !CreateRasterPipeline())
     {
         LOG_WARNING("[FOpacityMicromapBaker]: Failed to create the raster bake, so raster bakes run in compute");
@@ -823,6 +840,8 @@ void FOpacityMicromapBaker::Release()
 {
     ComputePipeline.Reset();
     ComputeShader.Reset();
+    ReadMaskPipeline.Reset();
+    ReadMaskShader.Reset();
     RasterSetupPipeline.Reset();
     RasterSetupShader.Reset();
     RasterResolvePipeline.Reset();
@@ -1009,6 +1028,65 @@ bool FOpacityMicromapBaker::Bake(
         }
     }
 
+    return true;
+}
+
+bool FOpacityMicromapBaker::ReadMask(FRHITexture* Texture, uint32 Channel, TArray<float>& OutValues)
+{
+    OutValues.Clear();
+
+    FRHIShaderResourceView* TextureView = Texture ? Texture->GetShaderResourceView() : nullptr;
+    if (!ReadMaskPipeline || !TextureView)
+    {
+        return false;
+    }
+
+    const uint32 Width  = static_cast<uint32>(Texture->GetDesc().Extent.X);
+    const uint32 Height = static_cast<uint32>(Texture->GetDesc().Extent.Y);
+    const uint64 Size   = uint64(Width) * Height * sizeof(float);
+
+    FRHIUnorderedAccessViewRef ValuesView;
+    FRHIBufferRef ValuesBuffer   = CreateOutputBuffer(Size, ValuesView);
+    FRHIBufferRef ValuesReadback = RHI::CreateBuffer(FRHIBufferDesc::CreateReadbackBuffer(Size), ERHIResourceState::CopyDest, nullptr);
+    FRHIFenceRef  Fence          = RHI::CreateFence();
+    if (!ValuesBuffer || !ValuesReadback || !Fence)
+    {
+        return false;
+    }
+
+    FOpacityMicromapBakeConstants Constants = {};
+    Constants.TextureSize[0] = Width;
+    Constants.TextureSize[1] = Height;
+    Constants.Channel        = Channel;
+
+    FRHICommandList CommandList;
+    CommandList.SetComputePipelineState(ReadMaskPipeline.Get());
+    CommandList.SetShaderResourceView(ReadMaskShader.Get(), TextureView, 2);
+    CommandList.SetUnorderedAccessView(ReadMaskShader.Get(), ValuesView.Get(), 0);
+    CommandList.SetShaderConstants(ReadMaskShader.Get(), &Constants, sizeof(Constants) / sizeof(uint32));
+    CommandList.Dispatch((Width + ReadMaskGroupSize - 1) / ReadMaskGroupSize, (Height + ReadMaskGroupSize - 1) / ReadMaskGroupSize, 1);
+
+    const FRHITransitionBarrierDesc ToCopySource[] =
+    {
+        FRHITransitionBarrierDesc::CreateBuffer(ValuesBuffer.Get(), ERHIResourceState::UnorderedAccess, ERHIResourceState::CopySource),
+    };
+
+    CommandList.TransitionBarrier(ToCopySource);
+    CommandList.CopyBuffer(ValuesReadback.Get(), ValuesBuffer.Get(), FRHIBufferCopyDesc(0, 0, Size));
+    CommandList.WriteFence(Fence.Get());
+
+    FRHICommandListExecutor::Get().ExecuteCommandList(CommandList);
+    FRHICommandListExecutor::Get().WaitForCommands();
+
+    const float* Values = Fence->Wait() ? static_cast<const float*>(ValuesReadback->Map(0, Size)) : nullptr;
+    if (!Values)
+    {
+        return false;
+    }
+
+    OutValues.Resize(static_cast<int32>(uint64(Width) * Height));
+    Memory::Memcpy(OutValues.Data(), Values, Size);
+    ValuesReadback->Unmap(0, Size);
     return true;
 }
 

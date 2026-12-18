@@ -191,6 +191,13 @@ public:
         const FOpacityMicromapBakeSettings&                 Settings,
         TArray<FOpacityMicromapBakeResult>&                 OutResults);
 
+    /**
+     * @brief Read a channel of Texture's top mip as the bake loads it, a value per texel row by row, waiting for the GPU. A CPU bake given these
+     * values classifies every micro-triangle as this GPU's bake does, which the GPU's own decoding of compressed formats would otherwise keep it from
+     * @return Returns false when the read-back couldn't run, leaving OutValues empty
+     */
+    bool ReadMask(FRHITexture* Texture, uint32 Channel, TArray<float>& OutValues);
+
 private:
     struct FRasterBuffers
     {
@@ -222,6 +229,8 @@ private:
 
     FRHIComputeShaderRef         ComputeShader;
     FRHIComputePipelineStateRef  ComputePipeline;
+    FRHIComputeShaderRef         ReadMaskShader;
+    FRHIComputePipelineStateRef  ReadMaskPipeline;
     FRHIComputeShaderRef         RasterSetupShader;
     FRHIComputePipelineStateRef  RasterSetupPipeline;
     FRHIComputeShaderRef         RasterResolveShader;

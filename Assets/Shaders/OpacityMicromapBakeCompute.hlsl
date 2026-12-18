@@ -37,3 +37,16 @@ void Main(uint3 GroupID : SV_GroupID, uint GroupIndex : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
     WriteGroupStates(GroupIndex, Triangle, SubdivisionLevel);
 }
+
+// Writes the routed channel of every texel of the top mip, row by row, so a CPU bake can be given the values this GPU decodes
+[numthreads(OPACITY_READ_MASK_GROUP_SIZE, OPACITY_READ_MASK_GROUP_SIZE, 1)]
+void ReadMask(uint3 DispatchThreadID : SV_DispatchThreadID)
+{
+    if (any(DispatchThreadID.xy >= Constants.TextureSize))
+    {
+        return;
+    }
+
+    const uint Texel = DispatchThreadID.y * Constants.TextureSize.x + DispatchThreadID.x;
+    OutData.Store(Texel * OPACITY_UINT_SIZE, asuint(LoadChannel(DispatchThreadID.xy)));
+}

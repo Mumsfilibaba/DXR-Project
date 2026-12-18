@@ -25,6 +25,8 @@
 
 #define OPACITY_BAKE_THREAD_COUNT (64)
 
+#define OPACITY_READ_MASK_GROUP_SIZE (8)
+
 // ESamplerMode's values, which the baker passes through from the material's sampler
 #define OPACITY_ADDRESS_WRAP   (1)
 #define OPACITY_ADDRESS_MIRROR (2)
@@ -188,12 +190,18 @@ uint ResolveTexel(int Texel, uint Size, uint AddressMode)
     return uint(((Texel % SignedSize) + SignedSize) % SignedSize);
 }
 
+// The routed channel of a texel of the top mip, as the GPU decodes it
+float LoadChannel(uint2 Texel)
+{
+    const float4 ChannelMask = float4(Constants.Channel == 0, Constants.Channel == 1, Constants.Channel == 2, Constants.Channel == 3);
+    return dot(SourceTexture.Load(int3(Texel, 0)), ChannelMask);
+}
+
 float LoadOpacity(int2 Texel)
 {
-    const uint2  Resolved    = uint2(ResolveTexel(Texel.x, Constants.TextureSize.x, Constants.AddressModeU), ResolveTexel(Texel.y, Constants.TextureSize.y, Constants.AddressModeV));
-    const float4 ChannelMask = float4(Constants.Channel == 0, Constants.Channel == 1, Constants.Channel == 2, Constants.Channel == 3);
+    const uint2 Resolved = uint2(ResolveTexel(Texel.x, Constants.TextureSize.x, Constants.AddressModeU), ResolveTexel(Texel.y, Constants.TextureSize.y, Constants.AddressModeV));
 
-    float Opacity = dot(SourceTexture.Load(int3(Resolved, 0)), ChannelMask);
+    float Opacity = LoadChannel(Resolved);
     if (Constants.bInvert != 0)
     {
         Opacity = 1.0f - Opacity;
