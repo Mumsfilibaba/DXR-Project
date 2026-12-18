@@ -290,11 +290,26 @@ public:
         }
     }
 
+    static void AppendInt64(TArray<uint8>& Bytes, uint64 Value)
+    {
+        for (int32 Byte = 0; Byte < 8; ++Byte)
+        {
+            Bytes.Add(static_cast<uint8>(Value >> (Byte * 8)));
+        }
+    }
+
     static void AppendHalf(TArray<uint8>& Bytes, float Value)
     {
         const FFloat16 Half(Value);
         Bytes.Add(static_cast<uint8>(Half.Encoded & 0xFF));
         Bytes.Add(static_cast<uint8>(Half.Encoded >> 8));
+    }
+
+    static void AppendFloat(TArray<uint8>& Bytes, float Value)
+    {
+        uint32 Bits = 0;
+        Memory::Memcpy(&Bits, &Value, sizeof(float));
+        AppendInt(Bytes, int32(Bits));
     }
 
     void AddChannel(const ANSICHAR* Name, EEXRPixelType Type, int32 XSampling = 1, int32 YSampling = 1, bool bLinear = false)
@@ -319,11 +334,7 @@ public:
         uint64 Offset = uint64(File.Size()) + uint64(Lines.Size()) * 8;
         for (const TArray<uint8>& Line : Lines)
         {
-            for (int32 Byte = 0; Byte < 8; ++Byte)
-            {
-                File.Add(static_cast<uint8>(Offset >> (Byte * 8)));
-            }
-
+            AppendInt64(File, Offset);
             Offset += 8 + uint64(Line.Size());
         }
 
@@ -359,10 +370,7 @@ public:
 
         for (uint64 TileOffset : Offsets)
         {
-            for (int32 Byte = 0; Byte < 8; ++Byte)
-            {
-                File.Add(static_cast<uint8>(TileOffset >> (Byte * 8)));
-            }
+            AppendInt64(File, TileOffset);
         }
 
         for (int32 Index = Tiles.Size() - 1; Index >= 0; --Index)
@@ -434,6 +442,151 @@ private:
 static bool ReadBytes(const TArray<uint8>& Bytes, FEXRImage& OutImage, FString& OutError)
 {
     return OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), OutImage, OutError);
+}
+
+// A Zstandard frame (RFC 8878) holding the bytes in raw blocks of at most 128 KB, with its content size and no checksum
+static TArray<uint8> MakeZstdFrame(const TArray<uint8>& Content)
+{
+    // The magic number, then a descriptor for one segment whose size takes 4 bytes
+    TArray<uint8> Frame = { 0x28, 0xB5, 0x2F, 0xFD, 0xA0 };
+    FEXRWriter::AppendInt(Frame, Content.Size());
+
+    int32 Offset = 0;
+    do
+    {
+        const int32  Size   = Math::Min(Content.Size() - Offset, 128 * 1024);
+        const uint32 Header = (uint32(Size) << 3) | (Offset + Size == Content.Size() ? 1u : 0u);
+        Frame.Append({ static_cast<uint8>(Header), static_cast<uint8>(Header >> 8), static_cast<uint8>(Header >> 16) });
+        Frame.Append(Content.Data() + Offset, Size);
+        Offset += Size;
+    }
+    while (Offset < Content.Size());
+
+    return Frame;
+}
+
+// A ZSTD chunk as OpenEXR 3.5's encoder makes one from each line's row of each channel, empty where the channel isn't sampled: the 2-byte
+// channels' rows and then the 4-byte channels', line by line, each row's values as differences from the one before when bDelta, each group
+// with its size in front and its bytes shuffled into planes, in a Zstandard frame after OpenEXR's header
+static TArray<uint8> MakeZstdChunk(const TArray<TArray<TArray<uint8>>>& Lines, const TArray<int32>& ValueSizes, bool bDelta)
+{
+    TArray<uint8> Groups[2];
+    for (const TArray<TArray<uint8>>& Rows : Lines)
+    {
+        for (int32 Channel = 0; Channel < Rows.Size(); ++Channel)
+        {
+            TArray<uint8> Row  = Rows[Channel];
+            const int32   Size = ValueSizes[Channel];
+            for (int32 Index = Row.Size() / Size - 1; bDelta && Index > 0; --Index)
+            {
+                uint32 Value    = 0;
+                uint32 Previous = 0;
+                Memory::Memcpy(&Value, &Row[Index * Size], Size);
+                Memory::Memcpy(&Previous, &Row[(Index - 1) * Size], Size);
+                Value -= Previous;
+                Memory::Memcpy(&Row[Index * Size], &Value, Size);
+            }
+
+            Groups[Size == 2 ? 0 : 1].Append(Row);
+        }
+    }
+
+    TArray<uint8> Inner;
+    for (int32 Group = 0; Group < 2; ++Group)
+    {
+        const int32 Size      = Group == 0 ? 2 : 4;
+        const int32 NumValues = Groups[Group].Size() / Size;
+        if (NumValues == 0)
+        {
+            continue;
+        }
+
+        FEXRWriter::AppendInt64(Inner, uint64(Groups[Group].Size()));
+        for (int32 Byte = 0; Byte < Size; ++Byte)
+        {
+            for (int32 Value = 0; Value < NumValues; ++Value)
+            {
+                Inner.Add(Groups[Group][Value * Size + Byte]);
+            }
+        }
+    }
+
+    const TArray<uint8> Frame = MakeZstdFrame(Inner);
+
+    TArray<uint8> Chunk;
+    FEXRWriter::AppendInt64(Chunk, 8248453963162350458ull);
+    FEXRWriter::AppendInt(Chunk, bDelta ? 2 : 1);
+    FEXRWriter::AppendInt(Chunk, bDelta ? 1 : 0);
+    FEXRWriter::AppendInt64(Chunk, uint64(Frame.Size()));
+    Chunk.Append(Frame);
+    return Chunk;
+}
+
+// The rows of one line of the ZSTD tests' image, x 0 to 3: A, C (every other pixel and line) and ID, or A and ID only when bTiled, then Z
+static TArray<TArray<uint8>> MakeZstdRows(int32 Y, bool bTiled)
+{
+    TArray<TArray<uint8>> Rows;
+    TArray<uint8>&        Alpha = Rows.Emplace();
+    for (int32 X = 0; X < 4; ++X)
+    {
+        FEXRWriter::AppendHalf(Alpha, float(X) * 0.25f + float(Y));
+    }
+
+    if (!bTiled)
+    {
+        TArray<uint8>& Chroma = Rows.Emplace();
+        for (int32 X = 0; X < 4 && Y % 2 == 0; X += 2)
+        {
+            FEXRWriter::AppendHalf(Chroma, -float(X + Y));
+        }
+    }
+
+    TArray<uint8>& Ids   = Rows.Emplace();
+    TArray<uint8>& Depth = Rows.Emplace();
+    for (int32 X = 0; X < 4; ++X)
+    {
+        FEXRWriter::AppendInt(Ids, 70000 * X + Y);
+        FEXRWriter::AppendFloat(Depth, float(X) * 1000.5f - float(Y));
+    }
+
+    return Rows;
+}
+
+// Whether the ZSTD tests' image decoded whole: A, ID and Z over 4 x 4 pixels, and C over 2 x 2 when it has one
+static bool MatchesZstdImage(const FEXRImage& Image)
+{
+    TArray<float> Alpha;
+    TArray<float> Ids;
+    TArray<float> Depth;
+    OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(TEXT("A"))), Alpha);
+    OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(TEXT("ID"))), Ids);
+    OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(TEXT("Z"))), Depth);
+    if (Alpha.Size() != 16 || Ids.Size() != 16 || Depth.Size() != 16)
+    {
+        return false;
+    }
+
+    for (int32 Y = 0; Y < 4; ++Y)
+    {
+        for (int32 X = 0; X < 4; ++X)
+        {
+            const int32 Index = Y * 4 + X;
+            if (Alpha[Index] != float(X) * 0.25f + float(Y) || Ids[Index] != float(70000 * X + Y) || Depth[Index] != float(X) * 1000.5f - float(Y))
+            {
+                return false;
+            }
+        }
+    }
+
+    const int32 ChromaIndex = OpenEXR::FindChannel(Image, FString(TEXT("C")));
+    if (ChromaIndex < 0)
+    {
+        return true;
+    }
+
+    TArray<float> Chroma;
+    OpenEXR::GetChannelFloats(Image, ChromaIndex, Chroma);
+    return Chroma.Size() == 4 && Chroma[0] == 0.0f && Chroma[1] == -2.0f && Chroma[2] == -2.0f && Chroma[3] == -4.0f;
 }
 
 // The level number the tests' ripmaps give GetTiledValue, different for every level across and down
@@ -694,6 +847,44 @@ bool OpenEXR_Test()
         OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(TEXT("N"))), Stored);
         TEST_EXPECT(Linear.Size() == 4 && Linear[0] == 8.0f && Linear[3] == 8.0f && Image.Header.Channels[0].bLinear);
         TEST_EXPECT(Stored.Size() == 4 && Stored[0] == 2.71875f && Stored[3] == 2.71875f);
+    }
+
+    TEST_SECTION(TEXT("ZSTD chunks as OpenEXR 3.5 writes them decode, with and without differences, with subsampled channels and in a tile"));
+    {
+        // ZSTD holds one line per chunk; a tile holds all its lines in one, its 2-byte rows for every line before its 4-byte rows
+        for (bool bDelta : { false, true })
+        {
+            FEXRWriter Writer;
+            Writer.SetCompression(EEXRCompression::ZSTD);
+            Writer.AddChannel("A", EEXRPixelType::Half);
+            Writer.AddChannel("C", EEXRPixelType::Half, 2, 2);
+            Writer.AddChannel("ID", EEXRPixelType::UInt);
+            Writer.AddChannel("Z", EEXRPixelType::Float);
+
+            TArray<TArray<uint8>> Chunks;
+            for (int32 Y = 0; Y < 4; ++Y)
+            {
+                Chunks.Add(MakeZstdChunk({ MakeZstdRows(Y, false) }, { 2, 2, 4, 4 }, bDelta));
+            }
+
+            FEXRImage Image;
+            FString   Error;
+            TEST_EXPECT(ReadBytes(Writer.Write(0, 0, 3, 3, 0, Chunks), Image, Error) && Error.IsEmpty() && MatchesZstdImage(Image));
+
+            FEXRWriter TiledWriter;
+            TiledWriter.SetCompression(EEXRCompression::ZSTD);
+            TiledWriter.AddChannel("A", EEXRPixelType::Half);
+            TiledWriter.AddChannel("ID", EEXRPixelType::UInt);
+            TiledWriter.AddChannel("Z", EEXRPixelType::Float);
+
+            TArray<FEXRWriter::FTile> Tiles;
+            Tiles.Emplace().Data = MakeZstdChunk({ MakeZstdRows(0, true), MakeZstdRows(1, true), MakeZstdRows(2, true), MakeZstdRows(3, true) }, { 2, 4, 4 }, bDelta);
+            TEST_EXPECT(ReadBytes(TiledWriter.WriteTiled(0, 0, 3, 3, 4, 4, 0, Tiles), Image, Error) && Error.IsEmpty() && MatchesZstdImage(Image));
+
+            // A format OpenEXR doesn't write is refused
+            Tiles[0].Data[8] = 3;
+            TEST_EXPECT(!ReadBytes(TiledWriter.WriteTiled(0, 0, 3, 3, 4, 4, 0, Tiles), Image, Error) && Error.Contains(TEXT("ZSTD")));
+        }
     }
 
     TEST_SECTION(TEXT("Tiled files hold every level OpenEXR wrote, with one level or mipmaps rounding down or up, in every lossless codec"));

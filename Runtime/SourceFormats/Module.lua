@@ -7,4 +7,5 @@ local SourceFormatsModule = ModuleBuildRules("SourceFormats")
 SourceFormatsModule.AddModules({
     "Core",
     "libdeflate",
+    "zstd",
 })
