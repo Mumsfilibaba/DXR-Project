@@ -142,8 +142,85 @@ static std::string MakeAbsolutePath(const std::string& Path, const std::string& 
     return Result;
 }
 
+// Clinger's fast path: a decimal whose digits fit in 53 bits, scaled by a power of ten up to 22, is one correctly rounded multiplication or
+// division of two exact doubles, so it reads exactly as a full parse would; anything else is left to that parse
+static bool ReadFastDouble(std::string_view Text, double& OutValue)
+{
+    static constexpr double PowersOfTen[23] = { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22 };
+    static constexpr uint64 MaxExactMantissa = uint64(1) << 53;
+
+    const char* Current = Text.data();
+    const char* End     = Current + Text.size();
+    const bool  bNegative = Current < End && *Current == '-';
+    Current += bNegative ? 1 : 0;
+
+    uint64 Mantissa  = 0;
+    int32  Exponent  = 0;
+    int32  Digits    = 0;
+    bool   bFraction = false;
+    for (; Current < End; ++Current)
+    {
+        const char Character = *Current;
+        if (Character == '.' && !bFraction)
+        {
+            bFraction = true;
+            continue;
+        }
+
+        if (Character < '0' || Character > '9')
+        {
+            break;
+        }
+
+        if (Mantissa != 0 || Character != '0')
+        {
+            if (++Digits > 19)
+            {
+                return false;
+            }
+        }
+
+        Mantissa = Mantissa * 10 + uint64(Character - '0');
+        Exponent -= bFraction ? 1 : 0;
+    }
+
+    if (Current < End && (*Current == 'e' || *Current == 'E'))
+    {
+        ++Current;
+        const bool bNegativeExponent = Current < End && *Current == '-';
+        Current += Current < End && (*Current == '-' || *Current == '+') ? 1 : 0;
+        int32 Written = 0;
+        for (int32 Count = 0; Current < End && *Current >= '0' && *Current <= '9'; ++Current, ++Count)
+        {
+            if (Count > 6)
+            {
+                return false;
+            }
+
+            Written = Written * 10 + (*Current - '0');
+        }
+
+        Exponent += bNegativeExponent ? -Written : Written;
+    }
+
+    if (Current != End || Mantissa > MaxExactMantissa || Exponent < -22 || Exponent > 22)
+    {
+        return false;
+    }
+
+    const double Value = Exponent < 0 ? double(Mantissa) / PowersOfTen[-Exponent] : double(Mantissa) * PowersOfTen[Exponent];
+    OutValue = bNegative ? -Value : Value;
+    return true;
+}
+
 static double ToDouble(std::string_view Text)
 {
+    double Fast = 0.0;
+    if (ReadFastDouble(Text, Fast))
+    {
+        return Fast;
+    }
+
     if (Text == "inf")
     {
         return std::numeric_limits<double>::infinity();
@@ -568,8 +645,8 @@ private:
         return ToString(MakeAbsolutePath(Text, AnchorPath));
     }
 
-    // A number: digits with a fraction or exponent, or inf, -inf and nan
-    bool ReadNumberText(std::string_view& OutText)
+    // A number: digits with a fraction or exponent, or inf, -inf and nan; bOutWhole when it's only digits, which read as an integer
+    bool ReadNumberText(std::string_view& OutText, bool& bOutWhole)
     {
         SkipSpace();
         const char* Start = Cursor;
@@ -578,15 +655,27 @@ private:
             ++Cursor;
         }
 
-        if (ConsumeWord("inf") || (Cursor == Start && ConsumeWord("nan")))
+        bOutWhole = true;
+        if ((Peek() == 'i' || Peek() == 'n') && (ConsumeWord("inf") || (Cursor == Start && ConsumeWord("nan"))))
         {
-            OutText = std::string_view(Start, size_t(Cursor - Start));
+            OutText   = std::string_view(Start, size_t(Cursor - Start));
+            bOutWhole = false;
             return true;
         }
 
         const char* Digits = Cursor;
-        while (Cursor < End && ((*Cursor >= '0' && *Cursor <= '9') || *Cursor == '.'))
+        while (Cursor < End)
         {
+            const char Character = *Cursor;
+            if (Character == '.')
+            {
+                bOutWhole = false;
+            }
+            else if (Character < '0' || Character > '9')
+            {
+                break;
+            }
+
             ++Cursor;
         }
 
@@ -598,6 +687,7 @@ private:
 
         if (Peek() == 'e' || Peek() == 'E')
         {
+            bOutWhole = false;
             ++Cursor;
             if (Peek() == '+' || Peek() == '-')
             {
@@ -664,24 +754,25 @@ private:
         }
 
         std::string_view Text;
-        if (!ReadNumberText(Text))
+        bool             bWhole = true;
+        if (!ReadNumberText(Text, bWhole))
         {
             return false;
         }
 
-        const bool bWhole = Text.find_first_of(".eEni") == std::string_view::npos;
-        int64      Signed = 0;
-        uint64     Unsigned = 0;
+        // A whole number too large for 64 bits reads as a double, as Sdf's parser reads it
+        int64  Signed = 0;
+        uint64 Unsigned = 0;
         if (bWhole)
         {
             if (Text[0] == '-')
             {
-                std::from_chars(Text.data(), Text.data() + Text.size(), Signed);
+                bWhole   = std::from_chars(Text.data(), Text.data() + Text.size(), Signed).ec == std::errc();
                 Unsigned = static_cast<uint64>(Signed);
             }
             else
             {
-                std::from_chars(Text.data(), Text.data() + Text.size(), Unsigned);
+                bWhole = std::from_chars(Text.data(), Text.data() + Text.size(), Unsigned).ec == std::errc();
                 Signed = static_cast<int64>(Unsigned);
             }
         }
@@ -1232,7 +1323,8 @@ private:
     bool ReadDoubleValue(double& OutValue)
     {
         std::string_view Text;
-        if (!ReadNumberText(Text))
+        bool             bWhole = true;
+        if (!ReadNumberText(Text, bWhole))
         {
             return false;
         }

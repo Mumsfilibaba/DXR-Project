@@ -976,6 +976,24 @@ bool USD_Test()
         const FUSDValue* Rotation   = Quaternion ? USD::FindField(*Quaternion, TEXT("default")) : nullptr;
         TEST_EXPECT(Rotation && USD::GetComponent(*Rotation, 0) == 1.0 && USD::GetComponent(*Rotation, 3) == 0.5);
         TEST_EXPECT(USD::FindSpec(Layer, FString(TEXT("/B"))) == nullptr);
+
+        // A copied value shares its bytes until one of the two changes them
+        FUSDValue Copy = *Default;
+        TEST_EXPECT(Copy.Data.Size() == Default->Data.Size() && static_cast<const FUSDBytes&>(Copy.Data).Data() == Default->Data.Data());
+        Copy.Data[0] ^= 1;
+        TEST_EXPECT(static_cast<const FUSDBytes&>(Copy.Data).Data() != Default->Data.Data() && USD::GetComponent(*Default, 2) == 3.0);
+
+        // Decimals read exactly, whether short enough for the fast path or not
+        TEST_EXPECT(ReadString("#usda 1.0\ndef \"N\" {\n    double[] d = [0.1, 1e-7, -0.0, 123456789012345678901234567890, 9007199254740993, 2.2250738585072014e-308]\n}\n", Layer, Error));
+        const FUSDSpec*  Numbers = USD::FindSpec(Layer, FString(TEXT("/N.d")));
+        const FUSDValue* Values  = Numbers ? USD::FindField(*Numbers, TEXT("default")) : nullptr;
+        TEST_EXPECT(Values && USD::GetNumElements(*Values) == 6);
+        if (Values && USD::GetNumElements(*Values) == 6)
+        {
+            TEST_EXPECT(USD::GetComponent(*Values, 0) == 0.1 && USD::GetComponent(*Values, 1) == 1e-7 && std::signbit(USD::GetComponent(*Values, 2)));
+            TEST_EXPECT(USD::GetComponent(*Values, 3) == 123456789012345678901234567890.0 && USD::GetComponent(*Values, 4) == 9007199254740993.0);
+            TEST_EXPECT(USD::GetComponent(*Values, 5) == 2.2250738585072014e-308);
+        }
     }
 
     TEST_END();

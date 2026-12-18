@@ -164,13 +164,111 @@ enum class EUSDKnotNumber : uint8
     Count        = 8,
 };
 
+// A value's bytes, shared between copies of the value until one of them changes, so composing a stage that places the same arrays many
+// times doesn't copy them each time
+class FUSDBytes
+{
+public:
+    FUSDBytes() = default;
+
+    NODISCARD FORCEINLINE int32 Size() const
+    {
+        return Bytes ? Bytes->Size() : 0;
+    }
+
+    NODISCARD FORCEINLINE bool IsEmpty() const
+    {
+        return Size() == 0;
+    }
+
+    NODISCARD FORCEINLINE const uint8* Data() const
+    {
+        return Bytes ? Bytes->Data() : nullptr;
+    }
+
+    NODISCARD FORCEINLINE uint8* Data()
+    {
+        return GetMutable().Data();
+    }
+
+    NODISCARD FORCEINLINE const uint8& operator[](int32 Index) const
+    {
+        return (*Bytes)[Index];
+    }
+
+    NODISCARD FORCEINLINE uint8& operator[](int32 Index)
+    {
+        return GetMutable()[Index];
+    }
+
+    FORCEINLINE void Add(uint8 Byte)
+    {
+        GetMutable().Add(Byte);
+    }
+
+    FORCEINLINE void Append(const uint8* Source, int32 Count)
+    {
+        GetMutable().Append(Source, Count);
+    }
+
+    FORCEINLINE void Append(const FUSDBytes& Other)
+    {
+        if (!Other.IsEmpty())
+        {
+            const TArray<uint8> Copied = Other;
+            GetMutable().Append(Copied);
+        }
+    }
+
+    FORCEINLINE void Resize(int32 Count)
+    {
+        GetMutable().Resize(Count);
+    }
+
+    /** @brief The bytes to read, without copying them */
+    FORCEINLINE operator const TArray<uint8>&() const
+    {
+        static const TArray<uint8> Empty;
+        return Bytes ? *Bytes : Empty;
+    }
+
+    /** @brief The bytes to change, this value's own copy of them first when another value shares them */
+    FORCEINLINE operator TArray<uint8>&()
+    {
+        return GetMutable();
+    }
+
+    FORCEINLINE FUSDBytes& operator=(TArray<uint8>&& Other)
+    {
+        Bytes = MakeSharedPtr<TArray<uint8>>(::Move(Other));
+        return *this;
+    }
+
+private:
+    FORCEINLINE TArray<uint8>& GetMutable()
+    {
+        if (!Bytes)
+        {
+            Bytes = MakeSharedPtr<TArray<uint8>>();
+        }
+        else if (!Bytes.IsUnique())
+        {
+            Bytes = MakeSharedPtr<TArray<uint8>>(*Bytes);
+        }
+
+        return *Bytes;
+    }
+
+    TSharedPtr<TArray<uint8>> Bytes;
+};
+
 struct FUSDValue
 {
     EUSDValueType Type   = EUSDValueType::Invalid;
     bool          bArray = false;
 
     /** @brief Numbers, booleans and enums, each element's components in their type's little-endian bytes: halves as 16 bits, quaternions imaginary first, matrices row by row */
-    TArray<uint8> Data;
+    FUSDBytes Data;
 
     /** @brief Strings, tokens, asset paths and paths */
     TArray<FString> Strings;

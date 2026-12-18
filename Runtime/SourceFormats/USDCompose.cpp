@@ -2,6 +2,8 @@
 #include "Core/Containers/StringConversion.h"
 #include "Core/Math/Math.h"
 #include "Core/Platform/PlatformFile.h"
+#include "Core/Tasks/TaskGraph.h"
+#include "Core/Tasks/Tasks.h"
 #include "SourceFormats/USDPathExpression.h"
 #include "SourceFormats/USDSchemas.h"
 #include "SourceFormats/USDValues.h"
@@ -2204,7 +2206,6 @@ private:
         }
     }
 
-    // A layer read once and shared by every arc that reaches it, by its normalized absolute path
     // A layer read once and shared by every arc that reaches it, by its normalized absolute path; a package's path names its root layer,
     // and a package-relative path a layer inside it
     int32 LoadLayer(const FString& Path)
@@ -2269,6 +2270,128 @@ private:
         LayerPaths.Add(Normalized);
         Layers.Add(MakeSharedPtr<FUSDLayer>(::Move(Layer)));
         return LayerPaths.Size() - 1;
+    }
+
+    // Every layer the root reaches through sublayers, references and payloads, read in parallel a wave at a time so composing finds them
+    // read; one inside a package, or that can't be read, is left for composing to read and report. Layers only an unselected variant
+    // reaches are read too, as nothing knows the selections yet
+    void PrefetchLayers(int32 RootLayer)
+    {
+        TArray<int32> Wave = { RootLayer };
+        while (!Wave.IsEmpty())
+        {
+            TArray<FString> Paths;
+            const auto Add = [this, &Paths](int32 AnchorLayer, const FString& Asset)
+            {
+                FString Package;
+                FString Inner;
+                if (Asset.IsEmpty() || Asset[0] == '`' || USD::SplitPackagePath(Asset, Package, Inner) || USD::SplitPackagePath(LayerPaths[AnchorLayer], Package, Inner))
+                {
+                    return;
+                }
+
+                const FString Normalized = File::NormalizePath(File::MakeAbsolute(ResolveAssetPath(AnchorLayer, Asset)));
+                if (!LayerIndices.Find(Normalized) && !Paths.Contains(Normalized) && !Normalized.EndsWith(TEXT(".usdz"), EStringCaseType::NoCase))
+                {
+                    Paths.Add(Normalized);
+                }
+            };
+
+            for (int32 Layer : Wave)
+            {
+                for (const FUSDSpec& Spec : Layers[Layer]->Specs)
+                {
+                    for (const FUSDField& Field : Spec.Fields)
+                    {
+                        if (Field.Name == TEXT("subLayers"))
+                        {
+                            for (const FString& Asset : Field.Value.Strings)
+                            {
+                                Add(Layer, Asset);
+                            }
+                        }
+                        else if (Field.Name == TEXT("references") || Field.Name == TEXT("payload"))
+                        {
+                            // A list op's parts hold references or payloads, each with its asset path first; an old layer's payload is one
+                            if (Field.Value.Type == EUSDValueType::Payload && !Field.Value.Strings.IsEmpty())
+                            {
+                                Add(Layer, Field.Value.Strings[0]);
+                            }
+
+                            for (int32 Part = 0; Field.Value.Children && Part < Field.Value.Children->Size(); ++Part)
+                            {
+                                const FUSDValue& Items = (*Field.Value.Children)[Part];
+                                for (int32 Item = 0; Items.Children && Item < Items.Children->Size(); ++Item)
+                                {
+                                    const FUSDValue& Arc = (*Items.Children)[Item];
+                                    if (!Arc.Strings.IsEmpty())
+                                    {
+                                        Add(Layer, Arc.Strings[0]);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // A task a file, the largest launched first, so the longest reads start soonest and the rest fill in around them
+            TArray<int64> Sizes;
+            for (const FString& Path : Paths)
+            {
+                TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Path);
+                Sizes.Add(FileHandle ? FileHandle->Size() : 0);
+            }
+
+            TArray<int32> Order;
+            for (int32 Index = 0; Index < Paths.Size(); ++Index)
+            {
+                Order.Add(Index);
+            }
+
+            Order.SortWithPredicate([&Sizes](int32 Left, int32 Right) { return Sizes[Left] > Sizes[Right]; });
+            TArray<TSharedPtr<FUSDLayer>> Read;
+            Read.Resize(Paths.Size());
+            const auto ReadLayer = [&Paths, &Read](int32 Index)
+            {
+                TArray<uint8> Bytes;
+                FUSDLayer     Layer;
+                FString       LayerError;
+                TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Paths[Index]);
+                if (FileHandle && File::ReadFile(FileHandle.Get(), Bytes) && USD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), Layer, LayerError))
+                {
+                    Read[Index] = MakeSharedPtr<FUSDLayer>(::Move(Layer));
+                }
+            };
+
+            // Without the task graph, as in a tool that doesn't start one, the layers are read one after another
+            TArray<FTaskHandle> Handles;
+            for (int32 Index : Order)
+            {
+                if (FTaskGraph::IsInitialized())
+                {
+                    Handles.Add(Tasks::Launch(TEXT("USD layer prefetch"), [&ReadLayer, Index]() { ReadLayer(Index); }));
+                }
+                else
+                {
+                    ReadLayer(Index);
+                }
+            }
+
+            Tasks::Wait(Handles);
+
+            Wave.Clear();
+            for (int32 Index = 0; Index < Paths.Size(); ++Index)
+            {
+                if (Read[Index])
+                {
+                    LayerIndices.Add(Paths[Index], LayerPaths.Size());
+                    LayerPaths.Add(Paths[Index]);
+                    Wave.Add(Layers.Size());
+                    Layers.Add(::Move(Read[Index]));
+                }
+            }
+        }
     }
 
     const FUSDZPackage* OpenPackage(const FString& Path)
@@ -5095,6 +5218,8 @@ bool FUSDComposer::Compose(const FString& RootPath, FString& OutError)
         OutError = Warnings.IsEmpty() ? FString(TEXT("the root layer can't be read")) : Warnings.Last();
         return false;
     }
+
+    PrefetchLayers(RootLayer);
 
     // The stage's metadata is the root layer's, without what composition uses up
     Stage.SpecIndices.Add(FString(TEXT("/")), 0);
