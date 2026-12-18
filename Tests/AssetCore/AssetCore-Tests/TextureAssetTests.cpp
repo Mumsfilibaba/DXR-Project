@@ -61,6 +61,71 @@ static bool WriteBytes(const FString& Filename, const TArray<uint8>& Bytes)
     return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
 }
 
+static void AppendUInt32(TArray<uint8>& Bytes, uint32 Value)
+{
+    for (int32 Byte = 0; Byte < 4; ++Byte)
+    {
+        Bytes.Add(static_cast<uint8>(Value >> (8 * Byte)));
+    }
+}
+
+// A DDS with the DX10 header: a DXGI format, its size and mips, six faces a layer for a cube map, and the surfaces after
+static TArray<uint8> MakeDDS(uint32 Format, uint32 Width, uint32 Height, uint32 NumMips, bool bCube, uint32 ArraySize, const TArray<uint8>& Payload)
+{
+    TArray<uint8> Bytes;
+    AppendUInt32(Bytes, 0x20534444);
+    AppendUInt32(Bytes, 124);
+    AppendUInt32(Bytes, 0x1007 | (NumMips > 1 ? 0x20000 : 0));
+    AppendUInt32(Bytes, Height);
+    AppendUInt32(Bytes, Width);
+    AppendUInt32(Bytes, 0);
+    AppendUInt32(Bytes, 0);
+    AppendUInt32(Bytes, NumMips);
+    for (int32 Index = 0; Index < 11; ++Index)
+    {
+        AppendUInt32(Bytes, 0);
+    }
+
+    AppendUInt32(Bytes, 32);
+    AppendUInt32(Bytes, 0x4);
+    AppendUInt32(Bytes, 0x30315844);
+    for (int32 Index = 0; Index < 5; ++Index)
+    {
+        AppendUInt32(Bytes, 0);
+    }
+
+    AppendUInt32(Bytes, 0x1000);
+    for (int32 Index = 0; Index < 4; ++Index)
+    {
+        AppendUInt32(Bytes, 0);
+    }
+
+    AppendUInt32(Bytes, Format);
+    AppendUInt32(Bytes, 3);
+    AppendUInt32(Bytes, bCube ? 0x4 : 0);
+    AppendUInt32(Bytes, ArraySize);
+    AppendUInt32(Bytes, 0);
+    Bytes.Append(Payload);
+    return Bytes;
+}
+
+// Bytes counting up from First, to tell each block of a test file apart
+static TArray<uint8> MakeCounting(int32 Count, uint8 First)
+{
+    TArray<uint8> Bytes;
+    for (int32 Index = 0; Index < Count; ++Index)
+    {
+        Bytes.Add(static_cast<uint8>(First + Index));
+    }
+
+    return Bytes;
+}
+
+static bool HasBytes(const FTextureMip& Mip, const TArray<uint8>& Source, int32 Offset)
+{
+    return Offset + Mip.Data.Size() <= Source.Size() && Memory::Memcmp(Mip.Data.Data(), Source.Data() + Offset, Mip.Data.Size()) == 0;
+}
+
 static bool WritePng(const FString& Filename, int32 Width, int32 Height, const TArray<uint8>& Pixels)
 {
     FPngWriter Writer;
@@ -461,6 +526,96 @@ bool TextureAsset_Test()
         FString Error;
         TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Brick.png"), FJsonValue(), Texture, &Error));
         TEST_EXPECT(Error.Contains(TEXT("Brick.png")) && Error.Contains(TEXT("BC7_UNorm")) && Error.Contains(TEXT("the test compressor says to fail")));
+    }
+
+    TEST_SECTION(TEXT("A DDS keeps its blocks and mips when the usage takes its format, is decoded and built otherwise, and its cube map is an environment's panorama"));
+    {
+        TSharedPtr<FTestBlockCompressor> Compressor = MakeSharedPtr<FTestBlockCompressor>();
+        FTextureAssetFactory             Factory(Compressor);
+        FTextureAssetData                Texture;
+
+        // BC1 8x8 with its whole chain, 4, 1, 1 and 1 blocks: kept as stored, colour and sRGB, without the compressor
+        const TArray<uint8> Blocks = MakeCounting(7 * 8, 1);
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Wall.dds"), MakeDDS(71, 8, 8, 4, false, 1, Blocks)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Wall.dds"), FJsonValue(), Texture) && Texture.Format == ETextureFormat::BC1_UNorm && Texture.bSRGB);
+        TEST_EXPECT(Texture.Mips.Size() == 4 && HasBytes(Texture.Mips[0], Blocks, 0) && HasBytes(Texture.Mips[1], Blocks, 32) && HasBytes(Texture.Mips[3], Blocks, 48));
+        TEST_EXPECT(Compressor->Calls.IsEmpty());
+
+        // A maximum resolution starts the kept mips lower; without the source's mips it's decoded and compressed like any image
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Wall.dds"), MakeSettings(TEXT("MaxResolution"), FJsonValue(int64(4))), Texture));
+        TEST_EXPECT(Texture.Format == ETextureFormat::BC1_UNorm && Texture.Mips.Size() == 3 && Texture.Mips[0].Width == 4 && HasBytes(Texture.Mips[0], Blocks, 32));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Wall.dds"), MakeSettings(TEXT("UseSourceMips"), FJsonValue(false)), Texture) && Texture.Format == ETextureFormat::BC7_UNorm);
+        TEST_EXPECT(Compressor->Calls.Size() == 1 && Compressor->Calls[0].SourceFormat == ETextureFormat::R8G8B8A8_UNorm && Compressor->Calls[0].NumMips == 4);
+
+        // Normals keep only BC5, so BC1 asked to be a normal map is decoded and compressed to BC5; masks keep BC7, linear
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Wall.dds"), MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Normal"))), Texture) && Texture.Format == ETextureFormat::BC5_UNorm);
+        TEST_EXPECT(Compressor->Calls.Size() == 2);
+
+        const TArray<uint8> Pairs = MakeCounting(7 * 16, 3);
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Wall_normal.dds"), MakeDDS(83, 8, 8, 4, false, 1, Pairs)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Wall_normal.dds"), FJsonValue(), Texture) && Texture.Usage == ETextureUsage::Normal && Texture.Format == ETextureFormat::BC5_UNorm);
+        TEST_EXPECT(Texture.Mips.Size() == 4 && HasBytes(Texture.Mips[0], Pairs, 0) && Compressor->Calls.Size() == 2);
+
+        TArray<uint8> Modes = MakeCounting(7 * 16, 0);
+        for (int32 Block = 0; Block < 7; ++Block)
+        {
+            Modes[Block * 16] = 0x40;
+        }
+
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Wall_orm.dds"), MakeDDS(98, 8, 8, 4, false, 1, Modes)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Wall_orm.dds"), FJsonValue(), Texture) && Texture.Format == ETextureFormat::BC7_UNorm && !Texture.bSRGB);
+        TEST_EXPECT(Texture.Mips.Size() == 4 && HasBytes(Texture.Mips[2], Modes, 5 * 16) && Compressor->Calls.Size() == 2);
+
+        // Without a whole chain, or not whole blocks, it's decoded: a 6x6 BC1 stays uncompressed, its mips generated
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Odd.dds"), MakeDDS(71, 6, 6, 1, false, 1, MakeCounting(4 * 8, 9))));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Odd.dds"), FJsonValue(), Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm && Texture.Mips.Size() == 3);
+
+        // An uncompressed DDS's own mips are taken, not generated: mip 1 is the stored pixel, not the average
+        const TArray<uint8> Pixels = { 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 10, 20, 30, 40 };
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Tiny.dds"), MakeDDS(28, 2, 2, 2, false, 1, Pixels)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Tiny.dds"), FJsonValue(), Texture) && Texture.Mips.Size() == 2 && Texture.Mips[1].Data.Size() == 4);
+        TEST_EXPECT(Texture.Mips.Size() == 2 && Texture.Mips[1].Data[0] == 10 && Texture.Mips[1].Data[3] == 40);
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Tiny.dds"), MakeSettings(TEXT("UseSourceMips"), FJsonValue(false)), Texture) && Texture.Mips[1].Data[0] == 255);
+
+        // Signed values move to unsigned ones: -1 to 0 and 1 to 255
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Bump.dds"), MakeDDS(51, 1, 1, 1, false, 1, { 0x81, 0x7F })));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Bump.dds"), MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color"))), Texture) && Texture.Mips[0].Data.Size() == 4);
+        TEST_EXPECT(Texture.Mips[0].Data.Size() == 4 && Texture.Mips[0].Data[0] == 0 && Texture.Mips[0].Data[1] == 255);
+
+        // A cube map of half floats, each face's red (face + 1) / 8, refused as a texture, and an array refused either way
+        TArray<uint8> Faces;
+        for (int32 Face = 0; Face < 6; ++Face)
+        {
+            for (int32 Texel = 0; Texel < 4; ++Texel)
+            {
+                for (const float Channel : { float(Face + 1) / 8.0f, 0.0f, 0.0f, 1.0f })
+                {
+                    const uint16 Bits = FFloat16(Channel).Encoded;
+                    Faces.Add(static_cast<uint8>(Bits));
+                    Faces.Add(static_cast<uint8>(Bits >> 8));
+                }
+            }
+        }
+
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Sky.dds"), MakeDDS(10, 2, 2, 1, true, 1, Faces)));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Layers.dds"), MakeDDS(28, 1, 1, 1, false, 2, { 1, 2, 3, 4, 5, 6, 7, 8 })));
+
+        FString Error;
+        TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Sky.dds"), FJsonValue(), Texture, &Error) && Error.Contains(TEXT("a cube map")) && Error.Contains(TEXT("environment")));
+        TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Layers.dds"), FJsonValue(), Texture, &Error, true) && Error.Contains(TEXT("an array of 2 textures")));
+
+        // As a panorama: +Y along the top, -Y along the bottom, and around the middle +Z at the edges, +X a quarter in, -Z at the centre and
+        // -X three quarters in, the engine's own space
+        FTextureAssetFactory Plain;
+        TEST_EXPECT(BuildOne(Plain, Sources + TEXT("/Sky.dds"), FJsonValue(), Texture, nullptr, true) && Texture.Usage == ETextureUsage::HDR);
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && Texture.Mips[0].Width == 8 && Texture.Mips[0].Height == 4);
+        const auto FaceRed = [&Texture](int32 Column, int32 Row)
+        {
+            return Texture.Mips.IsEmpty() ? -1.0f : ReadHalfFloat(Texture.Mips[0], (Row * 8 + Column) * 4);
+        };
+
+        TEST_EXPECT(FaceRed(4, 0) == 3.0f / 8.0f && FaceRed(4, 3) == 4.0f / 8.0f);
+        TEST_EXPECT(FaceRed(0, 1) == 5.0f / 8.0f && FaceRed(7, 2) == 5.0f / 8.0f && FaceRed(2, 1) == 1.0f / 8.0f && FaceRed(4, 2) == 6.0f / 8.0f && FaceRed(6, 1) == 2.0f / 8.0f);
     }
 
     TEST_SECTION(TEXT("Settings that aren't valid fail the import, naming the source"));

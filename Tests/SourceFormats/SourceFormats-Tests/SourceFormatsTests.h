@@ -4,3 +4,5 @@ bool BinaryReader_Test();
 bool FileBlockReader_Test();
 bool Compression_Test();
 bool OpenEXR_Test();
+bool BlockDecoding_Test();
+bool DDS_Test();

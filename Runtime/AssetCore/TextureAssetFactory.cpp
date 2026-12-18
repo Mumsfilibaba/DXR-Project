@@ -7,6 +7,7 @@
 #include "Core/Memory/Memory.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Tasks/ParallelFor.h"
+#include "SourceFormats/DDS.h"
 #include "SourceFormats/OpenEXR.h"
 
 // Static, so the copy Engine compiles for its legacy importers doesn't clash with this one
@@ -428,6 +429,176 @@ static void UnwrapEXRCube(const FImageLevel& Strip, FImageLevel& OutPanorama)
     }
 }
 
+// The texture format a DDS's blocks are kept in, or Unknown for a format the asset doesn't hold, which is decoded instead
+static ETextureFormat GetDDSBlockFormat(uint32 Format)
+{
+    switch (Format)
+    {
+        case 70: case 71: case 72: return ETextureFormat::BC1_UNorm;
+        case 73: case 74: case 75: return ETextureFormat::BC2_UNorm;
+        case 76: case 77: case 78: return ETextureFormat::BC3_UNorm;
+        case 79: case 80:          return ETextureFormat::BC4_UNorm;
+        case 82: case 83:          return ETextureFormat::BC5_UNorm;
+        case 94: case 95:          return ETextureFormat::BC6H_UF16;
+        case 97: case 98: case 99: return ETextureFormat::BC7_UNorm;
+        default:                   return ETextureFormat::Unknown;
+    }
+}
+
+// Whether a usage takes a kept format: HDR only BC6H, normals only BC5, which keeps X and Y where the shaders read them, single
+// channels only BC4, and colour and masks the colour formats
+static bool CanKeepDDSBlocks(ETextureFormat Format, ETextureUsage Usage)
+{
+    switch (Usage)
+    {
+        case ETextureUsage::HDR:    return Format == ETextureFormat::BC6H_UF16;
+        case ETextureUsage::Normal: return Format == ETextureFormat::BC5_UNorm;
+        case ETextureUsage::Single: return Format == ETextureFormat::BC4_UNorm;
+        default:                    return Format == ETextureFormat::BC1_UNorm || Format == ETextureFormat::BC2_UNorm || Format == ETextureFormat::BC3_UNorm || Format == ETextureFormat::BC7_UNorm;
+    }
+}
+
+// What a DDS holds that a texture can't, for the error naming it
+static FString DescribeDDSShape(const FDDSFile& File)
+{
+    if (File.Dimension == EDDSDimension::Texture3D)
+    {
+        return FString::Printf(TEXT("a volume texture of %d slices"), File.Depth);
+    }
+
+    if (File.Dimension == EDDSDimension::Texture1D)
+    {
+        return FString(TEXT("a 1D texture"));
+    }
+
+    if (File.ArraySize > 1)
+    {
+        return FString::Printf(TEXT("an array of %d %s"), File.ArraySize, File.bCube ? TEXT("cube maps") : TEXT("textures"));
+    }
+
+    return FString(File.bCube ? TEXT("a cube map") : TEXT("a 2D texture"));
+}
+
+static float LinearizeSRGB(float Value)
+{
+    return Value <= 0.04045f ? Value / 12.92f : Math::Pow((Value + 0.055f) / 1.055f, 2.4f);
+}
+
+// A DDS surface's RGBA floats as a level: floats for HDR, with sRGB colour made linear; bytes otherwise, as stored, signed values moved
+// from [-1, 1] to [0, 1] as unsigned normal maps hold them
+static void ConvertDDSColors(TArray<float>&& Colors, int32 Width, int32 Height, bool bFloat, bool bSRGB, bool bSigned, FImageLevel& OutLevel)
+{
+    OutLevel.Width  = Width;
+    OutLevel.Height = Height;
+    if (bFloat)
+    {
+        for (int32 Index = 0; bSRGB && Index < Colors.Size(); ++Index)
+        {
+            Colors[Index] = (Index % 4) == 3 ? Colors[Index] : LinearizeSRGB(Colors[Index]);
+        }
+
+        OutLevel.Colors = ::Move(Colors);
+        return;
+    }
+
+    OutLevel.Pixels.Resize(Colors.Size());
+    for (int32 Index = 0; Index < Colors.Size(); ++Index)
+    {
+        OutLevel.Pixels[Index] = ToByte(bSigned ? Colors[Index] * 0.5f + 0.5f : Colors[Index]);
+    }
+}
+
+static void DecodeDDSLevel(const FDDSFile& File, int32 Layer, int32 Mip, bool bFloat, FImageLevel& OutLevel)
+{
+    const int32        SurfaceIndex = DDS::GetSurfaceIndex(File, Layer, Mip);
+    const FDDSSurface& Surface      = File.Surfaces[SurfaceIndex];
+    TArray<float>      Colors;
+    DDS::DecodeSurface(File, SurfaceIndex, Colors);
+    ConvertDDSColors(::Move(Colors), Surface.Width, Surface.Height, bFloat, File.bSRGB, DDS::IsSigned(File), OutLevel);
+}
+
+// A DDS cube map, its faces +X, -X, +Y, -Y, +Z, -Z as Direct3D samples them, as the engine's latitude-longitude panorama, four faces across
+// and two down. Each panorama pixel's direction, as the environment bake reads it (u = atan2(x, z) / 2pi, v = acos(y) / pi), picks its face
+// and place by the cube map face selection Direct3D and OpenGL share, in the engine's own space, which the faces are made for
+static void UnwrapDDSCube(const FDDSFile& File, FImageLevel& OutPanorama)
+{
+    const int32 FaceSize = File.Width;
+    TArray<float> Faces[6];
+    for (int32 Face = 0; Face < 6; ++Face)
+    {
+        DDS::DecodeSurface(File, DDS::GetSurfaceIndex(File, Face, 0), Faces[Face]);
+        for (int32 Index = 0; File.bSRGB && Index < Faces[Face].Size(); ++Index)
+        {
+            Faces[Face][Index] = (Index % 4) == 3 ? Faces[Face][Index] : LinearizeSRGB(Faces[Face][Index]);
+        }
+    }
+
+    OutPanorama.Width  = FaceSize * 4;
+    OutPanorama.Height = FaceSize * 2;
+    OutPanorama.Colors.Resize(OutPanorama.Width * OutPanorama.Height * 4);
+
+    for (int32 Row = 0; Row < OutPanorama.Height; ++Row)
+    {
+        for (int32 Column = 0; Column < OutPanorama.Width; ++Column)
+        {
+            const float Azimuth = 2.0f * Math::Constants::PI * (float(Column) + 0.5f) / float(OutPanorama.Width);
+            const float Polar   = Math::Constants::PI * (float(Row) + 0.5f) / float(OutPanorama.Height);
+            const float X       = Math::Sin(Polar) * Math::Sin(Azimuth);
+            const float Y       = Math::Cos(Polar);
+            const float Z       = Math::Sin(Polar) * Math::Cos(Azimuth);
+
+            // The major axis picks the face, and the other two, over it, the place from the face's top-left
+            const float AbsX = Math::Abs(X);
+            const float AbsY = Math::Abs(Y);
+            const float AbsZ = Math::Abs(Z);
+
+            int32 Face  = 0;
+            float S     = 0.0f;
+            float T     = 0.0f;
+            float Major = 0.0f;
+            if (AbsX >= AbsY && AbsX >= AbsZ)
+            {
+                Face  = X > 0.0f ? 0 : 1;
+                S     = X > 0.0f ? -Z : Z;
+                T     = -Y;
+                Major = AbsX;
+            }
+            else if (AbsY >= AbsZ)
+            {
+                Face  = Y > 0.0f ? 2 : 3;
+                S     = X;
+                T     = Y > 0.0f ? Z : -Z;
+                Major = AbsY;
+            }
+            else
+            {
+                Face  = Z > 0.0f ? 4 : 5;
+                S     = Z > 0.0f ? X : -X;
+                T     = -Y;
+                Major = AbsZ;
+            }
+
+            // Texel centres at half-texel steps, bilinear within the face so no sample reaches across into the next
+            const float FaceX     = Math::Clamp((S / Major + 1.0f) * 0.5f * float(FaceSize) - 0.5f, 0.0f, float(FaceSize - 1));
+            const float FaceY     = Math::Clamp((T / Major + 1.0f) * 0.5f * float(FaceSize) - 0.5f, 0.0f, float(FaceSize - 1));
+            const int32 X0        = static_cast<int32>(FaceX);
+            const int32 Y0        = static_cast<int32>(FaceY);
+            const int32 X1        = Math::Min(X0 + 1, FaceSize - 1);
+            const int32 Y1        = Math::Min(Y0 + 1, FaceSize - 1);
+            const float FractionX = FaceX - float(X0);
+            const float FractionY = FaceY - float(Y0);
+
+            const TArray<float>& Texels = Faces[Face];
+            for (int32 Channel = 0; Channel < 4; ++Channel)
+            {
+                const float Top    = Texels[(Y0 * FaceSize + X0) * 4 + Channel] + (Texels[(Y0 * FaceSize + X1) * 4 + Channel] - Texels[(Y0 * FaceSize + X0) * 4 + Channel]) * FractionX;
+                const float Bottom = Texels[(Y1 * FaceSize + X0) * 4 + Channel] + (Texels[(Y1 * FaceSize + X1) * 4 + Channel] - Texels[(Y1 * FaceSize + X0) * 4 + Channel]) * FractionX;
+                OutPanorama.Colors[(Row * OutPanorama.Width + Column) * 4 + Channel] = Top + (Bottom - Top) * FractionY;
+            }
+        }
+    }
+}
+
 static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, bool bSRGB, FImageLevel& OutLevel)
 {
     OutLevel.Width  = Math::Max(Source.Width / 2, 1);
@@ -630,6 +801,10 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     FEXRFile   EXR;
     FEXRLayer  EXRLayer;
     const bool bEXR = OpenEXR::IsEXR(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+
+    // A DDS's own mips are taken unless asked otherwise, and its blocks kept when the asset holds them
+    FDDSFile   DDSFile;
+    const bool bDDS = !bEXR && DDS::IsDDS(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
     if (bEXR)
     {
         const bool bRead = OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), EXR, Job.Error);
@@ -647,6 +822,27 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         GetEXRDisplaySize(EXR.Parts[EXRLayer.PartIndex].Header, Width, Height);
         Channels = CountEXRColorChannels(EXRLayer);
     }
+    else if (bDDS)
+    {
+        if (!DDS::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), DDSFile, Job.Error))
+        {
+            Job.Error = FString::Printf(TEXT("'%s' isn't a DDS image that can be read: %s"), *Job.SourcePath, *Job.Error);
+            return false;
+        }
+
+        // A texture is one 2D image; an environment is a 2D panorama or one cube map
+        const bool bCube = DDSFile.bCube && DDSFile.ArraySize == 1 && Job.bPanorama;
+        if (DDSFile.Dimension != EDDSDimension::Texture2D || DDSFile.ArraySize > 1 || (DDSFile.bCube && !bCube))
+        {
+            Job.Error = FString::Printf(TEXT("'%s' is %s, which %s"), *Job.SourcePath, *DescribeDDSShape(DDSFile),
+                Job.bPanorama ? TEXT("an environment can't be made from") : (DDSFile.bCube && DDSFile.ArraySize == 1 ? TEXT("imports as an environment, not a texture") : TEXT("a texture can't hold")));
+            return false;
+        }
+
+        Width    = bCube ? DDSFile.Width * 4 : DDSFile.Width;
+        Height   = bCube ? DDSFile.Width * 2 : DDSFile.Height;
+        Channels = DDS::GetNumChannels(DDSFile);
+    }
     else if (!stbi_info_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels))
     {
         Job.Error = FString::Printf(TEXT("'%s' isn't an image that can be read: %s"), *Job.SourcePath, *StringCast<CHAR_T>(stbi_failure_reason()).ToString());
@@ -660,7 +856,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     // An EXR is a float image unless its name says it holds normals, masks or one channel, like a .hdr otherwise
-    const bool    bHDR         = !bEXR && stbi_is_hdr_from_memory(Bytes.Data(), Bytes.Size()) != 0;
+    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (!bEXR && stbi_is_hdr_from_memory(Bytes.Data(), Bytes.Size()) != 0);
     ETextureUsage DefaultUsage = FTextureAssetFactory::GuessUsage(Job.SourcePath, Channels, bHDR);
     if (bEXR && DefaultUsage == ETextureUsage::Color)
     {
@@ -668,7 +864,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     FTextureImportSettings Settings;
-    if (!FTextureAssetFactory::ReadSettings(Job.Settings, DefaultUsage, Settings, Job.Error))
+    if (!FTextureAssetFactory::ReadSettings(Job.Settings, DefaultUsage, bDDS, Settings, Job.Error))
     {
         Job.Error = FString::Printf(TEXT("The settings for '%s' aren't valid: %s"), *Job.SourcePath, *Job.Error);
         return false;
@@ -697,10 +893,55 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         EXRLevels = { 0 };
     }
 
+    // The mips the asset keeps start where MaxResolution is met
+    int32 FirstMip = 0;
+    while (Settings.MaxResolution > 0 && Math::Max(Math::Max(Width >> FirstMip, 1), Math::Max(Height >> FirstMip, 1)) > Settings.MaxResolution)
+    {
+        ++FirstMip;
+    }
+
+    // A DDS's blocks are kept, with its own mips, when the usage takes its format, it has the whole chain and the first mip kept is whole
+    // blocks; otherwise it's decoded and built like any image
+    const ETextureFormat DDSBlockFormat = bDDS && !Job.bPanorama ? GetDDSBlockFormat(DDSFile.Format) : ETextureFormat::Unknown;
+    int32 NumChainMips = 1;
+    for (int32 Size = Math::Max(DDSFile.Width, DDSFile.Height); Size > 1; Size >>= 1)
+    {
+        ++NumChainMips;
+    }
+
+    const bool bWholeChain = bDDS && DDSFile.NumMips == NumChainMips;
+    const bool bKeepBlocks = DDSBlockFormat != ETextureFormat::Unknown && CanKeepDDSBlocks(DDSBlockFormat, Settings.Usage) && Settings.bCompress && Settings.bUseSourceMips &&
+        bWholeChain && FirstMip < DDSFile.NumMips && ((DDSFile.Width >> FirstMip) % TextureAssets::BlockSize) == 0 && ((DDSFile.Height >> FirstMip) % TextureAssets::BlockSize) == 0;
+
     const bool          bFloat   = Settings.Usage == ETextureUsage::HDR;
     TArray<FImageLevel> Levels;
     bool                bDecoded = true;
-    if (bEXR)
+    if (bKeepBlocks)
+    {
+        // Only their sizes until the thumbnail's level is known
+        for (int32 Mip = 0; Mip < DDSFile.NumMips; ++Mip)
+        {
+            FImageLevel& Level = Levels.Emplace();
+            Level.Width  = DDSFile.Surfaces[Mip].Width;
+            Level.Height = DDSFile.Surfaces[Mip].Height;
+        }
+    }
+    else if (bDDS)
+    {
+        if (Job.bPanorama && DDSFile.bCube)
+        {
+            UnwrapDDSCube(DDSFile, Levels.Emplace());
+        }
+        else
+        {
+            const int32 NumMips = Settings.bGenerateMips && Settings.bUseSourceMips && bWholeChain ? DDSFile.NumMips : 1;
+            for (int32 Mip = 0; Mip < NumMips; ++Mip)
+            {
+                DecodeDDSLevel(DDSFile, 0, Mip, bFloat, Levels.Emplace());
+            }
+        }
+    }
+    else if (bEXR)
     {
         for (int32 LevelIndex : EXRLevels)
         {
@@ -723,6 +964,10 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     EXR = FEXRFile();
+    if (!bKeepBlocks)
+    {
+        DDSFile = FDDSFile();
+    }
 
     if (!bDecoded)
     {
@@ -733,7 +978,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     FileBytes.Clear(true);
     Job.SourceBytes.Clear(true);
 
-    while (Levels.Last().Width > 1 || Levels.Last().Height > 1)
+    while (!bKeepBlocks && (Levels.Last().Width > 1 || Levels.Last().Height > 1))
     {
         FImageLevel Level;
         if (Settings.Usage == ETextureUsage::HDR)
@@ -760,6 +1005,11 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         ++ThumbnailLevel;
     }
 
+    if (bKeepBlocks)
+    {
+        DecodeDDSLevel(DDSFile, 0, ThumbnailLevel, bFloat, Levels[ThumbnailLevel]);
+    }
+
     if (!EncodeThumbnail(Levels[ThumbnailLevel], Settings.Usage, Job.Thumbnail))
     {
         Job.Error = FString::Printf(TEXT("The thumbnail of '%s' couldn't be encoded"), *Job.SourcePath);
@@ -768,18 +1018,28 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
 
     const int32 LastLevel = Settings.bGenerateMips ? Levels.Size() - 1 : FirstLevel;
 
-    OutTexture.Format = GetUncompressedFormat(Settings.Usage);
+    OutTexture.Format = bKeepBlocks ? DDSBlockFormat : GetUncompressedFormat(Settings.Usage);
     OutTexture.Usage  = Settings.Usage;
     OutTexture.bSRGB  = Settings.bSRGB;
     OutTexture.Mips.Clear();
 
     for (int32 Index = FirstLevel; Index <= LastLevel; ++Index)
     {
+        if (bKeepBlocks)
+        {
+            const FDDSSurface& Surface = DDSFile.Surfaces[Index];
+            FTextureMip&       Mip     = OutTexture.Mips.Emplace();
+            Mip.Width  = Surface.Width;
+            Mip.Height = Surface.Height;
+            Mip.Data.Reset(DDSFile.Data.Data() + Surface.Offset, static_cast<int32>(Surface.SlicePitch));
+            continue;
+        }
+
         ConvertLevel(Levels[Index], OutTexture.Format, OutTexture.Mips.Emplace());
     }
 
     const FTextureMip& TopMip = OutTexture.Mips[0];
-    bOutCompress = Settings.bCompress && bCanCompress && (TopMip.Width % TextureAssets::BlockSize) == 0 && (TopMip.Height % TextureAssets::BlockSize) == 0;
+    bOutCompress = !bKeepBlocks && Settings.bCompress && bCanCompress && (TopMip.Width % TextureAssets::BlockSize) == 0 && (TopMip.Height % TextureAssets::BlockSize) == 0;
 
     Job.UsedSettings = FTextureAssetFactory::WriteSettings(Settings);
     return true;
@@ -814,7 +1074,7 @@ ETextureUsage FTextureAssetFactory::GuessUsage(const FString& SourcePath, int32 
     return ETextureUsage::Color;
 }
 
-bool FTextureAssetFactory::ReadSettings(const FJsonValue& Value, ETextureUsage DefaultUsage, FTextureImportSettings& OutSettings, FString& OutError)
+bool FTextureAssetFactory::ReadSettings(const FJsonValue& Value, ETextureUsage DefaultUsage, bool bDefaultUseSourceMips, FTextureImportSettings& OutSettings, FString& OutError)
 {
     if (!Value.IsNull() && !Value.IsObject())
     {
@@ -823,7 +1083,8 @@ bool FTextureAssetFactory::ReadSettings(const FJsonValue& Value, ETextureUsage D
     }
 
     FTextureImportSettings Settings;
-    Settings.Usage = DefaultUsage;
+    Settings.Usage          = DefaultUsage;
+    Settings.bUseSourceMips = bDefaultUseSourceMips;
 
     if (const FJsonValue* Usage = Value.IsObject() ? Value.Find(TEXT("Usage")) : nullptr)
     {
@@ -912,6 +1173,7 @@ TArray<FString> FTextureAssetFactory::GetExtensions() const
         FString(TEXT(".gif")),
         FString(TEXT(".hdr")),
         FString(TEXT(".exr")),
+        FString(TEXT(".dds")),
     };
 }
 

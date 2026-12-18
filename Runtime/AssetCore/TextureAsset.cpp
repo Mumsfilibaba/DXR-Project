@@ -83,13 +83,17 @@ const CHAR_T* TextureAssets::GetFormatName(ETextureFormat Format)
         case ETextureFormat::BC5_UNorm:          return TEXT("BC5_UNorm");
         case ETextureFormat::BC6H_UF16:          return TEXT("BC6H_UF16");
         case ETextureFormat::BC7_UNorm:          return TEXT("BC7_UNorm");
+        case ETextureFormat::BC1_UNorm:          return TEXT("BC1_UNorm");
+        case ETextureFormat::BC2_UNorm:          return TEXT("BC2_UNorm");
+        case ETextureFormat::BC3_UNorm:          return TEXT("BC3_UNorm");
         default:                                 return TEXT("Unknown");
     }
 }
 
 bool TextureAssets::IsBlockCompressed(ETextureFormat Format)
 {
-    return Format == ETextureFormat::BC4_UNorm || Format == ETextureFormat::BC5_UNorm || Format == ETextureFormat::BC6H_UF16 || Format == ETextureFormat::BC7_UNorm;
+    return Format == ETextureFormat::BC4_UNorm || Format == ETextureFormat::BC5_UNorm || Format == ETextureFormat::BC6H_UF16 || Format == ETextureFormat::BC7_UNorm ||
+        Format == ETextureFormat::BC1_UNorm || Format == ETextureFormat::BC2_UNorm || Format == ETextureFormat::BC3_UNorm;
 }
 
 int32 TextureAssets::GetElementSize(ETextureFormat Format)
@@ -103,6 +107,9 @@ int32 TextureAssets::GetElementSize(ETextureFormat Format)
         case ETextureFormat::BC5_UNorm:          return 16;
         case ETextureFormat::BC6H_UF16:          return 16;
         case ETextureFormat::BC7_UNorm:          return 16;
+        case ETextureFormat::BC1_UNorm:          return 8;
+        case ETextureFormat::BC2_UNorm:          return 16;
+        case ETextureFormat::BC3_UNorm:          return 16;
         default:                                 return 0;
     }
 }

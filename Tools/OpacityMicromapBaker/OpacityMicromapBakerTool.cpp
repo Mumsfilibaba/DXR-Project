@@ -84,6 +84,9 @@ static EFormat GetRHIFormat(ETextureFormat Format, bool bSRGB)
         case ETextureFormat::BC5_UNorm:          return EFormat::BC5_UNorm;
         case ETextureFormat::BC6H_UF16:          return EFormat::BC6H_UF16;
         case ETextureFormat::BC7_UNorm:          return bSRGB ? EFormat::BC7_UNorm_SRGB : EFormat::BC7_UNorm;
+        case ETextureFormat::BC1_UNorm:          return bSRGB ? EFormat::BC1_UNorm_SRGB : EFormat::BC1_UNorm;
+        case ETextureFormat::BC2_UNorm:          return bSRGB ? EFormat::BC2_UNorm_SRGB : EFormat::BC2_UNorm;
+        case ETextureFormat::BC3_UNorm:          return bSRGB ? EFormat::BC3_UNorm_SRGB : EFormat::BC3_UNorm;
         default:                                 return EFormat::Unknown;
     }
 }

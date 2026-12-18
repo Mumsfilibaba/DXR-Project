@@ -22,6 +22,8 @@ static int32 RunSourceFormatsTests()
     RUN_TEST(TEXT("FileBlockReader"), FileBlockReader_Test());
     RUN_TEST(TEXT("Compression"), Compression_Test());
     RUN_TEST(TEXT("OpenEXR"), OpenEXR_Test());
+    RUN_TEST(TEXT("BlockDecoding"), BlockDecoding_Test());
+    RUN_TEST(TEXT("DDS"), DDS_Test());
 
     const int32 ExitCode = TestHarness::Report();
     TestHarness::Shutdown();

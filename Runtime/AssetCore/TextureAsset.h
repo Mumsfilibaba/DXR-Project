@@ -30,6 +30,11 @@ enum class ETextureFormat : uint8
     BC5_UNorm          = 5,
     BC6H_UF16          = 6,
     BC7_UNorm          = 7,
+
+    /** @brief The older colour formats, kept as a DDS stores them rather than built */
+    BC1_UNorm          = 8,
+    BC2_UNorm          = 9,
+    BC3_UNorm          = 10,
 };
 
 struct FTextureMip

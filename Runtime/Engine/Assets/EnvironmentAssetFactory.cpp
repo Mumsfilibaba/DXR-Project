@@ -382,7 +382,7 @@ const CHAR_T* FEnvironmentAssetFactory::GetName() const
 
 TArray<FString> FEnvironmentAssetFactory::GetExtensions() const
 {
-    return { FString(TEXT(".hdr")), FString(TEXT(".exr")) };
+    return { FString(TEXT(".hdr")), FString(TEXT(".exr")), FString(TEXT(".dds")) };
 }
 
 TArray<EAssetType> FEnvironmentAssetFactory::GetAssetTypes() const

@@ -33,7 +33,8 @@ struct FTextureImportSettings
 
     /**
      * @brief Take the mips from the source instead of generating them, when it stores every one at the size a texture's mip has: an OpenEXR
-     * file with mipmap or ripmap levels whose sizes round down, or halve evenly
+     * file with mipmap or ripmap levels whose sizes round down, or halve evenly, or a DDS with its whole chain, whose blocks are then kept
+     * as they are when the usage takes their format. A DDS defaults to it, other sources don't
      */
     bool bUseSourceMips = false;
 
@@ -82,7 +83,7 @@ public:
     NODISCARD static ETextureUsage GuessUsage(const FString& SourcePath, int32 NumChannels, bool bHDR);
 
     /** @brief Read the settings of an import, taking Usage from DefaultUsage and sRGB from the usage when they are left out */
-    static bool ReadSettings(const FJsonValue& Value, ETextureUsage DefaultUsage, FTextureImportSettings& OutSettings, FString& OutError);
+    static bool ReadSettings(const FJsonValue& Value, ETextureUsage DefaultUsage, bool bDefaultUseSourceMips, FTextureImportSettings& OutSettings, FString& OutError);
 
     NODISCARD static FJsonValue WriteSettings(const FTextureImportSettings& Settings);
 
