@@ -105,6 +105,8 @@ struct FMaterialInfo
         , RefractionStrength(1.0f)
         , MaterialFlags(EMaterialFlags::None)
         , Routes()
+        , OpacityMicromapMaxSubdivisionLevel(-1)
+        , OpacityMicromapTexelsPerMicroTriangle(-1.0f)
     {
         Routes[EMaterialScalar::Roughness] = FMaterialTextureRoute(EMaterialTextureSlot::MaskA, ETextureChannel::G);
         Routes[EMaterialScalar::Metallic]  = FMaterialTextureRoute(EMaterialTextureSlot::MaskA, ETextureChannel::B);
@@ -124,4 +126,10 @@ struct FMaterialInfo
     float                 RefractionStrength;
     EMaterialFlags        MaterialFlags;
     FMaterialTextureRoute Routes[EMaterialScalar::Count];
+
+    /** The finest subdivision level the material's opacity micromaps are baked at, from 0 to 6, or -1 for the renderer's */
+    int32                 OpacityMicromapMaxSubdivisionLevel;
+
+    /** The texels of the opacity mask one micro-triangle covers, 0 for always the finest level, or negative for the renderer's */
+    float                 OpacityMicromapTexelsPerMicroTriangle;
 };

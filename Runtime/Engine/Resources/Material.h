@@ -93,6 +93,8 @@ public:
     void SetNormalMapPositiveY(bool bPositiveY);
     void SetParallaxHeightScale(float InParallaxHeightScale);
     void SetParallaxLayers(float InParallaxMinLayers, float InParallaxMaxLayers);
+    void SetOpacityMicromapMaxSubdivisionLevel(int32 InMaxSubdivisionLevel);
+    void SetOpacityMicromapTexelsPerMicroTriangle(float InTexelsPerMicroTriangle);
 
     void ForceForwardPass(bool bForceForwardRender);
 
@@ -180,6 +182,18 @@ public:
     float GetParallaxMaxLayers() const
     {
         return MaterialInfo.ParallaxMaxLayers;
+    }
+
+    /** @return Returns the finest level the material's opacity micromaps are baked at, or -1 for the renderer's */
+    int32 GetOpacityMicromapMaxSubdivisionLevel() const
+    {
+        return MaterialInfo.OpacityMicromapMaxSubdivisionLevel;
+    }
+
+    /** @return Returns the texels one micro-triangle of the material's opacity micromaps covers, or a negative value for the renderer's */
+    float GetOpacityMicromapTexelsPerMicroTriangle() const
+    {
+        return MaterialInfo.OpacityMicromapTexelsPerMicroTriangle;
     }
 
     FRHITextureRef& GetTexture(EMaterialTextureSlot::Type Slot)

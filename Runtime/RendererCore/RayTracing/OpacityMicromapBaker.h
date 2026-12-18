@@ -1,6 +1,7 @@
 #pragma once
 #include "Core/Containers/Array.h"
 #include "Core/Containers/ArrayView.h"
+#include "Core/Containers/Optional.h"
 #include "Core/Templates/Utility/NonCopyable.h"
 #include "RHI/RHIResources.h"
 #include "RHI/RHISamplerState.h"
@@ -79,6 +80,10 @@ struct FOpacityMicromapBakeRequest
     uint32                   FirstIndex   = 0;
     uint32                   NumTriangles = 0;
     FOpacityMicromapBakeMask Mask;
+
+    /** Values for this request in place of the settings', such as a material's own */
+    TOptional<uint32> MaxSubdivisionLevel;
+    TOptional<float>  TexelsPerMicroTriangle;
 };
 
 struct FOpacityMicromapBakeResult

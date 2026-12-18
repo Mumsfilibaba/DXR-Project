@@ -529,10 +529,46 @@ void FEditorPropertiesPanel::AddMaterialFlagRows(const TSharedPtr<FPropertyTable
     }
 
     AddBoolRow(Table, TEXT("Alpha mask"), IsEnumFlagSet(Flags, EMaterialFlags::EnableAlpha),
-        TDelegate<void(bool)>::CreateLambda([Material](bool bValue)
+        TDelegate<void(bool)>::CreateLambda([this, Material](bool bValue)
         {
             Material->EnableAlphaMask(bValue);
+            RequestRebuild();
         }), nullptr, Material->IsRouteFed(EMaterialScalar::Opacity) && !Material->IsTranslucent());
+
+    // Opacity micromaps, which the material's masked sub-meshes are baked with
+    if (Material->HasAlphaMask())
+    {
+        TArray<FString> LevelOptions;
+        LevelOptions.Reserve(8);
+        LevelOptions.Emplace(TEXT("Default"));
+        for (int32 Level = 0; Level <= 6; ++Level)
+        {
+            LevelOptions.Emplace(FString::Printf(TEXT("%d"), Level));
+        }
+
+        Table->AddRow(TEXT("Micromap max level"), CreateComboEditor(LevelOptions, Material->GetOpacityMicromapMaxSubdivisionLevel() + 1,
+            TDelegate<void(int32)>::CreateLambda([Material](int32 NewIndex)
+            {
+                Material->SetOpacityMicromapMaxSubdivisionLevel(NewIndex - 1);
+            })));
+
+        const bool bCustomDensity = Material->GetOpacityMicromapTexelsPerMicroTriangle() >= 0.0f;
+        AddBoolRow(Table, TEXT("Custom micromap density"), bCustomDensity,
+            TDelegate<void(bool)>::CreateLambda([this, Material](bool bValue)
+            {
+                Material->SetOpacityMicromapTexelsPerMicroTriangle(bValue ? 2.0f : -1.0f);
+                RequestRebuild();
+            }));
+
+        if (bCustomDensity)
+        {
+            AddFloatRow(Table, TEXT("Texels per micro-triangle"), Material->GetOpacityMicromapTexelsPerMicroTriangle(), 0.0f, 64.0f, 0.1f, 2.0f, 1,
+                TDelegate<void(float)>::CreateLambda([Material](float Value)
+                {
+                    Material->SetOpacityMicromapTexelsPerMicroTriangle(Value);
+                })).IndentLevel = 1;
+        }
+    }
 
     AddBoolRow(Table, TEXT("Double sided"), IsEnumFlagSet(Flags, EMaterialFlags::DoubleSided),
         TDelegate<void(bool)>::CreateLambda([Material](bool bValue)

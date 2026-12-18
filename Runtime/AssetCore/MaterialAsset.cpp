@@ -175,6 +175,8 @@ void FMaterialAssetData::Serialize(FJsonArchive& Archive)
     Archive.Field(TEXT("ParallaxMaxLayers"), Info.ParallaxMaxLayers, Defaults.ParallaxMaxLayers);
     Archive.Field(TEXT("IndexOfRefraction"), Info.IndexOfRefraction, Defaults.IndexOfRefraction);
     Archive.Field(TEXT("RefractionStrength"), Info.RefractionStrength, Defaults.RefractionStrength);
+    Archive.Field(TEXT("OpacityMicromapMaxSubdivisionLevel"), Info.OpacityMicromapMaxSubdivisionLevel, Defaults.OpacityMicromapMaxSubdivisionLevel);
+    Archive.Field(TEXT("OpacityMicromapTexelsPerMicroTriangle"), Info.OpacityMicromapTexelsPerMicroTriangle, Defaults.OpacityMicromapTexelsPerMicroTriangle);
 
     bool bHasRoutes = Archive.IsLoading();
     for (int32 Scalar = 0; Scalar < EMaterialScalar::Count; ++Scalar)

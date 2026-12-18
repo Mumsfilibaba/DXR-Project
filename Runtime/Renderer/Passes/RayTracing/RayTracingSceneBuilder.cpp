@@ -147,6 +147,8 @@ static void HashOpacityMicromapMask(uint64& Hash, const FMaterial& Material)
     HashCombine(Hash, Mask.AddressU);
     HashCombine(Hash, Mask.AddressV);
     HashCombine(Hash, Mask.Filter);
+    HashCombine(Hash, Material.GetOpacityMicromapMaxSubdivisionLevel());
+    HashCombine(Hash, Material.GetOpacityMicromapTexelsPerMicroTriangle());
 }
 
 // The key a sub-mesh's bake is cached under: everything the bake reads, or zero when part of it has no content hash to stand for it
@@ -350,6 +352,17 @@ void FRayTracingSceneBuilder::LinkOpacityMicromaps(FRHICommandList& CommandList,
         Request.FirstIndex   = SubMesh.StartIndex;
         Request.NumTriangles = SubMesh.IndexCount / 3;
         Request.Mask         = GetOpacityMicromapBakeMask(*Material);
+
+        if (Material->GetOpacityMicromapMaxSubdivisionLevel() >= 0)
+        {
+            Request.MaxSubdivisionLevel = static_cast<uint32>(Material->GetOpacityMicromapMaxSubdivisionLevel());
+        }
+
+        if (Material->GetOpacityMicromapTexelsPerMicroTriangle() >= 0.0f)
+        {
+            Request.TexelsPerMicroTriangle = Material->GetOpacityMicromapTexelsPerMicroTriangle();
+        }
+
         RequestSubMeshes.Add(SubMeshIndex);
         RequestInputsHashes.Add(InputsHash);
     }

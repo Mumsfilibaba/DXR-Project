@@ -158,6 +158,16 @@ void FMaterial::SetParallaxHeightScale(float InParallaxHeightScale)
     MaterialInfo.ParallaxHeightScale = InParallaxHeightScale;
 }
 
+void FMaterial::SetOpacityMicromapMaxSubdivisionLevel(int32 InMaxSubdivisionLevel)
+{
+    MaterialInfo.OpacityMicromapMaxSubdivisionLevel = Math::Clamp(InMaxSubdivisionLevel, -1, 6);
+}
+
+void FMaterial::SetOpacityMicromapTexelsPerMicroTriangle(float InTexelsPerMicroTriangle)
+{
+    MaterialInfo.OpacityMicromapTexelsPerMicroTriangle = InTexelsPerMicroTriangle < 0.0f ? -1.0f : InTexelsPerMicroTriangle;
+}
+
 void FMaterial::SetParallaxLayers(float InParallaxMinLayers, float InParallaxMaxLayers)
 {
     InParallaxMinLayers = Math::Max(InParallaxMinLayers, 1.0f);

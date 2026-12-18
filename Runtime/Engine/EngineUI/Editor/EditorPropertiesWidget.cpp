@@ -510,6 +510,36 @@ void FEditorPropertiesWidget::DrawWindowContents()
                             }
                         }
 
+                        // Opacity micromaps, which the material's masked sub-meshes are baked with
+                        if (Material->HasAlphaMask())
+                        {
+                            static const CHAR_T* const LevelItems[] = { TEXT("Default"), TEXT("0"), TEXT("1"), TEXT("2"), TEXT("3"), TEXT("4"), TEXT("5"), TEXT("6") };
+                            const int32 LevelDefault = 0;
+
+                            int32 LevelIndex = Material->GetOpacityMicromapMaxSubdivisionLevel() + 1;
+                            if (EditorWidgets::DrawComboProperty(TEXT("Micromap Max Level"), LevelIndex, LevelItems, ARRAY_COUNT(LevelItems), &LevelDefault))
+                            {
+                                Material->SetOpacityMicromapMaxSubdivisionLevel(LevelIndex - 1);
+                            }
+
+                            bool       bCustomDensity        = Material->GetOpacityMicromapTexelsPerMicroTriangle() >= 0.0f;
+                            const bool bCustomDensityDefault = false;
+                            if (EditorWidgets::DrawCheckboxProperty(TEXT("Custom Micromap Density"), bCustomDensity, &bCustomDensityDefault))
+                            {
+                                Material->SetOpacityMicromapTexelsPerMicroTriangle(bCustomDensity ? 2.0f : -1.0f);
+                            }
+
+                            if (bCustomDensity)
+                            {
+                                float       Texels        = Math::Max(Material->GetOpacityMicromapTexelsPerMicroTriangle(), 0.0f);
+                                const float TexelsDefault = 2.0f;
+                                if (EditorWidgets::DrawFloatProperty(TEXT("Texels Per Micro-Triangle"), Texels, 0.1f, 0.0f, 64.0f, TEXT("%.1f"), false, &TexelsDefault))
+                                {
+                                    Material->SetOpacityMicromapTexelsPerMicroTriangle(Texels);
+                                }
+                            }
+                        }
+
                         // Double sided
                         {
                             bool bDoubleSided = IsMaterialFlagSet(EMaterialFlags::DoubleSided);

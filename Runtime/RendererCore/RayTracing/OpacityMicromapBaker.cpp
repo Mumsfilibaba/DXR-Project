@@ -821,8 +821,14 @@ bool FOpacityMicromapBaker::Bake(
         FRasterBuffers RasterBuffers;
     };
 
-    const uint32 MaxLevel         = Math::Min(Settings.MaxSubdivisionLevel, MaxSubdivisionLevel);
-    const uint32 WordsPerTriangle = Math::Max<uint32>(GetNumMicroTriangles(MaxLevel) / MicroTrianglesPerWord, 1);
+    // Every request's output holds as many words per triangle as the finest level of any request needs
+    uint32 FinestLevel = Settings.MaxSubdivisionLevel;
+    for (const FOpacityMicromapBakeRequest& Request : Requests)
+    {
+        FinestLevel = Math::Max(FinestLevel, Request.MaxSubdivisionLevel.GetValueOrDefault(0u));
+    }
+
+    const uint32 WordsPerTriangle = Math::Max<uint32>(GetNumMicroTriangles(Math::Min(FinestLevel, MaxSubdivisionLevel)) / MicroTrianglesPerWord, 1);
     const bool   bRaster          = Settings.Mode == EOpacityMicromapBakeMode::Raster && RasterPipeline;
 
     FRHICommandList          CommandList;
@@ -836,6 +842,9 @@ bool FOpacityMicromapBaker::Bake(
         const FOpacityMicromapBakeMask& Mask         = Request.Mask;
         FRHIShaderResourceView*         TextureView  = Mask.Texture ? Mask.Texture->GetShaderResourceView() : nullptr;
         const uint32                    NumTriangles = Request.NumTriangles;
+
+        const uint32 MaxLevel               = Math::Min(Request.MaxSubdivisionLevel.GetValueOrDefault(Settings.MaxSubdivisionLevel), MaxSubdivisionLevel);
+        const float  TexelsPerMicroTriangle = Request.TexelsPerMicroTriangle.GetValueOrDefault(Settings.TexelsPerMicroTriangle);
 
         if (!TextureView || NumTriangles == 0 || !IsAddressModeModelled(Mask.AddressU) || !IsAddressModeModelled(Mask.AddressV) || !IsFilterModelled(Mask.Filter))
         {
@@ -867,7 +876,7 @@ bool FOpacityMicromapBaker::Bake(
         Constants.WordsPerTriangle       = WordsPerTriangle;
         Constants.OpacityFactor          = Mask.OpacityFactor;
         Constants.Cutoff                 = AlphaCutoff;
-        Constants.TexelsPerMicroTriangle = Settings.TexelsPerMicroTriangle;
+        Constants.TexelsPerMicroTriangle = TexelsPerMicroTriangle;
         Constants.Channel                = Mask.Channel;
         Constants.bInvert                = Mask.bInvert ? 1 : 0;
         Constants.AddressModeU           = static_cast<uint32>(Mask.AddressU);
