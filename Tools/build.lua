@@ -19,6 +19,7 @@ SetWorkspaceName("DXR-Engine Tools")
 
 AddTarget("BlueNoiseGen")
 AddTarget("LocCount")
+AddTarget("OpacityMicromapBaker")
 AddTarget("RemoteConsole")
 AddTarget("ShaderCompilerTool")
 
