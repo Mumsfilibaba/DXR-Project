@@ -85,11 +85,33 @@ enum class EImportLightType : uint8
     Spot,
 };
 
+// The emitter a light is in its source, which the engine's light types approximate
+enum class EImportLightShape : uint8
+{
+    Point,
+    Sphere,
+    Disk,
+    Rect,
+    Cylinder,
+    Distant,
+};
+
 struct FImportLight
 {
-    FString          Name;
-    EImportLightType Type = EImportLightType::Point;
-    FVector3         Color = FVector3(1.0f, 1.0f, 1.0f);
+    FString           Name;
+    EImportLightType  Type = EImportLightType::Point;
+    EImportLightShape Shape = EImportLightShape::Point;
+    FVector3          Color = FVector3(1.0f, 1.0f, 1.0f);
+
+    /**
+     * @brief The emitter's size in metres: a sphere's, disk's or cylinder's radius, a rect's width and height, a cylinder's length, and a
+     * distant light's angular diameter in radians
+     */
+    float             Radius = 0.0f;
+    float             Width  = 0.0f;
+    float             Height = 0.0f;
+    float             Length = 0.0f;
+    float             Angle  = 0.0f;
 
     /** @brief In candela for point and spot lights and in lux for directional ones, as glTF's KHR_lights_punctual has them */
     float            Intensity = 1.0f;

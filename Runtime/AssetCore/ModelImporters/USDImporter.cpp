@@ -814,7 +814,8 @@ private:
 
         // Cameras and lights look down their own -Z axis, which turning the stage upright mustn't turn with it; a prim with children gets the
         // turn on a node of its own, so the children keep their place
-        const bool       bLooksDownZ  = TypeName == TEXT("Camera") || TypeName == TEXT("DistantLight") || TypeName == TEXT("SphereLight");
+        const bool       bLooksDownZ  = TypeName == TEXT("Camera") || TypeName == TEXT("DistantLight") || TypeName == TEXT("SphereLight") || TypeName == TEXT("DiskLight") ||
+                                        TypeName == TEXT("RectLight") || TypeName == TEXT("CylinderLight");
         const FUSDValue* ChildNames   = GetPrimField(Path, TEXT("primChildren"));
         const bool       bHasChildren = ChildNames && !ChildNames->Strings.IsEmpty();
         FImportNode*     Looker       = &Node;
@@ -840,12 +841,18 @@ private:
             {
                 return false;
             }
+
+            if (HasAppliedSchema(Path, TEXT("MeshLightAPI")))
+            {
+                ++NumOtherLights;
+            }
         }
         else if (TypeName == TEXT("Camera"))
         {
             Looker->Camera = ConvertCamera(Path);
         }
-        else if (TypeName == TEXT("DistantLight") || TypeName == TEXT("SphereLight"))
+        else if (TypeName == TEXT("DistantLight") || TypeName == TEXT("SphereLight") || TypeName == TEXT("DiskLight") || TypeName == TEXT("RectLight") ||
+                 TypeName == TEXT("CylinderLight"))
         {
             Looker->Light = ConvertLight(Path, TypeName);
         }
@@ -853,7 +860,11 @@ private:
         {
             ConvertDomeLight(Path, TypeName, World);
         }
-        else if (TypeName.EndsWith(TEXT("Light")))
+        else if (TypeName == TEXT("PortalLight"))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is a portal, which only guides a dome light's sampling, so it's left out"), *Node.Name));
+        }
+        else if (TypeName.EndsWith(TEXT("Light")) || TypeName.EndsWith(TEXT("LightFilter")))
         {
             ++NumOtherLights;
         }
@@ -894,6 +905,26 @@ private:
         }
 
         return true;
+    }
+
+    // Whether the prim's composed apiSchemas apply a schema, any instance of a multiple-apply one included
+    bool HasAppliedSchema(const FString& Path, const CHAR_T* Schema) const
+    {
+        const FUSDValue* Schemas = GetPrimField(Path, TEXT("apiSchemas"));
+        if (!Schemas || !Schemas->Children)
+        {
+            return false;
+        }
+
+        for (const FString& Name : (*Schemas->Children)[0].Strings)
+        {
+            if (Name == Schema || Name.StartsWith(FString(Schema) + TEXT(":")))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // A light's input, read from its inputs: name or, in files older than UsdLux's connectable inputs, its plain name
@@ -939,7 +970,25 @@ private:
         Light.Color = FVector3(static_cast<float>(Color[0]), static_cast<float>(Color[1]), static_cast<float>(Color[2]));
         if (GetLightNumber(Path, TEXT("enableColorTemperature"), 0.0) != 0.0)
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is tinted by a colour temperature, which the import leaves out"), *Light.Name));
+            const FVector3 Tint = GetBlackbodyColor(static_cast<float>(GetLightNumber(Path, TEXT("colorTemperature"), 6500.0)));
+            Light.Color = FVector3(Light.Color.X * Tint.X, Light.Color.Y * Tint.Y, Light.Color.Z * Tint.Z);
+        }
+
+        if (const FUSDSpec* Filters = USD::FindSpec(Stage, Path + TEXT(".light:filters")))
+        {
+            const FUSDValue* Targets = USD::FindField(*Filters, TEXT("targetPaths"));
+            if (Targets && Targets->Children && !(*Targets->Children)[0].Strings.IsEmpty())
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has light filters, which the import leaves out"), *Light.Name));
+            }
+        }
+
+        for (const CHAR_T* Unsupported : { TEXT("shaping:ies:file"), TEXT("texture:file") })
+        {
+            if (USD::FindSpec(Stage, Path + TEXT(".inputs:") + Unsupported))
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' shapes its light with %s, which the import leaves out"), *Light.Name, Unsupported));
+            }
         }
 
         const bool   bNormalize = GetLightNumber(Path, TEXT("normalize"), 0.0) != 0.0;
@@ -951,26 +1000,115 @@ private:
             const double SolidSize = HalfAngle <= Pi * 0.5 ? Sine * Sine * Pi : (2.0 - Sine * Sine) * Pi;
 
             Light.Type      = EImportLightType::Directional;
+            Light.Shape     = EImportLightShape::Distant;
+            Light.Angle     = static_cast<float>(2.0 * HalfAngle);
             Light.Intensity = static_cast<float>(bNormalize || HalfAngle <= 0.0 ? Luminance : Luminance * SolidSize);
             return Scene.Lights.Size() - 1;
         }
 
-        // A sphere of no radius has no silhouette, so its intensity is taken as the candela it would have seen through one of unit area
-        const double Radius     = GetLightNumber(Path, TEXT("radius"), 0.5) * MetersPerUnit;
-        const double Silhouette = Pi * Radius * Radius;
-        Light.Type      = EImportLightType::Point;
-        Light.Intensity = static_cast<float>(Radius <= 0.0 ? Luminance : bNormalize ? Luminance * 0.25 : Luminance * Silhouette);
+        // The candela the emitter gives seen face on: its luminance through its silhouette, or its intensity over its area times that
+        // silhouette when normalized; an emitter of no size is taken as one of unit area
+        double Area       = 0.0;
+        double Silhouette = 0.0;
+        const double Radius = GetLightNumber(Path, TEXT("radius"), 0.5) * MetersPerUnit;
+        if (TypeName == TEXT("SphereLight"))
+        {
+            Light.Type   = EImportLightType::Point;
+            Light.Shape  = GetLightNumber(Path, TEXT("treatAsPoint"), 0.0) != 0.0 || Radius <= 0.0 ? EImportLightShape::Point : EImportLightShape::Sphere;
+            Light.Radius = static_cast<float>(Radius);
+            Area         = 4.0 * Pi * Radius * Radius;
+            Silhouette   = Pi * Radius * Radius;
+        }
+        else if (TypeName == TEXT("DiskLight"))
+        {
+            Light.Type           = EImportLightType::Spot;
+            Light.Shape          = EImportLightShape::Disk;
+            Light.Radius         = static_cast<float>(Radius);
+            Light.OuterConeAngle = static_cast<float>(0.5 * Pi);
+            Light.InnerConeAngle = Light.OuterConeAngle;
+            Area                 = Pi * Radius * Radius;
+            Silhouette           = Area;
+        }
+        else if (TypeName == TEXT("RectLight"))
+        {
+            Light.Type           = EImportLightType::Spot;
+            Light.Shape          = EImportLightShape::Rect;
+            Light.Width          = static_cast<float>(GetLightNumber(Path, TEXT("width"), 1.0) * MetersPerUnit);
+            Light.Height         = static_cast<float>(GetLightNumber(Path, TEXT("height"), 1.0) * MetersPerUnit);
+            Light.OuterConeAngle = static_cast<float>(0.5 * Pi);
+            Light.InnerConeAngle = Light.OuterConeAngle;
+            Area                 = double(Light.Width) * double(Light.Height);
+            Silhouette           = Area;
+        }
+        else
+        {
+            // A cylinder's side, seen broadside; its ends don't emit
+            Light.Type   = EImportLightType::Point;
+            Light.Shape  = EImportLightShape::Cylinder;
+            Light.Radius = static_cast<float>(Radius);
+            Light.Length = static_cast<float>(GetLightNumber(Path, TEXT("length"), 1.0) * MetersPerUnit);
+            Area         = 2.0 * Pi * Radius * double(Light.Length);
+            Silhouette   = 2.0 * Radius * double(Light.Length);
+        }
+
+        Light.Intensity = static_cast<float>(Area <= 0.0 ? Luminance : bNormalize ? Luminance * Silhouette / Area : Luminance * Silhouette);
 
         if (USD::FindSpec(Stage, Path + TEXT(".inputs:shaping:cone:angle")) || USD::FindSpec(Stage, Path + TEXT(".shaping:cone:angle")))
         {
             const double Angle    = Math::Clamp(GetLightNumber(Path, TEXT("shaping:cone:angle"), 90.0), 0.0, 180.0) * DegreesToRadians;
             const double Softness = Math::Clamp(GetLightNumber(Path, TEXT("shaping:cone:softness"), 0.0), 0.0, 1.0);
             Light.Type           = EImportLightType::Spot;
-            Light.OuterConeAngle = static_cast<float>(Angle);
-            Light.InnerConeAngle = static_cast<float>(Angle * (1.0 - Softness));
+            Light.OuterConeAngle = static_cast<float>(Light.Shape == EImportLightShape::Disk || Light.Shape == EImportLightShape::Rect ? Math::Min(Angle, 0.5 * Pi) : Angle);
+            Light.InnerConeAngle = static_cast<float>(double(Light.OuterConeAngle) * (1.0 - Softness));
         }
 
         return Scene.Lights.Size() - 1;
+    }
+
+    // UsdLuxBlackbodyTemperatureAsRgb: a colour temperature's Rec. 709 colour, normalized to unit luminance, from Pixar's table of the
+    // Planckian locus between 1000 K and 10000 K
+    static FVector3 GetBlackbodyColor(float Temperature)
+    {
+        static constexpr float Knots[22][3] =
+        {
+            { 1.000000f, 0.027490f, 0.000000f }, { 1.000000f, 0.027490f, 0.000000f }, { 1.000000f, 0.149664f, 0.000000f }, { 1.000000f, 0.256644f, 0.008095f },
+            { 1.000000f, 0.372033f, 0.067450f }, { 1.000000f, 0.476725f, 0.153601f }, { 1.000000f, 0.570376f, 0.259196f }, { 1.000000f, 0.653480f, 0.377155f },
+            { 1.000000f, 0.726878f, 0.501606f }, { 1.000000f, 0.791543f, 0.628050f }, { 1.000000f, 0.848462f, 0.753228f }, { 1.000000f, 0.898581f, 0.874905f },
+            { 1.000000f, 0.942771f, 0.991642f }, { 0.906947f, 0.890456f, 1.000000f }, { 0.828247f, 0.841838f, 1.000000f }, { 0.765791f, 0.801896f, 1.000000f },
+            { 0.715255f, 0.768579f, 1.000000f }, { 0.673683f, 0.740423f, 1.000000f }, { 0.638992f, 0.716359f, 1.000000f }, { 0.609681f, 0.695588f, 1.000000f },
+            { 0.609681f, 0.695588f, 1.000000f }, { 0.609681f, 0.695588f, 1.000000f },
+        };
+
+        static constexpr float Basis[4][4] =
+        {
+            { -0.5f,  1.5f, -1.5f,  0.5f },
+            {  1.0f, -2.5f,  2.0f, -0.5f },
+            { -0.5f,  0.0f,  0.5f,  0.0f },
+            {  0.0f,  1.0f,  0.0f,  0.0f },
+        };
+
+        const float U       = Math::Clamp((Temperature - 1000.0f) / 9000.0f, 0.0f, 1.0f);
+        const float X       = U * float(22 - 4);
+        const int32 Segment = Math::Min(int32(std::floor(X)), 22 - 4);
+        const float T       = X - float(Segment);
+        float Rgb[3];
+        for (int32 Channel = 0; Channel < 3; ++Channel)
+        {
+            float Coefficients[4];
+            for (int32 Row = 0; Row < 4; ++Row)
+            {
+                Coefficients[Row] = 0.0f;
+                for (int32 Knot = 0; Knot < 4; ++Knot)
+                {
+                    Coefficients[Row] += Basis[Row][Knot] * Knots[Segment + Knot][Channel];
+                }
+            }
+
+            Rgb[Channel] = ((Coefficients[0] * T + Coefficients[1]) * T + Coefficients[2]) * T + Coefficients[3];
+        }
+
+        const float Luma = 0.2126f * Rgb[0] + 0.7152f * Rgb[1] + 0.0722f * Rgb[2];
+        return FVector3(Math::Max(Rgb[0] / Luma, 0.0f), Math::Max(Rgb[1] / Luma, 0.0f), Math::Max(Rgb[2] / Luma, 0.0f));
     }
 
     // A dome light's panorama, which imports as an environment asset, turned the way the dome is: its pole along +Y for a DomeLight, along
@@ -2230,7 +2368,7 @@ bool FUSDConverter::Convert(FString& OutError)
 
     if (NumOtherLights > 0)
     {
-        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d disk, rect, cylinder, portal or geometry lights, which a later step imports, so they're left out"), *Filename, NumOtherLights));
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d geometry lights, mesh lights, plugin lights or light filters, which a later step imports, so their light is left out"), *Filename, NumOtherLights));
     }
 
     if (NumOtherGprims > 0)

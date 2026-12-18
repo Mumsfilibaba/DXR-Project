@@ -769,6 +769,48 @@ def Xform "Rig"
 
     def RectLight "Panel"
     {
+        float inputs:height = 20
+        float inputs:intensity = 10
+        bool inputs:normalize = 1
+        float inputs:width = 50
+        rel light:filters = </Rig/Barn>
+    }
+
+    def DiskLight "Puck"
+    {
+        float inputs:intensity = 100
+        float inputs:radius = 10
+    }
+
+    def CylinderLight "Tube"
+    {
+        float inputs:intensity = 4
+        float inputs:length = 100
+        float inputs:radius = 5
+    }
+
+    def SphereLight "Warm"
+    {
+        float inputs:colorTemperature = 3000
+        bool inputs:enableColorTemperature = 1
+        float inputs:radius = 0
+    }
+
+    def PortalLight "Window"
+    {
+    }
+
+    def LightFilter "Barn"
+    {
+    }
+
+    def Mesh "Glow" (
+        prepend apiSchemas = ["MeshLightAPI"]
+    )
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
     }
 }
 )"))));
@@ -791,7 +833,7 @@ def Xform "Rig"
         TEST_EXPECT(HasWorldTransform(Scene, TEXT("Lens"), { 1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f, 0.0f,  0.0f, -1.0f, 0.0f, 0.0f,  1.0f, 3.0f, 2.0f, 1.0f }));
 
         // A parallel distant light's intensity is its illuminance, and one with a disc shines through its solid angle
-        TEST_EXPECT(Scene.Lights.Size() == 8);
+        TEST_EXPECT(Scene.Lights.Size() == 12);
         const FImportLight& Sun = Scene.Lights[Scene.Nodes[FindLightNode(Scene, TEXT("Sun"))].Light];
         TEST_EXPECT(Sun.Type == EImportLightType::Directional && IsNear(Sun.Intensity, 4.0f) && IsNear(Sun.Color.Y, 0.5f) && IsNear(Sun.Color.Z, 0.25f));
         const float DiscSine = std::sin(0.5f * 3.14159265f / 180.0f);
@@ -824,7 +866,27 @@ def Xform "Rig"
         const FMatrix4& Sideways = Scene.Environments[0].Orientation;
         const FMatrix4& Upright  = Scene.Environments[1].Orientation;
         TEST_EXPECT(IsNear(Sideways.M[1][2], 1.0f) && IsNear(Upright.M[1][1], 1.0f) && IsNear(Upright.M[2][2], -1.0f) && IsNear(Upright.M[0][0], 1.0f));
-        TEST_EXPECT(HasWarning(Scene, TEXT("'Bare' is a dome light without a texture")) && HasWarning(Scene, TEXT("1 disk, rect, cylinder")));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'Bare' is a dome light without a texture")) && HasWarning(Scene, TEXT("'Window' is a portal")));
+
+        // A disk and a rect shine one way through their area, a cylinder broadside through its side; all keep their shapes in metres
+        const FImportLight& Puck = Scene.Lights[Scene.Nodes[FindLightNode(Scene, TEXT("Puck"))].Light];
+        TEST_EXPECT(Puck.Type == EImportLightType::Spot && Puck.Shape == EImportLightShape::Disk && IsNear(Puck.Radius, 0.1f));
+        TEST_EXPECT(IsNear(Puck.Intensity, 100.0f * 3.14159265f * 0.01f) && IsNear(Puck.OuterConeAngle, 0.5f * 3.14159265f));
+        TEST_EXPECT(HasWorldAxis(Scene, FindLightNode(Scene, TEXT("Puck")), 2, 0.0f, -1.0f, 0.0f));
+
+        const FImportLight& Panel = Scene.Lights[Scene.Nodes[FindLightNode(Scene, TEXT("Panel"))].Light];
+        TEST_EXPECT(Panel.Shape == EImportLightShape::Rect && IsNear(Panel.Width, 0.5f) && IsNear(Panel.Height, 0.2f) && IsNear(Panel.Intensity, 10.0f));
+
+        const FImportLight& Tube = Scene.Lights[Scene.Nodes[FindLightNode(Scene, TEXT("Tube"))].Light];
+        TEST_EXPECT(Tube.Type == EImportLightType::Point && Tube.Shape == EImportLightShape::Cylinder && IsNear(Tube.Length, 1.0f) && IsNear(Tube.Intensity, 0.4f));
+
+        // A colour temperature tints as UsdLux's blackbody table does, to unit luminance: 3000 K is the table's own knot
+        const FImportLight& Warm = Scene.Lights[Scene.Nodes[FindLightNode(Scene, TEXT("Warm"))].Light];
+        TEST_EXPECT(IsNear(Warm.Color.Y / Warm.Color.X, 0.476725f) && IsNear(Warm.Color.Z / Warm.Color.X, 0.153601f));
+        TEST_EXPECT(IsNear(0.2126f * Warm.Color.X + 0.7152f * Warm.Color.Y + 0.0722f * Warm.Color.Z, 1.0f));
+
+        // Light filters and mesh lights are left out with a warning, the mesh itself imported
+        TEST_EXPECT(HasWarning(Scene, TEXT("'Panel' has light filters")) && HasWarning(Scene, TEXT("2 geometry lights, mesh lights")) && FindNode(Scene, TEXT("Glow")) >= 0);
 
         // Imported as assets, the dome's panorama goes to the environment factory, and without one it's a warning
         const FString Content = Root + TEXT("/LitGame/Content");
