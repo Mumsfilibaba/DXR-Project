@@ -1,0 +1,1578 @@
+#include "Core/Containers/Map.h"
+#include "Core/Filesystem/File.h"
+#include "Core/Math/Math.h"
+#include "Core/Platform/PlatformFile.h"
+#include "Core/Templates/CString.h"
+#include "Core/Templates/Utility/NonCopyable.h"
+#include "AssetCore/ModelImporters/USDImporter.h"
+#include "SourceFormats/USD.h"
+
+#include <cmath>
+
+// The schemas as UsdGeom, UsdShade and UsdPreviewSurface define them (Apache 2.0 modified, Copyright Pixar): xform ops composed for row
+// vectors with the last op in xformOpOrder applied first, primvars by their interpolation, and the preview surface's inputs and fallbacks
+
+static constexpr double DegreesToRadians = 3.14159265358979323846 / 180.0;
+
+// UsdGeom's fallbacks for a stage that doesn't author its units or up axis
+static constexpr double DefaultMetersPerUnit = 0.01;
+
+static const CHAR_T* const MapSuffixes[]       = { TEXT("_BaseColor"), TEXT("_Base_Color"), TEXT("_Albedo"), TEXT("_Diffuse"), TEXT("_Color"), TEXT("_Col") };
+static const CHAR_T* const ImageExtensions[]   = { TEXT(".tif"), TEXT(".tiff"), TEXT(".png"), TEXT(".jpg"), TEXT(".jpeg"), TEXT(".exr"), TEXT(".tga"), TEXT(".dds"), TEXT(".bmp"), TEXT(".psd") };
+
+struct FUSDMatrix
+{
+    double M[4][4];
+};
+
+static FUSDMatrix MakeIdentity()
+{
+    FUSDMatrix Result = {};
+    for (int32 Index = 0; Index < 4; ++Index)
+    {
+        Result.M[Index][Index] = 1.0;
+    }
+
+    return Result;
+}
+
+static FUSDMatrix Multiply(const FUSDMatrix& Left, const FUSDMatrix& Right)
+{
+    FUSDMatrix Result = {};
+    for (int32 Row = 0; Row < 4; ++Row)
+    {
+        for (int32 Column = 0; Column < 4; ++Column)
+        {
+            for (int32 Index = 0; Index < 4; ++Index)
+            {
+                Result.M[Row][Column] += Left.M[Row][Index] * Right.M[Index][Column];
+            }
+        }
+    }
+
+    return Result;
+}
+
+// Gauss-Jordan elimination with partial pivoting; a singular matrix stays as it is
+static FUSDMatrix Invert(const FUSDMatrix& Matrix)
+{
+    double Work[4][8];
+    for (int32 Row = 0; Row < 4; ++Row)
+    {
+        for (int32 Column = 0; Column < 4; ++Column)
+        {
+            Work[Row][Column]     = Matrix.M[Row][Column];
+            Work[Row][Column + 4] = Row == Column ? 1.0 : 0.0;
+        }
+    }
+
+    for (int32 Column = 0; Column < 4; ++Column)
+    {
+        int32 Pivot = Column;
+        for (int32 Row = Column + 1; Row < 4; ++Row)
+        {
+            Pivot = std::fabs(Work[Row][Column]) > std::fabs(Work[Pivot][Column]) ? Row : Pivot;
+        }
+
+        if (std::fabs(Work[Pivot][Column]) < 1.0e-300)
+        {
+            return Matrix;
+        }
+
+        for (int32 Index = 0; Index < 8; ++Index)
+        {
+            const double Swap = Work[Column][Index];
+            Work[Column][Index] = Work[Pivot][Index];
+            Work[Pivot][Index]  = Swap;
+        }
+
+        const double Scale = 1.0 / Work[Column][Column];
+        for (int32 Index = 0; Index < 8; ++Index)
+        {
+            Work[Column][Index] *= Scale;
+        }
+
+        for (int32 Row = 0; Row < 4; ++Row)
+        {
+            if (Row != Column && Work[Row][Column] != 0.0)
+            {
+                const double Factor = Work[Row][Column];
+                for (int32 Index = 0; Index < 8; ++Index)
+                {
+                    Work[Row][Index] -= Factor * Work[Column][Index];
+                }
+            }
+        }
+    }
+
+    FUSDMatrix Result;
+    for (int32 Row = 0; Row < 4; ++Row)
+    {
+        for (int32 Column = 0; Column < 4; ++Column)
+        {
+            Result.M[Row][Column] = Work[Row][Column + 4];
+        }
+    }
+
+    return Result;
+}
+
+// A rotation about one axis by degrees, as GfRotation makes one for row vectors
+static FUSDMatrix MakeRotation(int32 Axis, double Degrees)
+{
+    const double Cosine = std::cos(Degrees * DegreesToRadians);
+    const double Sine   = std::sin(Degrees * DegreesToRadians);
+    const int32  First  = (Axis + 1) % 3;
+    const int32  Second = (Axis + 2) % 3;
+
+    FUSDMatrix Result = MakeIdentity();
+    Result.M[First][First]   = Cosine;
+    Result.M[First][Second]  = Sine;
+    Result.M[Second][First]  = -Sine;
+    Result.M[Second][Second] = Cosine;
+    return Result;
+}
+
+// A unit quaternion as a rotation for row vectors, from its real part and imaginary parts
+static FUSDMatrix MakeQuaternionRotation(double Real, double I, double J, double K)
+{
+    const double Length = std::sqrt(Real * Real + I * I + J * J + K * K);
+    if (Length > 0.0)
+    {
+        Real /= Length;
+        I    /= Length;
+        J    /= Length;
+        K    /= Length;
+    }
+
+    FUSDMatrix Result = MakeIdentity();
+    Result.M[0][0] = 1.0 - 2.0 * (J * J + K * K);
+    Result.M[0][1] = 2.0 * (I * J + K * Real);
+    Result.M[0][2] = 2.0 * (I * K - J * Real);
+    Result.M[1][0] = 2.0 * (I * J - K * Real);
+    Result.M[1][1] = 1.0 - 2.0 * (I * I + K * K);
+    Result.M[1][2] = 2.0 * (J * K + I * Real);
+    Result.M[2][0] = 2.0 * (I * K + J * Real);
+    Result.M[2][1] = 2.0 * (J * K - I * Real);
+    Result.M[2][2] = 1.0 - 2.0 * (I * I + J * J);
+    return Result;
+}
+
+static FMatrix4 ToMatrix4(const FUSDMatrix& Matrix)
+{
+    float Values[16];
+    for (int32 Index = 0; Index < 16; ++Index)
+    {
+        Values[Index] = static_cast<float>(Matrix.M[Index / 4][Index % 4]);
+    }
+
+    return FMatrix4(Values);
+}
+
+static FString GetParentPath(const FString& Path)
+{
+    const int32 Slash = Path.FindLast(TEXT("/"));
+    return Slash <= 0 ? FString(TEXT("/")) : Path.SubString(0, Slash);
+}
+
+static FString GetName(const FString& Path)
+{
+    const int32 Slash = Path.FindLast(TEXT("/"));
+    return Path.SubString(Slash + 1, Path.Length() - Slash - 1);
+}
+
+static void AddWarningOnce(FImportScene& Scene, const FString& Warning)
+{
+    if (!Scene.Warnings.Contains(Warning))
+    {
+        Scene.Warnings.Add(Warning);
+    }
+}
+
+// A texture input of a preview surface: the UsdUVTexture it reads and how
+struct FUSDTextureInput
+{
+    FString File;
+    FString Output;
+    FString ColorSpace;
+    FString WrapS;
+    FString WrapT;
+    double  Scale[4] = { 1.0, 1.0, 1.0, 1.0 };
+    double  Bias[4]  = { 0.0, 0.0, 0.0, 0.0 };
+};
+
+// The texture coordinates a material reads: its primvar and the UsdTransform2d on the way
+struct FUSDCoordinates
+{
+    FString Primvar;
+    bool    bTransformed = false;
+    double  Scale[2]       = { 1.0, 1.0 };
+    double  Rotation       = 0.0;
+    double  Translation[2] = { 0.0, 0.0 };
+};
+
+struct FUSDScalarInput
+{
+    const CHAR_T*          Name;
+    EMaterialTexture::Type Slot;
+    EMaterialScalar::Type  Scalar;
+    double                 Fallback;
+};
+
+struct FUSDCompanionMap
+{
+    const CHAR_T*          Suffix;
+    EMaterialTexture::Type Slot;
+    const CHAR_T*          What;
+};
+
+// A material converted once, put in the scene single-sided, double-sided or both as gprims bind it
+struct FUSDMaterialEntry
+{
+    FImportMaterial Material;
+    bool            bConverted = false;
+    int32           Single = -1;
+    int32           Double = -1;
+    FUSDCoordinates Coordinates;
+};
+
+// A primvar's values, indices and interpolation, looked up per face, point and face corner
+struct FUSDPrimvar
+{
+    const FUSDValue* Values = nullptr;
+    TArray<int32>    Indices;
+    FString          Interpolation;
+    int32            Count = 0;
+};
+
+class FUSDConverter : public FNonCopyable
+{
+public:
+    FUSDConverter(const FUSDLayer& InStage, const FString& InFilename, EMeshImportFlags InFlags, FImportScene& InScene)
+        : Stage(InStage)
+        , Filename(InFilename)
+        , Flags(InFlags)
+        , Scene(InScene)
+    {
+    }
+
+    bool Convert(FString& OutError);
+
+private:
+    const FUSDValue* GetPrimField(const FString& Path, const CHAR_T* Field) const
+    {
+        const FUSDSpec* Spec = USD::FindSpec(Stage, Path);
+        return Spec ? USD::FindField(*Spec, Field) : nullptr;
+    }
+
+    FString GetPrimToken(const FString& Path, const CHAR_T* Field) const
+    {
+        const FUSDValue* Value = GetPrimField(Path, Field);
+        return Value && !Value->Strings.IsEmpty() ? Value->Strings[0] : FString();
+    }
+
+    // An attribute's value: its first time sample, as the import takes the first frame, or else its default
+    const FUSDValue* GetValue(const FString& AttributePath) const
+    {
+        const FUSDSpec* Spec = USD::FindSpec(Stage, AttributePath);
+        if (!Spec)
+        {
+            return nullptr;
+        }
+
+        const FUSDValue* Samples = USD::FindField(*Spec, TEXT("timeSamples"));
+        if (Samples && Samples->Children)
+        {
+            for (const FUSDValue& Sample : *Samples->Children)
+            {
+                if (Sample.Type != EUSDValueType::ValueBlock)
+                {
+                    return &Sample;
+                }
+            }
+        }
+
+        const FUSDValue* Default = USD::FindField(*Spec, TEXT("default"));
+        return Default && Default->Type != EUSDValueType::ValueBlock && Default->Type != EUSDValueType::AnimationBlock ? Default : nullptr;
+    }
+
+    FString GetToken(const FString& AttributePath, const CHAR_T* Fallback) const
+    {
+        const FUSDValue* Value = GetValue(AttributePath);
+        return Value && !Value->Strings.IsEmpty() ? Value->Strings[0] : FString(Fallback);
+    }
+
+    double GetNumber(const FString& AttributePath, double Fallback) const
+    {
+        const FUSDValue* Value = GetValue(AttributePath);
+        return Value && USD::GetNumElements(*Value) > 0 ? USD::GetComponent(*Value, 0) : Fallback;
+    }
+
+    TArray<int32> GetInts(const FString& AttributePath) const
+    {
+        TArray<int32> Result;
+        if (const FUSDValue* Value = GetValue(AttributePath))
+        {
+            for (int32 Index = 0; Index < USD::GetNumElements(*Value); ++Index)
+            {
+                Result.Add(static_cast<int32>(USD::GetComponent(*Value, Index)));
+            }
+        }
+
+        return Result;
+    }
+
+    // The explicit targets or connections a flattened stage gives a property
+    TArray<FString> GetPaths(const FString& PropertyPath, const CHAR_T* Field) const
+    {
+        const FUSDSpec*  Spec   = USD::FindSpec(Stage, PropertyPath);
+        const FUSDValue* ListOp = Spec ? USD::FindField(*Spec, Field) : nullptr;
+        return ListOp && ListOp->Children ? (*ListOp->Children)[0].Strings : TArray<FString>();
+    }
+
+    // A prim's xform ops composed as UsdGeomXformable composes them: each op's matrix, inverted for !invert!, the last op first
+    FUSDMatrix ComputeLocalTransform(const FString& Path, bool& bOutResetsStack)
+    {
+        bOutResetsStack = false;
+        const FUSDValue* Order = GetValue(Path + TEXT(".xformOpOrder"));
+        if (!Order)
+        {
+            return MakeIdentity();
+        }
+
+        FUSDMatrix Result = MakeIdentity();
+        for (int32 Index = Order->Strings.Size() - 1; Index >= 0; --Index)
+        {
+            FString OpName = Order->Strings[Index];
+            if (OpName == TEXT("!resetXformStack!"))
+            {
+                bOutResetsStack = true;
+                continue;
+            }
+
+            const bool bInvert = OpName.StartsWith(TEXT("!invert!"));
+            if (bInvert)
+            {
+                OpName = OpName.SubString(8, OpName.Length() - 8);
+            }
+
+            FUSDMatrix Op;
+            if (!GetOpMatrix(Path, OpName, Op))
+            {
+                continue;
+            }
+
+            Result = Multiply(Result, bInvert ? Invert(Op) : Op);
+        }
+
+        return Result;
+    }
+
+    bool GetOpMatrix(const FString& Path, const FString& OpName, FUSDMatrix& OutMatrix)
+    {
+        const FUSDValue* Value = GetValue(Path + TEXT(".") + OpName);
+        if (!Value || !OpName.StartsWith(TEXT("xformOp:")))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' names the transform op %s, which has no value, so it's left out"), *Path, *OpName));
+            return false;
+        }
+
+        const FString Rest   = OpName.SubString(8, OpName.Length() - 8);
+        const int32   Colon  = Rest.FindChar(':');
+        const FString Type   = Colon >= 0 ? Rest.SubString(0, Colon) : Rest;
+        const auto    Number = [Value](int32 Index) { return USD::GetComponent(*Value, Index); };
+
+        OutMatrix = MakeIdentity();
+        if (Type == TEXT("translate"))
+        {
+            for (int32 Axis = 0; Axis < 3; ++Axis)
+            {
+                OutMatrix.M[3][Axis] = Number(Axis);
+            }
+        }
+        else if (Type == TEXT("scale"))
+        {
+            for (int32 Axis = 0; Axis < 3; ++Axis)
+            {
+                OutMatrix.M[Axis][Axis] = Number(Axis);
+            }
+        }
+        else if (Type == TEXT("rotateX") || Type == TEXT("rotateY") || Type == TEXT("rotateZ"))
+        {
+            OutMatrix = MakeRotation(Type[6] - 'X', Number(0));
+        }
+        else if (Type.Length() == 9 && Type.StartsWith(TEXT("rotate")))
+        {
+            // rotateXYZ and its orders: the first axis's rotation is applied first, each by its own component of the value
+            for (int32 Position = 0; Position < 3; ++Position)
+            {
+                const int32 Axis = Type[6 + Position] - 'X';
+                OutMatrix = Multiply(OutMatrix, MakeRotation(Axis, Number(Axis)));
+            }
+        }
+        else if (Type == TEXT("orient"))
+        {
+            OutMatrix = MakeQuaternionRotation(Number(3), Number(0), Number(1), Number(2));
+        }
+        else if (Type == TEXT("transform"))
+        {
+            for (int32 Index = 0; Index < 16; ++Index)
+            {
+                OutMatrix.M[Index / 4][Index % 4] = Number(Index);
+            }
+        }
+        else
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' uses the transform op %s, which isn't a UsdGeom op, so it's left out"), *Path, *OpName));
+            return false;
+        }
+
+        return true;
+    }
+
+    // A transform in the stage's space to the engine's: turned to Y-up, its translation in metres, and mirrored as the flags ask
+    FMatrix4 ToEngineTransform(const FUSDMatrix& Transform) const
+    {
+        FUSDMatrix Converted = Multiply(Multiply(UpInverse, Transform), UpRotation);
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        {
+            Converted.M[3][Axis] *= MetersPerUnit;
+        }
+
+        FMatrix4 Result = ToMatrix4(Converted);
+        if ((Flags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None)
+        {
+            Result = ImportScenes::MirrorTransform(Result, 2);
+        }
+
+        if ((Flags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None)
+        {
+            Result = ImportScenes::MirrorTransform(Result, 0);
+        }
+
+        return Result;
+    }
+
+    FVector3 ToEnginePoint(const double (&Point)[3], bool bPosition) const
+    {
+        double Result[3] = {};
+        for (int32 Column = 0; Column < 3; ++Column)
+        {
+            for (int32 Row = 0; Row < 3; ++Row)
+            {
+                Result[Column] += Point[Row] * UpRotation.M[Row][Column];
+            }
+        }
+
+        const double Scale = bPosition ? MetersPerUnit : 1.0;
+        return FVector3(static_cast<float>(Result[0] * Scale), static_cast<float>(Result[1] * Scale), static_cast<float>(Result[2] * Scale));
+    }
+
+    // Whether the default traversal reaches a prim: active, defined rather than only overridden, and not a class
+    bool IsImported(const FString& Path) const
+    {
+        const FUSDValue* Specifier = GetPrimField(Path, TEXT("specifier"));
+        const FUSDValue* Active    = GetPrimField(Path, TEXT("active"));
+        return Specifier && !Specifier->Data.IsEmpty() && Specifier->Data[0] == static_cast<uint8>(EUSDSpecifier::Def) && !(Active && !Active->Data.IsEmpty() && Active->Data[0] == 0);
+    }
+
+    bool ConvertPrim(const FString& Path, int32 Parent, const FUSDMatrix& ParentWorld, FString& OutError)
+    {
+        if (!IsImported(Path))
+        {
+            return true;
+        }
+
+        const FString TypeName = GetPrimToken(Path, TEXT("typeName"));
+        if (TypeName == TEXT("Material") || TypeName == TEXT("Shader") || TypeName == TEXT("NodeGraph") || TypeName == TEXT("GeomSubset") ||
+            TypeName == TEXT("Skeleton") || TypeName == TEXT("SkelAnimation") || TypeName == TEXT("BlendShape"))
+        {
+            return true;
+        }
+
+        if (TypeName == TEXT("PointInstancer"))
+        {
+            ++NumInstancers;
+            return true;
+        }
+
+        bool       bResetsStack = false;
+        FUSDMatrix Local        = ComputeLocalTransform(Path, bResetsStack);
+        if (bResetsStack)
+        {
+            Local = Multiply(Local, Invert(ParentWorld));
+        }
+
+        const FUSDMatrix World = Multiply(Local, ParentWorld);
+
+        FImportNode Node;
+        Node.Name           = GetName(Path);
+        Node.Parent         = Parent;
+        Node.LocalTransform = ToEngineTransform(Local);
+
+        if (TypeName == TEXT("Mesh"))
+        {
+            if (!ConvertMesh(Path, Node, OutError))
+            {
+                return false;
+            }
+        }
+        else if (TypeName == TEXT("Camera") || TypeName.EndsWith(TEXT("Light")))
+        {
+            ++NumLightsAndCameras;
+        }
+        else if (TypeName == TEXT("Cube") || TypeName == TEXT("Sphere") || TypeName == TEXT("Cylinder") || TypeName == TEXT("Cone") || TypeName == TEXT("Capsule") ||
+                 TypeName == TEXT("Plane") || TypeName == TEXT("BasisCurves") || TypeName == TEXT("NurbsCurves") || TypeName == TEXT("Points") ||
+                 TypeName == TEXT("NurbsPatch") || TypeName == TEXT("Volume") || TypeName == TEXT("TetMesh"))
+        {
+            ++NumOtherGprims;
+        }
+
+        const int32 NodeIndex = Scene.Nodes.Size();
+        Scene.Nodes.Add(::Move(Node));
+        if (const FUSDValue* Children = GetPrimField(Path, TEXT("primChildren")))
+        {
+            const TArray<FString> Names = Children->Strings;
+            for (const FString& Name : Names)
+            {
+                if (!ConvertPrim(Path == TEXT("/") ? FString(TEXT("/")) + Name : Path + TEXT("/") + Name, NodeIndex, World, OutError))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    // A primvar or the normals attribute, with its indices and interpolation, its fallback interpolation as the schema has it
+    FUSDPrimvar GetPrimvar(const FString& AttributePath, const CHAR_T* FallbackInterpolation) const
+    {
+        FUSDPrimvar Primvar;
+        Primvar.Values = GetValue(AttributePath);
+        if (!Primvar.Values)
+        {
+            return Primvar;
+        }
+
+        const FUSDSpec*  Spec          = USD::FindSpec(Stage, AttributePath);
+        const FUSDValue* Interpolation = Spec ? USD::FindField(*Spec, TEXT("interpolation")) : nullptr;
+        Primvar.Interpolation = Interpolation && !Interpolation->Strings.IsEmpty() ? Interpolation->Strings[0] : FString(FallbackInterpolation);
+        Primvar.Indices       = GetInts(AttributePath + TEXT(":indices"));
+        Primvar.Count         = USD::GetNumElements(*Primvar.Values);
+        return Primvar;
+    }
+
+    // Which element of a primvar a face corner reads, or -1 for none
+    static int32 LookUp(const FUSDPrimvar& Primvar, int32 Face, int32 Point, int32 Corner)
+    {
+        int32 Element = Corner;
+        if (Primvar.Interpolation == TEXT("constant"))
+        {
+            Element = 0;
+        }
+        else if (Primvar.Interpolation == TEXT("uniform"))
+        {
+            Element = Face;
+        }
+        else if (Primvar.Interpolation == TEXT("vertex") || Primvar.Interpolation == TEXT("varying"))
+        {
+            Element = Point;
+        }
+
+        if (!Primvar.Indices.IsEmpty())
+        {
+            Element = Element < Primvar.Indices.Size() ? Primvar.Indices[Element] : -1;
+        }
+
+        return Element >= 0 && Element < Primvar.Count ? Element : -1;
+    }
+
+    // A face's corners as triangles: a fan for triangles and quads, and ear clipping in the face's plane for larger ones
+    static void Triangulate(const TArray<double>& Points, const int32* FacePoints, int32 NumCorners, TArray<int32>& OutCorners)
+    {
+        if (NumCorners <= 4)
+        {
+            for (int32 Corner = 1; Corner + 1 < NumCorners; ++Corner)
+            {
+                OutCorners.Add(0);
+                OutCorners.Add(Corner);
+                OutCorners.Add(Corner + 1);
+            }
+
+            return;
+        }
+
+        // Newell's normal picks the plane to project onto
+        double Normal[3] = {};
+        for (int32 Corner = 0; Corner < NumCorners; ++Corner)
+        {
+            const double* Current = &Points[FacePoints[Corner] * 3];
+            const double* Next    = &Points[FacePoints[(Corner + 1) % NumCorners] * 3];
+            Normal[0] += (Current[1] - Next[1]) * (Current[2] + Next[2]);
+            Normal[1] += (Current[2] - Next[2]) * (Current[0] + Next[0]);
+            Normal[2] += (Current[0] - Next[0]) * (Current[1] + Next[1]);
+        }
+
+        const int32 Drop  = std::fabs(Normal[0]) > std::fabs(Normal[1]) ? (std::fabs(Normal[0]) > std::fabs(Normal[2]) ? 0 : 2) : (std::fabs(Normal[1]) > std::fabs(Normal[2]) ? 1 : 2);
+        const int32 AxisU = (Drop + 1) % 3;
+        const int32 AxisV = (Drop + 2) % 3;
+        const double Sign = Normal[Drop] < 0.0 ? -1.0 : 1.0;
+        const auto Projected = [&](int32 Corner, double& OutU, double& OutV)
+        {
+            OutU = Points[FacePoints[Corner] * 3 + AxisU];
+            OutV = Points[FacePoints[Corner] * 3 + AxisV] * Sign;
+        };
+
+        TArray<int32> Remaining;
+        for (int32 Corner = 0; Corner < NumCorners; ++Corner)
+        {
+            Remaining.Add(Corner);
+        }
+
+        int32 Guard = NumCorners * NumCorners;
+        while (Remaining.Size() > 3 && Guard-- > 0)
+        {
+            bool bClipped = false;
+            for (int32 Index = 0; Index < Remaining.Size() && !bClipped; ++Index)
+            {
+                const int32 Previous = Remaining[(Index + Remaining.Size() - 1) % Remaining.Size()];
+                const int32 Current  = Remaining[Index];
+                const int32 Next     = Remaining[(Index + 1) % Remaining.Size()];
+                double AU, AV, BU, BV, CU, CV;
+                Projected(Previous, AU, AV);
+                Projected(Current, BU, BV);
+                Projected(Next, CU, CV);
+                if ((BU - AU) * (CV - AV) - (BV - AV) * (CU - AU) <= 0.0)
+                {
+                    continue;
+                }
+
+                bool bContains = false;
+                for (int32 Other : Remaining)
+                {
+                    if (Other == Previous || Other == Current || Other == Next)
+                    {
+                        continue;
+                    }
+
+                    double PU, PV;
+                    Projected(Other, PU, PV);
+                    const double D1 = (BU - AU) * (PV - AV) - (BV - AV) * (PU - AU);
+                    const double D2 = (CU - BU) * (PV - BV) - (CV - BV) * (PU - BU);
+                    const double D3 = (AU - CU) * (PV - CV) - (AV - CV) * (PU - CU);
+                    bContains = bContains || (D1 >= 0.0 && D2 >= 0.0 && D3 >= 0.0);
+                }
+
+                if (!bContains)
+                {
+                    OutCorners.Add(Previous);
+                    OutCorners.Add(Current);
+                    OutCorners.Add(Next);
+                    Remaining.RemoveAt(Index);
+                    bClipped = true;
+                }
+            }
+
+            if (!bClipped)
+            {
+                break;
+            }
+        }
+
+        for (int32 Index = 1; Index + 1 < Remaining.Size(); ++Index)
+        {
+            OutCorners.Add(Remaining[0]);
+            OutCorners.Add(Remaining[Index]);
+            OutCorners.Add(Remaining[Index + 1]);
+        }
+    }
+
+    // The material bound to a prim as UsdShade resolves a binding: the nearest one up its ancestors, unless an ancestor's is stronger than
+    // its descendants'
+    FString ComputeBinding(const FString& PrimPath) const
+    {
+        FString Result;
+        for (FString Path = PrimPath; Path != TEXT("/") && !Path.IsEmpty(); Path = GetParentPath(Path))
+        {
+            const TArray<FString> Targets = GetPaths(Path + TEXT(".material:binding"), TEXT("targetPaths"));
+            if (Targets.IsEmpty())
+            {
+                continue;
+            }
+
+            const FUSDSpec*  Relationship = USD::FindSpec(Stage, Path + TEXT(".material:binding"));
+            const FUSDValue* Strength     = Relationship ? USD::FindField(*Relationship, TEXT("bindMaterialAs")) : nullptr;
+            if (Result.IsEmpty() || (Strength && !Strength->Strings.IsEmpty() && Strength->Strings[0] == TEXT("strongerThanDescendants")))
+            {
+                Result = Targets[0];
+            }
+        }
+
+        return Result;
+    }
+
+    bool ConvertMesh(const FString& Path, FImportNode& Node, FString& OutError)
+    {
+        const FUSDValue* PointValues = GetValue(Path + TEXT(".points"));
+        const TArray<int32> Counts   = GetInts(Path + TEXT(".faceVertexCounts"));
+        const TArray<int32> Indices  = GetInts(Path + TEXT(".faceVertexIndices"));
+        if (!PointValues || Counts.IsEmpty() || Indices.IsEmpty())
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has no points or faces, so it's left out"), *Path));
+            return true;
+        }
+
+        const int32 NumPoints = USD::GetNumElements(*PointValues);
+        TArray<double> Points;
+        Points.Resize(NumPoints * 3);
+        for (int32 Index = 0; Index < NumPoints * 3; ++Index)
+        {
+            Points[Index] = USD::GetComponent(*PointValues, Index);
+        }
+
+        int32 NumCorners = 0;
+        for (int32 Count : Counts)
+        {
+            NumCorners += Count;
+        }
+
+        if (NumCorners != Indices.Size())
+        {
+            OutError = FString::Printf(TEXT("'%s' has %d face corners but %d face vertex indices"), *Path, NumCorners, Indices.Size());
+            return false;
+        }
+
+        for (int32 Index : Indices)
+        {
+            if (Index < 0 || Index >= NumPoints)
+            {
+                OutError = FString::Printf(TEXT("'%s' indexes a point it doesn't have"), *Path);
+                return false;
+            }
+        }
+
+        const bool bLeftHanded = GetToken(Path + TEXT(".orientation"), TEXT("rightHanded")) == TEXT("leftHanded");
+        const bool bDoubleSided = GetNumber(Path + TEXT(".doubleSided"), 0.0) != 0.0;
+        TArray<bool> Holes;
+        Holes.Reset(Counts.Size(), false);
+        for (int32 Hole : GetInts(Path + TEXT(".holeIndices")))
+        {
+            if (Hole >= 0 && Hole < Holes.Size())
+            {
+                Holes[Hole] = true;
+            }
+        }
+
+        if (GetToken(Path + TEXT(".subdivisionScheme"), TEXT("catmullClark")) != TEXT("none"))
+        {
+            ++NumSubdivisionMeshes;
+        }
+
+        // Each face's material slot: the mesh's own binding, or that of a GeomSubset of the materialBind family it belongs to
+        TArray<int32>   FaceSlots;
+        TArray<FString> SlotMaterials;
+        FaceSlots.Reset(Counts.Size(), 0);
+        SlotMaterials.Add(ComputeBinding(Path));
+        if (const FUSDValue* Children = GetPrimField(Path, TEXT("primChildren")))
+        {
+            for (const FString& Name : Children->Strings)
+            {
+                const FString SubsetPath = Path + TEXT("/") + Name;
+                if (GetPrimToken(SubsetPath, TEXT("typeName")) != TEXT("GeomSubset") || GetToken(SubsetPath + TEXT(".elementType"), TEXT("face")) != TEXT("face"))
+                {
+                    continue;
+                }
+
+                const FString Family = GetToken(SubsetPath + TEXT(".familyName"), TEXT(""));
+                if (!Family.IsEmpty() && Family != TEXT("materialBind"))
+                {
+                    continue;
+                }
+
+                const FString Material = ComputeBinding(SubsetPath);
+                int32 Slot = SlotMaterials.Find(Material);
+                if (Slot < 0)
+                {
+                    Slot = SlotMaterials.Size();
+                    SlotMaterials.Add(Material);
+                }
+
+                for (int32 Face : GetInts(SubsetPath + TEXT(".indices")))
+                {
+                    if (Face >= 0 && Face < FaceSlots.Size())
+                    {
+                        FaceSlots[Face] = Slot;
+                    }
+                }
+            }
+        }
+
+        TArray<FUSDCoordinates> SlotCoordinates;
+        for (const FString& Material : SlotMaterials)
+        {
+            FUSDCoordinates Coordinates;
+            Node.Materials.Add(GetMaterial(Material, bDoubleSided, Coordinates));
+            SlotCoordinates.Add(Coordinates);
+        }
+
+        FUSDPrimvar Normals = GetPrimvar(Path + TEXT(".primvars:normals"), TEXT("constant"));
+        if (!Normals.Values)
+        {
+            Normals = GetPrimvar(Path + TEXT(".normals"), TEXT("vertex"));
+        }
+
+        // Without normals, smooth ones per point from the faces around it, weighted by their area
+        TArray<double> PointNormals;
+        if (!Normals.Values)
+        {
+            PointNormals.Reset(NumPoints * 3, 0.0);
+            int32 Start = 0;
+            for (int32 Face = 0; Face < Counts.Size(); Start += Counts[Face], ++Face)
+            {
+                double Normal[3] = {};
+                for (int32 Corner = 0; Corner < Counts[Face]; ++Corner)
+                {
+                    const double* Current = &Points[Indices[Start + Corner] * 3];
+                    const double* Next    = &Points[Indices[Start + (Corner + 1) % Counts[Face]] * 3];
+                    Normal[0] += (Current[1] - Next[1]) * (Current[2] + Next[2]);
+                    Normal[1] += (Current[2] - Next[2]) * (Current[0] + Next[0]);
+                    Normal[2] += (Current[0] - Next[0]) * (Current[1] + Next[1]);
+                }
+
+                for (int32 Corner = 0; Corner < Counts[Face]; ++Corner)
+                {
+                    for (int32 Axis = 0; Axis < 3; ++Axis)
+                    {
+                        PointNormals[Indices[Start + Corner] * 3 + Axis] += (bLeftHanded ? -0.5 : 0.5) * Normal[Axis];
+                    }
+                }
+            }
+        }
+
+        FMeshData Mesh;
+        Mesh.Name = GetName(Path);
+        for (int32 Slot = 0; Slot < SlotMaterials.Size(); ++Slot)
+        {
+            const FUSDCoordinates& Coordinates = SlotCoordinates[Slot];
+            const FUSDPrimvar TexCoords = GetPrimvar(Path + TEXT(".primvars:") + (Coordinates.Primvar.IsEmpty() ? FString(TEXT("st")) : Coordinates.Primvar), TEXT("constant"));
+            const double Cosine = std::cos(Coordinates.Rotation * DegreesToRadians);
+            const double Sine   = std::sin(Coordinates.Rotation * DegreesToRadians);
+
+            FSubMesh SubMesh;
+            SubMesh.BaseVertex    = static_cast<uint32>(Mesh.Vertices.Size());
+            SubMesh.StartIndex    = static_cast<uint32>(Mesh.Indices.Size());
+            SubMesh.MaterialIndex = Slot;
+
+            TMap<FSourceVertex, uint32> Welded;
+            TArray<int32> Triangles;
+            int32 Start = 0;
+            for (int32 Face = 0; Face < Counts.Size(); Start += Counts[Face], ++Face)
+            {
+                if (FaceSlots[Face] != Slot || Holes[Face] || Counts[Face] < 3)
+                {
+                    continue;
+                }
+
+                Triangles.Clear();
+                Triangulate(Points, &Indices[Start], Counts[Face], Triangles);
+                for (int32 Index = 0; Index < Triangles.Size(); Index += 3)
+                {
+                    for (int32 Vertex = 0; Vertex < 3; ++Vertex)
+                    {
+                        const int32 Corner = Start + Triangles[Index + (bLeftHanded ? 2 - Vertex : Vertex)];
+                        const int32 Point  = Indices[Corner];
+
+                        FSourceVertex SourceVertex;
+                        const double Position[3] = { Points[Point * 3], Points[Point * 3 + 1], Points[Point * 3 + 2] };
+                        SourceVertex.Position = ToEnginePoint(Position, true);
+
+                        double Normal[3] = {};
+                        const int32 NormalElement = Normals.Values ? LookUp(Normals, Face, Point, Corner) : -1;
+                        for (int32 Axis = 0; Axis < 3; ++Axis)
+                        {
+                            Normal[Axis] = NormalElement >= 0 ? USD::GetComponent(*Normals.Values, NormalElement * 3 + Axis) : (PointNormals.IsEmpty() ? 0.0 : PointNormals[Point * 3 + Axis]);
+                        }
+
+                        const double Length = std::sqrt(Normal[0] * Normal[0] + Normal[1] * Normal[1] + Normal[2] * Normal[2]);
+                        for (int32 Axis = 0; Axis < 3 && Length > 0.0; ++Axis)
+                        {
+                            Normal[Axis] /= Length;
+                        }
+
+                        SourceVertex.Normal = ToEnginePoint(Normal, false);
+                        const int32 TexCoordElement = TexCoords.Values ? LookUp(TexCoords, Face, Point, Corner) : -1;
+                        if (TexCoordElement >= 0)
+                        {
+                            double U = USD::GetComponent(*TexCoords.Values, TexCoordElement * 2);
+                            double V = USD::GetComponent(*TexCoords.Values, TexCoordElement * 2 + 1);
+                            if (Coordinates.bTransformed)
+                            {
+                                // UsdTransform2d: scaled, then rotated counterclockwise, then translated
+                                const double ScaledU = U * Coordinates.Scale[0];
+                                const double ScaledV = V * Coordinates.Scale[1];
+                                U = Cosine * ScaledU - Sine * ScaledV + Coordinates.Translation[0];
+                                V = Sine * ScaledU + Cosine * ScaledV + Coordinates.Translation[1];
+                            }
+
+                            SourceVertex.TexCoord = FVector2(static_cast<float>(U), static_cast<float>(1.0 - V));
+                        }
+
+                        if (const uint32* Existing = Welded.Find(SourceVertex))
+                        {
+                            Mesh.Indices.Add(*Existing);
+                            continue;
+                        }
+
+                        const uint32 NewIndex = static_cast<uint32>(Mesh.Vertices.Size());
+                        Welded.Add(SourceVertex, NewIndex);
+                        Mesh.Vertices.Add(SourceVertex);
+                        Mesh.Indices.Add(NewIndex);
+                    }
+                }
+            }
+
+            SubMesh.VertexCount = static_cast<uint32>(Mesh.Vertices.Size()) - SubMesh.BaseVertex;
+            SubMesh.IndexCount  = static_cast<uint32>(Mesh.Indices.Size()) - SubMesh.StartIndex;
+            if (SubMesh.IndexCount > 0)
+            {
+                // Indices are relative to the whole mesh, as every importer writes them
+                Mesh.SubMeshes.Add(SubMesh);
+            }
+        }
+
+        if (Mesh.Indices.IsEmpty())
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has no faces with three or more corners, so it's left out"), *Path));
+            Node.Materials.Clear();
+            return true;
+        }
+
+        if ((Flags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None)
+        {
+            Mesh.ReverseHandedness();
+        }
+
+        if ((Flags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None)
+        {
+            Mesh.InvertAxisX();
+        }
+
+        Mesh.CalculateTangents();
+        Node.Mesh = Scene.Meshes.Size();
+        Scene.Meshes.Add(::Move(Mesh));
+        return true;
+    }
+
+    // What feeds a shader input, through the interface inputs of materials and node graphs: a value, or the shader output it connects to
+    bool ResolveInput(const FString& AttributePath, const FUSDValue*& OutValue, FString& OutSourcePrim, FString& OutSourceOutput, int32 Depth = 0) const
+    {
+        OutValue = nullptr;
+        OutSourcePrim.Clear();
+        OutSourceOutput.Clear();
+        if (Depth > 32)
+        {
+            return false;
+        }
+
+        const TArray<FString> Connections = GetPaths(AttributePath, TEXT("connectionPaths"));
+        if (Connections.IsEmpty())
+        {
+            OutValue = GetValue(AttributePath);
+            return OutValue != nullptr;
+        }
+
+        const FString& Source = Connections[0];
+        const int32    Dot    = Source.FindLast(TEXT("."));
+        const FString  Prim   = Dot >= 0 ? Source.SubString(0, Dot) : Source;
+        const FString  Name   = Dot >= 0 ? Source.SubString(Dot + 1, Source.Length() - Dot - 1) : FString();
+        const FString  Type   = GetPrimToken(Prim, TEXT("typeName"));
+        if (Name.StartsWith(TEXT("inputs:")) || ((Type == TEXT("NodeGraph") || Type == TEXT("Material")) && Name.StartsWith(TEXT("outputs:"))))
+        {
+            return ResolveInput(Source, OutValue, OutSourcePrim, OutSourceOutput, Depth + 1);
+        }
+
+        OutSourcePrim   = Prim;
+        OutSourceOutput = Name.StartsWith(TEXT("outputs:")) ? Name.SubString(8, Name.Length() - 8) : Name;
+        return true;
+    }
+
+    FString ResolveText(const FString& AttributePath, const CHAR_T* Fallback) const
+    {
+        const FUSDValue* Value = nullptr;
+        FString Prim;
+        FString Output;
+        return ResolveInput(AttributePath, Value, Prim, Output) && Value && !Value->Strings.IsEmpty() ? Value->Strings[0] : FString(Fallback);
+    }
+
+    void ReadVector4(const FString& AttributePath, double (&InOutValues)[4]) const
+    {
+        const FUSDValue* Value = nullptr;
+        FString Prim;
+        FString Output;
+        if (ResolveInput(AttributePath, Value, Prim, Output) && Value)
+        {
+            for (int32 Index = 0; Index < 4 && Index < USD::GetNumComponents(Value->Type); ++Index)
+            {
+                InOutValues[Index] = USD::GetComponent(*Value, Index);
+            }
+        }
+    }
+
+    // A preview surface input fed by a UsdUVTexture, and the coordinates the texture reads
+    bool GetTextureInput(const FString& InputPath, FUSDTextureInput& OutTexture, FUSDCoordinates& InOutCoordinates, const FString& MaterialName)
+    {
+        const FUSDValue* Value = nullptr;
+        FString Prim;
+        FString Output;
+        if (!ResolveInput(InputPath, Value, Prim, Output) || Prim.IsEmpty())
+        {
+            return false;
+        }
+
+        const FString Id = GetToken(Prim + TEXT(".info:id"), TEXT(""));
+        if (Id != TEXT("UsdUVTexture"))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' feeds an input from %s, which only a UsdUVTexture can be, so it's left out"), *MaterialName, Id.IsEmpty() ? *Prim : *Id));
+            return false;
+        }
+
+        OutTexture.File       = ResolveText(Prim + TEXT(".inputs:file"), TEXT(""));
+        OutTexture.Output     = Output;
+        OutTexture.ColorSpace = ResolveText(Prim + TEXT(".inputs:sourceColorSpace"), TEXT("auto"));
+        OutTexture.WrapS      = ResolveText(Prim + TEXT(".inputs:wrapS"), TEXT("useMetadata"));
+        OutTexture.WrapT      = ResolveText(Prim + TEXT(".inputs:wrapT"), TEXT("useMetadata"));
+        ReadVector4(Prim + TEXT(".inputs:scale"), OutTexture.Scale);
+        ReadVector4(Prim + TEXT(".inputs:bias"), OutTexture.Bias);
+        if (OutTexture.File.IsEmpty())
+        {
+            return false;
+        }
+
+        for (const FString& Wrap : { OutTexture.WrapS, OutTexture.WrapT })
+        {
+            if (Wrap != TEXT("repeat") && Wrap != TEXT("useMetadata"))
+            {
+                TArray<FString>* Names = WrappingMaterials.Find(Wrap);
+                if (!Names)
+                {
+                    WrappingMaterials.Add(Wrap, TArray<FString>());
+                    Names = WrappingMaterials.Find(Wrap);
+                }
+
+                Names->AddUnique(MaterialName);
+            }
+        }
+
+        // The texture coordinates: a primvar reader's, perhaps through a UsdTransform2d, for the first texture that names them
+        const FUSDValue* StValue = nullptr;
+        FString Reader;
+        FString ReaderOutput;
+        if (!ResolveInput(Prim + TEXT(".inputs:st"), StValue, Reader, ReaderOutput) || Reader.IsEmpty() || !InOutCoordinates.Primvar.IsEmpty())
+        {
+            return true;
+        }
+
+        if (GetToken(Reader + TEXT(".info:id"), TEXT("")) == TEXT("UsdTransform2d"))
+        {
+            InOutCoordinates.bTransformed = true;
+            double Scale[4]       = { 1.0, 1.0, 0.0, 0.0 };
+            double Translation[4] = {};
+            ReadVector4(Reader + TEXT(".inputs:scale"), Scale);
+            ReadVector4(Reader + TEXT(".inputs:translation"), Translation);
+            InOutCoordinates.Scale[0]       = Scale[0];
+            InOutCoordinates.Scale[1]       = Scale[1];
+            InOutCoordinates.Translation[0] = Translation[0];
+            InOutCoordinates.Translation[1] = Translation[1];
+            const FUSDValue* Rotation = nullptr;
+            FString Unused;
+            FString UnusedOutput;
+            if (ResolveInput(Reader + TEXT(".inputs:rotation"), Rotation, Unused, UnusedOutput) && Rotation)
+            {
+                InOutCoordinates.Rotation = USD::GetComponent(*Rotation, 0);
+            }
+
+            if (!ResolveInput(Reader + TEXT(".inputs:in"), StValue, Reader, ReaderOutput) || Reader.IsEmpty())
+            {
+                return true;
+            }
+        }
+
+        InOutCoordinates.Primvar = ResolveText(Reader + TEXT(".inputs:varname"), TEXT("st"));
+        return true;
+    }
+
+    // A file found whatever the case of its name, as JungleRuins names one texture in a different case than the file on disk
+    FString ResolveFile(const FString& Path)
+    {
+        if (FPlatformFile::IsFile(*Path))
+        {
+            return Path;
+        }
+
+        for (const FString& Candidate : ListDirectory(File::GetDirectoryOf(Path)))
+        {
+            if (Candidate.Equals(Path, EStringCaseType::NoCase))
+            {
+                return Candidate;
+            }
+        }
+
+        return Path;
+    }
+
+    const TArray<FString>& ListDirectory(const FString& Directory)
+    {
+        if (const TArray<FString>* Existing = DirectoryFiles.Find(Directory))
+        {
+            return *Existing;
+        }
+
+        TArray<FString> Files;
+        File::IterateDirectoryTree(Directory, [&Files, &Directory](const FString& Entry, bool bIsDirectory)
+        {
+            if (!bIsDirectory && File::GetDirectoryOf(Entry).Equals(Directory, EStringCaseType::NoCase))
+            {
+                Files.Add(Entry);
+            }
+
+            return !bIsDirectory;
+        });
+
+        DirectoryFiles.Add(Directory, ::Move(Files));
+        return *DirectoryFiles.Find(Directory);
+    }
+
+    int32 AddTexture(const FString& Path, bool bLinear)
+    {
+        const FString Resolved = ResolveFile(File::NormalizePath(Path));
+        if (const int32* Existing = TextureIndices.Find(Resolved))
+        {
+            Scene.Textures[*Existing].bLinear = Scene.Textures[*Existing].bLinear && bLinear;
+            return *Existing;
+        }
+
+        FImportTexture Texture;
+        Texture.SourcePath = Resolved;
+        Texture.bLinear    = bLinear;
+        TextureIndices.Add(Resolved, Scene.Textures.Size());
+        Scene.Textures.Add(::Move(Texture));
+        return Scene.Textures.Size() - 1;
+    }
+
+    static ETextureChannel GetChannel(const FString& Output)
+    {
+        if (Output == TEXT("g"))
+        {
+            return ETextureChannel::G;
+        }
+
+        if (Output == TEXT("b"))
+        {
+            return ETextureChannel::B;
+        }
+
+        return Output == TEXT("a") ? ETextureChannel::A : ETextureChannel::R;
+    }
+
+    // A material bound to geometry, converted once, and once more as double-sided when a double-sided gprim binds it
+    int32 GetMaterial(const FString& MaterialPath, bool bDoubleSided, FUSDCoordinates& OutCoordinates)
+    {
+        if (MaterialPath.IsEmpty())
+        {
+            return -1;
+        }
+
+        FUSDMaterialEntry* Entry = Materials.Find(MaterialPath);
+        if (!Entry)
+        {
+            FUSDMaterialEntry NewEntry;
+            NewEntry.bConverted = ConvertMaterial(MaterialPath, NewEntry.Material, NewEntry.Coordinates);
+            Materials.Add(MaterialPath, ::Move(NewEntry));
+            Entry = Materials.Find(MaterialPath);
+        }
+
+        OutCoordinates = Entry->Coordinates;
+        if (!Entry->bConverted)
+        {
+            return -1;
+        }
+
+        // The first variant a gprim binds keeps the material's name, and a second one is named for its sidedness
+        int32& Variant = bDoubleSided ? Entry->Double : Entry->Single;
+        if (Variant < 0)
+        {
+            FImportMaterial Material = Entry->Material;
+            if (bDoubleSided)
+            {
+                Material.MaterialFlags |= EMaterialFlags::DoubleSided;
+            }
+
+            if ((bDoubleSided ? Entry->Single : Entry->Double) >= 0)
+            {
+                Material.Name += bDoubleSided ? TEXT("_DoubleSided") : TEXT("_SingleSided");
+            }
+
+            Variant = Scene.Materials.Size();
+            Scene.Materials.Add(::Move(Material));
+        }
+
+        return Variant;
+    }
+
+    bool ConvertMaterial(const FString& MaterialPath, FImportMaterial& Material, FUSDCoordinates& OutCoordinates)
+    {
+        if (GetPrimToken(MaterialPath, TEXT("typeName")) != TEXT("Material"))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("a binding names %s, which isn't a Material, so it's left out"), *MaterialPath));
+            return false;
+        }
+
+        Material.Name          = GetName(MaterialPath);
+        Material.Diffuse       = FVector3(0.18f, 0.18f, 0.18f);
+        Material.Roughness     = 0.5f;
+        Material.Metallic      = 0.0f;
+        Material.MaterialFlags = EMaterialFlags::NormalMapPositiveY;
+        Material.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute();
+
+        const FUSDValue* SurfaceValue = nullptr;
+        FString Surface;
+        FString SurfaceOutput;
+        if (!ResolveInput(MaterialPath + TEXT(".outputs:surface"), SurfaceValue, Surface, SurfaceOutput) || Surface.IsEmpty())
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has no universal surface output, so it's grey"), *Material.Name));
+        }
+        else if (GetToken(Surface + TEXT(".info:id"), TEXT("")) != TEXT("UsdPreviewSurface"))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is a %s surface, which comes with MaterialX in a later step, so it's grey"), *Material.Name,
+                *GetToken(Surface + TEXT(".info:id"), TEXT("custom"))));
+        }
+        else
+        {
+            ConvertPreviewSurface(Surface, Material, OutCoordinates);
+        }
+
+        if ((Flags & EMeshImportFlags::FindCompanionMaps) != EMeshImportFlags::None)
+        {
+            FindCompanionMaps(Material);
+        }
+
+        return true;
+    }
+
+    // A preview surface's inputs as UsdPreviewSurface defines them, each a value or a texture channel
+    void ConvertPreviewSurface(const FString& Surface, FImportMaterial& Material, FUSDCoordinates& OutCoordinates)
+    {
+        const auto Input = [&Surface](const CHAR_T* Name) { return Surface + TEXT(".inputs:") + Name; };
+        const auto Number = [this](const FString& Path, double Fallback)
+        {
+            const FUSDValue* Value = nullptr;
+            FString Prim;
+            FString Output;
+            return ResolveInput(Path, Value, Prim, Output) && Value && USD::GetNumElements(*Value) > 0 ? USD::GetComponent(*Value, 0) : Fallback;
+        };
+
+        FUSDTextureInput Texture;
+        if (GetTextureInput(Input(TEXT("diffuseColor")), Texture, OutCoordinates, Material.Name))
+        {
+            Material.Textures[EMaterialTexture::Diffuse] = AddTexture(Texture.File, Texture.ColorSpace == TEXT("raw"));
+            Material.Diffuse = FVector3(static_cast<float>(Texture.Scale[0]), static_cast<float>(Texture.Scale[1]), static_cast<float>(Texture.Scale[2]));
+            WarnBias(Texture, Material.Name, TEXT("base colour"));
+        }
+        else
+        {
+            double Color[4] = { 0.18, 0.18, 0.18, 1.0 };
+            ReadVector4(Input(TEXT("diffuseColor")), Color);
+            Material.Diffuse = FVector3(static_cast<float>(Color[0]), static_cast<float>(Color[1]), static_cast<float>(Color[2]));
+        }
+
+        const FString DiffuseFile = Texture.File;
+        const FUSDScalarInput Scalars[] =
+        {
+            { TEXT("roughness"), EMaterialTexture::Roughness,        EMaterialScalar::Roughness, 0.5 },
+            { TEXT("metallic"),  EMaterialTexture::Metallic,         EMaterialScalar::Metallic,  0.0 },
+            { TEXT("occlusion"), EMaterialTexture::AmbientOcclusion, EMaterialScalar::Occlusion, 1.0 },
+        };
+
+        for (const FUSDScalarInput& Scalar : Scalars)
+        {
+            FUSDTextureInput ScalarTexture;
+            if (GetTextureInput(Input(Scalar.Name), ScalarTexture, OutCoordinates, Material.Name))
+            {
+                Material.Textures[Scalar.Slot] = AddTexture(ScalarTexture.File, true);
+                Material.Routes[Scalar.Scalar] = FMaterialSourceRoute(Scalar.Slot, GetChannel(ScalarTexture.Output));
+                continue;
+            }
+
+            const double Value = Number(Input(Scalar.Name), Scalar.Fallback);
+            if (Scalar.Scalar == EMaterialScalar::Roughness)
+            {
+                Material.Roughness = static_cast<float>(Value);
+            }
+            else if (Scalar.Scalar == EMaterialScalar::Metallic)
+            {
+                Material.Metallic = static_cast<float>(Value);
+            }
+        }
+
+        FUSDTextureInput NormalTexture;
+        if (GetTextureInput(Input(TEXT("normal")), NormalTexture, OutCoordinates, Material.Name))
+        {
+            Material.Textures[EMaterialTexture::Normal] = AddTexture(NormalTexture.File, true);
+            const bool bStandard = std::fabs(NormalTexture.Scale[0] - 2.0) < 1.0e-3 && std::fabs(NormalTexture.Bias[0] + 1.0) < 1.0e-3;
+            if (!bStandard)
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' scales and biases its normal map unusually, which the import doesn't keep"), *Material.Name));
+            }
+        }
+
+        // Opacity: alpha-tested above opacityThreshold, and blended below 1 without one
+        const double Threshold = Number(Input(TEXT("opacityThreshold")), 0.0);
+        FUSDTextureInput OpacityTexture;
+        bool bOpacity = false;
+        if (GetTextureInput(Input(TEXT("opacity")), OpacityTexture, OutCoordinates, Material.Name))
+        {
+            bOpacity = true;
+            if (OpacityTexture.File == DiffuseFile && OpacityTexture.Output == TEXT("a"))
+            {
+                Material.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute(EMaterialTexture::Diffuse, ETextureChannel::A);
+            }
+            else
+            {
+                Material.Textures[EMaterialTexture::AlphaMask] = AddTexture(OpacityTexture.File, true);
+                Material.Routes[EMaterialScalar::Opacity]      = FMaterialSourceRoute(EMaterialTexture::AlphaMask, GetChannel(OpacityTexture.Output));
+            }
+        }
+        else
+        {
+            Material.Opacity = static_cast<float>(Number(Input(TEXT("opacity")), 1.0));
+            bOpacity         = Material.Opacity < 1.0f;
+        }
+
+        if (bOpacity && Threshold > 0.0)
+        {
+            Material.MaterialFlags |= EMaterialFlags::EnableAlpha;
+            Material.Opacity       *= static_cast<float>(0.5 / Threshold);
+        }
+        else if (bOpacity)
+        {
+            Material.bAlphaBlend = true;
+        }
+
+        if (Number(Input(TEXT("useSpecularWorkflow")), 0.0) != 0.0)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' uses the specular workflow, which the import reads as metallic 0"), *Material.Name));
+        }
+
+        double Emissive[4] = {};
+        FUSDTextureInput EmissiveTexture;
+        if (GetTextureInput(Input(TEXT("emissiveColor")), EmissiveTexture, OutCoordinates, Material.Name))
+        {
+            Material.Textures[EMaterialTexture::Emissive] = AddTexture(EmissiveTexture.File, EmissiveTexture.ColorSpace == TEXT("raw"));
+        }
+        else
+        {
+            ReadVector4(Input(TEXT("emissiveColor")), Emissive);
+        }
+
+        if (Material.Textures[EMaterialTexture::Emissive] >= 0 || Emissive[0] > 0.0 || Emissive[1] > 0.0 || Emissive[2] > 0.0)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is emissive, which a later step imports"), *Material.Name));
+        }
+    }
+
+    void WarnBias(const FUSDTextureInput& Texture, const FString& MaterialName, const CHAR_T* What)
+    {
+        if (Texture.Bias[0] != 0.0 || Texture.Bias[1] != 0.0 || Texture.Bias[2] != 0.0)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' biases its %s texture, which the import leaves out"), *MaterialName, What));
+        }
+    }
+
+    // Maps the layers don't name but that lie beside the base colour with the same stem and a known suffix, such as JungleRuins'
+    // _Translucency maps, which UsdPreviewSurface has no input for
+    void FindCompanionMaps(FImportMaterial& Material)
+    {
+        const int32 Diffuse = Material.Textures[EMaterialTexture::Diffuse];
+        if (Diffuse < 0)
+        {
+            return;
+        }
+
+        const FString BaseColor = Scene.Textures[Diffuse].SourcePath;
+        FString Stem = File::ExtractFilenameWithoutExtension(BaseColor);
+        bool bFound = false;
+        for (const CHAR_T* Suffix : MapSuffixes)
+        {
+            if (Stem.EndsWith(Suffix, EStringCaseType::NoCase))
+            {
+                Stem = Stem.SubString(0, Stem.Length() - CString::Strlen(Suffix));
+                bFound = true;
+                break;
+            }
+        }
+
+        if (!bFound)
+        {
+            return;
+        }
+
+        const FUSDCompanionMap Companions[] =
+        {
+            { TEXT("_Translucency"), EMaterialTexture::Translucency,     TEXT("translucency") },
+            { TEXT("_Transmission"), EMaterialTexture::Translucency,     TEXT("translucency") },
+            { TEXT("_Emissive"),     EMaterialTexture::Emissive,         TEXT("emissive") },
+            { TEXT("_AO"),           EMaterialTexture::AmbientOcclusion, TEXT("occlusion") },
+        };
+
+        const FString Directory = File::GetDirectoryOf(BaseColor);
+        for (const FUSDCompanionMap& Companion : Companions)
+        {
+            if (Material.Textures[Companion.Slot] >= 0)
+            {
+                continue;
+            }
+
+            for (const FString& Candidate : ListDirectory(Directory))
+            {
+                const FString CandidateStem = File::ExtractFilenameWithoutExtension(Candidate);
+                const FString Extension     = File::ExtractExtension(Candidate);
+                bool bImage = false;
+                for (const CHAR_T* ImageExtension : ImageExtensions)
+                {
+                    bImage = bImage || Extension.Equals(ImageExtension, EStringCaseType::NoCase);
+                }
+
+                if (!bImage || !CandidateStem.Equals(Stem + Companion.Suffix, EStringCaseType::NoCase))
+                {
+                    continue;
+                }
+
+                Material.Textures[Companion.Slot] = AddTexture(Candidate, Companion.Slot != EMaterialTexture::Translucency && Companion.Slot != EMaterialTexture::Emissive);
+                if (Companion.Slot == EMaterialTexture::AmbientOcclusion)
+                {
+                    Material.Routes[EMaterialScalar::Occlusion] = FMaterialSourceRoute(EMaterialTexture::AmbientOcclusion, ETextureChannel::R);
+                }
+
+                Scene.Warnings.Add(FString::Printf(TEXT("'%s' takes %s as its %s map, found beside its base colour"), *Material.Name, *File::ExtractFilename(Candidate), Companion.What));
+                break;
+            }
+        }
+    }
+
+    const FUSDLayer&  Stage;
+    FString           Filename;
+    EMeshImportFlags  Flags;
+    FImportScene&     Scene;
+
+    FUSDMatrix UpRotation    = MakeIdentity();
+    FUSDMatrix UpInverse     = MakeIdentity();
+    double     MetersPerUnit = DefaultMetersPerUnit;
+
+    TMap<FString, FUSDMaterialEntry> Materials;
+    TMap<FString, int32>             TextureIndices;
+    TMap<FString, TArray<FString>>   DirectoryFiles;
+
+    /** @brief The materials that wrap a texture other than by repeating it, by wrap mode, for one warning per mode */
+    TMap<FString, TArray<FString>> WrappingMaterials;
+
+    int32 NumInstancers        = 0;
+    int32 NumLightsAndCameras  = 0;
+    int32 NumOtherGprims       = 0;
+    int32 NumSubdivisionMeshes = 0;
+};
+
+bool FUSDConverter::Convert(FString& OutError)
+{
+    // A Z-up stage turns to Y-up: its Z becomes Y and its Y becomes -Z
+    if (GetPrimToken(FString(TEXT("/")), TEXT("upAxis")) == TEXT("Z"))
+    {
+        UpRotation = MakeRotation(0, -90.0);
+        UpInverse  = MakeRotation(0, 90.0);
+    }
+
+    if (const FUSDValue* Units = GetPrimField(FString(TEXT("/")), TEXT("metersPerUnit")))
+    {
+        MetersPerUnit = USD::GetNumElements(*Units) > 0 ? USD::GetComponent(*Units, 0) : DefaultMetersPerUnit;
+    }
+
+    if (const FUSDValue* Children = GetPrimField(FString(TEXT("/")), TEXT("primChildren")))
+    {
+        const TArray<FString> Names = Children->Strings;
+        for (const FString& Name : Names)
+        {
+            if (!ConvertPrim(FString(TEXT("/")) + Name, -1, MakeIdentity(), OutError))
+            {
+                return false;
+            }
+        }
+    }
+
+    if (NumInstancers > 0)
+    {
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d PointInstancers, which a later step imports, so they're left out"), *Filename, NumInstancers));
+    }
+
+    if (NumLightsAndCameras > 0)
+    {
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d lights and cameras, which a later step imports, so they're left out"), *Filename, NumLightsAndCameras));
+    }
+
+    if (NumOtherGprims > 0)
+    {
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d gprims other than meshes, which a later step imports, so they're left out"), *Filename, NumOtherGprims));
+    }
+
+    for (const FString& Wrap : WrappingMaterials.GetKeys())
+    {
+        const TArray<FString>& Names = *WrappingMaterials.Find(Wrap);
+        Scene.Warnings.Add(FString::Printf(TEXT("%d materials, such as '%s', wrap textures with %s, which the import doesn't keep yet, so they repeat"), Names.Size(), *Names[0], *Wrap));
+    }
+
+    if (NumSubdivisionMeshes > 0)
+    {
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d subdivision surfaces, which a later step refines, so their cages are imported"), *Filename, NumSubdivisionMeshes));
+    }
+
+    return true;
+}
+
+bool FUSDImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError)
+{
+    const FString Filename = File::NormalizePath(FString(InFilename));
+    if (File::ExtractExtension(Filename).Equals(TEXT(".usdz"), EStringCaseType::NoCase))
+    {
+        OutError = FString::Printf(TEXT("'%s' is a USDZ package, which a later step reads; extract it and import its layer"), *Filename);
+        return false;
+    }
+
+    FUSDLayer       Stage;
+    TArray<FString> Warnings;
+    FString         Error;
+    if (!USD::Compose(Filename, Stage, Warnings, Error))
+    {
+        OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Filename, *Error);
+        return false;
+    }
+
+    for (const FString& Warning : Warnings)
+    {
+        AddWarningOnce(OutScene, Warning);
+    }
+
+    FUSDConverter Converter(Stage, Filename, Flags, OutScene);
+    if (!Converter.Convert(OutError))
+    {
+        OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Filename, *OutError);
+        return false;
+    }
+
+    return true;
+}
+
+bool FUSDImporter::MatchExtenstion(const FStringView& FileName)
+{
+    const FString Extension = File::ExtractExtension(FString(FileName));
+    return Extension.Equals(TEXT(".usd"), EStringCaseType::NoCase) || Extension.Equals(TEXT(".usda"), EStringCaseType::NoCase) ||
+           Extension.Equals(TEXT(".usdc"), EStringCaseType::NoCase) || Extension.Equals(TEXT(".usdz"), EStringCaseType::NoCase);
+}

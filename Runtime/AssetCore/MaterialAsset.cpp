@@ -211,6 +211,7 @@ void FMaterialAssetData::Serialize(FJsonArchive& Archive)
     Archive.Field(TEXT("EmissiveColor"), EmissiveColor, FFloatColor(0.0f, 0.0f, 0.0f, 1.0f));
     Archive.Field(TEXT("EmissiveIntensity"), EmissiveIntensity, 1.0f);
     Archive.Field(TEXT("EmissiveTexture"), EmissiveTexture);
+    Archive.Field(TEXT("TranslucencyTexture"), TranslucencyTexture);
     Archive.Field(TEXT("MultiplyVertexColor"), bMultiplyVertexColor, false);
 
     if (Archive.IsSaving())
@@ -227,6 +228,11 @@ void FMaterialAssetData::Serialize(FJsonArchive& Archive)
         if (EmissiveTexture.IsSet())
         {
             Dependencies.AddUnique(EmissiveTexture.GetGuid());
+        }
+
+        if (TranslucencyTexture.IsSet())
+        {
+            Dependencies.AddUnique(TranslucencyTexture.GetGuid());
         }
 
         Archive.Field(TEXT("Dependencies"), Dependencies, TArray<FGuid>());

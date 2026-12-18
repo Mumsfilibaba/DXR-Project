@@ -598,6 +598,41 @@ static bool IsDictionaryLess(const std::string& Left, const std::string& Right)
     return R == '0' || (L != '0' && L < R);
 }
 
+// An asset path made absolute against the layer that authored it, as OpenUSD anchors them when it flattens: one starting ./ or ../ always,
+// another relative one only when the file is there, and absolute paths and URIs as they are
+static FString AnchorAssetPath(const FString& Path, const FString& LayerPath)
+{
+    if (Path.IsEmpty() || File::IsAbsolutePath(Path) || Path.Contains(TEXT("://")))
+    {
+        return Path;
+    }
+
+    const FString Anchored = File::NormalizePath(File::CombinePath(File::GetDirectoryOf(LayerPath), Path));
+    return Path.StartsWith(TEXT("./")) || Path.StartsWith(TEXT("../")) || FPlatformFile::IsFile(*Anchored) ? Anchored : Path;
+}
+
+static void AnchorAssetPaths(FUSDValue& Value, const FString& LayerPath)
+{
+    if (Value.Type == EUSDValueType::AssetPath)
+    {
+        for (FString& Path : Value.Strings)
+        {
+            Path = AnchorAssetPath(Path, LayerPath);
+        }
+
+        return;
+    }
+
+    if (Value.Children && (Value.Type == EUSDValueType::Dictionary || Value.Type == EUSDValueType::TimeSamples || Value.Type == EUSDValueType::Value))
+    {
+        DetachChildren(Value);
+        for (FUSDValue& Child : *Value.Children)
+        {
+            AnchorAssetPaths(Child, LayerPath);
+        }
+    }
+}
+
 static bool IsTimeCodeType(const FString& TypeName)
 {
     return TypeName == TEXT("timecode") || TypeName == TEXT("timecode[]");
@@ -1291,7 +1326,7 @@ private:
     }
 
     // A field's value over opinions: list ops composed into an explicit list, dictionaries merged, and otherwise the strongest
-    static bool ComposeField(const TArray<FUSDOpinion>& Opinions, const FString& Name, FUSDValue& OutValue)
+    bool ComposeField(const TArray<FUSDOpinion>& Opinions, const FString& Name, FUSDValue& OutValue) const
     {
         int32 Strongest = -1;
         for (int32 Index = 0; Index < Opinions.Size() && Strongest < 0; ++Index)
@@ -1314,6 +1349,7 @@ private:
         if (Value.Type != EUSDValueType::Dictionary)
         {
             OutValue = Value;
+            AnchorAssetPaths(OutValue, LayerPaths[Opinions[Strongest].Layer]);
             return true;
         }
 
@@ -1324,7 +1360,9 @@ private:
             const FUSDValue* Dictionary = USD::FindField(*Opinions[Index].Spec, *Name);
             if (Dictionary && Dictionary->Type == EUSDValueType::Dictionary)
             {
-                MergeDictionary(OutValue, *Dictionary);
+                FUSDValue Anchored = *Dictionary;
+                AnchorAssetPaths(Anchored, LayerPaths[Opinions[Index].Layer]);
+                MergeDictionary(OutValue, Anchored);
             }
         }
 
@@ -1332,7 +1370,7 @@ private:
     }
 
     // The metadata fields of opinions, each composed, in the order they first appear from the strongest
-    static void ComposeMetadata(const TArray<FUSDOpinion>& Opinions, FUSDSpec& OutSpec)
+    void ComposeMetadata(const TArray<FUSDOpinion>& Opinions, FUSDSpec& OutSpec) const
     {
         TArray<FString> Names;
         for (const FUSDOpinion& Opinion : Opinions)
@@ -1447,7 +1485,9 @@ private:
                 const FUSDValue* Spline  = USD::FindField(*Opinion.Spec, TEXT("spline"));
                 if (Samples)
                 {
-                    Spec.Fields.Add({ FString(TEXT("timeSamples")), OffsetTimeSamples(*Samples, Opinion.Offset, Opinion.Scale, bTimeCodes) });
+                    FUSDValue Moved = OffsetTimeSamples(*Samples, Opinion.Offset, Opinion.Scale, bTimeCodes);
+                    AnchorAssetPaths(Moved, LayerPaths[Opinion.Layer]);
+                    Spec.Fields.Add({ FString(TEXT("timeSamples")), ::Move(Moved) });
                 }
                 else if (Spline)
                 {
@@ -1465,6 +1505,7 @@ private:
                 if (const FUSDValue* Default = USD::FindField(*Opinion.Spec, TEXT("default")))
                 {
                     FUSDValue Value = *Default;
+                    AnchorAssetPaths(Value, LayerPaths[Opinion.Layer]);
                     if (bTimeCodes)
                     {
                         OffsetTimeCodes(Value, Opinion.Offset, Opinion.Scale);

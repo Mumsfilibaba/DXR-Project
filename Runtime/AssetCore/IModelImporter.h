@@ -14,7 +14,10 @@ enum class EMeshImportFlags : uint8
     InvertAxisX         = BIT(3),
     RecalculateTangents = BIT(4),
 
-    Default = ForceLeftHanded
+    /** Look beside a material's base colour for maps the source doesn't name, such as a _Translucency map */
+    FindCompanionMaps   = BIT(5),
+
+    Default = ForceLeftHanded | FindCompanionMaps
 };
 
 ENUM_CLASS_OPERATORS(EMeshImportFlags);

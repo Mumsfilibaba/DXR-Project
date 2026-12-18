@@ -5,6 +5,7 @@
 #include "AssetCore/ModelImporters/FBXImporter.h"
 #include "AssetCore/ModelImporters/GLTFImporter.h"
 #include "AssetCore/ModelImporters/OBJImporter.h"
+#include "AssetCore/ModelImporters/USDImporter.h"
 #include "AssetCore/MaterialAsset.h"
 #include "AssetCore/MeshAsset.h"
 #include "AssetCore/ModelAssetFactory.h"
@@ -55,6 +56,7 @@ static bool GetTextureUsage(const FImportMaterial& Material, EMaterialTexture::T
         case EMaterialTexture::Diffuse:  OutUsage = ETextureUsage::Color;  return true;
         case EMaterialTexture::Normal:   OutUsage = ETextureUsage::Normal; return true;
         case EMaterialTexture::Emissive: return false;
+        case EMaterialTexture::Translucency: OutUsage = ETextureUsage::Color; return true;
         default: break;
     }
 
@@ -130,6 +132,7 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         !ReadBool(Value, TEXT("InvertAxisX"), Settings.bInvertAxisX, OutError) ||
         !ReadBool(Value, TEXT("ApplyScaleFactor"), Settings.bApplyScaleFactor, OutError) ||
         !ReadBool(Value, TEXT("RecalculateTangents"), Settings.bRecalculateTangents, OutError) ||
+        !ReadBool(Value, TEXT("FindCompanionMaps"), Settings.bFindCompanionMaps, OutError) ||
         !ReadBool(Value, TEXT("CompressTextures"), Settings.bCompressTextures, OutError))
     {
         return false;
@@ -183,6 +186,7 @@ FJsonValue FModelAssetFactory::WriteSettings(const FModelImportSettings& Setting
     Value.AddMember(TEXT("InvertAxisX"), FJsonValue(Settings.bInvertAxisX));
     Value.AddMember(TEXT("ApplyScaleFactor"), FJsonValue(Settings.bApplyScaleFactor));
     Value.AddMember(TEXT("RecalculateTangents"), FJsonValue(Settings.bRecalculateTangents));
+    Value.AddMember(TEXT("FindCompanionMaps"), FJsonValue(Settings.bFindCompanionMaps));
     Value.AddMember(TEXT("CompressTextures"), FJsonValue(Settings.bCompressTextures));
     Value.AddMember(TEXT("MaxTextureResolution"), FJsonValue(Settings.MaxTextureResolution));
     Value.AddMember(TEXT("BlendAsMask"), FJsonValue(Settings.bBlendAsMask));
@@ -228,6 +232,7 @@ FModelAssetFactory::FModelAssetFactory(const TSharedPtr<FTextureAssetFactory>& I
     Importers.Add(MakeSharedPtr<FOBJImporter>());
     Importers.Add(MakeSharedPtr<FFBXImporter>());
     Importers.Add(MakeSharedPtr<FGLTFImporter>());
+    Importers.Add(MakeSharedPtr<FUSDImporter>());
 }
 
 FModelAssetFactory::~FModelAssetFactory() = default;
@@ -239,7 +244,7 @@ const CHAR_T* FModelAssetFactory::GetName() const
 
 TArray<FString> FModelAssetFactory::GetExtensions() const
 {
-    return { FString(TEXT(".obj")), FString(TEXT(".fbx")), FString(TEXT(".gltf")), FString(TEXT(".glb")) };
+    return { FString(TEXT(".obj")), FString(TEXT(".fbx")), FString(TEXT(".gltf")), FString(TEXT(".glb")), FString(TEXT(".usd")), FString(TEXT(".usda")), FString(TEXT(".usdc")), FString(TEXT(".usdz")) };
 }
 
 TArray<EAssetType> FModelAssetFactory::GetAssetTypes() const
@@ -342,6 +347,11 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     if (Settings.bRecalculateTangents)
     {
         Flags |= EMeshImportFlags::RecalculateTangents;
+    }
+
+    if (Settings.bFindCompanionMaps)
+    {
+        Flags |= EMeshImportFlags::FindCompanionMaps;
     }
 
     FImportScene Scene;
@@ -464,7 +474,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
         FTextureImportSettings TextureSettings;
         TextureSettings.Usage         = ETextureUsage(TextureUsages[TextureIndex]);
-        TextureSettings.bSRGB         = TextureSettings.Usage == ETextureUsage::Color;
+        TextureSettings.bSRGB         = TextureSettings.Usage == ETextureUsage::Color && !Scene.Textures[TextureIndex].bLinear;
         TextureSettings.bCompress     = Settings.bCompressTextures;
         TextureSettings.MaxResolution = Settings.MaxTextureResolution;
 
@@ -540,6 +550,13 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             const int32 TextureIndex = Source.Textures[SourceTexture];
             if (TextureIndex < 0 || !TextureRefs[TextureIndex].IsSet() || SourceTexture == EMaterialTexture::Emissive)
             {
+                continue;
+            }
+
+            // Translucency has a slot of its own, kept until the renderer takes it
+            if (SourceTexture == EMaterialTexture::Translucency)
+            {
+                Material.TranslucencyTexture = TextureRefs[TextureIndex];
                 continue;
             }
 

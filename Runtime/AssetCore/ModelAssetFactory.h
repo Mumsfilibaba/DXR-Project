@@ -25,6 +25,9 @@ struct FModelImportSettings
     bool bApplyScaleFactor    = false;
     bool bRecalculateTangents = false;
 
+    /** @brief Look beside each material's base colour for maps the source doesn't name, such as a _Translucency map */
+    bool bFindCompanionMaps = true;
+
     /** @brief Compress the textures to the BCn format their use calls for */
     bool bCompressTextures = true;
 
