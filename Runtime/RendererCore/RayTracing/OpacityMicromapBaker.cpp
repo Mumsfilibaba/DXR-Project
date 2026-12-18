@@ -588,12 +588,12 @@ void FOpacityMicromapBaker::PackIndices(const FOpacityMicromapBakeResult& Result
     }
 }
 
-FRHIBufferRef FOpacityMicromapBaker::CreateIndexBuffer(const TArray<uint8>& Bytes, EOpacityMicromapIndexFormat IndexFormat)
+FRHIBufferRef FOpacityMicromapBaker::CreateIndexBuffer(const TArray<uint8>& Bytes, EOpacityMicromapIndexFormat)
 {
-    const EBufferFlags InputFlags = EBufferFlags::Default | EBufferFlags::RayTracingBuildInput;
-    const uint32       Stride     = IndexFormat == EOpacityMicromapIndexFormat::uint16 ? sizeof(uint16) : sizeof(uint32);
+    // Shaders read the indices as words whatever their width, which PackIndices pads them to
+    const EBufferFlags InputFlags = EBufferFlags::Default | EBufferFlags::RayTracingBuildInput | EBufferFlags::ShaderResourceBuffer;
 
-    FRHIBufferRef IndexBuffer = RHI::CreateBuffer(FRHIBufferDesc(InputFlags, Stride, static_cast<uint64>(Bytes.Size())), ERHIResourceState::Common, Bytes.Data());
+    FRHIBufferRef IndexBuffer = RHI::CreateBuffer(FRHIBufferDesc(InputFlags, sizeof(uint32), static_cast<uint64>(Bytes.Size())), ERHIResourceState::Common, Bytes.Data());
     if (IndexBuffer)
     {
         IndexBuffer->SetDebugName(TEXT("RayTracing Opacity Micromap Indices"));
@@ -666,14 +666,28 @@ bool FOpacityMicromapBaker::ReadResult(const uint8* Bytes, uint64 SizeInBytes, F
     return true;
 }
 
+bool FOpacityMicromapBaker::CreateBuildBuffers(const FOpacityMicromapBakeResult& Result, FRHIBufferRef& OutEntryBuffer, FRHIBufferRef& OutDataBuffer)
+{
+    const EBufferFlags InputFlags = EBufferFlags::Default | EBufferFlags::RayTracingBuildInput | EBufferFlags::ShaderResourceBuffer;
+    const uint32       NumEntries = static_cast<uint32>(Result.Entries.Size());
+
+    // Buffers are sized in whole words, so the data is padded to one
+    TArray<uint8> PaddedData(Result.Data.Data(), Result.Data.Size());
+    PaddedData.Resize(static_cast<int32>(Math::AlignUp<uint32>(static_cast<uint32>(Result.Data.Size()), sizeof(uint32))));
+
+    OutEntryBuffer = RHI::CreateBuffer(FRHIBufferDesc::CreateStructuredBuffer(sizeof(FRHIOpacityMicromapTriangleDesc), NumEntries, InputFlags), ERHIResourceState::Common, Result.Entries.Data());
+    OutDataBuffer  = RHI::CreateBuffer(FRHIBufferDesc(InputFlags, sizeof(uint32), PaddedData.Size()), ERHIResourceState::Common, PaddedData.Data());
+    return OutEntryBuffer && OutDataBuffer;
+}
+
 bool FOpacityMicromapBaker::CreateOpacityMicromap(
     const FOpacityMicromapBakeResult& Result,
     FRHIOpacityMicromapRef&           OutOpacityMicromap,
     FRHIBufferRef&                    OutIndexBuffer,
-    EOpacityMicromapIndexFormat&      OutIndexFormat)
+    EOpacityMicromapIndexFormat&      OutIndexFormat,
+    FRHIBufferRef&                    OutEntryBuffer,
+    FRHIBufferRef&                    OutDataBuffer)
 {
-    const EBufferFlags InputFlags = EBufferFlags::Default | EBufferFlags::RayTracingBuildInput;
-
     TArray<uint8> IndexBytes;
     PackIndices(Result, IndexBytes, OutIndexFormat);
 
@@ -684,14 +698,12 @@ bool FOpacityMicromapBaker::CreateOpacityMicromap(
     }
 
     OutOpacityMicromap = nullptr;
+    OutEntryBuffer     = nullptr;
+    OutDataBuffer      = nullptr;
     if (Result.Entries.IsEmpty())
     {
         return true;
     }
-
-    // Buffers are sized in whole words, so the data is padded to one
-    TArray<uint8> PaddedData(Result.Data.Data(), Result.Data.Size());
-    PaddedData.Resize(static_cast<int32>(Math::AlignUp<uint32>(static_cast<uint32>(Result.Data.Size()), sizeof(uint32))));
 
     TArray<FRHIOpacityMicromapHistogramEntry> Histogram;
     for (const FRHIOpacityMicromapTriangleDesc& Entry : Result.Entries)
@@ -712,21 +724,16 @@ bool FOpacityMicromapBaker::CreateOpacityMicromap(
         ++Existing->Count;
     }
 
-    const uint32 NumEntries = static_cast<uint32>(Result.Entries.Size());
-
-    FRHIBufferRef DescriptorBuffer = RHI::CreateBuffer(FRHIBufferDesc::CreateStructuredBuffer(sizeof(FRHIOpacityMicromapTriangleDesc), NumEntries, InputFlags), ERHIResourceState::Common, Result.Entries.Data());
-    FRHIBufferRef DataBuffer       = RHI::CreateBuffer(FRHIBufferDesc(InputFlags, sizeof(uint32), PaddedData.Size()), ERHIResourceState::Common, PaddedData.Data());
-
-    if (!DescriptorBuffer || !DataBuffer)
+    if (!CreateBuildBuffers(Result, OutEntryBuffer, OutDataBuffer))
     {
         return false;
     }
 
     FRHIOpacityMicromapBuildDesc BuildDesc;
-    BuildDesc.OMMDescriptorBuffer            = DescriptorBuffer.Get();
-    BuildDesc.OpacityMicroTriangleDataBuffer = DataBuffer.Get();
+    BuildDesc.OMMDescriptorBuffer            = OutEntryBuffer.Get();
+    BuildDesc.OpacityMicroTriangleDataBuffer = OutDataBuffer.Get();
     BuildDesc.HistogramEntries               = Histogram;
-    BuildDesc.NumOpacityMicromaps            = NumEntries;
+    BuildDesc.NumOpacityMicromaps            = static_cast<uint32>(Result.Entries.Size());
 
     const uint32 FinestLevel = Result.Entries[0].SubdivisionLevel;
 

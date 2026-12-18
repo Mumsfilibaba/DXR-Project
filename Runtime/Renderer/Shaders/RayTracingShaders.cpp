@@ -7,6 +7,7 @@ IMPLEMENT_SHADER_TYPE(FRayAnyHitShader,     TEXT("Shaders/AnyHit.hlsl"),      TE
 
 IMPLEMENT_SHADER_TYPE(FInlineReflectionsCS, TEXT("Shaders/InlineReflections.hlsl"), TEXT("Main"), EShaderModel::SM_6_6);
 IMPLEMENT_SHADER_TYPE(FPrimaryRayDebugCS,   TEXT("Shaders/PrimaryRayDebug.hlsl"),   TEXT("Main"), EShaderModel::SM_6_6);
+IMPLEMENT_SHADER_TYPE(FOpacityMicromapDebugCS, TEXT("Shaders/OpacityMicromapDebug.hlsl"), TEXT("Main"), EShaderModel::SM_6_6);
 
 IMPLEMENT_SHADER_TYPE(FReflectionTemporalCS, TEXT("Shaders/Reflections/ReflectionTemporal.hlsl"), TEXT("Main"), EShaderModel::SM_6_2);
 IMPLEMENT_SHADER_TYPE(FReflectionAtrousCS,   TEXT("Shaders/Reflections/ReflectionAtrous.hlsl"),   TEXT("Main"), EShaderModel::SM_6_2);

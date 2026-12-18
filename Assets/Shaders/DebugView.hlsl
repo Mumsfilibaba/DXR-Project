@@ -21,6 +21,7 @@
 #define DEBUG_VIEW_RAY_TRACING_PRIMARY_ID 15
 #define DEBUG_VIEW_RAY_TRACING_REFLECTIONS_VARIANCE 16
 #define DEBUG_VIEW_RAY_TRACING_REFLECTIONS_HISTORY 17
+#define DEBUG_VIEW_RAY_TRACING_OPACITY_MICROMAPS 18
 
 // Mirrors FSceneRenderView::EDebugViewChannel
 #define DEBUG_VIEW_CHANNEL_RED   1
@@ -253,7 +254,7 @@ float4 Main(float2 TexCoord : TEXCOORD0) : SV_Target
     {
         Color = RayTracedReflections.SampleLevel(LinearSampler, FullTexCoord, 0).rgb;
     }
-    else if (Constants.DebugMode == DEBUG_VIEW_RAY_TRACING_PRIMARY_ID)
+    else if (Constants.DebugMode == DEBUG_VIEW_RAY_TRACING_PRIMARY_ID || Constants.DebugMode == DEBUG_VIEW_RAY_TRACING_OPACITY_MICROMAPS)
     {
         Color = RayTracedReflections.SampleLevel(PointSampler, FullTexCoord, 0).rgb;
     }

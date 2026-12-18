@@ -238,6 +238,7 @@ void FEditorViewportWidget::DrawViewportWindow()
                     { TEXT("Reflections Variance"),        FSceneRenderView::EDebugView::RayTracingReflectionsVariance },
                     { TEXT("Reflections History Length"),  FSceneRenderView::EDebugView::RayTracingReflectionsHistory },
                     { TEXT("Geometry Debug"),              FSceneRenderView::EDebugView::RayTracingPrimaryID },
+                    { TEXT("Opacity Micromaps"),           FSceneRenderView::EDebugView::RayTracingOpacityMicromaps },
                 };
 
                 const auto FindDebugLabel = [&](FSceneRenderView::EDebugView InView) -> const CHAR_T*

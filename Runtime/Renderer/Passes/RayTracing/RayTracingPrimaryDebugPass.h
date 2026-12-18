@@ -19,11 +19,16 @@ public:
     void Release();
 
     NODISCARD bool IsEnabled(const FSceneRenderView& SceneRenderView) const;
-    
+
+    /** @return Returns true when the pass draws the opacity micromap view, whose rays the scene's micromaps must not cull */
+    NODISCARD bool IsOpacityMicromapViewEnabled(const FSceneRenderView& SceneRenderView) const;
+
     void AddRenderGraphPass(FRenderGraphBuilder& GraphBuilder, const FSceneRenderGraphContext& Context);
-    void Record(FRHICommandList& CommandList, FFrameResources& Resources);
+    void Record(FRHICommandList& CommandList, FFrameResources& Resources, FSceneRenderView::EDebugView DebugView);
 
 private:
     FRHIComputeShaderRef        PrimaryRayDebugShader;
     FRHIComputePipelineStateRef PrimaryRayDebugPipeline;
+    FRHIComputeShaderRef        OpacityMicromapDebugShader;
+    FRHIComputePipelineStateRef OpacityMicromapDebugPipeline;
 };

@@ -72,6 +72,7 @@ constexpr FDebugViewEntry DEBUG_VIEW_ENTRIES[] =
     { TEXT("Reflections Variance"),        FSceneRenderView::EDebugView::RayTracingReflectionsVariance },
     { TEXT("Reflections History Length"),  FSceneRenderView::EDebugView::RayTracingReflectionsHistory },
     { TEXT("Geometry Debug"),              FSceneRenderView::EDebugView::RayTracingPrimaryID },
+    { TEXT("Opacity Micromaps"),           FSceneRenderView::EDebugView::RayTracingOpacityMicromaps },
 };
 
 constexpr int32 NUM_DEBUG_VIEW_ENTRIES       = static_cast<int32>(ARRAY_COUNT(DEBUG_VIEW_ENTRIES));

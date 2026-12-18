@@ -116,6 +116,19 @@ class FPrimaryRayDebugCS
     }
 };
 
+// Traces without micromaps, so it reaches every micro-triangle and looks its state up in the baked data
+class FOpacityMicromapDebugCS
+{
+    DECLARE_SHADER_TYPE(FOpacityMicromapDebugCS, EShaderStage::Compute);
+
+    using FPermutation = TShaderPermutation<>;
+
+    static bool ShouldCompilePermutation(const FShaderPermutationDesc& Desc)
+    {
+        return Desc.bSupportsInlineRayTracing;
+    }
+};
+
 class FReflectionTemporalCS
 {
     DECLARE_SHADER_TYPE(FReflectionTemporalCS, EShaderStage::Compute);

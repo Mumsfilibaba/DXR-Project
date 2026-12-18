@@ -15,25 +15,13 @@ static FAutoConsoleVariableRef CVarRayTracingASCacheMaxSizeMB(
     GRayTracingASCacheMaxSizeMB);
 
 // Bump when the renderer builds structures or micromaps differently from the same data, so earlier entries miss
-static constexpr uint32 CacheKeyVersion = 4;
+static constexpr uint32 CacheKeyVersion = 5;
 
 static constexpr const CHAR_T* CacheFolderName = TEXT("/RayTracing");
 static constexpr const CHAR_T* SharedKeyPrefix = TEXT("Shared-");
 
 static constexpr uint32 NullMicromapIndex = ~0u;
 
-// What a baked micromap's entry stores after the micromap: its generation, the bake's counts, then the sub-mesh's packed indices
-struct FOpacityMicromapAttachment
-{
-    FGuid  Generation;
-    uint32 IndexFormat;
-    uint32 NumEntries;
-    uint64 DataSizeInBytes;
-    uint64 NumMicroTriangles;
-    uint64 NumUnknownMicroTriangles;
-};
-
-static_assert(sizeof(FOpacityMicromapAttachment) == 48, "FOpacityMicromapAttachment is stored in caches and must keep its layout");
 
 static uint64 HashBytes(uint64 Hash, const void* Data, SIZE_T Size)
 {
@@ -449,7 +437,8 @@ bool FRayTracingStructureCache::TryLoadOpacityMicromap(const FMesh& Mesh, int32 
     TArray<uint8> Bytes;
     TArray<uint8> Attachment;
 
-    if (!Directory->Cache.TryLoad(FStringView(Key), Bytes, Attachment) || Attachment.Size() < int32(sizeof(FOpacityMicromapAttachment)))
+    // A baked micromap's entry stores its generation after the micromap, then its bake
+    if (!Directory->Cache.TryLoad(FStringView(Key), Bytes, Attachment) || Attachment.Size() < int32(sizeof(FGuid)))
     {
         RemoveOtherEntries(*Directory, GetOpacityMicromapKeyPrefix(Mesh, SubMeshIndex), Key);
         return false;
@@ -463,27 +452,34 @@ bool FRayTracingStructureCache::TryLoadOpacityMicromap(const FMesh& Mesh, int32 
         return false;
     }
 
-    FOpacityMicromapAttachment Stored;
-    Memory::Memcpy(&Stored, Attachment.Data(), sizeof(FOpacityMicromapAttachment));
+    FGuid Generation;
+    Memory::Memcpy(&Generation, Attachment.Data(), sizeof(FGuid));
+
+    FOpacityMicromapBakeResult Result;
+    if (!FOpacityMicromapBaker::ReadResult(Attachment.Data() + sizeof(FGuid), uint64(Attachment.Size()) - sizeof(FGuid), Result))
+    {
+        return false;
+    }
 
     const FRHIOpacityMicromapDesc MicromapDesc = FRHIOpacityMicromapDesc::CreateSerialized(
         Bytes.Data() + FAccelerationStructureCache::GetPayloadOffset(),
         uint64(Bytes.Size()) - FAccelerationStructureCache::GetPayloadOffset(),
         EAccelerationStructureBuildFlags::None);
 
-    const TArray<uint8>               IndexBytes(Attachment.Data() + sizeof(FOpacityMicromapAttachment), Attachment.Size() - int32(sizeof(FOpacityMicromapAttachment)));
-    const EOpacityMicromapIndexFormat IndexFormat = static_cast<EOpacityMicromapIndexFormat>(Stored.IndexFormat);
+    TArray<uint8>               IndexBytes;
+    EOpacityMicromapIndexFormat IndexFormat = EOpacityMicromapIndexFormat::uint32;
+    FOpacityMicromapBaker::PackIndices(Result, IndexBytes, IndexFormat);
 
     FLinkedOpacityMicromap Linked;
     Linked.Micromap                 = RHI::CreateOpacityMicromap(MicromapDesc);
     Linked.Indices                  = FOpacityMicromapBaker::CreateIndexBuffer(IndexBytes, IndexFormat);
     Linked.IndexFormat              = IndexFormat;
-    Linked.NumEntries               = Stored.NumEntries;
-    Linked.DataSizeInBytes          = Stored.DataSizeInBytes;
-    Linked.NumMicroTriangles        = Stored.NumMicroTriangles;
-    Linked.NumUnknownMicroTriangles = Stored.NumUnknownMicroTriangles;
+    Linked.NumEntries               = static_cast<uint32>(Result.Entries.Size());
+    Linked.DataSizeInBytes          = static_cast<uint64>(Result.Data.Size());
+    Linked.NumMicroTriangles        = Result.NumMicroTriangles;
+    Linked.NumUnknownMicroTriangles = Result.NumUnknownMicroTriangles;
 
-    if (!Linked.Micromap || !Linked.Indices)
+    if (!Linked.Micromap || !Linked.Indices || !FOpacityMicromapBaker::CreateBuildBuffers(Result, Linked.Entries, Linked.Data))
     {
         return false;
     }
@@ -492,7 +488,7 @@ bool FRayTracingStructureCache::TryLoadOpacityMicromap(const FMesh& Mesh, int32 
 
     FRegisteredOpacityMicromap Registered;
     Registered.Micromap   = Linked.Micromap;
-    Registered.Generation = Stored.Generation;
+    Registered.Generation = Generation;
     OpacityMicromaps.Add(Linked.Micromap.Get(), Registered);
 
     OutLinked = ::Move(Linked);
@@ -530,20 +526,11 @@ FAccelerationStructureCache* FRayTracingStructureCache::RegisterOpacityMicromap(
         return nullptr;
     }
 
-    FOpacityMicromapAttachment Stored = {};
-    Stored.Generation               = Registered.Generation;
-    Stored.IndexFormat              = static_cast<uint32>(Linked.IndexFormat);
-    Stored.NumEntries               = Linked.NumEntries;
-    Stored.DataSizeInBytes          = Linked.DataSizeInBytes;
-    Stored.NumMicroTriangles        = Linked.NumMicroTriangles;
-    Stored.NumUnknownMicroTriangles = Linked.NumUnknownMicroTriangles;
+    TArray<uint8> ResultBytes;
+    FOpacityMicromapBaker::WriteResult(Result, ResultBytes);
 
-    TArray<uint8>               IndexBytes;
-    EOpacityMicromapIndexFormat IndexFormat = EOpacityMicromapIndexFormat::uint32;
-    FOpacityMicromapBaker::PackIndices(Result, IndexBytes, IndexFormat);
-
-    TArray<uint8> StoredAttachment(reinterpret_cast<const uint8*>(&Stored), static_cast<int32>(sizeof(FOpacityMicromapAttachment)));
-    StoredAttachment.Append(IndexBytes.Data(), IndexBytes.Size());
+    TArray<uint8> StoredAttachment(reinterpret_cast<const uint8*>(&Registered.Generation), static_cast<int32>(sizeof(FGuid)));
+    StoredAttachment.Append(ResultBytes.Data(), ResultBytes.Size());
 
     OutKey              = CreateOpacityMicromapKey(Mesh, SubMeshIndex, InputsHash);
     OutCreateAttachment = [StoredAttachment](const uint8*, uint64, TArray<uint8>& OutAttachment)

@@ -9,6 +9,10 @@
 // Must match RT_GEOMETRY_FLAG_ALPHA_TESTED in Assets/Shaders/RayTracingBindless.hlsli
 #define RT_GEOMETRY_FLAG_ALPHA_TESTED (1u)
 
+// Must match RT_OPACITY_MICROMAP_PLACEHOLDER in Assets/Shaders/RayTracingBindless.hlsli: a geometry table row's OpacityMicromapIndexFormat when the
+// sub-mesh links the placeholder micromap, whose micro-triangles are all unknown; otherwise it holds the EOpacityMicromapIndexFormat
+#define RT_OPACITY_MICROMAP_PLACEHOLDER (255u)
+
 // Mirrors RayTracingSceneConstants in Assets/Shaders/RayTracingBindless.hlsli.
 struct FRayTracingSceneConstantsHLSL
 {
@@ -46,8 +50,14 @@ struct FRayTracingGeometryIndicesHLSL
     float                DeterminantSign  = 1.0f; // -1 when the instance transform mirrors, matching FPerObject.
     uint32               FirstTriangle    = 0;
     uint32               Flags            = 0;
+
+    // The sub-mesh's baked micromap, which the opacity micromap debug view reads
+    FRHIDescriptorHandle OpacityMicromapIndicesHandle = {};
+    FRHIDescriptorHandle OpacityMicromapEntriesHandle = {};
+    FRHIDescriptorHandle OpacityMicromapDataHandle    = {};
+    uint32               OpacityMicromapIndexFormat   = 0;
 };
 
 static_assert(sizeof(FRHIDescriptorHandle) == sizeof(uint32), "FRHIDescriptorHandle must be 4 bytes for the HLSL layout");
 static_assert(sizeof(FRayTracingSceneConstantsHLSL) == 368, "FRayTracingSceneConstantsHLSL must match the HLSL constant buffer layout");
-static_assert(sizeof(FRayTracingGeometryIndicesHLSL) == 24, "FRayTracingGeometryIndicesHLSL must match the HLSL structured-buffer layout");
+static_assert(sizeof(FRayTracingGeometryIndicesHLSL) == 40, "FRayTracingGeometryIndicesHLSL must match the HLSL structured-buffer layout");

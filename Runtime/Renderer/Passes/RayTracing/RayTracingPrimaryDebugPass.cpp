@@ -45,6 +45,28 @@ bool FRayTracingPrimaryDebugPass::Initialize(FFrameResources& /*Resources*/)
         LOG_WARNING("[RayTracingPrimaryDebug]: Primary-ray debug pipeline unavailable. The RT primary-ID debug view will be disabled");
     }
 
+    OpacityMicromapDebugShader = FShaderCache::Get().GetShader<FOpacityMicromapDebugCS>();
+    if (OpacityMicromapDebugShader)
+    {
+        FRHIComputePipelineStateDesc PSODesc;
+        PSODesc.Shader = OpacityMicromapDebugShader.Get();
+
+        OpacityMicromapDebugPipeline = RHI::CreateComputePipelineState(PSODesc);
+        if (OpacityMicromapDebugPipeline)
+        {
+            OpacityMicromapDebugPipeline->SetDebugName(TEXT("RT Opacity Micromap Debug PSO"));
+        }
+        else
+        {
+            OpacityMicromapDebugShader.Reset();
+        }
+    }
+
+    if (!OpacityMicromapDebugPipeline)
+    {
+        LOG_WARNING("[RayTracingPrimaryDebug]: Opacity micromap debug pipeline unavailable. The opacity micromap debug view will be disabled");
+    }
+
     return true;
 }
 
@@ -52,38 +74,48 @@ void FRayTracingPrimaryDebugPass::Release()
 {
     PrimaryRayDebugPipeline.Reset();
     PrimaryRayDebugShader.Reset();
+    OpacityMicromapDebugPipeline.Reset();
+    OpacityMicromapDebugShader.Reset();
 }
 
 bool FRayTracingPrimaryDebugPass::IsEnabled(const FSceneRenderView& SceneRenderView) const
 {
-    return RenderSettings::IsRayTracingEnabled() && PrimaryRayDebugPipeline
-        && SceneRenderView.DebugView == FSceneRenderView::EDebugView::RayTracingPrimaryID;
+    return RenderSettings::IsRayTracingEnabled() && (
+        (PrimaryRayDebugPipeline && SceneRenderView.DebugView == FSceneRenderView::EDebugView::RayTracingPrimaryID) ||
+        (OpacityMicromapDebugPipeline && SceneRenderView.DebugView == FSceneRenderView::EDebugView::RayTracingOpacityMicromaps));
 }
 
-void FRayTracingPrimaryDebugPass::Record(FRHICommandList& CommandList, FFrameResources& Resources)
+bool FRayTracingPrimaryDebugPass::IsOpacityMicromapViewEnabled(const FSceneRenderView& SceneRenderView) const
+{
+    return IsEnabled(SceneRenderView) && SceneRenderView.DebugView == FSceneRenderView::EDebugView::RayTracingOpacityMicromaps;
+}
+
+void FRayTracingPrimaryDebugPass::Record(FRHICommandList& CommandList, FFrameResources& Resources, FSceneRenderView::EDebugView DebugView)
 {
     if (!Resources.RayTracingScene || !Resources.RayTracingOutput)
     {
         return;
     }
 
-    FRHITexture* Output = Resources.RayTracingOutput.Get();
+    const bool         bOpacityMicromaps = DebugView == FSceneRenderView::EDebugView::RayTracingOpacityMicromaps;
+    FRHIComputeShader* Shader            = bOpacityMicromaps ? OpacityMicromapDebugShader.Get() : PrimaryRayDebugShader.Get();
+    FRHITexture*       Output            = Resources.RayTracingOutput.Get();
 
-    CommandList.SetComputePipelineState(PrimaryRayDebugPipeline.Get());
-    CommandList.SetConstantBuffer(PrimaryRayDebugShader.Get(), Resources.CameraBuffer.Get(), 0);
-    CommandList.SetShaderResourceView(PrimaryRayDebugShader.Get(), Resources.RayTracingScene->GetShaderResourceView(), 0);
+    CommandList.SetComputePipelineState(bOpacityMicromaps ? OpacityMicromapDebugPipeline.Get() : PrimaryRayDebugPipeline.Get());
+    CommandList.SetConstantBuffer(Shader, Resources.CameraBuffer.Get(), 0);
+    CommandList.SetShaderResourceView(Shader, Resources.RayTracingScene->GetShaderResourceView(), 0);
 
-    if (Resources.MaterialDataBufferSRV)
+    if (Resources.MaterialDataBufferSRV && !bOpacityMicromaps)
     {
-        CommandList.SetShaderResourceView(PrimaryRayDebugShader.Get(), Resources.MaterialDataBufferSRV.Get(), 8);
+        CommandList.SetShaderResourceView(Shader, Resources.MaterialDataBufferSRV.Get(), 8);
     }
 
     if (Resources.RayTracingGeometryTableSRV)
     {
-        CommandList.SetShaderResourceView(PrimaryRayDebugShader.Get(), Resources.RayTracingGeometryTableSRV.Get(), 9);
+        CommandList.SetShaderResourceView(Shader, Resources.RayTracingGeometryTableSRV.Get(), 9);
     }
 
-    CommandList.SetUnorderedAccessView(PrimaryRayDebugShader.Get(), Output->GetUnorderedAccessView(), 0);
+    CommandList.SetUnorderedAccessView(Shader, Output->GetUnorderedAccessView(), 0);
 
     const uint32 Width  = Output->GetDesc().Extent.X;
     const uint32 Height = Output->GetDesc().Extent.Y;
@@ -114,6 +146,6 @@ void FRayTracingPrimaryDebugPass::AddRenderGraphPass(FRenderGraphBuilder& GraphB
         {
             FPassResources Resolved = Context.CreatePassResources(PassResources);
             PassResourceSync::SyncToFrameResources(Resolved, *Context.FrameResources);
-            Record(PassCommandList, *Context.FrameResources);
+            Record(PassCommandList, *Context.FrameResources, Context.View->DebugView);
         });
 }

@@ -121,15 +121,21 @@ public:
     /** @return Returns false when the bytes don't hold a result written by WriteResult in this layout */
     NODISCARD static bool ReadResult(const uint8* Bytes, uint64 SizeInBytes, FOpacityMicromapBakeResult& OutResult);
 
+    /** @brief Create the buffers a bake's micromap is built from, its entries and its data padded to whole words, which shaders can also read */
+    static bool CreateBuildBuffers(const FOpacityMicromapBakeResult& Result, FRHIBufferRef& OutEntryBuffer, FRHIBufferRef& OutDataBuffer);
+
     /**
      * @brief Create the micromap and the per-triangle index buffer a sub-mesh links for a bake, with 16-bit indices where they fit
-     * @param OutOpacityMicromap Stays nullptr when every triangle uses a special index
+     * @param OutOpacityMicromap Stays nullptr when every triangle uses a special index, as do OutEntryBuffer and OutDataBuffer
+     * @param OutEntryBuffer The buffers the micromap was built from, which shaders can read to look states up
      */
     static bool CreateOpacityMicromap(
         const FOpacityMicromapBakeResult& Result,
         FRHIOpacityMicromapRef&           OutOpacityMicromap,
         FRHIBufferRef&                    OutIndexBuffer,
-        EOpacityMicromapIndexFormat&      OutIndexFormat);
+        EOpacityMicromapIndexFormat&      OutIndexFormat,
+        FRHIBufferRef&                    OutEntryBuffer,
+        FRHIBufferRef&                    OutDataBuffer);
 
 public:
     FOpacityMicromapBaker();

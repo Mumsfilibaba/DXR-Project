@@ -37,6 +37,7 @@ struct FSceneRenderView
         RayTracingPrimaryID,          
         RayTracingReflectionsVariance,
         RayTracingReflectionsHistory, 
+        RayTracingOpacityMicromaps,
         Count,
     };
 

@@ -175,7 +175,8 @@ void FSceneRenderer::BuildAndExecuteSceneGraph(const FSceneRenderView& SceneRend
         {
             RayTracingSceneBuilder->BuildSceneAccelerationData(CommandList, FrameResourcesRef, Scene,
                 RayTracingReflectionsPass->NeedsBindlessData() || bNeedsPrimaryRayDebug,
-                RayTracingReflectionsPass->UsesInlineRayTracing() || bNeedsPrimaryRayDebug);
+                RayTracingReflectionsPass->UsesInlineRayTracing() || bNeedsPrimaryRayDebug,
+                RayTracingPrimaryDebugPass->IsOpacityMicromapViewEnabled(SceneRenderView));
         }
 
     #if EDITOR_BUILD

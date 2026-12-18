@@ -5,6 +5,9 @@
 
 #define RT_GEOMETRY_FLAG_ALPHA_TESTED (1u)
 
+// OpacityMicromapIndexFormat when the sub-mesh links the placeholder micromap, whose micro-triangles are all unknown
+#define RT_OPACITY_MICROMAP_PLACEHOLDER (255u)
+
 struct FRayTracingSceneConstants
 {
     // 0-16
@@ -51,9 +54,14 @@ struct FRayTracingGeometryIndices
     uint  IndicesHandle;
     uint  MaterialIndex;
     float DeterminantSign;
-    // 16-24
+    // 16-32
     uint  FirstTriangle;
     uint  Flags;
+    uint  OpacityMicromapIndicesHandle;
+    uint  OpacityMicromapEntriesHandle;
+    // 32-40
+    uint  OpacityMicromapDataHandle;
+    uint  OpacityMicromapIndexFormat;
 };
 
 #endif

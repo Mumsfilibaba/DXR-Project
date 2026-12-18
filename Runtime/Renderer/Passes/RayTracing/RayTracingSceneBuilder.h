@@ -21,7 +21,8 @@ public:
     bool Initialize();
     void Release();
 
-    void BuildSceneAccelerationData(FRHICommandList& CommandList, FFrameResources& Resources, FScene* Scene, bool bNeedBindlessData, bool bRayQueryInUse);
+    /** @param bOpacityMicromapDebug When true no instance uses its micromaps, so the opacity micromap debug view's rays reach every micro-triangle */
+    void BuildSceneAccelerationData(FRHICommandList& CommandList, FFrameResources& Resources, FScene* Scene, bool bNeedBindlessData, bool bRayQueryInUse, bool bOpacityMicromapDebug);
     void ReleaseRayTracingResources(FScene* Scene);
 
 private:
@@ -34,11 +35,21 @@ private:
         uint64 NumUnknownMicroTriangles = 0;
     };
 
-    /** The mask state of the materials a mesh's micromaps were linked for, and its share of the scene's counts */
+    /** What the debug view reads of a sub-mesh's micromap */
+    struct FOpacityMicromapViews
+    {
+        FRHIShaderResourceViewRef Indices;
+        FRHIShaderResourceViewRef Entries;
+        FRHIShaderResourceViewRef Data;
+        uint32                    IndexFormat = 0;
+    };
+
+    /** The mask state of the materials a mesh's micromaps were linked for, its share of the scene's counts and its sub-meshes' views */
     struct FMeshOpacityMicromaps
     {
-        uint64                 MaterialsHash = 0;
-        FBakedOpacityMicromaps Totals;
+        uint64                        MaterialsHash = 0;
+        FBakedOpacityMicromaps        Totals;
+        TArray<FOpacityMicromapViews> SubMeshViews;
     };
 
     struct FPendingCacheWrite

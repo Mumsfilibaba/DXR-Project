@@ -17,6 +17,11 @@ struct FLinkedOpacityMicromap
     FRHIOpacityMicromapRef      Micromap;
     FRHIBufferRef               Indices;
     EOpacityMicromapIndexFormat IndexFormat              = EOpacityMicromapIndexFormat::uint32;
+
+    /** The buffers the micromap was built from, which shaders read to look states up */
+    FRHIBufferRef               Entries;
+    FRHIBufferRef               Data;
+
     uint32                      NumEntries               = 0;
     uint64                      DataSizeInBytes          = 0;
     uint64                      NumMicroTriangles        = 0;
