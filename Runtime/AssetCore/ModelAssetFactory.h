@@ -35,6 +35,12 @@ struct FModelImportSettings
     /** @brief A selection for each variant set by its name, which wins over the source's own, for formats with variant sets such as USD */
     TMap<FString, FString> VariantSelections;
 
+    /** @brief How many times subdivision surfaces are refined, from 1 to 6, where the source doesn't author a level of its own */
+    int32 SubdivisionLevel = 2;
+
+    /** @brief Import subdivision surfaces as their cages, unrefined */
+    bool bSubdivisionCages = false;
+
     /** @brief Compress the textures to the BCn format their use calls for */
     bool bCompressTextures = true;
 

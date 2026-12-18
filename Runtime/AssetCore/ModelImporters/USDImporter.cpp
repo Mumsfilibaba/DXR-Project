@@ -9,6 +9,7 @@
 #include "AssetCore/ModelImporters/MaterialXMaterials.h"
 #include "AssetCore/ModelImporters/USDImporter.h"
 #include "SourceFormats/NURBS.h"
+#include "SourceFormats/Subdivision.h"
 #include "SourceFormats/USD.h"
 #include "SourceFormats/USDPathExpression.h"
 #include "SourceFormats/USDSchemas.h"
@@ -924,11 +925,13 @@ class FUSDConverter : public FNonCopyable, public IImportFilePackages
     friend class FUSDMaterialXTextures;
 
 public:
-    FUSDConverter(const FUSDLayer& InStage, const FUSDCompositionInfo& InComposition, const FString& InFilename, EMeshImportFlags InFlags, FImportScene& InScene)
+    FUSDConverter(const FUSDLayer& InStage, const FUSDCompositionInfo& InComposition, const FString& InFilename, const FModelImportOptions& InOptions, FImportScene& InScene)
         : Stage(InStage)
         , Composition(InComposition)
         , Filename(InFilename)
-        , Flags(InFlags)
+        , Flags(InOptions.Flags)
+        , SubdivisionLevel(InOptions.SubdivisionLevel)
+        , bSubdivisionCages(InOptions.bSubdivisionCages)
         , Scene(InScene)
         , TextureFiles(InScene, this)
     {
@@ -3241,11 +3244,231 @@ private:
     }
 
     // A mesh's points, faces, normals and primvars, or for a gprim the mesh generated for it with the gprim's own primvars and bindings
+    // Refine a subdivision surface's cage to the settings' level in place: its points, faces, holes and material slots, and each texture
+    // coordinate set's UVs per refined face corner. False, with a warning, leaves the cage for a scheme that can't refine it, such as Loop
+    // with a face that isn't a triangle
+    bool Subdivide(const FString& Path, const FString& Scheme, const TArray<FString>& TexCoordNames, TArray<double>& InOutPoints, TArray<int32>& InOutCounts, TArray<int32>& InOutIndices, TArray<bool>& InOutHoles, TArray<int32>& InOutFaceSlots, TMap<FString, TArray<double>>& OutCornerTexCoords)
+    {
+        static const CHAR_T* const LinearTokens[] = { TEXT("none"), TEXT("cornersOnly"), TEXT("cornersPlus1"), TEXT("cornersPlus2"), TEXT("boundaries"), TEXT("all") };
+
+        FSubdivisionOptions Options;
+        Options.Scheme = Scheme == TEXT("loop") ? ESubdivisionScheme::Loop : Scheme == TEXT("bilinear") ? ESubdivisionScheme::Bilinear : ESubdivisionScheme::CatmullClark;
+        if (Scheme != TEXT("catmullClark") && Scheme != TEXT("loop") && Scheme != TEXT("bilinear"))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has the subdivision scheme '%s', which USD doesn't define, so it's refined as catmullClark"), *Path, *Scheme));
+        }
+
+        const FString Boundary = GetToken(Path + TEXT(".interpolateBoundary"), TEXT("edgeAndCorner"));
+        Options.Boundary = Boundary == TEXT("none") ? ESubdivisionBoundary::None : Boundary == TEXT("edgeOnly") ? ESubdivisionBoundary::EdgeOnly : ESubdivisionBoundary::EdgeAndCorner;
+
+        const FString Linear = GetToken(Path + TEXT(".faceVaryingLinearInterpolation"), TEXT("cornersPlus1"));
+        Options.FaceVaryingLinear = ESubdivisionFaceVaryingLinear::CornersPlus1;
+        for (int32 Index = 0; Index < 6; ++Index)
+        {
+            Options.FaceVaryingLinear = Linear == LinearTokens[Index] ? static_cast<ESubdivisionFaceVaryingLinear>(Index) : Options.FaceVaryingLinear;
+        }
+
+        Options.TriangleRule = GetToken(Path + TEXT(".triangleSubdivisionRule"), TEXT("catmullClark")) == TEXT("smooth") ? ESubdivisionTriangleRule::Smooth : ESubdivisionTriangleRule::CatmullClark;
+
+        // Faces with fewer than three corners aren't part of the surface
+        FSubdivisionCage Cage;
+        Cage.NumVertices = InOutPoints.Size() / 3;
+        TArray<int32> CageFaces;
+        TArray<int32> CageCornerStarts;
+        for (int32 Face = 0, Start = 0; Face < InOutCounts.Size(); Start += InOutCounts[Face], ++Face)
+        {
+            if (InOutCounts[Face] < 3)
+            {
+                continue;
+            }
+
+            if (InOutHoles[Face])
+            {
+                Cage.Holes.Add(CageFaces.Size());
+            }
+
+            CageFaces.Add(Face);
+            CageCornerStarts.Add(Start);
+            Cage.FaceVertexCounts.Add(InOutCounts[Face]);
+            for (int32 Corner = 0; Corner < InOutCounts[Face]; ++Corner)
+            {
+                Cage.FaceVertexIndices.Add(InOutIndices[Start + Corner]);
+            }
+        }
+
+        // Creases run along chains of vertices, with a sharpness for each chain or for each of its edges
+        const TArray<int32>  CreaseIndices     = GetInts(Path + TEXT(".creaseIndices"));
+        const TArray<int32>  CreaseLengths     = GetInts(Path + TEXT(".creaseLengths"));
+        const TArray<double> CreaseSharpnesses = GetDoubles(Path + TEXT(".creaseSharpnesses"));
+        int32 NumCreaseEdges = 0;
+        for (int32 Length : CreaseLengths)
+        {
+            NumCreaseEdges += Math::Max(Length - 1, 0);
+        }
+
+        const bool bPerCrease = CreaseSharpnesses.Size() == CreaseLengths.Size();
+        if (!CreaseLengths.IsEmpty() && !bPerCrease && CreaseSharpnesses.Size() != NumCreaseEdges)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has %d crease sharpnesses for %d creases of %d edges, so its creases are left out"), *Path, CreaseSharpnesses.Size(), CreaseLengths.Size(), NumCreaseEdges));
+        }
+        else
+        {
+            for (int32 Crease = 0, Start = 0, Edge = 0; Crease < CreaseLengths.Size(); Start += CreaseLengths[Crease], ++Crease)
+            {
+                for (int32 Index = 0; Index + 1 < CreaseLengths[Crease] && Start + Index + 1 < CreaseIndices.Size(); ++Index, ++Edge)
+                {
+                    Cage.CreaseEdges.Add(CreaseIndices[Start + Index]);
+                    Cage.CreaseEdges.Add(CreaseIndices[Start + Index + 1]);
+                    Cage.CreaseSharpnesses.Add(static_cast<float>(CreaseSharpnesses[bPerCrease ? Crease : Edge]));
+                }
+            }
+        }
+
+        Cage.Corners = GetInts(Path + TEXT(".cornerIndices"));
+        for (double Sharpness : GetDoubles(Path + TEXT(".cornerSharpnesses")))
+        {
+            Cage.CornerSharpnesses.Add(static_cast<float>(Sharpness));
+        }
+
+        FString Error;
+        FSubdivisionRefiner Refiner;
+        if (!Refiner.Create(Cage, Options, Error))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' can't be refined as a subdivision surface, so its cage is imported: %s"), *Path, *Error));
+            return false;
+        }
+
+        for (const FString& Warning : Refiner.GetWarnings())
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' %s"), *Path, *Warning));
+        }
+
+        // Face-varying texture coordinates refine as channels of the surface, split along their seams
+        TArray<FString> Channels;
+        for (const FString& Name : TexCoordNames)
+        {
+            const FUSDPrimvar Primvar = GetPrimvar(Path + TEXT(".primvars:") + Name, TEXT("constant"));
+            if (!Primvar.Values || Primvar.Interpolation != TEXT("faceVarying"))
+            {
+                continue;
+            }
+
+            TArray<int32> FaceValues;
+            for (int32 Face = 0; Face < CageFaces.Size(); ++Face)
+            {
+                for (int32 Corner = 0; Corner < Cage.FaceVertexCounts[Face]; ++Corner)
+                {
+                    FaceValues.Add(LookUp(Primvar, CageFaces[Face], 0, CageCornerStarts[Face] + Corner));
+                }
+            }
+
+            if (Refiner.AddFaceVaryingChannel(FaceValues, Primvar.Count, Error) < 0)
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has '%s' texture coordinates the surface can't refine, so they're left out: %s"), *Path, *Name, *Error));
+                continue;
+            }
+
+            Channels.Add(Name);
+        }
+
+        Refiner.Refine(SubdivisionLevel);
+
+        TArray<float> Source;
+        Source.Resize(InOutPoints.Size());
+        for (int32 Index = 0; Index < InOutPoints.Size(); ++Index)
+        {
+            Source[Index] = static_cast<float>(InOutPoints[Index]);
+        }
+
+        TArray<float> Refined;
+        Refiner.InterpolateVertex(Source.Data(), 3, Refined);
+
+        const TArray<int32>& Indices   = Refiner.GetFaceVertexIndices();
+        const TArray<int32>& BaseFaces = Refiner.GetBaseFaces();
+        TArray<int32> FaceStarts;
+        FaceStarts.Resize(Refiner.GetNumFaces());
+        for (int32 Face = 0, Start = 0; Face < Refiner.GetNumFaces(); Start += Refiner.GetFaceVertexCounts()[Face], ++Face)
+        {
+            FaceStarts[Face] = Start;
+        }
+
+        for (const FString& Name : TexCoordNames)
+        {
+            const FUSDPrimvar Primvar = GetPrimvar(Path + TEXT(".primvars:") + Name, TEXT("constant"));
+            const int32       Channel = Channels.Find(Name);
+            if (!Primvar.Values || (Primvar.Interpolation == TEXT("faceVarying") && Channel < 0))
+            {
+                continue;
+            }
+
+            // Each set's values as floats, refined as its interpolation says: through the channel, smoothly as the points, or linearly
+            const bool bPerPoint = Primvar.Interpolation == TEXT("vertex") || Primvar.Interpolation == TEXT("varying");
+            TArray<float> Values;
+            Values.Reset((Channel >= 0 ? Primvar.Count : bPerPoint ? Cage.NumVertices : 0) * 2, 0.0f);
+            for (int32 Value = 0; Value < Values.Size() / 2; ++Value)
+            {
+                const int32 Element = Channel >= 0 ? Value : LookUp(Primvar, 0, Value, 0);
+                for (int32 Component = 0; Component < 2 && Element >= 0; ++Component)
+                {
+                    Values[Value * 2 + Component] = static_cast<float>(USD::GetComponent(*Primvar.Values, Element * 2 + Component));
+                }
+            }
+
+            TArray<float> RefinedValues;
+            if (Channel >= 0)
+            {
+                Refiner.InterpolateFaceVarying(Channel, Values.Data(), 2, RefinedValues);
+            }
+            else if (Primvar.Interpolation == TEXT("vertex"))
+            {
+                Refiner.InterpolateVertex(Values.Data(), 2, RefinedValues);
+            }
+            else if (bPerPoint)
+            {
+                Refiner.InterpolateVarying(Values.Data(), 2, RefinedValues);
+            }
+
+            TArray<double>& Corners = OutCornerTexCoords.FindOrAdd(Name);
+            Corners.Reset(Indices.Size() * 2, 0.0);
+            for (int32 Face = 0; Face < Refiner.GetNumFaces(); ++Face)
+            {
+                for (int32 Corner = FaceStarts[Face]; Corner < FaceStarts[Face] + Refiner.GetFaceVertexCounts()[Face]; ++Corner)
+                {
+                    const int32 Element = Channel >= 0 ? Refiner.GetFaceVaryingIndices(Channel)[Corner] : bPerPoint ? Indices[Corner] : LookUp(Primvar, CageFaces[BaseFaces[Face]], 0, 0);
+                    for (int32 Component = 0; Component < 2 && Element >= 0; ++Component)
+                    {
+                        Corners[Corner * 2 + Component] = Channel >= 0 || bPerPoint ? RefinedValues[Element * 2 + Component] : USD::GetComponent(*Primvar.Values, Element * 2 + Component);
+                    }
+                }
+            }
+        }
+
+        InOutPoints.Resize(Refined.Size());
+        for (int32 Index = 0; Index < Refined.Size(); ++Index)
+        {
+            InOutPoints[Index] = Refined[Index];
+        }
+
+        TArray<int32> FaceSlots;
+        FaceSlots.Resize(Refiner.GetNumFaces());
+        InOutHoles.Resize(Refiner.GetNumFaces());
+        for (int32 Face = 0; Face < Refiner.GetNumFaces(); ++Face)
+        {
+            FaceSlots[Face]  = InOutFaceSlots[CageFaces[BaseFaces[Face]]];
+            InOutHoles[Face] = Refiner.IsHole(Face);
+        }
+
+        InOutFaceSlots = ::Move(FaceSlots);
+        InOutCounts    = Refiner.GetFaceVertexCounts();
+        InOutIndices   = Indices;
+        return true;
+    }
+
     bool ConvertMesh(const FString& Path, FImportNode& Node, FString& OutError, const FUSDGeneratedMesh* Generated = nullptr)
     {
         const FUSDValue*    PointValues = Generated ? nullptr : GetValue(Path + TEXT(".points"));
-        const TArray<int32> Counts      = Generated ? Generated->Counts : GetInts(Path + TEXT(".faceVertexCounts"));
-        const TArray<int32> Indices     = Generated ? Generated->Indices : GetInts(Path + TEXT(".faceVertexIndices"));
+        TArray<int32>       Counts      = Generated ? Generated->Counts : GetInts(Path + TEXT(".faceVertexCounts"));
+        TArray<int32>       Indices     = Generated ? Generated->Indices : GetInts(Path + TEXT(".faceVertexIndices"));
         if ((!Generated && !PointValues) || Counts.IsEmpty() || Indices.IsEmpty())
         {
             AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has no points or faces, so it's left out"), *Path));
@@ -3300,11 +3523,6 @@ private:
             }
         }
 
-        if (!Generated && GetToken(Path + TEXT(".subdivisionScheme"), TEXT("catmullClark")) != TEXT("none"))
-        {
-            ++NumSubdivisionMeshes;
-        }
-
         // Each face's material slot: the mesh's own binding, or that of a GeomSubset of the materialBind family it belongs to
         TArray<int32>   FaceSlots;
         TArray<FString> SlotMaterials;
@@ -3353,6 +3571,30 @@ private:
             SlotCoordinates.Add(Coordinates);
         }
 
+        // A subdivision surface refines to the settings' level with its texture coordinates; its normals, which USD ignores on one, come
+        // from the refined faces
+        TMap<FString, TArray<double>> CornerTexCoords;
+        bool bSubdivided = false;
+        const FString Scheme = Generated ? FString(TEXT("none")) : GetToken(Path + TEXT(".subdivisionScheme"), TEXT("catmullClark"));
+        if (Scheme != TEXT("none") && bSubdivisionCages)
+        {
+            ++NumSubdivisionCages;
+        }
+        else if (Scheme != TEXT("none"))
+        {
+            TArray<FString> TexCoordNames;
+            for (const FUSDCoordinates& Coordinates : SlotCoordinates)
+            {
+                const FString Name = Coordinates.Primvar.IsEmpty() ? FString(TEXT("st")) : Coordinates.Primvar;
+                if (!TexCoordNames.Contains(Name))
+                {
+                    TexCoordNames.Add(Name);
+                }
+            }
+
+            bSubdivided = Subdivide(Path, Scheme, TexCoordNames, Points, Counts, Indices, Holes, FaceSlots, CornerTexCoords);
+        }
+
         FUSDPrimvar Normals;
         if (Generated && Generated->Normals.Type != EUSDValueType::Invalid)
         {
@@ -3360,7 +3602,7 @@ private:
             Normals.Interpolation = Generated->NormalsInterpolation;
             Normals.Count         = USD::GetNumElements(Generated->Normals);
         }
-        else
+        else if (!bSubdivided)
         {
             Normals = GetPrimvar(Path + TEXT(".primvars:normals"), TEXT("constant"));
             if (!Normals.Values)
@@ -3373,7 +3615,7 @@ private:
         TArray<double> PointNormals;
         if (!Normals.Values)
         {
-            PointNormals.Reset(NumPoints * 3, 0.0);
+            PointNormals.Reset(Points.Size(), 0.0);
             int32 Start = 0;
             for (int32 Face = 0; Face < Counts.Size(); Start += Counts[Face], ++Face)
             {
@@ -3410,7 +3652,8 @@ private:
                 PointTexCoords = PointTexCoords ? PointTexCoords : Generated->PointTexCoords.Find(FString());
             }
 
-            const FUSDPrimvar TexCoords = PointTexCoords ? FUSDPrimvar() : GetPrimvar(Path + TEXT(".primvars:") + TexCoordName, TEXT("constant"));
+            const TArray<double>* RefinedTexCoords = bSubdivided ? CornerTexCoords.Find(TexCoordName) : nullptr;
+            const FUSDPrimvar     TexCoords        = PointTexCoords || bSubdivided ? FUSDPrimvar() : GetPrimvar(Path + TEXT(".primvars:") + TexCoordName, TEXT("constant"));
 
             FSubMesh SubMesh;
             SubMesh.BaseVertex    = static_cast<uint32>(Mesh.Vertices.Size());
@@ -3454,11 +3697,12 @@ private:
                         }
 
                         SourceVertex.Normal = ToEnginePoint(Normal, false);
-                        const int32 TexCoordElement = PointTexCoords ? Point : TexCoords.Values ? LookUp(TexCoords, Face, Point, Corner) : -1;
+                        const int32 TexCoordElement = PointTexCoords ? Point : RefinedTexCoords ? Corner : TexCoords.Values ? LookUp(TexCoords, Face, Point, Corner) : -1;
                         if (TexCoordElement >= 0)
                         {
-                            double U = PointTexCoords ? (*PointTexCoords)[Point * 2] : USD::GetComponent(*TexCoords.Values, TexCoordElement * 2);
-                            double V = PointTexCoords ? (*PointTexCoords)[Point * 2 + 1] : USD::GetComponent(*TexCoords.Values, TexCoordElement * 2 + 1);
+                            const TArray<double>* Direct = PointTexCoords ? PointTexCoords : RefinedTexCoords;
+                            double U = Direct ? (*Direct)[TexCoordElement * 2] : USD::GetComponent(*TexCoords.Values, TexCoordElement * 2);
+                            double V = Direct ? (*Direct)[TexCoordElement * 2 + 1] : USD::GetComponent(*TexCoords.Values, TexCoordElement * 2 + 1);
                             if (Coordinates.bTransformed)
                             {
                                 const double* const Transform = Coordinates.Transform;
@@ -4227,6 +4471,8 @@ private:
     const FUSDCompositionInfo& Composition;
     FString                    Filename;
     EMeshImportFlags           Flags;
+    int32                      SubdivisionLevel;
+    bool                       bSubdivisionCages;
     FImportScene&              Scene;
 
     FUSDMatrix UpRotation    = MakeIdentity();
@@ -4251,7 +4497,7 @@ private:
     int32 NumOtherGprims       = 0;
     int32 NumProxiesAndGuides  = 0;
     int32 NumInvisible         = 0;
-    int32 NumSubdivisionMeshes = 0;
+    int32 NumSubdivisionCages  = 0;
 
     /** @brief The prims being converted belong to a prototype, so they're imported whatever their specifier and never placed */
     bool bInPrototype = false;
@@ -4340,9 +4586,9 @@ bool FUSDConverter::Convert(FString& OutError)
         Scene.Warnings.Add(FString::Printf(TEXT("%d materials, such as '%s', wrap textures with %s, which the import doesn't keep yet, so they repeat"), Names.Size(), *Names[0], *Wrap));
     }
 
-    if (NumSubdivisionMeshes > 0)
+    if (NumSubdivisionCages > 0)
     {
-        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d subdivision surfaces, which a later step refines, so their cages are imported"), *Filename, NumSubdivisionMeshes));
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d subdivision surfaces imported as their cages, as the settings ask"), *Filename, NumSubdivisionCages));
     }
 
     return true;
@@ -4357,8 +4603,7 @@ bool FUSDImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
 
 bool FUSDImporter::ImportFromFile(const FStringView& InFilename, const FModelImportOptions& Options, FImportScene& OutScene, FString& OutError)
 {
-    const EMeshImportFlags Flags    = Options.Flags;
-    const FString          Filename = File::NormalizePath(FString(InFilename));
+    const FString Filename = File::NormalizePath(FString(InFilename));
     FUSDComposeOptions ComposeOptions;
     ComposeOptions.MaterialXLibrary = FMaterialXMaterialConverter::GetStandardLibrary();
     ComposeOptions.VariantSelections = Options.VariantSelections;
@@ -4378,7 +4623,7 @@ bool FUSDImporter::ImportFromFile(const FStringView& InFilename, const FModelImp
         AddWarningOnce(OutScene, Warning);
     }
 
-    FUSDConverter Converter(Stage, Composition, Filename, Flags, OutScene);
+    FUSDConverter Converter(Stage, Composition, Filename, Options, OutScene);
     if (!Converter.Convert(OutError))
     {
         OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Filename, *OutError);

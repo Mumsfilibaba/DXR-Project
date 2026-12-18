@@ -1351,6 +1351,70 @@ def Xform "Rig"
         TEST_EXPECT(Importer.MatchExtenstion(FStringView(FString(TEXT("a.usdc")))) && Importer.MatchExtenstion(FStringView(FString(TEXT("b.USD")))) && !Importer.MatchExtenstion(FStringView(FString(TEXT("c.fbx")))));
     }
 
+    TEST_SECTION(TEXT("Subdivision surfaces Blender wrote refine to the settings' level as its Subdivision modifier refines them, their UVs too"));
+    {
+        const FString Folder = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/Subdivision");
+        FJsonValue Expected;
+        TEST_EXPECT(Json::LoadFromFile(Folder + TEXT("/subdivision_blender_usd.json"), Expected) && Expected.Find(TEXT("meshes")));
+
+        FModelImportOptions Options;
+        Options.Flags            = EMeshImportFlags::None;
+        Options.SubdivisionLevel = 2;
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("/subdivision_blender.usda")), Options, Scene, Error) && Scene.Meshes.Size() == 2);
+        const FJsonValue* Meshes = Expected.Find(TEXT("meshes"));
+        for (int32 Index = 0; Meshes && Index < Meshes->Num(); ++Index)
+        {
+            const FJsonValue& Reference = (*Meshes)[Index];
+            const FMeshData*  Mesh      = nullptr;
+            for (const FMeshData& Candidate : Scene.Meshes)
+            {
+                Mesh = Candidate.Name == Reference.Find(TEXT("mesh"))->GetStringOr(TEXT("")) ? &Candidate : Mesh;
+            }
+
+            TEST_EXPECT(Mesh && Mesh->Indices.Size() == Reference.Find(TEXT("faces"))->GetInt64Or(0) * 6);
+            if (!Mesh)
+            {
+                continue;
+            }
+
+            // Each of Blender's face corners is a vertex here, Z-up turned Y-up and V flipped, and each vertex here one of its corners
+            const FJsonValue& Points  = *Reference.Find(TEXT("points"));
+            const FJsonValue& Corners = *Reference.Find(TEXT("corners"));
+            TArray<bool> Matched;
+            Matched.Reset(Mesh->Vertices.Size(), false);
+            int32 Unmatched = 0;
+            for (int32 Corner = 0; Corner < Corners.Num(); ++Corner)
+            {
+                const FJsonValue& Point = Points[static_cast<int32>(Corners[Corner][0].GetInt64Or(0))];
+                const FVector3 Position(static_cast<float>(Point[0].GetDoubleOr(0.0)), static_cast<float>(Point[2].GetDoubleOr(0.0)), static_cast<float>(-Point[1].GetDoubleOr(0.0)));
+                const FVector2 TexCoord(static_cast<float>(Corners[Corner][1].GetDoubleOr(0.0)), static_cast<float>(1.0 - Corners[Corner][2].GetDoubleOr(0.0)));
+                bool bFound = false;
+                for (int32 Vertex = 0; Vertex < Mesh->Vertices.Size(); ++Vertex)
+                {
+                    const FSourceVertex& Candidate = Mesh->Vertices[Vertex];
+                    if (IsNear(Candidate.Position.X, Position.X) && IsNear(Candidate.Position.Y, Position.Y) && IsNear(Candidate.Position.Z, Position.Z) && IsNear(Candidate.TexCoord.X, TexCoord.X) && IsNear(Candidate.TexCoord.Y, TexCoord.Y))
+                    {
+                        bFound           = true;
+                        Matched[Vertex] = true;
+                    }
+                }
+
+                Unmatched += bFound ? 0 : 1;
+            }
+
+            TEST_EXPECT(Unmatched == 0 && !Matched.Contains(false));
+        }
+
+        // Told to, the import keeps the cages: the cube's six quads and the tower's eight faces, its triangles as they are
+        Options.bSubdivisionCages = true;
+        FImportScene Cages;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("/subdivision_blender.usda")), Options, Cages, Error) && Cages.Meshes.Size() == 2);
+        TEST_EXPECT(Cages.Meshes.Size() == 2 && Cages.Meshes[0].Indices.Size() + Cages.Meshes[1].Indices.Size() == (6 * 2 + 4 * 2 + 4) * 3);
+        TEST_EXPECT(HasWarning(Cages, TEXT("imported as their cages")));
+    }
+
     File::DeleteDirectoryTree(Root);
     TEST_END();
 }

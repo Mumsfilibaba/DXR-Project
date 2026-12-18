@@ -29,6 +29,7 @@ static int32 RunSourceFormatsTests()
     RUN_TEST(TEXT("NURBS"), NURBS_Test());
     RUN_TEST(TEXT("XML"), XML_Test());
     RUN_TEST(TEXT("MaterialX"), MaterialX_Test());
+    RUN_TEST(TEXT("Subdivision"), Subdivision_Test());
 
     const int32 ExitCode = TestHarness::Report();
     TestHarness::Shutdown();

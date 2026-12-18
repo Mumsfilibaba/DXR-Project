@@ -35,6 +35,10 @@ struct FModelImportOptions
 
     /** @brief A selection for each variant set by its name, which wins over the source's own, for formats with variant sets such as USD */
     TMap<FString, FString> VariantSelections;
+
+    /** @brief How many times subdivision surfaces are refined where the source doesn't author a level, or their cages imported instead */
+    int32 SubdivisionLevel  = 2;
+    bool  bSubdivisionCages = false;
 };
 
 struct IModelImporter

@@ -1,0 +1,78 @@
+#usda 1.0
+(
+    defaultPrim = "root"
+    doc = "Blender v5.2.1 LTS"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "root" (
+    prepend apiSchemas = ["ColorSpaceAPI"]
+    customData = {
+        dictionary Blender = {
+            bool generated = 1
+        }
+    }
+)
+{
+    uniform token colorSpace:name = "lin_rec709_scene"
+
+    def Xform "CreasedCube"
+    {
+        custom string userProperties:blender:object_name = "CreasedCube"
+
+        def Mesh "CreasedCubeMesh" (
+            active = true
+        )
+        {
+            int[] cornerIndices = [6]
+            float[] cornerSharpnesses = [4.8999996]
+            int[] creaseIndices = [0, 1, 2, 3, 4, 5, 5, 6]
+            int[] creaseLengths = [2, 2, 2, 2]
+            float[] creaseSharpnesses = [10, 0.90000004, 2.5, 2.5]
+            float3[] extent = [(-1, -1, -1), (1, 1, 1)]
+            token faceVaryingLinearInterpolation = "boundaries"
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 1, 2, 6, 5, 2, 3, 7, 6, 3, 0, 4, 7]
+            token interpolateBoundary = "edgeOnly"
+            point3f[] points = [(-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1), (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1)]
+            texCoord2f[] primvars:st = [(0.25, 0), (0.25, 0.25), (0, 0.25), (0.5, 0), (0.5, 0.25), (0.5, 0.25), (0.75, 0.25), (0.5, 0.75), (0.25, 0.75), (0.25, 0.25), (0.25, 0.5), (0, 0.5), (0.5, 0.5), (0.5, 0.75), (0.75, 0.5), (0.5, 1), (0.25, 0.75), (0.25, 1), (0.25, 0.5)] (
+                interpolation = "faceVarying"
+            )
+            int[] primvars:st:indices = [0, 9, 5, 3, 10, 12, 13, 16, 1, 4, 12, 10, 4, 6, 14, 12, 7, 8, 17, 15, 9, 2, 11, 18]
+            uniform token subdivisionScheme = "catmullClark"
+            custom string userProperties:blender:data_name = "CreasedCubeMesh"
+        }
+    }
+
+    def Xform "Tower"
+    {
+        custom string userProperties:blender:object_name = "Tower"
+        float3 xformOp:rotateXYZ = (0, -0, 0)
+        float3 xformOp:scale = (1, 1, 1)
+        double3 xformOp:translate = (4, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+
+        def Mesh "TowerMesh" (
+            active = true
+        )
+        {
+            int[] creaseIndices = [4, 5]
+            int[] creaseLengths = [2]
+            float[] creaseSharpnesses = [3.6000001]
+            float3[] extent = [(-1, -1, 0), (1, 1, 2.5)]
+            token faceVaryingLinearInterpolation = "cornersPlus1"
+            int[] faceVertexCounts = [4, 4, 4, 4, 3, 3, 3, 3]
+            int[] faceVertexIndices = [0, 1, 5, 4, 1, 2, 6, 5, 2, 3, 7, 6, 3, 0, 4, 7, 4, 5, 8, 5, 6, 8, 6, 7, 8, 7, 4, 8]
+            token interpolateBoundary = "edgeAndCorner"
+            point3f[] points = [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0), (-1, -1, 1.5), (1, -1, 1.5), (1, 1, 1.5), (-1, 1, 1.5), (0, 0, 2.5)]
+            texCoord2f[] primvars:st = [(0.02, 0.02), (0.97, 0.02), (0.22, 0.02), (0.27, 0.02), (0.47, 0.02), (0.52, 0.02), (0.72, 0.02), (0.77, 0.02), (0.02, 0.22), (0.97, 0.22), (0.02, 0.27), (0.97, 0.27), (0.22, 0.22), (0.27, 0.22), (0.22, 0.27), (0.27, 0.27), (0.47, 0.22), (0.52, 0.22), (0.47, 0.27), (0.52, 0.27), (0.72, 0.22), (0.77, 0.22), (0.72, 0.27), (0.77, 0.27), (0.22, 0.47), (0.47, 0.47), (0.72, 0.47), (0.97, 0.47)] (
+                interpolation = "faceVarying"
+            )
+            int[] primvars:st:indices = [0, 2, 12, 8, 3, 4, 16, 13, 5, 6, 20, 17, 7, 1, 9, 21, 10, 14, 24, 15, 18, 25, 19, 22, 26, 23, 11, 27]
+            uniform token subdivisionScheme = "catmullClark"
+            custom string userProperties:blender:data_name = "TowerMesh"
+        }
+    }
+}
+

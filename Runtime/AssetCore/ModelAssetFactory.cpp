@@ -228,9 +228,22 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         !ReadBool(Value, TEXT("FindCompanionMaps"), Settings.bFindCompanionMaps, OutError) ||
         !ReadBool(Value, TEXT("KeepProxiesAndGuides"), Settings.bKeepProxiesAndGuides, OutError) ||
         !ReadBool(Value, TEXT("KeepInvisible"), Settings.bKeepInvisible, OutError) ||
+        !ReadBool(Value, TEXT("SubdivisionCages"), Settings.bSubdivisionCages, OutError) ||
         !ReadBool(Value, TEXT("CompressTextures"), Settings.bCompressTextures, OutError))
     {
         return false;
+    }
+
+    if (const FJsonValue* Level = Value.IsObject() ? Value.Find(TEXT("SubdivisionLevel")) : nullptr)
+    {
+        int64 LevelValue = 0;
+        if (!Level->TryGetInt64(LevelValue) || LevelValue < 1 || LevelValue > 6)
+        {
+            OutError = FString(TEXT("SubdivisionLevel isn't a level from 1 to 6"));
+            return false;
+        }
+
+        Settings.SubdivisionLevel = static_cast<int32>(LevelValue);
     }
 
     if (const FJsonValue* MaxResolution = Value.IsObject() ? Value.Find(TEXT("MaxTextureResolution")) : nullptr)
@@ -299,6 +312,8 @@ FJsonValue FModelAssetFactory::WriteSettings(const FModelImportSettings& Setting
     Value.AddMember(TEXT("KeepProxiesAndGuides"), FJsonValue(Settings.bKeepProxiesAndGuides));
     Value.AddMember(TEXT("KeepInvisible"), FJsonValue(Settings.bKeepInvisible));
     Value.AddMember(TEXT("VariantSelections"), ::Move(Selections));
+    Value.AddMember(TEXT("SubdivisionLevel"), FJsonValue(Settings.SubdivisionLevel));
+    Value.AddMember(TEXT("SubdivisionCages"), FJsonValue(Settings.bSubdivisionCages));
     Value.AddMember(TEXT("CompressTextures"), FJsonValue(Settings.bCompressTextures));
     Value.AddMember(TEXT("MaxTextureResolution"), FJsonValue(Settings.MaxTextureResolution));
     Value.AddMember(TEXT("BlendAsMask"), FJsonValue(Settings.bBlendAsMask));
@@ -480,6 +495,8 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     FModelImportOptions Options;
     Options.Flags             = Flags;
     Options.VariantSelections = Settings.VariantSelections;
+    Options.SubdivisionLevel  = Settings.SubdivisionLevel;
+    Options.bSubdivisionCages = Settings.bSubdivisionCages;
 
     FImportScene Scene;
     FString      ImportError;
