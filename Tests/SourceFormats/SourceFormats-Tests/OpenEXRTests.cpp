@@ -111,6 +111,20 @@ static float GetLargestDifference(const FEXRImage& First, const FEXRImage& Secon
     return Largest;
 }
 
+// Whether every channel of the first image holds exactly the values of the channel of that name in the second
+static bool HasSameValues(const FEXRImage& First, const FEXRImage& Second)
+{
+    for (const FEXRChannel& Channel : First.Header.Channels)
+    {
+        if (GetLargestDifference(First, Second, *Channel.Name) != 0.0f)
+        {
+            return false;
+        }
+    }
+
+    return !First.Header.Channels.IsEmpty();
+}
+
 static bool HasSameSamples(const FEXRImage& First, const FEXRImage& Second)
 {
     if (First.Levels.Size() != Second.Levels.Size())
@@ -283,13 +297,19 @@ public:
         Bytes.Add(static_cast<uint8>(Half.Encoded >> 8));
     }
 
-    void AddChannel(const ANSICHAR* Name, EEXRPixelType Type, int32 XSampling = 1, int32 YSampling = 1)
+    void AddChannel(const ANSICHAR* Name, EEXRPixelType Type, int32 XSampling = 1, int32 YSampling = 1, bool bLinear = false)
     {
         AppendString(ChannelList, Name);
         AppendInt(ChannelList, int32(Type));
-        ChannelList.Append({ 0, 0, 0, 0 });
+        ChannelList.Append({ static_cast<uint8>(bLinear ? 1 : 0), 0, 0, 0 });
         AppendInt(ChannelList, XSampling);
         AppendInt(ChannelList, YSampling);
+    }
+
+    /** @brief The compression the header names; the chunks given have to be compressed that way already */
+    void SetCompression(EEXRCompression InCompression)
+    {
+        Compression = InCompression;
     }
 
     TArray<uint8> Write(int32 MinX, int32 MinY, int32 MaxX, int32 MaxY, uint32 Flags, const TArray<TArray<uint8>>& Lines)
@@ -394,7 +414,7 @@ private:
         }
 
         AppendAttribute(File, "channels", "chlist", Channels);
-        AppendAttribute(File, "compression", "compression", { 0 });
+        AppendAttribute(File, "compression", "compression", { static_cast<uint8>(Compression) });
         AppendAttribute(File, "dataWindow", "box2i", Box);
         AppendAttribute(File, "displayWindow", "box2i", Box);
         AppendAttribute(File, "lineOrder", "lineOrder", { 0 });
@@ -407,7 +427,8 @@ private:
         return File;
     }
 
-    TArray<uint8> ChannelList;
+    TArray<uint8>   ChannelList;
+    EEXRCompression Compression = EEXRCompression::None;
 };
 
 static bool ReadBytes(const TArray<uint8>& Bytes, FEXRImage& OutImage, FString& OutError)
@@ -589,6 +610,92 @@ bool OpenEXR_Test()
         }
     }
 
+    TEST_SECTION(TEXT("PXR24 keeps halves exactly and floats to their top 24 bits, as OpenEXR decodes them"));
+    {
+        for (const CHAR_T* Name : { TEXT("rgba_half"), TEXT("bw_half"), TEXT("noise_half") })
+        {
+            FEXRImage Uncompressed;
+            FEXRImage Compressed;
+            FString   Error;
+            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("%s_none.exr"), Name), Uncompressed, Error) && ReadFixture(*FString::Printf(TEXT("%s_pxr24.exr"), Name), Compressed, Error));
+            TEST_EXPECT(Compressed.Header.Compression == EEXRCompression::PXR24 && HasSameSamples(Uncompressed, Compressed));
+        }
+
+        // Each *_openexr.exr is OpenEXR's own decode of the fixture, written by decode_with_openexr.py
+        for (const CHAR_T* Name : { TEXT("rgba_float_pxr24"), TEXT("noise_float_pxr24") })
+        {
+            FEXRImage Ours;
+            FEXRImage Theirs;
+            FString   Error;
+            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("%s.exr"), Name), Ours, Error) && ReadFixture(*FString::Printf(TEXT("%s_openexr.exr"), Name), Theirs, Error));
+            TEST_EXPECT(HasSameValues(Ours, Theirs));
+        }
+
+        // A float keeps 15 of its 23 mantissa bits, rounded, so it moves by at most 2^-16 of itself
+        FEXRImage Uncompressed;
+        FEXRImage Compressed;
+        FString   Error;
+        TEST_EXPECT(ReadFixture(TEXT("noise_float_none.exr"), Uncompressed, Error) && ReadFixture(TEXT("noise_float_pxr24.exr"), Compressed, Error));
+        for (const CHAR_T* Channel : { TEXT("R"), TEXT("G"), TEXT("B"), TEXT("A") })
+        {
+            TArray<float> Values;
+            TArray<float> Originals;
+            OpenEXR::GetChannelFloats(Compressed, OpenEXR::FindChannel(Compressed, FString(Channel)), Values);
+            OpenEXR::GetChannelFloats(Uncompressed, OpenEXR::FindChannel(Uncompressed, FString(Channel)), Originals);
+            TEST_EXPECT(Values.Size() == Originals.Size() && !Values.IsEmpty());
+
+            bool bClose = true;
+            for (int32 Index = 0; Index < Math::Min(Values.Size(), Originals.Size()); ++Index)
+            {
+                bClose = bClose && Math::Abs(Values[Index] - Originals[Index]) <= Math::Abs(Originals[Index]) / 65536.0f;
+            }
+
+            TEST_EXPECT(bClose);
+        }
+    }
+
+    TEST_SECTION(TEXT("B44 and B44A decode as OpenEXR does, partial blocks and B44A's flat blocks included"));
+    {
+        for (const CHAR_T* Name : { TEXT("rgba_half_b44"), TEXT("rgba_half_b44a"), TEXT("noise_half_b44"), TEXT("noise_half_b44a"), TEXT("bw_half_b44a") })
+        {
+            FEXRImage Ours;
+            FEXRImage Theirs;
+            FString   Error;
+            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("%s.exr"), Name), Ours, Error) && ReadFixture(*FString::Printf(TEXT("%s_openexr.exr"), Name), Theirs, Error));
+            TEST_EXPECT(HasSameValues(Ours, Theirs));
+        }
+
+        // B44 keeps each block within a few steps of its values, and the gradients here stay well within 1%
+        FEXRImage Uncompressed;
+        FEXRImage Lossy;
+        FString   Error;
+        TEST_EXPECT(ReadFixture(TEXT("rgba_half_none.exr"), Uncompressed, Error) && ReadFixture(TEXT("rgba_half_b44.exr"), Lossy, Error));
+        TEST_EXPECT(GetLargestDifference(Lossy, Uncompressed, TEXT("R")) < 0.01f && GetLargestDifference(Lossy, Uncompressed, TEXT("G")) < 0.01f);
+    }
+
+    TEST_SECTION(TEXT("A B44A flat block in a channel marked linear comes back through OpenEXR's log curve, and stays as stored in another"));
+    {
+        // Each 4 x 1 channel is one flat block holding e as a half, 0x4170, in B44's sortable order with its sign bit set
+        FEXRWriter Writer;
+        Writer.SetCompression(EEXRCompression::B44A);
+        Writer.AddChannel("L", EEXRPixelType::Half, 1, 1, true);
+        Writer.AddChannel("N", EEXRPixelType::Half);
+
+        TArray<TArray<uint8>> Chunks;
+        Chunks.Emplace() = { 0xC1, 0x70, 0xFC, 0xC1, 0x70, 0xFC };
+
+        FEXRImage Image;
+        FString   Error;
+        TEST_EXPECT(ReadBytes(Writer.Write(0, 0, 3, 0, 0, Chunks), Image, Error) && Error.IsEmpty());
+
+        TArray<float> Linear;
+        TArray<float> Stored;
+        OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(TEXT("L"))), Linear);
+        OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(TEXT("N"))), Stored);
+        TEST_EXPECT(Linear.Size() == 4 && Linear[0] == 8.0f && Linear[3] == 8.0f && Image.Header.Channels[0].bLinear);
+        TEST_EXPECT(Stored.Size() == 4 && Stored[0] == 2.71875f && Stored[3] == 2.71875f);
+    }
+
     TEST_SECTION(TEXT("Tiled files hold every level OpenEXR wrote, with one level or mipmaps rounding down or up, in every lossless codec"));
     {
         // 69 x 37 halves to 34 x 18, 17 x 9, 8 x 4, 4 x 2, 2 x 1 and 1 x 1 rounding down, and to 35 x 19, 18 x 10, 9 x 5, 5 x 3, 3 x 2, 2 x 1
@@ -686,8 +793,7 @@ bool OpenEXR_Test()
     {
         FEXRImage Image;
         FString   Error;
-        TEST_EXPECT(!ReadFixture(TEXT("rgba_half_pxr24.exr"), Image, Error) && Error.Contains(TEXT("PXR24")));
-        TEST_EXPECT(!ReadFixture(TEXT("rgba_half_b44.exr"), Image, Error) && Error.Contains(TEXT("B44")));
+        TEST_EXPECT(!ReadFixture(TEXT("rgba_half_htj2k.exr"), Image, Error) && Error.Contains(TEXT("HTJ2K32")));
     }
 
     TEST_SECTION(TEXT("Luminance, unsigned and subsampled channels in a data window away from the origin"));

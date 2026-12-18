@@ -49,20 +49,22 @@ static int32 GetLinesPerChunk(EEXRCompression Compression)
     switch (Compression)
     {
         case EEXRCompression::ZIP:
-        case EEXRCompression::PXR24: return 16;
+        case EEXRCompression::PXR24:    return 16;
         case EEXRCompression::PIZ:
         case EEXRCompression::B44:
         case EEXRCompression::B44A:
-        case EEXRCompression::DWAA:  return 32;
-        case EEXRCompression::DWAB:  return 256;
-        default:                     return 1;
+        case EEXRCompression::DWAA:
+        case EEXRCompression::HTJ2K32:  return 32;
+        case EEXRCompression::DWAB:
+        case EEXRCompression::HTJ2K256:
+        case EEXRCompression::LJ2K:     return 256;
+        default:                        return 1;
     }
 }
 
 static bool IsDecoded(EEXRCompression Compression)
 {
-    return Compression == EEXRCompression::None || Compression == EEXRCompression::RLE || Compression == EEXRCompression::ZIPS || Compression == EEXRCompression::ZIP ||
-        Compression == EEXRCompression::PIZ || Compression == EEXRCompression::DWAA || Compression == EEXRCompression::DWAB;
+    return Compression <= EEXRCompression::DWAB;
 }
 
 static int32 GetPixelSize(EEXRPixelType Type)
@@ -295,6 +297,13 @@ static bool DecompressChunk(EEXRCompression Compression, const FEXRChunkLines& L
 
         case EEXRCompression::PIZ:
             return EXRCodecs::DecompressPIZ(Lines, Packed, PackedSize, Output, OutputSize);
+
+        case EEXRCompression::PXR24:
+            return EXRCodecs::DecompressPXR24(Lines, Packed, PackedSize, Output, OutputSize);
+
+        case EEXRCompression::B44:
+        case EEXRCompression::B44A:
+            return EXRCodecs::DecompressB44(Lines, Packed, PackedSize, Output, OutputSize);
 
         case EEXRCompression::DWAA:
         case EEXRCompression::DWAB:
@@ -743,16 +752,20 @@ const CHAR_T* OpenEXR::GetCompressionName(EEXRCompression Compression)
 {
     switch (Compression)
     {
-        case EEXRCompression::None:  return TEXT("no");
-        case EEXRCompression::RLE:   return TEXT("RLE");
-        case EEXRCompression::ZIPS:  return TEXT("ZIPS");
-        case EEXRCompression::ZIP:   return TEXT("ZIP");
-        case EEXRCompression::PIZ:   return TEXT("PIZ");
-        case EEXRCompression::PXR24: return TEXT("PXR24");
-        case EEXRCompression::B44:   return TEXT("B44");
-        case EEXRCompression::B44A:  return TEXT("B44A");
-        case EEXRCompression::DWAA:  return TEXT("DWAA");
-        case EEXRCompression::DWAB:  return TEXT("DWAB");
-        default:                     return TEXT("an unknown");
+        case EEXRCompression::None:     return TEXT("no");
+        case EEXRCompression::RLE:      return TEXT("RLE");
+        case EEXRCompression::ZIPS:     return TEXT("ZIPS");
+        case EEXRCompression::ZIP:      return TEXT("ZIP");
+        case EEXRCompression::PIZ:      return TEXT("PIZ");
+        case EEXRCompression::PXR24:    return TEXT("PXR24");
+        case EEXRCompression::B44:      return TEXT("B44");
+        case EEXRCompression::B44A:     return TEXT("B44A");
+        case EEXRCompression::DWAA:     return TEXT("DWAA");
+        case EEXRCompression::DWAB:     return TEXT("DWAB");
+        case EEXRCompression::HTJ2K256: return TEXT("HTJ2K256");
+        case EEXRCompression::HTJ2K32:  return TEXT("HTJ2K32");
+        case EEXRCompression::LJ2K:     return TEXT("LJ2K");
+        case EEXRCompression::ZSTD:     return TEXT("ZSTD");
+        default:                        return TEXT("an unknown");
     }
 }

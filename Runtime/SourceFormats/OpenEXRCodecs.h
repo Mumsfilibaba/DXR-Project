@@ -29,4 +29,10 @@ struct EXRCodecs
 
     /** @brief Undo DWAA or DWAB: the lossy channels' DCT blocks and the others' zlib or run-length data, back into the chunk's lines */
     static bool DecompressDWA(const FEXRChunkLines& Lines, const uint8* Packed, uint64 PackedSize, uint8* Output, uint64 OutputSize);
+
+    /** @brief Undo PXR24: zlib, then each line's channels from their byte planes of differences, floats from their top 24 bits */
+    static bool DecompressPXR24(const FEXRChunkLines& Lines, const uint8* Packed, uint64 PackedSize, uint8* Output, uint64 OutputSize);
+
+    /** @brief Undo B44 or B44A: each half channel's 4x4 blocks and the other channels as stored, back into the chunk's lines */
+    static bool DecompressB44(const FEXRChunkLines& Lines, const uint8* Packed, uint64 PackedSize, uint8* Output, uint64 OutputSize);
 };

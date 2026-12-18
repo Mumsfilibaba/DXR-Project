@@ -20,8 +20,12 @@ enum class EEXRCompression : uint8
     PXR24 = 5,
     B44   = 6,
     B44A  = 7,
-    DWAA  = 8,
-    DWAB  = 9,
+    DWAA     = 8,
+    DWAB     = 9,
+    HTJ2K256 = 10,
+    HTJ2K32  = 11,
+    LJ2K     = 12,
+    ZSTD     = 13,
 };
 
 enum class EEXRLineOrder : uint8
