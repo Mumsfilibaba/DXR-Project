@@ -20,6 +20,12 @@ static void VulkanUpdateAccelerationStructureMemoryStat(uint64& Tracked, uint64 
     Tracked = NewSize;
 }
 
+static void VulkanUpdateOpacityMicromapMemoryStat(uint64& Tracked, uint64 NewSize)
+{
+    STAT_ADD(STAT_RHI_OpacityMicromapMemory, static_cast<int64>(NewSize) - static_cast<int64>(Tracked));
+    VulkanUpdateAccelerationStructureMemoryStat(Tracked, NewSize);
+}
+
 #if VK_KHR_opacity_micromap
 static VkOpacityMicromapFormatKHR ConvertOpacityMicromapFormat(EOpacityMicromapFormat Format)
 {
@@ -811,6 +817,7 @@ FVulkanOpacityMicromapRHI::FVulkanOpacityMicromapRHI(FVulkanDevice* InDevice, co
     , DebugName()
 #endif
 {
+    STAT_ADD(STAT_RHI_OpacityMicromapCount, 1);
 }
 
 FVulkanOpacityMicromapRHI::~FVulkanOpacityMicromapRHI()
@@ -821,7 +828,8 @@ FVulkanOpacityMicromapRHI::~FVulkanOpacityMicromapRHI()
         AccelerationStructure = VK_NULL_HANDLE;
     }
 
-    VulkanUpdateAccelerationStructureMemoryStat(TrackedMicromapMemory, 0);
+    STAT_SUBTRACT(STAT_RHI_OpacityMicromapCount, 1);
+    VulkanUpdateOpacityMicromapMemoryStat(TrackedMicromapMemory, 0);
 }
 
 void* FVulkanOpacityMicromapRHI::GetRHINativeResource() const
@@ -891,7 +899,7 @@ bool FVulkanOpacityMicromapRHI::AllocateMicromapStorage(uint64 Size)
     }
 
     DeviceAddress = MicromapLocation.GetDeviceAddress();
-    VulkanUpdateAccelerationStructureMemoryStat(TrackedMicromapMemory, MicromapLocation.GetSize());
+    VulkanUpdateOpacityMicromapMemoryStat(TrackedMicromapMemory, MicromapLocation.GetSize());
     return true;
 #else
     UNREFERENCED_VARIABLE(Size);

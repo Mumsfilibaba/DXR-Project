@@ -260,9 +260,11 @@ bool FMesh::IsRayTracingReady() const
 
 FRHIGeometryAccelerationStructureDesc FMesh::GetRayTracingGeometryDesc() const
 {
-    const EAccelerationStructureBuildFlags Flags = HasRayTracingOpacityMicromaps()
-        ? EAccelerationStructureBuildFlags::AllowCompaction | EAccelerationStructureBuildFlags::AllowDisableOpacityMicromaps
-        : EAccelerationStructureBuildFlags::AllowCompaction;
+    // Mesh structures are built once and never updated, so they favour tracing speed over build speed
+    const EAccelerationStructureBuildFlags StaticFlags = EAccelerationStructureBuildFlags::AllowCompaction | EAccelerationStructureBuildFlags::PreferFastTrace;
+    const EAccelerationStructureBuildFlags Flags       = HasRayTracingOpacityMicromaps()
+        ? StaticFlags | EAccelerationStructureBuildFlags::AllowDisableOpacityMicromaps
+        : StaticFlags;
 
     FRHIGeometryAccelerationStructureDesc GeometryDesc(GetPositionBuffer(), VertexCount, IndexBuffer.Get(), IndexCount, IndexFormat, Flags);
     GeometryDesc.Segments    = RayTracingSegments.Data();

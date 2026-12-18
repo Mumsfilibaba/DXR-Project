@@ -200,6 +200,8 @@ RHI_API void RHI::DumpCapabilities()
     LOG_INFO("[RHI] Tessellation                              : %s", YesNo(RHI::bSupportsTessellation));
     LOG_INFO("[RHI]   Max Patch Control Points                : %u", RHI::MaxPatchControlPoints);
     LOG_INFO("[RHI] SV_RenderTargetArrayIndex from VS         : %s", YesNo(RHI::bSupportRenderTargetArrayIndexFromVertexShader));
+    LOG_INFO("[RHI] Conservative Rasterization                : %s", YesNo(RHI::bSupportsConservativeRasterization));
+    LOG_INFO("[RHI] Pixel Shader UAVs                         : %s", YesNo(RHI::bSupportsPixelShaderUnorderedAccess));
     LOG_INFO("[RHI] Bindless                                  : %s", YesNo(RHI::bSupportsBindless));
 
     // -------------------------------------------------------------------------------------------

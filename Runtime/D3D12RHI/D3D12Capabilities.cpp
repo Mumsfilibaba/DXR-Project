@@ -1013,6 +1013,8 @@ bool FD3D12DeviceRHI::InitializeDeviceFeatureSupport()
 
     RHI::bSupportsDynamicDepthBias           = GD3D12SupportDynamicDepthBias;
     RHI::bSupportsDepthBoundsTest            = GD3D12DepthBoundsTestSupported;
+    RHI::bSupportsConservativeRasterization  = GD3D12ConservativeRasterizationTier != D3D12_CONSERVATIVE_RASTERIZATION_TIER_NOT_SUPPORTED;
+    RHI::bSupportsPixelShaderUnorderedAccess = true;
     RHI::bSupportsStreamOutput               = true;
     RHI::bSupportsTimestampQueries           = true;
     RHI::bSupportsPipelineStatisticsQueries  = true;

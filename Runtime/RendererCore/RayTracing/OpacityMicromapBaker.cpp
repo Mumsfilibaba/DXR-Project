@@ -1,0 +1,996 @@
+#include "Core/Containers/BitArray.h"
+#include "Core/Misc/OutputDeviceManager.h"
+#include "Core/Templates/TypeHash.h"
+#include "RHI/RHI.h"
+#include "RHI/RHICommandList.h"
+#include "RendererCore/Shaders/ShaderCache.h"
+#include "RendererCore/RayTracing/OpacityMicromapBaker.h"
+
+class FOpacityMicromapBakeComputeCS
+{
+    DECLARE_SHADER_TYPE(FOpacityMicromapBakeComputeCS, EShaderStage::Compute);
+
+    using FPermutation = TShaderPermutation<>;
+};
+
+IMPLEMENT_SHADER_TYPE(FOpacityMicromapBakeComputeCS, TEXT("Shaders/OpacityMicromapBakeCompute.hlsl"), TEXT("Main"), EShaderModel::SM_6_2);
+
+class FOpacityMicromapBakeRasterSetupCS
+{
+    DECLARE_SHADER_TYPE(FOpacityMicromapBakeRasterSetupCS, EShaderStage::Compute);
+
+    using FPermutation = TShaderPermutation<>;
+};
+
+IMPLEMENT_SHADER_TYPE(FOpacityMicromapBakeRasterSetupCS, TEXT("Shaders/OpacityMicromapBakeRaster.hlsl"), TEXT("Setup"), EShaderModel::SM_6_2);
+
+class FOpacityMicromapBakeRasterVS
+{
+    DECLARE_SHADER_TYPE(FOpacityMicromapBakeRasterVS, EShaderStage::Vertex);
+
+    using FPermutation = TShaderPermutation<>;
+};
+
+IMPLEMENT_SHADER_TYPE(FOpacityMicromapBakeRasterVS, TEXT("Shaders/OpacityMicromapBakeRaster.hlsl"), TEXT("RasterVS"), EShaderModel::SM_6_2);
+
+class FOpacityMicromapBakeRasterPS
+{
+    DECLARE_SHADER_TYPE(FOpacityMicromapBakeRasterPS, EShaderStage::Pixel);
+
+    using FPermutation = TShaderPermutation<>;
+};
+
+IMPLEMENT_SHADER_TYPE(FOpacityMicromapBakeRasterPS, TEXT("Shaders/OpacityMicromapBakeRaster.hlsl"), TEXT("RasterPS"), EShaderModel::SM_6_2);
+
+class FOpacityMicromapBakeRasterResolveCS
+{
+    DECLARE_SHADER_TYPE(FOpacityMicromapBakeRasterResolveCS, EShaderStage::Compute);
+
+    using FPermutation = TShaderPermutation<>;
+};
+
+IMPLEMENT_SHADER_TYPE(FOpacityMicromapBakeRasterResolveCS, TEXT("Shaders/OpacityMicromapBakeRaster.hlsl"), TEXT("Resolve"), EShaderModel::SM_6_2);
+
+struct FOpacityMicromapBakeConstants
+{
+    uint32 FirstIndex;
+    uint32 NumTriangles;
+    uint32 TriangleOffset;
+    uint32 MaxSubdivisionLevel;
+    uint32 TextureSize[2];
+    uint32 WordsPerTriangle;
+    float  OpacityFactor;
+    float  Cutoff;
+    float  TexelsPerMicroTriangle;
+    uint32 Channel;
+    uint32 bInvert;
+    uint32 AddressModeU;
+    uint32 AddressModeV;
+    uint32 Level;
+    uint32 LevelListOffset;
+    float  ViewportSize;
+    float  RasterWrapPeriod;
+};
+
+// Matches RAY_TRACING_ALPHA_CUTOFF, the cutoff of the alpha test the micromaps stand in for
+static constexpr float  AlphaCutoff                = 0.5f;
+static constexpr uint32 MaxSubdivisionLevel        = 6;
+static constexpr uint32 MaxThreadGroupsPerDispatch = 65535;
+static constexpr uint32 MaxSixteenBitEntries       = 0xFFFC;
+
+// The raster bake's viewport, in texel cells, and the period micro-triangles are wrapped by to keep their place on the texel grid inside it
+static constexpr uint32 RasterViewportSize = 16384;
+static constexpr uint32 RasterWrapPeriod   = 8192;
+
+static_assert(sizeof(FRHIDrawIndirectParameters) == 16 && OFFSETOF(FRHIDrawIndirectParameters, InstanceCount) == 4,
+    "OpacityMicromapBakeRaster.hlsl's RASTER_DRAW_ARGUMENTS_* defines use this layout");
+
+static constexpr uint8 TransparentState        = 0;
+static constexpr uint8 OpaqueState             = 1;
+static constexpr uint8 UnknownTransparentState = 2;
+static constexpr uint8 UnknownOpaqueState      = 3;
+
+// OpacityMicromapBake.hlsli's packing: 2-bit states, 16 to a word, and each triangle's level above the bits of the states it holds
+static constexpr uint32 MicroTrianglesPerWord = 16;
+static constexpr uint32 LevelShift            = 8;
+static constexpr uint32 LevelMask             = 0xF;
+
+template<typename ShaderType>
+static bool CreateComputePipeline(FRHIComputeShaderRef& OutShader, FRHIComputePipelineStateRef& OutPipeline)
+{
+    const CHAR_T* ShaderName = ShaderType::GetStaticType().GetName();
+
+    OutShader = FShaderCache::Get().GetShader<ShaderType>();
+    if (!OutShader)
+    {
+        LOG_ERROR("[FOpacityMicromapBaker]: Failed to create compute shader %s", ShaderName);
+        return false;
+    }
+
+    FRHIComputePipelineStateDesc PipelineDesc;
+    PipelineDesc.Shader = OutShader.Get();
+
+    OutPipeline = RHI::CreateComputePipelineState(PipelineDesc);
+    if (!OutPipeline)
+    {
+        LOG_ERROR("[FOpacityMicromapBaker]: Failed to create the pipeline of %s", ShaderName);
+        return false;
+    }
+
+    OutPipeline->SetDebugName(ShaderName);
+    return true;
+}
+
+static_assert(static_cast<uint32>(ESamplerMode::Wrap) == 1 && static_cast<uint32>(ESamplerMode::Mirror) == 2 && static_cast<uint32>(ESamplerMode::Clamp) == 3,
+    "OpacityMicromapBake.hlsli's OPACITY_ADDRESS_* defines use these ESamplerMode values");
+
+// The address modes the bake shaders model, which they read by their ESamplerMode values
+static bool IsAddressModeModelled(ESamplerMode SamplerMode)
+{
+    switch (SamplerMode)
+    {
+        case ESamplerMode::Wrap:
+        case ESamplerMode::Mirror:
+        case ESamplerMode::Clamp:
+            return true;
+
+        default:
+            return false;
+    }
+}
+
+static void DispatchPerTriangle(FRHICommandList& CommandList, FRHIComputeShader* Shader, FOpacityMicromapBakeConstants Constants)
+{
+    for (uint32 TriangleOffset = 0; TriangleOffset < Constants.NumTriangles; TriangleOffset += MaxThreadGroupsPerDispatch)
+    {
+        Constants.TriangleOffset = TriangleOffset;
+        CommandList.SetShaderConstants(Shader, &Constants, sizeof(Constants) / sizeof(uint32));
+        CommandList.Dispatch(Math::Min(Constants.NumTriangles - TriangleOffset, MaxThreadGroupsPerDispatch), 1, 1);
+    }
+}
+
+static uint32 GetNumMicroTriangles(uint32 SubdivisionLevel)
+{
+    return 1u << (2 * SubdivisionLevel);
+}
+
+static uint32 GetBitsPerMicroTriangle(EOpacityMicromapFormat Format)
+{
+    return Format == EOpacityMicromapFormat::OC1_2State ? 1 : 2;
+}
+
+static uint32 GetBytesPerEntry(EOpacityMicromapFormat Format, uint32 SubdivisionLevel)
+{
+    return Math::Max<uint32>(GetNumMicroTriangles(SubdivisionLevel) * GetBitsPerMicroTriangle(Format) / 8, 1);
+}
+
+static bool IsOpaqueLike(uint8 State)
+{
+    return State == OpaqueState || State == UnknownOpaqueState;
+}
+
+static uint8 PromoteState(uint8 State, const FOpacityMicromapBakeSettings& Settings)
+{
+    if (Settings.Format != EOpacityMicromapFormat::OC1_2State || State <= OpaqueState)
+    {
+        return State;
+    }
+
+    switch (Settings.UnknownPromotion)
+    {
+        case EOpacityMicromapUnknownPromotion::ForceOpaque:      return OpaqueState;
+        case EOpacityMicromapUnknownPromotion::ForceTransparent: return TransparentState;
+        default:                                                 return State == UnknownOpaqueState ? OpaqueState : TransparentState;
+    }
+}
+
+// A coarser micro-triangle covers its four children, so it keeps their state when they agree and is unknown, or promoted, otherwise
+static uint8 MergeStates(const uint8* Children, const FOpacityMicromapBakeSettings& Settings)
+{
+    if (Children[0] == Children[1] && Children[0] == Children[2] && Children[0] == Children[3])
+    {
+        return Children[0];
+    }
+
+    const uint32 NumOpaqueLike = (IsOpaqueLike(Children[0]) ? 1 : 0) + (IsOpaqueLike(Children[1]) ? 1 : 0) + (IsOpaqueLike(Children[2]) ? 1 : 0) + (IsOpaqueLike(Children[3]) ? 1 : 0);
+    return PromoteState(NumOpaqueLike >= 2 ? UnknownOpaqueState : UnknownTransparentState, Settings);
+}
+
+static int32 GetSpecialIndex(uint8 State)
+{
+    switch (State)
+    {
+        case TransparentState:        return static_cast<int32>(EOpacityMicromapSpecialIndex::FullyTransparent);
+        case OpaqueState:             return static_cast<int32>(EOpacityMicromapSpecialIndex::FullyOpaque);
+        case UnknownTransparentState: return static_cast<int32>(EOpacityMicromapSpecialIndex::FullyUnknownTransparent);
+        default:                      return static_cast<int32>(EOpacityMicromapSpecialIndex::FullyUnknownOpaque);
+    }
+}
+
+static FRHIBufferRef CreateOutputBuffer(uint64 SizeInBytes, FRHIUnorderedAccessViewRef& OutUnorderedAccessView)
+{
+    const EBufferFlags Flags = EBufferFlags::Default | EBufferFlags::UnorderedAccessBuffer | EBufferFlags::CopySource;
+
+    FRHIBufferRef Buffer = RHI::CreateBuffer(FRHIBufferDesc(Flags, sizeof(uint32), SizeInBytes), ERHIResourceState::UnorderedAccess, nullptr);
+    if (Buffer)
+    {
+        const uint32 NumWords = static_cast<uint32>(SizeInBytes / sizeof(uint32));
+        OutUnorderedAccessView = RHI::CreateUnorderedAccessView(Buffer.Get(), FRHIUnorderedAccessViewDesc::CreateBuffer(0, NumWords, EBufferViewType::ByteAddress));
+    }
+
+    return OutUnorderedAccessView ? Buffer : nullptr;
+}
+
+// The packing works on a byte, four 2-bit states, at a time, through tables built from PromoteState and MergeStates
+struct FStateByteTables
+{
+    uint8 Promoted[256];
+    uint8 Merged[256];
+    uint8 EvenBits[256];
+    uint8 NumUnknown[256];
+};
+
+static void BuildStateByteTables(const FOpacityMicromapBakeSettings& Settings, FStateByteTables& OutTables)
+{
+    for (uint32 Byte = 0; Byte < 256; ++Byte)
+    {
+        uint8 States[4];
+        uint8 Promoted   = 0;
+        uint8 EvenBits   = 0;
+        uint8 NumUnknown = 0;
+
+        for (uint32 Index = 0; Index < 4; ++Index)
+        {
+            States[Index] = static_cast<uint8>((Byte >> (Index * 2)) & 3u);
+            Promoted     |= static_cast<uint8>(PromoteState(States[Index], Settings) << (Index * 2));
+            EvenBits     |= static_cast<uint8>((States[Index] & 1u) << Index);
+            NumUnknown   += States[Index] >= UnknownTransparentState ? 1 : 0;
+        }
+
+        OutTables.Promoted[Byte]   = Promoted;
+        OutTables.Merged[Byte]     = MergeStates(States, Settings);
+        OutTables.EvenBits[Byte]   = EvenBits;
+        OutTables.NumUnknown[Byte] = NumUnknown;
+    }
+}
+
+static uint32 GetNumStateBytes(uint32 SubdivisionLevel)
+{
+    return GetBytesPerEntry(EOpacityMicromapFormat::OC1_4State, SubdivisionLevel);
+}
+
+static uint8 GetFirstState(const TBitArray<uint8>& States, uint32 ByteOffset)
+{
+    return States.Data()[ByteOffset] & 3u;
+}
+
+static bool IsUniform(const TBitArray<uint8>& States, uint32 ByteOffset, uint32 SubdivisionLevel)
+{
+    if (SubdivisionLevel == 0)
+    {
+        return true;
+    }
+
+    const uint8* Bytes         = States.Data() + ByteOffset;
+    const uint8  Pattern       = static_cast<uint8>(GetFirstState(States, ByteOffset) * 0x55u);
+    const uint32 NumStateBytes = GetNumStateBytes(SubdivisionLevel);
+
+    for (uint32 Index = 0; Index < NumStateBytes; ++Index)
+    {
+        if (Bytes[Index] != Pattern)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// The four children of a parent share a byte, since the order nests
+static void LowerSubdivisionLevel(TBitArray<uint8>& States, uint32 ByteOffset, uint32 SubdivisionLevel, const FStateByteTables& Tables)
+{
+    uint8*       Bytes      = States.Data() + ByteOffset;
+    const uint32 NumParents = GetNumMicroTriangles(SubdivisionLevel - 1);
+
+    if (NumParents == 1)
+    {
+        Bytes[0] = Tables.Merged[Bytes[0]];
+        return;
+    }
+
+    for (uint32 Index = 0; Index < NumParents / 4; ++Index)
+    {
+        const uint8* Children = Bytes + Index * 4;
+        Bytes[Index] = static_cast<uint8>(Tables.Merged[Children[0]] | (Tables.Merged[Children[1]] << 2) | (Tables.Merged[Children[2]] << 4) | (Tables.Merged[Children[3]] << 6));
+    }
+}
+
+// The 2-state format keeps each promoted state's low bit
+static void WriteEntryData(const TBitArray<uint8>& States, uint32 ByteOffset, uint32 SubdivisionLevel, EOpacityMicromapFormat Format, const FStateByteTables& Tables, TBitArray<uint8>& OutPacked)
+{
+    const uint8* Bytes         = States.Data() + ByteOffset;
+    const uint32 NumStateBytes = GetNumStateBytes(SubdivisionLevel);
+    const uint32 BytesPerEntry = GetBytesPerEntry(Format, SubdivisionLevel);
+
+    OutPacked.Resize(static_cast<int32>(BytesPerEntry * 8));
+    uint8* Packed = OutPacked.Data();
+
+    if (Format == EOpacityMicromapFormat::OC1_4State)
+    {
+        Memory::Memcpy(Packed, Bytes, BytesPerEntry);
+        return;
+    }
+
+    for (uint32 Index = 0; Index < BytesPerEntry; ++Index)
+    {
+        const uint8 Low  = Bytes[Index * 2];
+        const uint8 High = Index * 2 + 1 < NumStateBytes ? Bytes[Index * 2 + 1] : 0;
+        Packed[Index] = static_cast<uint8>(Tables.EvenBits[Low] | (Tables.EvenBits[High] << 4));
+    }
+}
+
+// Turns the classified micro-triangles of a sub-mesh into its entries, data and per-triangle indices
+static void PackBakeResult(const uint8* Data, const uint32* GPUStates, uint32 NumTriangles, uint32 WordsPerTriangle, const FOpacityMicromapBakeSettings& Settings, FOpacityMicromapBakeResult& OutResult)
+{
+    FStateByteTables Tables;
+    BuildStateByteTables(Settings, Tables);
+
+    TArray<uint32> Levels;
+    TArray<uint32> Offsets;
+    Levels.Reserve(static_cast<int32>(NumTriangles));
+    Offsets.Reserve(static_cast<int32>(NumTriangles));
+
+    uint32 NumBytes = 0;
+    for (uint32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
+    {
+        const uint32 Level = (GPUStates[Triangle] >> LevelShift) & LevelMask;
+        Levels.Add(Level);
+        Offsets.Add(NumBytes);
+        NumBytes += GetNumStateBytes(Level);
+    }
+
+    // The bake shaders always write 4-state data, which stays 4-state while packing, its unknowns promoted in the 2-state format
+    TBitArray<uint8> States;
+    States.Resize(static_cast<int32>(NumBytes * 8));
+
+    for (uint32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
+    {
+        const uint8* TriangleData  = Data + uint64(Triangle) * WordsPerTriangle * sizeof(uint32);
+        const uint32 NumStateBytes = GetNumStateBytes(Levels[Triangle]);
+        uint8*       Bytes         = States.Data() + Offsets[Triangle];
+
+        if (Settings.Format == EOpacityMicromapFormat::OC1_4State)
+        {
+            Memory::Memcpy(Bytes, TriangleData, NumStateBytes);
+            continue;
+        }
+
+        for (uint32 Index = 0; Index < NumStateBytes; ++Index)
+        {
+            Bytes[Index] = Tables.Promoted[TriangleData[Index]];
+        }
+    }
+
+    TBitArray<uint32> Uniform(static_cast<int32>(NumTriangles), false);
+    uint32            NumNonUniform[MaxSubdivisionLevel + 1] = {};
+
+    for (uint32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
+    {
+        if (IsUniform(States, Offsets[Triangle], Levels[Triangle]))
+        {
+            Uniform.AssignBit(static_cast<int32>(Triangle), true);
+        }
+        else
+        {
+            ++NumNonUniform[Levels[Triangle]];
+        }
+    }
+
+    // Over the size limit, the finest triangles step down a level until it fits
+    while (Settings.MaxDataSizeInBytes > 0)
+    {
+        uint64 DataSize = 0;
+        uint32 MaxLevel = 0;
+
+        for (uint32 Level = 0; Level <= MaxSubdivisionLevel; ++Level)
+        {
+            if (NumNonUniform[Level] > 0)
+            {
+                DataSize += uint64(NumNonUniform[Level]) * GetBytesPerEntry(Settings.Format, Level);
+                MaxLevel  = Level;
+            }
+        }
+
+        if (DataSize <= Settings.MaxDataSizeInBytes || MaxLevel == 0)
+        {
+            break;
+        }
+
+        for (uint32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
+        {
+            if (Levels[Triangle] != MaxLevel)
+            {
+                continue;
+            }
+
+            Levels[Triangle] = MaxLevel - 1;
+            if (Uniform[static_cast<int32>(Triangle)])
+            {
+                continue;
+            }
+
+            LowerSubdivisionLevel(States, Offsets[Triangle], MaxLevel, Tables);
+            --NumNonUniform[MaxLevel];
+
+            if (IsUniform(States, Offsets[Triangle], MaxLevel - 1))
+            {
+                Uniform.AssignBit(static_cast<int32>(Triangle), true);
+            }
+            else
+            {
+                ++NumNonUniform[MaxLevel - 1];
+            }
+        }
+    }
+
+    struct FUniqueEntry
+    {
+        uint32 Level      = 0;
+        uint32 DataOffset = 0;
+    };
+
+    TArray<FUniqueEntry> UniqueEntries;
+    TArray<uint8>        UniqueData;
+    TMap<uint64, int32>  EntriesByHash;
+    TBitArray<uint8>     Packed;
+
+    OutResult.Format = Settings.Format;
+    OutResult.Indices.Reserve(static_cast<int32>(NumTriangles));
+
+    // Triangles whose micro-triangles came out the same share an entry, which covers triangles with the same UVs
+    for (uint32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
+    {
+        const uint32 Level             = Levels[Triangle];
+        const uint32 NumMicroTriangles = GetNumMicroTriangles(Level);
+        const uint32 ByteOffset        = Offsets[Triangle];
+
+        OutResult.NumMicroTriangles += NumMicroTriangles;
+
+        if (Uniform[static_cast<int32>(Triangle)])
+        {
+            const uint8 State = GetFirstState(States, ByteOffset);
+            OutResult.NumUnknownMicroTriangles += State >= UnknownTransparentState ? NumMicroTriangles : 0;
+            OutResult.Indices.Add(GetSpecialIndex(State));
+            continue;
+        }
+
+        const uint8* Bytes         = States.Data() + ByteOffset;
+        const uint32 NumStateBytes = GetNumStateBytes(Level);
+
+        for (uint32 Index = 0; Index < NumStateBytes; ++Index)
+        {
+            OutResult.NumUnknownMicroTriangles += Tables.NumUnknown[Bytes[Index]];
+        }
+
+        const uint32 BytesPerEntry = GetBytesPerEntry(Settings.Format, Level);
+        WriteEntryData(States, ByteOffset, Level, Settings.Format, Tables, Packed);
+
+        const uint64 Hash  = HashBytes(Packed.Data(), BytesPerEntry);
+        const int32* Found = EntriesByHash.Find(Hash);
+
+        if (Found && UniqueEntries[*Found].Level == Level &&
+            Memory::Memcmp(UniqueData.Data() + UniqueEntries[*Found].DataOffset, Packed.Data(), BytesPerEntry) == 0)
+        {
+            OutResult.Indices.Add(*Found);
+            continue;
+        }
+
+        const int32 Entry = UniqueEntries.Size();
+
+        FUniqueEntry& UniqueEntry = UniqueEntries.Emplace();
+        UniqueEntry.Level      = Level;
+        UniqueEntry.DataOffset = static_cast<uint32>(UniqueData.Size());
+
+        UniqueData.Append(Packed.Data(), static_cast<int32>(BytesPerEntry));
+        OutResult.Indices.Add(Entry);
+
+        if (!Found)
+        {
+            EntriesByHash.Add(Hash, Entry);
+        }
+    }
+
+    // Entries go from the finest level down, so each one's data starts aligned to its own size
+    TArray<int32> Remap(UniqueEntries.Size(), 0);
+    for (uint32 Level = MaxSubdivisionLevel + 1; Level-- > 0;)
+    {
+        const uint32 BytesPerEntry = GetBytesPerEntry(Settings.Format, Level);
+        for (int32 Entry = 0; Entry < UniqueEntries.Size(); ++Entry)
+        {
+            if (UniqueEntries[Entry].Level == Level)
+            {
+                Remap[Entry] = OutResult.Entries.Size();
+                OutResult.Entries.Emplace(static_cast<uint32>(OutResult.Data.Size()), static_cast<uint16>(Level), Settings.Format);
+                OutResult.Data.Append(UniqueData.Data() + UniqueEntries[Entry].DataOffset, static_cast<int32>(BytesPerEntry));
+            }
+        }
+    }
+
+    for (int32& Index : OutResult.Indices)
+    {
+        Index = Index >= 0 ? Remap[Index] : Index;
+    }
+
+    OutResult.bBaked = true;
+}
+
+bool FOpacityMicromapBaker::CreateOpacityMicromap(
+    const FOpacityMicromapBakeResult& Result,
+    FRHIOpacityMicromapRef&           OutOpacityMicromap,
+    FRHIBufferRef&                    OutIndexBuffer,
+    EOpacityMicromapIndexFormat&      OutIndexFormat)
+{
+    const EBufferFlags InputFlags = EBufferFlags::Default | EBufferFlags::RayTracingBuildInput;
+
+    // Special indices are the last values of either width, so 16-bit indices hold all but the last four of their range
+    if (static_cast<uint32>(Result.Entries.Size()) <= MaxSixteenBitEntries)
+    {
+        TArray<uint16> Indices;
+        Indices.Reserve(Result.Indices.Size() + 1);
+        for (const int32 Index : Result.Indices)
+        {
+            Indices.Add(static_cast<uint16>(static_cast<int16>(Index)));
+        }
+
+        // Buffers are sized in whole words
+        if (Indices.Size() % 2 != 0)
+        {
+            Indices.Add(0);
+        }
+
+        OutIndexFormat = EOpacityMicromapIndexFormat::uint16;
+        OutIndexBuffer = RHI::CreateBuffer(FRHIBufferDesc(InputFlags, sizeof(uint16), uint64(Indices.Size()) * sizeof(uint16)), ERHIResourceState::Common, Indices.Data());
+    }
+    else
+    {
+        OutIndexFormat = EOpacityMicromapIndexFormat::uint32;
+        OutIndexBuffer = RHI::CreateBuffer(FRHIBufferDesc(InputFlags, sizeof(int32), uint64(Result.Indices.Size()) * sizeof(int32)), ERHIResourceState::Common, Result.Indices.Data());
+    }
+
+    if (!OutIndexBuffer)
+    {
+        return false;
+    }
+
+    OutIndexBuffer->SetDebugName(TEXT("RayTracing Opacity Micromap Indices"));
+
+    OutOpacityMicromap = nullptr;
+    if (Result.Entries.IsEmpty())
+    {
+        return true;
+    }
+
+    // Buffers are sized in whole words, so the data is padded to one
+    TArray<uint8> PaddedData(Result.Data.Data(), Result.Data.Size());
+    PaddedData.Resize(static_cast<int32>(Math::AlignUp<uint32>(static_cast<uint32>(Result.Data.Size()), sizeof(uint32))));
+
+    TArray<FRHIOpacityMicromapHistogramEntry> Histogram;
+    for (const FRHIOpacityMicromapTriangleDesc& Entry : Result.Entries)
+    {
+        FRHIOpacityMicromapHistogramEntry* Existing = nullptr;
+        for (FRHIOpacityMicromapHistogramEntry& HistogramEntry : Histogram)
+        {
+            Existing = HistogramEntry.SubdivisionLevel == Entry.SubdivisionLevel ? &HistogramEntry : Existing;
+        }
+
+        if (!Existing)
+        {
+            Existing = &Histogram.Emplace();
+            Existing->SubdivisionLevel = Entry.SubdivisionLevel;
+            Existing->Format           = Result.Format;
+        }
+
+        ++Existing->Count;
+    }
+
+    const uint32 NumEntries = static_cast<uint32>(Result.Entries.Size());
+
+    FRHIBufferRef DescriptorBuffer = RHI::CreateBuffer(FRHIBufferDesc::CreateStructuredBuffer(sizeof(FRHIOpacityMicromapTriangleDesc), NumEntries, InputFlags), ERHIResourceState::Common, Result.Entries.Data());
+    FRHIBufferRef DataBuffer       = RHI::CreateBuffer(FRHIBufferDesc(InputFlags, sizeof(uint32), PaddedData.Size()), ERHIResourceState::Common, PaddedData.Data());
+
+    if (!DescriptorBuffer || !DataBuffer)
+    {
+        return false;
+    }
+
+    FRHIOpacityMicromapBuildDesc BuildDesc;
+    BuildDesc.OMMDescriptorBuffer            = DescriptorBuffer.Get();
+    BuildDesc.OpacityMicroTriangleDataBuffer = DataBuffer.Get();
+    BuildDesc.HistogramEntries               = Histogram;
+    BuildDesc.NumOpacityMicromaps            = NumEntries;
+
+    const uint32 FinestLevel = Result.Entries[0].SubdivisionLevel;
+
+    OutOpacityMicromap = RHI::CreateOpacityMicromap(FRHIOpacityMicromapDesc(Result.Format, FinestLevel, BuildDesc, EAccelerationStructureBuildFlags::PreferFastTrace));
+    if (!OutOpacityMicromap)
+    {
+        return false;
+    }
+
+    OutOpacityMicromap->SetDebugName(TEXT("RayTracing Opacity Micromap"));
+    return true;
+}
+
+FOpacityMicromapBaker::FOpacityMicromapBaker()
+    : ComputeShader()
+    , ComputePipeline()
+    , RasterSetupShader()
+    , RasterSetupPipeline()
+    , RasterResolveShader()
+    , RasterResolvePipeline()
+    , RasterVertexShader()
+    , RasterPixelShader()
+    , RasterRasterizerState()
+    , RasterDepthStencilState()
+    , RasterBlendState()
+    , RasterPipeline()
+{
+}
+
+FOpacityMicromapBaker::~FOpacityMicromapBaker()
+{
+    Release();
+}
+
+bool FOpacityMicromapBaker::Initialize()
+{
+    if (!CreateComputePipeline<FOpacityMicromapBakeComputeCS>(ComputeShader, ComputePipeline))
+    {
+        return false;
+    }
+
+    if (RHI::bSupportsConservativeRasterization && RHI::bSupportsPixelShaderUnorderedAccess && RHI::bSupportsDrawIndirect && !CreateRasterPipeline())
+    {
+        LOG_WARNING("[FOpacityMicromapBaker]: Failed to create the raster bake, so raster bakes run in compute");
+    }
+
+    return true;
+}
+
+void FOpacityMicromapBaker::Release()
+{
+    ComputePipeline.Reset();
+    ComputeShader.Reset();
+    RasterSetupPipeline.Reset();
+    RasterSetupShader.Reset();
+    RasterResolvePipeline.Reset();
+    RasterResolveShader.Reset();
+    RasterPipeline.Reset();
+    RasterVertexShader.Reset();
+    RasterPixelShader.Reset();
+    RasterRasterizerState.Reset();
+    RasterDepthStencilState.Reset();
+    RasterBlendState.Reset();
+}
+
+bool FOpacityMicromapBaker::Bake(
+    const FOpacityMicromapBakeGeometry&                  Geometry,
+    const TArrayView<const FOpacityMicromapBakeRequest>& Requests,
+    const FOpacityMicromapBakeSettings&                  Settings,
+    TArray<FOpacityMicromapBakeResult>&                  OutResults)
+{
+    OutResults.Clear();
+
+    if (!ComputePipeline || Requests.IsEmpty() || !Geometry.VertexAttributes || !Geometry.Indices)
+    {
+        return false;
+    }
+
+    FRHIShaderResourceViewRef AttributesView = RHI::CreateShaderResourceView(Geometry.VertexAttributes, FRHIShaderResourceViewDesc::CreateBuffer(0, Geometry.NumVertices));
+    FRHIShaderResourceViewRef IndicesView    = RHI::CreateShaderResourceView(Geometry.Indices, FRHIShaderResourceViewDesc::CreateBuffer(0, Geometry.NumIndices, EBufferViewType::ByteAddress));
+
+    if (!AttributesView || !IndicesView)
+    {
+        return false;
+    }
+
+    struct FPendingReadback
+    {
+        uint32         NumTriangles = 0;
+        FRHIBufferRef  DataReadback;
+        FRHIBufferRef  StatesReadback;
+        FRasterBuffers RasterBuffers;
+    };
+
+    const uint32 MaxLevel         = Math::Min(Settings.MaxSubdivisionLevel, MaxSubdivisionLevel);
+    const uint32 WordsPerTriangle = Math::Max<uint32>(GetNumMicroTriangles(MaxLevel) / MicroTrianglesPerWord, 1);
+    const bool   bRaster          = Settings.Mode == EOpacityMicromapBakeMode::Raster && RasterPipeline;
+
+    FRHICommandList          CommandList;
+    TArray<FPendingReadback> Readbacks;
+    TArray<FRHIBufferRef>    Outputs;
+
+    for (const FOpacityMicromapBakeRequest& Request : Requests)
+    {
+        FPendingReadback& Readback = Readbacks.Emplace();
+
+        const FOpacityMicromapBakeMask& Mask         = Request.Mask;
+        FRHIShaderResourceView*         TextureView  = Mask.Texture ? Mask.Texture->GetShaderResourceView() : nullptr;
+        const uint32                    NumTriangles = Request.NumTriangles;
+
+        if (!TextureView || NumTriangles == 0 || !IsAddressModeModelled(Mask.AddressU) || !IsAddressModeModelled(Mask.AddressV))
+        {
+            continue;
+        }
+
+        const uint64 DataSize   = uint64(NumTriangles) * WordsPerTriangle * sizeof(uint32);
+        const uint64 StatesSize = uint64(NumTriangles) * sizeof(uint32);
+
+        FRHIUnorderedAccessViewRef DataView;
+        FRHIUnorderedAccessViewRef StatesView;
+
+        FRHIBufferRef DataBuffer     = CreateOutputBuffer(DataSize, DataView);
+        FRHIBufferRef StatesBuffer   = CreateOutputBuffer(StatesSize, StatesView);
+        FRHIBufferRef DataReadback   = RHI::CreateBuffer(FRHIBufferDesc::CreateReadbackBuffer(DataSize), ERHIResourceState::CopyDest, nullptr);
+        FRHIBufferRef StatesReadback = RHI::CreateBuffer(FRHIBufferDesc::CreateReadbackBuffer(StatesSize), ERHIResourceState::CopyDest, nullptr);
+
+        if (!DataBuffer || !StatesBuffer || !DataReadback || !StatesReadback)
+        {
+            return false;
+        }
+
+        FOpacityMicromapBakeConstants Constants = {};
+        Constants.FirstIndex             = Request.FirstIndex;
+        Constants.NumTriangles           = NumTriangles;
+        Constants.MaxSubdivisionLevel    = MaxLevel;
+        Constants.TextureSize[0]         = static_cast<uint32>(Mask.Texture->GetDesc().Extent.X);
+        Constants.TextureSize[1]         = static_cast<uint32>(Mask.Texture->GetDesc().Extent.Y);
+        Constants.WordsPerTriangle       = WordsPerTriangle;
+        Constants.OpacityFactor          = Mask.OpacityFactor;
+        Constants.Cutoff                 = AlphaCutoff;
+        Constants.TexelsPerMicroTriangle = Settings.TexelsPerMicroTriangle;
+        Constants.Channel                = Mask.Channel;
+        Constants.bInvert                = Mask.bInvert ? 1 : 0;
+        Constants.AddressModeU           = static_cast<uint32>(Mask.AddressU);
+        Constants.AddressModeV           = static_cast<uint32>(Mask.AddressV);
+        Constants.ViewportSize           = float(RasterViewportSize);
+        Constants.RasterWrapPeriod       = float(RasterWrapPeriod);
+
+        if (bRaster)
+        {
+            if (!RecordRasterBake(CommandList, Constants, AttributesView.Get(), IndicesView.Get(), TextureView, DataView.Get(), StatesBuffer.Get(), StatesView.Get(), Readback.RasterBuffers))
+            {
+                return false;
+            }
+        }
+        else
+        {
+            CommandList.SetComputePipelineState(ComputePipeline.Get());
+            CommandList.SetShaderResourceView(ComputeShader.Get(), AttributesView.Get(), 0);
+            CommandList.SetShaderResourceView(ComputeShader.Get(), IndicesView.Get(), 1);
+            CommandList.SetShaderResourceView(ComputeShader.Get(), TextureView, 2);
+            CommandList.SetUnorderedAccessView(ComputeShader.Get(), DataView.Get(), 0);
+            CommandList.SetUnorderedAccessView(ComputeShader.Get(), StatesView.Get(), 1);
+            DispatchPerTriangle(CommandList, ComputeShader.Get(), Constants);
+        }
+
+        const FRHITransitionBarrierDesc ToCopySource[] =
+        {
+            FRHITransitionBarrierDesc::CreateBuffer(DataBuffer.Get(), ERHIResourceState::UnorderedAccess, ERHIResourceState::CopySource),
+            FRHITransitionBarrierDesc::CreateBuffer(StatesBuffer.Get(), ERHIResourceState::UnorderedAccess, ERHIResourceState::CopySource),
+        };
+
+        CommandList.TransitionBarrier(ToCopySource);
+        CommandList.CopyBuffer(DataReadback.Get(), DataBuffer.Get(), FRHIBufferCopyDesc(0, 0, DataSize));
+        CommandList.CopyBuffer(StatesReadback.Get(), StatesBuffer.Get(), FRHIBufferCopyDesc(0, 0, StatesSize));
+
+        Readback.NumTriangles   = NumTriangles;
+        Readback.DataReadback   = ::Move(DataReadback);
+        Readback.StatesReadback = ::Move(StatesReadback);
+
+        Outputs.Add(::Move(DataBuffer));
+        Outputs.Add(::Move(StatesBuffer));
+    }
+
+    FRHIFenceRef Fence = RHI::CreateFence();
+    if (!Fence)
+    {
+        return false;
+    }
+
+    CommandList.WriteFence(Fence.Get());
+
+    FRHICommandListExecutor::Get().ExecuteCommandList(CommandList);
+    FRHICommandListExecutor::Get().WaitForCommands();
+
+    if (!Fence->Wait())
+    {
+        return false;
+    }
+
+    for (const FPendingReadback& Readback : Readbacks)
+    {
+        FOpacityMicromapBakeResult& Result = OutResults.Emplace();
+        if (Readback.NumTriangles == 0)
+        {
+            continue;
+        }
+
+        const uint64  DataSize   = uint64(Readback.NumTriangles) * WordsPerTriangle * sizeof(uint32);
+        const uint64  StatesSize = uint64(Readback.NumTriangles) * sizeof(uint32);
+        const uint8*  Data       = static_cast<const uint8*>(Readback.DataReadback->Map(0, DataSize));
+        const uint32* States     = static_cast<const uint32*>(Readback.StatesReadback->Map(0, StatesSize));
+
+        if (Data && States)
+        {
+            PackBakeResult(Data, States, Readback.NumTriangles, WordsPerTriangle, Settings, Result);
+        }
+
+        if (Data)
+        {
+            Readback.DataReadback->Unmap(0, DataSize);
+        }
+
+        if (States)
+        {
+            Readback.StatesReadback->Unmap(0, StatesSize);
+        }
+    }
+
+    return true;
+}
+
+bool FOpacityMicromapBaker::CreateRasterPipeline()
+{
+    if (!CreateComputePipeline<FOpacityMicromapBakeRasterSetupCS>(RasterSetupShader, RasterSetupPipeline) ||
+        !CreateComputePipeline<FOpacityMicromapBakeRasterResolveCS>(RasterResolveShader, RasterResolvePipeline))
+    {
+        return false;
+    }
+
+    RasterVertexShader = FShaderCache::Get().GetShader<FOpacityMicromapBakeRasterVS>();
+    RasterPixelShader  = FShaderCache::Get().GetShader<FOpacityMicromapBakeRasterPS>();
+    if (!RasterVertexShader || !RasterPixelShader)
+    {
+        return false;
+    }
+
+    FRHIRasterizerStateDesc RasterizerDesc;
+    RasterizerDesc.CullMode                  = ECullMode::None;
+    RasterizerDesc.bDepthClipEnable          = false;
+    RasterizerDesc.bEnableConservativeRaster = true;
+
+    FRHIDepthStencilStateDesc DepthStencilDesc;
+    DepthStencilDesc.DepthFunc         = EComparisonFunc::Always;
+    DepthStencilDesc.bDepthEnable      = false;
+    DepthStencilDesc.bDepthWriteEnable = false;
+
+    RasterRasterizerState   = RHI::CreateRasterizerState(RasterizerDesc);
+    RasterDepthStencilState = RHI::CreateDepthStencilState(DepthStencilDesc);
+    RasterBlendState        = RHI::CreateBlendState(FRHIBlendStateDesc());
+    if (!RasterRasterizerState || !RasterDepthStencilState || !RasterBlendState)
+    {
+        return false;
+    }
+
+    FRHIGraphicsPipelineStateDesc PipelineDesc;
+    PipelineDesc.VertexShader      = RasterVertexShader.Get();
+    PipelineDesc.PixelShader       = RasterPixelShader.Get();
+    PipelineDesc.RasterizerState   = RasterRasterizerState.Get();
+    PipelineDesc.DepthStencilState = RasterDepthStencilState.Get();
+    PipelineDesc.BlendState        = RasterBlendState.Get();
+    PipelineDesc.PrimitiveTopology = EPrimitiveTopology::TriangleList;
+
+    RasterPipeline = RHI::CreateGraphicsPipelineState(PipelineDesc);
+    if (!RasterPipeline)
+    {
+        return false;
+    }
+
+    RasterPipeline->SetDebugName(TEXT("FOpacityMicromapBakeRaster"));
+    return true;
+}
+
+bool FOpacityMicromapBaker::RecordRasterBake(
+    FRHICommandList&                     CommandList,
+    const FOpacityMicromapBakeConstants& Constants,
+    FRHIShaderResourceView*              AttributesView,
+    FRHIShaderResourceView*              IndicesView,
+    FRHIShaderResourceView*              TextureView,
+    FRHIUnorderedAccessView*             DataView,
+    FRHIBuffer*                          StatesBuffer,
+    FRHIUnorderedAccessView*             StatesView,
+    FRasterBuffers&                      OutBuffers)
+{
+    // A list of triangles per level, as long as the request in case every triangle lands on one level
+    const uint32 NumLevelEntries = (Constants.MaxSubdivisionLevel + 1) * Constants.NumTriangles;
+    const uint32 NumFlagWords    = Constants.NumTriangles * Constants.WordsPerTriangle;
+
+    FRHIDrawIndirectParameters Arguments[MaxSubdivisionLevel + 1];
+    for (uint32 Level = 0; Level <= MaxSubdivisionLevel; ++Level)
+    {
+        Arguments[Level].VertexCountPerInstance = 3 * GetNumMicroTriangles(Level);
+    }
+
+    const EBufferFlags ListFlags      = EBufferFlags::Default | EBufferFlags::UnorderedAccessBuffer | EBufferFlags::ShaderResourceBuffer;
+    const EBufferFlags ArgumentsFlags = EBufferFlags::Default | EBufferFlags::UnorderedAccessBuffer | EBufferFlags::IndirectArguments | EBufferFlags::CopyDest;
+    const EBufferFlags FlagsFlags     = EBufferFlags::Default | EBufferFlags::UnorderedAccessBuffer;
+
+    OutBuffers.LevelLists        = RHI::CreateBuffer(FRHIBufferDesc(ListFlags, sizeof(uint32), uint64(NumLevelEntries) * sizeof(uint32)), ERHIResourceState::UnorderedAccess, nullptr);
+    OutBuffers.IndirectArguments = RHI::CreateBuffer(FRHIBufferDesc(ArgumentsFlags, sizeof(uint32), sizeof(Arguments)), ERHIResourceState::CopyDest, nullptr);
+    OutBuffers.Flags             = RHI::CreateBuffer(FRHIBufferDesc(FlagsFlags, sizeof(uint32), uint64(NumFlagWords) * sizeof(uint32)), ERHIResourceState::UnorderedAccess, nullptr);
+
+    if (!OutBuffers.LevelLists || !OutBuffers.IndirectArguments || !OutBuffers.Flags)
+    {
+        return false;
+    }
+
+    OutBuffers.LevelListsSRV        = RHI::CreateShaderResourceView(OutBuffers.LevelLists.Get(), FRHIShaderResourceViewDesc::CreateBuffer(0, NumLevelEntries, EBufferViewType::ByteAddress));
+    OutBuffers.LevelListsUAV        = RHI::CreateUnorderedAccessView(OutBuffers.LevelLists.Get(), FRHIUnorderedAccessViewDesc::CreateBuffer(0, NumLevelEntries, EBufferViewType::ByteAddress));
+    OutBuffers.IndirectArgumentsUAV = RHI::CreateUnorderedAccessView(OutBuffers.IndirectArguments.Get(), FRHIUnorderedAccessViewDesc::CreateBuffer(0, sizeof(Arguments) / sizeof(uint32), EBufferViewType::ByteAddress));
+    OutBuffers.FlagsUAV             = RHI::CreateUnorderedAccessView(OutBuffers.Flags.Get(), FRHIUnorderedAccessViewDesc::CreateBuffer(0, NumFlagWords, EBufferViewType::ByteAddress));
+
+    if (!OutBuffers.LevelListsSRV || !OutBuffers.LevelListsUAV || !OutBuffers.IndirectArgumentsUAV || !OutBuffers.FlagsUAV)
+    {
+        return false;
+    }
+
+    // Each level's draw starts without instances, three vertices per micro-triangle; the setup adds an instance per triangle
+    CommandList.UpdateBuffer(OutBuffers.IndirectArguments.Get(), FBufferRegion(0, sizeof(Arguments)), Arguments);
+    CommandList.TransitionBarrier(FRHITransitionBarrierDesc::CreateBuffer(OutBuffers.IndirectArguments.Get(), ERHIResourceState::CopyDest, ERHIResourceState::UnorderedAccess));
+
+    CommandList.SetComputePipelineState(RasterSetupPipeline.Get());
+    CommandList.SetShaderResourceView(RasterSetupShader.Get(), AttributesView, 0);
+    CommandList.SetShaderResourceView(RasterSetupShader.Get(), IndicesView, 1);
+    CommandList.SetUnorderedAccessView(RasterSetupShader.Get(), StatesView, 1);
+    CommandList.SetUnorderedAccessView(RasterSetupShader.Get(), OutBuffers.LevelListsUAV.Get(), 2);
+    CommandList.SetUnorderedAccessView(RasterSetupShader.Get(), OutBuffers.IndirectArgumentsUAV.Get(), 3);
+    CommandList.SetUnorderedAccessView(RasterSetupShader.Get(), OutBuffers.FlagsUAV.Get(), 4);
+    DispatchPerTriangle(CommandList, RasterSetupShader.Get(), Constants);
+
+    const FRHITransitionBarrierDesc AfterSetup[] =
+    {
+        FRHITransitionBarrierDesc::CreateBuffer(OutBuffers.IndirectArguments.Get(), ERHIResourceState::UnorderedAccess, ERHIResourceState::IndirectArgument),
+        FRHITransitionBarrierDesc::CreateBuffer(OutBuffers.LevelLists.Get(), ERHIResourceState::UnorderedAccess, ERHIResourceState::NonPixelShaderResource),
+    };
+
+    CommandList.TransitionBarrier(AfterSetup);
+    CommandList.UnorderedAccessBarrier(OutBuffers.Flags.Get());
+    CommandList.UnorderedAccessBarrier(StatesBuffer);
+
+    FRHIBeginRenderPassDesc RenderPassDesc;
+    RenderPassDesc.RenderAreaWidth  = RasterViewportSize;
+    RenderPassDesc.RenderAreaHeight = RasterViewportSize;
+
+    CommandList.BeginRenderPass(RenderPassDesc);
+    CommandList.SetViewport(FViewportRegion(float(RasterViewportSize), float(RasterViewportSize), 0.0f, 0.0f, 0.0f, 1.0f));
+    CommandList.SetScissorRect(FScissorRegion(float(RasterViewportSize), float(RasterViewportSize), 0.0f, 0.0f));
+    CommandList.SetGraphicsPipelineState(RasterPipeline.Get());
+    CommandList.SetShaderResourceView(RasterVertexShader.Get(), AttributesView, 0);
+    CommandList.SetShaderResourceView(RasterVertexShader.Get(), IndicesView, 1);
+    CommandList.SetShaderResourceView(RasterVertexShader.Get(), OutBuffers.LevelListsSRV.Get(), 3);
+    CommandList.SetShaderResourceView(RasterPixelShader.Get(), TextureView, 2);
+    CommandList.SetUnorderedAccessView(RasterPixelShader.Get(), OutBuffers.FlagsUAV.Get(), 4);
+
+    FOpacityMicromapBakeConstants DrawConstants = Constants;
+    for (uint32 Level = 0; Level <= Constants.MaxSubdivisionLevel; ++Level)
+    {
+        DrawConstants.Level           = Level;
+        DrawConstants.LevelListOffset = Level * Constants.NumTriangles;
+        CommandList.SetShaderConstants(RasterVertexShader.Get(), &DrawConstants, sizeof(DrawConstants) / sizeof(uint32));
+        CommandList.DrawIndirect(OutBuffers.IndirectArguments.Get(), uint64(Level) * sizeof(FRHIDrawIndirectParameters), 1);
+    }
+
+    CommandList.EndRenderPass();
+    CommandList.UnorderedAccessBarrier(OutBuffers.Flags.Get());
+
+    CommandList.SetComputePipelineState(RasterResolvePipeline.Get());
+    CommandList.SetShaderResourceView(RasterResolveShader.Get(), AttributesView, 0);
+    CommandList.SetShaderResourceView(RasterResolveShader.Get(), IndicesView, 1);
+    CommandList.SetShaderResourceView(RasterResolveShader.Get(), TextureView, 2);
+    CommandList.SetUnorderedAccessView(RasterResolveShader.Get(), DataView, 0);
+    CommandList.SetUnorderedAccessView(RasterResolveShader.Get(), StatesView, 1);
+    CommandList.SetUnorderedAccessView(RasterResolveShader.Get(), OutBuffers.FlagsUAV.Get(), 4);
+    DispatchPerTriangle(CommandList, RasterResolveShader.Get(), Constants);
+    return true;
+}

@@ -118,10 +118,24 @@ FD3D12OpacityMicromapRHI::FD3D12OpacityMicromapRHI(FD3D12Device* InDevice, const
     , FD3D12AccelerationStructure(InDevice)
     , Format(InDesc.Format)
     , SubdivisionLevel(InDesc.SubdivisionLevel)
+    , TrackedMicromapMemory(0)
 {
+    STAT_ADD(STAT_RHI_OpacityMicromapCount, 1);
 }
 
-FD3D12OpacityMicromapRHI::~FD3D12OpacityMicromapRHI() = default;
+FD3D12OpacityMicromapRHI::~FD3D12OpacityMicromapRHI()
+{
+    STAT_SUBTRACT(STAT_RHI_OpacityMicromapCount, 1);
+    STAT_SUBTRACT(STAT_RHI_OpacityMicromapMemory, TrackedMicromapMemory);
+}
+
+void FD3D12OpacityMicromapRHI::UpdateMicromapMemoryStats()
+{
+    UpdateAccelerationStructureMemoryStat();
+
+    STAT_ADD(STAT_RHI_OpacityMicromapMemory, static_cast<int64>(TrackedAccelerationStructureMemory) - static_cast<int64>(TrackedMicromapMemory));
+    TrackedMicromapMemory = TrackedAccelerationStructureMemory;
+}
 
 void* FD3D12OpacityMicromapRHI::GetRHINativeResource() const
 {
@@ -293,6 +307,7 @@ bool FD3D12OpacityMicromapRHI::Build(FD3D12CommandContext& CmdContext, const FRH
     CmdContext.GetBarrierBatcher().FlushBarriers(CmdContext.GetCommandList());
     CmdContext.GetCommandList().GetGraphicsCommandList4()->BuildRaytracingAccelerationStructure(&BuildAccelerationStructure, 0, nullptr);
     STAT_ADD_FRAME(STAT_D3D12_OpacityMicromapBuilds, 1);
+    UpdateMicromapMemoryStats();
 
     CmdContext.GetBarrierBatcher().AddUnorderedAccessBarrier(ResultResourceStorage.GetResource());
     return true;

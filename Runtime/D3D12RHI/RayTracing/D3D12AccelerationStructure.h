@@ -118,8 +118,11 @@ public:
     bool BuildSerialized(FD3D12CommandContext& CmdContext, const void* SerializedData, uint64 SerializedSizeInBytes);
 
 private:
+    void UpdateMicromapMemoryStats();
+
     EOpacityMicromapFormat Format;
     uint32                 SubdivisionLevel;
+    uint64                 TrackedMicromapMemory;
 };
 #endif
 

@@ -57,6 +57,8 @@ RHI_API bool         RHI::bSupportsGeometryShaders                       = true;
 RHI_API bool         RHI::bSupportsTessellation                          = false;
 RHI_API uint32       RHI::MaxPatchControlPoints                          = 0;
 RHI_API bool         RHI::bSupportRenderTargetArrayIndexFromVertexShader = true;
+RHI_API bool         RHI::bSupportsConservativeRasterization             = false;
+RHI_API bool         RHI::bSupportsPixelShaderUnorderedAccess            = false;
 RHI_API EShaderModel RHI::MaxShaderModel                                 = EShaderModel::Unknown;
 RHI_API bool         RHI::bSupportsBindless                              = false;
 

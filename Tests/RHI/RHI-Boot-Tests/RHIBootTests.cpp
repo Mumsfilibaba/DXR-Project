@@ -2,7 +2,9 @@
 
 #include "TestCommon/TestMacros.h"
 
+#include <Core/Containers/BitArray.h>
 #include <Core/Containers/Function.h>
+#include <Core/Math/IntVector2.h>
 #include <Core/Memory/Memory.h>
 #include <Core/Misc/ConsoleManager.h>
 #include <Core/Misc/Paths.h>
@@ -2745,9 +2747,9 @@ static bool CreateRayTracingPipelineProbe(ERayTracingPipelineFlags Flags, FRayTr
     return OutProbe.Pipeline != nullptr;
 }
 
-static bool TracePipelineProbeRay(const FRayTracingPipelineProbe& Probe, FRHISceneAccelerationStructure* Scene, float OriginX, bool& bOutHit)
+static bool TracePipelineProbeRay(const FRayTracingPipelineProbe& Probe, FRHISceneAccelerationStructure* Scene, float OriginX, bool& bOutHit, float OriginY = GProbeRayY)
 {
-    const float RayOrigin[4] = { OriginX, GProbeRayY, GProbeRayZ, 0.0f };
+    const float RayOrigin[4] = { OriginX, OriginY, GProbeRayZ, 0.0f };
 
     FRHIBufferRef Params   = RHI::CreateBuffer(FRHIBufferDesc::CreateConstantBuffer(sizeof(RayOrigin)), ERHIResourceState::Common, RayOrigin);
     FRHIBufferRef Output   = RHI::CreateBuffer(FRHIBufferDesc(EBufferFlags::Default | EBufferFlags::RWBuffer | EBufferFlags::CopySource, sizeof(uint32), sizeof(uint32)));
@@ -2794,6 +2796,50 @@ static bool TracePipelineProbeRay(const FRayTracingPipelineProbe& Probe, FRHISce
     bOutHit = *Mapped != 0;
     Readback->Unmap();
     return true;
+}
+
+// Mirrors GetMicroTriangleBarycentrics in OpacityMicromapBake.hlsli, returning the centre of the micro-triangle
+static void GetMicroTriangleCentre(uint32 MicroTriangle, uint32 SubdivisionLevel, float& OutU, float& OutV)
+{
+    const int32 Size = 1 << SubdivisionLevel;
+
+    FIntVector2 Vertex0(0, 0);
+    FIntVector2 Vertex1(Size, 0);
+    FIntVector2 Vertex2(0, Size);
+
+    for (uint32 Level = SubdivisionLevel; Level > 0; --Level)
+    {
+        const uint32      Child    = (MicroTriangle >> (2 * (Level - 1))) & 3u;
+        const FIntVector2 Middle01 = (Vertex0 + Vertex1) / 2;
+        const FIntVector2 Middle02 = (Vertex0 + Vertex2) / 2;
+        const FIntVector2 Middle12 = (Vertex1 + Vertex2) / 2;
+
+        if (Child == 0)
+        {
+            Vertex1 = Middle01;
+            Vertex2 = Middle02;
+        }
+        else if (Child == 1)
+        {
+            Vertex0 = Middle02;
+            Vertex1 = Middle12;
+            Vertex2 = Middle01;
+        }
+        else if (Child == 2)
+        {
+            Vertex0 = Middle01;
+            Vertex2 = Middle12;
+        }
+        else
+        {
+            Vertex0 = Middle12;
+            Vertex1 = Middle02;
+        }
+    }
+
+    const float Scale = 1.0f / (3.0f * static_cast<float>(Size));
+    OutU = static_cast<float>(Vertex0.X + Vertex1.X + Vertex2.X) * Scale;
+    OutV = static_cast<float>(Vertex0.Y + Vertex1.Y + Vertex2.Y) * Scale;
 }
 
 static bool WaitForProbeFence(FRHICommandList& CommandList)
@@ -3504,6 +3550,99 @@ static bool ProbeAccelerationStructures(ERHIType ExpectedType)
                 FRayQueryProbeHit Hit = {};
                 TEST_EXPECT(TraceProbeRay(Probe, Scene.Get(), false, 0.0f, Hit, true) && (bOpaque ? IsExpectedProbeHit(Hit, 3, 0, 5.0f) : Hit.bHit == 0));
             }
+        }
+    }
+
+    TEST_SECTION(TEXT("A ray at the centre of each micro-triangle sees the state the micro-triangle order gives it"));
+    if (RHI::bSupportsOpacityMicromap && bPipelineProbe)
+    {
+        for (const uint32 SubdivisionLevel : { 1u, 2u, 3u })
+        {
+            const uint32 NumMicroTriangles = 1u << (2 * SubdivisionLevel);
+
+            const int32 DataSize = static_cast<int32>(Math::AlignUp<uint32>(Math::Max<uint32>(NumMicroTriangles / 4, 1), sizeof(uint32)));
+
+            // 4-state data: two bits per micro-triangle, opaque in the low bit
+            TBitArray<uint8> Data(DataSize * 8, false);
+            TArray<bool>     Opaque;
+            for (uint32 MicroTriangle = 0; MicroTriangle < NumMicroTriangles; ++MicroTriangle)
+            {
+                const bool bOpaque = (((MicroTriangle + 1) * 2654435761u) >> 13) & 1;
+                Opaque.Add(bOpaque);
+                Data.AssignBit(static_cast<int32>(MicroTriangle * 2), bOpaque);
+            }
+
+            const FRHIOpacityMicromapTriangleDesc Triangle(0, static_cast<uint16>(SubdivisionLevel), EOpacityMicromapFormat::OC1_4State);
+            const uint32                          TriangleIndices[] = { 0, 0 };
+
+            const EBufferFlags InputFlags = EBufferFlags::Default | EBufferFlags::RayTracingBuildInput;
+            FRHIBufferRef DescriptorBuffer = RHI::CreateBuffer(FRHIBufferDesc::CreateStructuredBuffer(sizeof(FRHIOpacityMicromapTriangleDesc), 1, InputFlags), ERHIResourceState::Common, &Triangle);
+            FRHIBufferRef DataBuffer       = RHI::CreateBuffer(FRHIBufferDesc(InputFlags, sizeof(uint32), DataSize), ERHIResourceState::Common, Data.Data());
+            FRHIBufferRef IndexBuffer      = RHI::CreateBuffer(FRHIBufferDesc(InputFlags, sizeof(uint32), sizeof(TriangleIndices)), ERHIResourceState::Common, TriangleIndices);
+
+            FRHIOpacityMicromapBuildDesc BuildDesc;
+            BuildDesc.OMMDescriptorBuffer            = DescriptorBuffer.Get();
+            BuildDesc.OpacityMicroTriangleDataBuffer = DataBuffer.Get();
+            BuildDesc.NumOpacityMicromaps            = 1;
+
+            FRHIOpacityMicromapRef Micromap = DescriptorBuffer && DataBuffer && IndexBuffer
+                ? RHI::CreateOpacityMicromap(FRHIOpacityMicromapDesc(EOpacityMicromapFormat::OC1_4State, SubdivisionLevel, BuildDesc))
+                : nullptr;
+
+            const EBufferFlags BufferFlags = EBufferFlags::Default | EBufferFlags::ShaderResourceBuffer | EBufferFlags::CopyDest;
+
+            FRayTracingProbeGeometry ProbeGeometry;
+            ProbeGeometry.VertexBuffer = RHI::CreateBuffer(FRHIBufferDesc::CreateVertexBuffer(sizeof(float) * 3, GProbeNumVertices, BufferFlags), ERHIResourceState::Common, GProbeVertices);
+            ProbeGeometry.IndexBuffer  = RHI::CreateBuffer(FRHIBufferDesc::CreateIndexBuffer(EIndexFormat::uint32, GProbeNumVertices, BufferFlags), ERHIResourceState::Common, GProbeIndices);
+
+            const bool bCreated = Micromap && ProbeGeometry.VertexBuffer && ProbeGeometry.IndexBuffer;
+            TEST_EXPECT(bCreated);
+            if (!bCreated)
+            {
+                continue;
+            }
+
+            FRHIRayTracingGeometrySegment Segment(0, GProbeNumVertices);
+            Segment.OpacityMicromap            = Micromap.Get();
+            Segment.OpacityMicromapIndexBuffer = IndexBuffer.Get();
+            Segment.OpacityMicromapIndexFormat = EOpacityMicromapIndexFormat::uint32;
+
+            FRHIGeometryAccelerationStructureDesc GeometryDesc(ProbeGeometry.VertexBuffer.Get(), GProbeNumVertices, ProbeGeometry.IndexBuffer.Get(), GProbeNumVertices, EIndexFormat::uint32, EAccelerationStructureBuildFlags::None);
+            GeometryDesc.Segments    = &Segment;
+            GeometryDesc.NumSegments = 1;
+
+            FRHIGeometryAccelerationStructureRef Geometry = RHI::CreateGeometryAccelerationStructure(GeometryDesc);
+            const FRHIGeometryAccelerationStructureInstance Instances[] = { MakeProbeInstance(Geometry.Get(), 3, 0.0f) };
+            FRHISceneAccelerationStructureRef Scene = Geometry ? RHI::CreateSceneAccelerationStructure(FRHISceneAccelerationStructureDesc(Instances, EAccelerationStructureBuildFlags::None)) : nullptr;
+            TEST_EXPECT(Scene != nullptr);
+            if (!Scene)
+            {
+                continue;
+            }
+
+            uint32 NumMismatches = 0;
+            for (uint32 MicroTriangle = 0; MicroTriangle < NumMicroTriangles; ++MicroTriangle)
+            {
+                float U = 0.0f;
+                float V = 0.0f;
+                GetMicroTriangleCentre(MicroTriangle, SubdivisionLevel, U, V);
+
+                // The probe triangle is (-1, -1), (1, -1), (0, 1), so its barycentrics map straight to the origin of the ray
+                bool bHit = false;
+                const bool bTraced = TracePipelineProbeRay(PipelineProbe, Scene.Get(), -1.0f + 2.0f * U + V, bHit, -1.0f + 2.0f * V);
+                if (!bTraced || bHit != Opaque[MicroTriangle])
+                {
+                    if (NumMismatches == 0)
+                    {
+                        LOG_ERROR("[BOOT] Level %u micro-triangle %u at (%.4f, %.4f) should be %s but the ray %s", SubdivisionLevel, MicroTriangle, U, V,
+                            Opaque[MicroTriangle] ? TEXT("hit") : TEXT("missed"), !bTraced ? TEXT("failed") : bHit ? TEXT("hit it") : TEXT("missed it"));
+                    }
+
+                    ++NumMismatches;
+                }
+            }
+
+            TEST_EXPECT(NumMismatches == 0);
         }
     }
 

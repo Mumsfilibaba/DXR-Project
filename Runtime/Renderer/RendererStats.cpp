@@ -21,5 +21,9 @@ STAT_DEFINE_COUNTER(STAT_RT_GeometryTableRows,        TEXT("Geometry Table Rows"
 STAT_DEFINE_COUNTER(STAT_RT_LazyBLASBuildsThisFrame,  TEXT("Lazy BLAS Builds"),    TEXT("Ray Tracing"));
 STAT_DEFINE_COUNTER(STAT_RT_BLASCacheLoadsThisFrame,  TEXT("BLAS Cache Loads"),    TEXT("Ray Tracing"));
 STAT_DEFINE_COUNTER(STAT_RT_AlphaTests,               TEXT("Alpha Tests"),         TEXT("Ray Tracing"));
-STAT_DEFINE_COUNTER(STAT_RT_OpacityMicromapInstances, TEXT("Micromap Instances"), TEXT("Ray Tracing"));
+STAT_DEFINE_COUNTER(STAT_RT_OpacityMicromapInstances, TEXT("Micromap Instances"),  TEXT("Ray Tracing"));
+STAT_DEFINE_COUNTER(STAT_RT_OpacityMicromapEntries,   TEXT("Micromap Entries"),    TEXT("Ray Tracing"));
+STAT_DEFINE_MEMORY(STAT_RT_OpacityMicromapData,       TEXT("Micromap Data"),       TEXT("Ray Tracing"));
+STAT_DEFINE_COUNTER(STAT_RT_OpacityMicroTriangles,    TEXT("Micro-Triangles"),     TEXT("Ray Tracing"));
+STAT_DEFINE_COUNTER(STAT_RT_UnknownMicroTriangles,    TEXT("Unknown Micro-Tris"),  TEXT("Ray Tracing"));
 STAT_DEFINE_COUNTER(STAT_RT_SkippedNullGeometry,      TEXT("Skipped Null Geom"),   TEXT("Ray Tracing"));

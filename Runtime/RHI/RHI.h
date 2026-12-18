@@ -424,6 +424,12 @@ struct RHI
     /** Whether SV_RenderTargetArrayIndex is supported from the vertex shader stage */
     static RHI_API bool bSupportRenderTargetArrayIndexFromVertexShader;
 
+    /** Whether FRHIRasterizerStateDesc::bEnableConservativeRaster is supported, rasterizing every pixel a triangle touches at all */
+    static RHI_API bool bSupportsConservativeRasterization;
+
+    /** Whether pixel shaders may write to unordered access views */
+    static RHI_API bool bSupportsPixelShaderUnorderedAccess;
+
     /** Highest shader model the active device can execute. Answers "what profile may I compile", which is separate from the bSupports* flags answering "may I use this feature". */
     static RHI_API EShaderModel MaxShaderModel;
 

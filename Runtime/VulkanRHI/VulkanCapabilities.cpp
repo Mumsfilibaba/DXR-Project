@@ -619,6 +619,9 @@ bool FVulkanDevice::InitializeDeviceFeatureSupport()
     RHI::bSupportRenderTargetArrayIndexFromVertexShader = PhysicalDeviceFeatures12.shaderOutputLayer ? true : false;
     RHI::bSupportsDynamicDepthBias = true;
     RHI::bSupportsDepthBoundsTest  = GVulkanSupportsDepthBoundsTest;
+
+    RHI::bSupportsConservativeRasterization  = GVulkanSupportsConservativeRasterization;
+    RHI::bSupportsPixelShaderUnorderedAccess = PhysicalDevice->GetFeatures().fragmentStoresAndAtomics ? true : false;
     RHI::bSupportsTessellation     = GVulkanSupportsTessellation;
     RHI::bSupportsStreamOutput     = GVulkanSupportsTransformFeedback;
 

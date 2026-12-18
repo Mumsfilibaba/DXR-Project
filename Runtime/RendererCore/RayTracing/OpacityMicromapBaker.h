@@ -1,0 +1,169 @@
+#pragma once
+#include "Core/Containers/Array.h"
+#include "Core/Containers/ArrayView.h"
+#include "Core/Templates/Utility/NonCopyable.h"
+#include "RHI/RHIResources.h"
+#include "RHI/RHISamplerState.h"
+#include "RHI/RayTracing/RHIOpacityMicromap.h"
+
+class FRHICommandList;
+struct FOpacityMicromapBakeConstants;
+
+enum class EOpacityMicromapUnknownPromotion : uint8
+{
+    Nearest          = 0,
+    ForceOpaque      = 1,
+    ForceTransparent = 2,
+};
+
+enum class EOpacityMicromapBakeMode : uint8
+{
+    /** A thread per micro-triangle walks the texel cells it touches */
+    Compute = 0,
+
+    /** Micro-triangles are drawn over the texel grid with conservative rasterization, a pixel shader per cell they touch */
+    Raster = 1,
+};
+
+struct FOpacityMicromapBakeSettings
+{
+    EOpacityMicromapFormat Format = EOpacityMicromapFormat::OC1_4State;
+
+    /** Raster falls back to compute on devices without conservative rasterization or pixel shader UAVs */
+    EOpacityMicromapBakeMode Mode = EOpacityMicromapBakeMode::Compute;
+
+    /** What a micro-triangle the bake couldn't decide becomes in the 2-state format, which has no unknown state */
+    EOpacityMicromapUnknownPromotion UnknownPromotion = EOpacityMicromapUnknownPromotion::Nearest;
+
+    uint32 MaxSubdivisionLevel = 6;
+
+    /** Each triangle takes the level at which a micro-triangle covers about this many texels, or the maximum level when zero */
+    float TexelsPerMicroTriangle = 2.0f;
+
+    /** The most data a sub-mesh's micromap may hold, reached by lowering its finest triangles a level at a time, or zero for no limit */
+    uint64 MaxDataSizeInBytes = 0;
+};
+
+struct FOpacityMicromapBakeGeometry
+{
+    /** The vertices as the shaders' FVertexAttributes, of which the bake reads the texture coordinates */
+    FRHIBuffer* VertexAttributes = nullptr;
+    uint32      NumVertices      = 0;
+
+    /** 32-bit indices */
+    FRHIBuffer* Indices    = nullptr;
+    uint32      NumIndices = 0;
+};
+
+struct FOpacityMicromapBakeMask
+{
+    /** The texture the alpha test samples the opacity from; a request without one isn't baked */
+    FRHITextureRef Texture;
+
+    /** The channel holding the opacity, from 0 for red to 3 for alpha */
+    uint32 Channel = 0;
+
+    bool  bInvert       = false;
+    float OpacityFactor = 1.0f;
+
+    /** The sampler's address modes; a request using one the bake doesn't model isn't baked */
+    ESamplerMode AddressU = ESamplerMode::Unknown;
+    ESamplerMode AddressV = ESamplerMode::Unknown;
+};
+
+struct FOpacityMicromapBakeRequest
+{
+    uint32                   FirstIndex   = 0;
+    uint32                   NumTriangles = 0;
+    FOpacityMicromapBakeMask Mask;
+};
+
+struct FOpacityMicromapBakeResult
+{
+    /** False when the request couldn't be baked, such as for a sampler address mode the bake doesn't model */
+    bool bBaked = false;
+
+    EOpacityMicromapFormat                  Format = EOpacityMicromapFormat::OC1_4State;
+    TArray<FRHIOpacityMicromapTriangleDesc> Entries;
+    TArray<uint8>                           Data;
+
+    /** One per triangle of the sub-mesh: the entry it uses, or an EOpacityMicromapSpecialIndex */
+    TArray<int32> Indices;
+
+    uint64 NumMicroTriangles        = 0;
+    uint64 NumUnknownMicroTriangles = 0;
+};
+
+class RENDERERCORE_API FOpacityMicromapBaker : public FNonCopyable
+{
+public:
+
+    /**
+     * @brief Create the micromap and the per-triangle index buffer a sub-mesh links for a bake, with 16-bit indices where they fit
+     * @param OutOpacityMicromap Stays nullptr when every triangle uses a special index
+     */
+    static bool CreateOpacityMicromap(
+        const FOpacityMicromapBakeResult& Result,
+        FRHIOpacityMicromapRef&           OutOpacityMicromap,
+        FRHIBufferRef&                    OutIndexBuffer,
+        EOpacityMicromapIndexFormat&      OutIndexFormat);
+
+public:
+    FOpacityMicromapBaker();
+    ~FOpacityMicromapBaker();
+
+    bool Initialize();
+    void Release();
+
+    /**
+     * @brief Bake a micromap for each request's triangles against its opacity mask, the opacity the alpha test uses, waiting for the GPU
+     * @return Returns false when the bake couldn't run, leaving OutResults empty; otherwise OutResults holds one result per request
+     */
+    bool Bake(
+        const FOpacityMicromapBakeGeometry&                 Geometry,
+        const TArrayView<const FOpacityMicromapBakeRequest>& Requests,
+        const FOpacityMicromapBakeSettings&                 Settings,
+        TArray<FOpacityMicromapBakeResult>&                 OutResults);
+
+private:
+    struct FRasterBuffers
+    {
+        FRHIBufferRef              LevelLists;
+        FRHIShaderResourceViewRef  LevelListsSRV;
+        FRHIUnorderedAccessViewRef LevelListsUAV;
+        FRHIBufferRef              IndirectArguments;
+        FRHIUnorderedAccessViewRef IndirectArgumentsUAV;
+        FRHIBufferRef              Flags;
+        FRHIUnorderedAccessViewRef FlagsUAV;
+    };
+
+    bool CreateRasterPipeline();
+
+    /**
+     * @brief Record the raster bake of one request: a setup dispatch, an indirect draw per level, then the resolve into its data and states
+     * @param OutBuffers The bake's transient buffers, which the caller keeps until the command list has run
+     */
+    bool RecordRasterBake(
+        FRHICommandList&                     CommandList,
+        const FOpacityMicromapBakeConstants& Constants,
+        FRHIShaderResourceView*              AttributesView,
+        FRHIShaderResourceView*              IndicesView,
+        FRHIShaderResourceView*              TextureView,
+        FRHIUnorderedAccessView*             DataView,
+        FRHIBuffer*                          StatesBuffer,
+        FRHIUnorderedAccessView*             StatesView,
+        FRasterBuffers&                      OutBuffers);
+
+    FRHIComputeShaderRef         ComputeShader;
+    FRHIComputePipelineStateRef  ComputePipeline;
+    FRHIComputeShaderRef         RasterSetupShader;
+    FRHIComputePipelineStateRef  RasterSetupPipeline;
+    FRHIComputeShaderRef         RasterResolveShader;
+    FRHIComputePipelineStateRef  RasterResolvePipeline;
+    FRHIVertexShaderRef          RasterVertexShader;
+    FRHIPixelShaderRef           RasterPixelShader;
+    FRHIRasterizerStateRef       RasterRasterizerState;
+    FRHIDepthStencilStateRef     RasterDepthStencilState;
+    FRHIBlendStateRef            RasterBlendState;
+    FRHIGraphicsPipelineStateRef RasterPipeline;
+};

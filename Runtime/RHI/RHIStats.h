@@ -32,6 +32,7 @@ STAT_DECLARE_EXTERN(RHI_API, STAT_RHI_MiscBufferMemory);
 
 STAT_DECLARE_EXTERN(RHI_API, STAT_RHI_AccelerationStructureMemory);
 STAT_DECLARE_EXTERN(RHI_API, STAT_RHI_AccelerationStructureCompactionSavings);
+STAT_DECLARE_EXTERN(RHI_API, STAT_RHI_OpacityMicromapMemory);
 STAT_DECLARE_EXTERN(RHI_API, STAT_RHI_UploadMemory);
 STAT_DECLARE_EXTERN(RHI_API, STAT_RHI_ReadbackMemory);
 
@@ -40,6 +41,7 @@ STAT_DECLARE_EXTERN(RHI_API, STAT_RHI_ReadbackMemory);
 // -------------------------------------------------------------------------------------------
 
 STAT_DECLARE_EXTERN(RHI_API, STAT_RHI_BLASCount);
+STAT_DECLARE_EXTERN(RHI_API, STAT_RHI_OpacityMicromapCount);
 STAT_DECLARE_EXTERN(RHI_API, STAT_RHI_TLASCount);
 STAT_DECLARE_EXTERN(RHI_API, STAT_RHI_AccelerationStructureBuilds);
 

@@ -773,6 +773,13 @@ void FVulkanCommandContextState::BeginRenderPass(const FRHIBeginRenderPassDesc& 
         }
     }
 
+    // A pass without attachments rasterizes over the area it was given
+    if (RenderPassDesc.NumRenderTargets == 0 && !VulkanDepthStencilView)
+    {
+        Width  = RenderPassDesc.RenderAreaWidth;
+        Height = RenderPassDesc.RenderAreaHeight;
+    }
+
     if (RenderPassDesc.ViewInstancingState.bEnableViewInstancing)
     {
         NumArrayLayers = 1;

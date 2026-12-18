@@ -3,6 +3,7 @@
 #include "RHI/RHICommandList.h"
 #include "RendererCore/RayTracing/AccelerationStructureCompactionHelper.h"
 #include "RendererCore/RayTracing/AccelerationStructureSerializationHelper.h"
+#include "RendererCore/RayTracing/OpacityMicromapBaker.h"
 #include "Renderer/Passes/RenderPass.h"
 #include "Renderer/Passes/RayTracing/RayTracingStructureCache.h"
 #include "Renderer/Graph/FrameResources.h"
@@ -24,6 +25,15 @@ public:
     void ReleaseRayTracingResources(FScene* Scene);
 
 private:
+    struct FBakedOpacityMicromaps
+    {
+        uint32 NumSubMeshes             = 0;
+        uint32 NumEntries               = 0;
+        uint64 DataSizeInBytes          = 0;
+        uint64 NumMicroTriangles        = 0;
+        uint64 NumUnknownMicroTriangles = 0;
+    };
+
     struct FPendingCacheWrite
     {
         FRHIRayTracingAccelerationStructure*                         Structure = nullptr;
@@ -51,4 +61,8 @@ private:
     FRHIBufferRef                              PlaceholderOpacityMicromapData;
     FRHIBufferRef                              PlaceholderOpacityMicromapIndices;
     uint32                                     PlaceholderOpacityMicromapIndexCapacity;
+    FOpacityMicromapBaker                      OpacityMicromapBaker;
+    bool                                       bOpacityMicromapBakerReady;
+    FBakedOpacityMicromaps                     BakedThisFrame;
+    FBakedOpacityMicromaps                     BakedInScene;
 };

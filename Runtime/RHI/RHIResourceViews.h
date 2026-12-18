@@ -2191,4 +2191,8 @@ struct FRHIBeginRenderPassDesc
     uint32                     NumRenderTargets       = 0;
     EShadingRate               StaticShadingRate      = EShadingRate::VRS_1x1;
     FRHITexture*               ShadingRateTexture     = nullptr;
+
+    /** The size of the area rasterized when the pass has no attachments, such as one whose pixel shaders only write to unordered access views */
+    uint32                     RenderAreaWidth        = 0;
+    uint32                     RenderAreaHeight       = 0;
 };

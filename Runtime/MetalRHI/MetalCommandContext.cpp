@@ -1381,6 +1381,10 @@ FMetalRenderPassInfo FMetalCommandContext::GetRenderPassInfo(MTLRenderPassDescri
         const uint32 MipLevel = static_cast<uint32>(Attachment.level);
         Info.Extent = MTLSizeMake(MetalRHI::GetMipExtent(Texture.width, MipLevel), MetalRHI::GetMipExtent(Texture.height, MipLevel), 1);
     }
+    else
+    {
+        Info.Extent = MTLSizeMake(Descriptor.renderTargetWidth, Descriptor.renderTargetHeight, 1);
+    }
 
     Info.ArrayLength      = Descriptor.renderTargetArrayLength;
     Info.NumRenderTargets = static_cast<uint8>(NumRenderTargets);
@@ -1394,9 +1398,17 @@ void FMetalCommandContext::FillRenderPassDescriptor(MTLRenderPassDescriptor* Des
 
     FMetalDepthStencilViewRHI* MetalDSV   = static_cast<FMetalDepthStencilViewRHI*>(Desc.DepthStencilAttachment.View.Get());
     id<MTLTexture>             DSVTexture = MetalDSV ? MetalDSV->GetAttachmentTexture() : nil;
-    METAL_ERROR_COND((NumRenderTargets > 0) || (DSVTexture != nil), "A RenderPass needs a valid RenderTargetView or DepthStencilView");
+    const bool bHasRenderArea = Desc.RenderAreaWidth > 0 && Desc.RenderAreaHeight > 0;
+    METAL_ERROR_COND((NumRenderTargets > 0) || (DSVTexture != nil) || bHasRenderArea, "A RenderPass needs a valid RenderTargetView, DepthStencilView or render area");
 
     Descriptor.defaultRasterSampleCount = 1;
+
+    // A pass without attachments rasterizes over the area it was given
+    if (NumRenderTargets == 0 && DSVTexture == nil)
+    {
+        Descriptor.renderTargetWidth  = Desc.RenderAreaWidth;
+        Descriptor.renderTargetHeight = Desc.RenderAreaHeight;
+    }
 
     NSUInteger ArrayLength = 1;
     for (uint32 Index = 0; Index < NumRenderTargets; ++Index)
