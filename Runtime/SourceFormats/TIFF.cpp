@@ -1,3 +1,4 @@
+#include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Templates/NumericLimits.h"
@@ -24,6 +25,9 @@ static constexpr uint16 TagStripByteCounts     = 279;
 static constexpr uint16 TagPlanarConfiguration = 284;
 static constexpr uint16 TagPredictor           = 317;
 static constexpr uint16 TagTileWidth           = 322;
+static constexpr uint16 TagTileLength          = 323;
+static constexpr uint16 TagTileOffsets         = 324;
+static constexpr uint16 TagTileByteCounts      = 325;
 static constexpr uint16 TagExtraSamples        = 338;
 static constexpr uint16 TagSampleFormat        = 339;
 
@@ -35,6 +39,9 @@ static constexpr uint32 CompressionOldDeflate  = 32946;
 
 static constexpr uint32 PredictorNone       = 1;
 static constexpr uint32 PredictorHorizontal = 2;
+static constexpr uint32 PredictorFloat      = 3;
+
+static constexpr uint32 PlanarSeparate = 2;
 
 static constexpr uint32 LZWClear    = 256;
 static constexpr uint32 LZWEnd      = 257;
@@ -46,6 +53,8 @@ static constexpr uint32 PhotometricMinIsBlack = 1;
 static constexpr uint32 PhotometricRGB        = 2;
 
 static constexpr uint32 SampleFormatUInt      = 1;
+static constexpr uint32 SampleFormatInt       = 2;
+static constexpr uint32 SampleFormatFloat     = 3;
 static constexpr uint32 ExtraSampleAssociated = 1;
 
 // A field as the directory holds it: where its values start in the file
@@ -80,6 +89,8 @@ struct FTIFFPage
     uint32         Predictor       = 1;
     uint64         RowsPerStrip    = 0;
     bool           bTiled          = false;
+    int64          TileWidth       = 0;
+    int64          TileLength      = 0;
     bool           bAssociatedAlpha = false;
     TArray<uint64> Offsets;
     TArray<uint64> ByteCounts;
@@ -314,12 +325,30 @@ static bool ReadPage(const FTIFFFile& File, const TArray<FTIFFField>& Fields, FT
         OutPage.bAssociatedAlpha = ReadIntegers(File, *Extra, Kinds) && !Kinds.IsEmpty() && Kinds[0] == ExtraSampleAssociated;
     }
 
-    const FTIFFField* Offsets = FindField(Fields, TagStripOffsets);
-    const FTIFFField* Counts  = FindField(Fields, TagStripByteCounts);
-    if (!OutPage.bTiled && (!Offsets || !Counts || !ReadIntegers(File, *Offsets, OutPage.Offsets) || !ReadIntegers(File, *Counts, OutPage.ByteCounts) ||
-        OutPage.Offsets.Size() != OutPage.ByteCounts.Size()))
+    // Tiles have a size and their own offsets; a tile's width and length are multiples of 16
+    if (OutPage.bTiled)
     {
-        OutError = FString(TEXT("its strips aren't valid"));
+        uint64 TileWidth = 0, TileLength = 0;
+        if (!ReadShared(File, Fields, TagTileWidth, 0, TileWidth, OutError) || !ReadShared(File, Fields, TagTileLength, 0, TileLength, OutError))
+        {
+            return false;
+        }
+
+        if (TileWidth == 0 || TileLength == 0 || TileWidth > MaxSide || TileLength > MaxSide)
+        {
+            OutError = FString::Printf(TEXT("its tiles, %llu x %llu, aren't a size that can be read"), TileWidth, TileLength);
+            return false;
+        }
+
+        OutPage.TileWidth  = static_cast<int64>(TileWidth);
+        OutPage.TileLength = static_cast<int64>(TileLength);
+    }
+
+    const FTIFFField* Offsets = FindField(Fields, OutPage.bTiled ? TagTileOffsets : TagStripOffsets);
+    const FTIFFField* Counts  = FindField(Fields, OutPage.bTiled ? TagTileByteCounts : TagStripByteCounts);
+    if (!Offsets || !Counts || !ReadIntegers(File, *Offsets, OutPage.Offsets) || !ReadIntegers(File, *Counts, OutPage.ByteCounts) || OutPage.Offsets.Size() != OutPage.ByteCounts.Size())
+    {
+        OutError = FString(OutPage.bTiled ? TEXT("its tiles aren't valid") : TEXT("its strips aren't valid"));
         return false;
     }
 
@@ -506,22 +535,8 @@ static bool DecompressBlock(uint32 Compression, const uint8* Data, uint64 Size, 
     return Written >= Needed;
 }
 
-// The horizontal predictor: each sample stored as the difference from the same channel of the pixel before it in the row
-static void UndoHorizontalPredictor(const FTIFFPage& Page, uint8* Rows, int64 NumRows, int64 RowBytes)
-{
-    const int64 Stride = Page.SamplesPerPixel;
-    for (int64 Row = 0; Row < NumRows; ++Row)
-    {
-        uint8* Samples = Rows + Row * RowBytes;
-        for (int64 Index = Stride; Index < Page.Width * Stride; ++Index)
-        {
-            Samples[Index] = static_cast<uint8>(Samples[Index] + Samples[Index - Stride]);
-        }
-    }
-}
-
-// What this reader decodes so far: chunky strips of 8-bit unsigned samples, uncompressed or in LZW, Deflate or PackBits with or without the
-// horizontal predictor, grey or RGB with an alpha among the extra samples
+// What this reader decodes so far: strips or tiles, chunky or in planes, of 8, 16 or 32-bit integers or 16, 32 or 64-bit floats, uncompressed
+// or in LZW, Deflate or PackBits with the horizontal or floating-point predictor, grey or RGB with an alpha among the extra samples
 static bool CheckSupported(const FTIFFPage& Page, FString& OutError)
 {
     const uint32 Compression = Page.Compression;
@@ -534,23 +549,28 @@ static bool CheckSupported(const FTIFFPage& Page, FString& OutError)
         return false;
     }
 
-    if (Page.bTiled || Page.Planar != 1)
+    if (Page.Planar != 1 && Page.Planar != PlanarSeparate)
     {
-        OutError = FString(Page.bTiled ? TEXT("it's tiled, which this reader doesn't read yet") : TEXT("its samples are in separate planes, which this reader doesn't read yet"));
+        OutError = FString::Printf(TEXT("its planar configuration is %u, which isn't one TIFF defines"), Page.Planar);
         return false;
     }
 
-    if (Page.BitsPerSample != 8 || Page.SampleFormat != SampleFormatUInt)
+    const uint32 Bits    = Page.BitsPerSample;
+    const bool   bFloat  = Page.SampleFormat == SampleFormatFloat;
+    const bool   bKnown  = Page.SampleFormat == SampleFormatUInt || Page.SampleFormat == SampleFormatInt || bFloat;
+    const bool   bDepths = bFloat ? (Bits == 16 || Bits == 32 || Bits == 64) : (Bits == 8 || Bits == 16 || Bits == 32);
+    if (!bKnown || !bDepths)
     {
-        OutError = FString::Printf(TEXT("its samples are %u-bit %s, which this reader doesn't read yet"), Page.BitsPerSample,
-            Page.SampleFormat == 3 ? TEXT("floats") : (Page.SampleFormat == 2 ? TEXT("signed integers") : TEXT("integers")));
+        OutError = FString::Printf(TEXT("its samples are %u-bit %s, which this reader doesn't read yet"), Bits,
+            bFloat ? TEXT("floats") : (Page.SampleFormat == SampleFormatInt ? TEXT("signed integers") : TEXT("integers")));
         return false;
     }
 
-    if (Page.Predictor != PredictorNone && Page.Predictor != PredictorHorizontal)
+    // The horizontal predictor differences integers, the floating-point one floats' bytes
+    if ((Page.Predictor == PredictorHorizontal && bFloat) || (Page.Predictor == PredictorFloat && !bFloat) ||
+        (Page.Predictor != PredictorNone && Page.Predictor != PredictorHorizontal && Page.Predictor != PredictorFloat))
     {
-        OutError = Page.Predictor == 3 ? FString(TEXT("it uses the floating-point predictor, which this reader doesn't read yet")) :
-                                         FString::Printf(TEXT("it uses predictor %u, which isn't one TIFF defines"), Page.Predictor);
+        OutError = FString::Printf(TEXT("it uses predictor %u on %s samples, which TIFF doesn't define"), Page.Predictor, bFloat ? TEXT("float") : TEXT("integer"));
         return false;
     }
 
@@ -570,29 +590,210 @@ static bool CheckSupported(const FTIFFPage& Page, FString& OutError)
     return true;
 }
 
-// A row of chunky 8-bit samples as RGBA: grey repeated, MinIsWhite inverted, the first extra sample as alpha, unpremultiplied when it's
-// associated
-static void ConvertRow(const FTIFFPage& Page, const uint8* Row, uint8* OutPixels)
+// The page's samples as decoded, chunky whatever the file's layout: bytes for unsigned samples of 8 bits or fewer, floats for the rest
+struct FTIFFSamples
+{
+    TArray<uint8> Bytes;
+    TArray<float> Floats;
+};
+
+// Where a strip or tile goes: its size in pixels, its place in the image, and its plane, or -1 when it holds every sample
+struct FTIFFBlock
+{
+    int64 Width  = 0;
+    int64 Height = 0;
+    int64 X      = 0;
+    int64 Y      = 0;
+    int32 Plane  = -1;
+};
+
+static bool IsByteSamples(const FTIFFPage& Page)
+{
+    return Page.SampleFormat == SampleFormatUInt && Page.BitsPerSample <= 8;
+}
+
+// The floating-point predictor, as libtiff's fpAcc: a row's bytes summed with the bytes a pixel before, then regrouped from planes of each
+// sample's bytes, its highest first, into samples whose bytes run from the highest
+static void UndoFloatPredictor(uint8* Row, int64 RowBytes, int64 NumSamples, uint32 SampleBytes, int64 Stride, TArray<uint8>& Scratch)
+{
+    for (int64 Index = Stride; Index < RowBytes; ++Index)
+    {
+        Row[Index] = static_cast<uint8>(Row[Index] + Row[Index - Stride]);
+    }
+
+    Scratch.Reset(Row, static_cast<int32>(RowBytes));
+    for (int64 Sample = 0; Sample < NumSamples; ++Sample)
+    {
+        for (uint32 Byte = 0; Byte < SampleBytes; ++Byte)
+        {
+            Row[Sample * SampleBytes + Byte] = Scratch[static_cast<int32>(Byte * NumSamples + Sample)];
+        }
+    }
+}
+
+// A sample's bits from a row, the highest bit first below a byte, whole bytes in the given order above
+static uint64 ReadSampleBits(const uint8* Row, int64 Index, uint32 Bits, bool bBigEndian)
+{
+    if (Bits < 8)
+    {
+        const int64 Bit = Index * Bits;
+        return (Row[Bit / 8] >> (8 - Bits - Bit % 8)) & ((1u << Bits) - 1u);
+    }
+
+    const uint32 Bytes = Bits / 8;
+    const uint8* At    = Row + Index * Bytes;
+    uint64       Value = 0;
+    for (uint32 Byte = 0; Byte < Bytes; ++Byte)
+    {
+        Value |= uint64(At[Byte]) << (8 * (bBigEndian ? Bytes - 1 - Byte : Byte));
+    }
+
+    return Value;
+}
+
+// A deeper sample as a float: unsigned integers over their range, signed ones over their largest, floats as they are
+static float ConvertSample(const FTIFFPage& Page, uint64 Value)
+{
+    const uint32 Bits = Page.BitsPerSample;
+    if (Page.SampleFormat == SampleFormatFloat)
+    {
+        if (Bits == 16)
+        {
+            FFloat16 Half;
+            Half.Encoded = static_cast<uint16>(Value);
+            return Half.GetFloat();
+        }
+
+        if (Bits == 32)
+        {
+            const uint32 Single = static_cast<uint32>(Value);
+            float        Float  = 0.0f;
+            Memory::Memcpy(&Float, &Single, sizeof(float));
+            return Float;
+        }
+
+        double Double = 0.0;
+        Memory::Memcpy(&Double, &Value, sizeof(double));
+        return static_cast<float>(Double);
+    }
+
+    const uint64 Largest = Bits >= 64 ? ~0ull : (1ull << Bits) - 1ull;
+    if (Page.SampleFormat == SampleFormatInt)
+    {
+        const int64 Signed = static_cast<int64>(Value << (64 - Bits)) >> (64 - Bits);
+        return Math::Max(static_cast<float>(double(Signed) / double(Largest >> 1)), -1.0f);
+    }
+
+    return static_cast<float>(double(Value) / double(Largest));
+}
+
+// A strip or tile, decompressed, its predictor undone and its samples put in their place in the page's; a tile is decompressed whole, the
+// part of it past the image left out
+static bool DecodeBlock(const FTIFFFile& File, const FTIFFPage& Page, const FTIFFBlock& Block, uint64 Offset, uint64 Bytes, TArray<uint8>& Buffer, TArray<uint8>& Scratch,
+    FTIFFSamples& OutSamples)
+{
+    const int64  BlockSamples = Block.Plane < 0 ? Page.SamplesPerPixel : 1;
+    const uint32 Bits         = Page.BitsPerSample;
+    const int64  RowSamples   = Block.Width * BlockSamples;
+    const int64  RowBytes     = (RowSamples * Bits + 7) / 8;
+    const int64  NumRows      = Math::Min(Block.Height, Page.Height - Block.Y);
+    const int64  NumColumns   = Math::Min(Block.Width, Page.Width - Block.X);
+    const int64  NeededRows   = Page.bTiled ? Block.Height : NumRows;
+
+    Buffer.Resize(static_cast<int32>(RowBytes * Block.Height));
+    if (Offset > File.Size || Bytes > File.Size - Offset || !DecompressBlock(Page.Compression, File.Data + Offset, Bytes, Buffer, uint64(NeededRows * RowBytes)))
+    {
+        return false;
+    }
+
+    // Floats with their predictor undone have their bytes from the highest whatever the file's order
+    const bool  bFloatPredictor = Page.Predictor == PredictorFloat;
+    const bool  bBigEndian      = File.bBigEndian || bFloatPredictor;
+    const bool  bBytes          = IsByteSamples(Page);
+    const int64 Mask            = Bits >= 64 ? -1 : int64((1ull << Bits) - 1ull);
+    TArray<uint64> Previous;
+    Previous.Resize(static_cast<int32>(BlockSamples));
+    for (int64 Row = 0; Row < NumRows; ++Row)
+    {
+        uint8* RowData = Buffer.Data() + Row * RowBytes;
+        if (bFloatPredictor)
+        {
+            UndoFloatPredictor(RowData, RowBytes, RowSamples, Bits / 8, BlockSamples, Scratch);
+        }
+
+        // The horizontal predictor's differences are summed along the row, each channel by itself, wrapping at the sample's size
+        const int64 PixelBase = (Block.Y + Row) * Page.Width + Block.X;
+        for (int64 Column = 0; Column < NumColumns; ++Column)
+        {
+            for (int64 Sample = 0; Sample < BlockSamples; ++Sample)
+            {
+                uint64 Value = ReadSampleBits(RowData, Column * BlockSamples + Sample, Bits, bBigEndian);
+                if (Page.Predictor == PredictorHorizontal && Column > 0)
+                {
+                    Value = (Value + Previous[static_cast<int32>(Sample)]) & uint64(Mask);
+                }
+
+                Previous[static_cast<int32>(Sample)] = Value;
+
+                const int64 Channel = Block.Plane < 0 ? Sample : Block.Plane;
+                const int64 Index   = (PixelBase + Column) * Page.SamplesPerPixel + Channel;
+                if (bBytes)
+                {
+                    OutSamples.Bytes[static_cast<int32>(Index)] = static_cast<uint8>(Value);
+                }
+                else
+                {
+                    OutSamples.Floats[static_cast<int32>(Index)] = ConvertSample(Page, Value);
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+// A row of the page's samples as RGBA: grey repeated, MinIsWhite inverted, the first extra sample as alpha, unpremultiplied when it's
+// associated; bytes for byte samples, floats otherwise
+static void ConvertRow(const FTIFFPage& Page, const FTIFFSamples& Samples, int64 Row, FTIFFImage& OutImage)
 {
     const uint32 NumColor = Page.Photometric == PhotometricRGB ? 3 : 1;
     const bool   bAlpha   = Page.SamplesPerPixel > NumColor;
+    const bool   bInvert  = Page.Photometric == PhotometricMinIsWhite;
     for (int64 X = 0; X < Page.Width; ++X)
     {
-        const uint8* Samples = Row + X * Page.SamplesPerPixel;
-        uint8*       Pixel   = OutPixels + X * 4;
-        for (uint32 Channel = 0; Channel < 3; ++Channel)
+        const int64 Source = (Row * Page.Width + X) * Page.SamplesPerPixel;
+        const int64 Target = (Row * Page.Width + X) * 4;
+        if (IsByteSamples(Page))
         {
-            const uint8 Value = Samples[NumColor == 3 ? Channel : 0];
-            Pixel[Channel] = Page.Photometric == PhotometricMinIsWhite ? static_cast<uint8>(255 - Value) : Value;
-        }
-
-        Pixel[3] = bAlpha ? Samples[NumColor] : 255;
-        if (bAlpha && Page.bAssociatedAlpha)
-        {
+            const uint8* In  = Samples.Bytes.Data() + Source;
+            uint8*       Out = OutImage.Pixels.Data() + Target;
             for (uint32 Channel = 0; Channel < 3; ++Channel)
             {
-                Pixel[Channel] = Pixel[3] == 0 ? 0 : static_cast<uint8>(Math::Min<uint32>(255, (uint32(Pixel[Channel]) * 255 + Pixel[3] / 2) / Pixel[3]));
+                const uint8 Value = In[NumColor == 3 ? Channel : 0];
+                Out[Channel] = bInvert ? static_cast<uint8>(255 - Value) : Value;
             }
+
+            Out[3] = bAlpha ? In[NumColor] : 255;
+            for (uint32 Channel = 0; bAlpha && Page.bAssociatedAlpha && Channel < 3; ++Channel)
+            {
+                Out[Channel] = Out[3] == 0 ? 0 : static_cast<uint8>(Math::Min<uint32>(255, (uint32(Out[Channel]) * 255 + Out[3] / 2) / Out[3]));
+            }
+
+            continue;
+        }
+
+        const float* In  = Samples.Floats.Data() + Source;
+        float*       Out = OutImage.Colors.Data() + Target;
+        for (uint32 Channel = 0; Channel < 3; ++Channel)
+        {
+            const float Value = In[NumColor == 3 ? Channel : 0];
+            Out[Channel] = bInvert ? 1.0f - Value : Value;
+        }
+
+        Out[3] = bAlpha ? In[NumColor] : 1.0f;
+        for (uint32 Channel = 0; bAlpha && Page.bAssociatedAlpha && Channel < 3; ++Channel)
+        {
+            Out[Channel] = Out[3] == 0.0f ? 0.0f : Out[Channel] / Out[3];
         }
     }
 }
@@ -639,45 +840,63 @@ bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutIma
     OutImage.Width       = static_cast<int32>(Page.Width);
     OutImage.Height      = static_cast<int32>(Page.Height);
     OutImage.NumChannels = static_cast<int32>(NumColor + (Page.SamplesPerPixel > NumColor ? 1 : 0));
+    OutImage.bDeep       = !IsByteSamples(Page);
+    OutImage.bHDR        = Page.SampleFormat == SampleFormatFloat;
     if (!bDecode)
     {
         return true;
     }
 
-    // Each strip holds RowsPerStrip rows, the last what's left
-    const int64  RowBytes  = Page.Width * Page.SamplesPerPixel;
-    const uint64 NumStrips = (uint64(Page.Height) + Page.RowsPerStrip - 1) / Page.RowsPerStrip;
-    if (uint64(Page.Offsets.Size()) < NumStrips)
+    // Strips of RowsPerStrip rows or tiles across and down, for every sample, or each plane's in turn
+    const int64 BlockWidth  = Page.bTiled ? Page.TileWidth : Page.Width;
+    const int64 BlockHeight = Page.bTiled ? Page.TileLength : static_cast<int64>(Page.RowsPerStrip);
+    const int64 Across      = (Page.Width + BlockWidth - 1) / BlockWidth;
+    const int64 Down        = (Page.Height + BlockHeight - 1) / BlockHeight;
+    const int64 NumPlanes   = Page.Planar == PlanarSeparate ? Page.SamplesPerPixel : 1;
+    if (int64(Page.Offsets.Size()) < Across * Down * NumPlanes)
     {
-        OutError = FString::Printf(TEXT("it has %d strips where its rows need %llu"), Page.Offsets.Size(), NumStrips);
+        OutError = FString::Printf(TEXT("it has %d %s where its image needs %lld"), Page.Offsets.Size(), Page.bTiled ? TEXT("tiles") : TEXT("strips"), Across * Down * NumPlanes);
         return false;
     }
 
-    // Each strip decompressed into a buffer of all its rows, the last strip's rows past the image ignored
-    TArray<uint8> Block;
-    Block.Resize(static_cast<int32>(int64(Page.RowsPerStrip) * RowBytes));
-    OutImage.Pixels.Resize(static_cast<int32>(Page.Width * Page.Height * 4));
-    for (uint64 Strip = 0; Strip < NumStrips; ++Strip)
+    const int64  NumSamples = Page.Width * Page.Height * Page.SamplesPerPixel;
+    FTIFFSamples Samples;
+    if (IsByteSamples(Page))
     {
-        const int64  FirstRow = static_cast<int64>(Strip * Page.RowsPerStrip);
-        const int64  NumRows  = Math::Min<int64>(static_cast<int64>(Page.RowsPerStrip), Page.Height - FirstRow);
-        const uint64 Offset   = Page.Offsets[static_cast<int32>(Strip)];
-        const uint64 Bytes    = Page.ByteCounts[static_cast<int32>(Strip)];
-        if (Offset > Size || Bytes > Size - Offset || !DecompressBlock(Page.Compression, Data + Offset, Bytes, Block, uint64(NumRows * RowBytes)))
-        {
-            OutError = FString::Printf(TEXT("strip %llu's %llu bytes don't hold the %lld its %lld rows need"), Strip, Bytes, NumRows * RowBytes, NumRows);
-            return false;
-        }
+        Samples.Bytes.Resize(static_cast<int32>(NumSamples));
+        OutImage.Pixels.Resize(static_cast<int32>(Page.Width * Page.Height * 4));
+    }
+    else
+    {
+        Samples.Floats.Resize(static_cast<int32>(NumSamples));
+        OutImage.Colors.Resize(static_cast<int32>(Page.Width * Page.Height * 4));
+    }
 
-        if (Page.Predictor == PredictorHorizontal)
+    TArray<uint8> Buffer;
+    TArray<uint8> Scratch;
+    for (int64 Plane = 0; Plane < NumPlanes; ++Plane)
+    {
+        for (int64 Index = 0; Index < Across * Down; ++Index)
         {
-            UndoHorizontalPredictor(Page, Block.Data(), NumRows, RowBytes);
-        }
+            FTIFFBlock Block;
+            Block.Width  = BlockWidth;
+            Block.Height = BlockHeight;
+            Block.X      = (Index % Across) * BlockWidth;
+            Block.Y      = (Index / Across) * BlockHeight;
+            Block.Plane  = Page.Planar == PlanarSeparate ? static_cast<int32>(Plane) : -1;
 
-        for (int64 Row = 0; Row < NumRows; ++Row)
-        {
-            ConvertRow(Page, Block.Data() + Row * RowBytes, OutImage.Pixels.Data() + (FirstRow + Row) * Page.Width * 4);
+            const int32 Number = static_cast<int32>(Plane * Across * Down + Index);
+            if (!DecodeBlock(File, Page, Block, Page.Offsets[Number], Page.ByteCounts[Number], Buffer, Scratch, Samples))
+            {
+                OutError = FString::Printf(TEXT("%s %d's %llu bytes don't hold what it needs"), Page.bTiled ? TEXT("tile") : TEXT("strip"), Number, Page.ByteCounts[Number]);
+                return false;
+            }
         }
+    }
+
+    for (int64 Row = 0; Row < Page.Height; ++Row)
+    {
+        ConvertRow(Page, Samples, Row, OutImage);
     }
 
     return true;

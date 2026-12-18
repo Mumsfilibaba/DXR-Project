@@ -642,6 +642,18 @@ bool TextureAsset_Test()
             TEST_EXPECT(Texture.Format == Png.Format && Texture.Mips.Size() == 1 && Png.Mips.Size() == 1 && Texture.Mips[0].Data.Size() == Png.Mips[0].Data.Size() &&
                 Memory::Memcmp(Texture.Mips[0].Data.Data(), Png.Mips[0].Data.Data(), Png.Mips[0].Data.Size()) == 0);
         }
+
+        // Its 16-bit normal map against the 16-bit PNG, within one step: stb_image cuts 16 bits to 8 where the TIFF's are rounded
+        FTextureAssetData Png;
+        const FString     Normal = Paths::GetEngineDir() + TEXT("/Assets/Textures/RockySoil_Normal");
+        TEST_EXPECT(BuildOne(Factory, Normal + TEXT(".tif"), Settings, Texture) && BuildOne(Factory, Normal + TEXT(".png"), Settings, Png) && Texture.Usage == ETextureUsage::Normal);
+        bool bClose = Texture.Format == Png.Format && !Texture.Mips.IsEmpty() && !Png.Mips.IsEmpty() && Texture.Mips[0].Data.Size() == Png.Mips[0].Data.Size();
+        for (int32 Index = 0; bClose && Index < Png.Mips[0].Data.Size(); ++Index)
+        {
+            bClose = Math::Abs(int32(Texture.Mips[0].Data[Index]) - int32(Png.Mips[0].Data[Index])) <= 1;
+        }
+
+        TEST_EXPECT(bClose);
     }
 
     TEST_SECTION(TEXT("Settings that aren't valid fail the import, naming the source"));

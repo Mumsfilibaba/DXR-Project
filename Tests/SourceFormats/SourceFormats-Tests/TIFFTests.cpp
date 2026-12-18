@@ -20,6 +20,68 @@ static uint8 GetPattern8(int32 X, int32 Y, int32 Channel)
     return static_cast<uint8>((X * 7 + Y * 13 + Channel * 61 + 5) & 255);
 }
 
+// The fixtures' deeper samples: 16-bit unsigned or signed, or floats
+static uint16 GetPattern16(int32 X, int32 Y, int32 Channel)
+{
+    return static_cast<uint16>((X * 1031 + Y * 2053 + Channel * 4099 + 17) & 65535);
+}
+
+static float GetPatternFloat(int32 X, int32 Y, int32 Channel)
+{
+    return (X - 10) * 0.25f + Y * 0.125f - Channel * 0.5f;
+}
+
+enum class EDeepPattern : uint8
+{
+    UInt16,
+    Int16,
+    Float,
+};
+
+static float GetDeepPattern(EDeepPattern Pattern, int32 X, int32 Y, int32 Channel)
+{
+    switch (Pattern)
+    {
+        case EDeepPattern::UInt16: return static_cast<float>(double(GetPattern16(X, Y, Channel)) / 65535.0);
+        case EDeepPattern::Int16:  return Math::Max(static_cast<float>(double(static_cast<int16>(GetPattern16(X, Y, Channel))) / 32767.0), -1.0f);
+        default:                   return GetPatternFloat(X, Y, Channel);
+    }
+}
+
+// Whether a deeper fixture decoded to its pattern, as floats: grey repeated, and alpha from the last channel or 1
+static bool MatchesDeepPattern(const FTIFFImage& Image, int32 NumChannels, EDeepPattern Pattern)
+{
+    if (Image.Width != FixtureWidth || Image.Height != FixtureHeight || Image.NumChannels != NumChannels || !Image.bDeep || Image.bHDR != (Pattern == EDeepPattern::Float) ||
+        Image.Colors.Size() != FixtureWidth * FixtureHeight * 4)
+    {
+        return false;
+    }
+
+    const bool  bAlpha   = NumChannels == 2 || NumChannels == 4;
+    const int32 NumColor = NumChannels >= 3 ? 3 : 1;
+    for (int32 Y = 0; Y < FixtureHeight; ++Y)
+    {
+        for (int32 X = 0; X < FixtureWidth; ++X)
+        {
+            const float* Color = Image.Colors.Data() + (Y * FixtureWidth + X) * 4;
+            for (int32 Channel = 0; Channel < 3; ++Channel)
+            {
+                if (Color[Channel] != GetDeepPattern(Pattern, X, Y, NumColor == 3 ? Channel : 0))
+                {
+                    return false;
+                }
+            }
+
+            if (Color[3] != (bAlpha ? GetDeepPattern(Pattern, X, Y, NumColor) : 1.0f))
+            {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 static bool ReadFixture(const CHAR_T* Name, FTIFFImage& OutImage, FString& OutError)
 {
     TArray<uint8>           Bytes;
@@ -400,6 +462,57 @@ bool TIFF_Test()
         TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Short }), Image, Error) && Error.Contains(TEXT("strip 0's 4 bytes")));
     }
 
+    TEST_SECTION(TEXT("Tiles and planes, 16-bit integers signed and unsigned, and half, single and double floats with the floating-point predictor"));
+    {
+        FTIFFImage Image;
+        FString    Error;
+        TEST_EXPECT(ReadFixture(TEXT("rgb8_tiles.tif"), Image, Error) && MatchesPattern8(Image, 3, false));
+        TEST_EXPECT(ReadFixture(TEXT("rgba8_tiles_lzw.tif"), Image, Error) && MatchesPattern8(Image, 4, false));
+        TEST_EXPECT(ReadFixture(TEXT("rgb8_planar.tif"), Image, Error) && MatchesPattern8(Image, 3, false));
+        TEST_EXPECT(ReadFixture(TEXT("rgb8_planar_lzw.tif"), Image, Error) && MatchesPattern8(Image, 3, false));
+        TEST_EXPECT(ReadFixture(TEXT("rgba8_tiles_planar_zip.tif"), Image, Error) && MatchesPattern8(Image, 4, false));
+
+        TEST_EXPECT(ReadFixture(TEXT("rgb16.tif"), Image, Error) && MatchesDeepPattern(Image, 3, EDeepPattern::UInt16));
+        TEST_EXPECT(ReadFixture(TEXT("grey16_lzw.tif"), Image, Error) && MatchesDeepPattern(Image, 1, EDeepPattern::UInt16));
+        TEST_EXPECT(ReadFixture(TEXT("rgba16_zip.tif"), Image, Error) && MatchesDeepPattern(Image, 4, EDeepPattern::UInt16));
+        TEST_EXPECT(ReadFixture(TEXT("rgb16_tiles_lzw.tif"), Image, Error) && MatchesDeepPattern(Image, 3, EDeepPattern::UInt16));
+        TEST_EXPECT(ReadFixture(TEXT("grey16s.tif"), Image, Error) && MatchesDeepPattern(Image, 1, EDeepPattern::Int16));
+
+        TEST_EXPECT(ReadFixture(TEXT("rgbahalf.tif"), Image, Error) && MatchesDeepPattern(Image, 4, EDeepPattern::Float));
+        TEST_EXPECT(ReadFixture(TEXT("rgbfloat.tif"), Image, Error) && MatchesDeepPattern(Image, 3, EDeepPattern::Float));
+        TEST_EXPECT(ReadFixture(TEXT("rgbfloat_zip.tif"), Image, Error) && MatchesDeepPattern(Image, 3, EDeepPattern::Float));
+        TEST_EXPECT(ReadFixture(TEXT("rgbafloat_lzw.tif"), Image, Error) && MatchesDeepPattern(Image, 4, EDeepPattern::Float));
+        TEST_EXPECT(ReadFixture(TEXT("rgbhalf_tiles_zip.tif"), Image, Error) && MatchesDeepPattern(Image, 3, EDeepPattern::Float));
+        TEST_EXPECT(ReadFixture(TEXT("greydouble_zip.tif"), Image, Error) && MatchesDeepPattern(Image, 1, EDeepPattern::Float));
+
+        // 16 and 32-bit samples stored as differences in either byte order, wrapping at their size
+        for (const bool bBigEndian : { false, true })
+        {
+            for (const uint32 Bits : { 16u, 32u })
+            {
+                const uint32  Values[4] = { 1, Bits == 16 ? 65535u : 0xFFFFFFFFu, 7, 0x8000 };
+                TArray<uint8> Strip;
+                uint32        Previous = 0;
+                for (int32 Index = 0; Index < 4; ++Index)
+                {
+                    const uint32 Stored = Index == 0 ? Values[0] : Values[Index] - Previous;
+                    Previous = Values[Index];
+                    for (uint32 Byte = 0; Byte < Bits / 8; ++Byte)
+                    {
+                        Strip.Add(static_cast<uint8>(Stored >> (8 * (bBigEndian ? Bits / 8 - 1 - Byte : Byte))));
+                    }
+                }
+
+                FTestPage Page = MakePage(4, 1, 1, 1, Strip);
+                SetField(Page, MakeField(258, { Bits }));
+                Page.Fields.Add(MakeField(317, { 2 }));
+                const double Largest = Bits == 16 ? 65535.0 : 4294967295.0;
+                TEST_EXPECT(ReadBytes(FTIFFWriter(bBigEndian).Write({ Page }), Image, Error) && Image.bDeep && Image.Colors.Size() == 16);
+                TEST_EXPECT(Image.Colors.Size() == 16 && Image.Colors[4] == 1.0f && Image.Colors[8] == static_cast<float>(7.0 / Largest) && Image.Colors[12] == static_cast<float>(32768.0 / Largest));
+            }
+        }
+    }
+
     TEST_SECTION(TEXT("What isn't read yet, and files that aren't valid, are refused naming why"));
     {
         FTIFFImage Image;
@@ -410,7 +523,7 @@ bool TIFF_Test()
         TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("JPEG")));
         SetField(Page, MakeField(259, { 1 }));
         SetField(Page, MakeField(317, { 3 }));
-        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("floating-point predictor")));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("predictor 3 on integer")));
         SetField(Page, MakeField(317, { 1 }));
         SetField(Page, MakeField(259, { 34676 }));
         TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("LogLuv")));
@@ -419,15 +532,21 @@ bool TIFF_Test()
 
         FTestPage Tiled = MakePage(1, 1, 1, 1, { 1 });
         Tiled.Fields.Add(MakeField(322, { 16 }));
-        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Tiled }), Image, Error) && Error.Contains(TEXT("tiled")));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Tiled }), Image, Error) && Error.Contains(TEXT("tiles")));
 
         FTestPage Planar = MakePage(1, 1, 3, 2, { 1, 2, 3 });
-        Planar.Fields.Add(MakeField(284, { 2 }));
-        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Planar }), Image, Error) && Error.Contains(TEXT("separate planes")));
+        Planar.Fields.Add(MakeField(284, { 3 }));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Planar }), Image, Error) && Error.Contains(TEXT("planar configuration is 3")));
 
-        FTestPage Deep = MakePage(1, 1, 1, 1, { 1, 2 });
-        SetField(Deep, MakeField(258, { 16 }));
-        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Deep }), Image, Error) && Error.Contains(TEXT("16-bit")));
+        FTestPage Deep = MakePage(1, 1, 1, 1, { 1, 2, 3 });
+        SetField(Deep, MakeField(258, { 24 }));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Deep }), Image, Error) && Error.Contains(TEXT("24-bit")));
+
+        FTestPage FloatDifferences = MakePage(1, 1, 1, 1, { 1, 2, 3, 4 });
+        SetField(FloatDifferences, MakeField(258, { 32 }));
+        FloatDifferences.Fields.Add(MakeField(339, { 3 }));
+        FloatDifferences.Fields.Add(MakeField(317, { 2 }));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ FloatDifferences }), Image, Error) && Error.Contains(TEXT("predictor 2 on float")));
 
         FTestPage Mixed = MakePage(1, 1, 3, 2, { 1, 2, 3 });
         SetField(Mixed, MakeField(258, { 8, 8, 16 }));
