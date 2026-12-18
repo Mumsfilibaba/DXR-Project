@@ -139,6 +139,21 @@ static bool IsAddressModeModelled(ESamplerMode SamplerMode)
     }
 }
 
+// The alpha test samples the top mip, where these filters blend the four nearest texels as the bake does
+static bool IsFilterModelled(ESamplerFilter SamplerFilter)
+{
+    switch (SamplerFilter)
+    {
+        case ESamplerFilter::MinMagLinear_MipPoint:
+        case ESamplerFilter::MinMagMipLinear:
+        case ESamplerFilter::Anistrotopic:
+            return true;
+
+        default:
+            return false;
+    }
+}
+
 static void DispatchPerTriangle(FRHICommandList& CommandList, FRHIComputeShader* Shader, FOpacityMicromapBakeConstants Constants)
 {
     for (uint32 TriangleOffset = 0; TriangleOffset < Constants.NumTriangles; TriangleOffset += MaxThreadGroupsPerDispatch)
@@ -718,7 +733,7 @@ bool FOpacityMicromapBaker::Bake(
         FRHIShaderResourceView*         TextureView  = Mask.Texture ? Mask.Texture->GetShaderResourceView() : nullptr;
         const uint32                    NumTriangles = Request.NumTriangles;
 
-        if (!TextureView || NumTriangles == 0 || !IsAddressModeModelled(Mask.AddressU) || !IsAddressModeModelled(Mask.AddressV))
+        if (!TextureView || NumTriangles == 0 || !IsAddressModeModelled(Mask.AddressU) || !IsAddressModeModelled(Mask.AddressV) || !IsFilterModelled(Mask.Filter))
         {
             continue;
         }

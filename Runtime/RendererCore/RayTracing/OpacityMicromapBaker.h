@@ -69,6 +69,9 @@ struct FOpacityMicromapBakeMask
     /** The sampler's address modes; a request using one the bake doesn't model isn't baked */
     ESamplerMode AddressU = ESamplerMode::Unknown;
     ESamplerMode AddressV = ESamplerMode::Unknown;
+
+    /** The sampler's filter; the bake models bilinear filtering of the top mip, so a request whose sampler filters otherwise isn't baked */
+    ESamplerFilter Filter = ESamplerFilter::Unknown;
 };
 
 struct FOpacityMicromapBakeRequest

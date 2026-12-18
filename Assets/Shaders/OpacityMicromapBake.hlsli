@@ -291,9 +291,10 @@ bool AccumulateCellBounds(float2 Corner0, float2 Corner1, float2 Corner2, int2 C
     return true;
 }
 
-bool IsOnBothSides(float2 Bounds)
+// Neither opaque nor transparent, which more cells can't change, as they only widen the bounds
+bool IsUnknown(float2 Bounds)
 {
-    return Bounds.x < Constants.Cutoff - OPACITY_FILTER_MARGIN && Bounds.y >= Constants.Cutoff + OPACITY_FILTER_MARGIN;
+    return Bounds.x < Constants.Cutoff + OPACITY_FILTER_MARGIN && Bounds.y >= Constants.Cutoff - OPACITY_FILTER_MARGIN;
 }
 
 void AddVertexToRowSpan(float2 Vertex, float RowMin, float RowMax, inout float2 Span)
@@ -329,7 +330,7 @@ float2 GetRowSpan(float2 Corner0, float2 Corner1, float2 Corner2, float RowMin, 
     return Span;
 }
 
-// The filtered opacity over the micro-triangle, from every texel cell it touches, stopping once it is known to be on both sides
+// The filtered opacity over the micro-triangle, from every texel cell it touches, stopping once it can only be unknown
 float2 GetOpacityBounds(float2 Corner0, float2 Corner1, float2 Corner2)
 {
     float2 Bounds = OPACITY_EMPTY_BOUNDS;
@@ -346,7 +347,7 @@ float2 GetOpacityBounds(float2 Corner0, float2 Corner1, float2 Corner2)
 
         for (int CellX = FirstX; CellX <= LastX; ++CellX)
         {
-            if (AccumulateCellBounds(Corner0, Corner1, Corner2, int2(CellX, CellY), Bounds) && IsOnBothSides(Bounds))
+            if (AccumulateCellBounds(Corner0, Corner1, Corner2, int2(CellX, CellY), Bounds) && IsUnknown(Bounds))
             {
                 return Bounds;
             }

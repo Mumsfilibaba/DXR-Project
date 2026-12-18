@@ -101,6 +101,7 @@ static FOpacityMicromapBakeMask GetOpacityMicromapBakeMask(const FMaterial& Mate
     {
         Mask.AddressU = Sampler->GetDesc().AddressU;
         Mask.AddressV = Sampler->GetDesc().AddressV;
+        Mask.Filter   = Sampler->GetDesc().Filter;
     }
 
     return Mask;
