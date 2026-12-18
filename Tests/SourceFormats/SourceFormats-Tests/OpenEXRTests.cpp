@@ -211,10 +211,10 @@ bool OpenEXR_Test()
         TEST_EXPECT(Float.Header.Channels[0].Type == EEXRPixelType::Float && MatchesFixture(Float, 1.0e-6f));
     }
 
-    TEST_SECTION(TEXT("RLE, ZIPS and ZIP files decode to the same samples as the uncompressed copy, in half and in float"));
+    TEST_SECTION(TEXT("RLE, ZIPS, ZIP and PIZ files decode to the same samples as the uncompressed copy, in half and in float"));
     {
         const CHAR_T* Depths[] = { TEXT("half"), TEXT("float") };
-        const CHAR_T* Codecs[] = { TEXT("rle"), TEXT("zips"), TEXT("zip") };
+        const CHAR_T* Codecs[] = { TEXT("rle"), TEXT("zips"), TEXT("zip"), TEXT("piz") };
         for (const CHAR_T* Depth : Depths)
         {
             FEXRImage Uncompressed;
@@ -235,11 +235,29 @@ bool OpenEXR_Test()
         }
     }
 
+    TEST_SECTION(TEXT("Noise, with more distinct values than PIZ's 14-bit wavelet takes, decodes the same in every lossless codec"));
+    {
+        const CHAR_T* Depths[] = { TEXT("half"), TEXT("float") };
+        const CHAR_T* Codecs[] = { TEXT("rle"), TEXT("zips"), TEXT("zip"), TEXT("piz") };
+        for (const CHAR_T* Depth : Depths)
+        {
+            FEXRImage Uncompressed;
+            FString   Error;
+            TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("noise_%s_none.exr"), Depth), Uncompressed, Error) && Uncompressed.Width == 256 && Uncompressed.Height == 32);
+
+            for (const CHAR_T* Codec : Codecs)
+            {
+                FEXRImage Compressed;
+                TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("noise_%s_%s.exr"), Depth, Codec), Compressed, Error) && HasSameSamples(Uncompressed, Compressed));
+            }
+        }
+    }
+
     TEST_SECTION(TEXT("A compression the reader doesn't decode yet is refused by name"));
     {
         FEXRImage Image;
         FString   Error;
-        TEST_EXPECT(!ReadFixture(TEXT("rgba_half_piz.exr"), Image, Error) && Error.Contains(TEXT("PIZ")));
+        TEST_EXPECT(!ReadFixture(TEXT("rgba_half_pxr24.exr"), Image, Error) && Error.Contains(TEXT("PXR24")));
         TEST_EXPECT(!ReadFixture(TEXT("rgba_half_dwaa.exr"), Image, Error) && Error.Contains(TEXT("DWAA")));
     }
 

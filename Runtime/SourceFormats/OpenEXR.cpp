@@ -5,6 +5,7 @@
 #include "SourceFormats/BinaryReader.h"
 #include "SourceFormats/Compression.h"
 #include "SourceFormats/OpenEXR.h"
+#include "SourceFormats/OpenEXRCodecs.h"
 
 // 20000630, the bytes 76 2F 31 01
 static constexpr uint32 EXRMagic   = 20000630;
@@ -36,19 +37,13 @@ static int32 GetLinesPerChunk(EEXRCompression Compression)
 
 static bool IsDecoded(EEXRCompression Compression)
 {
-    return Compression == EEXRCompression::None || Compression == EEXRCompression::RLE || Compression == EEXRCompression::ZIPS || Compression == EEXRCompression::ZIP;
+    return Compression == EEXRCompression::None || Compression == EEXRCompression::RLE || Compression == EEXRCompression::ZIPS || Compression == EEXRCompression::ZIP ||
+        Compression == EEXRCompression::PIZ;
 }
 
 static int32 GetPixelSize(EEXRPixelType Type)
 {
     return Type == EEXRPixelType::Half ? 2 : 4;
-}
-
-// The remainder that is never negative, as OpenEXR samples rows and columns by it
-static int32 PositiveModulo(int32 Value, int32 Divisor)
-{
-    const int32 Remainder = Value % Divisor;
-    return Remainder < 0 ? Remainder + Divisor : Remainder;
 }
 
 static bool ReadBox(const FEXRAttribute& Attribute, FEXRBox& OutBox)
@@ -223,7 +218,7 @@ static void UndoPredictorAndSplit(uint8* Bytes, uint64 Size, uint8* Output)
     }
 }
 
-static bool DecompressChunk(EEXRCompression Compression, const uint8* Packed, uint64 PackedSize, uint8* Output, uint64 OutputSize, TArray<uint8>& Scratch)
+static bool DecompressChunk(EEXRCompression Compression, const FEXRChunkLines& Lines, const uint8* Packed, uint64 PackedSize, uint8* Output, uint64 OutputSize, TArray<uint8>& Scratch)
 {
     Scratch.Resize(static_cast<int32>(OutputSize));
 
@@ -247,6 +242,9 @@ static bool DecompressChunk(EEXRCompression Compression, const uint8* Packed, ui
 
             UndoPredictorAndSplit(Scratch.Data(), OutputSize, Output);
             return true;
+
+        case EEXRCompression::PIZ:
+            return EXRCodecs::DecompressPIZ(Lines, Packed, PackedSize, Output, OutputSize);
 
         default:
             return false;
@@ -338,7 +336,7 @@ bool OpenEXR::Read(const uint8* Data, uint64 Size, FEXRImage& OutImage, FString&
     for (int32 Index = 0; Index < Header.Channels.Size(); ++Index)
     {
         const FEXRChannel& Channel = Header.Channels[Index];
-        if (Channel.XSampling < 1 || Channel.YSampling < 1 || PositiveModulo(Window.MinX, Channel.XSampling) != 0 || PositiveModulo(Window.MinY, Channel.YSampling) != 0 ||
+        if (Channel.XSampling < 1 || Channel.YSampling < 1 || EXRCodecs::PositiveModulo(Window.MinX, Channel.XSampling) != 0 || EXRCodecs::PositiveModulo(Window.MinY, Channel.YSampling) != 0 ||
             Width % Channel.XSampling != 0 || Height % Channel.YSampling != 0)
         {
             OutError = FString::Printf(TEXT("channel %s is sampled in a way the data window doesn't divide into"), *Channel.Name);
@@ -412,7 +410,7 @@ bool OpenEXR::Read(const uint8* Data, uint64 Size, FEXRImage& OutImage, FString&
         {
             for (const FEXRChannel& Channel : Header.Channels)
             {
-                UnpackedSize += PositiveModulo(Y, Channel.YSampling) == 0 ? uint64(Width / Channel.XSampling) * GetPixelSize(Channel.Type) : 0;
+                UnpackedSize += EXRCodecs::PositiveModulo(Y, Channel.YSampling) == 0 ? uint64(Width / Channel.XSampling) * GetPixelSize(Channel.Type) : 0;
             }
         }
 
@@ -420,8 +418,15 @@ bool OpenEXR::Read(const uint8* Data, uint64 Size, FEXRImage& OutImage, FString&
         const uint8* Lines = Packed;
         if (uint64(PackedSize) != UnpackedSize)
         {
+            FEXRChunkLines ChunkLines;
+            ChunkLines.Channels = &Header.Channels;
+            ChunkLines.MinX     = Window.MinX;
+            ChunkLines.MaxX     = Window.MaxX;
+            ChunkLines.FirstY   = FirstY;
+            ChunkLines.LastY    = LastY;
+
             Unpacked.Resize(static_cast<int32>(UnpackedSize));
-            if (Header.Compression == EEXRCompression::None || !DecompressChunk(Header.Compression, Packed, uint64(PackedSize), Unpacked.Data(), UnpackedSize, Scratch))
+            if (Header.Compression == EEXRCompression::None || !DecompressChunk(Header.Compression, ChunkLines, Packed, uint64(PackedSize), Unpacked.Data(), UnpackedSize, Scratch))
             {
                 OutError = FString::Printf(TEXT("the %s chunk of lines %d to %d can't be decompressed"), GetCompressionName(Header.Compression), FirstY, LastY);
                 return false;
@@ -436,7 +441,7 @@ bool OpenEXR::Read(const uint8* Data, uint64 Size, FEXRImage& OutImage, FString&
             for (int32 Index = 0; Index < Header.Channels.Size(); ++Index)
             {
                 const FEXRChannel& Channel = Header.Channels[Index];
-                if (PositiveModulo(Y, Channel.YSampling) != 0)
+                if (EXRCodecs::PositiveModulo(Y, Channel.YSampling) != 0)
                 {
                     continue;
                 }
