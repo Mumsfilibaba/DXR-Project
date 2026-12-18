@@ -125,11 +125,12 @@ static bool ReadTextureAsset(const FString& DiskPath, FTextureAssetData& OutText
         && AssetMetadata::ReadFromFile(DiskPath, OutMetadata, Error);
 }
 
-static bool BuildOne(const FTextureAssetFactory& Factory, const FString& SourcePath, const FJsonValue& Settings, FTextureAssetData& OutTexture, FString* OutError = nullptr)
+static bool BuildOne(const FTextureAssetFactory& Factory, const FString& SourcePath, const FJsonValue& Settings, FTextureAssetData& OutTexture, FString* OutError = nullptr, bool bPanorama = false)
 {
     TArray<FTextureBuildJob> Jobs;
     Jobs.Emplace().SourcePath = SourcePath;
-    Jobs[0].Settings = Settings;
+    Jobs[0].Settings  = Settings;
+    Jobs[0].bPanorama = bPanorama;
 
     FString Error;
     const bool bResult = Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, OutTexture, Error);
@@ -163,6 +164,13 @@ static int32 ReadBigEndian32(const TArray<uint8>& Bytes, int32 Offset)
 static uint16 ReadHalf(const FTextureMip& Mip, int32 Index)
 {
     return reinterpret_cast<const uint16*>(Mip.Data.Data())[Index];
+}
+
+static float ReadHalfFloat(const FTextureMip& Mip, int32 Index)
+{
+    FFloat16 Half;
+    Half.Encoded = ReadHalf(Mip, Index);
+    return Half.GetFloat();
 }
 
 bool TextureAsset_Test()
@@ -318,6 +326,57 @@ bool TextureAsset_Test()
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Panel.exr"), MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color"))), Texture));
         TEST_EXPECT(Texture.Usage == ETextureUsage::Color && Texture.Format == ETextureFormat::R8G8B8A8_UNorm && Texture.bSRGB);
         TEST_EXPECT(Texture.Mips.Size() == 6 && Math::Abs(int32(Texture.Mips[0].Data[4]) - 54) <= 1 && Texture.Mips[0].Data[5] == 255 && Texture.Mips[0].Data[7] == 191);
+    }
+
+    TEST_SECTION(TEXT("An OpenEXR imports its display window, in Rec. 709, the picture its Layer setting names, and an environment's cube as a panorama"));
+    {
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/EXR/");
+        for (const CHAR_T* Name : { TEXT("windows_inside"), TEXT("windows_outside"), TEXT("chromaticities_aces"), TEXT("multipart_views"), TEXT("envmap_cube") })
+        {
+            TEST_EXPECT(FPlatformFile::CopyFile(*(Fixtures + Name + TEXT(".exr")), *(Sources + TEXT("/") + Name + TEXT(".exr")), true));
+        }
+
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+
+        // Data inside the display window: transparent black around it, and pixel (4, 2) is the data's first, G 7/16 over A 5/16
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/windows_inside.exr"), FJsonValue(), Texture) && Texture.Mips[0].Width == 16 && Texture.Mips[0].Height == 10);
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && ReadHalf(Texture.Mips[0], 1) == 0 && ReadHalf(Texture.Mips[0], 3) == 0);
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && ReadHalf(Texture.Mips[0], (2 * 16 + 4) * 4 + 1) == FFloat16(0.4375f / 0.3125f).Encoded);
+
+        // Data beyond it is cut off: pixel (1, 0) is data (3, 1), R 14/16 over A 3/16
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/windows_outside.exr"), FJsonValue(), Texture) && Texture.Mips[0].Width == 8 && Texture.Mips[0].Height == 6);
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && ReadHalf(Texture.Mips[0], 4) == FFloat16(0.875f / 0.1875f).Encoded);
+
+        // ACES AP0's red is Rec. 709's (2.52169, -0.27648, -0.01538), outside its gamut, so an HDR texture, which holds no negatives, keeps its
+        // red; its green is (-1.13413, 1.37272, -0.15298), and its white stays white
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/chromaticities_aces.exr"), FJsonValue(), Texture) && Texture.Mips[0].Width == 6);
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && Math::Abs(ReadHalfFloat(Texture.Mips[0], 0) - 2.52169f) < 0.002f && ReadHalfFloat(Texture.Mips[0], 1) == 0.0f);
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && Math::Abs(ReadHalfFloat(Texture.Mips[0], 5) - 1.37272f) < 0.002f);
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && Math::Abs(ReadHalfFloat(Texture.Mips[0], 12) - 1.0f) < 0.002f && Math::Abs(ReadHalfFloat(Texture.Mips[0], 14) - 1.0f) < 0.002f);
+
+        // The left view by default; diffuse by name, a part's or the layer's, and a name nothing has is refused with what there is
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/multipart_views.exr"), FJsonValue(), Texture) && ReadHalf(Texture.Mips[0], 1) == FFloat16(7.0f / 16.0f).Encoded);
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/multipart_views.exr"), MakeSettings(TEXT("Layer"), FJsonValue(TEXT("diffuse"))), Texture));
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && ReadHalf(Texture.Mips[0], 0) == FFloat16(6.0f / 16.0f).Encoded);
+
+        FString Error;
+        TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/multipart_views.exr"), MakeSettings(TEXT("Layer"), FJsonValue(TEXT("specular"))), Texture, &Error));
+        TEST_EXPECT(Error.Contains(TEXT("specular")) && Error.Contains(TEXT("left")) && Error.Contains(TEXT("diffuse")));
+
+        // A cube map's faces in the engine's panorama: +Y along the top, -Y along the bottom, and around the middle +Z mirrored to the centre,
+        // +X a quarter in, -X three quarters in and -Z at the edges
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/envmap_cube.exr"), FJsonValue(), Texture, nullptr, true) && Texture.Mips[0].Width == 16 && Texture.Mips[0].Height == 8);
+        const auto FaceRed = [&Texture](int32 Column, int32 Row)
+        {
+            return Texture.Mips.IsEmpty() ? -1.0f : ReadHalfFloat(Texture.Mips[0], (Row * 16 + Column) * 4);
+        };
+
+        TEST_EXPECT(FaceRed(8, 0) == 3.0f / 8.0f && FaceRed(8, 7) == 4.0f / 8.0f);
+        TEST_EXPECT(FaceRed(8, 4) == 5.0f / 8.0f && FaceRed(4, 4) == 1.0f / 8.0f && FaceRed(12, 4) == 2.0f / 8.0f && FaceRed(0, 4) == 6.0f / 8.0f);
+
+        // Imported as a texture it stays the strip of faces
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/envmap_cube.exr"), FJsonValue(), Texture) && Texture.Mips[0].Width == 4 && Texture.Mips[0].Height == 24);
     }
 
     TEST_SECTION(TEXT("A tiled OpenEXR's own mips are used when asked for and they have a texture's mip sizes, and generated otherwise"));

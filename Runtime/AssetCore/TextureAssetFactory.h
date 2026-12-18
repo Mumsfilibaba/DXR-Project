@@ -36,6 +36,12 @@ struct FTextureImportSettings
      * file with mipmap or ripmap levels whose sizes round down, or halve evenly
      */
     bool bUseSourceMips = false;
+
+    /**
+     * @brief The picture to take from an OpenEXR file with several: a layer's name, such as "diffuse", its part's name, or both joined by a
+     * dot. Empty takes the default view's unnamed R, G, B channels, or else its first picture
+     */
+    FString Layer;
 };
 
 struct FTextureBuildJob
@@ -47,6 +53,9 @@ struct FTextureBuildJob
 
     /** @brief The settings asked for, a JSON object; empty for the defaults, which depend on the source */
     FJsonValue Settings;
+
+    /** @brief Build an environment's panorama: an OpenEXR cube map's faces are unwrapped into latitude-longitude */
+    bool bPanorama = false;
 
     /** @brief Why it failed, naming the source, or empty when it succeeded */
     FString Error;

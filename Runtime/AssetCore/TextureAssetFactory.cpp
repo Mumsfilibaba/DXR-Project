@@ -162,86 +162,134 @@ static bool DecodeImage(const TArray<uint8>& Bytes, bool bFloat, FImageLevel& Ou
     return true;
 }
 
-// An EXR level's R, G, B and A, or Y as grey, its colour divided by its alpha, since OpenEXR premultiplies and textures don't; a missing
-// alpha is opaque, and a channel sampled more coarsely than the image covers the pixels it spans
-static bool DecodeEXRColors(const FEXRImage& Image, int32 LevelIndex, TArray<float>& OutColors, FString& OutError)
+// A layer's name as the Layer setting names it: its own, or its part's for a part's unnamed channels
+static FString GetEXRLayerName(const FEXRFile& File, const FEXRLayer& Layer)
 {
-    const FEXRLevel& Level = Image.Levels[LevelIndex];
+    return Layer.Name.IsEmpty() ? File.Parts[Layer.PartIndex].Header.Name : Layer.Name;
+}
 
-    const int32 Red       = OpenEXR::FindChannel(Image, FString(TEXT("R")));
-    const int32 Green     = OpenEXR::FindChannel(Image, FString(TEXT("G")));
-    const int32 Blue      = OpenEXR::FindChannel(Image, FString(TEXT("B")));
-    const int32 Alpha     = OpenEXR::FindChannel(Image, FString(TEXT("A")));
-    const int32 Luminance = OpenEXR::FindChannel(Image, FString(TEXT("Y")));
-
-    const bool bGrey = Red < 0 && Green < 0 && Blue < 0;
-    if (bGrey && Luminance < 0)
+// The picture to import: the one the Layer setting names, by its name, its part's or both joined by a dot, or else the first with unnamed
+// channels, or else the first of all
+static bool FindEXRLayer(const FEXRFile& File, const FString& Name, FEXRLayer& OutLayer, FString& OutError)
+{
+    const TArray<FEXRLayer> Layers = OpenEXR::FindLayers(File);
+    if (Layers.IsEmpty())
     {
-        OutError = FString(TEXT("it has no R, G, B or Y channel"));
+        OutError = FString(TEXT("it has no R, G, B or Y channels"));
         return false;
     }
 
-    const int32 Sources[4] = { bGrey ? Luminance : Red, bGrey ? Luminance : Green, bGrey ? Luminance : Blue, Alpha };
-
-    OutColors.Resize(Level.Width * Level.Height * 4);
-    for (int32 Channel = 0; Channel < 4; ++Channel)
+    for (const FEXRLayer& Layer : Layers)
     {
-        if (Sources[Channel] < 0)
+        const FString& PartName = File.Parts[Layer.PartIndex].Header.Name;
+        const bool     bNamed   = Name.IsEmpty() ? Layer.Name.IsEmpty() :
+            (Name.Equals(GetEXRLayerName(File, Layer)) || Name.Equals(Layer.Name) || Name.Equals(PartName + TEXT(".") + Layer.Name));
+        if (bNamed)
         {
-            for (int32 Pixel = 0; Pixel < Level.Width * Level.Height; ++Pixel)
-            {
-                OutColors[Pixel * 4 + Channel] = Channel == 3 ? 1.0f : 0.0f;
-            }
-
-            continue;
-        }
-
-        const FEXRChannel& Source = Image.Header.Channels[Sources[Channel]];
-        const int32        Stride = Level.Width / Source.XSampling;
-
-        TArray<float> Values;
-        OpenEXR::GetChannelFloats(Image, Sources[Channel], Values, LevelIndex);
-        for (int32 Y = 0; Y < Level.Height; ++Y)
-        {
-            for (int32 X = 0; X < Level.Width; ++X)
-            {
-                OutColors[(Y * Level.Width + X) * 4 + Channel] = Values[(Y / Source.YSampling) * Stride + X / Source.XSampling];
-            }
+            OutLayer = Layer;
+            return true;
         }
     }
 
-    if (Alpha >= 0)
+    if (Name.IsEmpty())
     {
-        for (int32 Pixel = 0; Pixel < Level.Width * Level.Height; ++Pixel)
+        OutLayer = Layers[0];
+        return true;
+    }
+
+    FString Names;
+    for (const FEXRLayer& Layer : Layers)
+    {
+        Names += (Names.IsEmpty() ? TEXT("") : TEXT(", ")) + GetEXRLayerName(File, Layer);
+    }
+
+    OutError = FString::Printf(TEXT("it has no layer named '%s', only %s"), *Name, *Names);
+    return false;
+}
+
+static int32 CountEXRColorChannels(const FEXRLayer& Layer)
+{
+    int32 Count = 0;
+    for (int32 Channel : { Layer.Red, Layer.Green, Layer.Blue, Layer.Alpha, Layer.Luminance })
+    {
+        Count += Channel >= 0 ? 1 : 0;
+    }
+
+    return Count;
+}
+
+// The size the full-size level imports at: the display window's, which the data window can fall short of or overrun
+static void GetEXRDisplaySize(const FEXRHeader& Header, int32& OutWidth, int32& OutHeight)
+{
+    OutWidth  = static_cast<int32>(Math::Min<int64>(int64(Header.DisplayWindow.MaxX) - Header.DisplayWindow.MinX + 1, TNumericLimits<int32>::Max()));
+    OutHeight = static_cast<int32>(Math::Min<int64>(int64(Header.DisplayWindow.MaxY) - Header.DisplayWindow.MinY + 1, TNumericLimits<int32>::Max()));
+}
+
+// An EXR layer's colour in one level, in Rec. 709's primaries and divided by its alpha, since OpenEXR premultiplies and textures don't. The
+// full-size level is framed by the display window, transparent black where the data window doesn't reach
+static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, int32& OutWidth, int32& OutHeight, TArray<float>& OutColors)
+{
+    const FEXRImage& Part  = File.Parts[Layer.PartIndex];
+    const FEXRLevel& Level = Part.Levels[LevelIndex];
+
+    TArray<float> Colors;
+    OpenEXR::GetLayerColors(File, Layer, LevelIndex, Colors);
+
+    OutWidth  = Level.Width;
+    OutHeight = Level.Height;
+    if (LevelIndex == 0)
+    {
+        const FEXRBox& Data    = Part.Header.DataWindow;
+        const FEXRBox& Display = Part.Header.DisplayWindow;
+        GetEXRDisplaySize(Part.Header, OutWidth, OutHeight);
+
+        OutColors.Reset(OutWidth * OutHeight * 4, 0.0f);
+        for (int32 Y = Math::Max(Data.MinY, Display.MinY); Y <= Math::Min(Data.MaxY, Display.MaxY); ++Y)
         {
-            const float PixelAlpha = OutColors[Pixel * 4 + 3];
-            for (int32 Channel = 0; Channel < 3 && PixelAlpha > 0.0f; ++Channel)
+            for (int32 X = Math::Max(Data.MinX, Display.MinX); X <= Math::Min(Data.MaxX, Display.MaxX); ++X)
             {
-                OutColors[Pixel * 4 + Channel] /= PixelAlpha;
+                const int64 Source      = (int64(Y - Data.MinY) * Level.Width + (X - Data.MinX)) * 4;
+                const int64 Destination = (int64(Y - Display.MinY) * OutWidth + (X - Display.MinX)) * 4;
+                Memory::Memcpy(&OutColors[static_cast<int32>(Destination)], &Colors[static_cast<int32>(Source)], 4 * sizeof(float));
             }
         }
     }
+    else
+    {
+        OutColors = ::Move(Colors);
+    }
 
-    return true;
+    const FMatrix3 ToRec709 = OpenEXR::GetRec709Matrix(Part.Header);
+    const bool     bConvert = ToRec709 != FMatrix3::Identity();
+    for (int32 Pixel = 0; Pixel < OutWidth * OutHeight; ++Pixel)
+    {
+        float* Color = &OutColors[Pixel * 4];
+        if (bConvert)
+        {
+            const FVector3 Converted = ToRec709 * FVector3(Color[0], Color[1], Color[2]);
+            Color[0] = Converted.X;
+            Color[1] = Converted.Y;
+            Color[2] = Converted.Z;
+        }
+
+        for (int32 Channel = 0; Channel < 3 && Layer.Alpha >= 0 && Color[3] > 0.0f; ++Channel)
+        {
+            Color[Channel] /= Color[3];
+        }
+    }
 }
 
 // An EXR level as the factory's float image for HDR use, or quantized to 8 bits like any other source, through the sRGB curve when it's
 // stored as sRGB
-static bool DecodeEXR(const FEXRImage& Image, int32 LevelIndex, bool bFloat, bool bSRGB, FImageLevel& OutLevel, FString& OutError)
+static void DecodeEXR(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, bool bFloat, bool bSRGB, FImageLevel& OutLevel)
 {
     TArray<float> Colors;
-    if (!DecodeEXRColors(Image, LevelIndex, Colors, OutError))
-    {
-        return false;
-    }
-
-    OutLevel.Width  = Image.Levels[LevelIndex].Width;
-    OutLevel.Height = Image.Levels[LevelIndex].Height;
+    DecodeEXRColors(File, Layer, LevelIndex, OutLevel.Width, OutLevel.Height, Colors);
 
     if (bFloat)
     {
         OutLevel.Colors = ::Move(Colors);
-        return true;
+        return;
     }
 
     OutLevel.Pixels.ResizeUninitialized(Colors.Size());
@@ -250,25 +298,30 @@ static bool DecodeEXR(const FEXRImage& Image, int32 LevelIndex, bool bFloat, boo
         const bool bColor = bSRGB && Index % 4 != 3;
         OutLevel.Pixels[Index] = ToByte(bColor ? LinearToSRGB(Math::Max(Colors[Index], 0.0f)) : Colors[Index]);
     }
-
-    return true;
 }
 
 // The levels of a tiled EXR that make up a texture's whole mip chain, each half the one before rounded down, found by size, when it stores
-// every one. A mipmap that rounds up only has those sizes where they halve evenly
-static bool FindEXRMips(const FEXRImage& Image, TArray<int32>& OutLevelIndices)
+// every one and its data window is its display window. A mipmap that rounds up only has those sizes where they halve evenly
+static bool FindEXRMips(const FEXRImage& Part, TArray<int32>& OutLevelIndices)
 {
-    int32 Width  = Image.Levels[0].Width;
-    int32 Height = Image.Levels[0].Height;
+    const FEXRBox& Data    = Part.Header.DataWindow;
+    const FEXRBox& Display = Part.Header.DisplayWindow;
+    if (Data.MinX != Display.MinX || Data.MinY != Display.MinY || Data.MaxX != Display.MaxX || Data.MaxY != Display.MaxY)
+    {
+        return false;
+    }
+
+    int32 Width  = Part.Levels[0].Width;
+    int32 Height = Part.Levels[0].Height;
     while (Width > 1 || Height > 1)
     {
         Width  = Math::Max(Width / 2, 1);
         Height = Math::Max(Height / 2, 1);
 
         int32 Found = -1;
-        for (int32 Index = 1; Index < Image.Levels.Size() && Found < 0; ++Index)
+        for (int32 Index = 1; Index < Part.Levels.Size() && Found < 0; ++Index)
         {
-            Found = (Image.Levels[Index].Width == Width && Image.Levels[Index].Height == Height) ? Index : -1;
+            Found = (Part.Levels[Index].Width == Width && Part.Levels[Index].Height == Height) ? Index : -1;
         }
 
         if (Found < 0)
@@ -282,15 +335,83 @@ static bool FindEXRMips(const FEXRImage& Image, TArray<int32>& OutLevelIndices)
     return true;
 }
 
-static int32 CountEXRColorChannels(const FEXRImage& Image)
+// A cube-map EXR, its faces +X, -X, +Y, -Y, +Z, -Z stacked down, as the engine's latitude-longitude panorama, four faces across and two
+// down. Each panorama pixel's direction, as the environment bake reads it (u = atan2(x, z) / 2pi, v = acos(y) / pi), is mirrored on Z into
+// OpenEXR's right-handed space, as models are, and sampled from the face it meets where ImfEnvmap's CubeMap puts it. OpenEXR's own
+// latitude-longitude maps need nothing of this: mirrored the same way they are already laid out as the engine's panoramas
+static void UnwrapEXRCube(const FImageLevel& Strip, FImageLevel& OutPanorama)
 {
-    int32 Count = 0;
-    for (const CHAR_T* Name : { TEXT("R"), TEXT("G"), TEXT("B"), TEXT("A"), TEXT("Y") })
-    {
-        Count += OpenEXR::FindChannel(Image, FString(Name)) >= 0 ? 1 : 0;
-    }
+    const int32 FaceSize = Math::Max(Math::Min(Strip.Width, Strip.Height / 6), 1);
+    const float Last     = float(FaceSize - 1);
 
-    return Count;
+    OutPanorama.Width  = FaceSize * 4;
+    OutPanorama.Height = FaceSize * 2;
+    OutPanorama.Colors.Resize(OutPanorama.Width * OutPanorama.Height * 4);
+
+    for (int32 Row = 0; Row < OutPanorama.Height; ++Row)
+    {
+        for (int32 Column = 0; Column < OutPanorama.Width; ++Column)
+        {
+            const float Azimuth = 2.0f * Math::Constants::PI * (float(Column) + 0.5f) / float(OutPanorama.Width);
+            const float Polar   = Math::Constants::PI * (float(Row) + 0.5f) / float(OutPanorama.Height);
+            const float X       = Math::Sin(Polar) * Math::Sin(Azimuth);
+            const float Y       = Math::Cos(Polar);
+            const float Z       = -Math::Sin(Polar) * Math::Cos(Azimuth);
+
+            // faceAndPixelPosition, then pixelPosition, in pixels of the face from its top-left
+            const float AbsX = Math::Abs(X);
+            const float AbsY = Math::Abs(Y);
+            const float AbsZ = Math::Abs(Z);
+
+            int32 Face      = 0;
+            float FaceX     = 0.0f;
+            float FaceY     = 0.0f;
+            if (AbsX >= AbsY && AbsX >= AbsZ)
+            {
+                const float U = (Y / AbsX + 1.0f) * 0.5f * Last;
+                const float V = (Z / AbsX + 1.0f) * 0.5f * Last;
+                Face  = X > 0.0f ? 0 : 1;
+                FaceX = X > 0.0f ? V : Last - V;
+                FaceY = Last - U;
+            }
+            else if (AbsY >= AbsZ)
+            {
+                const float U = (X / AbsY + 1.0f) * 0.5f * Last;
+                const float V = (Z / AbsY + 1.0f) * 0.5f * Last;
+                Face  = Y > 0.0f ? 2 : 3;
+                FaceX = U;
+                FaceY = Y > 0.0f ? Last - V : V;
+            }
+            else
+            {
+                const float U = (X / AbsZ + 1.0f) * 0.5f * Last;
+                const float V = (Y / AbsZ + 1.0f) * 0.5f * Last;
+                Face  = Z > 0.0f ? 4 : 5;
+                FaceX = Z > 0.0f ? Last - U : U;
+                FaceY = Last - V;
+            }
+
+            // Bilinear within the face, so no sample reaches across into the next
+            const int32 X0 = Math::Min(static_cast<int32>(FaceX), FaceSize - 1);
+            const int32 Y0 = Math::Min(static_cast<int32>(FaceY), FaceSize - 1);
+            const int32 X1 = Math::Min(X0 + 1, FaceSize - 1);
+            const int32 Y1 = Math::Min(Y0 + 1, FaceSize - 1);
+            const float FractionX = FaceX - float(X0);
+            const float FractionY = FaceY - float(Y0);
+
+            const auto Texel = [&](int32 TexelX, int32 TexelY, int32 Channel)
+            {
+                return Strip.Colors[((Face * FaceSize + TexelY) * Strip.Width + TexelX) * 4 + Channel];
+            };
+
+            for (int32 Channel = 0; Channel < 4; ++Channel)
+            {
+                const float Top    = Texel(X0, Y0, Channel) + (Texel(X1, Y0, Channel) - Texel(X0, Y0, Channel)) * FractionX;
+                const float Bottom = Texel(X0, Y1, Channel) + (Texel(X1, Y1, Channel) - Texel(X0, Y1, Channel)) * FractionX;
+                OutPanorama.Colors[(Row * OutPanorama.Width + Column) * 4 + Channel] = Top + (Bottom - Top) * FractionY;
+            }
+        }
+    }
 }
 
 static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, bool bSRGB, FImageLevel& OutLevel)
@@ -491,19 +612,20 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     int32 Height   = 0;
     int32 Channels = 0;
 
-    FEXRImage  EXR;
+    // An EXR's default picture guesses the usage; the Layer setting can pick another
+    FEXRFile   EXR;
+    FEXRLayer  EXRLayer;
     const bool bEXR = OpenEXR::IsEXR(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
     if (bEXR)
     {
-        if (!OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), EXR, Job.Error))
+        if (!OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), EXR, Job.Error) || !FindEXRLayer(EXR, FString(), EXRLayer, Job.Error))
         {
             Job.Error = FString::Printf(TEXT("'%s' isn't an OpenEXR image that can be read: %s"), *Job.SourcePath, *Job.Error);
             return false;
         }
 
-        Width    = EXR.Levels[0].Width;
-        Height   = EXR.Levels[0].Height;
-        Channels = CountEXRColorChannels(EXR);
+        GetEXRDisplaySize(EXR.Parts[EXRLayer.PartIndex].Header, Width, Height);
+        Channels = CountEXRColorChannels(EXRLayer);
     }
     else if (!stbi_info_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels))
     {
@@ -532,9 +654,25 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         return false;
     }
 
+    if (bEXR && !Settings.Layer.IsEmpty())
+    {
+        if (!FindEXRLayer(EXR, Settings.Layer, EXRLayer, Job.Error))
+        {
+            Job.Error = FString::Printf(TEXT("The settings for '%s' aren't valid: %s"), *Job.SourcePath, *Job.Error);
+            return false;
+        }
+
+        GetEXRDisplaySize(EXR.Parts[EXRLayer.PartIndex].Header, Width, Height);
+        if (Width > MaxTextureSize || Height > MaxTextureSize)
+        {
+            Job.Error = FString::Printf(TEXT("'%s' is %dx%d, larger than the %d pixels a texture can be"), *Job.SourcePath, Width, Height, MaxTextureSize);
+            return false;
+        }
+    }
+
     // An EXR's own mips replace the generated ones when asked for and it stores the whole chain
     TArray<int32> EXRLevels = { 0 };
-    if (bEXR && Settings.bGenerateMips && Settings.bUseSourceMips && !FindEXRMips(EXR, EXRLevels))
+    if (bEXR && Settings.bGenerateMips && Settings.bUseSourceMips && !FindEXRMips(EXR.Parts[EXRLayer.PartIndex], EXRLevels))
     {
         EXRLevels = { 0 };
     }
@@ -544,9 +682,19 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     bool                bDecoded = true;
     if (bEXR)
     {
-        for (int32 Index = 0; bDecoded && Index < EXRLevels.Size(); ++Index)
+        for (int32 LevelIndex : EXRLevels)
         {
-            bDecoded = DecodeEXR(EXR, EXRLevels[Index], bFloat, Settings.bSRGB, Levels.Emplace(), Job.Error);
+            DecodeEXR(EXR, EXRLayer, LevelIndex, bFloat, Settings.bSRGB, Levels.Emplace());
+        }
+
+        // An environment's cube map becomes the panorama the environment bakes from
+        const TOptional<EEXREnvMap>& EnvMap = EXR.Parts[EXRLayer.PartIndex].Header.EnvMap;
+        if (Job.bPanorama && bFloat && EnvMap.HasValue() && EnvMap.GetValue() == EEXREnvMap::Cube)
+        {
+            FImageLevel Panorama;
+            UnwrapEXRCube(Levels[0], Panorama);
+            Levels.Clear();
+            Levels.Add(::Move(Panorama));
         }
     }
     else
@@ -554,7 +702,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         bDecoded = DecodeImage(Bytes, bFloat, Levels.Emplace(), Job.Error);
     }
 
-    EXR = FEXRImage();
+    EXR = FEXRFile();
 
     if (!bDecoded)
     {
@@ -676,6 +824,15 @@ bool FTextureAssetFactory::ReadSettings(const FJsonValue& Value, ETextureUsage D
         return false;
     }
 
+    if (const FJsonValue* Layer = Value.IsObject() ? Value.Find(TEXT("Layer")) : nullptr)
+    {
+        if (!Layer->TryGetString(Settings.Layer))
+        {
+            OutError = FString(TEXT("Layer isn't a string"));
+            return false;
+        }
+    }
+
     if (Settings.Usage != ETextureUsage::Color && Settings.Usage != ETextureUsage::Mask)
     {
         Settings.bSRGB = false;
@@ -706,6 +863,7 @@ FJsonValue FTextureAssetFactory::WriteSettings(const FTextureImportSettings& Set
     Value.AddMember(TEXT("MaxResolution"), FJsonValue(Settings.MaxResolution));
     Value.AddMember(TEXT("GenerateMips"), FJsonValue(Settings.bGenerateMips));
     Value.AddMember(TEXT("UseSourceMips"), FJsonValue(Settings.bUseSourceMips));
+    Value.AddMember(TEXT("Layer"), FJsonValue(Settings.Layer));
     return Value;
 }
 

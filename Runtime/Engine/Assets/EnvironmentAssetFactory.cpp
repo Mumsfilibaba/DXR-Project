@@ -409,6 +409,7 @@ bool FEnvironmentAssetFactory::Import(FAssetImportContext& Context, TArray<FImpo
     FTextureBuildJob& Job = Jobs.Emplace();
     Job.SourcePath = Context.GetSourcePath();
     Job.Settings   = FTextureAssetFactory::WriteSettings(PanoramaSettings);
+    Job.bPanorama  = true;
 
     FTextureAssetData Panorama;
     if (!TextureFactory->BuildTextures(Jobs) || !TextureAssets::Read(Jobs[0].Data, Panorama, OutError))

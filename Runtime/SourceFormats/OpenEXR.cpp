@@ -33,6 +33,13 @@ struct FEXRLevelTiles
     int64 NumTilesY  = 0;
 };
 
+// What a header says about how its part is stored, beyond FEXRHeader: the chunk count multi-part files give, and whether a type is named
+struct FEXRHeaderStorage
+{
+    int64 ChunkCount = -1;
+    bool  bType      = false;
+};
+
 // The part of a level one chunk holds, in pixels from the level's corner, and its place among the image's chunks
 struct FEXRChunkRegion
 {
@@ -129,7 +136,66 @@ static bool ReadTileDesc(const FEXRAttribute& Attribute, FEXRTileDesc& OutTiles)
     return true;
 }
 
-static bool ReadHeader(FBinaryReader& Reader, FEXRHeader& OutHeader, FString& OutError)
+// A string attribute is its bytes, with no length or terminator of its own
+static FString ReadStringValue(const FEXRAttribute& Attribute)
+{
+    FBinaryReader Reader(Attribute.Value.Data(), static_cast<uint64>(Attribute.Value.Size()));
+    return Reader.ReadString(Reader.GetRemaining());
+}
+
+static bool ReadStringVector(const FEXRAttribute& Attribute, TArray<FString>& OutStrings)
+{
+    FBinaryReader Reader(Attribute.Value.Data(), static_cast<uint64>(Attribute.Value.Size()));
+    while (!Reader.HasError() && Reader.GetRemaining() > 0)
+    {
+        const int32 Length = Reader.ReadInt32();
+        OutStrings.Add(Length >= 0 ? Reader.ReadString(static_cast<uint64>(Length)) : FString());
+        if (Length < 0)
+        {
+            return false;
+        }
+    }
+
+    return !Reader.HasError() && Attribute.Type.Equals(TEXT("stringvector"));
+}
+
+static bool ReadChromaticities(const FEXRAttribute& Attribute, FEXRChromaticities& OutChromaticities)
+{
+    FBinaryReader Reader(Attribute.Value.Data(), static_cast<uint64>(Attribute.Value.Size()));
+    for (FEXRChromaticity* Point : { &OutChromaticities.Red, &OutChromaticities.Green, &OutChromaticities.Blue, &OutChromaticities.White })
+    {
+        Point->X = Reader.ReadFloat();
+        Point->Y = Reader.ReadFloat();
+    }
+
+    return !Reader.HasError() && Attribute.Type.Equals(TEXT("chromaticities"));
+}
+
+static bool ReadChromaticity(const FEXRAttribute& Attribute, FEXRChromaticity& OutPoint)
+{
+    FBinaryReader Reader(Attribute.Value.Data(), static_cast<uint64>(Attribute.Value.Size()));
+    OutPoint.X = Reader.ReadFloat();
+    OutPoint.Y = Reader.ReadFloat();
+    return !Reader.HasError() && Attribute.Type.Equals(TEXT("v2f"));
+}
+
+static bool ReadPartType(const FEXRAttribute& Attribute, EEXRPartType& OutType)
+{
+    const FString Type  = ReadStringValue(Attribute);
+    const CHAR_T* Names[] = { TEXT("scanlineimage"), TEXT("tiledimage"), TEXT("deepscanline"), TEXT("deeptile") };
+    for (int32 Index = 0; Index < 4; ++Index)
+    {
+        if (Type.Equals(Names[Index]))
+        {
+            OutType = static_cast<EEXRPartType>(Index);
+            return Attribute.Type.Equals(TEXT("string"));
+        }
+    }
+
+    return false;
+}
+
+static bool ReadHeader(FBinaryReader& Reader, FEXRHeader& OutHeader, FEXRHeaderStorage& OutStorage, FString& OutError)
 {
     bool bChannels      = false;
     bool bCompression   = false;
@@ -194,6 +260,44 @@ static bool ReadHeader(FBinaryReader& Reader, FEXRHeader& OutHeader, FString& Ou
         else if (Attribute.Name.Equals(TEXT("tiles")))
         {
             bValid = ReadTileDesc(Attribute, OutHeader.Tiles.Emplace());
+        }
+        else if (Attribute.Name.Equals(TEXT("name")))
+        {
+            bValid         = Attribute.Type.Equals(TEXT("string"));
+            OutHeader.Name = ReadStringValue(Attribute);
+        }
+        else if (Attribute.Name.Equals(TEXT("view")))
+        {
+            bValid         = Attribute.Type.Equals(TEXT("string"));
+            OutHeader.View = ReadStringValue(Attribute);
+        }
+        else if (Attribute.Name.Equals(TEXT("type")))
+        {
+            bValid            = ReadPartType(Attribute, OutHeader.Type);
+            OutStorage.bType = true;
+        }
+        else if (Attribute.Name.Equals(TEXT("chunkCount")))
+        {
+            FBinaryReader CountReader(Value, static_cast<uint64>(ValueSize));
+            OutStorage.ChunkCount = CountReader.ReadInt32();
+            bValid                = !CountReader.HasError() && OutStorage.ChunkCount >= 0 && Attribute.Type.Equals(TEXT("int"));
+        }
+        else if (Attribute.Name.Equals(TEXT("multiView")))
+        {
+            bValid = ReadStringVector(Attribute, OutHeader.Views);
+        }
+        else if (Attribute.Name.Equals(TEXT("chromaticities")))
+        {
+            bValid = ReadChromaticities(Attribute, OutHeader.Chromaticities.Emplace());
+        }
+        else if (Attribute.Name.Equals(TEXT("adoptedNeutral")))
+        {
+            bValid = ReadChromaticity(Attribute, OutHeader.AdoptedNeutral.Emplace());
+        }
+        else if (Attribute.Name.Equals(TEXT("envmap")))
+        {
+            bValid = ValueSize == 1 && Value[0] <= uint8(EEXREnvMap::Cube) && Attribute.Type.Equals(TEXT("envmap"));
+            OutHeader.EnvMap.Emplace(static_cast<EEXREnvMap>(bValid ? Value[0] : 0));
         }
 
         if (!bValid)
@@ -317,26 +421,49 @@ static bool DecompressChunk(EEXRCompression Compression, const FEXRChunkLines& L
     }
 }
 
-// Rebuilds a damaged offset table by walking the chunks from the end of the table, each one's header giving where the next starts
-static bool RebuildOffsets(const uint8* Data, uint64 Size, uint64 TableEnd, uint64 ChunkHeaderSize, TArray<uint64>& InOutOffsets)
+// Rebuilds damaged offset tables by walking the chunks from the end of the tables, each one's header giving where the next starts and, in a
+// multi-part file, whose part it is
+static bool RebuildOffsets(const uint8* Data, uint64 Size, uint64 TablesEnd, const FEXRFile& File, bool bMultipart, TArray<TArray<uint64>>& InOutOffsets)
 {
-    FBinaryReader Reader(Data, Size);
-    uint64 Offset = TableEnd;
-    for (uint64& ChunkOffset : InOutOffsets)
+    TArray<int32> NumFound;
+    NumFound.Reset(InOutOffsets.Size(), 0);
+
+    int64 NumChunks = 0;
+    for (const TArray<uint64>& Offsets : InOutOffsets)
     {
-        if (!Reader.Seek(Offset + ChunkHeaderSize - sizeof(int32)))
+        NumChunks += Offsets.Size();
+    }
+
+    FBinaryReader Reader(Data, Size);
+    uint64 Offset = TablesEnd;
+    for (int64 Chunk = 0; Chunk < NumChunks; ++Chunk)
+    {
+        if (!Reader.Seek(Offset))
+        {
+            return false;
+        }
+
+        const int32 PartIndex = bMultipart ? Reader.ReadInt32() : 0;
+        if (Reader.HasError() || PartIndex < 0 || PartIndex >= InOutOffsets.Size() || NumFound[PartIndex] >= InOutOffsets[PartIndex].Size())
+        {
+            return false;
+        }
+
+        const bool   bTiled     = File.Parts[PartIndex].Header.Tiles.HasValue();
+        const uint64 HeaderSize = (bTiled ? TileChunkHeaderSize : LineChunkHeaderSize) + (bMultipart ? sizeof(int32) : 0);
+        if (!Reader.Seek(Offset + HeaderSize - sizeof(int32)))
         {
             return false;
         }
 
         const int32 PackedSize = Reader.ReadInt32();
-        if (Reader.HasError() || PackedSize < 0 || static_cast<uint64>(PackedSize) > Size - Offset - ChunkHeaderSize)
+        if (Reader.HasError() || PackedSize < 0 || static_cast<uint64>(PackedSize) > Size - Offset - HeaderSize)
         {
             return false;
         }
 
-        ChunkOffset = Offset;
-        Offset     += ChunkHeaderSize + static_cast<uint64>(PackedSize);
+        InOutOffsets[PartIndex][NumFound[PartIndex]++] = Offset;
+        Offset += HeaderSize + static_cast<uint64>(PackedSize);
     }
 
     return true;
@@ -525,44 +652,17 @@ static bool UnpackChunk(const FEXRHeader& Header, const FEXRChunkRegion& Region,
     return true;
 }
 
-bool OpenEXR::IsEXR(const uint8* Data, uint64 Size)
+// Checks a part's header and sets up its levels and their samples, with how many chunks hold them and where each tiled level's start
+static bool PreparePart(FEXRImage& Image, TArray<FEXRLevelTiles>& OutLevelTiles, int64& OutNumChunks, FString& OutError)
 {
-    FBinaryReader Reader(Data, Size);
-    return Reader.ReadUInt32() == EXRMagic && !Reader.HasError();
-}
-
-bool OpenEXR::Read(const uint8* Data, uint64 Size, FEXRImage& OutImage, FString& OutError)
-{
-    OutImage = FEXRImage();
-
-    FBinaryReader Reader(Data, Size);
-    if (Reader.ReadUInt32() != EXRMagic)
+    FEXRHeader& Header = Image.Header;
+    if (Header.Type == EEXRPartType::DeepScanline || Header.Type == EEXRPartType::DeepTiled)
     {
-        OutError = FString(TEXT("it isn't an OpenEXR file"));
+        OutError = FString(TEXT("it holds deep data, which the reader doesn't read yet"));
         return false;
     }
 
-    const uint32 Version = Reader.ReadUInt32();
-    if ((Version & 0xFF) != EXRVersion || (Version & ~(0xFFu | EXRKnownFlags)) != 0)
-    {
-        OutError = FString::Printf(TEXT("it's OpenEXR version %u with flags 0x%X, which the reader doesn't know"), Version & 0xFF, Version & ~0xFFu);
-        return false;
-    }
-
-    if ((Version & (EXRMultipartFlag | EXRNonImageFlag)) != 0)
-    {
-        OutError = FString::Printf(TEXT("it %s, which the reader doesn't read yet"), (Version & EXRMultipartFlag) ? TEXT("has several parts") : TEXT("holds deep data"));
-        return false;
-    }
-
-    FEXRHeader& Header = OutImage.Header;
-    if (!ReadHeader(Reader, Header, OutError))
-    {
-        return false;
-    }
-
-    // Only the tiled flag says how a single-part file is stored, whatever attributes it has
-    const bool bTiled = (Version & EXRTiledFlag) != 0;
+    const bool bTiled = Header.Type == EEXRPartType::Tiled;
     if (!bTiled)
     {
         Header.Tiles.Reset();
@@ -584,7 +684,7 @@ bool OpenEXR::Read(const uint8* Data, uint64 Size, FEXRImage& OutImage, FString&
 
     if (!IsDecoded(Header.Compression))
     {
-        OutError = FString::Printf(TEXT("it uses %s compression, which the reader doesn't decode yet"), GetCompressionName(Header.Compression));
+        OutError = FString::Printf(TEXT("it uses %s compression, which the reader doesn't decode yet"), OpenEXR::GetCompressionName(Header.Compression));
         return false;
     }
 
@@ -604,22 +704,19 @@ bool OpenEXR::Read(const uint8* Data, uint64 Size, FEXRImage& OutImage, FString&
         }
     }
 
-    const int32            LinesPerChunk = GetLinesPerChunk(Header.Compression);
-    TArray<FEXRLevelTiles> LevelTiles;
-    int64                  NumChunks = 0;
     if (bTiled)
     {
-        AddTiledLevels(OutImage, Width, Height, LevelTiles, NumChunks);
+        AddTiledLevels(Image, Width, Height, OutLevelTiles, OutNumChunks);
     }
     else
     {
-        FEXRLevel& Level = OutImage.Levels.Emplace();
+        FEXRLevel& Level = Image.Levels.Emplace();
         Level.Width  = static_cast<int32>(Width);
         Level.Height = static_cast<int32>(Height);
-        NumChunks    = (Height + LinesPerChunk - 1) / LinesPerChunk;
+        OutNumChunks = (Height + GetLinesPerChunk(Header.Compression) - 1) / GetLinesPerChunk(Header.Compression);
     }
 
-    for (FEXRLevel& Level : OutImage.Levels)
+    for (FEXRLevel& Level : Image.Levels)
     {
         Level.ChannelData.Resize(Header.Channels.Size());
         for (int32 Index = 0; Index < Header.Channels.Size(); ++Index)
@@ -636,46 +733,34 @@ bool OpenEXR::Read(const uint8* Data, uint64 Size, FEXRImage& OutImage, FString&
         }
     }
 
-    if (NumChunks > int64(Reader.GetRemaining() / sizeof(uint64)) || NumChunks > int64(TNumericLimits<int32>::Max()))
-    {
-        OutError = FString(TEXT("its offset table ends early"));
-        return false;
-    }
+    return true;
+}
 
-    TArray<uint64> Offsets;
-    Offsets.Resize(static_cast<int32>(NumChunks));
-
-    bool bValidTable = true;
-    for (uint64& Offset : Offsets)
-    {
-        Offset      = Reader.ReadUInt64();
-        bValidTable = bValidTable && Offset >= Reader.Tell() && Offset < Size;
-    }
-
-    // A table a writer didn't finish is rebuilt from the chunks, as OpenEXR's own reader does
-    const uint64 ChunkHeaderSize = bTiled ? TileChunkHeaderSize : LineChunkHeaderSize;
-    if (!bValidTable && !RebuildOffsets(Data, Size, Reader.Tell(), ChunkHeaderSize, Offsets))
-    {
-        OutError = FString(TEXT("its offset table is damaged and its chunks don't follow each other"));
-        return false;
-    }
+// Decodes every chunk of a part. Each says which lines or tile it holds, so they're placed by that, whatever order the file stores them in
+static bool DecodePart(const uint8* Data, uint64 Size, int32 PartIndex, bool bMultipart, const TArray<uint64>& Offsets, const TArray<FEXRLevelTiles>& LevelTiles, FEXRImage& Image, FString& OutError)
+{
+    const FEXRHeader& Header        = Image.Header;
+    const bool        bTiled        = Header.Tiles.HasValue();
+    const int32       LinesPerChunk = GetLinesPerChunk(Header.Compression);
 
     TArray<bool>  Decoded;
     TArray<uint8> Unpacked;
     TArray<uint8> Scratch;
-    Decoded.Reset(static_cast<int32>(NumChunks), false);
+    Decoded.Reset(Offsets.Size(), false);
 
-    // Each chunk says which lines or tile it holds, so they're placed by that, whatever order the file stores them in
     for (uint64 Offset : Offsets)
     {
         FBinaryReader Chunk(Data, Size);
         Chunk.Seek(Offset);
 
+        // A multi-part file's chunks start with their part's number
+        const bool bPart = !bMultipart || Chunk.ReadInt32() == PartIndex;
+
         FEXRChunkRegion Region;
-        const bool   bRegion    = bTiled ? ReadTileRegion(Chunk, OutImage, LevelTiles, Region) : ReadLineRegion(Chunk, OutImage, LinesPerChunk, Region);
+        const bool   bRegion    = bTiled ? ReadTileRegion(Chunk, Image, LevelTiles, Region) : ReadLineRegion(Chunk, Image, LinesPerChunk, Region);
         const int32  PackedSize = Chunk.ReadInt32();
         const uint8* Packed     = PackedSize >= 0 ? Chunk.ReadView(static_cast<uint64>(PackedSize)) : nullptr;
-        if (!bRegion || !Packed || Decoded[static_cast<int32>(Region.ChunkIndex)])
+        if (!bPart || !bRegion || !Packed || Decoded[static_cast<int32>(Region.ChunkIndex)])
         {
             OutError = FString::Printf(TEXT("the chunk at offset %llu isn't valid"), static_cast<unsigned long long>(Offset));
             return false;
@@ -683,13 +768,143 @@ bool OpenEXR::Read(const uint8* Data, uint64 Size, FEXRImage& OutImage, FString&
 
         Decoded[static_cast<int32>(Region.ChunkIndex)] = true;
 
-        FEXRLevel& Level = OutImage.Levels[Region.LevelIndex];
+        FEXRLevel& Level = Image.Levels[Region.LevelIndex];
         if (!UnpackChunk(Header, Region, Packed, uint64(PackedSize), Level, Unpacked, Scratch))
         {
-            const CHAR_T* Compression = GetCompressionName(Header.Compression);
+            const CHAR_T* Compression = OpenEXR::GetCompressionName(Header.Compression);
             OutError = bTiled ?
                 FString::Printf(TEXT("the %s tile at %d, %d of level %d, %d can't be decompressed"), Compression, Region.MinX, Region.MinY, Level.LevelX, Level.LevelY) :
-                FString::Printf(TEXT("the %s chunk of lines %d to %d can't be decompressed"), Compression, Window.MinY + Region.MinY, Window.MinY + Region.MaxY);
+                FString::Printf(TEXT("the %s chunk of lines %d to %d can't be decompressed"), Compression, Header.DataWindow.MinY + Region.MinY, Header.DataWindow.MinY + Region.MaxY);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool OpenEXR::IsEXR(const uint8* Data, uint64 Size)
+{
+    FBinaryReader Reader(Data, Size);
+    return Reader.ReadUInt32() == EXRMagic && !Reader.HasError();
+}
+
+bool OpenEXR::Read(const uint8* Data, uint64 Size, FEXRFile& OutFile, FString& OutError)
+{
+    OutFile = FEXRFile();
+
+    FBinaryReader Reader(Data, Size);
+    if (Reader.ReadUInt32() != EXRMagic)
+    {
+        OutError = FString(TEXT("it isn't an OpenEXR file"));
+        return false;
+    }
+
+    const uint32 Version = Reader.ReadUInt32();
+    if ((Version & 0xFF) != EXRVersion || (Version & ~(0xFFu | EXRKnownFlags)) != 0)
+    {
+        OutError = FString::Printf(TEXT("it's OpenEXR version %u with flags 0x%X, which the reader doesn't know"), Version & 0xFF, Version & ~0xFFu);
+        return false;
+    }
+
+    const bool bMultipart = (Version & EXRMultipartFlag) != 0;
+    if (bMultipart && (Version & EXRTiledFlag) != 0)
+    {
+        OutError = FString(TEXT("it has several parts but sets the flag of a single tiled one"));
+        return false;
+    }
+
+    // A multi-part file's headers follow each other, ended by an empty one
+    TArray<FEXRHeaderStorage> Storage;
+    do
+    {
+        if (bMultipart && !OutFile.Parts.IsEmpty() && Reader.GetRemaining() > 0 && Reader.GetData()[Reader.Tell()] == 0)
+        {
+            Reader.Skip(1);
+            break;
+        }
+
+        FEXRImage& Part = OutFile.Parts.Emplace();
+        if (!ReadHeader(Reader, Part.Header, Storage.Emplace(), OutError))
+        {
+            OutError = bMultipart ? FString::Printf(TEXT("part %d: %s"), OutFile.Parts.Size() - 1, *OutError) : OutError;
+            return false;
+        }
+    }
+    while (bMultipart);
+
+    TArray<TArray<FEXRLevelTiles>> LevelTiles;
+    TArray<TArray<uint64>>         Offsets;
+    LevelTiles.Resize(OutFile.Parts.Size());
+    Offsets.Resize(OutFile.Parts.Size());
+
+    int64 NumChunks = 0;
+    for (int32 PartIndex = 0; PartIndex < OutFile.Parts.Size(); ++PartIndex)
+    {
+        // A single-part file says how it's stored with its flags, and a type attribute, if it has one, has to agree
+        FEXRHeader&        Header   = OutFile.Parts[PartIndex].Header;
+        const EEXRPartType FlagType = (Version & EXRNonImageFlag) ? ((Version & EXRTiledFlag) ? EEXRPartType::DeepTiled : EEXRPartType::DeepScanline) :
+                                                                    ((Version & EXRTiledFlag) ? EEXRPartType::Tiled : EEXRPartType::Scanline);
+        if (!bMultipart && Storage[0].bType && Header.Type != FlagType)
+        {
+            OutError = FString(TEXT("its type attribute doesn't match its flags"));
+            return false;
+        }
+
+        Header.Type = bMultipart ? Header.Type : FlagType;
+
+        if (bMultipart && (!Storage[PartIndex].bType || Storage[PartIndex].ChunkCount < 0))
+        {
+            OutError = FString::Printf(TEXT("part %d's header lacks the type or chunkCount every part needs"), PartIndex);
+            return false;
+        }
+
+        int64 PartChunks = 0;
+        if (!PreparePart(OutFile.Parts[PartIndex], LevelTiles[PartIndex], PartChunks, OutError))
+        {
+            OutError = bMultipart ? FString::Printf(TEXT("part %d: %s"), PartIndex, *OutError) : OutError;
+            return false;
+        }
+
+        if (Storage[PartIndex].ChunkCount >= 0 && Storage[PartIndex].ChunkCount != PartChunks)
+        {
+            OutError = FString::Printf(TEXT("part %d's chunkCount of %lld doesn't match the %lld chunks its size needs"), PartIndex,
+                static_cast<long long>(Storage[PartIndex].ChunkCount), static_cast<long long>(PartChunks));
+            return false;
+        }
+
+        NumChunks += PartChunks;
+        if (NumChunks > int64(Reader.GetRemaining() / sizeof(uint64)) || NumChunks > int64(TNumericLimits<int32>::Max()))
+        {
+            OutError = FString(TEXT("its offset table ends early"));
+            return false;
+        }
+
+        Offsets[PartIndex].Resize(static_cast<int32>(PartChunks));
+    }
+
+    // Each part's offset table, in the parts' order
+    bool bValidTables = true;
+    for (TArray<uint64>& PartOffsets : Offsets)
+    {
+        for (uint64& Offset : PartOffsets)
+        {
+            Offset       = Reader.ReadUInt64();
+            bValidTables = bValidTables && Offset >= Reader.Tell() && Offset < Size;
+        }
+    }
+
+    // Tables a writer didn't finish are rebuilt from the chunks, as OpenEXR's own reader does
+    if (!bValidTables && !RebuildOffsets(Data, Size, Reader.Tell(), OutFile, bMultipart, Offsets))
+    {
+        OutError = FString(TEXT("its offset table is damaged and its chunks don't follow each other"));
+        return false;
+    }
+
+    for (int32 PartIndex = 0; PartIndex < OutFile.Parts.Size(); ++PartIndex)
+    {
+        if (!DecodePart(Data, Size, PartIndex, bMultipart, Offsets[PartIndex], LevelTiles[PartIndex], OutFile.Parts[PartIndex], OutError))
+        {
+            OutError = bMultipart ? FString::Printf(TEXT("part %d: %s"), PartIndex, *OutError) : OutError;
             return false;
         }
     }

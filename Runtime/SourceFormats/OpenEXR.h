@@ -2,6 +2,7 @@
 #include "Core/Containers/Array.h"
 #include "Core/Containers/Optional.h"
 #include "Core/Containers/String.h"
+#include "Core/Math/Matrix3.h"
 
 enum class EEXRPixelType : uint8
 {
@@ -33,6 +34,20 @@ enum class EEXRLineOrder : uint8
     IncreasingY = 0,
     DecreasingY = 1,
     RandomY     = 2,
+};
+
+enum class EEXRPartType : uint8
+{
+    Scanline     = 0,
+    Tiled        = 1,
+    DeepScanline = 2,
+    DeepTiled    = 3,
+};
+
+enum class EEXREnvMap : uint8
+{
+    LatLong = 0,
+    Cube    = 1,
 };
 
 enum class EEXRLevelMode : uint8
@@ -77,6 +92,22 @@ struct FEXRTileDesc
     EEXRLevelRounding Rounding  = EEXRLevelRounding::Down;
 };
 
+// A CIE xy chromaticity
+struct FEXRChromaticity
+{
+    float X = 0.0f;
+    float Y = 0.0f;
+};
+
+// The chromaticities of an image's primaries and of the white R, G and B equal to each other make, Rec. 709's when a header names none
+struct FEXRChromaticities
+{
+    FEXRChromaticity Red   = { 0.6400f, 0.3300f };
+    FEXRChromaticity Green = { 0.3000f, 0.6000f };
+    FEXRChromaticity Blue  = { 0.1500f, 0.0600f };
+    FEXRChromaticity White = { 0.3127f, 0.3290f };
+};
+
 // An attribute as the file stores it, for those the reader doesn't interpret itself
 struct FEXRAttribute
 {
@@ -95,8 +126,26 @@ struct FEXRHeader
     EEXRLineOrder         LineOrder        = EEXRLineOrder::IncreasingY;
     float                 PixelAspectRatio = 1.0f;
 
+    /** @brief The part's name, which a single-part file can leave out */
+    FString      Name;
+    EEXRPartType Type = EEXRPartType::Scanline;
+
     /** @brief Set when the image is stored in tiles */
     TOptional<FEXRTileDesc> Tiles;
+
+    /** @brief The view the part holds, in a file with one part per view */
+    FString View;
+
+    /** @brief The views a multi-view part holds, the default first; channels of the others carry their view's name (see FindLayers) */
+    TArray<FString> Views;
+
+    TOptional<FEXRChromaticities> Chromaticities;
+
+    /** @brief The white the colours are relative to, when the header names one; converting them to other primaries adapts it */
+    TOptional<FEXRChromaticity> AdoptedNeutral;
+
+    /** @brief Set for an environment map: a latitude-longitude panorama, or a cube's faces stacked +X, -X, +Y, -Y, +Z, -Z down the image */
+    TOptional<EEXREnvMap> EnvMap;
 
     /** @brief Every attribute of the header, those above included */
     TArray<FEXRAttribute> Attributes;
@@ -130,16 +179,60 @@ struct FEXRImage
     TArray<FEXRLevel> Levels;
 };
 
+struct FEXRFile
+{
+    /** @brief A single-part file's one part, or every part of a multi-part file in its order */
+    TArray<FEXRImage> Parts;
+};
+
+// One picture in the default view of one part: R, G, B and A, or Y with RY and BY, under a layer name such as "diffuse"
+struct FEXRLayer
+{
+    int32 PartIndex = 0;
+
+    /** @brief The layer's name, empty for channels named only R, G, B and so on, as "diffuse" names diffuse.R */
+    FString Name;
+
+    /** @brief Each channel's index in the part, or -1 when the layer lacks it */
+    int32 Red        = -1;
+    int32 Green      = -1;
+    int32 Blue       = -1;
+    int32 Alpha      = -1;
+    int32 Luminance  = -1;
+    int32 RedChroma  = -1;
+    int32 BlueChroma = -1;
+};
+
 struct SOURCEFORMATS_API OpenEXR
 {
     /** @return Returns true when the bytes start with OpenEXR's magic number */
     NODISCARD static bool IsEXR(const uint8* Data, uint64 Size);
 
     /**
-     * @brief Read a whole single-part scanline or tiled image, every level of it. A file using what the reader doesn't read yet (several parts,
-     * deep data or a compression it lacks) is refused with what it uses named in OutError
+     * @brief Read a whole file, every part and every level of each. A file using what the reader doesn't read yet (deep data or a compression
+     * it lacks) is refused with what it uses named in OutError
      */
-    static bool Read(const uint8* Data, uint64 Size, FEXRImage& OutImage, FString& OutError);
+    static bool Read(const uint8* Data, uint64 Size, FEXRFile& OutFile, FString& OutError);
+
+    /**
+     * @return Returns the pictures in the file's default view, every part's in order: the first view a part lists, or else the first part's
+     * own. In a multi-view part a channel whose name has the view second to last, such as right.R or diffuse.right.R, belongs to that view,
+     * and one with none to them all. A layer needs R, G, B or Y, named by letter or word in either case
+     */
+    NODISCARD static TArray<FEXRLayer> FindLayers(const FEXRFile& File);
+
+    /**
+     * @brief Convert a layer in one level to RGBA floats over the level, as OpenEXR's own RGBA reader does: Y alone becomes grey, Y with RY
+     * and BY becomes RGB through the part's chromaticities with OpenEXR's chroma filters, a missing alpha is 1, and channels sampled more
+     * coarsely cover the pixels they span. Colour stays as stored, premultiplied by alpha
+     */
+    static void GetLayerColors(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, TArray<float>& OutColors);
+
+    /**
+     * @return Returns the matrix that turns a part's colours, as row vectors, into Rec. 709's primaries and white, OpenEXR's default:
+     * colorimetrically, or adapting the header's adopted neutral to D65 with the Bradford transform when it names one
+     */
+    NODISCARD static FMatrix3 GetRec709Matrix(const FEXRHeader& Header);
 
     /** @return Returns the channel's index, or -1 when the image has none of that name */
     NODISCARD static int32 FindChannel(const FEXRImage& Image, const FString& Name);

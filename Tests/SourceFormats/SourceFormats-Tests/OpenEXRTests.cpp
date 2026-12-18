@@ -35,12 +35,41 @@ static float GetTiledValue(int32 X, int32 Y, int32 Channel, int32 Level)
     return float((X + Y * 2 + Channel * 5 + Level * 9) % 64) / 64.0f;
 }
 
+// The structure fixtures' value for colour channel R, G, B or A, 0 to 3, of picture K, written by Fixtures/EXR/write_exr_structure_fixtures.py
+static float GetStructureValue(int32 X, int32 Y, int32 Channel, int32 K)
+{
+    return float((X * 3 + Y * 5 + Channel * 7 + K * 11) % 16) / 16.0f;
+}
+
+// Whether RGBA colours over Width x Height hold picture K, with an alpha of 1
+static bool MatchesStructurePicture(const TArray<float>& Colors, int32 Width, int32 Height, int32 K)
+{
+    if (Colors.Size() != Width * Height * 4)
+    {
+        return false;
+    }
+
+    for (int32 Pixel = 0; Pixel < Width * Height; ++Pixel)
+    {
+        for (int32 Channel = 0; Channel < 4; ++Channel)
+        {
+            const float Expected = Channel == 3 ? 1.0f : GetStructureValue(Pixel % Width, Pixel / Width, Channel, K);
+            if (Colors[Pixel * 4 + Channel] != Expected)
+            {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 static FString GetFixturePath(const CHAR_T* Name)
 {
     return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/EXR/") + Name;
 }
 
-static bool ReadFixture(const CHAR_T* Name, FEXRImage& OutImage, FString& OutError)
+static bool ReadFixtureFile(const CHAR_T* Name, FEXRFile& OutFile, FString& OutError)
 {
     TArray<uint8>           Bytes;
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(GetFixturePath(Name));
@@ -50,7 +79,20 @@ static bool ReadFixture(const CHAR_T* Name, FEXRImage& OutImage, FString& OutErr
         return false;
     }
 
-    return OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), OutImage, OutError);
+    return OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), OutFile, OutError);
+}
+
+// A single-part fixture's one part
+static bool ReadFixture(const CHAR_T* Name, FEXRImage& OutImage, FString& OutError)
+{
+    FEXRFile File;
+    if (!ReadFixtureFile(Name, File, OutError) || File.Parts.Size() != 1)
+    {
+        return false;
+    }
+
+    OutImage = ::Move(File.Parts[0]);
+    return true;
 }
 
 // The fixture's R, G, B and A, which the file stores as A, B, G, R
@@ -439,9 +481,17 @@ private:
     EEXRCompression Compression = EEXRCompression::None;
 };
 
+// A single-part file's one part
 static bool ReadBytes(const TArray<uint8>& Bytes, FEXRImage& OutImage, FString& OutError)
 {
-    return OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), OutImage, OutError);
+    FEXRFile File;
+    if (!OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), File, OutError) || File.Parts.Size() != 1)
+    {
+        return false;
+    }
+
+    OutImage = ::Move(File.Parts[0]);
+    return true;
 }
 
 // A Zstandard frame (RFC 8878) holding the bytes in raw blocks of at most 128 KB, with its content size and no checksum
@@ -889,6 +939,121 @@ bool OpenEXR_Test()
         }
     }
 
+    TEST_SECTION(TEXT("A multi-part file reads every part, scanline and tiled, and its pictures are the default view's, across parts and layers"));
+    {
+        // Parts left and right are the two views, diffuse a tiled part of diffuse.R, G and B, and depth has no colour
+        FEXRFile File;
+        FString  Error;
+        TEST_EXPECT(ReadFixtureFile(TEXT("multipart_views.exr"), File, Error) && Error.IsEmpty() && File.Parts.Size() == 4);
+        TEST_EXPECT(File.Parts.Size() == 4 && File.Parts[0].Header.Name.Equals(TEXT("left")) && File.Parts[0].Header.View.Equals(TEXT("left")));
+        TEST_EXPECT(File.Parts.Size() == 4 && File.Parts[2].Header.Type == EEXRPartType::Tiled && File.Parts[2].Header.Tiles.HasValue());
+        TEST_EXPECT(File.Parts.Size() == 4 && File.Parts[3].Header.Name.Equals(TEXT("depth")) && File.Parts[0].Header.Compression == EEXRCompression::ZIP);
+
+        const TArray<FEXRLayer> Layers = OpenEXR::FindLayers(File);
+        TEST_EXPECT(Layers.Size() == 2 && Layers[0].PartIndex == 0 && Layers[0].Name.IsEmpty() && Layers[1].PartIndex == 2 && Layers[1].Name.Equals(TEXT("diffuse")));
+
+        TArray<float> Colors;
+        for (int32 Index = 0; Index < Layers.Size(); ++Index)
+        {
+            OpenEXR::GetLayerColors(File, Layers[Index], 0, Colors);
+            TEST_EXPECT(MatchesStructurePicture(Colors, 20, 12, Index == 0 ? 0 : 2));
+        }
+
+        FEXRLayer Right;
+        Right.PartIndex = 1;
+        Right.Red       = OpenEXR::FindChannel(File.Parts[1], FString(TEXT("R")));
+        Right.Green     = OpenEXR::FindChannel(File.Parts[1], FString(TEXT("G")));
+        Right.Blue      = OpenEXR::FindChannel(File.Parts[1], FString(TEXT("B")));
+        OpenEXR::GetLayerColors(File, Right, 0, Colors);
+        TEST_EXPECT(MatchesStructurePicture(Colors, 20, 12, 1));
+    }
+
+    TEST_SECTION(TEXT("A multi-view part keeps its default view's channels, a layer's with it, and leaves the other view's"));
+    {
+        FEXRFile File;
+        FString  Error;
+        TEST_EXPECT(ReadFixtureFile(TEXT("multiview_single.exr"), File, Error) && File.Parts.Size() == 1);
+        TEST_EXPECT(File.Parts.Size() == 1 && File.Parts[0].Header.Views.Size() == 2 && File.Parts[0].Header.Views[0].Equals(TEXT("left")));
+
+        const TArray<FEXRLayer> Layers = OpenEXR::FindLayers(File);
+        TEST_EXPECT(Layers.Size() == 2 && Layers[0].Name.IsEmpty() && Layers[1].Name.Equals(TEXT("spec")));
+
+        TArray<float> Colors;
+        for (int32 Index = 0; Index < Layers.Size(); ++Index)
+        {
+            OpenEXR::GetLayerColors(File, Layers[Index], 0, Colors);
+            TEST_EXPECT(MatchesStructurePicture(Colors, 20, 12, Index == 0 ? 0 : 3));
+        }
+    }
+
+    TEST_SECTION(TEXT("Luminance with chroma at half resolution becomes RGB exactly as OpenEXR's RGBA reader makes it, alpha and primaries included"));
+    {
+        // Each *_openexr.exr is what OpenImageIO, through OpenEXR's RgbaInputFile, made of the fixture, written by decode_with_openimageio.py
+        for (const CHAR_T* Name : { TEXT("yc_rec709"), TEXT("yc_aces_alpha") })
+        {
+            FEXRFile  File;
+            FEXRImage Theirs;
+            FString   Error;
+            TEST_EXPECT(ReadFixtureFile(*FString::Printf(TEXT("%s.exr"), Name), File, Error) && ReadFixture(*FString::Printf(TEXT("%s_openexr.exr"), Name), Theirs, Error));
+
+            const TArray<FEXRLayer> Layers = OpenEXR::FindLayers(File);
+            TEST_EXPECT(Layers.Size() == 1 && Layers[0].Luminance >= 0 && Layers[0].RedChroma >= 0 && Layers[0].BlueChroma >= 0 && Layers[0].Red < 0);
+
+            TArray<float> Colors;
+            if (Layers.Size() == 1)
+            {
+                OpenEXR::GetLayerColors(File, Layers[0], 0, Colors);
+            }
+
+            // Without an alpha, the reference has none and the colours are opaque
+            int32 NumDifferent = 0;
+            for (int32 Channel = 0; Channel < 4; ++Channel)
+            {
+                const int32   Index = OpenEXR::FindChannel(Theirs, FString(TEXT("RGBA") + Channel, 1));
+                TArray<float> Values;
+                if (Index >= 0)
+                {
+                    OpenEXR::GetChannelFloats(Theirs, Index, Values);
+                }
+                else
+                {
+                    Values.Reset(Colors.Size() / 4, 1.0f);
+                }
+
+                TEST_EXPECT(Values.Size() * 4 == Colors.Size() && !Values.IsEmpty());
+                for (int32 Pixel = 0; Pixel < Values.Size() && Values.Size() * 4 == Colors.Size(); ++Pixel)
+                {
+                    NumDifferent += Colors[Pixel * 4 + Channel] != Values[Pixel] ? 1 : 0;
+                }
+            }
+
+            TEST_EXPECT(NumDifferent == 0);
+        }
+    }
+
+    TEST_SECTION(TEXT("Chromaticities, adopted neutrals, windows and environment maps are read from the header"));
+    {
+        FEXRImage Image;
+        FString   Error;
+        TEST_EXPECT(ReadFixture(TEXT("chromaticities_aces.exr"), Image, Error) && Image.Header.Chromaticities.HasValue() && Image.Header.AdoptedNeutral.HasValue());
+        TEST_EXPECT(Image.Header.Chromaticities.HasValue() && Image.Header.Chromaticities.GetValue().Red.X == 0.7347f && Image.Header.Chromaticities.GetValue().White.Y == 0.33767f);
+
+        // ACES AP0 to Rec. 709 through Bradford from D60 to D65, as colour pipelines publish it: AP0's red is (2.52169, -0.27648, -0.01538)
+        const FMatrix3 FromAces = OpenEXR::GetRec709Matrix(Image.Header);
+        TEST_EXPECT(Math::Abs(FromAces.M[0][0] - 2.52169f) < 1.0e-3f && Math::Abs(FromAces.M[0][1] + 0.27648f) < 1.0e-3f && Math::Abs(FromAces.M[0][2] + 0.01538f) < 1.0e-3f);
+        TEST_EXPECT(Math::Abs(FromAces.M[1][0] + 1.13413f) < 1.0e-3f && Math::Abs(FromAces.M[2][2] - 1.16835f) < 1.0e-3f);
+
+        // XYZ without an adopted neutral converts colorimetrically: D65's XYZ is Rec. 709's white
+        TEST_EXPECT(ReadFixture(TEXT("chromaticities_xyz.exr"), Image, Error) && !Image.Header.AdoptedNeutral.HasValue());
+        const FVector3 White = OpenEXR::GetRec709Matrix(Image.Header) * FVector3(0.950456f, 1.0f, 1.089058f);
+        TEST_EXPECT(Math::Abs(White.X - 1.0f) < 1.0e-3f && Math::Abs(White.Y - 1.0f) < 1.0e-3f && Math::Abs(White.Z - 1.0f) < 1.0e-3f);
+        TEST_EXPECT(ReadFixture(TEXT("rgba_half_none.exr"), Image, Error) && OpenEXR::GetRec709Matrix(Image.Header) == FMatrix3::Identity());
+
+        TEST_EXPECT(ReadFixture(TEXT("envmap_cube.exr"), Image, Error) && Image.Header.EnvMap.HasValue() && Image.Header.EnvMap.GetValue() == EEXREnvMap::Cube);
+        TEST_EXPECT(ReadFixture(TEXT("windows_outside.exr"), Image, Error) && Image.Header.DataWindow.MinX == -2 && Image.Header.DisplayWindow.MaxX == 7);
+        TEST_EXPECT(Image.Levels.Size() == 1 && Image.Levels[0].Width == 12 && Image.Levels[0].Height == 8);
+    }
+
     TEST_SECTION(TEXT("Tiled files hold every level OpenEXR wrote, with one level or mipmaps rounding down or up, in every lossless codec"));
     {
         // 69 x 37 halves to 34 x 18, 17 x 9, 8 x 4, 4 x 2, 2 x 1 and 1 x 1 rounding down, and to 35 x 19, 18 x 10, 9 x 5, 5 x 3, 3 x 2, 2 x 1
@@ -1073,7 +1238,7 @@ bool OpenEXR_Test()
 
         FEXRImage Image;
         FString   Error;
-        TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 0, 0x1000, Lines), Image, Error) && Error.Contains(TEXT("several parts")));
+        TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 0, 0x1000, Lines), Image, Error) && Error.Contains(TEXT("part ")));
         TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 0, 0x800, Lines), Image, Error) && Error.Contains(TEXT("deep")));
         TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 0, 0x200, Lines), Image, Error) && Error.Contains(TEXT("tiles attribute")));
 
@@ -1099,7 +1264,7 @@ bool OpenEXR_Test()
         TEST_EXPECT(!ReadBytes(Truncated, Image, Error) && !Error.IsEmpty());
 
         const uint8 Png[] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
-        TEST_EXPECT(!OpenEXR::IsEXR(Png, sizeof(Png)) && !OpenEXR::Read(Png, sizeof(Png), Image, Error) && Error.Contains(TEXT("isn't an OpenEXR file")));
+        TEST_EXPECT(!OpenEXR::IsEXR(Png, sizeof(Png)) && !ReadBytes(TArray<uint8>(Png, sizeof(Png)), Image, Error) && Error.Contains(TEXT("isn't an OpenEXR file")));
 
         TArray<uint8> Valid = Writer.Write(0, 0, 0, 0, 0, Lines);
         TEST_EXPECT(OpenEXR::IsEXR(Valid.Data(), static_cast<uint64>(Valid.Size())));
