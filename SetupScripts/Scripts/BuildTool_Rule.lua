@@ -236,6 +236,9 @@ function BuildRules(Name)
         -- Pre-build steps (strings), run before anything in the project compiles
         PreBuildCommands = {},
 
+        -- Projects of the workspace that build before this one without being linked, such as a tool a pre-build step runs
+        BuildOrderDependencies = {},
+
         -- Post-build steps (strings)
         PostBuildCommands = {},
 
@@ -293,6 +296,7 @@ function BuildRules(Name)
     function self.AddLinkOptions(InLinkOptions) AddUniqueElements(InLinkOptions, self.LinkOptions) end
     function self.AddForceLinkNames(InForceLinkNames) AddUniqueElements(InForceLinkNames, self.ForceLinkNames) end
     function self.AddPreBuildCommands(InPreBuildCommands) AddUniqueElements(InPreBuildCommands, self.PreBuildCommands) end
+    function self.AddBuildOrderDependencies(InProjects) AddUniqueElements(InProjects, self.BuildOrderDependencies) end
     function self.AddPostBuildCommands(InPostBuildCommands) AddUniqueElements(InPostBuildCommands, self.PostBuildCommands) end
     function self.AddCustomBuildRules(InCustomBuildRules) AddUniqueElements(InCustomBuildRules, self.CustomBuildRules) end
 
@@ -628,6 +632,7 @@ function BuildRules(Name)
             files(self.Files)
             prebuildcommands(self.PreBuildCommands)
             postbuildcommands(self.PostBuildCommands)
+            dependson(self.BuildOrderDependencies)
 
             for _, CustomBuildRule in ipairs(self.CustomBuildRules) do
                 filter({ "files:" .. CustomBuildRule.FilePattern })

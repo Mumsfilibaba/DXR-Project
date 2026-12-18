@@ -70,4 +70,6 @@ if IsPlatformMac() then
     MetalRHI.AddPreBuildCommands({
         table.concat(ShaderCommands, " && "),
     })
+
+    AddShaderCompilerToolBuildOrder(MetalRHI)
 end

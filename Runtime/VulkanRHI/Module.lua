@@ -171,3 +171,5 @@ end
 VulkanRHI.AddPreBuildCommands({
     table.concat(ShaderCommands, ' && '),
 })
+
+AddShaderCompilerToolBuildOrder(VulkanRHI)

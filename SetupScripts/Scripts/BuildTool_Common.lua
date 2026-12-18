@@ -485,6 +485,20 @@ function GetShaderCompilerToolPath()
     return JoinPath(Folder, "ShaderCompiler.exe")
 end
 
+-- True while generating a tools workspace, with --buildsuffix=Tools or one ending in Tools
+function IsToolsWorkspace()
+    local Base = (GetBuildSuffix() or ""):gsub("Wide$", "")
+    return Base:sub(-5) == "Tools"
+end
+
+-- In the tools workspace, a module whose pre-build step builds the ShaderCompiler tool has to build after the tool's own
+-- project, or the workspace and the step link the tool at the same time and one of them can't write the executable
+function AddShaderCompilerToolBuildOrder(Module)
+    if IsToolsWorkspace() then
+        Module.AddBuildOrderDependencies({ "ShaderCompilerTool" })
+    end
+end
+
 -- Builds the ShaderCompiler tool in the tools workspace, which does nothing once it is up to date. Chain the command
 -- that runs the tool with '&&', a Visual Studio build event only reports the exit code of its last command.
 function GetShaderCompilerToolBuildCommand()
