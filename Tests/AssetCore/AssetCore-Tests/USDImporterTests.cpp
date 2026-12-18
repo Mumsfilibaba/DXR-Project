@@ -1508,6 +1508,162 @@ def Xform "Still"
         TEST_EXPECT(Nodes && Nodes->Num() == 2 && IsNear(static_cast<float>(Metadata.Details.Find(TEXT("EndTime"))->GetDoubleOr(0.0)), 40.0f / 30.0f));
     }
 
+    TEST_SECTION(TEXT("Skinned prims in their bind pose as UsdSkel poses them, and each skeleton's animation a stub naming the skeleton and what it poses"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Skinned/character.usda"), FString(TEXT(R"(#usda 1.0
+(
+    metersPerUnit = 1
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+)
+
+def SkelRoot "Character"
+{
+    def Skeleton "Skel" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        uniform matrix4d[] bindTransforms = [( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) ), ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 1, 0, 1) )]
+        uniform token[] joints = ["Hip", "Hip/Knee"]
+        uniform matrix4d[] restTransforms = [( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) ), ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 1, 0, 1) )]
+        rel skel:animationSource = </Character/Skel/Walk>
+        double3 xformOp:translate = (0, 0, 2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def SkelAnimation "Walk"
+        {
+            uniform token[] blendShapes = ["Flex"]
+            float[] blendShapeWeights.timeSamples = {
+                0: [0],
+                24: [1],
+            }
+            uniform token[] joints = ["Hip/Knee"]
+            quatf[] rotations.timeSamples = {
+                0: [(1, 0, 0, 0)],
+                24: [(0.70710677, 0, 0, 0.70710677)],
+            }
+            half3[] scales = [(1, 1, 1)]
+            float3[] translations = [(0, 1, 0)]
+        }
+    }
+
+    def Mesh "Leg" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1)] (
+            interpolation = "vertex"
+        )
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        matrix4d primvars:skel:geomBindTransform = ( (0, 0, -1, 0), (0, 1, 0, 0), (1, 0, 0, 0), (0, 0, 3, 1) )
+        int[] primvars:skel:jointIndices = [0, 0, 1] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        float[] primvars:skel:jointWeights = [1, 0.5, 1] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        uniform token[] skel:blendShapes = ["Flex"]
+        rel skel:blendShapeTargets = </Character/Leg/Flex>
+        rel skel:skeleton = </Character/Skel>
+        uniform token subdivisionScheme = "none"
+        double3 xformOp:translate = (0, 0, 1)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def BlendShape "Flex"
+        {
+            uniform vector3f[] offsets = [(0, 0, 0), (0, 5, 0), (0, 0, 0)]
+        }
+    }
+
+    def Mesh "Unbound"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        uniform token subdivisionScheme = "none"
+    }
+}
+)"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Skinned/character.usda")), EMeshImportFlags::None, Scene, Error));
+
+        // The bind pose: each point through the geometry bind transform into the skeleton's space, scaled by its weights as linear skinning
+        // with every joint at its bind transform scales it, then from the skeleton's space into the mesh's; the blend shape stays unapplied
+        const int32 Leg = FindNode(Scene, TEXT("Leg"));
+        const FMeshData* LegMesh = Leg >= 0 && Scene.Nodes[Leg].Mesh >= 0 ? &Scene.Meshes[Scene.Nodes[Leg].Mesh] : nullptr;
+        TEST_EXPECT(LegMesh && LegMesh->Vertices.Size() == 3);
+        const FVector3 Posed[3] = { FVector3(0.0f, 0.0f, 4.0f), FVector3(0.0f, 0.0f, 2.0f), FVector3(0.0f, 1.0f, 4.0f) };
+        for (int32 Index = 0; LegMesh && Index < 3; ++Index)
+        {
+            bool bFound = false;
+            for (const FSourceVertex& Vertex : LegMesh->Vertices)
+            {
+                bFound = bFound || (IsNear(Vertex.Position.X, Posed[Index].X) && IsNear(Vertex.Position.Y, Posed[Index].Y) && IsNear(Vertex.Position.Z, Posed[Index].Z) &&
+                                    IsNear(Vertex.Normal.X, 1.0f) && IsNear(Vertex.Normal.Y, 0.0f) && IsNear(Vertex.Normal.Z, 0.0f));
+            }
+
+            TEST_EXPECT(bFound);
+        }
+
+        const int32 Unbound = FindNode(Scene, TEXT("Unbound"));
+        TEST_EXPECT(Unbound >= 0 && Scene.Nodes[Unbound].Mesh >= 0 && IsNear(Scene.Meshes[Scene.Nodes[Unbound].Mesh].Vertices[0].Position.Z, 0.0f));
+        TEST_EXPECT(HasWarning(Scene, TEXT("1 prims skinned to skeletons")) && HasWarning(Scene, TEXT("poses the skeleton '/Character/Skel' of 2 joints")));
+
+        TEST_EXPECT(Scene.Animations.Size() == 1);
+        if (Scene.Animations.Size() == 1)
+        {
+            const FImportAnimation& Animation = Scene.Animations[0];
+            TEST_EXPECT(Animation.Name == TEXT("Walk") && IsNear(static_cast<float>(Animation.StartTime), 0.0f) && IsNear(static_cast<float>(Animation.EndTime), 1.0f));
+            TEST_EXPECT(Animation.Skeleton == TEXT("/Character/Skel") && Animation.SkeletonJoints.Size() == 2 && Animation.AnimatedJoints.Size() == 1 && Animation.AnimatedJoints[0] == TEXT("Hip/Knee"));
+            TEST_EXPECT(Animation.BlendShapes.Size() == 1 && Animation.SkinnedNodes.Size() == 1 && Animation.SkinnedNodes[0] == TEXT("Character/Leg"));
+        }
+
+        // Blender's rig binds its cylinder where it already is, so the bind pose leaves it as authored: radius 0.3, 3 long, Z-up turned Y-up
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD");
+        FImportScene Blender;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("/skel_blender.usda")), EMeshImportFlags::None, Blender, Error) && Blender.Meshes.Size() == 1);
+        float Longest = 0.0f;
+        float Widest  = 0.0f;
+        for (int32 Index = 0; Blender.Meshes.Size() == 1 && Index < Blender.Meshes[0].Vertices.Size(); ++Index)
+        {
+            const FVector3& Position = Blender.Meshes[0].Vertices[Index].Position;
+            Longest = Math::Max(Longest, Math::Abs(Position.Y));
+            Widest  = Math::Max(Widest, std::sqrt(Position.X * Position.X + Position.Z * Position.Z));
+        }
+
+        TEST_EXPECT(IsNear(Longest, 1.5f) && IsNear(Widest, 0.3f));
+        TEST_EXPECT(Blender.Animations.Size() == 1 && Blender.Animations[0].Name == TEXT("RigAction") && Blender.Animations[0].SkeletonJoints.Size() == 3 &&
+                    Blender.Animations[0].SkinnedNodes.Size() == 1 && Blender.Animations[0].BlendShapes.Size() == 1);
+
+        // Imported as assets, the stub's metadata records the skeleton
+        const FString Content = Root + TEXT("/SkinnedGame/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        TSharedPtr<FModelAssetFactory>   ModelFactory   = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(ModelFactory);
+        TEST_EXPECT(AssetImporter.ImportFile(Root + TEXT("/Skinned/character.usda"), TEXT("/Project/Skinned")).Error == EAssetImportError::None);
+
+        FAssetMetadata Metadata;
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Skinned/Animations/Walk.dxrasset"), Metadata, Error));
+        const FJsonValue* Skeleton = Metadata.Details.IsObject() ? Metadata.Details.Find(TEXT("Skeleton")) : nullptr;
+        const FJsonValue* Joints   = Skeleton ? Skeleton->Find(TEXT("Joints")) : nullptr;
+        const FJsonValue* Skinned  = Metadata.Details.IsObject() ? Metadata.Details.Find(TEXT("SkinnedNodes")) : nullptr;
+        TEST_EXPECT(Joints && Joints->Num() == 2 && Skinned && Skinned->Num() == 1 && Skeleton->Find(TEXT("Path"))->GetStringOr(TEXT("")) == TEXT("/Character/Skel"));
+    }
+
     File::DeleteDirectoryTree(Root);
     TEST_END();
 }

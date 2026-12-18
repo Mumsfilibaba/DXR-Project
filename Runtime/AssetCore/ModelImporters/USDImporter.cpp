@@ -14,6 +14,7 @@
 #include "SourceFormats/USD.h"
 #include "SourceFormats/USDPathExpression.h"
 #include "SourceFormats/USDSchemas.h"
+#include "SourceFormats/USDSkel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -31,103 +32,6 @@ static constexpr double DefaultMetersPerUnit = 0.01;
 static const CHAR_T* const MapSuffixes[]       = { TEXT("_BaseColor"), TEXT("_Base_Color"), TEXT("_Albedo"), TEXT("_Diffuse"), TEXT("_Color"), TEXT("_Col") };
 static const CHAR_T* const ImageExtensions[]   = { TEXT(".tif"), TEXT(".tiff"), TEXT(".png"), TEXT(".jpg"), TEXT(".jpeg"), TEXT(".exr"), TEXT(".tga"), TEXT(".dds"), TEXT(".bmp"), TEXT(".psd") };
 
-struct FUSDMatrix
-{
-    double M[4][4];
-};
-
-static FUSDMatrix MakeIdentity()
-{
-    FUSDMatrix Result = {};
-    for (int32 Index = 0; Index < 4; ++Index)
-    {
-        Result.M[Index][Index] = 1.0;
-    }
-
-    return Result;
-}
-
-static FUSDMatrix Multiply(const FUSDMatrix& Left, const FUSDMatrix& Right)
-{
-    FUSDMatrix Result = {};
-    for (int32 Row = 0; Row < 4; ++Row)
-    {
-        for (int32 Column = 0; Column < 4; ++Column)
-        {
-            for (int32 Index = 0; Index < 4; ++Index)
-            {
-                Result.M[Row][Column] += Left.M[Row][Index] * Right.M[Index][Column];
-            }
-        }
-    }
-
-    return Result;
-}
-
-// Gauss-Jordan elimination with partial pivoting; a singular matrix stays as it is
-static FUSDMatrix Invert(const FUSDMatrix& Matrix)
-{
-    double Work[4][8];
-    for (int32 Row = 0; Row < 4; ++Row)
-    {
-        for (int32 Column = 0; Column < 4; ++Column)
-        {
-            Work[Row][Column]     = Matrix.M[Row][Column];
-            Work[Row][Column + 4] = Row == Column ? 1.0 : 0.0;
-        }
-    }
-
-    for (int32 Column = 0; Column < 4; ++Column)
-    {
-        int32 Pivot = Column;
-        for (int32 Row = Column + 1; Row < 4; ++Row)
-        {
-            Pivot = std::fabs(Work[Row][Column]) > std::fabs(Work[Pivot][Column]) ? Row : Pivot;
-        }
-
-        if (std::fabs(Work[Pivot][Column]) < 1.0e-300)
-        {
-            return Matrix;
-        }
-
-        for (int32 Index = 0; Index < 8; ++Index)
-        {
-            const double Swap = Work[Column][Index];
-            Work[Column][Index] = Work[Pivot][Index];
-            Work[Pivot][Index]  = Swap;
-        }
-
-        const double Scale = 1.0 / Work[Column][Column];
-        for (int32 Index = 0; Index < 8; ++Index)
-        {
-            Work[Column][Index] *= Scale;
-        }
-
-        for (int32 Row = 0; Row < 4; ++Row)
-        {
-            if (Row != Column && Work[Row][Column] != 0.0)
-            {
-                const double Factor = Work[Row][Column];
-                for (int32 Index = 0; Index < 8; ++Index)
-                {
-                    Work[Row][Index] -= Factor * Work[Column][Index];
-                }
-            }
-        }
-    }
-
-    FUSDMatrix Result;
-    for (int32 Row = 0; Row < 4; ++Row)
-    {
-        for (int32 Column = 0; Column < 4; ++Column)
-        {
-            Result.M[Row][Column] = Work[Row][Column + 4];
-        }
-    }
-
-    return Result;
-}
-
 // A rotation about one axis by degrees, as GfRotation makes one for row vectors
 static FUSDMatrix MakeRotation(int32 Axis, double Degrees)
 {
@@ -136,7 +40,7 @@ static FUSDMatrix MakeRotation(int32 Axis, double Degrees)
     const int32  First  = (Axis + 1) % 3;
     const int32  Second = (Axis + 2) % 3;
 
-    FUSDMatrix Result = MakeIdentity();
+    FUSDMatrix Result = USD::MakeIdentity();
     Result.M[First][First]   = Cosine;
     Result.M[First][Second]  = Sine;
     Result.M[Second][First]  = -Sine;
@@ -156,7 +60,7 @@ static FUSDMatrix MakeQuaternionRotation(double Real, double I, double J, double
         K    /= Length;
     }
 
-    FUSDMatrix Result = MakeIdentity();
+    FUSDMatrix Result = USD::MakeIdentity();
     Result.M[0][0] = 1.0 - 2.0 * (J * J + K * K);
     Result.M[0][1] = 2.0 * (I * J + K * Real);
     Result.M[0][2] = 2.0 * (I * K - J * Real);
@@ -265,6 +169,17 @@ struct FUSDGeneratedMesh
     /** @brief Whether the faces wind clockwise, and whether GeomSubsets' face indices count these faces */
     bool           bLeftHanded  = false;
     bool           bFaceSubsets = true;
+
+    /** @brief Whether the points are already in their bind pose, posed before a patch was tessellated from them */
+    bool           bBindPosed   = false;
+};
+
+// A skeleton the stage has, read once, with the nodes of the prims it skins
+struct FUSDSkeletonEntry
+{
+    FUSDSkeleton  Skeleton;
+    bool          bValid = false;
+    TArray<int32> SkinnedNodes;
 };
 
 // The steps a NURBS patch is tessellated with across each knot span where it isn't linear
@@ -1095,10 +1010,10 @@ private:
         const FUSDValue* Order = GetValue(Path + TEXT(".xformOpOrder"));
         if (!Order)
         {
-            return MakeIdentity();
+            return USD::MakeIdentity();
         }
 
-        FUSDMatrix Result = MakeIdentity();
+        FUSDMatrix Result = USD::MakeIdentity();
         for (int32 Index = Order->Strings.Size() - 1; Index >= 0; --Index)
         {
             FString OpName = Order->Strings[Index];
@@ -1120,7 +1035,7 @@ private:
                 continue;
             }
 
-            Result = Multiply(Result, bInvert ? Invert(Op) : Op);
+            Result = USD::Multiply(Result, bInvert ? USD::Invert(Op) : Op);
         }
 
         return Result;
@@ -1140,7 +1055,7 @@ private:
         const FString Type   = Colon >= 0 ? Rest.SubString(0, Colon) : Rest;
         const auto    Number = [Value](int32 Index) { return USD::GetComponent(*Value, Index); };
 
-        OutMatrix = MakeIdentity();
+        OutMatrix = USD::MakeIdentity();
         if (Type == TEXT("translate"))
         {
             for (int32 Axis = 0; Axis < 3; ++Axis)
@@ -1165,7 +1080,7 @@ private:
             for (int32 Position = 0; Position < 3; ++Position)
             {
                 const int32 Axis = Type[6 + Position] - 'X';
-                OutMatrix = Multiply(OutMatrix, MakeRotation(Axis, Number(Axis)));
+                OutMatrix = USD::Multiply(OutMatrix, MakeRotation(Axis, Number(Axis)));
             }
         }
         else if (Type == TEXT("orient"))
@@ -1191,7 +1106,7 @@ private:
     // A transform in the stage's space to the engine's: turned to Y-up, its translation in metres, and mirrored as the flags ask
     FMatrix4 ToEngineTransform(const FUSDMatrix& Transform) const
     {
-        FUSDMatrix Converted = Multiply(Multiply(UpInverse, Transform), UpRotation);
+        FUSDMatrix Converted = USD::Multiply(USD::Multiply(UpInverse, Transform), UpRotation);
         for (int32 Axis = 0; Axis < 3; ++Axis)
         {
             Converted.M[3][Axis] *= MetersPerUnit;
@@ -1294,7 +1209,7 @@ private:
     {
         bOutPlaced = false;
         double Scale[3];
-        FUSDMatrix Rotation = MakeIdentity();
+        FUSDMatrix Rotation = USD::MakeIdentity();
         for (int32 Row = 0; Row < 3; ++Row)
         {
             Scale[Row] = std::sqrt(World.M[Row][0] * World.M[Row][0] + World.M[Row][1] * World.M[Row][1] + World.M[Row][2] * World.M[Row][2]);
@@ -1352,7 +1267,7 @@ private:
             bInPrototype = true;
             for (const FString& Name : GetPrimField(Path, TEXT("primChildren"))->Strings)
             {
-                if (!ConvertPrim(Path + TEXT("/") + Name, RootIndex, MakeIdentity(), OutError))
+                if (!ConvertPrim(Path + TEXT("/") + Name, RootIndex, USD::MakeIdentity(), OutError))
                 {
                     bInPrototype = false;
                     return false;
@@ -1372,15 +1287,15 @@ private:
 
         // Rotation and scale conjugated by the change of basis, which only permutes and flips the axes
         const FUSDMatrix Basis        = GetEngineBasis();
-        const FUSDMatrix BasisInverse = Invert(Basis);
-        FUSDMatrix Scaling = MakeIdentity();
+        const FUSDMatrix BasisInverse = USD::Invert(Basis);
+        FUSDMatrix Scaling = USD::MakeIdentity();
         for (int32 Axis = 0; Axis < 3; ++Axis)
         {
             Scaling.M[Axis][Axis] = Scale[Axis];
         }
 
-        const FUSDMatrix Turned = Multiply(Multiply(BasisInverse, Rotation), Basis);
-        const FUSDMatrix Scaled = Multiply(Multiply(BasisInverse, Scaling), Basis);
+        const FUSDMatrix Turned = USD::Multiply(USD::Multiply(BasisInverse, Rotation), Basis);
+        const FUSDMatrix Scaled = USD::Multiply(USD::Multiply(BasisInverse, Scaling), Basis);
         double Quaternion[4];
         ToQuaternion(Turned, Quaternion);
 
@@ -1411,7 +1326,7 @@ private:
         FUSDMatrix Local        = ComputeLocalTransform(Path, bResetsStack);
         if (bResetsStack)
         {
-            Local = Multiply(Local, Invert(ParentWorld));
+            Local = USD::Multiply(Local, USD::Invert(ParentWorld));
         }
 
         FImportNode InstancerNode;
@@ -1434,7 +1349,7 @@ private:
         for (const FString& PrototypePath : PrototypePaths)
         {
             const int32 First = Scene.Nodes.Size();
-            if (!ConvertPrim(PrototypePath, NodeIndex, MakeIdentity(), OutError))
+            if (!ConvertPrim(PrototypePath, NodeIndex, USD::MakeIdentity(), OutError))
             {
                 bInPrototype = bWasInPrototype;
                 return false;
@@ -1462,7 +1377,7 @@ private:
                     bHoldsPrototype = bHoldsPrototype || PrototypePath == ChildPath || PrototypePath.StartsWith(ChildPath + TEXT("/"));
                 }
 
-                if (!bHoldsPrototype && !ConvertPrim(ChildPath, NodeIndex, Multiply(Local, ParentWorld), OutError))
+                if (!bHoldsPrototype && !ConvertPrim(ChildPath, NodeIndex, USD::Multiply(Local, ParentWorld), OutError))
                 {
                     return false;
                 }
@@ -1519,7 +1434,7 @@ private:
 
         Excluded.Sort();
         const FUSDMatrix Basis        = GetEngineBasis();
-        const FUSDMatrix BasisInverse = Invert(Basis);
+        const FUSDMatrix BasisInverse = USD::Invert(Basis);
         int32 NumDropped = 0;
         for (int32 Index = 0; Index < NumInstances; ++Index)
         {
@@ -1534,15 +1449,15 @@ private:
             // Rotation and scale conjugated by the change of basis, which only permutes and flips the axes
             FUSDMatrix Rotation = bOrientations
                 ? MakeQuaternionRotation(USD::GetComponent(*Orientations, Index * 4 + 3), USD::GetComponent(*Orientations, Index * 4), USD::GetComponent(*Orientations, Index * 4 + 1), USD::GetComponent(*Orientations, Index * 4 + 2))
-                : MakeIdentity();
-            FUSDMatrix Scale = MakeIdentity();
+                : USD::MakeIdentity();
+            FUSDMatrix Scale = USD::MakeIdentity();
             for (int32 Axis = 0; Axis < 3; ++Axis)
             {
                 Scale.M[Axis][Axis] = bScales ? USD::GetComponent(*Scales, Index * 3 + Axis) : 1.0;
             }
 
-            Rotation = Multiply(Multiply(BasisInverse, Rotation), Basis);
-            Scale    = Multiply(Multiply(BasisInverse, Scale), Basis);
+            Rotation = USD::Multiply(USD::Multiply(BasisInverse, Rotation), Basis);
+            Scale    = USD::Multiply(USD::Multiply(BasisInverse, Scale), Basis);
 
             double Quaternion[4];
             ToQuaternion(Rotation, Quaternion);
@@ -1580,8 +1495,14 @@ private:
         }
 
         const FString TypeName = GetPrimToken(Path, TEXT("typeName"));
+        if (TypeName == TEXT("Skeleton"))
+        {
+            FindSkeleton(Path);
+            return true;
+        }
+
         if (TypeName == TEXT("Material") || TypeName == TEXT("Shader") || TypeName == TEXT("NodeGraph") || TypeName == TEXT("GeomSubset") ||
-            TypeName == TEXT("Skeleton") || TypeName == TEXT("SkelAnimation") || TypeName == TEXT("BlendShape"))
+            TypeName == TEXT("SkelAnimation") || TypeName == TEXT("BlendShape"))
         {
             return true;
         }
@@ -1623,10 +1544,10 @@ private:
         FUSDMatrix Local        = ComputeLocalTransform(Path, bResetsStack);
         if (bResetsStack)
         {
-            Local = Multiply(Local, Invert(ParentWorld));
+            Local = USD::Multiply(Local, USD::Invert(ParentWorld));
         }
 
-        const FUSDMatrix World = Multiply(Local, ParentWorld);
+        const FUSDMatrix World = USD::Multiply(Local, ParentWorld);
 
         FImportNode Node;
         Node.Name           = GetName(Path);
@@ -1653,7 +1574,7 @@ private:
             }
             else
             {
-                Node.LocalTransform = ToEngineTransform(Multiply(UpRotation, Local));
+                Node.LocalTransform = ToEngineTransform(USD::Multiply(UpRotation, Local));
             }
         }
 
@@ -1730,6 +1651,11 @@ private:
 
         const int32 NodeIndex = Scene.Nodes.Size();
         Scene.Nodes.Add(::Move(Node));
+        if (const int32* Skeleton = SkinnedPrims.Find(Path))
+        {
+            SkeletonEntries[*Skeleton].SkinnedNodes.Add(NodeIndex);
+        }
+
         if (Looker == &LookerNode)
         {
             LookerNode.Parent = NodeIndex;
@@ -2036,7 +1962,7 @@ private:
         Environment.Name        = GetName(Path);
         Environment.SourcePath  = ResolveFile(File::NormalizePath(Texture->Strings[0]));
         Environment.Intensity   = static_cast<float>(GetLightNumber(Path, TEXT("intensity"), 1.0) * std::pow(2.0, GetLightNumber(Path, TEXT("exposure"), 0.0)));
-        Environment.Orientation = ToMatrix4(Multiply(Multiply(bPoleZ ? MakeRotation(0, 90.0) : MakeIdentity(), Frame), GetEngineBasis()));
+        Environment.Orientation = ToMatrix4(USD::Multiply(USD::Multiply(bPoleZ ? MakeRotation(0, 90.0) : USD::MakeIdentity(), Frame), GetEngineBasis()));
     }
 
     // A primvar or the normals attribute, with its indices and interpolation, its fallback interpolation as the schema has it
@@ -3006,6 +2932,14 @@ private:
         Surface.UKnots = GetDoubles(Path + TEXT(".uKnots"));
         Surface.VKnots = GetDoubles(Path + TEXT(".vKnots"));
         Surface.Points = GetDoubles(Path + TEXT(".points"));
+        FUSDSkinBinding Skin;
+        FUSDMatrix      SkelToPrim;
+        const int32     SkinSkeleton = GetSkinning(Path, Skin, SkelToPrim);
+        if (SkinSkeleton >= 0 && !PlaceInBindPose(Path, Skin, SkeletonEntries[SkinSkeleton].Skeleton, SkelToPrim, Surface.Points))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is skinned to '%s' but can't be placed in its bind pose, so its points are placed as authored"), *Path, *Skin.SkeletonPath));
+        }
+
         Surface.Weights = GetDoubles(Path + TEXT(".pointWeights"));
         if (Surface.Weights.Size() != Surface.Points.Size() / 3)
         {
@@ -3085,6 +3019,7 @@ private:
         FUSDGeneratedMesh Generated;
         Generated.bLeftHanded  = GetToken(Path + TEXT(".orientation"), TEXT("rightHanded")) == TEXT("leftHanded");
         Generated.bFaceSubsets = false;
+        Generated.bBindPosed   = true;
         Generated.Points       = Tessellation.Positions;
         Generated.Indices      = Tessellation.Triangles;
         Generated.Counts.Reset(Tessellation.Triangles.Size() / 3, 3);
@@ -3542,6 +3477,165 @@ private:
         return true;
     }
 
+    // A prim's transform to the stage's space, its ancestors' composed above its own up to one that resets the transform stack
+    FUSDMatrix ComputeWorldTransform(const FString& Path)
+    {
+        FUSDMatrix World = USD::MakeIdentity();
+        for (FString Current = Path; Current.Length() > 1; Current = GetParentPath(Current))
+        {
+            bool bResetsStack = false;
+            World = USD::Multiply(World, ComputeLocalTransform(Current, bResetsStack));
+            if (bResetsStack)
+            {
+                break;
+            }
+        }
+
+        return World;
+    }
+
+    // The skeleton at a path, read the first time it's asked for; -1 for none
+    int32 FindSkeleton(const FString& Path)
+    {
+        if (const int32* Index = SkeletonIndices.Find(Path))
+        {
+            return SkeletonEntries[*Index].bValid ? *Index : -1;
+        }
+
+        const int32 Index = SkeletonEntries.Size();
+        FUSDSkeletonEntry& Entry = SkeletonEntries.Emplace();
+        FString Error;
+        Entry.bValid = USDSkel::ReadSkeleton(Stage, Path, Entry.Skeleton, Error);
+        if (!Entry.bValid)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("%s, so the prims it skins are placed as authored"), *Error));
+        }
+
+        SkeletonIndices.Add(Path, Index);
+        return Entry.bValid ? Index : -1;
+    }
+
+    // A prim UsdSkel skins with joint influences: its binding, the transform from its skeleton's space into its own, and its skeleton, or -1
+    // for one it doesn't. Blend shapes alone leave a bind pose as authored
+    int32 GetSkinning(const FString& Path, FUSDSkinBinding& OutBinding, FUSDMatrix& OutSkelToPrim)
+    {
+        TArray<FString> Warnings;
+        const bool bBound = USDSkel::GetBinding(Stage, Path, bHasStartTimeCode ? StartTimeCode : 0.0, OutBinding, Warnings);
+        for (const FString& Warning : Warnings)
+        {
+            AddWarningOnce(Scene, Warning);
+        }
+
+        const int32 Skeleton = bBound && OutBinding.bJointInfluences ? FindSkeleton(OutBinding.SkeletonPath) : -1;
+        if (Skeleton < 0)
+        {
+            return -1;
+        }
+
+        OutSkelToPrim = USD::Multiply(ComputeWorldTransform(OutBinding.SkeletonPath), USD::Invert(ComputeWorldTransform(Path)));
+        SkinnedPrims.Add(Path, Skeleton);
+        ++NumSkinnedPrims;
+        return Skeleton;
+    }
+
+    // A skinned prim's points in their bind pose, as UsdSkel poses them with each joint at its bind transform: through the geometry bind
+    // transform into the skeleton's space, weighted by the joints, and from there into the prim's own space
+    bool PlaceInBindPose(const FString& Path, const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const FUSDMatrix& SkelToPrim, TArray<double>& InOutPoints)
+    {
+        if (Skeleton.BindTransforms.IsEmpty())
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has no bind transform for each joint, so '%s' is placed as authored"), *Skeleton.Path, *Path));
+            return true;
+        }
+
+        const int32 NumPoints = InOutPoints.Size() / 3;
+        TArray<float> Points;
+        Points.Resize(InOutPoints.Size());
+        for (int32 Index = 0; Index < InOutPoints.Size(); ++Index)
+        {
+            Points[Index] = static_cast<float>(InOutPoints[Index]);
+        }
+
+        TArray<FUSDMatrix> BindPose;
+        BindPose.Reset(Skeleton.Joints.Size(), USD::MakeIdentity());
+        FString Error;
+        if (!USDSkel::SkinPoints(Binding, Skeleton, BindPose, Points.Data(), NumPoints, Error))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' can't be skinned: %s"), *Path, *Error));
+            return false;
+        }
+
+        for (int32 Point = 0; Point < NumPoints; ++Point)
+        {
+            const float* const P = &Points[Point * 3];
+            double Placed[4];
+            for (int32 Axis = 0; Axis < 4; ++Axis)
+            {
+                Placed[Axis] = P[0] * SkelToPrim.M[0][Axis] + P[1] * SkelToPrim.M[1][Axis] + P[2] * SkelToPrim.M[2][Axis] + SkelToPrim.M[3][Axis];
+            }
+
+            for (int32 Axis = 0; Axis < 3; ++Axis)
+            {
+                InOutPoints[Point * 3 + Axis] = Placed[Axis] / Placed[3];
+            }
+        }
+
+        return true;
+    }
+
+    // A skinned prim's normals with its points in their bind pose, one a face corner, carried into the prim's space by the inverse transpose
+    void PlaceNormalsInBindPose(const FString& Path, const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const FUSDMatrix& SkelToPrim, const TArray<int32>& Counts,
+                                const TArray<int32>& Indices, int32 NumPoints, FUSDPrimvar& InOutNormals, FUSDValue& OutStorage)
+    {
+        if (Skeleton.BindTransforms.IsEmpty())
+        {
+            return;
+        }
+
+        TArray<float> Normals;
+        Normals.Reset(Indices.Size() * 3, 0.0f);
+        int32 Start = 0;
+        for (int32 Face = 0; Face < Counts.Size(); Start += Counts[Face], ++Face)
+        {
+            for (int32 Corner = Start; Corner < Start + Counts[Face]; ++Corner)
+            {
+                const int32 Element = LookUp(InOutNormals, Face, Indices[Corner], Corner);
+                for (int32 Axis = 0; Axis < 3 && Element >= 0; ++Axis)
+                {
+                    Normals[Corner * 3 + Axis] = static_cast<float>(USD::GetComponent(*InOutNormals.Values, Element * 3 + Axis));
+                }
+            }
+        }
+
+        TArray<FUSDMatrix> BindPose;
+        BindPose.Reset(Skeleton.Joints.Size(), USD::MakeIdentity());
+        FString Error;
+        if (!USDSkel::SkinNormals(Binding, Skeleton, BindPose, Indices.Data(), NumPoints, Normals.Data(), Indices.Size(), Error))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' can't have its normals skinned: %s"), *Path, *Error));
+            return;
+        }
+
+        const FUSDMatrix Inverse = USD::Invert(SkelToPrim);
+        OutStorage = FUSDValue();
+        OutStorage.Type   = EUSDValueType::Vec3d;
+        OutStorage.bArray = true;
+        for (int32 Corner = 0; Corner < Indices.Size(); ++Corner)
+        {
+            const float* const N = &Normals[Corner * 3];
+            for (int32 Axis = 0; Axis < 3; ++Axis)
+            {
+                const double Value = N[0] * Inverse.M[Axis][0] + N[1] * Inverse.M[Axis][1] + N[2] * Inverse.M[Axis][2];
+                OutStorage.Data.Append(reinterpret_cast<const uint8*>(&Value), sizeof(double));
+            }
+        }
+
+        InOutNormals.Values        = &OutStorage;
+        InOutNormals.Interpolation = FString(TEXT("faceVarying"));
+        InOutNormals.Indices.Clear();
+        InOutNormals.Count         = Indices.Size();
+    }
+
     bool ConvertMesh(const FString& Path, FImportNode& Node, FString& OutError, const FUSDGeneratedMesh* Generated = nullptr)
     {
         const FUSDValue*    PointValues = Generated ? nullptr : GetValue(Path + TEXT(".points"));
@@ -3594,6 +3688,14 @@ private:
                 OutError = FString::Printf(TEXT("'%s' indexes a point it doesn't have"), *Path);
                 return false;
             }
+        }
+
+        FUSDSkinBinding Skin;
+        FUSDMatrix      SkelToPrim;
+        const int32     SkinSkeleton = Generated && Generated->bBindPosed ? -1 : GetSkinning(Path, Skin, SkelToPrim);
+        if (SkinSkeleton >= 0 && !PlaceInBindPose(Path, Skin, SkeletonEntries[SkinSkeleton].Skeleton, SkelToPrim, Points))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is skinned to '%s' but can't be placed in its bind pose, so its points are placed as authored"), *Path, *Skin.SkeletonPath));
         }
 
         const bool bLeftHanded = Generated ? Generated->bLeftHanded : GetToken(Path + TEXT(".orientation"), TEXT("rightHanded")) == TEXT("leftHanded");
@@ -3694,6 +3796,12 @@ private:
             {
                 Normals = GetPrimvar(Path + TEXT(".normals"), TEXT("vertex"));
             }
+        }
+
+        FUSDValue PosedNormals;
+        if (SkinSkeleton >= 0 && Normals.Values)
+        {
+            PlaceNormalsInBindPose(Path, Skin, SkeletonEntries[SkinSkeleton].Skeleton, SkelToPrim, Counts, Indices, NumPoints, Normals, PosedNormals);
         }
 
         // Without normals, smooth ones per point from the faces around it, weighted by their area
@@ -4560,8 +4668,8 @@ private:
     bool                       bSubdivisionCages;
     FImportScene&              Scene;
 
-    FUSDMatrix UpRotation    = MakeIdentity();
-    FUSDMatrix UpInverse     = MakeIdentity();
+    FUSDMatrix UpRotation    = USD::MakeIdentity();
+    FUSDMatrix UpInverse     = USD::MakeIdentity();
     double     MetersPerUnit = DefaultMetersPerUnit;
     bool       bUpright      = true;
 
@@ -4584,6 +4692,12 @@ private:
     int32 NumInvisible         = 0;
     int32 NumSubdivisionCages  = 0;
     int32 NumDeformingMeshes   = 0;
+    int32 NumSkinnedPrims      = 0;
+
+    /** @brief The skeletons met, by path, and the skeleton each skinned prim is bound to */
+    TArray<FUSDSkeletonEntry> SkeletonEntries;
+    TMap<FString, int32>      SkeletonIndices;
+    TMap<FString, int32>      SkinnedPrims;
 
     /** @brief The stage's start time code, where the import places animated values, and the rate of its time codes */
     bool   bHasStartTimeCode  = false;
@@ -4646,7 +4760,7 @@ bool FUSDConverter::Convert(FString& OutError)
         const TArray<FString> Names = Children->Strings;
         for (const FString& Name : Names)
         {
-            if (!ConvertPrim(FString(TEXT("/")) + Name, -1, MakeIdentity(), OutError))
+            if (!ConvertPrim(FString(TEXT("/")) + Name, -1, USD::MakeIdentity(), OutError))
             {
                 return false;
             }
@@ -4709,6 +4823,47 @@ bool FUSDConverter::Convert(FString& OutError)
         }
 
         Scene.Warnings.Add(FString::Printf(TEXT("'%s' animates %d transforms, imported as a stub animation that names them, each placed at the first frame"), *Filename, AnimatedNodes.Size()));
+    }
+
+    // Each skeleton's animation as a stub naming the skeleton, its joints and what the animation poses, over the stage's frames or else its
+    // own samples; the prims the skeleton skins are in their bind pose
+    for (const FUSDSkeletonEntry& Entry : SkeletonEntries)
+    {
+        const FString& AnimationPath = Entry.Skeleton.AnimationPath;
+        if (!Entry.bValid || AnimationPath.IsEmpty())
+        {
+            continue;
+        }
+
+        double SampleStart = std::numeric_limits<double>::max();
+        double SampleEnd   = std::numeric_limits<double>::lowest();
+        for (const CHAR_T* Attribute : { TEXT(".translations"), TEXT(".rotations"), TEXT(".scales"), TEXT(".blendShapeWeights") })
+        {
+            IsAnimated(AnimationPath + Attribute, SampleStart, SampleEnd);
+        }
+
+        const FUSDValue* Joints      = GetPrimField(AnimationPath + TEXT(".joints"), TEXT("default"));
+        const FUSDValue* BlendShapes = GetPrimField(AnimationPath + TEXT(".blendShapes"), TEXT("default"));
+        FImportAnimation& Animation = Scene.Animations.Emplace();
+        Animation.Name           = GetName(AnimationPath);
+        Animation.StartTime      = (bHasStartTimeCode ? StartTimeCode : SampleStart <= SampleEnd ? SampleStart : 0.0) / TimeCodesPerSecond;
+        Animation.EndTime        = (bHasEndTimeCode ? EndTimeCode : SampleStart <= SampleEnd ? SampleEnd : 0.0) / TimeCodesPerSecond;
+        Animation.Skeleton       = Entry.Skeleton.Path;
+        Animation.SkeletonJoints = Entry.Skeleton.Joints;
+        Animation.AnimatedJoints = Joints ? Joints->Strings : TArray<FString>();
+        Animation.BlendShapes    = BlendShapes ? BlendShapes->Strings : TArray<FString>();
+        for (int32 Node : Entry.SkinnedNodes)
+        {
+            Animation.SkinnedNodes.Add(FModelAssetFactory::GetNodePath(Scene, Node));
+        }
+
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' poses the skeleton '%s' of %d joints, imported as a stub animation that names them"), *AnimationPath, *Entry.Skeleton.Path,
+                                           Entry.Skeleton.Joints.Size()));
+    }
+
+    if (NumSkinnedPrims > 0)
+    {
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d prims skinned to skeletons, placed in their bind pose"), *Filename, NumSkinnedPrims));
     }
 
     if (NumDeformingMeshes > 0)

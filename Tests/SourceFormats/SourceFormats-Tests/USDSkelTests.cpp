@@ -1,0 +1,304 @@
+#include "SourceFormatsTests.h"
+
+#include <Core/Json/Json.h>
+#include <Core/Misc/Paths.h>
+#include <SourceFormats/USDSkel.h>
+
+#include "TestCommon/TestMacros.h"
+
+#include <cmath>
+
+// UsdSkel's evaluation checked against OpenUSD's own (write_skel_fixtures.py): skeleton transforms as UsdSkelSkeletonQuery computes them,
+// bindings as UsdSkelCache finds them, and points and normals as UsdSkelBakeSkinning bakes them; and against Blender's own evaluated mesh
+// for a rig Blender exported (write_skel_blender_fixture.py)
+
+static constexpr double MatrixTolerance = 1e-5;
+static constexpr double PointTolerance  = 1e-5;
+static constexpr double BlenderTolerance = 1e-4;
+
+static FString GetSkelFixturePath(const CHAR_T* Name)
+{
+    return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/") + Name;
+}
+
+static FUSDMatrix ReadMatrix(const FJsonValue& Values)
+{
+    FUSDMatrix Matrix;
+    for (int32 Index = 0; Index < 16; ++Index)
+    {
+        Matrix.M[Index / 4][Index % 4] = Values[Index].GetDoubleOr(0.0);
+    }
+
+    return Matrix;
+}
+
+static double CompareMatrices(const TArray<FUSDMatrix>& Actual, const FJsonValue& Expected)
+{
+    if (Actual.Size() != Expected.Num())
+    {
+        return 1.0e30;
+    }
+
+    double Error = 0.0;
+    for (int32 Matrix = 0; Matrix < Actual.Size(); ++Matrix)
+    {
+        for (int32 Index = 0; Index < 16; ++Index)
+        {
+            Error = std::fmax(Error, std::fabs(Actual[Matrix].M[Index / 4][Index % 4] - Expected[Matrix][Index].GetDoubleOr(0.0)));
+        }
+    }
+
+    return Error;
+}
+
+static double CompareValues(const TArray<float>& Actual, const FJsonValue& Expected)
+{
+    if (Actual.Size() != Expected.Num())
+    {
+        return 1.0e30;
+    }
+
+    double Error = 0.0;
+    for (int32 Index = 0; Index < Actual.Size(); ++Index)
+    {
+        Error = std::fmax(Error, std::fabs(Actual[Index] - Expected[Index].GetDoubleOr(0.0)));
+    }
+
+    return Error;
+}
+
+static void ReadComponents(const FUSDLayer& Stage, const FString& AttributePath, TArray<float>& OutValues)
+{
+    OutValues.Clear();
+    const FUSDSpec*  Spec    = USD::FindSpec(Stage, AttributePath);
+    const FUSDValue* Default = Spec ? USD::FindField(*Spec, TEXT("default")) : nullptr;
+    for (int32 Index = 0; Default && Index < USD::GetNumElements(*Default) * USD::GetNumComponents(Default->Type); ++Index)
+    {
+        OutValues.Add(static_cast<float>(USD::GetComponent(*Default, Index)));
+    }
+}
+
+// Points by a transform as GfMatrix4d::Transform takes them, with the divide by w
+static void TransformPoints(const FUSDMatrix& Matrix, TArray<float>& InOutPoints)
+{
+    for (int32 Point = 0; Point < InOutPoints.Size() / 3; ++Point)
+    {
+        float* const P = &InOutPoints[Point * 3];
+        double Result[4];
+        for (int32 Axis = 0; Axis < 4; ++Axis)
+        {
+            Result[Axis] = P[0] * Matrix.M[0][Axis] + P[1] * Matrix.M[1][Axis] + P[2] * Matrix.M[2][Axis] + Matrix.M[3][Axis];
+        }
+
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        {
+            P[Axis] = static_cast<float>(Result[Axis] / Result[3]);
+        }
+    }
+}
+
+// Normals by a transform's inverse transpose, unnormalized as UsdSkelBakeSkinning leaves them
+static void TransformNormals(const FUSDMatrix& Matrix, TArray<float>& InOutNormals)
+{
+    const FUSDMatrix Inverse = USD::Invert(Matrix);
+    for (int32 Normal = 0; Normal < InOutNormals.Size() / 3; ++Normal)
+    {
+        float* const N = &InOutNormals[Normal * 3];
+        double Result[3];
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        {
+            Result[Axis] = N[0] * Inverse.M[Axis][0] + N[1] * Inverse.M[Axis][1] + N[2] * Inverse.M[Axis][2];
+        }
+
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        {
+            N[Axis] = static_cast<float>(Result[Axis]);
+        }
+    }
+}
+
+// A prim's points, and its normals when it has them, at Time as UsdSkelBakeSkinning makes them: blend shapes first, then the skinning
+// into the skeleton's space and from there into the prim's own
+static bool BakePrim(const FUSDLayer& Stage, const FString& Path, double Time, const FUSDMatrix& SkelToPrim, TArray<float>& OutPoints, TArray<float>& OutNormals, FString& OutError)
+{
+    FUSDSkinBinding Binding;
+    TArray<FString> Warnings;
+    FUSDSkeleton    Skeleton;
+    if (!USDSkel::GetBinding(Stage, Path, Time, Binding, Warnings) || !USDSkel::ReadSkeleton(Stage, Binding.SkeletonPath, Skeleton, OutError))
+    {
+        OutError = OutError.IsEmpty() ? FString(TEXT("no binding")) : OutError;
+        return false;
+    }
+
+    ReadComponents(Stage, Path + TEXT(".points"), OutPoints);
+    ReadComponents(Stage, Path + TEXT(".normals"), OutNormals);
+    const int32 NumPoints = OutPoints.Size() / 3;
+
+    const FUSDSpec*  NormalsSpec   = USD::FindSpec(Stage, Path + TEXT(".normals"));
+    const FUSDValue* Interpolation = NormalsSpec ? USD::FindField(*NormalsSpec, TEXT("interpolation")) : nullptr;
+    const bool       bFaceVarying  = Interpolation && !Interpolation->Strings.IsEmpty() && Interpolation->Strings[0] == TEXT("faceVarying");
+    if (!USDSkel::ApplyBlendShapes(Stage, Binding, Skeleton, Time, false, OutPoints.Data(), NumPoints, OutError) ||
+        (!OutNormals.IsEmpty() && !bFaceVarying && !USDSkel::ApplyBlendShapes(Stage, Binding, Skeleton, Time, true, OutNormals.Data(), OutNormals.Size() / 3, OutError)))
+    {
+        return false;
+    }
+
+    if (!Binding.bJointInfluences)
+    {
+        return true;
+    }
+
+    TArray<FUSDMatrix> Transforms;
+    if (!USDSkel::ComputeSkinningTransforms(Stage, Skeleton, Time, Transforms, OutError) || !USDSkel::SkinPoints(Binding, Skeleton, Transforms, OutPoints.Data(), NumPoints, OutError))
+    {
+        return false;
+    }
+
+    TransformPoints(SkelToPrim, OutPoints);
+    if (!OutNormals.IsEmpty())
+    {
+        TArray<float> FaceVertexIndices;
+        ReadComponents(Stage, Path + TEXT(".faceVertexIndices"), FaceVertexIndices);
+        TArray<int32> PointIndices;
+        for (float Index : FaceVertexIndices)
+        {
+            PointIndices.Add(static_cast<int32>(Index));
+        }
+
+        if (!USDSkel::SkinNormals(Binding, Skeleton, Transforms, bFaceVarying ? PointIndices.Data() : nullptr, NumPoints, OutNormals.Data(), OutNormals.Size() / 3, OutError))
+        {
+            return false;
+        }
+
+        TransformNormals(SkelToPrim, OutNormals);
+    }
+
+    return true;
+}
+
+bool USDSkel_Test()
+{
+    TEST_BEGIN();
+
+    FUSDLayer       Stage;
+    TArray<FString> Warnings;
+    FString         Error;
+    FJsonValue      Baked;
+    if (!USD::Compose(GetSkelFixturePath(TEXT("skel.usda")), Stage, Warnings, Error) || !Json::LoadFromFile(GetSkelFixturePath(TEXT("skel_baked.json")), Baked))
+    {
+        LOG_ERROR("skel.usda or skel_baked.json couldn't be read: %s", *Error);
+        return false;
+    }
+
+    TEST_SECTION(TEXT("Skeletons as UsdSkelSkeletonQuery reads them: joints, parents past missing ancestors, the animation source, and joint and skinning transforms at times"));
+    {
+        const FJsonValue& Skeletons = *Baked.Find(TEXT("skeletons"));
+        for (int32 Index = 0; Index < Skeletons.NumMembers(); ++Index)
+        {
+            const FString&    Path     = Skeletons.GetMemberName(Index);
+            const FJsonValue& Expected = Skeletons.GetMemberValue(Index);
+            FUSDSkeleton Skeleton;
+            TEST_EXPECT(USDSkel::ReadSkeleton(Stage, Path, Skeleton, Error));
+            TEST_EXPECT(Skeleton.AnimationPath == Expected.Find(TEXT("animation"))->GetStringOr(TEXT("")));
+            const FJsonValue& Joints  = *Expected.Find(TEXT("joints"));
+            const FJsonValue& Parents = *Expected.Find(TEXT("parents"));
+            bool bTopology = Skeleton.Joints.Size() == Joints.Num() && Skeleton.Parents.Size() == Parents.Num();
+            for (int32 Joint = 0; bTopology && Joint < Joints.Num(); ++Joint)
+            {
+                bTopology = Skeleton.Joints[Joint] == Joints[Joint].GetStringOr(TEXT("")) && Skeleton.Parents[Joint] == Parents[Joint].GetInt64Or(-2);
+            }
+
+            TEST_EXPECT(bTopology);
+
+            const FJsonValue& Times = *Expected.Find(TEXT("times"));
+            for (int32 TimeIndex = 0; TimeIndex < Times.Num(); ++TimeIndex)
+            {
+                const double Time = Times[TimeIndex].Find(TEXT("time"))->GetDoubleOr(0.0);
+                TArray<FUSDMatrix> Joint;
+                TArray<FUSDMatrix> Skinning;
+                const bool bComputed = USDSkel::ComputeJointTransforms(Stage, Skeleton, Time, false, Joint, Error) && USDSkel::ComputeSkinningTransforms(Stage, Skeleton, Time, Skinning, Error);
+                const double JointError    = CompareMatrices(Joint, *Times[TimeIndex].Find(TEXT("skel")));
+                const double SkinningError = CompareMatrices(Skinning, *Times[TimeIndex].Find(TEXT("skinning")));
+                if (!bComputed || JointError > MatrixTolerance || SkinningError > MatrixTolerance)
+                {
+                    LOG_ERROR("%s at %g: %s, joint error %g, skinning error %g", *Path, Time, *Error, JointError, SkinningError);
+                }
+
+                TEST_EXPECT(bComputed && JointError <= MatrixTolerance && SkinningError <= MatrixTolerance);
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("Bindings as UsdSkelCache finds them: inherited skeletons and influences, and none under a prim that isn't imageable or outside a SkelRoot"));
+    {
+        const FJsonValue& Prims = *Baked.Find(TEXT("prims"));
+        for (int32 Index = 0; Index < Prims.NumMembers(); ++Index)
+        {
+            const FString& Path     = Prims.GetMemberName(Index);
+            const FString  Expected = Prims.GetMemberValue(Index).Find(TEXT("skeleton"))->GetStringOr(TEXT(""));
+            FUSDSkinBinding Binding;
+            TArray<FString> BindingWarnings;
+            const bool bBound = USDSkel::GetBinding(Stage, Path, 1.0, Binding, BindingWarnings);
+            if (bBound != !Expected.IsEmpty() || (bBound && Binding.SkeletonPath != Expected))
+            {
+                LOG_ERROR("%s is bound to '%s' where OpenUSD binds it to '%s'", *Path, bBound ? *Binding.SkeletonPath : TEXT(""), *Expected);
+            }
+
+            TEST_EXPECT(bBound == !Expected.IsEmpty() && (!bBound || Binding.SkeletonPath == Expected));
+        }
+    }
+
+    TEST_SECTION(TEXT("Points and normals as UsdSkelBakeSkinning bakes them: linear and dual-quaternion skinning, blend shapes with in-betweens, own joint orders, rigid and indexed influences"));
+    {
+        const FJsonValue& Prims = *Baked.Find(TEXT("prims"));
+        for (int32 Index = 0; Index < Prims.NumMembers(); ++Index)
+        {
+            const FString&    Path    = Prims.GetMemberName(Index);
+            const FJsonValue& Samples = *Prims.GetMemberValue(Index).Find(TEXT("samples"));
+            for (int32 Sample = 0; Sample < Samples.Num(); ++Sample)
+            {
+                const FJsonValue& Expected = Samples[Sample];
+                const double      Time     = Expected.Find(TEXT("time"))->GetDoubleOr(0.0);
+                TArray<float> Points;
+                TArray<float> Normals;
+                Error = FString();
+                const bool bBaked = BakePrim(Stage, Path, Time, ReadMatrix(*Expected.Find(TEXT("skelToGprim"))), Points, Normals, Error);
+                const double PointError  = CompareValues(Points, *Expected.Find(TEXT("points")));
+                const double NormalError = Expected.Find(TEXT("normals")) ? CompareValues(Normals, *Expected.Find(TEXT("normals"))) : 0.0;
+                if (!bBaked || PointError > PointTolerance || NormalError > PointTolerance)
+                {
+                    LOG_ERROR("%s at %g: %s, point error %g, normal error %g", *Path, Time, *Error, PointError, NormalError);
+                }
+
+                TEST_EXPECT(bBaked && PointError <= PointTolerance && NormalError <= PointTolerance);
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("A rig Blender exported, posed at frames and compared with Blender's own evaluated mesh"));
+    {
+        FUSDLayer  BlenderStage;
+        FJsonValue Evaluated;
+        TEST_EXPECT(USD::Compose(GetSkelFixturePath(TEXT("skel_blender.usda")), BlenderStage, Warnings, Error));
+        TEST_EXPECT(Json::LoadFromFile(GetSkelFixturePath(TEXT("skel_blender.json")), Evaluated));
+        const FString     Mesh   = Evaluated.Find(TEXT("mesh"))->GetStringOr(TEXT(""));
+        const FJsonValue& Frames = *Evaluated.Find(TEXT("frames"));
+        for (int32 Frame = 0; Frame < Frames.Num(); ++Frame)
+        {
+            const double Time = Frames[Frame].Find(TEXT("time"))->GetDoubleOr(0.0);
+            TArray<float> Points;
+            TArray<float> Normals;
+            Error = FString();
+            const bool bBaked = BakePrim(BlenderStage, Mesh, Time, ReadMatrix(*Frames[Frame].Find(TEXT("skelToWorld"))), Points, Normals, Error);
+            const double PointError = CompareValues(Points, *Frames[Frame].Find(TEXT("points")));
+            if (!bBaked || PointError > BlenderTolerance)
+            {
+                LOG_ERROR("Blender's rig at frame %g: %s, point error %g", Time, *Error, PointError);
+            }
+
+            TEST_EXPECT(bBaked && PointError <= BlenderTolerance);
+        }
+    }
+
+    TEST_END();
+}

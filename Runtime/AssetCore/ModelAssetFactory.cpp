@@ -1009,6 +1009,27 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Asset.Details.AddMember(TEXT("StartTime"), FJsonValue(Animation.StartTime));
         Asset.Details.AddMember(TEXT("EndTime"), FJsonValue(Animation.EndTime));
         Asset.Details.AddMember(TEXT("AnimatedNodes"), ::Move(Nodes));
+        if (!Animation.Skeleton.IsEmpty())
+        {
+            const auto MakeArray = [](const TArray<FString>& Strings)
+            {
+                FJsonValue Array = FJsonValue::MakeArray();
+                for (const FString& String : Strings)
+                {
+                    Array.Add(FJsonValue(String));
+                }
+
+                return Array;
+            };
+
+            FJsonValue Skeleton = FJsonValue::MakeObject();
+            Skeleton.AddMember(TEXT("Path"), FJsonValue(Animation.Skeleton));
+            Skeleton.AddMember(TEXT("Joints"), MakeArray(Animation.SkeletonJoints));
+            Asset.Details.AddMember(TEXT("Skeleton"), ::Move(Skeleton));
+            Asset.Details.AddMember(TEXT("AnimatedJoints"), MakeArray(Animation.AnimatedJoints));
+            Asset.Details.AddMember(TEXT("BlendShapes"), MakeArray(Animation.BlendShapes));
+            Asset.Details.AddMember(TEXT("SkinnedNodes"), MakeArray(Animation.SkinnedNodes));
+        }
     }
 
     OutSettings = WriteSettings(Settings);

@@ -248,6 +248,13 @@ struct FImportAnimation
 
     /** @brief The paths of the nodes it moves, as the Nodes setting names them, such as "Building/Door" */
     TArray<FString> AnimatedNodes;
+
+    /** @brief For a skeleton's animation: the skeleton as the source names it, its joints, the joints and blend shapes the animation poses, and the nodes of the prims it skins */
+    FString         Skeleton;
+    TArray<FString> SkeletonJoints;
+    TArray<FString> AnimatedJoints;
+    TArray<FString> BlendShapes;
+    TArray<FString> SkinnedNodes;
 };
 
 struct FImportScene
