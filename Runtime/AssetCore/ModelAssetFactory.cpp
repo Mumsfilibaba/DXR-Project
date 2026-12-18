@@ -199,6 +199,27 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         }
     }
 
+    if (const FJsonValue* Selections = Value.IsObject() ? Value.Find(TEXT("VariantSelections")) : nullptr)
+    {
+        if (!Selections->IsObject())
+        {
+            OutError = FString(TEXT("VariantSelections isn't an object of variant sets and their selections"));
+            return false;
+        }
+
+        for (int32 Member = 0; Member < Selections->NumMembers(); ++Member)
+        {
+            FString Selection;
+            if (!Selections->GetMemberValue(Member).TryGetString(Selection))
+            {
+                OutError = FString::Printf(TEXT("VariantSelections.%s isn't a variant name"), *Selections->GetMemberName(Member));
+                return false;
+            }
+
+            Settings.VariantSelections.Add(Selections->GetMemberName(Member), Selection);
+        }
+    }
+
     if (!ReadBool(Value, TEXT("ForceLeftHanded"), Settings.bForceLeftHanded, OutError) ||
         !ReadBool(Value, TEXT("InvertAxisX"), Settings.bInvertAxisX, OutError) ||
         !ReadBool(Value, TEXT("ApplyScaleFactor"), Settings.bApplyScaleFactor, OutError) ||
@@ -252,6 +273,20 @@ FJsonValue FModelAssetFactory::WriteSettings(const FModelImportSettings& Setting
         Nodes.Add(FJsonValue(Path));
     }
 
+    // In set order, so the same selections always write the same settings
+    TArray<FString> Sets;
+    for (const TPair<const FString&, const FString&>& Selection : Settings.VariantSelections)
+    {
+        Sets.Add(Selection.First);
+    }
+
+    Sets.SortWithPredicate([](const FString& Left, const FString& Right) { return Left.Compare(Right) < 0; });
+    FJsonValue Selections = FJsonValue::MakeObject();
+    for (const FString& Set : Sets)
+    {
+        Selections.AddMember(*Set, FJsonValue(*Settings.VariantSelections.Find(Set)));
+    }
+
     FJsonValue Value = FJsonValue::MakeObject();
     Value.AddMember(TEXT("Mode"), FJsonValue(Settings.Mode == EModelImportMode::Combine ? TEXT("Combine") : TEXT("Separate")));
     Value.AddMember(TEXT("Nodes"), ::Move(Nodes));
@@ -262,6 +297,7 @@ FJsonValue FModelAssetFactory::WriteSettings(const FModelImportSettings& Setting
     Value.AddMember(TEXT("FindCompanionMaps"), FJsonValue(Settings.bFindCompanionMaps));
     Value.AddMember(TEXT("KeepProxiesAndGuides"), FJsonValue(Settings.bKeepProxiesAndGuides));
     Value.AddMember(TEXT("KeepInvisible"), FJsonValue(Settings.bKeepInvisible));
+    Value.AddMember(TEXT("VariantSelections"), ::Move(Selections));
     Value.AddMember(TEXT("CompressTextures"), FJsonValue(Settings.bCompressTextures));
     Value.AddMember(TEXT("MaxTextureResolution"), FJsonValue(Settings.MaxTextureResolution));
     Value.AddMember(TEXT("BlendAsMask"), FJsonValue(Settings.bBlendAsMask));
@@ -439,9 +475,13 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Flags |= EMeshImportFlags::KeepInvisible;
     }
 
+    FModelImportOptions Options;
+    Options.Flags             = Flags;
+    Options.VariantSelections = Settings.VariantSelections;
+
     FImportScene Scene;
     FString      ImportError;
-    if (!Importer->ImportFromFile(FStringView(Context.GetSourcePath()), Flags, Scene, ImportError))
+    if (!Importer->ImportFromFile(FStringView(Context.GetSourcePath()), Options, Scene, ImportError))
     {
         OutError = FString::Printf(TEXT("it couldn't be read: %s"), *ImportError);
         return false;

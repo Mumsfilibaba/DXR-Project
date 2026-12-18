@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/Core.h"
+#include "Core/Containers/Map.h"
 #include "Core/Containers/String.h"
 #include "Core/Containers/SharedPtr.h"
 
@@ -28,11 +29,26 @@ enum class EMeshImportFlags : uint8
 
 ENUM_CLASS_OPERATORS(EMeshImportFlags);
 
+struct FModelImportOptions
+{
+    EMeshImportFlags Flags = EMeshImportFlags::Default;
+
+    /** @brief A selection for each variant set by its name, which wins over the source's own, for formats with variant sets such as USD */
+    TMap<FString, FString> VariantSelections;
+};
+
 struct IModelImporter
 {
     virtual ~IModelImporter() = default;
 
     /** @return Returns false when the file can't be imported, with OutError saying why */
     virtual bool ImportFromFile(const FStringView& Filename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError) = 0;
+
+    /** @brief Import with options a format may use besides the flags; one that has none of its own imports with the flags alone */
+    virtual bool ImportFromFile(const FStringView& Filename, const FModelImportOptions& Options, FImportScene& OutScene, FString& OutError)
+    {
+        return ImportFromFile(Filename, Options.Flags, OutScene, OutError);
+    }
+
     virtual bool MatchExtenstion(const FStringView& FileName) = 0;
 };

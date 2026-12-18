@@ -14,5 +14,8 @@ struct ASSETCORE_API FUSDImporter : public IModelImporter
      * and units. PointInstancers, lights, cameras and the other gprims come in later steps and are left out with a warning
      */
     virtual bool ImportFromFile(const FStringView& Filename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError) override final;
+
+    /** @brief Import with the import's own variant selections, which win over the stage's */
+    virtual bool ImportFromFile(const FStringView& Filename, const FModelImportOptions& Options, FImportScene& OutScene, FString& OutError) override final;
     virtual bool MatchExtenstion(const FStringView& FileName) override final;
 };

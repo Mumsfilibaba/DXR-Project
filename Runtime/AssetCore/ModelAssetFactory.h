@@ -32,6 +32,9 @@ struct FModelImportSettings
     bool bKeepProxiesAndGuides = false;
     bool bKeepInvisible        = false;
 
+    /** @brief A selection for each variant set by its name, which wins over the source's own, for formats with variant sets such as USD */
+    TMap<FString, FString> VariantSelections;
+
     /** @brief Compress the textures to the BCn format their use calls for */
     bool bCompressTextures = true;
 

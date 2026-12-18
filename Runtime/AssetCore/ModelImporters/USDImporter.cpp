@@ -4197,12 +4197,23 @@ bool FUSDConverter::Convert(FString& OutError)
 
 bool FUSDImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError)
 {
-    const FString Filename = File::NormalizePath(FString(InFilename));
+    FModelImportOptions Options;
+    Options.Flags = Flags;
+    return ImportFromFile(InFilename, Options, OutScene, OutError);
+}
+
+bool FUSDImporter::ImportFromFile(const FStringView& InFilename, const FModelImportOptions& Options, FImportScene& OutScene, FString& OutError)
+{
+    const EMeshImportFlags Flags    = Options.Flags;
+    const FString          Filename = File::NormalizePath(FString(InFilename));
+    FUSDComposeOptions ComposeOptions;
+    ComposeOptions.VariantSelections = Options.VariantSelections;
+
     FUSDLayer           Stage;
     FUSDCompositionInfo Composition;
     TArray<FString>     Warnings;
     FString             Error;
-    if (!USD::Compose(Filename, FUSDComposeOptions(), Stage, Composition, Warnings, Error))
+    if (!USD::Compose(Filename, ComposeOptions, Stage, Composition, Warnings, Error))
     {
         OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Filename, *Error);
         return false;

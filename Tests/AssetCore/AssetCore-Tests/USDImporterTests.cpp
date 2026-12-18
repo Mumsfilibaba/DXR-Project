@@ -1239,6 +1239,27 @@ def Xform "Rig"
         TEST_EXPECT(Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("3 instances of 2 prototypes")); }));
         TEST_EXPECT(Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("1 instances whose transforms shear")); }));
 
+        // The import's own variant selection wins over the stage's, so the large crate is small like the others and shares their prototype
+        FModelImportOptions Small;
+        Small.VariantSelections.Add(FString(TEXT("size")), FString(TEXT("small")));
+        FImportScene Chosen;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("native_instances.usda")), Small, Chosen, Error));
+        TEST_EXPECT(Chosen.Instancers.Size() == 1 && Chosen.Instancers[0].ProtoIndices.Size() == 3);
+
+        // Selections are model import settings, written in set order and read back
+        FModelImportSettings Settings;
+        Settings.VariantSelections.Add(FString(TEXT("size")), FString(TEXT("large")));
+        Settings.VariantSelections.Add(FString(TEXT("look")), FString(TEXT("red")));
+        const FJsonValue    Written = FModelAssetFactory::WriteSettings(Settings);
+        FModelImportSettings Read;
+        TEST_EXPECT(FModelAssetFactory::ReadSettings(Written, Read, Error) && Read.VariantSelections.Size() == 2 && *Read.VariantSelections.Find(FString(TEXT("look"))) == TEXT("red"));
+        const FJsonValue* WrittenSelections = Written.Find(TEXT("VariantSelections"));
+        TEST_EXPECT(WrittenSelections && WrittenSelections->NumMembers() == 2 && WrittenSelections->GetMemberName(0) == TEXT("look"));
+
+        FJsonValue Broken = Written;
+        Broken.AddMember(TEXT("VariantSelections"), FJsonValue::MakeArray());
+        TEST_EXPECT(!FModelAssetFactory::ReadSettings(Broken, Read, Error) && Error.Contains(TEXT("VariantSelections")));
+
         // As assets, each prototype's meshes and an instance list per prototype
         const FString Content = Root + TEXT("/NativeGame/Content");
         TEST_EXPECT(File::CreateDirectoryTree(Content));

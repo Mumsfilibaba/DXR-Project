@@ -4647,7 +4647,7 @@ private:
 
     // PcpInstanceKey: the arcs an instance shares, each node its own arcs brought with opinions (and, once one is found, nothing below it
     // unless the index has a payload), as arc, layer stack, site and time offset, strongest first, then the variant selections its nodes
-    // author, the strongest for each set, in set order; instances with the same key share a prototype
+    // author, the strongest for each set, the import's own over them, in set order; instances with the same key share a prototype
     void RecordInstance(const FUSDGraph& Graph, const TArray<int32>& Order, const FString& StagePath)
     {
         bool bHasPayload = false;
@@ -4704,6 +4704,21 @@ private:
                         Selections.Add(Value->Strings[Item + 1]);
                     }
                 }
+            }
+        }
+
+        // The import's own selections count as the strongest opinions, as a session layer's would
+        for (const TPair<const FString&, const FString&>& Chosen : Options.VariantSelections)
+        {
+            const int32 Existing = Sets.Find(Chosen.First);
+            if (Existing >= 0)
+            {
+                Selections[Existing] = Chosen.Second;
+            }
+            else
+            {
+                Sets.Add(Chosen.First);
+                Selections.Add(Chosen.Second);
             }
         }
 
