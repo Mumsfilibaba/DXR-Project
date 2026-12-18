@@ -1,0 +1,232 @@
+#include "MaterialXMaterialsTests.h"
+
+#include <AssetCore/ModelImporters/MaterialXMaterials.h>
+#include <Core/Math/Math.h>
+#include <Core/Misc/Paths.h>
+
+#include "TestCommon/TestMacros.h"
+
+struct FMaterialXTestTexture
+{
+    FString                File;
+    EMaterialTexture::Type Slot;
+    bool                   bLinear;
+};
+
+class FMaterialXTestTextures final : public IMaterialXTextures
+{
+public:
+    virtual int32 AddTexture(FImportMaterial& /*Material*/, EMaterialTexture::Type Slot, const FString& File, bool bLinear) override
+    {
+        Added.Add({ File, Slot, bLinear });
+        return Added.Size() - 1;
+    }
+
+    virtual void AddWarning(const FString& Warning) override
+    {
+        Warnings.Add(Warning);
+    }
+
+    bool HasWarning(const CHAR_T* Text) const
+    {
+        for (const FString& Warning : Warnings)
+        {
+            if (Warning.Contains(Text))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    TArray<FMaterialXTestTexture> Added;
+    TArray<FString>               Warnings;
+};
+
+static bool IsNear(float Value, float Expected)
+{
+    return Math::Abs(Value - Expected) < 1.0e-4f;
+}
+
+static bool IsTexture(const FMaterialXTestTextures& Textures, const FImportMaterial& Material, EMaterialTexture::Type Slot, const CHAR_T* File, bool bLinear)
+{
+    const int32 Index = Material.Textures[Slot];
+    return Index >= 0 && Index < Textures.Added.Size() && Textures.Added[Index].File == File && Textures.Added[Index].bLinear == bLinear && Textures.Added[Index].Slot == Slot;
+}
+
+static bool IsRoute(const FImportMaterial& Material, EMaterialScalar::Type Scalar, EMaterialTexture::Type Texture, ETextureChannel Channel, bool bInvert = false)
+{
+    const FMaterialSourceRoute& Route = Material.Routes[Scalar];
+    return Route.Texture == Texture && Route.Channel == Channel && Route.bInvert == bInvert;
+}
+
+static bool IsTransform(const FMaterialXCoordinates& Coordinates, float A, float B, float C, float D, float E, float F)
+{
+    const float Expected[6] = { A, B, C, D, E, F };
+    for (int32 Index = 0; Index < 6; ++Index)
+    {
+        if (!IsNear(Coordinates.Transform[Index], Expected[Index]))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool MaterialXMaterials_Test()
+{
+    TEST_BEGIN();
+
+    FString LibraryError;
+    const FMaterialXDocument* Library = FMaterialXMaterialConverter::GetStandardLibrary(&LibraryError);
+    if (!Library)
+    {
+        LOG_ERROR("The MaterialX libraries can't be read: %s", *LibraryError);
+        return false;
+    }
+
+    FMaterialXDocument Document;
+    FString Error;
+    if (!FMaterialXDocument::ReadFile(Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/MaterialX/materials.mtlx"), TArray<FString>(), Document, Error))
+    {
+        LOG_ERROR("materials.mtlx can't be read: %s", *Error);
+        return false;
+    }
+    Document.SetDataLibrary(Library);
+
+    const auto Convert = [&Document](const CHAR_T* Name, FMaterialXTestTextures& Textures, FImportMaterial& Material, FMaterialXCoordinates& Coordinates)
+    {
+        const FMaterialXElement* Node = Document.GetRoot().GetChild(Name);
+        FMaterialXMaterialConverter Converter(Textures);
+        return Node && Converter.Convert(*Node, Material, Coordinates);
+    };
+
+    TEST_SECTION(TEXT("The standard libraries the engine ships are read: definitions, defaults and implementation graphs"));
+    {
+        const FMaterialXElement* Surface = Library->GetRoot().GetChild(TEXT("ND_standard_surface_surfaceshader"));
+        TEST_EXPECT(Surface && Surface->GetActiveInput(TEXT("base")) && Surface->GetActiveInput(TEXT("base"))->GetValueString() == TEXT("1.0"));
+        TEST_EXPECT(Surface && Surface->GetActiveInput(TEXT("specular_roughness")) && Surface->GetActiveInput(TEXT("specular_roughness"))->GetValueString() == TEXT("0.2"));
+        TEST_EXPECT(Library->GetRoot().GetChild(TEXT("NG_place2d_vector2")) && Library->GetRoot().GetChild(TEXT("IMP_UsdUVTexture_23")));
+    }
+
+    TEST_SECTION(TEXT("standard_surface: an sRGB base colour weighted by base, a halved roughness map, metalness from a channel, a normal map, half opacity"));
+    {
+        FMaterialXTestTextures Textures;
+        FImportMaterial Material;
+        FMaterialXCoordinates Coordinates;
+        TEST_EXPECT(Convert(TEXT("SS_Textured"), Textures, Material, Coordinates));
+        TEST_EXPECT(Material.Name == TEXT("SS_Textured") && Textures.Warnings.IsEmpty());
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Diffuse, TEXT("textures/albedo.png"), false));
+        TEST_EXPECT(IsNear(Material.Diffuse.X, 0.9f) && IsNear(Material.Diffuse.Y, 0.9f) && IsNear(Material.Diffuse.Z, 0.9f));
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Roughness, TEXT("textures/rough.png"), true) && IsNear(Material.Roughness, 0.5f));
+        TEST_EXPECT(IsRoute(Material, EMaterialScalar::Roughness, EMaterialTexture::Roughness, ETextureChannel::R));
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Metallic, TEXT("textures/orm.png"), true) && IsNear(Material.Metallic, 1.0f));
+        TEST_EXPECT(IsRoute(Material, EMaterialScalar::Metallic, EMaterialTexture::Metallic, ETextureChannel::B));
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Normal, TEXT("textures/normal.png"), true));
+        TEST_EXPECT(IsNear(Material.Opacity, 0.5f) && Material.bAlphaBlend && !Material.Routes[EMaterialScalar::Opacity].IsRouted());
+        TEST_EXPECT((Material.MaterialFlags & EMaterialFlags::NormalMapPositiveY) != EMaterialFlags::None && !Coordinates.IsTransformed());
+    }
+
+    TEST_SECTION(TEXT("open_pbr_surface through a node graph: a tiled base colour, an inverted gloss map, metal, opacity from an alpha channel"));
+    {
+        FMaterialXTestTextures Textures;
+        FImportMaterial Material;
+        FMaterialXCoordinates Coordinates;
+        TEST_EXPECT(Convert(TEXT("OP_Tiled"), Textures, Material, Coordinates));
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Diffuse, TEXT("textures/tile.png"), false) && IsNear(Material.Diffuse.X, 1.0f));
+        TEST_EXPECT(IsTransform(Coordinates, 4.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f) && Coordinates.Index == 0 && Coordinates.Name.IsEmpty());
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Roughness, TEXT("textures/gloss.png"), true) && IsNear(Material.Roughness, 1.0f));
+        TEST_EXPECT(IsRoute(Material, EMaterialScalar::Roughness, EMaterialTexture::Roughness, ETextureChannel::R, true));
+        TEST_EXPECT(IsNear(Material.Metallic, 1.0f) && Material.Textures[EMaterialTexture::Metallic] < 0);
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::AlphaMask, TEXT("textures/cutout.png"), true) && Material.bAlphaBlend);
+        TEST_EXPECT(IsRoute(Material, EMaterialScalar::Opacity, EMaterialTexture::AlphaMask, ETextureChannel::A));
+        TEST_EXPECT(Textures.HasWarning(TEXT("different texture coordinates")) && Textures.Warnings.Size() == 1);
+    }
+
+    TEST_SECTION(TEXT("gltf_pbr: a colour image whose alpha is cut out at 0.25, one ORM map's three channels, a normal map, an emissive texture"));
+    {
+        FMaterialXTestTextures Textures;
+        FImportMaterial Material;
+        FMaterialXCoordinates Coordinates;
+        TEST_EXPECT(Convert(TEXT("GL_Packed"), Textures, Material, Coordinates));
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Diffuse, TEXT("textures/gl_base.png"), false) && IsNear(Material.Diffuse.Z, 1.0f));
+        TEST_EXPECT(IsRoute(Material, EMaterialScalar::Opacity, EMaterialTexture::Diffuse, ETextureChannel::A) && Material.Textures[EMaterialTexture::AlphaMask] < 0);
+        TEST_EXPECT((Material.MaterialFlags & EMaterialFlags::EnableAlpha) != EMaterialFlags::None && IsNear(Material.Opacity, 2.0f) && !Material.bAlphaBlend);
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::AmbientOcclusion, TEXT("textures/gl_orm.png"), true));
+        TEST_EXPECT(IsRoute(Material, EMaterialScalar::Occlusion, EMaterialTexture::AmbientOcclusion, ETextureChannel::R));
+        TEST_EXPECT(IsRoute(Material, EMaterialScalar::Roughness, EMaterialTexture::Roughness, ETextureChannel::G) && IsNear(Material.Roughness, 1.0f));
+        TEST_EXPECT(IsRoute(Material, EMaterialScalar::Metallic, EMaterialTexture::Metallic, ETextureChannel::B) && IsNear(Material.Metallic, 1.0f));
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Normal, TEXT("textures/gl_normal.png"), true));
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Emissive, TEXT("textures/gl_emissive.png"), false) && Textures.HasWarning(TEXT("is emissive")));
+        TEST_EXPECT(!Coordinates.IsTransformed() && Textures.Warnings.Size() == 1);
+    }
+
+    TEST_SECTION(TEXT("UsdPreviewSurface: UsdUVTexture outputs, the st primvar, a normal scaled by 2 less 1, opacity cut out at its threshold"));
+    {
+        FMaterialXTestTextures Textures;
+        FImportMaterial Material;
+        FMaterialXCoordinates Coordinates;
+        TEST_EXPECT(Convert(TEXT("USD_Preview"), Textures, Material, Coordinates));
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Diffuse, TEXT("textures/usd_diffuse.png"), false) && Coordinates.Name == TEXT("st"));
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Roughness, TEXT("textures/usd_rough.png"), true) && IsNear(Material.Roughness, 1.0f));
+        TEST_EXPECT(IsRoute(Material, EMaterialScalar::Roughness, EMaterialTexture::Roughness, ETextureChannel::G));
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Normal, TEXT("textures/usd_normal.png"), true));
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::AlphaMask, TEXT("textures/usd_mask.png"), true));
+        TEST_EXPECT(IsRoute(Material, EMaterialScalar::Opacity, EMaterialTexture::AlphaMask, ETextureChannel::A) && IsNear(Material.Opacity, 1.0f));
+        TEST_EXPECT((Material.MaterialFlags & EMaterialFlags::EnableAlpha) != EMaterialFlags::None && Textures.Warnings.IsEmpty());
+    }
+
+    TEST_SECTION(TEXT("Placement: a second coordinate set scaled and moved by place2d, a base colour mixed half with black, a clamped texture, emission"));
+    {
+        FMaterialXTestTextures Textures;
+        FImportMaterial Material;
+        FMaterialXCoordinates Coordinates;
+        TEST_EXPECT(Convert(TEXT("PL_Placed"), Textures, Material, Coordinates));
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Diffuse, TEXT("textures/placed.png"), true) && IsNear(Material.Diffuse.X, 0.5f));
+        TEST_EXPECT(Coordinates.Index == 1 && IsTransform(Coordinates, 0.5f, 0.0f, -0.25f, 0.0f, 0.5f, 0.0f));
+        TEST_EXPECT(IsNear(Material.Roughness, 0.2f) && IsNear(Material.Metallic, 0.0f));
+        TEST_EXPECT(Textures.HasWarning(TEXT("clamp address mode")) && Textures.HasWarning(TEXT("is emissive")) && Textures.Warnings.Size() == 2);
+    }
+
+    TEST_SECTION(TEXT("Inputs that don't come down to a texture or a constant keep their defaults, with a warning naming the node"));
+    {
+        FMaterialXTestTextures Textures;
+        FImportMaterial Material;
+        FMaterialXCoordinates Coordinates;
+        TEST_EXPECT(Convert(TEXT("UN_Unreduced"), Textures, Material, Coordinates));
+        TEST_EXPECT(IsNear(Material.Diffuse.X, 0.8f) && Material.Textures[EMaterialTexture::Diffuse] < 0 && Textures.HasWarning(TEXT("un_noise (noise2d)")));
+        TEST_EXPECT(IsNear(Material.Roughness, 0.2f) && Material.Textures[EMaterialTexture::Roughness] < 0 && Textures.HasWarning(TEXT("un_product (multiply), which combines two textures")));
+        TEST_EXPECT(IsNear(Material.Metallic, 0.25f) && Textures.Warnings.Size() == 2);
+
+        FMaterialXTestTextures NoShaderTextures;
+        TEST_EXPECT(Convert(TEXT("NO_Shader"), NoShaderTextures, Material, Coordinates) && IsNear(Material.Diffuse.X, 0.18f));
+        TEST_EXPECT(NoShaderTextures.HasWarning(TEXT("'NO_Shader' has no surface shader")));
+
+        FMaterialXTestTextures UnknownTextures;
+        TEST_EXPECT(Convert(TEXT("SF_Unknown"), UnknownTextures, Material, Coordinates) && IsNear(Material.Diffuse.X, 0.18f));
+        TEST_EXPECT(UnknownTextures.HasWarning(TEXT("is a surface surface, which the import doesn't read")));
+    }
+
+    TEST_SECTION(TEXT("disney_principled, an unlit surface read as a lit one of its colour, and the geometry's normal for a normal"));
+    {
+        FMaterialXTestTextures Textures;
+        FImportMaterial Material;
+        FMaterialXCoordinates Coordinates;
+        TEST_EXPECT(Convert(TEXT("DP_Disney"), Textures, Material, Coordinates) && Textures.Warnings.IsEmpty());
+        TEST_EXPECT(IsNear(Material.Diffuse.X, 0.5f) && IsNear(Material.Diffuse.Y, 0.25f) && IsNear(Material.Diffuse.Z, 0.125f));
+        TEST_EXPECT(IsNear(Material.Metallic, 1.0f) && IsNear(Material.Roughness, 0.5f));
+
+        FMaterialXTestTextures UnlitTextures;
+        TEST_EXPECT(Convert(TEXT("UL_Unlit"), UnlitTextures, Material, Coordinates) && UnlitTextures.HasWarning(TEXT("is unlit")) && UnlitTextures.Warnings.Size() == 1);
+        TEST_EXPECT(IsTexture(UnlitTextures, Material, EMaterialTexture::Diffuse, TEXT("textures/unlit.png"), false) && IsNear(Material.Diffuse.X, 2.0f));
+        TEST_EXPECT(IsNear(Material.Roughness, 1.0f) && IsNear(Material.Metallic, 0.0f));
+
+        FMaterialXTestTextures GeometricTextures;
+        TEST_EXPECT(Convert(TEXT("GN_Geometric"), GeometricTextures, Material, Coordinates) && GeometricTextures.Warnings.IsEmpty());
+        TEST_EXPECT(Material.Textures[EMaterialTexture::Normal] < 0);
+    }
+
+    TEST_END();
+}

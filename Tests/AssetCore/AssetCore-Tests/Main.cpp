@@ -25,6 +25,7 @@
 #include "ModelAssetTests.h"
 #include "GLTFImporterTests.h"
 #include "USDImporterTests.h"
+#include "MaterialXMaterialsTests.h"
 
 #define ENABLE_CUSTOM_MEMORY (1)
 
@@ -63,6 +64,7 @@ static int32 RunAssetCoreTests()
     RUN_TEST(TEXT("ModelAsset"), ModelAsset_Test());
     RUN_TEST(TEXT("GLTFImporter"), GLTFImporter_Test());
     RUN_TEST(TEXT("USDImporter"), USDImporter_Test());
+    RUN_TEST(TEXT("MaterialXMaterials"), MaterialXMaterials_Test());
 
     if (CommandLine::FindOption(TEXT("LargeFiles")))
     {

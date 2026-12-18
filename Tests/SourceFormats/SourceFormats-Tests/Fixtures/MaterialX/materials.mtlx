@@ -1,0 +1,218 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709" fileprefix="textures/">
+  <!-- Materials for the import's mapping onto the engine's materials, one per surface and node pattern -->
+
+  <!-- standard_surface: an sRGB base colour weighted by base, roughness halved, metalness from an ORM's blue, a normal map, half opacity -->
+  <image name="ss_albedo" type="color3">
+    <input name="file" type="filename" value="albedo.png" colorspace="srgb_texture"/>
+  </image>
+  <image name="ss_rough" type="float">
+    <input name="file" type="filename" value="rough.png"/>
+  </image>
+  <multiply name="ss_rough_half" type="float">
+    <input name="in1" type="float" nodename="ss_rough"/>
+    <input name="in2" type="float" value="0.5"/>
+  </multiply>
+  <image name="ss_orm" type="color3">
+    <input name="file" type="filename" value="orm.png"/>
+  </image>
+  <extract name="ss_metal" type="float">
+    <input name="in" type="color3" nodename="ss_orm"/>
+    <input name="index" type="integer" value="2"/>
+  </extract>
+  <image name="ss_normal_tex" type="vector3">
+    <input name="file" type="filename" value="normal.png"/>
+  </image>
+  <normalmap name="ss_normal" type="vector3">
+    <input name="in" type="vector3" nodename="ss_normal_tex"/>
+  </normalmap>
+  <standard_surface name="SS_Shader" type="surfaceshader">
+    <input name="base" type="float" value="0.9"/>
+    <input name="base_color" type="color3" nodename="ss_albedo"/>
+    <input name="specular_roughness" type="float" nodename="ss_rough_half"/>
+    <input name="metalness" type="float" nodename="ss_metal"/>
+    <input name="normal" type="vector3" nodename="ss_normal"/>
+    <input name="opacity" type="color3" value="0.5, 0.5, 0.5"/>
+  </standard_surface>
+  <surfacematerial name="SS_Textured" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SS_Shader"/>
+  </surfacematerial>
+
+  <!-- open_pbr_surface: a tiled base colour through a node graph, roughness from an inverted gloss map, metal, opacity from an alpha -->
+  <nodegraph name="NG_tiled">
+    <tiledimage name="tiled" type="color3">
+      <input name="file" type="filename" value="tile.png" colorspace="srgb_texture"/>
+      <input name="uvtiling" type="vector2" value="4, 2"/>
+    </tiledimage>
+    <image name="gloss" type="float">
+      <input name="file" type="filename" value="gloss.png"/>
+    </image>
+    <invert name="rough" type="float">
+      <input name="in" type="float" nodename="gloss"/>
+    </invert>
+    <image name="cutout" type="color4">
+      <input name="file" type="filename" value="cutout.png"/>
+    </image>
+    <extract name="cutout_alpha" type="float">
+      <input name="in" type="color4" nodename="cutout"/>
+      <input name="index" type="integer" value="3"/>
+    </extract>
+    <output name="base" type="color3" nodename="tiled"/>
+    <output name="roughness" type="float" nodename="rough"/>
+    <output name="alpha" type="float" nodename="cutout_alpha"/>
+  </nodegraph>
+  <open_pbr_surface name="OP_Shader" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG_tiled" output="base"/>
+    <input name="base_metalness" type="float" value="1"/>
+    <input name="specular_roughness" type="float" nodegraph="NG_tiled" output="roughness"/>
+    <input name="geometry_opacity" type="float" nodegraph="NG_tiled" output="alpha"/>
+  </open_pbr_surface>
+  <surfacematerial name="OP_Tiled" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="OP_Shader"/>
+  </surfacematerial>
+
+  <!-- gltf_pbr: a colour image with its alpha cut out at 0.25, roughness and metal and occlusion from one ORM map, a normal map, emission -->
+  <gltf_colorimage name="gl_base" type="multioutput">
+    <input name="file" type="filename" value="gl_base.png" colorspace="srgb_texture"/>
+  </gltf_colorimage>
+  <gltf_image name="gl_orm" type="vector3">
+    <input name="file" type="filename" value="gl_orm.png"/>
+  </gltf_image>
+  <separate3 name="gl_orm_split" type="multioutput">
+    <input name="in" type="vector3" nodename="gl_orm"/>
+  </separate3>
+  <gltf_normalmap name="gl_normal" type="vector3">
+    <input name="file" type="filename" value="gl_normal.png"/>
+  </gltf_normalmap>
+  <gltf_image name="gl_emissive" type="color3">
+    <input name="file" type="filename" value="gl_emissive.png" colorspace="srgb_texture"/>
+  </gltf_image>
+  <gltf_pbr name="GL_Shader" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="gl_base" output="outcolor"/>
+    <input name="alpha" type="float" nodename="gl_base" output="outa"/>
+    <input name="alpha_mode" type="integer" value="1"/>
+    <input name="alpha_cutoff" type="float" value="0.25"/>
+    <input name="occlusion" type="float" nodename="gl_orm_split" output="outx"/>
+    <input name="roughness" type="float" nodename="gl_orm_split" output="outy"/>
+    <input name="metallic" type="float" nodename="gl_orm_split" output="outz"/>
+    <input name="normal" type="vector3" nodename="gl_normal"/>
+    <input name="emissive" type="color3" nodename="gl_emissive"/>
+  </gltf_pbr>
+  <surfacematerial name="GL_Packed" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="GL_Shader"/>
+  </surfacematerial>
+
+  <!-- UsdPreviewSurface: UsdUVTexture reads, a normal scaled by 2 less 1, opacity cut out at 0.5 from another texture's alpha -->
+  <UsdPrimvarReader name="usd_st" type="vector2">
+    <input name="varname" type="string" value="st"/>
+  </UsdPrimvarReader>
+  <UsdUVTexture name="usd_diffuse" type="multioutput">
+    <input name="file" type="filename" value="usd_diffuse.png" colorspace="srgb_texture"/>
+    <input name="st" type="vector2" nodename="usd_st"/>
+  </UsdUVTexture>
+  <UsdUVTexture name="usd_rough" type="multioutput">
+    <input name="file" type="filename" value="usd_rough.png"/>
+    <input name="st" type="vector2" nodename="usd_st"/>
+  </UsdUVTexture>
+  <UsdUVTexture name="usd_normal" type="multioutput">
+    <input name="file" type="filename" value="usd_normal.png"/>
+    <input name="st" type="vector2" nodename="usd_st"/>
+    <input name="scale" type="color4" value="2, 2, 2, 1"/>
+    <input name="bias" type="color4" value="-1, -1, -1, 0"/>
+  </UsdUVTexture>
+  <UsdUVTexture name="usd_mask" type="multioutput">
+    <input name="file" type="filename" value="usd_mask.png"/>
+    <input name="st" type="vector2" nodename="usd_st"/>
+  </UsdUVTexture>
+  <UsdPreviewSurface name="USD_Shader" type="surfaceshader">
+    <input name="diffuseColor" type="color3" nodename="usd_diffuse" output="rgb"/>
+    <input name="roughness" type="float" nodename="usd_rough" output="g"/>
+    <input name="normal" type="vector3" nodename="usd_normal" output="rgb"/>
+    <input name="opacity" type="float" nodename="usd_mask" output="a"/>
+    <input name="opacityThreshold" type="float" value="0.5"/>
+  </UsdPreviewSurface>
+  <surfacematerial name="USD_Preview" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="USD_Shader"/>
+  </surfacematerial>
+
+  <!-- Placement: a second coordinate set scaled by 2 and moved by a quarter, and a base colour mixed half with black -->
+  <texcoord name="pl_uv1" type="vector2">
+    <input name="index" type="integer" value="1"/>
+  </texcoord>
+  <place2d name="pl_place" type="vector2">
+    <input name="texcoord" type="vector2" nodename="pl_uv1"/>
+    <input name="scale" type="vector2" value="2, 2"/>
+    <input name="offset" type="vector2" value="0.25, 0"/>
+  </place2d>
+  <image name="pl_albedo" type="color3">
+    <input name="file" type="filename" value="placed.png"/>
+    <input name="texcoord" type="vector2" nodename="pl_place"/>
+    <input name="uaddressmode" type="string" value="clamp"/>
+  </image>
+  <mix name="pl_mix" type="color3">
+    <input name="fg" type="color3" nodename="pl_albedo"/>
+    <input name="bg" type="color3" value="0, 0, 0"/>
+    <input name="mix" type="float" value="0.5"/>
+  </mix>
+  <standard_surface name="PL_Shader" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="pl_mix"/>
+    <input name="emission" type="float" value="1"/>
+  </standard_surface>
+  <surfacematerial name="PL_Placed" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="PL_Shader"/>
+  </surfacematerial>
+
+  <!-- What doesn't come down to a texture or a constant: a noise, a mix with a texture weight, two textures multiplied -->
+  <noise2d name="un_noise" type="color3"/>
+  <image name="un_a" type="float">
+    <input name="file" type="filename" value="a.png"/>
+  </image>
+  <image name="un_b" type="float">
+    <input name="file" type="filename" value="b.png"/>
+  </image>
+  <multiply name="un_product" type="float">
+    <input name="in1" type="float" nodename="un_a"/>
+    <input name="in2" type="float" nodename="un_b"/>
+  </multiply>
+  <standard_surface name="UN_Shader" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="un_noise"/>
+    <input name="specular_roughness" type="float" nodename="un_product"/>
+    <input name="metalness" type="float" value="0.25"/>
+  </standard_surface>
+  <surfacematerial name="UN_Unreduced" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="UN_Shader"/>
+  </surfacematerial>
+
+  <!-- disney_principled, an unlit surface read as a lit one of its colour, and a geometric normal for a normal -->
+  <disney_principled name="DP_Shader" type="surfaceshader">
+    <input name="baseColor" type="color3" value="0.5, 0.25, 0.125"/>
+    <input name="metallic" type="float" value="1"/>
+  </disney_principled>
+  <surfacematerial name="DP_Disney" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="DP_Shader"/>
+  </surfacematerial>
+  <image name="ul_color" type="color3">
+    <input name="file" type="filename" value="unlit.png" colorspace="srgb_texture"/>
+  </image>
+  <normal name="ul_normal" type="vector3"/>
+  <surface_unlit name="UL_Shader" type="surfaceshader">
+    <input name="emission" type="float" value="2"/>
+    <input name="emission_color" type="color3" nodename="ul_color"/>
+  </surface_unlit>
+  <surfacematerial name="UL_Unlit" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="UL_Shader"/>
+  </surfacematerial>
+  <standard_surface name="GN_Shader" type="surfaceshader">
+    <input name="normal" type="vector3" nodename="ul_normal"/>
+  </standard_surface>
+  <surfacematerial name="GN_Geometric" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="GN_Shader"/>
+  </surfacematerial>
+
+  <!-- Grey: no surface shader, and a surface the import doesn't read -->
+  <surfacematerial name="NO_Shader" type="material"/>
+  <surface name="SF_Shader" type="surfaceshader"/>
+  <surfacematerial name="SF_Unknown" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SF_Shader"/>
+  </surfacematerial>
+</materialx>

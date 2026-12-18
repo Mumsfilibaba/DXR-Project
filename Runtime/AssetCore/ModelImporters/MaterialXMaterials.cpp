@@ -1,0 +1,1374 @@
+#include "Core/Filesystem/File.h"
+#include "Core/Misc/Paths.h"
+#include "AssetCore/ModelImporters/MaterialXMaterials.h"
+
+#include <cmath>
+#include <cstdlib>
+#include <string>
+
+// MaterialX surfaces as the engine's materials. Each input of a surface is followed through its graph and comes down to a constant, a
+// texture read (per component a channel times a scale plus a bias, at coordinates through an affine transform) or texture coordinates.
+// Nodes MaterialX defines as graphs of other nodes, such as gltf_image, tiledimage, UsdUVTexture and place2d, are followed through their
+// implementation graphs in the standard libraries, so only the nodes those graphs are built from are known here
+
+static constexpr int32 MaxReductionDepth = 128;
+static constexpr float DegreesToRadians  = 0.0174532925f;
+
+enum class EMaterialXSymbolKind : uint8
+{
+    // Nothing authored and no default to fall back on: the surface's own default applies
+    Unset,
+
+    // The graph doesn't come down to a constant, a texture or coordinates
+    Unreduced,
+
+    Constant,
+    Texture,
+    Coordinates,
+};
+
+// What an input comes down to. A constant's components are its biases; a texture's component reads its channel, or none, times its scale
+// plus its bias
+struct FMaterialXSymbol
+{
+    EMaterialXSymbolKind Kind = EMaterialXSymbolKind::Unset;
+    int32 NumComponents = 0;
+    int32 Channels[4] = { -1, -1, -1, -1 };
+    float Scale[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    float Bias[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+    FString File;
+    FString ColorSpace;
+
+    /** @brief An address mode other than periodic the texture reads with, which the import doesn't keep */
+    FString AddressMode;
+
+    bool  bNormalMap = false;
+    float NormalScale = 1.0f;
+    FMaterialXCoordinates Coordinates;
+
+    /** @brief The element the reduction stopped at, and why, and the document it's in */
+    FString Stopper;
+    const FMaterialXDocument* StopperDocument = nullptr;
+};
+
+// An implementation graph being followed: interface names in it are the inputs of the node it implements
+struct FMaterialXFrame
+{
+    const FMaterialXElement* Graph    = nullptr;
+    const FMaterialXElement* Instance = nullptr;
+    const FMaterialXElement* NodeDef  = nullptr;
+    const FMaterialXFrame*   Parent   = nullptr;
+};
+
+static int32 GetNumComponents(const FString& Type)
+{
+    if (Type == TEXT("float") || Type == TEXT("integer") || Type == TEXT("boolean"))
+    {
+        return 1;
+    }
+
+    if (Type == TEXT("vector2"))
+    {
+        return 2;
+    }
+
+    if (Type == TEXT("color3") || Type == TEXT("vector3"))
+    {
+        return 3;
+    }
+
+    return Type == TEXT("color4") || Type == TEXT("vector4") ? 4 : 0;
+}
+
+// A value's numbers, separated by commas and spaces as MaterialX writes them
+static TArray<float> ParseNumbers(const FString& Value)
+{
+    TArray<float> Numbers;
+    int32 Index = 0;
+    while (Index < Value.Length())
+    {
+        while (Index < Value.Length() && (Value[Index] == ',' || Value[Index] == ' '))
+        {
+            ++Index;
+        }
+
+        const int32 Start = Index;
+        while (Index < Value.Length() && Value[Index] != ',' && Value[Index] != ' ')
+        {
+            ++Index;
+        }
+
+        if (Index > Start)
+        {
+            const FString Token = Value.SubString(Start, Index - Start);
+            Numbers.Add(static_cast<float>(std::strtod(*Token, nullptr)));
+        }
+    }
+
+    return Numbers;
+}
+
+static FMaterialXSymbol MakeUnreduced(const FMaterialXElement& Element, const CHAR_T* Reason)
+{
+    FMaterialXSymbol Symbol;
+    Symbol.Kind    = EMaterialXSymbolKind::Unreduced;
+    Symbol.Stopper = FString::Printf(TEXT("%s (%s), %s"), *Element.GetNamePath(), *Element.GetCategory(), Reason);
+    Symbol.StopperDocument = &Element.GetDocument();
+    return Symbol;
+}
+
+static FMaterialXSymbol MakeConstant(float Value)
+{
+    FMaterialXSymbol Symbol;
+    Symbol.Kind          = EMaterialXSymbolKind::Constant;
+    Symbol.NumComponents = 1;
+    Symbol.Bias[0]       = Value;
+    return Symbol;
+}
+
+static FMaterialXSymbol MakeConstant(const FMaterialXElement& Port, const FString& Value, const FString& Type)
+{
+    const int32 NumComponents = GetNumComponents(Type);
+    if (NumComponents == 0)
+    {
+        return MakeUnreduced(Port, TEXT("whose type isn't a number"));
+    }
+
+    FMaterialXSymbol Symbol;
+    Symbol.Kind          = EMaterialXSymbolKind::Constant;
+    Symbol.NumComponents = NumComponents;
+    if (Type == TEXT("boolean"))
+    {
+        Symbol.Bias[0] = Value == TEXT("true") ? 1.0f : 0.0f;
+        return Symbol;
+    }
+
+    const TArray<float> Numbers = ParseNumbers(Value);
+    for (int32 Index = 0; Index < NumComponents; ++Index)
+    {
+        Symbol.Bias[Index] = Numbers.IsEmpty() ? 0.0f : Numbers[Index < Numbers.Size() ? Index : 0];
+    }
+
+    return Symbol;
+}
+
+// A single-component symbol repeated to fill more components, as MaterialX's float-argument nodes broadcast one
+static FMaterialXSymbol Broadcast(const FMaterialXSymbol& Symbol, int32 NumComponents)
+{
+    if (Symbol.NumComponents != 1 || NumComponents <= 1 || Symbol.Kind == EMaterialXSymbolKind::Coordinates)
+    {
+        return Symbol;
+    }
+
+    FMaterialXSymbol Result = Symbol;
+    Result.NumComponents = NumComponents;
+    for (int32 Index = 1; Index < NumComponents; ++Index)
+    {
+        Result.Channels[Index] = Symbol.Channels[0];
+        Result.Scale[Index]    = Symbol.Scale[0];
+        Result.Bias[Index]     = Symbol.Bias[0];
+    }
+
+    return Result;
+}
+
+static FMaterialXSymbol GetComponent(const FMaterialXSymbol& Symbol, int32 Component, const FMaterialXElement& Node)
+{
+    if (Symbol.Kind != EMaterialXSymbolKind::Constant && Symbol.Kind != EMaterialXSymbolKind::Texture)
+    {
+        return Symbol.Kind == EMaterialXSymbolKind::Coordinates ? MakeUnreduced(Node, TEXT("which takes a component of texture coordinates")) : Symbol;
+    }
+
+    if (Component < 0 || Component >= Symbol.NumComponents)
+    {
+        return MakeUnreduced(Node, TEXT("which takes a component its input doesn't have"));
+    }
+
+    if (Symbol.Kind == EMaterialXSymbolKind::Constant || Symbol.Channels[Component] < 0)
+    {
+        return MakeConstant(Symbol.Bias[Component]);
+    }
+
+    FMaterialXSymbol Result = Symbol;
+    Result.NumComponents = 1;
+    Result.Channels[0]   = Symbol.Channels[Component];
+    Result.Scale[0]      = Symbol.Scale[Component];
+    Result.Bias[0]       = Symbol.Bias[Component];
+    return Result;
+}
+
+static bool IsSameTexture(const FMaterialXSymbol& A, const FMaterialXSymbol& B)
+{
+    return A.File == B.File && A.ColorSpace == B.ColorSpace && A.bNormalMap == B.bNormalMap && A.Coordinates == B.Coordinates;
+}
+
+static int32 GetOutputComponent(const FString& OutputName)
+{
+    static const CHAR_T* const Names[4][2] = { { TEXT("outr"), TEXT("outx") }, { TEXT("outg"), TEXT("outy") }, { TEXT("outb"), TEXT("outz") }, { TEXT("outa"), TEXT("outw") } };
+    for (int32 Index = 0; Index < 4; ++Index)
+    {
+        if (OutputName == Names[Index][0] || OutputName == Names[Index][1])
+        {
+            return Index;
+        }
+    }
+
+    return -1;
+}
+
+enum class EMaterialXOperation : uint8
+{
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+};
+
+struct FMaterialXOperationNode
+{
+    const CHAR_T*       Category;
+    EMaterialXOperation Operation;
+};
+
+static float Apply(EMaterialXOperation Operation, float A, float B)
+{
+    switch (Operation)
+    {
+    case EMaterialXOperation::Add:      return A + B;
+    case EMaterialXOperation::Subtract: return A - B;
+    case EMaterialXOperation::Multiply: return A * B;
+    default:                            return B != 0.0f ? A / B : 0.0f;
+    }
+}
+
+// Texture coordinates moved by a constant: the transform's rows scaled or offset
+static FMaterialXSymbol TransformCoordinates(EMaterialXOperation Operation, const FMaterialXSymbol& Coordinates, const FMaterialXSymbol& Constant, bool bConstantFirst,
+                                             const FMaterialXElement& Node)
+{
+    FMaterialXSymbol Result = Coordinates;
+    float* const Transform = Result.Coordinates.Transform;
+    for (int32 Row = 0; Row < 2; ++Row)
+    {
+        const float Value = Constant.Bias[Constant.NumComponents > 1 ? Row : 0];
+        float* const Elements = Transform + Row * 3;
+        switch (Operation)
+        {
+        case EMaterialXOperation::Multiply:
+            Elements[0] *= Value;
+            Elements[1] *= Value;
+            Elements[2] *= Value;
+            break;
+        case EMaterialXOperation::Divide:
+            if (bConstantFirst || Value == 0.0f)
+            {
+                return MakeUnreduced(Node, TEXT("which divides by texture coordinates"));
+            }
+
+            Elements[0] /= Value;
+            Elements[1] /= Value;
+            Elements[2] /= Value;
+            break;
+        case EMaterialXOperation::Add:
+            Elements[2] += Value;
+            break;
+        case EMaterialXOperation::Subtract:
+            if (bConstantFirst)
+            {
+                Elements[0] = -Elements[0];
+                Elements[1] = -Elements[1];
+                Elements[2] = Value - Elements[2];
+            }
+            else
+            {
+                Elements[2] -= Value;
+            }
+
+            break;
+        }
+    }
+
+    return Result;
+}
+
+static FMaterialXSymbol Combine(EMaterialXOperation Operation, FMaterialXSymbol A, FMaterialXSymbol B, const FMaterialXElement& Node)
+{
+    if (A.Kind == EMaterialXSymbolKind::Unreduced)
+    {
+        return A;
+    }
+
+    if (B.Kind == EMaterialXSymbolKind::Unreduced)
+    {
+        return B;
+    }
+
+    if (A.Kind == EMaterialXSymbolKind::Unset || B.Kind == EMaterialXSymbolKind::Unset)
+    {
+        return MakeUnreduced(Node, TEXT("which has an input with no value"));
+    }
+
+    if (A.Kind == EMaterialXSymbolKind::Coordinates && B.Kind == EMaterialXSymbolKind::Constant)
+    {
+        return TransformCoordinates(Operation, A, B, false, Node);
+    }
+
+    if (A.Kind == EMaterialXSymbolKind::Constant && B.Kind == EMaterialXSymbolKind::Coordinates)
+    {
+        return TransformCoordinates(Operation, B, A, true, Node);
+    }
+
+    const int32 NumComponents = A.NumComponents > B.NumComponents ? A.NumComponents : B.NumComponents;
+    A = Broadcast(A, NumComponents);
+    B = Broadcast(B, NumComponents);
+    if (A.NumComponents != B.NumComponents || A.Kind == EMaterialXSymbolKind::Coordinates || B.Kind == EMaterialXSymbolKind::Coordinates)
+    {
+        return MakeUnreduced(Node, TEXT("which combines values of different sizes"));
+    }
+
+    if (A.Kind == EMaterialXSymbolKind::Constant && B.Kind == EMaterialXSymbolKind::Constant)
+    {
+        for (int32 Index = 0; Index < NumComponents; ++Index)
+        {
+            A.Bias[Index] = Apply(Operation, A.Bias[Index], B.Bias[Index]);
+        }
+
+        return A;
+    }
+
+    if (A.Kind == EMaterialXSymbolKind::Texture && B.Kind == EMaterialXSymbolKind::Texture)
+    {
+        return MakeUnreduced(Node, TEXT("which combines two textures"));
+    }
+
+    // A texture with a constant: x * s + b with the constant folded into s and b
+    const bool bTextureFirst = A.Kind == EMaterialXSymbolKind::Texture;
+    FMaterialXSymbol Result = bTextureFirst ? A : B;
+    const FMaterialXSymbol& Constant = bTextureFirst ? B : A;
+    for (int32 Index = 0; Index < NumComponents; ++Index)
+    {
+        const float Value = Constant.Bias[Index];
+        switch (Operation)
+        {
+        case EMaterialXOperation::Multiply:
+            Result.Scale[Index] *= Value;
+            Result.Bias[Index]  *= Value;
+            break;
+        case EMaterialXOperation::Divide:
+            if (!bTextureFirst || Value == 0.0f)
+            {
+                return MakeUnreduced(Node, TEXT("which divides by a texture"));
+            }
+
+            Result.Scale[Index] /= Value;
+            Result.Bias[Index]  /= Value;
+            break;
+        case EMaterialXOperation::Add:
+            Result.Bias[Index] += Value;
+            break;
+        case EMaterialXOperation::Subtract:
+            if (bTextureFirst)
+            {
+                Result.Bias[Index] -= Value;
+            }
+            else
+            {
+                Result.Scale[Index] = -Result.Scale[Index];
+                Result.Bias[Index]  = Value - Result.Bias[Index];
+            }
+
+            break;
+        }
+    }
+
+    return Result;
+}
+
+// mix: fg * mix + bg * (1 - mix), with a constant mix
+static FMaterialXSymbol Mix(FMaterialXSymbol Foreground, FMaterialXSymbol Background, const FMaterialXSymbol& Amount, const FMaterialXElement& Node)
+{
+    if (Amount.Kind != EMaterialXSymbolKind::Constant)
+    {
+        return Amount.Kind == EMaterialXSymbolKind::Unreduced ? Amount : MakeUnreduced(Node, TEXT("whose mix isn't a constant"));
+    }
+
+    const int32 NumComponents = Foreground.NumComponents > Background.NumComponents ? Foreground.NumComponents : Background.NumComponents;
+    const FMaterialXSymbol Weights = Broadcast(Amount, NumComponents);
+    bool bAllOne = true;
+    bool bAllZero = true;
+    for (int32 Index = 0; Index < Weights.NumComponents; ++Index)
+    {
+        bAllOne  = bAllOne && Weights.Bias[Index] == 1.0f;
+        bAllZero = bAllZero && Weights.Bias[Index] == 0.0f;
+    }
+
+    if (bAllOne)
+    {
+        return Foreground;
+    }
+
+    if (bAllZero)
+    {
+        return Background;
+    }
+
+    FMaterialXSymbol Inverse = Weights;
+    for (int32 Index = 0; Index < Inverse.NumComponents; ++Index)
+    {
+        Inverse.Bias[Index] = 1.0f - Inverse.Bias[Index];
+    }
+
+    const FMaterialXSymbol WeightedForeground = Combine(EMaterialXOperation::Multiply, Foreground, Weights, Node);
+    const FMaterialXSymbol WeightedBackground = Combine(EMaterialXOperation::Multiply, Background, Inverse, Node);
+    if (WeightedForeground.Kind == EMaterialXSymbolKind::Texture && WeightedBackground.Kind == EMaterialXSymbolKind::Texture)
+    {
+        return MakeUnreduced(Node, TEXT("which mixes two textures"));
+    }
+
+    return Combine(EMaterialXOperation::Add, WeightedForeground, WeightedBackground, Node);
+}
+
+class FMaterialXReducer
+{
+public:
+    static FMaterialXSymbol ReducePort(const FMaterialXElement& Port, const FMaterialXFrame* Frame, int32 Depth)
+    {
+        if (Depth > MaxReductionDepth)
+        {
+            return MakeUnreduced(Port, TEXT("where the graph goes too deep"));
+        }
+
+        if (Port.HasAttribute(TEXT("interfacename")))
+        {
+            const FString& InterfaceName = Port.GetAttribute(TEXT("interfacename"));
+            if (Frame && Port.GetAncestorGraph() == Frame->Graph)
+            {
+                if (const FMaterialXElement* InstanceInput = Frame->Instance->GetInput(InterfaceName))
+                {
+                    return ReducePort(*InstanceInput, Frame->Parent, Depth + 1);
+                }
+
+                return ReduceDefault(*Frame->Instance, Frame->NodeDef, InterfaceName);
+            }
+
+            const FMaterialXElement* GraphInput = Port.GetInterfaceInput();
+            return GraphInput ? ReducePort(*GraphInput, Frame, Depth + 1) : FMaterialXSymbol();
+        }
+
+        if (Port.HasAttribute(TEXT("nodegraph")) || (Port.HasAttribute(TEXT("output")) && !Port.HasAttribute(TEXT("nodename"))))
+        {
+            const FMaterialXElement* Output = Port.GetConnectedOutput();
+            return Output ? ReducePort(*Output, Frame, Depth + 1) : MakeUnreduced(Port, TEXT("which connects to an output that isn't there"));
+        }
+
+        if (Port.HasAttribute(TEXT("nodename")))
+        {
+            const FMaterialXElement* Node = Port.GetConnectedNode();
+            return Node ? ReduceNode(*Node, Port.GetAttribute(TEXT("output")), Frame, Depth + 1) : MakeUnreduced(Port, TEXT("which connects to a node that isn't there"));
+        }
+
+        return Port.HasValue() ? MakeConstant(Port, Port.GetValueString(), Port.GetType()) : FMaterialXSymbol();
+    }
+
+    // A node's input, or the default its definition gives it
+    static FMaterialXSymbol ReduceInput(const FMaterialXElement& Node, const CHAR_T* Name, const FMaterialXFrame* Frame, int32 Depth)
+    {
+        if (const FMaterialXElement* Input = Node.GetInput(Name))
+        {
+            return ReducePort(*Input, Frame, Depth + 1);
+        }
+
+        return ReduceDefault(Node, Node.GetNodeDef(), Name);
+    }
+
+    // A definition's default: its value, or texture coordinates for a default geometric property that names a texture coordinate set
+    static FMaterialXSymbol ReduceDefault(const FMaterialXElement& Context, const FMaterialXElement* NodeDef, const FString& Name)
+    {
+        const FMaterialXElement* Input = NodeDef ? NodeDef->GetActiveInput(Name) : nullptr;
+        if (!Input)
+        {
+            return FMaterialXSymbol();
+        }
+
+        if (Input->HasValue())
+        {
+            return MakeConstant(*Input, Input->GetValueString(), Input->GetType());
+        }
+
+        const FString& GeomProp = Input->GetAttribute(TEXT("defaultgeomprop"));
+        const FMaterialXElement* Definition = GeomProp.IsEmpty() ? nullptr : Context.GetDocument().GetRoot().GetChildOfClass(EMaterialXElementClass::GeomPropDef, GeomProp);
+        if (Definition && Definition->GetAttribute(TEXT("geomprop")) == TEXT("texcoord"))
+        {
+            FMaterialXSymbol Symbol;
+            Symbol.Kind          = EMaterialXSymbolKind::Coordinates;
+            Symbol.NumComponents = 2;
+            Symbol.Coordinates.Index = static_cast<int32>(std::strtol(*Definition->GetAttribute(TEXT("index")), nullptr, 10));
+            return Symbol;
+        }
+
+        return FMaterialXSymbol();
+    }
+
+    // The element holding a uniform input's value, such as an image's filename, through the interface names it's passed down by
+    static const FMaterialXElement* FindUniform(const FMaterialXElement& Node, const CHAR_T* Name, const FMaterialXFrame* Frame)
+    {
+        const FMaterialXElement* Input = Node.GetInput(Name);
+        if (!Input)
+        {
+            const FMaterialXElement* NodeDef = Node.GetNodeDef();
+            return NodeDef ? NodeDef->GetActiveInput(Name) : nullptr;
+        }
+
+        for (int32 Depth = 0; Input && Input->HasAttribute(TEXT("interfacename")) && Depth < MaxReductionDepth; ++Depth)
+        {
+            const FString InterfaceName = Input->GetAttribute(TEXT("interfacename"));
+            if (Frame && Input->GetAncestorGraph() == Frame->Graph)
+            {
+                const FMaterialXElement* InstanceInput = Frame->Instance->GetInput(InterfaceName);
+                if (!InstanceInput)
+                {
+                    return Frame->NodeDef ? Frame->NodeDef->GetActiveInput(InterfaceName) : nullptr;
+                }
+
+                Input = InstanceInput;
+                Frame = Frame->Parent;
+            }
+            else
+            {
+                Input = Input->GetInterfaceInput();
+            }
+        }
+
+        return Input;
+    }
+
+    static FMaterialXSymbol ReduceNode(const FMaterialXElement& Node, const FString& OutputName, const FMaterialXFrame* Frame, int32 Depth)
+    {
+        if (Depth > MaxReductionDepth)
+        {
+            return MakeUnreduced(Node, TEXT("where the graph goes too deep"));
+        }
+
+        const FString& Category = Node.GetCategory();
+        const FMaterialXElement* NodeDef = Node.GetNodeDef();
+        FString OutputType = Node.GetType();
+        if (OutputType == TEXT("multioutput") && NodeDef)
+        {
+            const TArray<FMaterialXElement*> Outputs = NodeDef->GetActiveOutputs();
+            const FMaterialXElement* Output = OutputName.IsEmpty() ? (Outputs.IsEmpty() ? nullptr : Outputs[0]) : NodeDef->GetActiveOutput(OutputName);
+            OutputType = Output ? Output->GetType() : FString();
+        }
+
+        const int32 NumComponents = GetNumComponents(OutputType);
+        const auto In = [&](const CHAR_T* Name)
+        {
+            return ReduceInput(Node, Name, Frame, Depth);
+        };
+
+        if (Category == TEXT("constant"))
+        {
+            return In(TEXT("value"));
+        }
+
+        if (Category == TEXT("dot"))
+        {
+            return In(TEXT("in"));
+        }
+
+        if (Category == TEXT("image"))
+        {
+            return ReduceImage(Node, NumComponents, Frame, Depth);
+        }
+
+        // The geometry's own normal, tangent and bitangent: what a surface's normal is without a normal map
+        if (Category == TEXT("normal") || Category == TEXT("tangent") || Category == TEXT("bitangent"))
+        {
+            return FMaterialXSymbol();
+        }
+
+        if (Category == TEXT("texcoord"))
+        {
+            const FMaterialXSymbol Index = In(TEXT("index"));
+            FMaterialXSymbol Symbol;
+            Symbol.Kind              = EMaterialXSymbolKind::Coordinates;
+            Symbol.NumComponents     = 2;
+            Symbol.Coordinates.Index = Index.Kind == EMaterialXSymbolKind::Constant ? static_cast<int32>(Index.Bias[0]) : 0;
+            return NumComponents == 2 ? Symbol : MakeUnreduced(Node, TEXT("which isn't two-dimensional"));
+        }
+
+        if (Category == TEXT("geompropvalue"))
+        {
+            const FMaterialXElement* GeomProp = FindUniform(Node, TEXT("geomprop"), Frame);
+            if (NumComponents != 2 || !GeomProp || GeomProp->GetValueString().IsEmpty())
+            {
+                return MakeUnreduced(Node, TEXT("which reads geometry other than texture coordinates"));
+            }
+
+            FMaterialXSymbol Symbol;
+            Symbol.Kind             = EMaterialXSymbolKind::Coordinates;
+            Symbol.NumComponents    = 2;
+            Symbol.Coordinates.Name = GeomProp->GetValueString();
+            return Symbol;
+        }
+
+        if (Category == TEXT("normalmap"))
+        {
+            FMaterialXSymbol Symbol = In(TEXT("in"));
+            if (Symbol.Kind != EMaterialXSymbolKind::Texture)
+            {
+                return Symbol.Kind == EMaterialXSymbolKind::Unreduced ? Symbol : MakeUnreduced(Node, TEXT("whose input isn't a texture"));
+            }
+
+            const FMaterialXSymbol Scale = In(TEXT("scale"));
+            Symbol.bNormalMap  = true;
+            Symbol.NormalScale = Scale.Kind == EMaterialXSymbolKind::Constant ? Scale.Bias[0] : 1.0f;
+            return Symbol;
+        }
+
+        if (Category.EndsWith(TEXT("_to_lin_rec709")))
+        {
+            // A colour space conversion of a texture: the texture is read in that space
+            FMaterialXSymbol Symbol = In(TEXT("in"));
+            if (Symbol.Kind == EMaterialXSymbolKind::Texture)
+            {
+                Symbol.ColorSpace = Category.SubString(0, Category.Length() - 14);
+            }
+
+            return Symbol;
+        }
+
+        if (Category == TEXT("extract"))
+        {
+            const FMaterialXSymbol Index = In(TEXT("index"));
+            return GetComponent(In(TEXT("in")), Index.Kind == EMaterialXSymbolKind::Constant ? static_cast<int32>(Index.Bias[0]) : -1, Node);
+        }
+
+        if (Category == TEXT("separate2") || Category == TEXT("separate3") || Category == TEXT("separate4"))
+        {
+            return GetComponent(In(TEXT("in")), GetOutputComponent(OutputName), Node);
+        }
+
+        if (Category == TEXT("combine2") || Category == TEXT("combine3") || Category == TEXT("combine4"))
+        {
+            return CombineComponents(Node, Category[Category.Length() - 1] - '0', Frame, Depth);
+        }
+
+        static const FMaterialXOperationNode Operations[] =
+        {
+            { TEXT("add"), EMaterialXOperation::Add }, { TEXT("subtract"), EMaterialXOperation::Subtract },
+            { TEXT("multiply"), EMaterialXOperation::Multiply }, { TEXT("divide"), EMaterialXOperation::Divide },
+        };
+
+        for (const FMaterialXOperationNode& Entry : Operations)
+        {
+            if (Category == Entry.Category && NumComponents > 0)
+            {
+                return Combine(Entry.Operation, In(TEXT("in1")), In(TEXT("in2")), Node);
+            }
+        }
+
+        if (Category == TEXT("invert") && NumComponents > 0)
+        {
+            return Combine(EMaterialXOperation::Subtract, In(TEXT("amount")), In(TEXT("in")), Node);
+        }
+
+        if (Category == TEXT("mix") && NumComponents > 0)
+        {
+            return Mix(In(TEXT("fg")), In(TEXT("bg")), In(TEXT("mix")), Node);
+        }
+
+        if (Category == TEXT("switch") && NumComponents > 0)
+        {
+            const FMaterialXSymbol Which = In(TEXT("which"));
+            if (Which.Kind != EMaterialXSymbolKind::Constant)
+            {
+                return MakeUnreduced(Node, TEXT("whose which isn't a constant"));
+            }
+
+            const int32 Selected = Which.Bias[0] < 0.0f ? 0 : (Which.Bias[0] > 9.0f ? 9 : static_cast<int32>(Which.Bias[0]));
+            const FString InputName = FString::Printf(TEXT("in%d"), Selected + 1);
+            return In(*InputName);
+        }
+
+        if (Category == TEXT("rotate2d"))
+        {
+            FMaterialXSymbol Symbol = In(TEXT("in"));
+            const FMaterialXSymbol Amount = In(TEXT("amount"));
+            if (Symbol.Kind != EMaterialXSymbolKind::Coordinates || Amount.Kind != EMaterialXSymbolKind::Constant)
+            {
+                return MakeUnreduced(Node, TEXT("which rotates something other than texture coordinates by a constant"));
+            }
+
+            // rotate2d's (ca x + sa y, -sa x + ca y), applied after the transform so far
+            const float Sine   = std::sin(Amount.Bias[0] * DegreesToRadians);
+            const float Cosine = std::cos(Amount.Bias[0] * DegreesToRadians);
+            float* const Transform = Symbol.Coordinates.Transform;
+            for (int32 Column = 0; Column < 3; ++Column)
+            {
+                const float U = Transform[Column];
+                const float V = Transform[3 + Column];
+                Transform[Column]     = Cosine * U + Sine * V;
+                Transform[3 + Column] = -Sine * U + Cosine * V;
+            }
+
+            return Symbol;
+        }
+
+        // Anything else MaterialX implements as a graph of other nodes is followed through that graph
+        if (const FMaterialXElement* Graph = FindImplementationGraph(Node, NodeDef))
+        {
+            const TArray<FMaterialXElement*> Outputs = Graph->GetOutputs();
+            const FMaterialXElement* Output = OutputName.IsEmpty() ? (Outputs.IsEmpty() ? nullptr : Outputs[0]) : Graph->GetOutput(OutputName);
+            if (!Output)
+            {
+                return MakeUnreduced(Node, TEXT("whose implementation has no such output"));
+            }
+
+            FMaterialXFrame Inner;
+            Inner.Graph    = Graph;
+            Inner.Instance = &Node;
+            Inner.NodeDef  = NodeDef;
+            Inner.Parent   = Frame;
+
+            // Where the implementation stops in a library's own graph, the node it implements is what the warning names
+            const FMaterialXSymbol Result = ReducePort(*Output, &Inner, Depth + 1);
+            if (Result.Kind == EMaterialXSymbolKind::Unreduced && Result.StopperDocument != &Node.GetDocument())
+            {
+                return MakeUnreduced(Node, TEXT("which the import doesn't follow through its implementation"));
+            }
+
+            return Result;
+        }
+
+        return MakeUnreduced(Node, TEXT("which the import doesn't follow"));
+    }
+
+private:
+    static FMaterialXSymbol ReduceImage(const FMaterialXElement& Node, int32 NumComponents, const FMaterialXFrame* Frame, int32 Depth)
+    {
+        if (NumComponents == 0)
+        {
+            return MakeUnreduced(Node, TEXT("whose type isn't a number"));
+        }
+
+        const FMaterialXElement* FileInput = FindUniform(Node, TEXT("file"), Frame);
+        const FString File = FileInput ? FileInput->GetResolvedValueString() : FString();
+        if (File.IsEmpty())
+        {
+            return ReduceInput(Node, TEXT("default"), Frame, Depth);
+        }
+
+        FMaterialXSymbol Symbol;
+        Symbol.Kind          = EMaterialXSymbolKind::Texture;
+        Symbol.NumComponents = NumComponents;
+        Symbol.File          = File;
+        Symbol.ColorSpace    = FileInput->GetActiveColorSpace();
+        for (int32 Index = 0; Index < NumComponents; ++Index)
+        {
+            Symbol.Channels[Index] = Index;
+        }
+
+        const FMaterialXSymbol Coordinates = ReduceInput(Node, TEXT("texcoord"), Frame, Depth);
+        if (Coordinates.Kind == EMaterialXSymbolKind::Coordinates)
+        {
+            Symbol.Coordinates = Coordinates.Coordinates;
+        }
+        else if (Coordinates.Kind != EMaterialXSymbolKind::Unset)
+        {
+            return Coordinates.Kind == EMaterialXSymbolKind::Unreduced ? Coordinates : MakeUnreduced(Node, TEXT("whose texture coordinates aren't a set of them"));
+        }
+
+        for (const CHAR_T* Mode : { TEXT("uaddressmode"), TEXT("vaddressmode") })
+        {
+            const FMaterialXElement* ModeInput = FindUniform(Node, Mode, Frame);
+            if (ModeInput && !ModeInput->GetValueString().IsEmpty() && ModeInput->GetValueString() != TEXT("periodic"))
+            {
+                Symbol.AddressMode = ModeInput->GetValueString();
+            }
+        }
+
+        return Symbol;
+    }
+
+    static FMaterialXSymbol CombineComponents(const FMaterialXElement& Node, int32 NumComponents, const FMaterialXFrame* Frame, int32 Depth)
+    {
+        FMaterialXSymbol Result;
+        Result.Kind          = EMaterialXSymbolKind::Constant;
+        Result.NumComponents = NumComponents;
+        bool bTexture = false;
+        for (int32 Index = 0; Index < NumComponents; ++Index)
+        {
+            const FString InputName = FString::Printf(TEXT("in%d"), Index + 1);
+            const FMaterialXSymbol Component = ReduceInput(Node, *InputName, Frame, Depth);
+            if (Component.Kind == EMaterialXSymbolKind::Unreduced)
+            {
+                return Component;
+            }
+
+            if (Component.Kind != EMaterialXSymbolKind::Constant && Component.Kind != EMaterialXSymbolKind::Texture)
+            {
+                return MakeUnreduced(Node, TEXT("which has a component that isn't a number"));
+            }
+
+            if (Component.Kind == EMaterialXSymbolKind::Texture)
+            {
+                if (bTexture && !IsSameTexture(Result, Component))
+                {
+                    return MakeUnreduced(Node, TEXT("which combines channels of different textures"));
+                }
+
+                if (!bTexture)
+                {
+                    const int32 Channels[4] = { Result.Channels[0], Result.Channels[1], Result.Channels[2], Result.Channels[3] };
+                    const float Scale[4] = { Result.Scale[0], Result.Scale[1], Result.Scale[2], Result.Scale[3] };
+                    const float Bias[4] = { Result.Bias[0], Result.Bias[1], Result.Bias[2], Result.Bias[3] };
+                    Result = Component;
+                    Result.NumComponents = NumComponents;
+                    for (int32 Earlier = 0; Earlier < 4; ++Earlier)
+                    {
+                        Result.Channels[Earlier] = Channels[Earlier];
+                        Result.Scale[Earlier]    = Scale[Earlier];
+                        Result.Bias[Earlier]     = Bias[Earlier];
+                    }
+
+                    bTexture = true;
+                }
+
+                Result.Channels[Index] = Component.Channels[0];
+                Result.Scale[Index]    = Component.Scale[0];
+                Result.Bias[Index]     = Component.Bias[0];
+            }
+            else
+            {
+                Result.Channels[Index] = -1;
+                Result.Bias[Index]     = Component.Bias[0];
+            }
+        }
+
+        return Result;
+    }
+
+    static const FMaterialXElement* FindImplementationGraph(const FMaterialXElement& Node, const FMaterialXElement* NodeDef)
+    {
+        if (!NodeDef)
+        {
+            return nullptr;
+        }
+
+        const FMaterialXDocument& Document = Node.GetDocument();
+        TArray<FMaterialXElement*> Implementations = Document.GetMatchingImplementations(NodeDef->GetQualifiedName(NodeDef->GetName()));
+        Implementations.Append(Document.GetMatchingImplementations(NodeDef->GetName()));
+        for (const FMaterialXElement* Implementation : Implementations)
+        {
+            if (Implementation->GetClass() == EMaterialXElementClass::NodeGraph && Implementation->GetAttribute(TEXT("target")).IsEmpty())
+            {
+                return Implementation;
+            }
+        }
+
+        return nullptr;
+    }
+};
+
+// The inputs of each surface the import reads, with the defaults MaterialX's definitions give them for when the libraries aren't there; an
+// input a surface doesn't have is null
+struct FMaterialXSurfaceInputs
+{
+    const CHAR_T* Category;
+    const CHAR_T* BaseColor;
+    float         BaseColorDefault;
+    const CHAR_T* BaseWeight;
+    const CHAR_T* Roughness;
+    float         RoughnessDefault;
+    const CHAR_T* Metallic;
+    float         MetallicDefault;
+    const CHAR_T* Normal;
+    const CHAR_T* Occlusion;
+    const CHAR_T* Opacity;
+    const CHAR_T* EmissionWeight;
+    float         EmissionWeightDefault;
+    const CHAR_T* EmissionColor;
+    float         EmissionColorDefault;
+    const CHAR_T* Transmission;
+};
+
+static const FMaterialXSurfaceInputs SurfaceInputs[] =
+{
+    { TEXT("standard_surface"), TEXT("base_color"), 0.8f, TEXT("base"), TEXT("specular_roughness"), 0.2f, TEXT("metalness"), 0.0f, TEXT("normal"), nullptr,
+      TEXT("opacity"), TEXT("emission"), 0.0f, TEXT("emission_color"), 1.0f, TEXT("transmission") },
+    { TEXT("open_pbr_surface"), TEXT("base_color"), 0.8f, TEXT("base_weight"), TEXT("specular_roughness"), 0.3f, TEXT("base_metalness"), 0.0f, TEXT("geometry_normal"),
+      nullptr, TEXT("geometry_opacity"), TEXT("emission_luminance"), 0.0f, TEXT("emission_color"), 1.0f, TEXT("transmission_weight") },
+    { TEXT("gltf_pbr"), TEXT("base_color"), 1.0f, nullptr, TEXT("roughness"), 1.0f, TEXT("metallic"), 1.0f, TEXT("normal"), TEXT("occlusion"), TEXT("alpha"),
+      TEXT("emissive_strength"), 1.0f, TEXT("emissive"), 0.0f, TEXT("transmission") },
+    { TEXT("UsdPreviewSurface"), TEXT("diffuseColor"), 0.18f, nullptr, TEXT("roughness"), 0.5f, TEXT("metallic"), 0.0f, TEXT("normal"), TEXT("occlusion"),
+      TEXT("opacity"), nullptr, 1.0f, TEXT("emissiveColor"), 0.0f, nullptr },
+    { TEXT("disney_principled"), TEXT("baseColor"), 0.16f, nullptr, TEXT("roughness"), 0.5f, TEXT("metallic"), 0.0f, nullptr, nullptr, nullptr, nullptr, 0.0f,
+      nullptr, 0.0f, TEXT("specTrans") },
+
+    // An unlit surface is read as a lit one of its emission colour, rough and not metallic
+    { TEXT("surface_unlit"), TEXT("emission_color"), 1.0f, TEXT("emission"), nullptr, 1.0f, nullptr, 0.0f, nullptr, nullptr, TEXT("opacity"), nullptr, 0.0f,
+      nullptr, 0.0f, TEXT("transmission") },
+};
+
+// Spaces whose textures are stored with the sRGB curve or a display gamma, which the engine decodes as sRGB
+static bool IsSRGBColorSpace(const FString& ColorSpace)
+{
+    const FString Name = ColorSpace.ToLower();
+    if (Name.IsEmpty() || Name.StartsWith(TEXT("lin")) || Name.Contains(TEXT("linear")) || Name == TEXT("raw") || Name == TEXT("acescg") || Name == TEXT("data"))
+    {
+        return false;
+    }
+
+    return Name.Contains(TEXT("srgb")) || Name.StartsWith(TEXT("g22")) || Name.StartsWith(TEXT("g18")) || Name.Contains(TEXT("display")) || Name.Contains(TEXT("gamma"));
+}
+
+static bool HasRec709Primaries(const FString& ColorSpace)
+{
+    const FString Name = ColorSpace.ToLower();
+    return Name.IsEmpty() || Name.Contains(TEXT("rec709")) || Name == TEXT("srgb_texture") || Name == TEXT("lin_srgb") || Name == TEXT("raw") || Name == TEXT("srgb")
+        || Name == TEXT("data") || Name.StartsWith(TEXT("utility"));
+}
+
+static ETextureChannel ToChannel(int32 Channel)
+{
+    return static_cast<ETextureChannel>(Channel >= 0 && Channel < 4 ? Channel : 0);
+}
+
+class FMaterialXSurfaceConverter
+{
+public:
+    FMaterialXSurfaceConverter(IMaterialXTextures& InTextures, FImportMaterial& InMaterial, FMaterialXCoordinates& InCoordinates)
+        : Textures(InTextures)
+        , Material(InMaterial)
+        , Coordinates(InCoordinates)
+    {
+    }
+
+    void Convert(const FMaterialXElement& Shader, const FMaterialXSurfaceInputs& Inputs)
+    {
+        const bool bGLTF = Shader.GetCategory() == TEXT("gltf_pbr");
+        const bool bPreviewSurface = Shader.GetCategory() == TEXT("UsdPreviewSurface");
+
+        // Base colour, scaled by the base weight where the surface has one
+        float Weight = 1.0f;
+        if (Inputs.BaseWeight)
+        {
+            const FMaterialXSymbol BaseWeight = Reduce(Shader, Inputs.BaseWeight);
+            if (BaseWeight.Kind == EMaterialXSymbolKind::Constant)
+            {
+                Weight = BaseWeight.Bias[0];
+            }
+            else if (BaseWeight.Kind == EMaterialXSymbolKind::Texture)
+            {
+                Textures.AddWarning(FString::Printf(TEXT("'%s' weights its base colour with a texture, which the import leaves out"), *Material.Name));
+            }
+            else if (BaseWeight.Kind != EMaterialXSymbolKind::Unset)
+            {
+                Warn(BaseWeight, Inputs.BaseWeight);
+            }
+        }
+
+        const FMaterialXSymbol BaseColor = Broadcast(Reduce(Shader, Inputs.BaseColor), 3);
+        Material.Diffuse = FVector3(Inputs.BaseColorDefault, Inputs.BaseColorDefault, Inputs.BaseColorDefault) * Weight;
+        if (BaseColor.Kind == EMaterialXSymbolKind::Constant)
+        {
+            Material.Diffuse = FVector3(BaseColor.Bias[0], BaseColor.Bias[1], BaseColor.Bias[2]) * Weight;
+        }
+        else if (BaseColor.Kind == EMaterialXSymbolKind::Texture && IsWholeTexture(BaseColor, 3))
+        {
+            Material.Textures[EMaterialTexture::Diffuse] = AddTexture(EMaterialTexture::Diffuse, BaseColor, false);
+            Material.Diffuse = FVector3(BaseColor.Scale[0], BaseColor.Scale[1], BaseColor.Scale[2]) * Weight;
+            BaseColorFile = BaseColor.File;
+        }
+        else if (BaseColor.Kind != EMaterialXSymbolKind::Unset)
+        {
+            Warn(BaseColor, Inputs.BaseColor);
+        }
+
+        Material.Roughness = Inputs.Roughness ? ConvertScalar(Shader, Inputs.Roughness, EMaterialTexture::Roughness, EMaterialScalar::Roughness, Inputs.RoughnessDefault) : Inputs.RoughnessDefault;
+        Material.Metallic  = Inputs.Metallic ? ConvertScalar(Shader, Inputs.Metallic, EMaterialTexture::Metallic, EMaterialScalar::Metallic, Inputs.MetallicDefault) : Inputs.MetallicDefault;
+        if (Inputs.Occlusion)
+        {
+            ConvertScalar(Shader, Inputs.Occlusion, EMaterialTexture::AmbientOcclusion, EMaterialScalar::Occlusion, 1.0f);
+        }
+
+        if (Inputs.Normal)
+        {
+            ConvertNormal(Shader, Inputs.Normal, bPreviewSurface);
+        }
+
+        if (Inputs.Opacity)
+        {
+            ConvertOpacity(Shader, Inputs, bGLTF, bPreviewSurface);
+        }
+
+        if (Inputs.EmissionColor)
+        {
+            ConvertEmission(Shader, Inputs);
+        }
+
+        if (Shader.GetCategory() == TEXT("surface_unlit"))
+        {
+            Textures.AddWarning(FString::Printf(TEXT("'%s' is unlit, which the import reads as a lit surface of its colour"), *Material.Name));
+        }
+
+        if (Inputs.Transmission)
+        {
+            const FMaterialXSymbol Transmission = Reduce(Shader, Inputs.Transmission);
+            if (Transmission.Kind == EMaterialXSymbolKind::Texture || (Transmission.Kind == EMaterialXSymbolKind::Constant && Transmission.Bias[0] > 0.0f))
+            {
+                Textures.AddWarning(FString::Printf(TEXT("'%s' transmits light, which the import reads as opaque"), *Material.Name));
+            }
+        }
+
+        if (bPreviewSurface)
+        {
+            const FMaterialXSymbol Workflow = Reduce(Shader, TEXT("useSpecularWorkflow"));
+            if (Workflow.Kind == EMaterialXSymbolKind::Constant && Workflow.Bias[0] != 0.0f)
+            {
+                Textures.AddWarning(FString::Printf(TEXT("'%s' uses the specular workflow, which the import reads as metallic 0"), *Material.Name));
+            }
+        }
+    }
+
+private:
+    static FMaterialXSymbol Reduce(const FMaterialXElement& Shader, const CHAR_T* Name)
+    {
+        return FMaterialXReducer::ReduceInput(Shader, Name, nullptr, 0);
+    }
+
+    static bool IsWholeTexture(const FMaterialXSymbol& Symbol, int32 NumComponents)
+    {
+        for (int32 Index = 0; Index < NumComponents; ++Index)
+        {
+            if (Symbol.Channels[Index] != Index || Symbol.Bias[Index] != 0.0f)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    void Warn(const FMaterialXSymbol& Symbol, const CHAR_T* Input)
+    {
+        if (Symbol.Kind == EMaterialXSymbolKind::Unreduced)
+        {
+            Textures.AddWarning(FString::Printf(TEXT("'%s' input %s doesn't come down to a texture or a constant at %s, so it keeps its default"), *Material.Name, Input,
+                                                *Symbol.Stopper));
+        }
+        else
+        {
+            Textures.AddWarning(FString::Printf(TEXT("'%s' input %s comes down to a value the import can't use there, so it keeps its default"), *Material.Name, Input));
+        }
+    }
+
+    int32 AddTexture(EMaterialTexture::Type Slot, const FMaterialXSymbol& Symbol, bool bData)
+    {
+        if (!bHasCoordinates)
+        {
+            Coordinates     = Symbol.Coordinates;
+            bHasCoordinates = true;
+        }
+        else if (!(Coordinates == Symbol.Coordinates) && !bWarnedCoordinates)
+        {
+            Textures.AddWarning(FString::Printf(TEXT("'%s' reads its textures through different texture coordinates, so they all read the first texture's"), *Material.Name));
+            bWarnedCoordinates = true;
+        }
+
+        if (!Symbol.AddressMode.IsEmpty() && !bWarnedAddressMode)
+        {
+            Textures.AddWarning(FString::Printf(TEXT("'%s' reads a texture with the %s address mode, which the import reads as periodic"), *Material.Name, *Symbol.AddressMode));
+            bWarnedAddressMode = true;
+        }
+
+        if (!bData && !HasRec709Primaries(Symbol.ColorSpace) && !bWarnedColorSpace)
+        {
+            Textures.AddWarning(FString::Printf(TEXT("'%s' has a texture in %s, which the import reads with Rec. 709 primaries"), *Material.Name, *Symbol.ColorSpace));
+            bWarnedColorSpace = true;
+        }
+
+        return Textures.AddTexture(Material, Slot, Symbol.File, bData || !IsSRGBColorSpace(Symbol.ColorSpace));
+    }
+
+    // A scalar input: its constant, or a texture channel times a factor, or one minus it for a texture inverted
+    float ConvertScalar(const FMaterialXElement& Shader, const CHAR_T* Name, EMaterialTexture::Type Slot, EMaterialScalar::Type Scalar, float Default)
+    {
+        const FMaterialXSymbol Symbol = Reduce(Shader, Name);
+        if (Symbol.Kind == EMaterialXSymbolKind::Constant)
+        {
+            return Symbol.Bias[0];
+        }
+
+        if (Symbol.Kind == EMaterialXSymbolKind::Texture && Symbol.Channels[0] >= 0)
+        {
+            const bool bInvert = Symbol.Bias[0] != 0.0f && Symbol.Bias[0] == -Symbol.Scale[0];
+            if (Symbol.Bias[0] != 0.0f && !bInvert)
+            {
+                Textures.AddWarning(FString::Printf(TEXT("'%s' offsets its %s texture, which the import leaves out"), *Material.Name, Name));
+            }
+
+            Material.Textures[Slot] = AddTexture(Slot, Symbol, true);
+            Material.Routes[Scalar] = FMaterialSourceRoute(Slot, ToChannel(Symbol.Channels[0]), bInvert);
+            return bInvert ? Symbol.Bias[0] : Symbol.Scale[0];
+        }
+
+        if (Symbol.Kind != EMaterialXSymbolKind::Unset)
+        {
+            Warn(Symbol, Name);
+        }
+
+        return Default;
+    }
+
+    void ConvertNormal(const FMaterialXElement& Shader, const CHAR_T* Name, bool bPreviewSurface)
+    {
+        // A constant normal is the geometry's own as far as the import goes
+        const FMaterialXSymbol Symbol = Reduce(Shader, Name);
+        if (Symbol.Kind == EMaterialXSymbolKind::Unset || Symbol.Kind == EMaterialXSymbolKind::Constant)
+        {
+            return;
+        }
+
+        // A surface's normal is a normal map's output, but UsdPreviewSurface's is the tangent-space normal, a texture scaled by 2 less 1
+        const bool bPreviewMap = bPreviewSurface && Symbol.Kind == EMaterialXSymbolKind::Texture;
+        if (Symbol.Kind != EMaterialXSymbolKind::Texture || (!Symbol.bNormalMap && !bPreviewMap))
+        {
+            Warn(Symbol, Name);
+            return;
+        }
+
+        bool bUsual = Symbol.bNormalMap ? std::fabs(Symbol.NormalScale - 1.0f) < 1.0e-3f : true;
+        for (int32 Index = 0; Index < 3; ++Index)
+        {
+            bUsual = bUsual && Symbol.Channels[Index] == Index;
+            if (bPreviewMap)
+            {
+                bUsual = bUsual && std::fabs(Symbol.Scale[Index] - 2.0f) < 1.0e-3f && std::fabs(Symbol.Bias[Index] + 1.0f) < 1.0e-3f;
+            }
+        }
+
+        if (!bUsual)
+        {
+            Textures.AddWarning(FString::Printf(TEXT("'%s' scales its normal map or reads its channels unusually, which the import doesn't keep"), *Material.Name));
+        }
+
+        Material.Textures[EMaterialTexture::Normal] = AddTexture(EMaterialTexture::Normal, Symbol, true);
+    }
+
+    // Opacity, alpha-tested with a cutoff, blended without one, or opaque where the surface says so
+    void ConvertOpacity(const FMaterialXElement& Shader, const FMaterialXSurfaceInputs& Inputs, bool bGLTF, bool bPreviewSurface)
+    {
+        float Cutoff = 0.0f;
+        if (bGLTF)
+        {
+            const FMaterialXSymbol Mode = Reduce(Shader, TEXT("alpha_mode"));
+            const int32 AlphaMode = Mode.Kind == EMaterialXSymbolKind::Constant ? static_cast<int32>(Mode.Bias[0]) : 0;
+            if (AlphaMode == 0)
+            {
+                return;
+            }
+
+            const FMaterialXSymbol AlphaCutoff = Reduce(Shader, TEXT("alpha_cutoff"));
+            Cutoff = AlphaMode == 1 ? (AlphaCutoff.Kind == EMaterialXSymbolKind::Constant ? AlphaCutoff.Bias[0] : 0.5f) : 0.0f;
+        }
+        else if (bPreviewSurface)
+        {
+            const FMaterialXSymbol Threshold = Reduce(Shader, TEXT("opacityThreshold"));
+            Cutoff = Threshold.Kind == EMaterialXSymbolKind::Constant ? Threshold.Bias[0] : 0.0f;
+        }
+
+        const FMaterialXSymbol Symbol = Reduce(Shader, Inputs.Opacity);
+        bool bOpacity = false;
+        if (Symbol.Kind == EMaterialXSymbolKind::Constant)
+        {
+            // standard_surface's opacity is a colour, read as its mean
+            float Sum = 0.0f;
+            for (int32 Index = 0; Index < Symbol.NumComponents; ++Index)
+            {
+                Sum += Symbol.Bias[Index];
+            }
+
+            Material.Opacity = Symbol.NumComponents > 0 ? Sum / static_cast<float>(Symbol.NumComponents) : 1.0f;
+            bOpacity = Material.Opacity < 1.0f;
+        }
+        else if (Symbol.Kind == EMaterialXSymbolKind::Texture && Symbol.Channels[0] >= 0)
+        {
+            bOpacity = true;
+            Material.Opacity = Symbol.Scale[0];
+            if (Symbol.File == BaseColorFile && Symbol.Channels[0] == 3)
+            {
+                Material.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute(EMaterialTexture::Diffuse, ETextureChannel::A);
+            }
+            else
+            {
+                Material.Textures[EMaterialTexture::AlphaMask] = AddTexture(EMaterialTexture::AlphaMask, Symbol, true);
+                Material.Routes[EMaterialScalar::Opacity]      = FMaterialSourceRoute(EMaterialTexture::AlphaMask, ToChannel(Symbol.Channels[0]));
+            }
+        }
+        else if (Symbol.Kind != EMaterialXSymbolKind::Unset)
+        {
+            Warn(Symbol, Inputs.Opacity);
+        }
+
+        if (bOpacity && Cutoff > 0.0f)
+        {
+            Material.MaterialFlags |= EMaterialFlags::EnableAlpha;
+            Material.Opacity       *= 0.5f / Cutoff;
+        }
+        else if (bOpacity)
+        {
+            Material.bAlphaBlend = true;
+        }
+    }
+
+    // Emission's texture is kept; its colour and strength come with emissive materials in a later step
+    void ConvertEmission(const FMaterialXElement& Shader, const FMaterialXSurfaceInputs& Inputs)
+    {
+        float Weight = Inputs.EmissionWeightDefault;
+        if (Inputs.EmissionWeight)
+        {
+            const FMaterialXSymbol Symbol = Reduce(Shader, Inputs.EmissionWeight);
+            if (Symbol.Kind == EMaterialXSymbolKind::Constant)
+            {
+                Weight = Symbol.Bias[0];
+            }
+            else if (Symbol.Kind != EMaterialXSymbolKind::Unset)
+            {
+                Warn(Symbol, Inputs.EmissionWeight);
+            }
+        }
+
+        const FMaterialXSymbol Color = Broadcast(Reduce(Shader, Inputs.EmissionColor), 3);
+        bool bEmissive = false;
+        if (Color.Kind == EMaterialXSymbolKind::Texture && IsWholeTexture(Color, 3) && Weight > 0.0f)
+        {
+            Material.Textures[EMaterialTexture::Emissive] = AddTexture(EMaterialTexture::Emissive, Color, false);
+            bEmissive = true;
+        }
+        else if (Color.Kind == EMaterialXSymbolKind::Constant)
+        {
+            bEmissive = Weight > 0.0f && (Color.Bias[0] > 0.0f || Color.Bias[1] > 0.0f || Color.Bias[2] > 0.0f);
+        }
+        else if (Color.Kind == EMaterialXSymbolKind::Unset)
+        {
+            bEmissive = Weight > 0.0f && Inputs.EmissionColorDefault > 0.0f;
+        }
+        else if (Weight > 0.0f)
+        {
+            Warn(Color, Inputs.EmissionColor);
+        }
+
+        if (bEmissive)
+        {
+            Textures.AddWarning(FString::Printf(TEXT("'%s' is emissive, which a later step imports"), *Material.Name));
+        }
+    }
+
+    IMaterialXTextures&    Textures;
+    FImportMaterial&       Material;
+    FMaterialXCoordinates& Coordinates;
+    FString                BaseColorFile;
+
+    bool bHasCoordinates    = false;
+    bool bWarnedCoordinates = false;
+    bool bWarnedAddressMode = false;
+    bool bWarnedColorSpace  = false;
+};
+
+class FMaterialXStandardLibrary
+{
+public:
+    FMaterialXStandardLibrary()
+    {
+        const FString Folder = Paths::GetEngineDir() + TEXT("/Assets/MaterialX/libraries");
+        TArray<FString> Files;
+        File::IterateDirectoryTree(Folder, [&Files](const FString& Path, bool bIsDirectory)
+        {
+            if (!bIsDirectory && File::ExtractExtension(Path).Equals(TEXT(".mtlx"), EStringCaseType::NoCase))
+            {
+                Files.Add(Path);
+            }
+
+            return true;
+        });
+
+        if (Files.IsEmpty())
+        {
+            Error = FString::Printf(TEXT("there are no MaterialX libraries in %s"), *Folder);
+            return;
+        }
+
+        Files.Sort();
+        for (const FString& Path : Files)
+        {
+            FMaterialXDocument Library;
+            FString LibraryError;
+            if (!FMaterialXDocument::ReadFile(Path, TArray<FString>(), Library, LibraryError) || !Document.ImportLibrary(Library, LibraryError))
+            {
+                Error = FString::Printf(TEXT("%s can't be read: %s"), *Path, *LibraryError);
+                return;
+            }
+        }
+
+        bValid = true;
+    }
+
+    FMaterialXDocument Document;
+    FString            Error;
+    bool               bValid = false;
+};
+
+const FMaterialXDocument* FMaterialXMaterialConverter::GetStandardLibrary(FString* OutError)
+{
+    static const FMaterialXStandardLibrary Library;
+    if (OutError)
+    {
+        *OutError = Library.Error;
+    }
+
+    return Library.bValid ? &Library.Document : nullptr;
+}
+
+FMaterialXMaterialConverter::FMaterialXMaterialConverter(IMaterialXTextures& InTextures)
+    : Textures(InTextures)
+{
+}
+
+FMaterialXMaterialConverter::~FMaterialXMaterialConverter() = default;
+
+bool FMaterialXMaterialConverter::Convert(const FMaterialXElement& Node, FImportMaterial& OutMaterial, FMaterialXCoordinates& OutCoordinates)
+{
+    OutMaterial.Name          = Node.GetName();
+    OutMaterial.Diffuse       = FVector3(0.18f, 0.18f, 0.18f);
+    OutMaterial.Roughness     = 0.5f;
+    OutMaterial.Metallic      = 0.0f;
+    OutMaterial.MaterialFlags = EMaterialFlags::NormalMapPositiveY;
+    OutMaterial.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute();
+    OutCoordinates = FMaterialXCoordinates();
+
+    const FMaterialXElement* Shader = &Node;
+    if (Node.GetCategory() == TEXT("surfacematerial") || Node.GetCategory() == TEXT("volumematerial"))
+    {
+        const FMaterialXElement* SurfaceInput = Node.GetInput(TEXT("surfaceshader"));
+        Shader = SurfaceInput ? SurfaceInput->GetConnectedNode() : nullptr;
+        if (!Shader)
+        {
+            Textures.AddWarning(FString::Printf(TEXT("'%s' has no surface shader, so it's grey"), *OutMaterial.Name));
+            return true;
+        }
+    }
+
+    for (const FMaterialXSurfaceInputs& Inputs : SurfaceInputs)
+    {
+        if (Shader->GetCategory() == Inputs.Category)
+        {
+            FMaterialXSurfaceConverter Converter(Textures, OutMaterial, OutCoordinates);
+            Converter.Convert(*Shader, Inputs);
+            return true;
+        }
+    }
+
+    Textures.AddWarning(FString::Printf(TEXT("'%s' is a %s surface, which the import doesn't read, so it's grey"), *OutMaterial.Name, *Shader->GetCategory()));
+    return true;
+}
