@@ -137,7 +137,7 @@ bool VolumeAsset_Test()
         TEST_EXPECT(!TypeReader.OpenAsset(Root + TEXT("/mesh.dxrasset"), Error) && Error.Contains(TEXT("isn't a volume asset")));
     }
 
-    TEST_SECTION(TEXT("Blender's OpenVDB file through the factory: one volume asset listing every grid with its class, value type, voxels and bounds as OpenVDB reads them, and a file that isn't OpenVDB's refused"));
+    TEST_SECTION(TEXT("Blender's OpenVDB files through the factory: a volume asset listing every grid with its class, value type, and voxels and bounds counted from its tree as OpenVDB counts them, a frustum grid left out, and a file that isn't OpenVDB's refused"));
     {
         FJsonValue Expected;
         TEST_EXPECT(Json::LoadFromFile(GetVolumeFixturePath(TEXT("grids.json")), Expected) && Expected.Find(TEXT("openvdb")));
@@ -198,6 +198,16 @@ bool VolumeAsset_Test()
         });
 
         TEST_EXPECT(Leftovers == 0);
+
+        // The grids' voxels are counted from their trees, a root tile's 4096 cubed among them; the frustum grid is left out with its reason
+        const FAssetImportResult Trees = AssetImporter.ImportFile(GetVolumeFixturePath(TEXT("trees.vdb")), TEXT("/Project/Volumes"));
+        FVolumeReader TreesReader;
+        TEST_EXPECT(Trees.Error == EAssetImportError::None && TreesReader.OpenAsset(Content + TEXT("/Volumes/trees.dxrasset"), Error) && TreesReader.GetGrids().Size() == 8);
+        TEST_EXPECT(Trees.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("'frustum' is left out")) && Warning.Contains(TEXT("frustum transform")); }));
+        const int32 Tiles = TreesReader.GetGrids().FindWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("tiles"); });
+        TEST_EXPECT(Tiles >= 0 && TreesReader.GetGrids()[Tiles].NumVoxels == 68721612018ll && TreesReader.GetGrids()[Tiles].BoundsMax[0] == 8191);
+        const int32 Sphere = TreesReader.GetGrids().FindWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("sphere"); });
+        TEST_EXPECT(Sphere >= 0 && TreesReader.GetGrids()[Sphere].NumVoxels == 30254 && TreesReader.GetGrids()[Sphere].GridClass == TEXT("level set"));
 
         TEST_EXPECT(WriteVolumeBytes(Root + TEXT("/not.vdb"), { 'n', 'o', 't', ' ', 'a', ' ', 'v', 'o', 'l', 'u', 'm', 'e' }));
         const FAssetImportResult Refused = AssetImporter.ImportFile(Root + TEXT("/not.vdb"), TEXT("/Project/Volumes"));

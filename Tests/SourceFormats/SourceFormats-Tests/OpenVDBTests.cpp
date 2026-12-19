@@ -2,6 +2,7 @@
 
 #include <Core/Filesystem/File.h>
 #include <Core/Json/Json.h>
+#include <Core/Math/Math.h>
 #include <Core/Memory/Memory.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
@@ -84,6 +85,10 @@ struct FTestGrid
     const char*           Type;
     const char*           InstanceParent = "";
     TArray<FTestMetadata> Metadata;
+
+    /** @brief The transform and topology, which the block offset follows; four bytes stand for them when it's empty */
+    TArray<uint8>         Topology;
+    uint32                Compression = OpenVDB::CompressBlosc | OpenVDB::CompressActiveMask;
 };
 
 // A file by OpenVDB's layout: the header, the file's metadata, and each grid's descriptor followed by its compression, its metadata and
@@ -111,8 +116,14 @@ static TArray<uint8> MakeVDB(const TArray<FTestMetadata>& FileMetadata, const TA
         const int32 Offsets = Bytes.Size();
         Bytes.Resize(Offsets + 24);
         const int64 GridOffset = Bytes.Size();
-        AppendValue(Bytes, static_cast<uint32>(OpenVDB::CompressBlosc | OpenVDB::CompressActiveMask));
+        AppendValue(Bytes, Grid.Compression);
         AppendMetadata(Bytes, Grid.Metadata);
+        if (Grid.Topology.IsEmpty())
+        {
+            AppendValue(Bytes, static_cast<uint32>(0xDEADBEEF));
+        }
+
+        Bytes.Append(Grid.Topology);
         const int64 BlockOffset = Bytes.Size();
         AppendValue(Bytes, static_cast<uint32>(0xDEADBEEF));
         const int64 EndOffset = Bytes.Size();
@@ -179,6 +190,173 @@ static bool MatchesOpenVDB(const FOpenVDBMetadata& Metadata, const FJsonValue& E
     }
 
     return Numbers.Size() == 1 && (Expected.IsBool() ? (Expected.GetBoolOr(false) ? 1.0 : 0.0) : Expected.GetDoubleOr(-1.0e300)) == Numbers[0];
+}
+
+// A transform of a map type with its fields, then a float tree's topology: one buffer, a background of 0, and a root tile at the origin,
+// active, of value 5, or as many root tiles as Tiles says
+static TArray<uint8> MakeTopology(const char* MapType, std::initializer_list<double> Fields, uint32 Tiles = 1)
+{
+    TArray<uint8> Bytes;
+    AppendVDBString(Bytes, MapType);
+    for (double Field : Fields)
+    {
+        AppendValue(Bytes, Field);
+    }
+
+    AppendValue(Bytes, static_cast<int32>(1));
+    AppendValue(Bytes, 0.0f);
+    AppendValue(Bytes, Tiles);
+    AppendValue(Bytes, static_cast<uint32>(0));
+    for (uint32 Tile = 0; Tile < Math::Min(Tiles, 1u); ++Tile)
+    {
+        AppendValue(Bytes, static_cast<int32>(0));
+        AppendValue(Bytes, static_cast<int32>(0));
+        AppendValue(Bytes, static_cast<int32>(0));
+        AppendValue(Bytes, 5.0f);
+        Bytes.Add(1);
+    }
+
+    return Bytes;
+}
+
+// An uncompressed tree of one 4096-voxel internal node whose first value is an active 128-voxel tile, the only value the active mask keeps,
+// stored as a half or as a float
+static TArray<uint8> MakeTileTopology(bool bHalf)
+{
+    TArray<uint8> Bytes;
+    AppendVDBString(Bytes, "UniformScaleMap");
+    for (int32 Field = 0; Field < 15; ++Field)
+    {
+        AppendValue(Bytes, 1.0);
+    }
+
+    AppendValue(Bytes, static_cast<int32>(1));
+    AppendValue(Bytes, 0.0f);
+    AppendValue(Bytes, static_cast<uint32>(0));
+    AppendValue(Bytes, static_cast<uint32>(1));
+    for (int32 Axis = 0; Axis < 3; ++Axis)
+    {
+        AppendValue(Bytes, static_cast<int32>(0));
+    }
+
+    const int32 MaskBytes = 32768 / 8;
+    const int32 Start     = Bytes.Size();
+    Bytes.Resize(Start + 2 * MaskBytes);
+    Memory::Memzero(Bytes.Data() + Start, 2 * MaskBytes);
+    Bytes[Start + MaskBytes] = 1;
+    Bytes.Add(0);
+    if (bHalf)
+    {
+        AppendValue(Bytes, static_cast<uint16>(0x4000));
+    }
+    else
+    {
+        AppendValue(Bytes, 2.0f);
+    }
+
+    return Bytes;
+}
+
+// Where a transform takes an index point, as a row vector
+static void TransformPoint(const FOpenVDBTransform& Transform, const double (&Point)[3], double (&OutWorld)[3])
+{
+    for (int32 Column = 0; Column < 3; ++Column)
+    {
+        OutWorld[Column] = Transform.Matrix[12 + Column];
+        for (int32 Row = 0; Row < 3; ++Row)
+        {
+            OutWorld[Column] += Point[Row] * Transform.Matrix[Row * 4 + Column];
+        }
+    }
+}
+
+// Every grid of a fixture read with its transform and topology against OpenVDB's reading: where its transform takes the index points, its
+// active voxels and bounds counted from the tree and from its stats metadata, and its leaf and non-leaf node counts
+static bool MatchesTrees(const FString& Fixture, FString& OutDifference)
+{
+    FJsonValue   Expected;
+    FOpenVDBFile File;
+    FString      Error;
+    if (!Json::LoadFromFile(GetOpenVDBFixturePath(Fixture + TEXT(".json")), Expected) || !File.Open(GetOpenVDBFixturePath(Fixture + TEXT(".vdb")), Error))
+    {
+        OutDifference = FString::Printf(TEXT("%s can't be read: %s"), *Fixture, *Error);
+        return false;
+    }
+
+    const FJsonValue* Grids = Expected.Find(TEXT("openvdb"))->Find(TEXT("grids"));
+    for (int32 Index = 0; Index < File.GetGrids().Size(); ++Index)
+    {
+        const FOpenVDBGridInfo& Grid = File.GetGrids()[Index];
+        const FJsonValue*       Read = nullptr;
+        for (int32 Candidate = 0; Candidate < Grids->Num(); ++Candidate)
+        {
+            const FString ValueType = (*Grids)[Candidate].Find(TEXT("value_type"))->GetStringOr(TEXT(""));
+            if ((*Grids)[Candidate].Find(TEXT("name"))->GetStringOr(TEXT("")) == Grid.Name && Grid.GridType == FString(TEXT("Tree_")) + ValueType + TEXT("_5_4_3"))
+            {
+                Read = &(*Grids)[Candidate];
+            }
+        }
+
+        FOpenVDBTransform Transform;
+        FOpenVDBTree      Tree;
+        const bool        bFrustum = Grid.Name == TEXT("frustum");
+        if (!Read || File.ReadGrid(Index, Transform, Tree, Error) == bFrustum || (bFrustum && !Error.Contains(TEXT("frustum"))))
+        {
+            OutDifference = FString::Printf(TEXT("%s grid '%s' isn't read as expected: %s"), *Fixture, *Grid.Name, *Error);
+            return false;
+        }
+
+        if (bFrustum)
+        {
+            continue;
+        }
+
+        const double Points[5][3] = { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 3, -5, 7 } };
+        const FJsonValue& World = *Read->Find(TEXT("world_points"));
+        for (int32 Point = 0; Point < 5; ++Point)
+        {
+            double Placed[3];
+            TransformPoint(Transform, Points[Point], Placed);
+            for (int32 Axis = 0; Axis < 3; ++Axis)
+            {
+                if (std::fabs(Placed[Axis] - World[Point][Axis].GetDoubleOr(1.0e300)) > 1.0e-12)
+                {
+                    OutDifference = FString::Printf(TEXT("%s grid '%s''s %s takes point %d to %f on axis %d"), *Fixture, *Grid.Name, *Transform.MapType, Point, Placed[Axis], Axis);
+                    return false;
+                }
+            }
+        }
+
+        int64 Count = 0;
+        int32 Min[3];
+        int32 Max[3];
+        OpenVDB::CountActiveVoxels(Tree, Count, Min, Max);
+        const FJsonValue& Bounds = *Read->Find(TEXT("bbox"));
+        bool bMatches = Count == Read->Find(TEXT("active_voxels"))->GetInt64Or(-1);
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        {
+            bMatches = bMatches && Min[Axis] == Bounds[0][Axis].GetInt64Or(0) && Max[Axis] == Bounds[1][Axis].GetInt64Or(0);
+        }
+
+        // OpenVDB's stats metadata records the same count, except on a grid that shares another's tree
+        const FOpenVDBMetadata* Stats = OpenVDB::FindMetadata(Grid.Metadata, TEXT("file_voxel_count"));
+        bMatches = bMatches && (!Stats || OpenVDB::GetInteger(Stats, -1) == Count) && (Stats || !Grid.InstanceParent.IsEmpty());
+
+        int32 Leaves = 0;
+        for (const FOpenVDBNode& Node : Tree.Nodes)
+        {
+            Leaves += Node.Level == 0 ? 1 : 0;
+        }
+
+        bMatches = bMatches && Leaves == Read->Find(TEXT("leaves"))->GetInt64Or(-1) && Tree.Nodes.Size() - Leaves + 1 == Read->Find(TEXT("non_leaves"))->GetInt64Or(-1);
+        if (!bMatches)
+        {
+            OutDifference = FString::Printf(TEXT("%s grid '%s' counts %lld voxels in %d leaves and %d other nodes"), *Fixture, *Grid.Name, Count, Leaves, Tree.Nodes.Size() - Leaves);
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool OpenVDB_Test()
@@ -276,6 +454,91 @@ bool OpenVDB_Test()
 
         TEST_EXPECT(File.GetGrids()[7].Name == TEXT("dup") && File.GetGrids()[8].Name == TEXT("dup") && File.GetGrids()[7].UniqueName != File.GetGrids()[8].UniqueName);
         TEST_EXPECT(OpenVDB::GetString(OpenVDB::FindMetadata(File.GetGrids()[0].Metadata, TEXT("class")), FString()) == TEXT("fog volume"));
+    }
+
+    TEST_SECTION(TEXT("Every grid's transform and topology against OpenVDB: where each map takes index points, the voxels and bounds counted from the tree, tiles at the root and internal levels among them, and its node counts"));
+    {
+        FString Difference;
+        TEST_EXPECT(MatchesTrees(TEXT("grids"), Difference));
+        if (!Difference.IsEmpty())
+        {
+            LOG_ERROR("%s", *Difference);
+        }
+
+        Difference.Clear();
+        TEST_EXPECT(MatchesTrees(TEXT("trees"), Difference));
+        if (!Difference.IsEmpty())
+        {
+            LOG_ERROR("%s", *Difference);
+        }
+
+        // The tiles grid's 4096-voxel root tile and 128-voxel internal tile, and the sphere's level set with its background of the half width
+        FOpenVDBFile      File;
+        FOpenVDBTransform Transform;
+        FOpenVDBTree      Tree;
+        FString           Error;
+        TEST_EXPECT(File.Open(GetOpenVDBFixturePath(TEXT("trees.vdb")), Error));
+        const int32 Tiles  = File.GetGrids().FindWithPredicate([](const FOpenVDBGridInfo& Grid) { return Grid.Name == TEXT("tiles"); });
+        const int32 Sphere = File.GetGrids().FindWithPredicate([](const FOpenVDBGridInfo& Grid) { return Grid.Name == TEXT("sphere"); });
+        TEST_EXPECT(Tiles >= 0 && File.ReadGrid(Tiles, Transform, Tree, Error) && Tree.Tiles.Size() == 1 && Tree.Tiles[0].bActive && Tree.Tiles[0].Origin[0] == 4096);
+        TEST_EXPECT(Tree.ValueType == TEXT("float") && Tree.ValueSize == 4 && Tree.Log2Dims == TArray<int32>({ 5, 4, 3 }) && OpenVDB::GetTotalLog2Dim(Tree, 2) == 12);
+        TEST_EXPECT(Sphere >= 0 && File.ReadGrid(Sphere, Transform, Tree, Error) && Tree.Background.Size() == 4 && Transform.MapType == TEXT("UniformScaleMap"));
+        float Background = 0.0f;
+        Memory::Memcpy(&Background, Tree.Background.Data(), sizeof(Background));
+        TEST_EXPECT(Background == 1.5f && Transform.Matrix[0] == 0.5 && Transform.Matrix[15] == 1.0);
+    }
+
+    TEST_SECTION(TEXT("Maps Python can't make built here, a translation and a unitary map; a root tile counted; and refused by name: a map type and a grid type OpenVDB doesn't register, and a topology that runs past the buffers"));
+    {
+        FTestGrid Translated = { "translated", "Tree_float_5_4_3", "", {}, MakeTopology("TranslationMap", { 1.0, 2.0, 3.0 }) };
+        FTestGrid Unitary    = { "unitary", "Tree_float_5_4_3", "", {}, MakeTopology("UnitaryMap", { 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }) };
+        FTestGrid Unknown    = { "unknown", "Tree_float_5_4_3", "", {}, MakeTopology("CurvedMap", {}) };
+        FTestGrid Strings    = { "strings", "Tree_string_5_4_3", "", {}, MakeTopology("TranslationMap", { 0.0, 0.0, 0.0 }) };
+        FTestGrid Overrun    = { "overrun", "Tree_float_5_4_3", "", {}, MakeTopology("TranslationMap", { 0.0, 0.0, 0.0 }, 1000) };
+        FTestGrid Instance   = { "instance", "Tree_float_5_4_3", "translated", {}, MakeTopology("TranslationMap", { 9.0, 9.0, 9.0 }, 0) };
+        Instance.Topology.Resize(Instance.Topology.Size() - 16);
+        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/maps.vdb"), MakeVDB({}, { Translated, Unitary, Unknown, Strings, Overrun, Instance })));
+
+        FOpenVDBFile      File;
+        FOpenVDBTransform Transform;
+        FOpenVDBTree      Tree;
+        FString           Error;
+        TEST_EXPECT(File.Open(Root + TEXT("/maps.vdb"), Error));
+
+        double World[3];
+        TEST_EXPECT(File.ReadGrid(0, Transform, Tree, Error) && Transform.MapType == TEXT("TranslationMap"));
+        TransformPoint(Transform, { 1.0, 1.0, 1.0 }, World);
+        TEST_EXPECT(World[0] == 2.0 && World[1] == 3.0 && World[2] == 4.0);
+
+        int64 Count = 0;
+        int32 Min[3];
+        int32 Max[3];
+        OpenVDB::CountActiveVoxels(Tree, Count, Min, Max);
+        TEST_EXPECT(Count == 4096ll * 4096ll * 4096ll && Min[0] == 0 && Max[2] == 4095 && Tree.Nodes.IsEmpty());
+
+        TEST_EXPECT(File.ReadGrid(1, Transform, Tree, Error) && Transform.MapType == TEXT("UnitaryMap"));
+        TransformPoint(Transform, { 1.0, 0.0, 0.0 }, World);
+        TEST_EXPECT(World[0] == 0.0 && World[1] == 1.0 && World[2] == 0.0);
+
+        TEST_EXPECT(!File.ReadGrid(2, Transform, Tree, Error) && Error.Contains(TEXT("map type 'CurvedMap'")));
+        TEST_EXPECT(!File.ReadGrid(3, Transform, Tree, Error) && Error.Contains(TEXT("Tree_string_5_4_3")));
+        TEST_EXPECT(!File.ReadGrid(4, Transform, Tree, Error) && Error.Contains(TEXT("run past")));
+
+        // A grid sharing another's tree reads that grid's tree under its own transform
+        TEST_EXPECT(File.ReadGrid(5, Transform, Tree, Error) && Transform.Matrix[12] == 9.0 && Tree.Tiles.Size() == 1 && Tree.Tiles[0].bActive);
+
+        // Uncompressed values are stepped over by their size: a half float takes 2 bytes, a float 4
+        FTestGrid HalfTile  = { "half", "Tree_float_5_4_3_HalfFloat", "", {}, MakeTileTopology(true), OpenVDB::CompressActiveMask };
+        FTestGrid FloatTile = { "float", "Tree_float_5_4_3", "", {}, MakeTileTopology(false), OpenVDB::CompressActiveMask };
+        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/raw.vdb"), MakeVDB({}, { HalfTile, FloatTile })));
+        FOpenVDBFile Raw;
+        TEST_EXPECT(Raw.Open(Root + TEXT("/raw.vdb"), Error));
+        for (int32 Index = 0; Index < 2; ++Index)
+        {
+            TEST_EXPECT(Raw.ReadGrid(Index, Transform, Tree, Error) && Tree.Nodes.Size() == 1 && Tree.Nodes[0].Level == 2);
+            OpenVDB::CountActiveVoxels(Tree, Count, Min, Max);
+            TEST_EXPECT(Count == 128 * 128 * 128 && Max[0] == 127 && Max[2] == 127);
+        }
     }
 
     TEST_SECTION(TEXT("Metadata of every type OpenVDB registers, point indices as their integers, an unknown type kept by its size, and a grid without a name"));

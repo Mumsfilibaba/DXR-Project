@@ -55,6 +55,48 @@ struct FOpenVDBGridInfo
     uint64                   TransformOffset = 0;
 };
 
+// A grid's transform: OpenVDB's map type and the matrix taking index coordinates, as row vectors, to world space, its translation in the last
+// row, which every map read is: affine, unitary, scale, uniform scale, translation, scale-translate and uniform scale-translate
+struct FOpenVDBTransform
+{
+    FString MapType;
+    double  Matrix[16] = { 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 };
+};
+
+// A tile of a grid's root: its origin, its value as stored and whether it's active
+struct FOpenVDBRootTile
+{
+    int32         Origin[3] = { 0, 0, 0 };
+    TArray<uint8> Value;
+    bool          bActive = false;
+};
+
+// A node below a grid's root: its level, 0 for a leaf; its origin; its masks as 64-bit words, the child mask empty for a leaf, a bit per
+// child or value with x the slowest and z the fastest; an internal node's children by node index in its child mask's order; and where in the
+// file the values its masks don't hold lie, an internal node's within the topology
+struct FOpenVDBNode
+{
+    int32          Level     = 0;
+    int32          Origin[3] = { 0, 0, 0 };
+    TArray<uint64> ChildMask;
+    TArray<uint64> ValueMask;
+    TArray<int32>  Children;
+    uint64         ValuesOffset = 0;
+};
+
+// A grid's tree as its topology describes it: its value type and the bytes a value takes, its nodes' log2 sizes below the root top first, the
+// root's background, tiles and children by node index, and every node below the root
+struct FOpenVDBTree
+{
+    FString                  ValueType;
+    int32                    ValueSize = 0;
+    TArray<int32>            Log2Dims;
+    TArray<uint8>            Background;
+    TArray<FOpenVDBRootTile> Tiles;
+    TArray<int32>            RootChildren;
+    TArray<FOpenVDBNode>     Nodes;
+};
+
 struct SOURCEFORMATS_API OpenVDB
 {
     /** @brief The first and last file versions read: 222 brought the node mask compression every later file uses, and OpenVDB itself reads
@@ -91,6 +133,19 @@ struct SOURCEFORMATS_API OpenVDB
     /** @brief A grid type such as Tree_float_5_4_3 as its value type and the log2 sizes of its nodes below the root, top first; false for a
      *  type that doesn't name a tree */
     static bool ParseGridType(const FString& GridType, FString& OutValueType, TArray<int32>& OutLog2Dims);
+
+    /** @return Returns the bytes a value of a grid's value type takes, as OpenVDB registers them, or 0 for a type it doesn't */
+    NODISCARD static int32 GetValueSize(const FString& ValueType);
+
+    /** @return Returns whether a value type holds floating-point numbers, which a grid saved as half floats stores at half precision */
+    NODISCARD static bool IsRealValueType(const FString& ValueType);
+
+    /** @return Returns the log2 size of what a node at Level covers in voxels along an axis, a leaf's its own */
+    NODISCARD static int32 GetTotalLog2Dim(const FOpenVDBTree& Tree, int32 Level);
+
+    /** @brief The tree's active voxels, an active tile counted for every voxel it covers, and their bounds, inclusive and inverted for none,
+     *  as OpenVDB's activeVoxelCount and evalActiveVoxelBoundingBox give them */
+    static void CountActiveVoxels(const FOpenVDBTree& Tree, int64& OutCount, int32 (&OutMin)[3], int32 (&OutMax)[3]);
 };
 
 // An OpenVDB file: its header, its metadata and its grids' descriptors and metadata, read without the grids' trees
@@ -100,6 +155,10 @@ public:
     /** @brief Read the header, the file's metadata, and each grid's descriptor and metadata; false, saying why, for a file that isn't
      *  OpenVDB's, one of a version outside those read, or one cut short */
     bool Open(const FString& Filename, FString& OutError);
+
+    /** @brief Read a grid's transform and its tree's topology, a grid that shares another's tree reading that grid's; false for a frustum
+     *  map, a value type OpenVDB doesn't register, or a tree that runs past the grid's data */
+    bool ReadGrid(int32 Index, FOpenVDBTransform& OutTransform, FOpenVDBTree& OutTree, FString& OutError) const;
 
     NODISCARD FORCEINLINE uint32 GetFileVersion() const
     {

@@ -15,32 +15,16 @@ static FString GetDisplayName(const FString& UniqueName)
     return UniqueName.SubString(0, Separator) + TEXT("[") + UniqueName.SubString(Separator + 1, UniqueName.Length() - Separator - 1) + TEXT("]");
 }
 
-// A grid as the volume asset records it: its class and value type, and the voxel count and bounds OpenVDB's stats metadata gives; a grid
-// whose file has no stats has no count, and its bounds are inverted
-static FVolumeGridDesc MakeGridDesc(const FOpenVDBGridInfo& Grid)
+// A grid as the volume asset records it: its class, its value type, and its active voxels and their bounds counted from its tree, a grid
+// that shares another's tree counting that one
+static FVolumeGridDesc MakeGridDesc(const FOpenVDBGridInfo& Grid, const FOpenVDBTree& Tree)
 {
     FVolumeGridDesc Desc;
-    TArray<int32>   Log2Dims;
     Desc.Name      = Grid.Name;
     Desc.GridClass = OpenVDB::GetString(OpenVDB::FindMetadata(Grid.Metadata, TEXT("class")), FString(TEXT("unknown")));
+    Desc.ValueType = Tree.ValueType;
     Desc.bHalf     = Grid.bSaveFloatAsHalf;
-    Desc.NumVoxels = OpenVDB::GetInteger(OpenVDB::FindMetadata(Grid.Metadata, TEXT("file_voxel_count")), -1);
-    OpenVDB::ParseGridType(Grid.GridType, Desc.ValueType, Log2Dims);
-    Desc.ValueType = Desc.ValueType.IsEmpty() ? Grid.GridType : Desc.ValueType;
-
-    TArray<double> Min;
-    TArray<double> Max;
-    const FOpenVDBMetadata* MinValue = OpenVDB::FindMetadata(Grid.Metadata, TEXT("file_bbox_min"));
-    const FOpenVDBMetadata* MaxValue = OpenVDB::FindMetadata(Grid.Metadata, TEXT("file_bbox_max"));
-    if (MinValue && MaxValue && OpenVDB::GetNumbers(*MinValue, Min) && OpenVDB::GetNumbers(*MaxValue, Max) && Min.Size() == 3 && Max.Size() == 3)
-    {
-        for (int32 Axis = 0; Axis < 3; ++Axis)
-        {
-            Desc.BoundsMin[Axis] = static_cast<int32>(Min[Axis]);
-            Desc.BoundsMax[Axis] = static_cast<int32>(Max[Axis]);
-        }
-    }
-
+    OpenVDB::CountActiveVoxels(Tree, Desc.NumVoxels, Desc.BoundsMin, Desc.BoundsMax);
     return Desc;
 }
 
@@ -69,26 +53,21 @@ bool FVolumeAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedA
         return false;
     }
 
-    // A grid that shares another's tree shares its voxels, so it takes its count and bounds
+    // A grid that can't be read, such as one with a frustum transform, is left out with the reason; the rest are read whole
     const TArray<FOpenVDBGridInfo>& Grids = Source.GetGrids();
     TArray<FVolumeGridDesc>         Descs;
-    for (const FOpenVDBGridInfo& Grid : Grids)
+    for (int32 Index = 0; Index < Grids.Size(); ++Index)
     {
-        FVolumeGridDesc& Desc = Descs.Add(MakeGridDesc(Grid));
-        for (int32 Parent = 0; Parent < Grids.Size() && !Grid.InstanceParent.IsEmpty(); ++Parent)
+        FOpenVDBTransform Transform;
+        FOpenVDBTree      Tree;
+        if (!Source.ReadGrid(Index, Transform, Tree, Error))
         {
-            if (Grids[Parent].UniqueName == Grid.InstanceParent)
-            {
-                const FVolumeGridDesc Shared = MakeGridDesc(Grids[Parent]);
-                Desc.SharedWith = GetDisplayName(Grids[Parent].UniqueName);
-                Desc.NumVoxels  = Shared.NumVoxels;
-                for (int32 Axis = 0; Axis < 3; ++Axis)
-                {
-                    Desc.BoundsMin[Axis] = Shared.BoundsMin[Axis];
-                    Desc.BoundsMax[Axis] = Shared.BoundsMax[Axis];
-                }
-            }
+            Context.AddWarning(FString::Printf(TEXT("'%s' is left out: %s"), *GetDisplayName(Grids[Index].UniqueName), *Error));
+            continue;
         }
+
+        FVolumeGridDesc& Desc = Descs.Add(MakeGridDesc(Grids[Index], Tree));
+        Desc.SharedWith = Grids[Index].InstanceParent.IsEmpty() ? FString() : GetDisplayName(Grids[Index].InstanceParent);
     }
 
     FImportedAsset& Asset = OutAssets.Emplace();

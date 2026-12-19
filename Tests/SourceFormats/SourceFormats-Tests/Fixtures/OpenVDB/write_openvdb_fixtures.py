@@ -3,11 +3,16 @@
 #           vec4d), a "velocity" of float vectors, "flags" of bools, "counts" of int32, "big" of int64, "precise" of doubles, a copy of
 #           density sharing its tree, two grids named "dup", "half" saved with half floats, and an "empty" grid; the file's own metadata of
 #           a string, an int32, a double, a bool and a vec3d
+#   trees   a voxel at (1, 2, 3) under each map Python can make (uniform scale, uniform scale-translate, scale, scale-translate, affine,
+#           and a frustum); "tiles", filled over a 128-voxel internal tile, a whole 4096-voxel root tile and a box across nodes;
+#           "half_tiles", a 128-voxel tile and a leaf saved as half floats, whose few tile values Blosc stores raw; and a level-set sphere
+#           of radius 10 with leaves on both sides of its surface
 # Each JSON holds two readings of its file:
 #   "walk": the file read here by OpenVDB's layout: the header, the file's metadata with each value's type and bytes, and each grid's
 #       descriptor (unique name, type, instance parent and offsets), compression flags and metadata
 #   "openvdb": what OpenVDB reads: the file's metadata, and each grid's name, value type, class, half-float flag, the grid whose tree it
-#       shares, its active voxel count and bounds, and its metadata
+#       shares, its active voxel count and bounds, its leaf and non-leaf node counts (the root among them), its metadata, and where its
+#       transform takes the index points (0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1) and (3, -5, 7), but for a frustum
 # Run with Blender's Python: <Blender>/5.2/python/bin/python.exe -I write_openvdb_fixtures.py <fixture folder>
 import json
 import os
@@ -71,8 +76,11 @@ def read_openvdb(path):
     for grid in loaded:
         box = grid.evalActiveVoxelBoundingBox()
         shares = [other.name for other in loaded if other is not grid and grid.sharesWith(other)]
+        frustum = 'frustum' in grid.name
+        points = [] if frustum else [list(grid.transform.indexToWorld(p)) for p in ((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (3, -5, 7))]
         grids.append({'name': grid.name, 'value_type': grid.valueTypeName, 'class': str(grid.gridClass), 'half': grid.saveFloatAsHalf,
                       'shares_with': shares, 'active_voxels': grid.activeVoxelCount(), 'bbox': [list(box[0]), list(box[1])],
+                      'leaves': grid.leafCount(), 'non_leaves': grid.nonLeafCount(), 'world_points': points,
                       'metadata': {key: plain(value) for key, value in grid.metadata.items()}})
     return {'metadata': {key: plain(value) for key, value in file_metadata.items()}, 'grids': grids}
 
@@ -121,9 +129,45 @@ def write_grids(folder):
     return path
 
 
+def write_trees(folder):
+    def voxel(name, transform):
+        grid = fill(vdb.FloatGrid(0.0), [((1, 2, 3), 1.0)])
+        grid.name = name
+        grid.transform = transform
+        return grid
+
+    def made(voxel_size, *steps):
+        transform = vdb.createLinearTransform(voxelSize=voxel_size)
+        for step, argument in steps:
+            getattr(transform, step)(*argument)
+        return transform
+
+    grids = [voxel('uniform', made(0.5)),
+             voxel('uniform_translate', made(0.5, ('postTranslate', ((1.0, 2.0, 3.0),)))),
+             voxel('scale', made(1.0, ('postScale', ((1.0, 2.0, 3.0),)))),
+             voxel('scale_translate', made(1.0, ('postScale', ((1.0, 2.0, 3.0),)), ('postTranslate', ((4.0, 5.0, 6.0),)))),
+             voxel('affine', made(0.5, ('postRotate', (0.5, vdb.Axis.Y)), ('postTranslate', ((1.0, 0.0, 0.0),)))),
+             voxel('frustum', vdb.createFrustumTransform(xyzMin=(0, 0, 0), xyzMax=(10, 10, 10), taper=0.5, depth=20.0))]
+    tiles = vdb.FloatGrid(0.0)
+    tiles.name = 'tiles'
+    tiles.fill((0, 0, 0), (127, 127, 127), 2.0, True)
+    tiles.fill((4096, 0, 0), (8191, 4095, 4095), 3.0, True)
+    tiles.fill((-10, -10, -10), (20, 30, 40), 4.0, True)
+    half_tiles = vdb.FloatGrid(0.0)
+    half_tiles.name = 'half_tiles'
+    half_tiles.fill((0, 0, 0), (127, 127, 127), 2.0, True)
+    half_tiles.fill((200, 0, 0), (200, 0, 0), 5.0, True)
+    half_tiles.saveFloatAsHalf = True
+    sphere = vdb.createLevelSetSphere(radius=10.0, center=(1.0, 2.0, 3.0), voxelSize=0.5, halfWidth=3.0)
+    sphere.name = 'sphere'
+    path = os.path.join(folder, 'trees.vdb')
+    vdb.write(path, grids=grids + [tiles, half_tiles, sphere])
+    return path
+
+
 if __name__ == '__main__':
     folder = sys.argv[1]
-    for path in (write_grids(folder),):
+    for path in (write_grids(folder), write_trees(folder)):
         with open(os.path.splitext(path)[0] + '.json', 'w') as file:
             json.dump({'walk': walk(path), 'openvdb': read_openvdb(path)}, file, indent=1)
     print('DONE')

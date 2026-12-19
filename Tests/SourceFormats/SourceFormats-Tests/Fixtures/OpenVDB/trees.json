@@ -1,0 +1,1006 @@
+{
+ "walk": {
+  "magic": 1447313952,
+  "file_version": 225,
+  "library_version": [
+   13,
+   0
+  ],
+  "has_grid_offsets": 1,
+  "uuid": "6BD180DE-82B6-442E-0CB7-20702CFF2EBC",
+  "metadata": [],
+  "grids": [
+   {
+    "unique_name": "uniform",
+    "type": "Tree_float_5_4_3",
+    "instance_parent": "",
+    "grid_offset": 124,
+    "block_offset": 9940,
+    "end_offset": 10033,
+    "compression": 6,
+    "metadata": [
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "010000000200000003000000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "010000000200000003000000"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "626c6f7363202b206163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "010000000000000000000000001c00000000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "50b1040000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "0100000000000000"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "756e69666f726d"
+     }
+    ]
+   },
+   {
+    "unique_name": "uniform_translate",
+    "type": "Tree_float_5_4_3",
+    "instance_parent": "",
+    "grid_offset": 10102,
+    "block_offset": 19961,
+    "end_offset": 20054,
+    "compression": 6,
+    "metadata": [
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "010000000200000003000000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "010000000200000003000000"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "626c6f7363202b206163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "010000000000000000000000001c00000000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "50b1040000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "0100000000000000"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "756e69666f726d5f7472616e736c617465"
+     }
+    ]
+   },
+   {
+    "unique_name": "scale",
+    "type": "Tree_float_5_4_3",
+    "instance_parent": "",
+    "grid_offset": 20111,
+    "block_offset": 29918,
+    "end_offset": 30011,
+    "compression": 6,
+    "metadata": [
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "010000000200000003000000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "010000000200000003000000"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "626c6f7363202b206163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "010000000000000000000000001c00000000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "50b1040000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "0100000000000000"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "7363616c65"
+     }
+    ]
+   },
+   {
+    "unique_name": "scale_translate",
+    "type": "Tree_float_5_4_3",
+    "instance_parent": "",
+    "grid_offset": 30078,
+    "block_offset": 39928,
+    "end_offset": 40021,
+    "compression": 6,
+    "metadata": [
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "010000000200000003000000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "010000000200000003000000"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "626c6f7363202b206163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "010000000000000000000000001c00000000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "50b1040000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "0100000000000000"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "7363616c655f7472616e736c617465"
+     }
+    ]
+   },
+   {
+    "unique_name": "affine",
+    "type": "Tree_float_5_4_3",
+    "instance_parent": "",
+    "grid_offset": 40079,
+    "block_offset": 49896,
+    "end_offset": 49989,
+    "compression": 6,
+    "metadata": [
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "010000000200000003000000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "010000000200000003000000"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "626c6f7363202b206163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "010000000000000000000000001c00000000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "50b1040000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "0100000000000000"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "616666696e65"
+     }
+    ]
+   },
+   {
+    "unique_name": "frustum",
+    "type": "Tree_float_5_4_3",
+    "instance_parent": "",
+    "grid_offset": 50048,
+    "block_offset": 59953,
+    "end_offset": 60046,
+    "compression": 6,
+    "metadata": [
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "010000000200000003000000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "010000000200000003000000"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "626c6f7363202b206163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "010000000000000000000000001c00000000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "50b1040000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "0100000000000000"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "6672757374756d"
+     }
+    ]
+   },
+   {
+    "unique_name": "tiles",
+    "type": "Tree_float_5_4_3",
+    "instance_parent": "",
+    "grid_offset": 60103,
+    "block_offset": 146135,
+    "end_offset": 171173,
+    "compression": 6,
+    "metadata": [
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "ff1f0000ff0f0000ff0f0000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "f6fffffff6fffffff6ffffff"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "626c6f7363202b206163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "a80000002300000002013104a8000000a800000023000000140000000b0000001f0001008f500000000000de000000020121044005000040050000de000000140000009600000071380035003500580400000600040200112810000f02000100220000060002040013883a00000e001f5c34000608020000400002020011507c00003800040200000e00002c00020600116820000a5600021a0004020000300004020015404600004800022200063e00000a000c040011600200156c020011a810000a12001561020015640a000c0c00c06f006f006f006f006f008b000c0000001f000100ff385000000000000c0000001f000100ff385000000000000c0000001f000100ff38500000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "98a42a0000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "f294200010000000"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "74696c6573"
+     }
+    ]
+   },
+   {
+    "unique_name": "half_tiles",
+    "type": "Tree_float_5_4_3_HalfFloat",
+    "instance_parent": "",
+    "grid_offset": 171245,
+    "block_offset": 181081,
+    "end_offset": 181172,
+    "compression": 6,
+    "metadata": [
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "c80000007f0000007f000000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "000000000000000000000000"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "626c6f7363202b206163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "010000000000000000000000001a00000000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "50b1040000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "0100200000000000"
+     },
+     {
+      "name": "is_saved_as_half_float",
+      "type": "bool",
+      "bytes": "01"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "68616c665f74696c6573"
+     }
+    ]
+   },
+   {
+    "unique_name": "sphere",
+    "type": "Tree_float_5_4_3",
+    "instance_parent": "",
+    "grid_offset": 181230,
+    "block_offset": 270179,
+    "end_offset": 386373,
+    "compression": 6,
+    "metadata": [
+     {
+      "name": "class",
+      "type": "string",
+      "bytes": "6c6576656c20736574"
+     },
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "180000001a0000001c000000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "ecffffffeefffffff0ffffff"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "626c6f7363202b206163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "aa000000a300000002013104aa000000a8000000a3000000180000009d00000081000000800003030001000300060071000101030001031300420103010015009100000103030103000028001000160013002000011a00002f0001360011012d0010031f000007002101003600001000001900006500013c00004b001001310001270000500011031800000200007d00000800006b00e001030300030103000103000000000200000000007202000002012104500500005005000072020000140000005401000098001c00c6005700b0003000f20063009b00d4002100ae003400a2004d00df00f700c000bf0044000c00ba0081004300110024002c0038006a005100c500a7004d009d00c10028004b0098003c00970059005e00b1007c00e100aa009c007800110044003000240099002e00e700c3007f004c00100058000300cc003a0028001c00fd0082001c00af00bd000700aa00cf004000e9007400240068004700b6004c00bb001c008800a500bf0053009b006800600055001300ff00a50006004c009700b400900058007600a800fc008400e400ca007200d7007400400078008a009c00400028002a003e008800c7006900bc00830014001800f900ca00480038001700a50084008d00ec00d700e4002d00d5006f00f100680088003200d8004c005900c00048009000c900bb0020006a00c90020001100be00b7003c00af002c0042007700fc0074001d006400bb008e005c003800e2000000900000000001000100050900f1010005000400010002000100000003000306003104000424003100000420000029001304240011023000003c00000a00001800044c00350200020600000200005600002200005000003000310400036600001a00026800002000000200001200006e00000800021000000200003000002800000a0000200011024a00066200310500057200042000004200061400022c0000500002200000c000002000061400003a0000b400020200001000040601002a00023600005000008400005c00005200000c00001400023400a0000000000000000000000c0000001f000100ff3c5000000000000c0000001f000100ff3c500000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "58b52a0000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "2e76000000000000"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "737068657265"
+     }
+    ]
+   }
+  ],
+  "size": 386373
+ },
+ "openvdb": {
+  "metadata": {},
+  "grids": [
+   {
+    "name": "affine",
+    "value_type": "float",
+    "class": "unknown",
+    "half": false,
+    "shares_with": [],
+    "active_voxels": 1,
+    "bbox": [
+     [
+      1,
+      2,
+      3
+     ],
+     [
+      1,
+      2,
+      3
+     ]
+    ],
+    "leaves": 1,
+    "non_leaves": 3,
+    "world_points": [
+     [
+      1.0,
+      0.0,
+      0.0
+     ],
+     [
+      1.4387912809451864,
+      0.0,
+      -0.2397127693021015
+     ],
+     [
+      1.0,
+      0.5,
+      0.0
+     ],
+     [
+      1.2397127693021015,
+      0.0,
+      0.4387912809451864
+     ],
+     [
+      3.9943632279502697,
+      -2.5,
+      2.35240065871
+     ]
+    ],
+    "metadata": {
+     "file_bbox_max": [
+      1,
+      2,
+      3
+     ],
+     "file_bbox_min": [
+      1,
+      2,
+      3
+     ],
+     "file_compression": "blosc + active values",
+     "file_mem_bytes": 307536,
+     "file_voxel_count": 1,
+     "name": "affine"
+    }
+   },
+   {
+    "name": "frustum",
+    "value_type": "float",
+    "class": "unknown",
+    "half": false,
+    "shares_with": [],
+    "active_voxels": 1,
+    "bbox": [
+     [
+      1,
+      2,
+      3
+     ],
+     [
+      1,
+      2,
+      3
+     ]
+    ],
+    "leaves": 1,
+    "non_leaves": 3,
+    "world_points": [],
+    "metadata": {
+     "file_bbox_max": [
+      1,
+      2,
+      3
+     ],
+     "file_bbox_min": [
+      1,
+      2,
+      3
+     ],
+     "file_compression": "blosc + active values",
+     "file_mem_bytes": 307536,
+     "file_voxel_count": 1,
+     "name": "frustum"
+    }
+   },
+   {
+    "name": "half_tiles",
+    "value_type": "float",
+    "class": "unknown",
+    "half": true,
+    "shares_with": [],
+    "active_voxels": 2097153,
+    "bbox": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      200,
+      127,
+      127
+     ]
+    ],
+    "leaves": 1,
+    "non_leaves": 3,
+    "world_points": [
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      1.0
+     ],
+     [
+      3.0,
+      -5.0,
+      7.0
+     ]
+    ],
+    "metadata": {
+     "file_bbox_max": [
+      200,
+      127,
+      127
+     ],
+     "file_bbox_min": [
+      0,
+      0,
+      0
+     ],
+     "file_compression": "blosc + active values",
+     "file_mem_bytes": 307536,
+     "file_voxel_count": 2097153,
+     "is_saved_as_half_float": true,
+     "name": "half_tiles"
+    }
+   },
+   {
+    "name": "scale",
+    "value_type": "float",
+    "class": "unknown",
+    "half": false,
+    "shares_with": [],
+    "active_voxels": 1,
+    "bbox": [
+     [
+      1,
+      2,
+      3
+     ],
+     [
+      1,
+      2,
+      3
+     ]
+    ],
+    "leaves": 1,
+    "non_leaves": 3,
+    "world_points": [
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      2.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      3.0
+     ],
+     [
+      3.0,
+      -10.0,
+      21.0
+     ]
+    ],
+    "metadata": {
+     "file_bbox_max": [
+      1,
+      2,
+      3
+     ],
+     "file_bbox_min": [
+      1,
+      2,
+      3
+     ],
+     "file_compression": "blosc + active values",
+     "file_mem_bytes": 307536,
+     "file_voxel_count": 1,
+     "name": "scale"
+    }
+   },
+   {
+    "name": "scale_translate",
+    "value_type": "float",
+    "class": "unknown",
+    "half": false,
+    "shares_with": [],
+    "active_voxels": 1,
+    "bbox": [
+     [
+      1,
+      2,
+      3
+     ],
+     [
+      1,
+      2,
+      3
+     ]
+    ],
+    "leaves": 1,
+    "non_leaves": 3,
+    "world_points": [
+     [
+      4.0,
+      5.0,
+      6.0
+     ],
+     [
+      5.0,
+      5.0,
+      6.0
+     ],
+     [
+      4.0,
+      7.0,
+      6.0
+     ],
+     [
+      4.0,
+      5.0,
+      9.0
+     ],
+     [
+      7.0,
+      -5.0,
+      27.0
+     ]
+    ],
+    "metadata": {
+     "file_bbox_max": [
+      1,
+      2,
+      3
+     ],
+     "file_bbox_min": [
+      1,
+      2,
+      3
+     ],
+     "file_compression": "blosc + active values",
+     "file_mem_bytes": 307536,
+     "file_voxel_count": 1,
+     "name": "scale_translate"
+    }
+   },
+   {
+    "name": "sphere",
+    "value_type": "float",
+    "class": "level set",
+    "half": false,
+    "shares_with": [],
+    "active_voxels": 30254,
+    "bbox": [
+     [
+      -20,
+      -18,
+      -16
+     ],
+     [
+      24,
+      26,
+      28
+     ]
+    ],
+    "leaves": 170,
+    "non_leaves": 17,
+    "world_points": [
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      0.5,
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.5,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.5
+     ],
+     [
+      1.5,
+      -2.5,
+      3.5
+     ]
+    ],
+    "metadata": {
+     "class": "level set",
+     "file_bbox_max": [
+      24,
+      26,
+      28
+     ],
+     "file_bbox_min": [
+      -20,
+      -18,
+      -16
+     ],
+     "file_compression": "blosc + active values",
+     "file_mem_bytes": 2798936,
+     "file_voxel_count": 30254,
+     "name": "sphere"
+    }
+   },
+   {
+    "name": "tiles",
+    "value_type": "float",
+    "class": "unknown",
+    "half": false,
+    "shares_with": [],
+    "active_voxels": 68721612018,
+    "bbox": [
+     [
+      -10,
+      -10,
+      -10
+     ],
+     [
+      8191,
+      4095,
+      4095
+     ]
+    ],
+    "leaves": 168,
+    "non_leaves": 17,
+    "world_points": [
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      1.0
+     ],
+     [
+      3.0,
+      -5.0,
+      7.0
+     ]
+    ],
+    "metadata": {
+     "file_bbox_max": [
+      8191,
+      4095,
+      4095
+     ],
+     "file_bbox_min": [
+      -10,
+      -10,
+      -10
+     ],
+     "file_compression": "blosc + active values",
+     "file_mem_bytes": 2794648,
+     "file_voxel_count": 68721612018,
+     "name": "tiles"
+    }
+   },
+   {
+    "name": "uniform",
+    "value_type": "float",
+    "class": "unknown",
+    "half": false,
+    "shares_with": [],
+    "active_voxels": 1,
+    "bbox": [
+     [
+      1,
+      2,
+      3
+     ],
+     [
+      1,
+      2,
+      3
+     ]
+    ],
+    "leaves": 1,
+    "non_leaves": 3,
+    "world_points": [
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      0.5,
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.5,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.5
+     ],
+     [
+      1.5,
+      -2.5,
+      3.5
+     ]
+    ],
+    "metadata": {
+     "file_bbox_max": [
+      1,
+      2,
+      3
+     ],
+     "file_bbox_min": [
+      1,
+      2,
+      3
+     ],
+     "file_compression": "blosc + active values",
+     "file_mem_bytes": 307536,
+     "file_voxel_count": 1,
+     "name": "uniform"
+    }
+   },
+   {
+    "name": "uniform_translate",
+    "value_type": "float",
+    "class": "unknown",
+    "half": false,
+    "shares_with": [],
+    "active_voxels": 1,
+    "bbox": [
+     [
+      1,
+      2,
+      3
+     ],
+     [
+      1,
+      2,
+      3
+     ]
+    ],
+    "leaves": 1,
+    "non_leaves": 3,
+    "world_points": [
+     [
+      1.0,
+      2.0,
+      3.0
+     ],
+     [
+      1.5,
+      2.0,
+      3.0
+     ],
+     [
+      1.0,
+      2.5,
+      3.0
+     ],
+     [
+      1.0,
+      2.0,
+      3.5
+     ],
+     [
+      2.5,
+      -0.5,
+      6.5
+     ]
+    ],
+    "metadata": {
+     "file_bbox_max": [
+      1,
+      2,
+      3
+     ],
+     "file_bbox_min": [
+      1,
+      2,
+      3
+     ],
+     "file_compression": "blosc + active values",
+     "file_mem_bytes": 307536,
+     "file_voxel_count": 1,
+     "name": "uniform_translate"
+    }
+   }
+  ]
+ }
+}
