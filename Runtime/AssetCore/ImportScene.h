@@ -319,6 +319,10 @@ struct ASSETCORE_API ImportScenes
      *  ones; OutCorners gets three corner numbers, counted within the face, per triangle */
     static void TriangulatePolygon(const TArray<double>& Points, const int32* FacePoints, int32 NumCorners, TArray<int32>& OutCorners);
 
+    /** @brief A frame of triangles as the engine's mesh: a submesh per slot, each with its own vertices welded where position, normal and UV
+     *  all match. Normals are taken as they are, and tangents are left to the caller, who may still mirror the mesh */
+    NODISCARD static FMeshData MakeMesh(const FString& Name, const FGeometryCacheSourceFrame& Frame, int32 NumSlots);
+
     /** @return Returns the node's transform relative to the scene: its local transform followed by its parents' */
     NODISCARD static FMatrix4 GetWorldTransform(const FImportScene& Scene, int32 NodeIndex);
 

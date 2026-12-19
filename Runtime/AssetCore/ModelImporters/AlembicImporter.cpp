@@ -173,7 +173,7 @@ static void TriangulateSurface(const FAlembicSurface& Surface, const FAlembicSpa
 }
 
 // A frame in the engine's space from a surface and its triangles: points scaled and mirrored, one face per triangle, normals as written or
-// weighted by the triangles' areas around each point, UVs with V turned so 0 is the top, velocities scaled and mirrored
+// weighted by the triangles' areas around each point and then normalized, UVs with V turned so 0 is the top, velocities scaled and mirrored
 static void BuildFrame(const FAlembicSurface& Surface, const TArray<int32>& Corners, const TArray<int32>& Faces, const FAlembicSpace& Space, double Time, FGeometryCacheSourceFrame& OutFrame)
 {
     OutFrame = FGeometryCacheSourceFrame();
@@ -234,6 +234,15 @@ static void BuildFrame(const FAlembicSurface& Surface, const TArray<int32>& Corn
         OutFrame.NormalIndices = OutFrame.FaceIndices;
     }
 
+    for (int32 Value = 0; Value * 3 < OutFrame.Normals.Size(); ++Value)
+    {
+        float* const   Normal     = OutFrame.Normals.Data() + Value * 3;
+        const FVector3 Normalized = FVector3(Normal[0], Normal[1], Normal[2]).GetNormalized();
+        Normal[0] = Normalized.X;
+        Normal[1] = Normalized.Y;
+        Normal[2] = Normalized.Z;
+    }
+
     if (!Surface.UVIndices.IsEmpty())
     {
         for (int32 Value = 0; Value * 2 < Surface.UVs.Size(); ++Value)
@@ -253,63 +262,6 @@ static void BuildFrame(const FAlembicSurface& Surface, const TArray<int32>& Corn
     {
         Space.Convert(Surface.Velocities.Data() + Point * 3, OutFrame.Velocities.Data() + Point * 3, true);
     }
-}
-
-// A frame as the engine's mesh: a submesh per slot, each with its own vertices welded where every attribute matches
-static FMeshData MakeMesh(const FString& Name, const FGeometryCacheSourceFrame& Frame, int32 NumSlots)
-{
-    FMeshData Mesh;
-    Mesh.Name = Name;
-    for (int32 Slot = 0; Slot < Math::Max(NumSlots, 1); ++Slot)
-    {
-        FSubMesh SubMesh;
-        SubMesh.BaseVertex    = static_cast<uint32>(Mesh.Vertices.Size());
-        SubMesh.StartIndex    = static_cast<uint32>(Mesh.Indices.Size());
-        SubMesh.MaterialIndex = Slot;
-
-        TMap<FSourceVertex, uint32> Welded;
-        for (int32 Triangle = 0; Triangle < Frame.FaceCounts.Size(); ++Triangle)
-        {
-            if ((Frame.FaceSlots.IsEmpty() ? 0 : Frame.FaceSlots[Triangle]) != Slot)
-            {
-                continue;
-            }
-
-            for (int32 Corner = Triangle * 3; Corner < Triangle * 3 + 3; ++Corner)
-            {
-                const float* Position = Frame.Positions.Data() + Frame.FaceIndices[Corner] * 3;
-                const float* Normal   = Frame.Normals.Data() + Frame.NormalIndices[Corner] * 3;
-                FSourceVertex Vertex;
-                Vertex.Position = FVector3(Position[0], Position[1], Position[2]);
-                Vertex.Normal   = FVector3(Normal[0], Normal[1], Normal[2]).GetNormalized();
-                if (!Frame.UVIndices.IsEmpty())
-                {
-                    Vertex.TexCoord = FVector2(Frame.UVs[Frame.UVIndices[Corner] * 2], Frame.UVs[Frame.UVIndices[Corner] * 2 + 1]);
-                }
-
-                if (const uint32* Existing = Welded.Find(Vertex))
-                {
-                    Mesh.Indices.Add(*Existing);
-                    continue;
-                }
-
-                const uint32 Index = static_cast<uint32>(Mesh.Vertices.Size());
-                Welded.Add(Vertex, Index);
-                Mesh.Vertices.Add(Vertex);
-                Mesh.Indices.Add(Index);
-            }
-        }
-
-        SubMesh.VertexCount = static_cast<uint32>(Mesh.Vertices.Size()) - SubMesh.BaseVertex;
-        SubMesh.IndexCount  = static_cast<uint32>(Mesh.Indices.Size()) - SubMesh.StartIndex;
-        if (SubMesh.IndexCount > 0)
-        {
-            Mesh.SubMeshes.Add(SubMesh);
-        }
-    }
-
-    Mesh.CalculateTangents();
-    return Mesh;
 }
 
 // A geometry object's surface at a sample, in the source's space: a polygon mesh, a SubD refined or as its cage, or a NURBS patch
@@ -676,7 +628,9 @@ private:
         }
 
         const int32 MeshIndex = Scene.Meshes.Size();
-        Scene.Meshes.Add(MakeMesh(Archive->GetObjectAt(Object).Name, Frame, SlotNames.Size()));
+        FMeshData Mesh = ImportScenes::MakeMesh(Archive->GetObjectAt(Object).Name, Frame, SlotNames.Size());
+        Mesh.CalculateTangents();
+        Scene.Meshes.Add(::Move(Mesh));
 
         TArray<int32> Materials;
         for (int32 Slot = 0; Slot < SlotNames.Size(); ++Slot)

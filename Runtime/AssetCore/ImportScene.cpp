@@ -1,3 +1,5 @@
+#include "Core/Containers/Map.h"
+#include "Core/Math/Math.h"
 #include "AssetCore/ImportScene.h"
 
 #include <cmath>
@@ -191,4 +193,59 @@ void ImportScenes::TriangulatePolygon(const TArray<double>& Points, const int32*
         OutCorners.Add(Remaining[Index]);
         OutCorners.Add(Remaining[Index + 1]);
     }
+}
+
+FMeshData ImportScenes::MakeMesh(const FString& Name, const FGeometryCacheSourceFrame& Frame, int32 NumSlots)
+{
+    FMeshData Mesh;
+    Mesh.Name = Name;
+    for (int32 Slot = 0; Slot < Math::Max(NumSlots, 1); ++Slot)
+    {
+        FSubMesh SubMesh;
+        SubMesh.BaseVertex    = static_cast<uint32>(Mesh.Vertices.Size());
+        SubMesh.StartIndex    = static_cast<uint32>(Mesh.Indices.Size());
+        SubMesh.MaterialIndex = Slot;
+
+        TMap<FSourceVertex, uint32> Welded;
+        for (int32 Triangle = 0; Triangle < Frame.FaceCounts.Size(); ++Triangle)
+        {
+            if ((Frame.FaceSlots.IsEmpty() ? 0 : Frame.FaceSlots[Triangle]) != Slot)
+            {
+                continue;
+            }
+
+            for (int32 Corner = Triangle * 3; Corner < Triangle * 3 + 3; ++Corner)
+            {
+                const float* Position = Frame.Positions.Data() + Frame.FaceIndices[Corner] * 3;
+                const float* Normal   = Frame.Normals.Data() + Frame.NormalIndices[Corner] * 3;
+                FSourceVertex Vertex;
+                Vertex.Position = FVector3(Position[0], Position[1], Position[2]);
+                Vertex.Normal   = FVector3(Normal[0], Normal[1], Normal[2]);
+                if (!Frame.UVIndices.IsEmpty())
+                {
+                    Vertex.TexCoord = FVector2(Frame.UVs[Frame.UVIndices[Corner] * 2], Frame.UVs[Frame.UVIndices[Corner] * 2 + 1]);
+                }
+
+                if (const uint32* Existing = Welded.Find(Vertex))
+                {
+                    Mesh.Indices.Add(*Existing);
+                    continue;
+                }
+
+                const uint32 Index = static_cast<uint32>(Mesh.Vertices.Size());
+                Welded.Add(Vertex, Index);
+                Mesh.Vertices.Add(Vertex);
+                Mesh.Indices.Add(Index);
+            }
+        }
+
+        SubMesh.VertexCount = static_cast<uint32>(Mesh.Vertices.Size()) - SubMesh.BaseVertex;
+        SubMesh.IndexCount  = static_cast<uint32>(Mesh.Indices.Size()) - SubMesh.StartIndex;
+        if (SubMesh.IndexCount > 0)
+        {
+            Mesh.SubMeshes.Add(SubMesh);
+        }
+    }
+
+    return Mesh;
 }

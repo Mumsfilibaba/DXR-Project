@@ -3,6 +3,7 @@
 #include <AssetCore/AssetFile.h>
 #include <AssetCore/AssetImporter.h>
 #include <AssetCore/AssetMetadata.h>
+#include <AssetCore/GeometryCacheAsset.h>
 #include <AssetCore/InstanceListAsset.h>
 #include <AssetCore/MaterialAsset.h>
 #include <AssetCore/ModelAssetFactory.h>
@@ -43,6 +44,109 @@ static bool WritePng(const FString& Filename)
 static bool IsNear(float Value, float Expected)
 {
     return Math::Abs(Value - Expected) < 1.0e-4f;
+}
+
+// A cache frame against Blender's evaluation of the mesh in its Z-up space: its points in order, turned Y-up; a triangle for each of a face's
+// corners past two; each of Blender's face corners, its point, normal and UV with V flipped, among the frame's corners and each of the frame's
+// among Blender's; and every triangle facing the way its normals do
+static bool MatchesBlenderFrame(const FGeometryCacheSourceFrame& Frame, const FJsonValue& Reference)
+{
+    const FJsonValue* Points  = Reference.Find(TEXT("points"));
+    const FJsonValue* Counts  = Reference.Find(TEXT("counts"));
+    const FJsonValue* Indices = Reference.Find(TEXT("indices"));
+    const FJsonValue* Normals = Reference.Find(TEXT("normals"));
+    const FJsonValue* UVs     = Reference.Find(TEXT("uvs"));
+    if (!Points || !Counts || !Indices || !Normals || !UVs || Frame.Positions.Size() != Points->Num() || Frame.UVIndices.Size() != Frame.FaceIndices.Size())
+    {
+        return false;
+    }
+
+    const auto GetFloat = [](const FJsonValue& Values, int32 Index)
+    {
+        return static_cast<float>(Values[Index].GetDoubleOr(0.0));
+    };
+
+    for (int32 Point = 0; Point * 3 < Points->Num(); ++Point)
+    {
+        if (!IsNear(Frame.Positions[Point * 3], GetFloat(*Points, Point * 3)) || !IsNear(Frame.Positions[Point * 3 + 1], GetFloat(*Points, Point * 3 + 2)) ||
+            !IsNear(Frame.Positions[Point * 3 + 2], -GetFloat(*Points, Point * 3 + 1)))
+        {
+            return false;
+        }
+    }
+
+    int32 NumTriangles = 0;
+    for (int32 Face = 0; Face < Counts->Num(); ++Face)
+    {
+        NumTriangles += static_cast<int32>((*Counts)[Face].GetInt64Or(0)) - 2;
+    }
+
+    if (Frame.FaceCounts.Size() != NumTriangles)
+    {
+        return false;
+    }
+
+    struct FCorner
+    {
+        int32    Point;
+        FVector3 Normal;
+        FVector2 TexCoord;
+    };
+
+    TArray<FCorner> BlenderCorners;
+    for (int32 Corner = 0; Corner < Indices->Num(); ++Corner)
+    {
+        const FVector3 Normal(GetFloat(*Normals, Corner * 3), GetFloat(*Normals, Corner * 3 + 2), -GetFloat(*Normals, Corner * 3 + 1));
+        BlenderCorners.Add({ static_cast<int32>((*Indices)[Corner].GetInt64Or(-1)), Normal, FVector2(GetFloat(*UVs, Corner * 2), 1.0f - GetFloat(*UVs, Corner * 2 + 1)) });
+    }
+
+    TArray<FCorner> FrameCorners;
+    for (int32 Corner = 0; Corner < Frame.FaceIndices.Size(); ++Corner)
+    {
+        const float* Normal   = Frame.Normals.Data() + Frame.NormalIndices[Corner] * 3;
+        const float* TexCoord = Frame.UVs.Data() + Frame.UVIndices[Corner] * 2;
+        FrameCorners.Add({ Frame.FaceIndices[Corner], FVector3(Normal[0], Normal[1], Normal[2]), FVector2(TexCoord[0], TexCoord[1]) });
+    }
+
+    const auto Contains = [](const TArray<FCorner>& Corners, const FCorner& Wanted)
+    {
+        return Corners.ContainsWithPredicate([&Wanted](const FCorner& Corner)
+        {
+            return Corner.Point == Wanted.Point && IsNear(Corner.Normal.X, Wanted.Normal.X) && IsNear(Corner.Normal.Y, Wanted.Normal.Y) && IsNear(Corner.Normal.Z, Wanted.Normal.Z) &&
+                   IsNear(Corner.TexCoord.X, Wanted.TexCoord.X) && IsNear(Corner.TexCoord.Y, Wanted.TexCoord.Y);
+        });
+    };
+
+    for (const FCorner& Corner : BlenderCorners)
+    {
+        if (!Contains(FrameCorners, Corner))
+        {
+            return false;
+        }
+    }
+
+    for (const FCorner& Corner : FrameCorners)
+    {
+        if (!Contains(BlenderCorners, Corner))
+        {
+            return false;
+        }
+    }
+
+    for (int32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
+    {
+        const FCorner& First = FrameCorners[Triangle * 3];
+        const float*   A     = Frame.Positions.Data() + First.Point * 3;
+        const float*   B     = Frame.Positions.Data() + FrameCorners[Triangle * 3 + 1].Point * 3;
+        const float*   C     = Frame.Positions.Data() + FrameCorners[Triangle * 3 + 2].Point * 3;
+        const FVector3 Cross = FVector3(B[0] - A[0], B[1] - A[1], B[2] - A[2]).CrossProduct(FVector3(C[0] - A[0], C[1] - A[1], C[2] - A[2]));
+        if (Cross.DotProduct(First.Normal) <= 0.0f)
+        {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 static int32 FindNode(const FImportScene& Scene, const CHAR_T* Name)
@@ -1462,6 +1566,7 @@ def Xform "Still"
             20: [(0, 0, 1), (1, 0, 1), (0, 1, 1)],
         }
         uniform token subdivisionScheme = "none"
+        vector3f[] velocities = [(0, 0, 3), (0, 0, 3), (0, 0, 3)]
     }
 }
 )"))));
@@ -1483,7 +1588,33 @@ def Xform "Still"
             TEST_EXPECT(Animation.AnimatedNodes.Size() == 2 && Animation.AnimatedNodes.Contains(FString(TEXT("Door"))) && Animation.AnimatedNodes.Contains(FString(TEXT("Fan"))));
         }
 
-        TEST_EXPECT(HasWarning(Scene, TEXT("animates 2 transforms")) && HasWarning(Scene, TEXT("1 meshes whose points change over time")));
+        TEST_EXPECT(HasWarning(Scene, TEXT("animates 2 transforms")) && HasWarning(Scene, TEXT("1 meshes whose points change over time, imported as geometry caches")));
+
+        // The cloth's points change over time: a cache over the stage's 31 frames, halfway between its samples at time code 15 and held after
+        const int32 Cloth = FindNode(Scene, TEXT("Cloth"));
+        TEST_EXPECT(Cloth >= 0 && Scene.GeometryCaches.Size() == 1 && Scene.Nodes[Cloth].GeometryCache == 0);
+        if (Scene.GeometryCaches.Size() == 1)
+        {
+            const FImportGeometryCache& Cache = Scene.GeometryCaches[0];
+            TEST_EXPECT(Cache.Name == TEXT("Cloth") && Cache.Desc.NumFrames == 31 && Cache.Desc.bConstantTopology && Cache.Desc.bNormals && !Cache.Desc.bUVs && Cache.Desc.bVelocities);
+
+            FGeometryCacheSourceFrame Frame;
+            TEST_EXPECT(Cache.Source->ReadFrame(5, Frame, Error) && IsNear(static_cast<float>(Frame.Time), 0.5f) && Frame.Positions.Size() == 9 && Frame.FaceIndices.Size() == 3);
+            TEST_EXPECT(Frame.Positions.Size() == 9 && IsNear(Frame.Positions[2], 0.5f) && IsNear(Frame.Positions[3], 1.0f) && IsNear(Frame.Positions[8], 0.5f));
+            TEST_EXPECT(Frame.Velocities.Size() == 9 && IsNear(Frame.Velocities[2], 3.0f) && Frame.Normals.Size() == 9 && IsNear(Frame.Normals[2], 1.0f));
+            TEST_EXPECT(Cache.Source->ReadFrame(30, Frame, Error) && IsNear(Frame.Positions[2], 1.0f) && !Cache.Source->ReadFrame(31, Frame, Error));
+        }
+
+        // Mirrored left-handed, a frame mirrors as the placed mesh does: Z turned and the triangle wound the other way
+        FImportScene Mirrored;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Animated/animation.usda")), EMeshImportFlags::ForceLeftHanded, Mirrored, Error) && Mirrored.GeometryCaches.Size() == 1);
+        if (Mirrored.GeometryCaches.Size() == 1)
+        {
+            FGeometryCacheSourceFrame Frame;
+            TEST_EXPECT(Mirrored.GeometryCaches[0].Source->ReadFrame(5, Frame, Error) && Frame.Positions.Size() == 9 && IsNear(Frame.Positions[2], -0.5f));
+            TEST_EXPECT(Frame.Velocities.Size() == 9 && IsNear(Frame.Velocities[2], -3.0f) && Frame.Normals.Size() == 9 && IsNear(Frame.Normals[2], -1.0f));
+            TEST_EXPECT(Frame.FaceIndices.Size() == 3 && Frame.FaceIndices[0] == 0 && Frame.FaceIndices[1] == 2 && Frame.FaceIndices[2] == 1);
+        }
 
         // Imported as assets, the animation is a stub whose metadata names what it moves and when
         const FString Content = Root + TEXT("/AnimatedGame/Content");
@@ -1506,6 +1637,145 @@ def Xform "Still"
         TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Animated/Animations/animation.dxrasset"), Metadata, Error));
         const FJsonValue* Nodes = Metadata.Details.IsObject() ? Metadata.Details.Find(TEXT("AnimatedNodes")) : nullptr;
         TEST_EXPECT(Nodes && Nodes->Num() == 2 && IsNear(static_cast<float>(Metadata.Details.Find(TEXT("EndTime"))->GetDoubleOr(0.0)), 40.0f / 30.0f));
+
+        // The cloth's cache is written as an asset, read back a frame at a time
+        FGeometryCacheReader Reader;
+        FGeometryCacheFrame  Frame;
+        TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Animated/GeometryCaches/Cloth.dxrasset"))));
+        TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Animated/GeometryCaches/Cloth.dxrasset"), Error) && Reader.GetNumFrames() == 31 && (Reader.GetFlags() & GeometryCacheAssets::VelocitiesFlag));
+        TEST_EXPECT(Reader.ReadFrame(30, Frame, Error) && std::fabs(Frame.Time - 40.0 / 30.0) < 1.0e-12 && Frame.Indices.Size() == 3);
+    }
+
+    TEST_SECTION(TEXT("A cache keeps its faces only while nothing that shapes them changes: faces repeated at every sample keep them, faces rewired among as many points don't"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Rewired/rewired.usda"), FString(TEXT(R"(#usda 1.0
+(
+    endTimeCode = 2
+    metersPerUnit = 1
+    startTimeCode = 1
+    upAxis = "Y"
+)
+
+def Mesh "Repeated"
+{
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices.timeSamples = {
+        1: [0, 1, 2],
+        2: [0, 1, 2],
+    }
+    point3f[] points.timeSamples = {
+        1: [(0, 0, 0), (1, 0, 0), (0, 1, 0)],
+        2: [(0, 0, 1), (1, 0, 1), (0, 1, 1)],
+    }
+    uniform token subdivisionScheme = "none"
+}
+
+def Mesh "Rewired"
+{
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices.timeSamples = {
+        1: [0, 1, 2],
+        2: [0, 2, 3],
+    }
+    point3f[] points.timeSamples = {
+        1: [(0, 0, 0), (1, 0, 0), (0, 1, 0), (-1, 0, 0)],
+        2: [(0, 0, 1), (1, 0, 1), (0, 1, 1), (-1, 0, 1)],
+    }
+    uniform token subdivisionScheme = "none"
+}
+)"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Rewired/rewired.usda")), EMeshImportFlags::None, Scene, Error) && Scene.GeometryCaches.Size() == 2);
+        for (const FImportGeometryCache& Cache : Scene.GeometryCaches)
+        {
+            const bool bRepeated = Cache.Name == TEXT("Repeated");
+            TEST_EXPECT(Cache.Desc.NumFrames == 2 && Cache.Desc.bConstantTopology == bRepeated);
+
+            FGeometryCacheSourceFrame Frame;
+            TEST_EXPECT(Cache.Source->ReadFrame(1, Frame, Error) && Frame.FaceIndices.Size() == 3 && Frame.FaceIndices[1] == (bRepeated ? 1 : 2) && Frame.FaceIndices[2] == (bRepeated ? 2 : 3));
+        }
+    }
+
+    TEST_SECTION(TEXT("Blender's deforming meshes as geometry caches: a grid that keeps its faces and an Array cube whose faces change, every frame against Blender's own evaluation"));
+    {
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD");
+        FJsonValue Expected;
+        TEST_EXPECT(Json::LoadFromFile(Fixtures + TEXT("/blender_deforming.json"), Expected) && Expected.Find(TEXT("frames")));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("/blender_deforming.usda")), EMeshImportFlags::None, Scene, Error) && Scene.GeometryCaches.Size() == 2);
+        TEST_EXPECT(HasWarning(Scene, TEXT("2 meshes whose points change over time, imported as geometry caches")));
+
+        // The grid's mesh is named for its object; the cube's mesh keeps the cube's name under the Stack object
+        const FJsonValue* Frames = Expected.Find(TEXT("frames"));
+        for (int32 Index = 0; Frames && Index < Scene.GeometryCaches.Size(); ++Index)
+        {
+            const FImportGeometryCache& Cache  = Scene.GeometryCaches[Index];
+            const bool                  bGrid  = Cache.Name == TEXT("Grid");
+            const CHAR_T*               Object = bGrid ? TEXT("Grid") : TEXT("Stack");
+            TEST_EXPECT((bGrid || Cache.Name == TEXT("Cube")) && Cache.Desc.NumFrames == 5 && Cache.Desc.bConstantTopology == bGrid && Cache.Desc.bNormals && Cache.Desc.bUVs);
+            for (int32 FrameIndex = 0; FrameIndex < Frames->Num(); ++FrameIndex)
+            {
+                const FJsonValue*         Meshes    = (*Frames)[FrameIndex].Find(TEXT("meshes"));
+                const FJsonValue*         Reference = Meshes ? Meshes->Find(Object) : nullptr;
+                FGeometryCacheSourceFrame Frame;
+                TEST_EXPECT(Reference && Cache.Source->ReadFrame(FrameIndex, Frame, Error) && IsNear(static_cast<float>(Frame.Time), static_cast<float>(FrameIndex + 1) / 24.0f));
+                TEST_EXPECT(Reference && MatchesBlenderFrame(Frame, *Reference));
+            }
+        }
+
+        // The placed grid, the mesh under the object of its name, is its cache's first frame: each of its vertices one of the frame's corners
+        int32 Grid = -1;
+        for (int32 Node = 0; Node < Scene.Nodes.Size(); ++Node)
+        {
+            Grid = Scene.Nodes[Node].Name == TEXT("Grid") && Scene.Nodes[Node].Mesh >= 0 ? Node : Grid;
+        }
+
+        FGeometryCacheSourceFrame First;
+        TEST_EXPECT(Grid >= 0 && Scene.Nodes[Grid].Mesh >= 0 && Scene.Nodes[Grid].GeometryCache >= 0);
+        if (Grid >= 0 && Scene.Nodes[Grid].Mesh >= 0 && Scene.Nodes[Grid].GeometryCache >= 0)
+        {
+            TEST_EXPECT(Scene.GeometryCaches[Scene.Nodes[Grid].GeometryCache].Source->ReadFrame(0, First, Error));
+            int32 Unplaced = 0;
+            for (const FSourceVertex& Vertex : Scene.Meshes[Scene.Nodes[Grid].Mesh].Vertices)
+            {
+                bool bFound = false;
+                for (int32 Corner = 0; !bFound && Corner < First.FaceIndices.Size(); ++Corner)
+                {
+                    const float* Position = First.Positions.Data() + First.FaceIndices[Corner] * 3;
+                    const float* Normal   = First.Normals.Data() + First.NormalIndices[Corner] * 3;
+                    const float* TexCoord = First.UVs.Data() + First.UVIndices[Corner] * 2;
+                    bFound = Vertex.Position == FVector3(Position[0], Position[1], Position[2]) && Vertex.Normal == FVector3(Normal[0], Normal[1], Normal[2]) &&
+                             Vertex.TexCoord == FVector2(TexCoord[0], TexCoord[1]);
+                }
+
+                Unplaced += bFound ? 0 : 1;
+            }
+
+            TEST_EXPECT(Unplaced == 0 && !Scene.Meshes[Scene.Nodes[Grid].Mesh].Vertices.IsEmpty());
+        }
+
+        // Through the factory, both caches written as assets: the grid's with one topology, the cube's with its last frame's 48 triangles
+        const FString Content = Root + TEXT("/DeformingGame/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        TSharedPtr<FModelAssetFactory>   ModelFactory   = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(ModelFactory);
+        const FAssetImportResult Result = AssetImporter.ImportFile(Fixtures + TEXT("/blender_deforming.usda"), TEXT("/Project/Deforming"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None);
+
+        FGeometryCacheReader Reader;
+        FGeometryCacheFrame  Frame;
+        TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Deforming/GeometryCaches/Grid.dxrasset"), Error) && Reader.GetNumFrames() == 5 && (Reader.GetFlags() & GeometryCacheAssets::ConstantTopologyFlag));
+        TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Deforming/GeometryCaches/Cube.dxrasset"), Error) && Reader.GetNumFrames() == 5 && !(Reader.GetFlags() & GeometryCacheAssets::ConstantTopologyFlag));
+        TEST_EXPECT(Reader.ReadFrame(4, Frame, Error) && Frame.Indices.Size() == 48 * 3);
     }
 
     TEST_SECTION(TEXT("Skinned prims in their bind pose as UsdSkel poses them, and each skeleton's animation a stub naming the skeleton and what it poses"));
