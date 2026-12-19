@@ -23,6 +23,7 @@
 #include "VolumeAssetTests.h"
 #include "NanoVDBTests.h"
 #include "PointCloudAssetTests.h"
+#include "CorpusTests.h"
 #include "MaterialAssetTests.h"
 #include "MeshAssetTests.h"
 #include "ImportSceneTests.h"
@@ -68,6 +69,7 @@ static int32 RunAssetCoreTests()
     RUN_TEST(TEXT("VolumeAsset"), VolumeAsset_Test());
     RUN_TEST(TEXT("NanoVDB"), NanoVDB_Test());
     RUN_TEST(TEXT("PointCloudAsset"), PointCloudAsset_Test());
+    RUN_TEST(TEXT("Corpus"), Corpus_Test());
     RUN_TEST(TEXT("MaterialAsset"), MaterialAsset_Test());
     RUN_TEST(TEXT("MeshAsset"), MeshAsset_Test());
     RUN_TEST(TEXT("ImportScene"), ImportScene_Test());
