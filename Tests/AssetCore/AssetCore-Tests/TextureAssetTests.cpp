@@ -145,6 +145,44 @@ static bool WriteGreyTga(const FString& Filename, int32 Width, int32 Height, con
     return WriteBytes(Filename, Bytes);
 }
 
+// A DDS of R8G8_UNORM through its DX10 header, Width by Height texels of Red and Green
+static bool WriteRedGreenDDS(const FString& Filename, int32 Width, int32 Height, uint8 Red, uint8 Green)
+{
+    TArray<uint8> Bytes;
+    const auto Put32 = [&Bytes](uint32 Value)
+    {
+        for (int32 Shift = 0; Shift < 32; Shift += 8)
+        {
+            Bytes.Add(static_cast<uint8>(Value >> Shift));
+        }
+    };
+
+    // The magic, the header's size, flags (caps, height, width, pixel format), height, width, pitch, depth and one mip, then its reserved words
+    for (uint32 Value : { 0x20534444u, 124u, 0x1007u, static_cast<uint32>(Height), static_cast<uint32>(Width), static_cast<uint32>(Width * 2), 0u, 1u })
+    {
+        Put32(Value);
+    }
+
+    for (int32 Index = 0; Index < 11; ++Index)
+    {
+        Put32(0);
+    }
+
+    // The pixel format, a FourCC of DX10; the caps, a texture; then the DX10 header: R8G8_UNORM, a 2D texture of one layer
+    for (uint32 Value : { 32u, 0x4u, 0x30315844u, 0u, 0u, 0u, 0u, 0u, 0x1000u, 0u, 0u, 0u, 0u, 49u, 3u, 0u, 1u, 0u })
+    {
+        Put32(Value);
+    }
+
+    for (int32 Texel = 0; Texel < Width * Height; ++Texel)
+    {
+        Bytes.Add(Red);
+        Bytes.Add(Green);
+    }
+
+    return WriteBytes(Filename, Bytes);
+}
+
 static bool WriteHdr(const FString& Filename, int32 Width, int32 Height)
 {
     const FString Header = FString::Printf(TEXT("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y %d +X %d\n"), Height, Width);
@@ -780,6 +818,22 @@ bool TextureAsset_Test()
         TEST_EXPECT(Jobs[0].Error.Contains(TEXT("Big.png")) && Jobs[0].Error.Contains(TEXT("2.50 GB")));
         TEST_EXPECT(Jobs[1].Error.Contains(TEXT("Huge.hdr")) && Jobs[1].Error.Contains(TEXT("12000x12000")));
         FPlatformFile::DeleteFile(*Big);
+    }
+
+    TEST_SECTION(TEXT("A two-channel normal map gets its z before its mips are made, rather than averaging to -z (B8)"));
+    {
+        TEST_EXPECT(WriteRedGreenDDS(Sources + TEXT("/Bumpy_normal.dds"), 4, 4, 128, 128));
+        FTextureAssetFactory     Factory;
+        TArray<FTextureBuildJob> Jobs;
+        Jobs.Emplace().SourcePath = Sources + TEXT("/Bumpy_normal.dds");
+        FTextureAssetData Normal;
+        FString           Error;
+        TEST_EXPECT(Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, Normal, Error));
+        TEST_EXPECT(Normal.Usage == ETextureUsage::Normal && Normal.Format == ETextureFormat::R8G8B8A8_UNorm && Normal.Mips.Size() == 3);
+        for (const FTextureMip& Mip : Normal.Mips)
+        {
+            TEST_EXPECT(Mip.Data.Size() >= 4 && Mip.Data[2] >= 254);
+        }
     }
 
     TEST_SECTION(TEXT("An image wider or taller than 16384 imports from its first mip that fits, the largest every RHI loads (B7)"));

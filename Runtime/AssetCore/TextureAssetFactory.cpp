@@ -638,6 +638,19 @@ static void UnwrapDDSCube(const FDDSFile& File, FImageLevel& OutPanorama)
     }
 }
 
+// A two-channel normal map's z, which it doesn't store and which decodes as 0, rebuilt from x and y as a unit normal's, so its mips renormalise
+// the normal it holds rather than one tipped to -z (B8)
+static void RebuildNormalZ(FImageLevel& InOutLevel)
+{
+    for (int32 Texel = 0; Texel + 3 < InOutLevel.Pixels.Size(); Texel += 4)
+    {
+        const float X = static_cast<float>(InOutLevel.Pixels[Texel]) / 127.5f - 1.0f;
+        const float Y = static_cast<float>(InOutLevel.Pixels[Texel + 1]) / 127.5f - 1.0f;
+        const float Z = Math::Sqrt(Math::Max(1.0f - X * X - Y * Y, 0.0f));
+        InOutLevel.Pixels[Texel + 2] = ToByte(Z * 0.5f + 0.5f);
+    }
+}
+
 static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, bool bSRGB, FImageLevel& OutLevel)
 {
     TRACE_SCOPE(TEXT("Texture: mip"));
@@ -989,7 +1002,9 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     const bool bKeepBlocks = DDSBlockFormat != ETextureFormat::Unknown && CanKeepDDSBlocks(DDSBlockFormat, Settings.Usage) && Settings.bCompress && Settings.bUseSourceMips &&
         bWholeChain && FirstMip < DDSFile.NumMips && ((DDSFile.Width >> FirstMip) % TextureAssets::BlockSize) == 0 && ((DDSFile.Height >> FirstMip) % TextureAssets::BlockSize) == 0;
 
-    const bool          bFloat   = Settings.Usage == ETextureUsage::HDR;
+    // Two channels are red and green in a DDS or an OpenEXR, but grey and alpha in a DDS of luminance and in the other formats
+    const bool          bRedGreen = bEXR || (bDDS && !(DDSFile.Format == 0 && DDSFile.Masks.Kind == EDDSMaskKind::Luminance));
+    const bool          bFloat    = Settings.Usage == ETextureUsage::HDR;
     TArray<FImageLevel> Levels;
     bool                bDecoded = true;
     if (bKeepBlocks)
@@ -1059,6 +1074,15 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     {
         Job.Error = FString::Printf(TEXT("'%s' couldn't be decoded: %s"), *Job.SourcePath, *Job.Error);
         return false;
+    }
+
+    // A normal map whose two channels are red and green gets its z before its mips are made
+    if (Settings.Usage == ETextureUsage::Normal && !bKeepBlocks && Channels == 2 && bRedGreen)
+    {
+        for (FImageLevel& Level : Levels)
+        {
+            RebuildNormalZ(Level);
+        }
     }
 
     FileBytes.Clear(true);
