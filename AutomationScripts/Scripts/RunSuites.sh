@@ -164,6 +164,12 @@ Core-Math-Tests-SSSE3 Core-Math-Tests-SSE4_1 Core-Math-Tests-SSE4_2"
             SourceFormats)
                 TARGETS="SourceFormats-Tests"
                 ;;
+            AssetCore)
+                TARGETS="AssetCore-Tests"
+                ;;
+            Engine)
+                TARGETS="Engine-Tests"
+                ;;
         esac
         ;;
     benchmarks)

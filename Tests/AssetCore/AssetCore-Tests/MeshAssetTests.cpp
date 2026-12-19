@@ -7,7 +7,8 @@
 static FGuid MakeGuid(const CHAR_T* Text)
 {
     FGuid Guid;
-    CHECK(FGuid::Parse(FString(Text), Guid));
+    // VERIFY, as CHECK compiles its condition, and with it the parse, away in Release
+    VERIFY(FGuid::Parse(FString(Text), Guid));
     return Guid;
 }
 

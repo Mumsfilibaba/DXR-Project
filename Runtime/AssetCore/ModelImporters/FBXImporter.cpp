@@ -518,10 +518,9 @@ private:
                 }
             }
 
-            // -0 is made +0, as welding hashes a normal's bits (B15)
             for (FVector3& Normal : PointNormals)
             {
-                Normal = Normal.GetNormalized() + FVector3(0.0f, 0.0f, 0.0f);
+                Normal = FoldNegativeZero(Normal.GetNormalized());
             }
         }
 

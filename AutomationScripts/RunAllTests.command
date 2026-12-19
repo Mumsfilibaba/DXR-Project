@@ -29,7 +29,7 @@ fi
 
 # The modules that currently have test suites. Add an entry here when a new
 # Run<Module>Tests.command is added.
-MODULES="Core RHI RendererCore ShaderCore ShaderCompiler Application SourceFormats"
+MODULES="Core RHI RendererCore ShaderCore ShaderCompiler Application SourceFormats AssetCore Engine"
 
 TOTAL=0
 FAILED=0

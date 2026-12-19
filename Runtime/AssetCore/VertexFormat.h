@@ -3,6 +3,7 @@
 #include "Core/Math/MathHash.h"
 #include "Core/Math/Vector3.h"
 #include "Core/Math/FormatStructs.h"
+#include "Core/Templates/Utility/BitCast.h"
 
 struct FSourceVertex
 {
@@ -63,6 +64,15 @@ struct THash<FSourceVertex>
         return Result;
     }
 };
+
+// +0 in place of -0, as welding hashes a vertex's bits. Done on the bits, since fast floating-point math drops an added zero.
+FORCEINLINE FVector3 FoldNegativeZero(const FVector3& Vector)
+{
+    const uint32 X = BitCast<uint32>(Vector.X);
+    const uint32 Y = BitCast<uint32>(Vector.Y);
+    const uint32 Z = BitCast<uint32>(Vector.Z);
+    return FVector3(BitCast<float>(X == 0x80000000u ? 0u : X), BitCast<float>(Y == 0x80000000u ? 0u : Y), BitCast<float>(Z == 0x80000000u ? 0u : Z));
+}
 
 struct FVertexAttributes
 {

@@ -270,8 +270,8 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
                 {
                     const uint32    Group  = Face < static_cast<int32>(Shape.mesh.smoothing_group_ids.size()) ? Shape.mesh.smoothing_group_ids[Face] : 0;
                     const FVector3* Smooth = Group != 0 ? SmoothNormals.Find((static_cast<uint64>(Group) << 32) | static_cast<uint32>(Index.vertex_index)) : nullptr;
-                    // -0 is made +0, as welding hashes a normal's bits (B15) and a face of the same plane may have either
-                    Vertex.Normal = (Smooth ? *Smooth : FaceNormals[Face]).GetNormalized() + FVector3(0.0f, 0.0f, 0.0f);
+                    // A face of the same plane may have -0 or +0 (B15)
+                    Vertex.Normal = FoldNegativeZero((Smooth ? *Smooth : FaceNormals[Face]).GetNormalized());
                 }
 
                 if (Index.texcoord_index >= 0)
