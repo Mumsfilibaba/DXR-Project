@@ -21,7 +21,7 @@ public:
     FOgawaArchive();
     ~FOgawaArchive();
 
-    /** @brief Open an archive and read its header; false with the reason for a file that isn't Ogawa, an HDF5 archive among them */
+    /** @brief Open an archive and read its header; false with the reason for a file that isn't Ogawa version 1, an HDF5 archive among them */
     bool Open(const FString& Filename, FString& OutError);
 
     /** @brief A group's children in order; false with the reason when the group or its child table lies outside the file */
@@ -40,7 +40,7 @@ public:
         return Root;
     }
 
-    /** @brief Whether the writer finished the archive, which it marks only once it closes it, and the format's version */
+    /** @brief Whether the writer finished the archive, which it marks only once it closes it, and the format's version, which is 1 */
     NODISCARD FORCEINLINE bool IsFrozen() const
     {
         return bFrozen;

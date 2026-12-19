@@ -55,10 +55,10 @@ static void AppendUInt64(TArray<uint8>& Bytes, uint64 Value)
     }
 }
 
-// An archive's header with its root at RootOffset, as Alembic's Ogawa library writes it
+// An archive's header with its root at RootOffset, as Alembic's Ogawa library writes it, the version big-endian
 static TArray<uint8> MakeHeader(uint64 RootOffset, uint8 FrozenByte = 0xFF, uint16 Version = 1)
 {
-    TArray<uint8> Bytes = { 'O', 'g', 'a', 'w', 'a', FrozenByte, static_cast<uint8>(Version), static_cast<uint8>(Version >> 8) };
+    TArray<uint8> Bytes = { 'O', 'g', 'a', 'w', 'a', FrozenByte, static_cast<uint8>(Version >> 8), static_cast<uint8>(Version) };
     AppendUInt64(Bytes, RootOffset);
     return Bytes;
 }
@@ -200,7 +200,7 @@ bool Alembic_Test()
 
     TEST_SECTION(TEXT("Archives built here: nested groups, empty groups and data blocks at offset 0, an empty data block, an unfinished archive and parts of a block"));
     {
-        TArray<uint8> Bytes = MakeHeader(0, 0x00, 2);
+        TArray<uint8> Bytes = MakeHeader(0, 0x00);
         const uint64  Five  = AppendData(Bytes, { 1, 2, 3, 4, 5 });
         const uint64  None  = AppendData(Bytes, {});
         const uint64  Inner = AppendGroup(Bytes, { Five, DataFlag, 0 });
@@ -210,7 +210,7 @@ bool Alembic_Test()
         FOgawaArchive Archive;
         FString       Error;
         TEST_EXPECT(OpenBytes(Root + TEXT("/built.abc"), Bytes, Archive, Error));
-        TEST_EXPECT(!Archive.IsFrozen() && Archive.GetVersion() == 2 && Archive.GetSize() == static_cast<uint64>(Bytes.Size()));
+        TEST_EXPECT(!Archive.IsFrozen() && Archive.GetVersion() == 1 && Archive.GetSize() == static_cast<uint64>(Bytes.Size()));
 
         TArray<FOgawaChild> Children;
         TEST_EXPECT(Archive.ReadGroup(Archive.GetRoot(), Children, Error) && Children.Size() == 4);
@@ -266,6 +266,15 @@ bool Alembic_Test()
         TEST_EXPECT(!OpenBytes(Root + TEXT("/short.abc"), Short, Archive, Error) && Error.Contains(TEXT("too short")));
         TEST_EXPECT(!OpenBytes(Root + TEXT("/empty.abc"), {}, Archive, Error) && Error.Contains(TEXT("too short")));
         TEST_EXPECT(!Archive.Open(Root + TEXT("/missing.abc"), Error) && Error.Contains(TEXT("can't be opened")));
+
+        // Versions other than 1, among them 1 written little-endian
+        const uint16 Versions[] = { 0, 2, 256 };
+        for (uint16 Version : Versions)
+        {
+            TArray<uint8> Header = MakeHeader(16, 0xFF, Version);
+            AppendUInt64(Header, 0);
+            TEST_EXPECT(!OpenBytes(Root + TEXT("/version.abc"), Header, Archive, Error) && Error.Contains(TEXT("only version 1")));
+        }
 
         // Only the header: the root group it points at is missing
         TEST_EXPECT(!OpenBytes(Root + TEXT("/header_only.abc"), MakeHeader(16), Archive, Error) && Error.Contains(TEXT("root group")));

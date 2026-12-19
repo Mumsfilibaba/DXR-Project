@@ -5,15 +5,16 @@
 #include <limits>
 
 // Ogawa as Alembic's Ogawa library writes it: a 16-byte header of the magic "Ogawa", a byte that becomes 0xFF once the writer has
-// finished, a 16-bit version and the root group's offset; a group is its child count and then a 64-bit entry per child, the top bit set
-// for a data block and clear for a group, the rest its offset, 0 for an empty one; a data block is its 64-bit size and then its bytes.
-// All little-endian
+// finished, a 16-bit big-endian version, which is 1, and the root group's offset; a group is its child count and then a 64-bit entry
+// per child, the top bit set for a data block and clear for a group, the rest its offset, 0 for an empty one; a data block is its 64-bit
+// size and then its bytes. All but the version little-endian
 
 static constexpr uint8  OgawaMagic[5]  = { 'O', 'g', 'a', 'w', 'a' };
 static constexpr uint8  HDF5Magic[8]   = { 0x89, 'H', 'D', 'F', '\r', '\n', 0x1A, '\n' };
 static constexpr uint64 HeaderSize     = 16;
 static constexpr uint64 DataFlag       = 0x8000000000000000ull;
 static constexpr uint8  FrozenMark     = 0xFF;
+static constexpr uint16 OgawaVersion   = 1;
 
 // Whether Count bytes from Offset lie in a file of Size bytes, for any offset, so a damaged one can't wrap around
 static bool IsInside(uint64 Offset, uint64 Count, uint64 Size)
@@ -64,7 +65,13 @@ bool FOgawaArchive::Open(const FString& Filename, FString& OutError)
     }
 
     bFrozen = Header[5] == FrozenMark;
-    Version = static_cast<uint16>(Header[6] | (Header[7] << 8));
+    Version = static_cast<uint16>((Header[6] << 8) | Header[7]);
+    if (Version != OgawaVersion)
+    {
+        OutError = FString::Printf(TEXT("it's Ogawa version %u, where only version %u exists"), static_cast<uint32>(Version), static_cast<uint32>(OgawaVersion));
+        return false;
+    }
+
     uint64 RootOffset = 0;
     Memory::Memcpy(&RootOffset, Header + 8, sizeof(RootOffset));
     Root.Offset = RootOffset;

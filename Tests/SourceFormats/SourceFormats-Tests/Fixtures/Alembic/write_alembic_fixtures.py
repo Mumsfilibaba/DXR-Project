@@ -1,6 +1,6 @@
 # Writes blender_scene.abc, Blender's Alembic export of a cube moving over ten frames, a subdivided sphere and a camera, and
 # blender_scene.json, its Ogawa tree as read here by the format's own rules: a 16-byte header of "Ogawa", a byte that is 0xFF once the
-# writer has finished, a 16-bit version and the root group's offset; groups of a 64-bit child count and 64-bit entries, data blocks flagged
+# writer has finished, a 16-bit big-endian version and the root group's offset; groups of a 64-bit child count and 64-bit entries, data blocks flagged
 # by the top bit; data blocks of a 64-bit size and their bytes. Each data block is written as its size and CRC-32, each group as its
 # children, with its offset so the reader's view can be matched. Run with Blender 5.2:
 #   blender -b --factory-startup --python write_alembic_fixtures.py -- <fixture folder>
@@ -31,7 +31,7 @@ with open(path, 'rb') as file:
 
 assert data[:5] == b'Ogawa'
 frozen = data[5] == 0xFF
-version = struct.unpack_from('<H', data, 6)[0]
+version = struct.unpack_from('>H', data, 6)[0]
 root = struct.unpack_from('<Q', data, 8)[0]
 
 
