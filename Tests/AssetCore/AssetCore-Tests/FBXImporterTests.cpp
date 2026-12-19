@@ -129,6 +129,37 @@ bool FBXImporter_Test()
         File::DeleteDirectoryTree(Root);
     }
 
+    TEST_SECTION(TEXT("A texture's path of more than 255 bytes is kept whole (B10)"));
+    {
+        const FString Root = File::MakeAbsolute(TEXT("FBXImporterTests.Scratch"));
+        const FString Path = Root + TEXT("/textured.fbx");
+        FString LongName = TEXT("Textures/");
+        for (int32 Index = 0; Index < 30; ++Index)
+        {
+            LongName += TEXT("long_name_");
+        }
+
+        LongName += TEXT(".png");
+        File::CreateDirectoryTree(Root);
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Path);
+            TEST_EXPECT(Handle && File::WriteTextFile(Handle.Get(), FString(TEXT("; FBX 7.4.0 project file\nObjects:  {\n\tGeometry: 10, \"Geometry::Pyramid\", \"Mesh\" {\n")
+                TEXT("\t\tVertices: *15 {\n\t\t\ta: -1,0,-1,1,0,-1,1,0,1,-1,0,1,0,2,0\n\t\t}\n")
+                TEXT("\t\tPolygonVertexIndex: *16 {\n\t\t\ta: 0,1,2,-4,0,4,-2,1,4,-3,2,4,-4,3,4,-1\n\t\t}\n\t}\n")
+                TEXT("\tModel: 20, \"Model::Pyramid\", \"Mesh\" {\n\t}\n")
+                TEXT("\tMaterial: 30, \"Material::Stone\", \"\" {\n\t}\n")
+                TEXT("\tTexture: 40, \"Texture::Stone\", \"\" {\n\t\tRelativeFilename: \"")) + LongName + FString(TEXT("\"\n\t}\n}\n")
+                TEXT("Connections:  {\n\tC: \"OO\",20,0\n\tC: \"OO\",10,20\n\tC: \"OO\",30,20\n\tC: \"OP\",40,30, \"DiffuseColor\"\n}\n"))));
+        }
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(LongName.Length() > 255);
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Path), EMeshImportFlags::None, Scene, Error) && Scene.Textures.Size() == 1);
+        TEST_EXPECT(Scene.Textures.Size() == 1 && Scene.Textures[0].SourcePath.EndsWith(LongName));
+        File::DeleteDirectoryTree(Root);
+    }
+
     TEST_SECTION(TEXT("A file of 2 GB or more is refused by name rather than read (B6)"));
     {
         const FString Root = File::MakeAbsolute(TEXT("FBXImporterTests.Scratch"));
