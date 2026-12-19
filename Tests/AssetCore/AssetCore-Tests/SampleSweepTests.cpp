@@ -1,6 +1,8 @@
 #include "SampleSweepTests.h"
 
+#include <AssetCore/AssetFile.h>
 #include <AssetCore/AssetImporter.h>
+#include <AssetCore/GeometryCacheAsset.h>
 #include <AssetCore/ImportScene.h>
 #include <AssetCore/ModelAssetFactory.h>
 #include <AssetCore/ModelImporters/USDImporter.h>
@@ -13,6 +15,8 @@
 #include <Core/Math/Float.h>
 #include <Core/Memory/Memory.h>
 #include <Core/Misc/CRC.h>
+#include <Core/Misc/FrameProfiler.h>
+#include <Core/Misc/ProfilerReport.h>
 #include <Core/Platform/PlatformFile.h>
 #include <Core/Platform/PlatformMisc.h>
 #include <Core/Platform/PlatformThread.h>
@@ -21,6 +25,7 @@
 #include <Core/Threading/Atomic/AtomicBool.h>
 #include <Core/Threading/Runnable.h>
 #include <SourceFormats/OpenVDB.h>
+#include <SourceFormats/Subdivision.h>
 
 #include "TestCommon/TestMacros.h"
 
@@ -34,7 +39,9 @@
 // The opt-in sweep over the sample scenes and packages (3.17c): it runs only when DXR_SAMPLE_ROOTS names folders, separated by ';', and
 // imports every file of them a factory takes through the texture, model and volume factories, reporting each file's result, warnings, time
 // and peak memory to DXR_SAMPLE_REPORT (SampleSweep.md by default); a file another import took as a companion, such as a sublayer, a
-// texture or a sequence's next frame, isn't imported again. Then the checks earlier steps promised once the packages were here: the
+// texture or a sequence's next frame, isn't imported again. Each import is a frame of the profiler (3.17d): the report adds the scope open
+// at its peak, its top scopes, its bytes, its refinements and cache frames, a Chrome trace for an import over 30 s or 4 GB, and every
+// asset's payload CRC in a JSON file beside it; DXR_SAMPLE_FILTER keeps only the paths holding one of its parts. Then the checks earlier steps promised once the packages were here: the
 // JungleRuins TIFFs and DWA OpenEXRs against the references write_sample_references.py makes with Blender (DXR_SAMPLE_REFERENCES), the
 // JungleRuins instance count, and the explosion's first frame, sequences, quantized size and read time
 
@@ -59,13 +66,15 @@ static uint64 GetPrivateBytes()
 #endif
 }
 
-// The process's private bytes sampled every few milliseconds on a thread of its own while an import runs, keeping the highest
+// The process's private bytes sampled every few milliseconds on a thread of its own while an import runs, each reading kept with its time
+// stamp, so the peak can be placed among the import's trace scopes
 class FMemorySampler final : public FRunnable
 {
 public:
     void Begin()
     {
-        Peak = GetPrivateBytes();
+        Samples.Clear();
+        Samples.Add(TPair<uint64, uint64>(FPlatformTime::QueryPerformanceCounter(), GetPrivateBytes()));
         bRunning.Store(true);
         Thread = FPlatformThread::Create(this, TEXT("SampleSweepMemory"));
         if (Thread && !Thread->Start())
@@ -75,7 +84,7 @@ public:
         }
     }
 
-    uint64 End()
+    void End()
     {
         bRunning.Store(false);
         if (Thread)
@@ -85,40 +94,146 @@ public:
             Thread = nullptr;
         }
 
-        const uint64 Now = GetPrivateBytes();
-        return Now > Peak ? Now : Peak;
+        Samples.Add(TPair<uint64, uint64>(FPlatformTime::QueryPerformanceCounter(), GetPrivateBytes()));
     }
 
     virtual int32 Run() override
     {
         while (bRunning.Load())
         {
-            const uint64 Now = GetPrivateBytes();
-            Peak = Now > Peak ? Now : Peak;
+            Samples.Add(TPair<uint64, uint64>(FPlatformTime::QueryPerformanceCounter(), GetPrivateBytes()));
             FPlatformThreadMisc::Sleep(FTimespan::Milliseconds(5));
         }
 
         return 0;
     }
 
+    /** @return Returns the highest reading, with its time stamp; the readings are only touched by the sampler while it runs */
+    NODISCARD TPair<uint64, uint64> GetPeak() const
+    {
+        TPair<uint64, uint64> Peak(0, 0);
+        for (const TPair<uint64, uint64>& Sample : Samples)
+        {
+            Peak = Sample.Second > Peak.Second ? Sample : Peak;
+        }
+
+        return Peak;
+    }
+
+    NODISCARD FORCEINLINE const TArray<TPair<uint64, uint64>>& GetSamples() const
+    {
+        return Samples;
+    }
+
 private:
-    IPlatformThread* Thread = nullptr;
-    FAtomicBool      bRunning;
-    uint64           Peak = 0;
+    IPlatformThread*              Thread = nullptr;
+    FAtomicBool                   bRunning;
+    TArray<TPair<uint64, uint64>> Samples;
 };
 
-// One file's import: its factory, its result and message, its warnings, the assets it wrote, and its time and peak private bytes
+// An asset an import wrote: its path, its file's bytes, and its payload's bytes and CRC, by which a change can be checked to write the same
+struct FSweepAsset
+{
+    FString Path;
+    int64   Bytes     = 0;
+    int64   DataBytes = 0;
+    uint32  DataCRC   = 0;
+};
+
+// One file's import: its factory, its result and message, its warnings and assets; its time, its peak private bytes and the innermost trace
+// scope open then; its ten scopes of most self time; the bytes it read and wrote; a geometry cache's vertices and corners per frame; and the
+// subdivision surfaces it refined, with their cage and refined triangles
 struct FSweepRecord
 {
-    FString         File;
-    FString         Factory;
-    bool            bFailed = false;
-    FString         Message;
-    TArray<FString> Warnings;
-    TArray<FString> Assets;
-    double          Seconds   = 0.0;
-    uint64          PeakBytes = 0;
+    FString                        File;
+    FString                        Factory;
+    bool                           bFailed = false;
+    FString                        Message;
+    TArray<FString>                Warnings;
+    TArray<FSweepAsset>            Assets;
+    double                         Seconds   = 0.0;
+    uint64                         PeakBytes = 0;
+    FString                        PeakScope;
+    TArray<FProfilerScopeAggregate> TopScopes;
+    int64                          SourceBytes  = 0;
+    int64                          WrittenBytes = 0;
+    TArray<TPair<uint32, uint32>>  CacheFrames;
+    int64                          Refinements      = 0;
+    int64                          CageTriangles    = 0;
+    int64                          RefinedTriangles = 0;
 };
+
+static int64 GetSweepFileBytes(const FString& Path)
+{
+    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Path);
+    return Handle ? Handle->Size() : 0;
+}
+
+// Every named scope of the import's frame summed over its threads, most self time first
+static TArray<FProfilerScopeAggregate> GetTopScopes(int32 Count)
+{
+    TArray<FProfilerThreadAggregate> Threads;
+    FProfilerReport::CollectThreadAggregates(Threads);
+    TArray<FProfilerScopeAggregate> Scopes;
+    for (const FProfilerThreadAggregate& Thread : Threads)
+    {
+        for (const FProfilerScopeAggregate& Scope : Thread.Scopes)
+        {
+            const int32 Found = Scopes.FindWithPredicate([&Scope](const FProfilerScopeAggregate& Other) { return Other.Name == Scope.Name; });
+            FProfilerScopeAggregate& Sum = Found >= 0 ? Scopes[Found] : Scopes.Emplace();
+            Sum.Name                  = Scope.Name;
+            Sum.Calls                += Scope.Calls;
+            Sum.InclusiveNanoseconds += Scope.InclusiveNanoseconds;
+            Sum.ExclusiveNanoseconds += Scope.ExclusiveNanoseconds;
+        }
+    }
+
+    Scopes.SortWithPredicate([](const FProfilerScopeAggregate& Left, const FProfilerScopeAggregate& Right) { return Left.ExclusiveNanoseconds > Right.ExclusiveNanoseconds; });
+    while (Scopes.Size() > Count)
+    {
+        Scopes.Pop();
+    }
+
+    return Scopes;
+}
+
+// The deepest scope open at a time stamp on any thread of the import's frame
+static FString FindOpenScope(uint64 TimeStamp)
+{
+    const FProfilerFrame* Frame = FFrameProfiler::Get().GetLatestFrame();
+    FString               Name  = TEXT("(none)");
+    int32                 Depth = -1;
+    for (int32 Thread = 0; Frame && Thread < Frame->Threads.Size(); ++Thread)
+    {
+        for (const FProfilerInterval& Interval : Frame->Threads[Thread].Intervals)
+        {
+            if (!Interval.bInstant && Interval.Name && Interval.StartTimeStamp <= TimeStamp && TimeStamp <= Interval.EndTimeStamp && Interval.Depth > Depth)
+            {
+                Depth = Interval.Depth;
+                Name  = Interval.Name;
+            }
+        }
+    }
+
+    return Name;
+}
+
+// The import's trace with private bytes as a counter track beside its scopes, at most a few thousand readings of it
+static bool WriteSweepTrace(const FString& Filename, const FMemorySampler& Sampler)
+{
+    const uint64 Base      = FProfilerReport::GetChromeBaseTimeStamp();
+    const double Frequency = static_cast<double>(FFrameProfiler::Get().GetFrequency());
+    const TArray<TPair<uint64, uint64>>& Samples = Sampler.GetSamples();
+    const int32  Step = Samples.Size() / 4000 + 1;
+    FString      Counters;
+    for (int32 Index = 0; Index < Samples.Size(); Index += Step)
+    {
+        const double Microseconds = Samples[Index].First >= Base ? static_cast<double>(Samples[Index].First - Base) * 1.0e6 / Frequency : 0.0;
+        FProfilerReport::AppendChromeCounterEvent(Counters, TEXT("Private bytes"), Microseconds, 0, TEXT("MB"), static_cast<double>(Samples[Index].Second) / (1024.0 * 1024.0));
+    }
+
+    return FProfilerReport::WriteFile(Filename, FProfilerReport::MergeChromeJson(FProfilerReport::BuildChromeCpuJson(), Counters));
+}
 
 static FString NormalizeSweepPath(const FString& Path)
 {
@@ -129,6 +244,26 @@ static FString NormalizeSweepPath(const FString& Path)
     }
 
     return Normal;
+}
+
+static TArray<FString> SplitSweepList(const FString& List)
+{
+    TArray<FString> Items;
+    for (int32 Start = 0, Index = 0; Index <= List.Length(); ++Index)
+    {
+        if (Index == List.Length() || List[Index] == TEXT(';'))
+        {
+            const FString Item = List.SubString(Start, Index - Start);
+            if (!Item.IsEmpty())
+            {
+                Items.Add(Item);
+            }
+
+            Start = Index + 1;
+        }
+    }
+
+    return Items;
 }
 
 static int32 GetFactoryOrder(const FString& Factory)
@@ -178,22 +313,7 @@ bool SampleSweep_Test()
 {
     TEST_BEGIN();
 
-    const FString RootList = GetSweepVariable(TEXT("DXR_SAMPLE_ROOTS"));
-    TArray<FString> Roots;
-    for (int32 Start = 0, Index = 0; Index <= RootList.Length(); ++Index)
-    {
-        if (Index == RootList.Length() || RootList[Index] == TEXT(';'))
-        {
-            const FString Root = RootList.SubString(Start, Index - Start);
-            if (!Root.IsEmpty())
-            {
-                Roots.Add(Root);
-            }
-
-            Start = Index + 1;
-        }
-    }
-
+    const TArray<FString> Roots = SplitSweepList(GetSweepVariable(TEXT("DXR_SAMPLE_ROOTS")));
     if (Roots.IsEmpty())
     {
         LOG_INFO("[SampleSweep] Skipped: DXR_SAMPLE_ROOTS names no folders");
@@ -218,13 +338,16 @@ bool SampleSweep_Test()
     TArray<FSweepRecord> Records;
     TEST_SECTION(TEXT("Every file of the sample roots a factory takes imports, each with its warnings, time and peak memory reported, files another import took as companions skipped"));
     {
-        // Models first, shallowest first, so a stage comes before its sublayers and a model before its textures; then volumes, then textures
+        // Models first, shallowest first, so a stage comes before its sublayers and a model before its textures; then volumes, then
+        // textures. DXR_SAMPLE_FILTER keeps only paths holding one of its parts, so one case can be timed alone
+        const TArray<FString> Filters = SplitSweepList(NormalizeSweepPath(GetSweepVariable(TEXT("DXR_SAMPLE_FILTER"))));
         TArray<FString> Files;
         for (const FString& Root : Roots)
         {
-            File::IterateDirectoryTree(Root, [&Files, &AssetImporter](const FString& Path, bool bIsDirectory)
+            File::IterateDirectoryTree(Root, [&Files, &AssetImporter, &Filters](const FString& Path, bool bIsDirectory)
             {
-                if (!bIsDirectory && AssetImporter.FindFactory(Path))
+                const FString Normal = NormalizeSweepPath(Path);
+                if (!bIsDirectory && AssetImporter.FindFactory(Path) && (Filters.IsEmpty() || Filters.ContainsWithPredicate([&Normal](const FString& Filter) { return Normal.Contains(Filter); })))
                 {
                     Files.Add(Path);
                 }
@@ -245,6 +368,11 @@ bool SampleSweep_Test()
             return GetPathDepth(Left) != GetPathDepth(Right) ? GetPathDepth(Left) < GetPathDepth(Right) : NormalizeSweepPath(Left) < NormalizeSweepPath(Right);
         });
 
+        // Each import is one frame of the profiler: reset before it, ticked after it
+        const FString ReportPath = GetSweepVariable(TEXT("DXR_SAMPLE_REPORT")).IsEmpty() ? File::MakeAbsolute(TEXT("SampleSweep.md")) : GetSweepVariable(TEXT("DXR_SAMPLE_REPORT"));
+        FFrameProfiler& Profiler = FFrameProfiler::Get();
+        Profiler.SetRetainAllFrames(true);
+        Profiler.Enable();
         TMap<FString, bool> Handled;
         FMemorySampler      Sampler;
         for (const FString& Path : Files)
@@ -257,23 +385,69 @@ bool SampleSweep_Test()
             IAssetFactory*  Factory = AssetImporter.FindFactory(Path);
             TArray<FString> Companions;
             Factory->GetCompanionFiles(Path, Companions);
+            FSweepRecord& Record = Records.Emplace();
+            Record.File        = Path;
+            Record.Factory     = Factory->GetName();
+            Record.SourceBytes = GetSweepFileBytes(Path);
             for (const FString& Companion : Companions)
             {
                 Handled.Add(NormalizeSweepPath(Companion), true);
+                Record.SourceBytes += GetSweepFileBytes(Companion);
             }
 
-            FSweepRecord& Record = Records.Emplace();
-            Record.File    = Path;
-            Record.Factory = Factory->GetName();
+            Profiler.Reset();
+            SubdivisionStats::Reset();
             Sampler.Begin();
             const double             Start  = GetSweepSeconds();
             const FAssetImportResult Result = AssetImporter.ImportFile(Path, TEXT("/Project/Sweep"));
-            Record.Seconds   = GetSweepSeconds() - Start;
-            Record.PeakBytes = Sampler.End();
+            Record.Seconds = GetSweepSeconds() - Start;
+            Sampler.End();
+            Profiler.Tick();
+            const TPair<uint64, uint64> Peak = Sampler.GetPeak();
+            Record.PeakBytes = Peak.Second;
+            Record.PeakScope = FindOpenScope(Peak.First);
+            Record.TopScopes = GetTopScopes(10);
             Record.bFailed   = Result.Error != EAssetImportError::None;
             Record.Message   = Result.Message;
             Record.Warnings  = Result.Warnings;
-            Record.Assets    = Result.WrittenAssets;
+            SubdivisionStats::Get(Record.Refinements, Record.CageTriangles, Record.RefinedTriangles);
+
+            // Each asset's bytes and its payload's CRC, and a geometry cache's frames
+            for (const FString& Written : Result.WrittenAssets)
+            {
+                FSweepAsset& Asset = Record.Assets.Emplace();
+                const FString Disk = Content + Written.SubString(8, Written.Length() - 8);
+                Asset.Path  = Written;
+                Asset.Bytes = GetSweepFileBytes(Disk);
+                Record.WrittenBytes += Asset.Bytes;
+                FAssetFileReader Reader;
+                FString          Error;
+                if (Written.EndsWith(FAssetFile::FileExtension) && Reader.Open(Disk, Error))
+                {
+                    if (const FAssetChunkEntry* Data = Reader.FindChunk(AssetChunk::Data))
+                    {
+                        Asset.DataBytes = static_cast<int64>(Data->Size);
+                        Asset.DataCRC   = Data->CRC;
+                    }
+
+                    FGeometryCacheReader Cache;
+                    if (Reader.GetType() == EAssetType::GeometryCache && Cache.OpenAsset(Disk, Error))
+                    {
+                        for (int32 Frame = 0; Frame < Cache.GetNumFrames(); ++Frame)
+                        {
+                            Record.CacheFrames.Add(TPair<uint32, uint32>(Cache.GetNumVertices(Frame), Cache.GetNumIndices(Frame)));
+                        }
+                    }
+                }
+            }
+
+            // A long or large import also gets its trace, which chrome://tracing and Perfetto open
+            if (Record.Seconds > 30.0 || Record.PeakBytes > (4ull << 30))
+            {
+                const FString Trace = File::GetDirectoryOf(ReportPath) + FString::Printf(TEXT("/Traces/%03d_%s.json"), Records.Size(), *File::ExtractFilenameWithoutExtension(Path));
+                TEST_EXPECT(WriteSweepTrace(Trace, Sampler));
+            }
+
             LOG_INFO("[SampleSweep] %s %s: %s, %d assets, %d warnings, %.1f s, %.0f MB", *Record.Factory, *Path, Record.bFailed ? TEXT("FAILED") : TEXT("ok"),
                      Record.Assets.Size(), Record.Warnings.Size(), Record.Seconds, static_cast<double>(Record.PeakBytes) / (1024.0 * 1024.0));
             if (Record.bFailed)
@@ -286,29 +460,99 @@ bool SampleSweep_Test()
             File::CreateDirectoryTree(Content);
         }
 
-        // The report: a line per import, then each warning text with the number of imports that gave it
-        FString Report = TEXT("# Sample sweep\n\n| File | Factory | Result | Seconds | Peak MB | Assets | Warnings |\n|---|---|---|---|---|---|---|\n");
+        Profiler.Disable();
+        Profiler.Reset();
+
+        // The report: a line per import; for each over 10 s or 2 GB its peak's scope, top scopes, refinements and cache frames; then each
+        // warning with the number of imports that gave it. Beside it, every asset's bytes and payload CRC as JSON, the baseline a change
+        // is checked against
+        const double MB = 1024.0 * 1024.0;
+        FString Report = TEXT("# Sample sweep\n\n| File | Factory | Result | Seconds | Peak MB | Source MB | Written MB | Assets | Warnings |\n|---|---|---|---|---|---|---|---|---|\n");
+        FString Details;
+        FJsonValue Baseline = FJsonValue::MakeArray();
         TMap<FString, int32> WarningCounts;
         int32 Failed = 0;
         for (const FSweepRecord& Record : Records)
         {
-            Report += FString::Printf(TEXT("| %s | %s | %s | %.1f | %.0f | %d | %d |\n"), *Record.File, *Record.Factory, Record.bFailed ? *(TEXT("**failed:** ") + Record.Message) : TEXT("ok"),
-                                      Record.Seconds, static_cast<double>(Record.PeakBytes) / (1024.0 * 1024.0), Record.Assets.Size(), Record.Warnings.Size());
+            Report += FString::Printf(TEXT("| %s | %s | %s | %.1f | %.0f | %.1f | %.1f | %d | %d |\n"), *Record.File, *Record.Factory, Record.bFailed ? *(TEXT("**failed:** ") + Record.Message) : TEXT("ok"),
+                                      Record.Seconds, static_cast<double>(Record.PeakBytes) / MB, static_cast<double>(Record.SourceBytes) / MB, static_cast<double>(Record.WrittenBytes) / MB,
+                                      Record.Assets.Size(), Record.Warnings.Size());
             Failed += Record.bFailed ? 1 : 0;
             for (const FString& Warning : Record.Warnings)
             {
                 WarningCounts.FindOrAdd(Warning, 0) += 1;
             }
+
+            if (Record.Seconds > 10.0 || Record.PeakBytes > (2ull << 30))
+            {
+                Details += FString::Printf(TEXT("\n### %s\n\n%.1f s, peak %.0f MB in `%s`, %.1f MB read and %.1f MB written.\n\n| Scope | Calls | Self s | Inclusive s |\n|---|---|---|---|\n"),
+                                           *Record.File, Record.Seconds, static_cast<double>(Record.PeakBytes) / MB, *Record.PeakScope, static_cast<double>(Record.SourceBytes) / MB,
+                                           static_cast<double>(Record.WrittenBytes) / MB);
+                for (const FProfilerScopeAggregate& Scope : Record.TopScopes)
+                {
+                    Details += FString::Printf(TEXT("| %s | %d | %.2f | %.2f |\n"), *Scope.Name, Scope.Calls, static_cast<double>(Scope.ExclusiveNanoseconds) * 1.0e-9, static_cast<double>(Scope.InclusiveNanoseconds) * 1.0e-9);
+                }
+
+                if (Record.Refinements > 0)
+                {
+                    Details += FString::Printf(TEXT("\n%lld refinements, %lld cage triangles to %lld refined.\n"), Record.Refinements, Record.CageTriangles, Record.RefinedTriangles);
+                }
+
+                if (!Record.CacheFrames.IsEmpty())
+                {
+                    uint64 Vertices = 0;
+                    uint64 Corners  = 0;
+                    uint32 Most     = 0;
+                    for (const TPair<uint32, uint32>& Frame : Record.CacheFrames)
+                    {
+                        Vertices += Frame.First;
+                        Corners  += Frame.Second;
+                        Most      = Frame.First > Most ? Frame.First : Most;
+                    }
+
+                    Details += FString::Printf(TEXT("\n%d cache frames: %llu vertices and %llu corners in all, at most %u vertices in one.\n"), Record.CacheFrames.Size(), Vertices, Corners, Most);
+                }
+            }
+
+            FJsonValue Entry  = FJsonValue::MakeObject();
+            FJsonValue Assets = FJsonValue::MakeArray();
+            for (const FSweepAsset& Asset : Record.Assets)
+            {
+                FJsonValue Item = FJsonValue::MakeObject();
+                Item.AddMember(TEXT("Path"), FJsonValue(Asset.Path));
+                Item.AddMember(TEXT("Bytes"), FJsonValue(Asset.Bytes));
+                Item.AddMember(TEXT("DataBytes"), FJsonValue(Asset.DataBytes));
+                Item.AddMember(TEXT("DataCRC"), FJsonValue(static_cast<int64>(Asset.DataCRC)));
+                Assets.Add(::Move(Item));
+            }
+
+            FJsonValue Frames = FJsonValue::MakeArray();
+            for (const TPair<uint32, uint32>& Frame : Record.CacheFrames)
+            {
+                FJsonValue Pair = FJsonValue::MakeArray();
+                Pair.Add(FJsonValue(static_cast<int64>(Frame.First)));
+                Pair.Add(FJsonValue(static_cast<int64>(Frame.Second)));
+                Frames.Add(::Move(Pair));
+            }
+
+            Entry.AddMember(TEXT("File"), FJsonValue(Record.File));
+            Entry.AddMember(TEXT("Seconds"), FJsonValue(Record.Seconds));
+            Entry.AddMember(TEXT("PeakBytes"), FJsonValue(static_cast<int64>(Record.PeakBytes)));
+            Entry.AddMember(TEXT("PeakScope"), FJsonValue(Record.PeakScope));
+            Entry.AddMember(TEXT("SourceBytes"), FJsonValue(Record.SourceBytes));
+            Entry.AddMember(TEXT("WrittenBytes"), FJsonValue(Record.WrittenBytes));
+            Entry.AddMember(TEXT("Assets"), ::Move(Assets));
+            Entry.AddMember(TEXT("CacheFrames"), ::Move(Frames));
+            Baseline.Add(::Move(Entry));
         }
 
-        Report += TEXT("\n## Warnings\n\n");
+        Report += TEXT("\n## Imports over 10 s or 2 GB\n") + Details + TEXT("\n## Warnings\n\n");
         for (const TPair<const FString&, int32&>& Pair : WarningCounts)
         {
             Report += FString::Printf(TEXT("- (%d) %s\n"), Pair.Second, *Pair.First);
         }
 
-        const FString ReportPath = GetSweepVariable(TEXT("DXR_SAMPLE_REPORT")).IsEmpty() ? File::MakeAbsolute(TEXT("SampleSweep.md")) : GetSweepVariable(TEXT("DXR_SAMPLE_REPORT"));
-        TEST_EXPECT(WriteSweepText(ReportPath, Report));
+        TEST_EXPECT(WriteSweepText(ReportPath, Report) && Json::SaveToFile(File::GetDirectoryOf(ReportPath) + TEXT("/") + File::ExtractFilenameWithoutExtension(ReportPath) + TEXT(".json"), Baseline));
         LOG_INFO("[SampleSweep] %d imports, %d failed; report at %s", Records.Size(), Failed, *ReportPath);
         TEST_EXPECT(!Records.IsEmpty() && Failed == 0);
     }
@@ -463,10 +707,10 @@ bool SampleSweep_Test()
 
             int32 Frames    = 0;
             int32 Sequences = 0;
-            for (const FString& Asset : Records[Found].Assets)
+            for (const FSweepAsset& Asset : Records[Found].Assets)
             {
-                Frames    += Asset.EndsWith(TEXT(".dxrasset")) ? 1 : 0;
-                Sequences += Asset.EndsWith(TEXT(".dxrvolumeseq")) ? 1 : 0;
+                Frames    += Asset.Path.EndsWith(TEXT(".dxrasset")) ? 1 : 0;
+                Sequences += Asset.Path.EndsWith(TEXT(".dxrvolumeseq")) ? 1 : 0;
             }
 
             TEST_EXPECT(Frames == 100 && Sequences == 1);

@@ -1,6 +1,7 @@
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "Core/Templates/NumericLimits.h"
 #include "SourceFormats/Compression.h"
 #include "SourceFormats/TIFF.h"
@@ -1086,6 +1087,7 @@ bool TIFF::IsTIFF(const uint8* Data, uint64 Size)
 
 bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutImage, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("TIFF: read"));
     OutImage = FTIFFImage();
     if (!IsTIFF(Data, Size) || Size < 8)
     {

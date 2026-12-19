@@ -105,6 +105,17 @@ struct CORE_API FProfilerReport
         double TimestampUs, int32 Pid, int64 Tid);
 
     /**
+     * @brief Appends a counter (ph=C) Chrome trace event: one sample of a track, such as memory over time.
+     *
+     * @param Name        The track's name.
+     * @param TimestampUs When the value was sampled.
+     * @param Pid         The process the track belongs to.
+     * @param Series      The value's name within the track.
+     * @param Value       The sampled value.
+     */
+    static void AppendChromeCounterEvent(FString& Out, const CHAR_T* Name, double TimestampUs, int32 Pid, const CHAR_T* Series, double Value);
+
+    /**
      * @brief Inserts extra events into a Chrome JSON array document before the closing bracket.
      *
      * @param CpuJson      A document produced by BuildChromeCpuJson.

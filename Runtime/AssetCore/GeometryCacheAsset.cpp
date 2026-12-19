@@ -3,6 +3,7 @@
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/CRC.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "AssetCore/GeometryCacheAsset.h"
 
 #include <cmath>
@@ -354,6 +355,7 @@ static void AppendTopology(const TArray<uint32>& Indices, const TArray<FGeometry
 
 bool FGeometryCacheWriter::AddFrame(const FGeometryCacheSourceFrame& Frame, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("Cache: build frame"));
     if (!File.IsValid())
     {
         OutError = FString(TEXT("the cache isn't being written"));
@@ -1007,12 +1009,14 @@ void FGeometryCacheWelder::Remap(const FValueClasses& Classes, TArray<int32>& In
 
 void FGeometryCacheWelder::AddFrame(const FGeometryCacheSourceFrame& Frame)
 {
+    TRACE_SCOPE(TEXT("Cache: weld analyse frame"));
     Split(Normals, Frame.Normals, 3);
     Split(UVs, Frame.UVs, 2);
 }
 
 void FGeometryCacheWelder::Apply(FGeometryCacheSourceFrame& InOutFrame) const
 {
+    TRACE_SCOPE(TEXT("Cache: weld apply frame"));
     Remap(Normals, InOutFrame.NormalIndices);
     Remap(UVs, InOutFrame.UVIndices);
 }

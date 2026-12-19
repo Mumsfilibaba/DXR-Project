@@ -1,5 +1,6 @@
 #include "AssetCore/MeshData.h"
 #include "Core/Containers/Map.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "Core/Misc/OutputDeviceManager.h"
 
 // Below this a tangent is treated as collapsed, since normalizing it in a shader would produce NaN.
@@ -138,6 +139,7 @@ TArray<uint16> FMeshData::GetSmallIndices() const
 
 void FMeshData::Optimize(uint32 StartVertex)
 {
+    TRACE_SCOPE(TEXT("Mesh: optimize"));
     // Each vertex from StartVertex on merges into the first identical vertex, and the others keep their order
     const int32 VertexCount = Vertices.Size();
 
@@ -198,6 +200,7 @@ void FMeshData::CalculateHardNormals()
 
 void FMeshData::CalculateSoftNormals()
 {
+    TRACE_SCOPE(TEXT("Mesh: normals"));
     CHECK(Indices.Size() % 3 == 0);
 
     // TODO: Write better version. For now calculate the hard normals and then average all of them
@@ -226,6 +229,7 @@ void FMeshData::CalculateSoftNormals()
 
 void FMeshData::CalculateTangents()
 {
+    TRACE_SCOPE(TEXT("Mesh: tangents"));
     CHECK(Indices.Size() % 3 == 0);
 
     TArray<FVector3> TangentAccumulation;

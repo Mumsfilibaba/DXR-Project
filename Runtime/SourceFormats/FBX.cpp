@@ -1,5 +1,6 @@
 #include "Core/Containers/StringConversion.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "SourceFormats/BinaryReader.h"
 #include "SourceFormats/Compression.h"
 #include "SourceFormats/FBX.h"
@@ -912,6 +913,7 @@ FFBXDocument::~FFBXDocument() = default;
 
 bool FFBXDocument::Read(TArray<uint8>&& FileBytes, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("FBX: parse"));
     Nodes.Clear();
     Properties.Clear();
     Buffers.Clear();

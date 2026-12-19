@@ -1,5 +1,6 @@
 #include "Core/Containers/Map.h"
 #include "Core/Math/Math.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "AssetCore/ImportScene.h"
 
 #include <cmath>
@@ -55,6 +56,7 @@ FMeshData ImportScenes::BakeNodeMesh(const FImportScene& Scene, int32 NodeIndex)
 
 FMeshData ImportScenes::BakeNodeMesh(const FImportScene& Scene, int32 NodeIndex, const FMatrix4& World)
 {
+    TRACE_SCOPE(TEXT("BakeNodeMesh"));
     const FImportNode& Node = Scene.Nodes[NodeIndex];
     CHECK(Node.Mesh >= 0 && Node.Mesh < Scene.Meshes.Size());
 
@@ -197,6 +199,7 @@ void ImportScenes::TriangulatePolygon(const TArray<double>& Points, const int32*
 
 FMeshData ImportScenes::MakeMesh(const FString& Name, const FGeometryCacheSourceFrame& Frame, int32 NumSlots)
 {
+    TRACE_SCOPE(TEXT("MakeMesh"));
     FMeshData Mesh;
     Mesh.Name = Name;
     for (int32 Slot = 0; Slot < Math::Max(NumSlots, 1); ++Slot)

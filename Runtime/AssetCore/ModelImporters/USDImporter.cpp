@@ -2,6 +2,7 @@
 #include "Core/Filesystem/File.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Templates/CString.h"
 #include "Core/Templates/Utility/NonCopyable.h"
@@ -1529,6 +1530,7 @@ private:
     // UsdGeomPointInstancer places them: scaled, then oriented, then positioned, those with invisible or inactive ids left out
     bool ConvertInstancer(const FString& Path, int32 Parent, const FDoubleMatrix& ParentWorld, FString& OutError)
     {
+        TRACE_SCOPE(TEXT("USD: instancer"));
         bool       bResetsStack = false;
         FDoubleMatrix Local        = ComputeLocalTransform(Path, bResetsStack);
         if (bResetsStack)
@@ -4152,6 +4154,7 @@ private:
     // mesh whose points change over time also makes a geometry cache, unless it's skinned
     bool ConvertMesh(const FString& Path, FImportNode& Node, FString& OutError, const FUSDGeneratedMesh* Generated = nullptr)
     {
+        TRACE_SCOPE(TEXT("USD: mesh"));
         FUSDMeshFaces Faces;
         if (!ReadMeshFaces(Path, Generated, Faces, OutError))
         {
@@ -4479,6 +4482,7 @@ private:
     // A material bound to geometry, converted once, and once more as double-sided when a double-sided gprim binds it
     int32 GetMaterial(const FString& MaterialPath, bool bDoubleSided, FUSDCoordinates& OutCoordinates)
     {
+        TRACE_SCOPE(TEXT("USD: material"));
         if (MaterialPath.IsEmpty())
         {
             return -1;
@@ -5218,6 +5222,7 @@ public:
 
     virtual bool ReadFrame(int32 Index, FGeometryCacheSourceFrame& OutFrame, FString& OutError) override
     {
+        TRACE_SCOPE(TEXT("USD: read frame"));
         return Converter.ReadMeshFrame(Cache, Index, Corners, TriangleFaces, OutFrame, OutError);
     }
 
@@ -5246,6 +5251,7 @@ bool FUSDImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
 
 bool FUSDImporter::ImportFromFile(const FStringView& InFilename, const FModelImportOptions& Options, FImportScene& OutScene, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("USD: import"));
     const FString Filename = File::NormalizePath(FString(InFilename));
     FUSDComposeOptions ComposeOptions;
     ComposeOptions.MaterialXLibrary = FMaterialXMaterialConverter::GetStandardLibrary();

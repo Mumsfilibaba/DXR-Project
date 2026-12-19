@@ -1,5 +1,6 @@
 #include "Core/Math/Math.h"
 #include "Core/Containers/Map.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "Core/PlatformInterface/IPlatformFileSystem.h"
 #include "Core/Filesystem/File.h"
 #include "Core/Containers/StringConversion.h"
@@ -63,6 +64,7 @@ private:
 
 bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags /* Flags */, FImportScene& OutScene, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("OBJ: import"));
     // Load Scene File
     std::string                      Warning;
     std::string                      Error;

@@ -2,6 +2,7 @@
 #include "Core/Filesystem/File.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Templates/CString.h"
 #include "AssetCore/ModelAssetFactory.h"
@@ -324,6 +325,7 @@ private:
 
     void ConvertMaterial(int32 MaterialIndex)
     {
+        TRACE_SCOPE(TEXT("glTF: material"));
         const cgltf_material& Source = Data.materials[MaterialIndex];
 
         FImportMaterial Material;
@@ -543,6 +545,7 @@ private:
 
     bool ConvertMesh(int32 MeshIndex, FString& OutError)
     {
+        TRACE_SCOPE(TEXT("glTF: mesh"));
         const cgltf_mesh& Source = Data.meshes[MeshIndex];
 
         FMeshData      Mesh;
@@ -790,6 +793,7 @@ private:
 
 bool FGLTFImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("glTF: import"));
     const FString Filename = File::NormalizePath(FString(InFilename));
 
     TArray<uint8>           Bytes;

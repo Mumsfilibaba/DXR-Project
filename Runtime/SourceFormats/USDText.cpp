@@ -2,6 +2,7 @@
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "SourceFormats/USDPathExpression.h"
 #include "SourceFormats/USDValues.h"
 
@@ -2770,6 +2771,7 @@ bool FUSDTextParser::Parse(FString& OutError)
 
 bool USD::ReadUSDA(const uint8* Data, uint64 Size, FUSDLayer& OutLayer, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("USD: read text"));
     OutLayer = FUSDLayer();
     FUSDTextParser Parser(Data, Size, OutLayer);
     if (!Parser.Parse(OutError))

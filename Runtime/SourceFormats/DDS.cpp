@@ -1,6 +1,7 @@
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "Core/Templates/NumericLimits.h"
 #include "SourceFormats/BinaryReader.h"
 #include "SourceFormats/BlockDecoding.h"
@@ -498,6 +499,7 @@ bool DDS::IsDDS(const uint8* Data, uint64 Size)
 
 bool DDS::Read(const uint8* Data, uint64 Size, FDDSFile& OutFile, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("DDS: read"));
     OutFile = FDDSFile();
 
     FBinaryReader Reader(Data, Size);

@@ -548,6 +548,13 @@ void FProfilerReport::AppendChromeInstantEvent(FString& Out, const CHAR_T* Name,
         *EscapeChromeString(Name), Category ? Category : TEXT("cpu"), TimestampUs, Pid, static_cast<long long>(Tid)));
 }
 
+void FProfilerReport::AppendChromeCounterEvent(FString& Out, const CHAR_T* Name, double TimestampUs, int32 Pid, const CHAR_T* Series, double Value)
+{
+    AppendChromeComma(Out);
+    Out.Append(FString::Printf(TEXT("{\"name\":\"%s\",\"ph\":\"C\",\"ts\":%.3f,\"pid\":%d,\"args\":{\"%s\":%.3f}}"),
+        *EscapeChromeString(Name), TimestampUs, Pid, *EscapeChromeString(Series), Value));
+}
+
 uint64 FProfilerReport::GetChromeBaseTimeStamp()
 {
     return ComputeChromeBaseTimeStamp();

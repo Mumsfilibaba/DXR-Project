@@ -1,6 +1,7 @@
 #include "Core/Containers/StringConversion.h"
 #include "Core/Filesystem/File.h"
 #include "Core/Json/Json.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "Core/Platform/PlatformFile.h"
 #include "AssetCore/ModelImporters/FBXImporter.h"
 #include "AssetCore/ModelImporters/GLTFImporter.h"
@@ -506,7 +507,13 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
     FImportScene Scene;
     FString      ImportError;
-    if (!Importer->ImportFromFile(FStringView(Context.GetSourcePath()), Options, Scene, ImportError))
+    bool         bRead = false;
+    {
+        TRACE_SCOPE(TEXT("Model: read scene"));
+        bRead = Importer->ImportFromFile(FStringView(Context.GetSourcePath()), Options, Scene, ImportError);
+    }
+
+    if (!bRead)
     {
         OutError = FString::Printf(TEXT("it couldn't be read: %s"), *ImportError);
         return false;
@@ -674,7 +681,10 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         JobTextures.Add(TextureIndex);
     }
 
-    TextureFactory->BuildTextures(Jobs);
+    {
+        TRACE_SCOPE(TEXT("Model: textures"));
+        TextureFactory->BuildTextures(Jobs);
+    }
 
     TArray<FAssetRef> TextureRefs;
     TextureRefs.Resize(Scene.Textures.Size());
@@ -832,6 +842,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     {
         for (int32 MeshIndex : MeshOrder)
         {
+            TRACE_SCOPE(TEXT("Model: mesh"));
             const FImportNode& Node = Scene.Nodes[FirstNodeOfMesh[MeshIndex]];
 
             FMeshAssetData& Mesh = Meshes.Emplace();
@@ -893,6 +904,8 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         {
             continue;
         }
+
+        TRACE_SCOPE(TEXT("Model: instancer"));
 
         const FImportInstancer& Instancer = Scene.Instancers[InstancerIndex];
         const FMatrix4 ToInstancer = ImportScenes::GetWorldTransform(Scene, Instancer.Node).GetInverse();
@@ -1111,6 +1124,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         bool                 bWritten = true;
         for (uint32 Frame = 0; Cache.Desc.bConstantTopology && bWritten && Frame < Cache.Desc.NumFrames; ++Frame)
         {
+            TRACE_SCOPE(TEXT("Cache: weld pass frame"));
             FGeometryCacheSourceFrame SourceFrame;
             bWritten = Cache.Source->ReadFrame(static_cast<int32>(Frame), SourceFrame, FrameError);
             Welder.AddFrame(SourceFrame);
@@ -1120,6 +1134,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         bWritten = bWritten && Writer.Begin(Asset.DataFile, Cache.Desc, FrameError);
         for (uint32 Frame = 0; bWritten && Frame < Cache.Desc.NumFrames; ++Frame)
         {
+            TRACE_SCOPE(TEXT("Cache: write pass frame"));
             FGeometryCacheSourceFrame SourceFrame;
             bWritten = Cache.Source->ReadFrame(static_cast<int32>(Frame), SourceFrame, FrameError);
             if (bWritten && Cache.Desc.bConstantTopology)

@@ -1,5 +1,7 @@
 #include "Core/Containers/Map.h"
 #include "Core/Math/Math.h"
+#include "Core/Misc/FrameProfiler.h"
+#include "Core/Threading/Atomic/AtomicInt.h"
 #include "SourceFormats/Subdivision.h"
 
 #include <cmath>
@@ -63,6 +65,10 @@ struct FSubdivisionFaceVarying
     TArray<uint16> CreaseStarts;
     TArray<uint16> CreaseEnds;
 };
+
+static TAtomicInt<int64> RefinementCount;
+static TAtomicInt<int64> CageTriangleCount;
+static TAtomicInt<int64> RefinedTriangleCount;
 
 struct FSubdivisionLevel
 {
@@ -2486,6 +2492,7 @@ FSubdivisionRefiner::~FSubdivisionRefiner() = default;
 
 bool FSubdivisionRefiner::Create(const FSubdivisionCage& Cage, const FSubdivisionOptions& InOptions, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("Subdivision: create"));
     Options = InOptions;
     Levels.Clear();
     BaseFaces.Clear();
@@ -2617,6 +2624,7 @@ int32 FSubdivisionRefiner::AddFaceVaryingChannel(const TArray<int32>& FaceValueI
 
 void FSubdivisionRefiner::Refine(int32 NumLevels)
 {
+    TRACE_SCOPE(TEXT("Subdivision: refine"));
     const bool bQuads = Options.Scheme != ESubdivisionScheme::Loop;
     for (int32 Step = 0; Step < NumLevels && !Levels.IsEmpty(); ++Step)
     {
@@ -2640,6 +2648,36 @@ void FSubdivisionRefiner::Refine(int32 NumLevels)
         FaceVertexCounts.Reset(Child->NumFaces, bQuads ? 4 : 3);
         Levels.Add(::Move(Child));
     }
+
+    if (Levels.IsEmpty())
+    {
+        return;
+    }
+
+    const FSubdivisionLevel& Cage = *Levels[0];
+    int64 CageTriangles = 0;
+    for (int32 Face = 0; Face < Cage.NumFaces; ++Face)
+    {
+        CageTriangles += Math::Max(Cage.FaceOffsets[Face + 1] - Cage.FaceOffsets[Face] - 2, 0);
+    }
+
+    RefinementCount.Add(1);
+    CageTriangleCount.Add(CageTriangles);
+    RefinedTriangleCount.Add(Levels.Size() > 1 ? static_cast<int64>(Levels.Last()->NumFaces) * (bQuads ? 2 : 1) : CageTriangles);
+}
+
+void SubdivisionStats::Reset()
+{
+    RefinementCount.Store(0);
+    CageTriangleCount.Store(0);
+    RefinedTriangleCount.Store(0);
+}
+
+void SubdivisionStats::Get(int64& OutRefinements, int64& OutCageTriangles, int64& OutRefinedTriangles)
+{
+    OutRefinements      = RefinementCount.Load();
+    OutCageTriangles    = CageTriangleCount.Load();
+    OutRefinedTriangles = RefinedTriangleCount.Load();
 }
 
 void FSubdivisionRefiner::InterpolateVertex(const float* Source, int32 NumComponents, TArray<float>& OutValues) const

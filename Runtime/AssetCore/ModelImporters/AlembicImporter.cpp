@@ -1,6 +1,7 @@
 #include "Core/Containers/Map.h"
 #include "Core/Filesystem/File.h"
 #include "Core/Math/Math.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "AssetCore/ModelAssetFactory.h"
 #include "AssetCore/ModelImporters/AlembicImporter.h"
 #include "AssetCore/ModelImporters/ImportTextureFiles.h"
@@ -383,6 +384,7 @@ public:
 
     virtual bool ReadFrame(int32 Index, FGeometryCacheSourceFrame& OutFrame, FString& OutError) override
     {
+        TRACE_SCOPE(TEXT("Alembic: read frame"));
         FAlembicSurface Surface;
         TArray<FString> Warnings;
         if (Index < 0 || Index >= Times.Size() ||
@@ -588,6 +590,7 @@ private:
     // A geometry object's mesh at the first sample, made once and placed by every node of it, and a geometry cache when its points change
     void ConvertGeometry(int32 Object, int32 NodeIndex)
     {
+        TRACE_SCOPE(TEXT("Alembic: geometry"));
         if (MeshOfObject[Object] >= 0)
         {
             Scene.Nodes[NodeIndex].Mesh          = MeshOfObject[Object];
@@ -976,6 +979,7 @@ bool FAlembicImporter::ImportFromFile(const FStringView& InFilename, EMeshImport
 
 bool FAlembicImporter::ImportFromFile(const FStringView& InFilename, const FModelImportOptions& Options, FImportScene& OutScene, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("Alembic: import"));
     const FString               Filename = File::NormalizePath(FString(InFilename));
     TSharedPtr<FAlembicArchive> Archive  = MakeSharedPtr<FAlembicArchive>();
     FString                     Error;

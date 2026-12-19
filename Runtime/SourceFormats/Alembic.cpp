@@ -3,6 +3,7 @@
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "SourceFormats/Alembic.h"
 #include "SourceFormats/BinaryReader.h"
 
@@ -451,6 +452,7 @@ bool FAlembicArchive::Open(const FString& Filename, FString& OutError)
 
 bool FAlembicArchive::Open(const TArray<FString>& Filenames, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("Alembic: open archive"));
     Layers.Clear();
     Objects.Clear();
     Properties.Clear();

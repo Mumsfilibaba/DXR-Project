@@ -2,6 +2,7 @@
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "AssetCore/NanoVDBWriter.h"
 
 #include <cmath>
@@ -391,6 +392,7 @@ uint32 NanoVDB::GetGridType(const FString& ValueType, const FNanoVDBOptions& Opt
 bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOpenVDBTransform& Transform, const FOpenVDBTree& Tree, const FNanoVDBOptions& Options,
                         TArray<uint8>& OutBuffer, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("NanoVDB: write grid"));
     OutBuffer.Clear();
     const uint32 GridType = GetGridType(Tree.ValueType, Options);
     if (GridType == 0)

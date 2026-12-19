@@ -1,4 +1,5 @@
 #include "Core/Filesystem/File.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "AssetCore/ModelImporters/ImportTextureFiles.h"
 #include "AssetCore/ModelImporters/MaterialXImporter.h"
 #include "AssetCore/ModelImporters/MaterialXMaterials.h"
@@ -36,6 +37,7 @@ private:
 
 bool FMaterialXImporter::ImportFromFile(const FStringView& Filename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("MaterialX: import"));
     (void)Flags;
 
     const FString Path(Filename);

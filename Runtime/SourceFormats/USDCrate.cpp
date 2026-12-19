@@ -1,6 +1,7 @@
 #include "Core/Containers/StringConversion.h"
 #include "Core/Math/Float.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "SourceFormats/BinaryReader.h"
 #include "SourceFormats/Compression.h"
 #include "SourceFormats/USDValues.h"
@@ -1832,6 +1833,7 @@ bool FCrateReader::Read(FUSDLayer& OutLayer, FString& OutError)
 
 bool USD::ReadUSDC(const uint8* Data, uint64 Size, FUSDLayer& OutLayer, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("USD: read crate"));
     FCrateReader Reader(Data, Size);
     return Reader.Read(OutLayer, OutError);
 }

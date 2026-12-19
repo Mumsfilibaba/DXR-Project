@@ -4,6 +4,7 @@
 #include "Core/Containers/StringConversion.h"
 #include "Core/Filesystem/File.h"
 #include "Core/Json/Json.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "Core/Platform/PlatformFile.h"
 
 static constexpr uint64 FnvOffsetBasis = 0xcbf29ce484222325ull;
@@ -360,6 +361,7 @@ FAssetImportResult FAssetImporter::CopyToContentSources(IAssetFactory& Factory, 
 
 FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FString& SourcePath, const FString& DestinationFolder, const FJsonValue& Settings, const FString& ImportName, bool bReplaceExisting, bool bOverwriteEditedAssets, const TMap<FString, FGuid>& RequestedGuids) const
 {
+    TRACE_SCOPE(TEXT("Import"));
     FString DestinationDirectory;
     if (!Mounts.ToDiskPath(DestinationFolder, DestinationDirectory))
     {
@@ -393,7 +395,13 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         }
     } DataFileCleanup{ Assets };
 
-    if (!Factory.Import(Context, Assets, UsedSettings, Error))
+    bool bImported = false;
+    {
+        TRACE_SCOPE(TEXT("Import: factory"));
+        bImported = Factory.Import(Context, Assets, UsedSettings, Error);
+    }
+
+    if (!bImported)
     {
         return MakeError(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory could not import '%s': %s"), Factory.GetName(), *SourcePath, *Error));
     }
@@ -491,6 +499,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         Metadata.Dependencies = Asset.Dependencies;
         Metadata.Details      = Asset.Details;
 
+        TRACE_SCOPE(TEXT("Import: write asset"));
         FAssetFileWriter Writer(Asset.Guid, Asset.Type);
         Writer.SetMetadata(AssetMetadata::ToJson(Metadata));
         if (Asset.DataFile.IsEmpty())

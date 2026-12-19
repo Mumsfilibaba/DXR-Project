@@ -2,6 +2,7 @@
 #include "Core/Filesystem/File.h"
 #include "Core/Math/Math.h"
 #include "Core/Math/Matrix4.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "Core/Misc/OutputDeviceManager.h"
 #include "Core/Platform/PlatformFile.h"
 #include "AssetCore/VertexFormat.h"
@@ -237,6 +238,7 @@ private:
     // Each animation stack as a stub animation over its local span, or else the span its take gives, naming the models it moves
     void ConvertAnimationStacks(const FString& Filename)
     {
+        TRACE_SCOPE(TEXT("FBX: animation stacks"));
         TArray<int32> Stacks;
         Source.GetAnimationStacks(Stacks);
         const FFBXDocument& Document = Source.GetDocument();
@@ -337,6 +339,7 @@ private:
 
     bool ConvertMesh(int32 Model, FString& OutError)
     {
+        TRACE_SCOPE(TEXT("FBX: mesh"));
         TArray<int32> Materials;
         Source.GetChildren(Model, TEXT("Material"), nullptr, Materials);
         for (int32 Material : Materials)
@@ -524,6 +527,7 @@ private:
 
 bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags InFlags, FImportScene& OutScene, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("FBX: import"));
     const FString Filename = FString(InFilename);
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
     TArray<uint8> Bytes;

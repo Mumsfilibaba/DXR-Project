@@ -1,5 +1,6 @@
 #include "AssetCore/AssetFile.h"
 #include "Core/Math/Math.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "Core/Misc/OutputDeviceManager.h"
 #include "Engine/Assets/AssetManager.h"
 #include "Engine/Assets/EnvironmentAssetFactory.h"
@@ -18,6 +19,7 @@ static constexpr int32 MaxSkySize         = 8192;
 
 static bool ReadCubeMap(FRHITexture* CubeMap, int32 NumMips, FEnvironmentCube& OutCube, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("Environment: read cube map"));
     const int32 Size = static_cast<int32>(CubeMap->GetDesc().Extent.X);
 
     TArray<uint64> MipOffsets;
@@ -102,6 +104,7 @@ static bool ReadCubeMap(FRHITexture* CubeMap, int32 NumMips, FEnvironmentCube& O
 
 static bool BakeCubeMaps(FRHITexture* Panorama, int32 SkySize, FRHITextureRef& OutSkyCubeMap, FRHITextureRef& OutSpecularCubeMap, FRHITextureRef& OutDiffuseCubeMap, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("Environment: bake cube maps"));
     const ETextureUsageFlags CubeFlags  = ETextureUsageFlags::UnorderedAccessTexture | ETextureUsageFlags::ShaderResourceTexture | ETextureUsageFlags::CopySource;
     const uint32             NumSkyMips = TextureHelpers::TextureSizeToMiplevels(SkySize);
 
@@ -139,6 +142,7 @@ static bool BakeCubeMaps(FRHITexture* Panorama, int32 SkySize, FRHITextureRef& O
 
 static bool BakeEnvironment(const FTextureMip& Panorama, int32 SkySize, FEnvironmentAssetData& OutEnvironment, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("Environment: bake"));
     FTextureResourceData PanoramaData;
     PanoramaData.InitMipData(Panorama.Data.Data(), static_cast<int64>(Panorama.Width) * HalfFloatTexelSize, Panorama.Data.Size());
 
@@ -168,6 +172,7 @@ static bool BakeEnvironment(const FTextureMip& Panorama, int32 SkySize, FEnviron
 
 static bool CompressCubeMap(ITextureBlockCompressor& Compressor, FEnvironmentCube& Cube, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("Environment: compress cube map"));
     TArray<FTextureMip> CompressedMips;
     for (const FTextureMip& Mip : Cube.Mips)
     {
@@ -392,6 +397,7 @@ TArray<EAssetType> FEnvironmentAssetFactory::GetAssetTypes() const
 
 bool FEnvironmentAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAsset>& OutAssets, FJsonValue& OutSettings, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("Environment: import"));
     FEnvironmentImportSettings Settings;
     if (!ReadSettings(Context.GetSettings(), Settings, OutError))
     {

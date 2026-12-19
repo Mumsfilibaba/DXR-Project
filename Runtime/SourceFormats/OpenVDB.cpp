@@ -2,6 +2,7 @@
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "SourceFormats/Compression.h"
 #include "SourceFormats/OpenVDB.h"
 
@@ -1713,6 +1714,7 @@ static bool ReadTopology(FOpenVDBStream& Stream, const FOpenVDBGridInfo& Owner, 
 
 bool FOpenVDBFile::Open(const FString& Filename, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("OpenVDB: open"));
     Metadata.Clear();
     Grids.Clear();
     if (!Reader.Open(Filename))
@@ -1826,6 +1828,7 @@ bool FOpenVDBFile::Open(const FString& Filename, FString& OutError)
 
 bool FOpenVDBFile::ReadGrid(int32 Index, FOpenVDBTransform& OutTransform, FOpenVDBTree& OutTree, FString& OutError) const
 {
+    TRACE_SCOPE(TEXT("OpenVDB: read topology"));
     OutTree = FOpenVDBTree();
     if (Index < 0 || Index >= Grids.Size())
     {
@@ -1883,6 +1886,7 @@ bool FOpenVDBFile::ReadGrid(int32 Index, FOpenVDBTransform& OutTransform, FOpenV
 
 bool FOpenVDBFile::ReadValues(int32 Index, FOpenVDBTree& InOutTree, FString& OutError) const
 {
+    TRACE_SCOPE(TEXT("OpenVDB: read values"));
     if (Index < 0 || Index >= Grids.Size())
     {
         OutError = FString::Printf(TEXT("the file has no grid %d"), Index);
@@ -1948,6 +1952,7 @@ bool FOpenVDBFile::ReadValues(int32 Index, FOpenVDBTree& InOutTree, FString& Out
 
 bool FOpenVDBFile::ReadPoints(int32 Index, FOpenVDBTree& InOutTree, FOpenVDBPoints& OutPoints, FString& OutError) const
 {
+    TRACE_SCOPE(TEXT("OpenVDB: read points"));
     OutPoints = FOpenVDBPoints();
     if (Index < 0 || Index >= Grids.Size())
     {

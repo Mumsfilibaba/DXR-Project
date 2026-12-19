@@ -1,6 +1,7 @@
 #include "Core/Filesystem/File.h"
 #include "Core/Containers/StringConversion.h"
 #include "Core/Math/Math.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Tasks/TaskGraph.h"
 #include "Core/Tasks/Tasks.h"
@@ -6199,6 +6200,7 @@ bool FUSDComposer::Compose(const FString& RootPath, FString& OutError)
 bool USD::Compose(const FString& RootPath, const FUSDComposeOptions& Options, FUSDLayer& OutStage, FUSDCompositionInfo& OutInfo, TArray<FString>& OutWarnings,
                   FString& OutError)
 {
+    TRACE_SCOPE(TEXT("USD: compose"));
     OutInfo = FUSDCompositionInfo();
     FUSDComposer Composer(OutStage, Options, &OutInfo, OutWarnings);
     return Composer.Compose(RootPath, OutError);

@@ -3,6 +3,7 @@
 #include "Core/Containers/StringConversion.h"
 #include "Core/Filesystem/File.h"
 #include "Core/Json/Json.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Tasks/ParallelFor.h"
 #include "AssetCore/NanoVDBWriter.h"
@@ -142,6 +143,7 @@ struct FPointGridAttribute
 // no constant stride, is left out with a warning
 static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloudWriter& Writer, bool& bOutStarted, TArray<FString>& OutWarnings, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("Volume: point grid"));
     bOutStarted = false;
     const FString     Name = GetDisplayName(Source.GetGrids()[Index].UniqueName);
     FOpenVDBTransform Transform;
@@ -464,6 +466,7 @@ static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloud
 static bool ImportFile(const FString& SourcePath, const FString& VolumeFile, const FString& PointsFile, const FNanoVDBOptions& Options, FJsonValue& OutVolumeDetails, FJsonValue& OutPointsDetails,
                        TArray<FString>& OutWarnings, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("Volume: file"));
     FOpenVDBFile Source;
     FString      Error;
     if (!Source.Open(SourcePath, Error))
@@ -477,6 +480,7 @@ static bool ImportFile(const FString& SourcePath, const FString& VolumeFile, con
     bool          bWritten = VolumeFile.IsEmpty() || (File::CreateDirectoryTree(File::GetDirectoryOf(VolumeFile)) && Writer.Begin(VolumeFile, Error));
     for (int32 Index = 0; bWritten && !VolumeFile.IsEmpty() && Index < Grids.Size(); ++Index)
     {
+        TRACE_SCOPE(TEXT("Volume: grid"));
         FOpenVDBTransform Transform;
         FOpenVDBTree      Tree;
         TArray<uint8>     Buffer;

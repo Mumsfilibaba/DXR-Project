@@ -5,6 +5,7 @@
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/FrameProfiler.h"
 #include "Core/Misc/OutputDeviceManager.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Tasks/ParallelFor.h"
@@ -131,6 +132,7 @@ static bool ReadBool(const FJsonValue& Object, const CHAR_T* Name, bool& OutValu
 
 static bool DecodeImage(const TArray<uint8>& Bytes, bool bFloat, FImageLevel& OutLevel, FString& OutError)
 {
+    TRACE_SCOPE(TEXT("Texture: decode"));
     int32 Width    = 0;
     int32 Height   = 0;
     int32 Channels = 0;
@@ -635,6 +637,7 @@ static void UnwrapDDSCube(const FDDSFile& File, FImageLevel& OutPanorama)
 
 static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, bool bSRGB, FImageLevel& OutLevel)
 {
+    TRACE_SCOPE(TEXT("Texture: mip"));
     OutLevel.Width  = Math::Max(Source.Width / 2, 1);
     OutLevel.Height = Math::Max(Source.Height / 2, 1);
     OutLevel.Pixels.ResizeUninitialized(OutLevel.Width * OutLevel.Height * 4);
@@ -699,6 +702,7 @@ static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, boo
 
 static void DownsampleColors(const FImageLevel& Source, FImageLevel& OutLevel)
 {
+    TRACE_SCOPE(TEXT("Texture: mip"));
     OutLevel.Width  = Math::Max(Source.Width / 2, 1);
     OutLevel.Height = Math::Max(Source.Height / 2, 1);
     OutLevel.Colors.ResizeUninitialized(OutLevel.Width * OutLevel.Height * 4);
@@ -731,6 +735,7 @@ static void DownsampleColors(const FImageLevel& Source, FImageLevel& OutLevel)
 
 static void ConvertLevel(const FImageLevel& Level, ETextureFormat Format, FTextureMip& OutMip)
 {
+    TRACE_SCOPE(TEXT("Texture: convert level"));
     const int32 NumTexels = Level.Width * Level.Height;
 
     OutMip.Width  = Level.Width;
@@ -760,6 +765,7 @@ static void ConvertLevel(const FImageLevel& Level, ETextureFormat Format, FTextu
 
 static bool EncodeThumbnail(const FImageLevel& Level, ETextureUsage Usage, TArray<uint8>& OutPng)
 {
+    TRACE_SCOPE(TEXT("Texture: thumbnail"));
     const int32 NumTexels = Level.Width * Level.Height;
 
     TArray<uint8> Pixels;
@@ -814,6 +820,7 @@ static bool HasMipSizes(const TArray<FTextureMip>& Mips, const TArray<FTextureMi
 
 static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAssetData& OutTexture, bool& bOutCompress)
 {
+    TRACE_SCOPE(TEXT("Texture: build"));
     TArray<uint8> FileBytes;
     if (Job.SourceBytes.IsEmpty())
     {
@@ -1297,6 +1304,7 @@ bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs) const
             const ETextureFormat Format = GetCompressedFormat(Texture.Usage);
 
             TArray<FTextureMip> Blocks;
+            TRACE_SCOPE(TEXT("Texture: compress"));
             if (!Compressor->Compress(Texture.Format, Texture.Mips, Format, Blocks, Job.Error))
             {
                 Job.Error        = FString::Printf(TEXT("'%s' couldn't be compressed to %s: %s"), *Job.SourcePath, TextureAssets::GetFormatName(Format), *Job.Error);
