@@ -1,4 +1,5 @@
 #pragma once
+#include "SourceFormats/DoubleMatrix.h"
 #include "SourceFormats/USD.h"
 
 struct FUSDSkeleton
@@ -10,8 +11,8 @@ struct FUSDSkeleton
     TArray<int32>   Parents;
 
     /** @brief Each joint's transform in the skeleton's space when bound and its rest transform from its parent, empty unless one per joint */
-    TArray<FUSDMatrix> BindTransforms;
-    TArray<FUSDMatrix> RestTransforms;
+    TArray<FDoubleMatrix> BindTransforms;
+    TArray<FDoubleMatrix> RestTransforms;
 
     /** @brief The SkelAnimation that poses it, inherited from the nearest prim that names one, or empty for none */
     FString AnimationPath;
@@ -28,7 +29,7 @@ struct FUSDSkinBinding
     int32         InfluencesPerPoint = 0;
     bool          bConstant          = false;
 
-    FUSDMatrix GeomBindTransform = USD::MakeIdentity();
+    FDoubleMatrix GeomBindTransform = DoubleMatrix::MakeIdentity();
     FString    SkinningMethod    = FString(TEXT("classicLinear"));
 
     /** @brief The prim's own joint order, which its joint indices count in, when it authors one */
@@ -57,10 +58,10 @@ struct SOURCEFORMATS_API USDSkel
      * @brief Each joint's transform in the skeleton's space at Time: its animation's where the animation poses the joint and its rest
      * transform otherwise, or every joint at rest when bAtRest or the skeleton has no animation for its joints
      */
-    static bool ComputeJointTransforms(const FUSDLayer& Stage, const FUSDSkeleton& Skeleton, double Time, bool bAtRest, TArray<FUSDMatrix>& OutTransforms, FString& OutError);
+    static bool ComputeJointTransforms(const FUSDLayer& Stage, const FUSDSkeleton& Skeleton, double Time, bool bAtRest, TArray<FDoubleMatrix>& OutTransforms, FString& OutError);
 
     /** @brief Each joint's skinning transform at Time: its inverse bind transform times its transform in the skeleton's space */
-    static bool ComputeSkinningTransforms(const FUSDLayer& Stage, const FUSDSkeleton& Skeleton, double Time, TArray<FUSDMatrix>& OutTransforms, FString& OutError);
+    static bool ComputeSkinningTransforms(const FUSDLayer& Stage, const FUSDSkeleton& Skeleton, double Time, TArray<FDoubleMatrix>& OutTransforms, FString& OutError);
 
     /**
      * @brief Offset points, or normals when bNormals, by the binding's blend shapes as the skeleton's animation weights them at Time,
@@ -69,9 +70,9 @@ struct SOURCEFORMATS_API USDSkel
     static bool ApplyBlendShapes(const FUSDLayer& Stage, const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, double Time, bool bNormals, float* InOutValues, int32 NumValues, FString& OutError);
 
     /** @brief Skin points, three floats each, into the skeleton's space by the binding's method from skinning transforms in the skeleton's order */
-    static bool SkinPoints(const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const TArray<FUSDMatrix>& SkinningTransforms, float* InOutPoints, int32 NumPoints, FString& OutError);
+    static bool SkinPoints(const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const TArray<FDoubleMatrix>& SkinningTransforms, float* InOutPoints, int32 NumPoints, FString& OutError);
 
     /** @brief Skin normals as SkinPoints skins points, each by its point in PointIndices, or by the point of its own number when that's null */
-    static bool SkinNormals(const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const TArray<FUSDMatrix>& SkinningTransforms, const int32* PointIndices, int32 NumPoints,
+    static bool SkinNormals(const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const TArray<FDoubleMatrix>& SkinningTransforms, const int32* PointIndices, int32 NumPoints,
                             float* InOutNormals, int32 NumNormals, FString& OutError);
 };

@@ -1,0 +1,90 @@
+; FBX 7.4.0 project file
+; Hand-made: one child of an unevenly scaled parent for each inherit type, and every transform component
+
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7400
+}
+
+Objects:  {
+	Model: 100, "Model::Parent", "Null" {
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",1.0,2.0,3.0
+			P: "Lcl Rotation", "Lcl Rotation", "", "A",10.0,20.0,30.0
+			P: "Lcl Scaling", "Lcl Scaling", "", "A",2.0,1.0,0.5
+			P: "InheritType", "enum", "", "",1
+		}
+	}
+	Model: 101, "Model::ChildRrSs", "Null" {
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",0.5,-1.0,2.0
+			P: "Lcl Rotation", "Lcl Rotation", "", "A",45.0,0.0,0.0
+			P: "Lcl Scaling", "Lcl Scaling", "", "A",1.0,3.0,1.0
+			P: "InheritType", "enum", "", "",0
+		}
+	}
+	Model: 102, "Model::ChildRSrs", "Null" {
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",0.5,-1.0,2.0
+			P: "Lcl Rotation", "Lcl Rotation", "", "A",45.0,0.0,0.0
+			P: "Lcl Scaling", "Lcl Scaling", "", "A",1.0,3.0,1.0
+			P: "InheritType", "enum", "", "",1
+		}
+	}
+	Model: 103, "Model::ChildRrs", "Null" {
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",0.5,-1.0,2.0
+			P: "Lcl Rotation", "Lcl Rotation", "", "A",45.0,0.0,0.0
+			P: "Lcl Scaling", "Lcl Scaling", "", "A",1.0,3.0,1.0
+			P: "InheritType", "enum", "", "",2
+		}
+	}
+	Model: 104, "Model::Grandchild", "Null" {
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",1.0,1.0,1.0
+			P: "Lcl Rotation", "Lcl Rotation", "", "A",0.0,0.0,15.0
+			P: "Lcl Scaling", "Lcl Scaling", "", "A",1.0,1.0,1.0
+			P: "InheritType", "enum", "", "",1
+		}
+	}
+	Model: 105, "Model::Pivots", "Null" {
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",3.0,0.0,0.0
+			P: "Lcl Rotation", "Lcl Rotation", "", "A",30.0,60.0,90.0
+			P: "Lcl Scaling", "Lcl Scaling", "", "A",1.5,0.5,2.0
+			P: "InheritType", "enum", "", "",1
+			P: "RotationActive", "bool", "", "",1
+			P: "RotationOrder", "enum", "", "",5
+			P: "PreRotation", "Vector3D", "Vector", "",5.0,10.0,15.0
+			P: "PostRotation", "Vector3D", "Vector", "",-20.0,0.0,40.0
+			P: "RotationOffset", "Vector3D", "Vector", "",0.1,0.2,0.3
+			P: "RotationPivot", "Vector3D", "Vector", "",1.0,-1.0,0.5
+			P: "ScalingOffset", "Vector3D", "Vector", "",-0.5,0.0,0.5
+			P: "ScalingPivot", "Vector3D", "Vector", "",0.25,0.5,-0.75
+			P: "GeometricTranslation", "Vector3D", "Vector", "",0.0,2.0,0.0
+			P: "GeometricRotation", "Vector3D", "Vector", "",90.0,0.0,0.0
+			P: "GeometricScaling", "Vector3D", "Vector", "",2.0,2.0,2.0
+		}
+	}
+	Model: 106, "Model::Inactive", "Null" {
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",0.0,0.0,1.0
+			P: "Lcl Rotation", "Lcl Rotation", "", "A",10.0,0.0,0.0
+			P: "Lcl Scaling", "Lcl Scaling", "", "A",1.0,1.0,1.0
+			P: "InheritType", "enum", "", "",1
+			P: "RotationActive", "bool", "", "",0
+			P: "RotationOrder", "enum", "", "",3
+			P: "PreRotation", "Vector3D", "Vector", "",90.0,0.0,0.0
+		}
+	}
+}
+
+Connections:  {
+	C: "OO",100,0
+	C: "OO",101,100
+	C: "OO",102,100
+	C: "OO",103,100
+	C: "OO",104,101
+	C: "OO",105,100
+	C: "OO",106,100
+}

@@ -11,6 +11,7 @@
 #include "AssetCore/ModelImporters/USDImporter.h"
 #include "SourceFormats/NURBS.h"
 #include "SourceFormats/Subdivision.h"
+#include "SourceFormats/DoubleMatrix.h"
 #include "SourceFormats/USD.h"
 #include "SourceFormats/USDPathExpression.h"
 #include "SourceFormats/USDSchemas.h"
@@ -33,14 +34,14 @@ static const CHAR_T* const MapSuffixes[]       = { TEXT("_BaseColor"), TEXT("_Ba
 static const CHAR_T* const ImageExtensions[]   = { TEXT(".tif"), TEXT(".tiff"), TEXT(".png"), TEXT(".jpg"), TEXT(".jpeg"), TEXT(".exr"), TEXT(".tga"), TEXT(".dds"), TEXT(".bmp"), TEXT(".psd") };
 
 // A rotation about one axis by degrees, as GfRotation makes one for row vectors
-static FUSDMatrix MakeRotation(int32 Axis, double Degrees)
+static FDoubleMatrix MakeRotation(int32 Axis, double Degrees)
 {
     const double Cosine = std::cos(Degrees * DegreesToRadians);
     const double Sine   = std::sin(Degrees * DegreesToRadians);
     const int32  First  = (Axis + 1) % 3;
     const int32  Second = (Axis + 2) % 3;
 
-    FUSDMatrix Result = USD::MakeIdentity();
+    FDoubleMatrix Result = DoubleMatrix::MakeIdentity();
     Result.M[First][First]   = Cosine;
     Result.M[First][Second]  = Sine;
     Result.M[Second][First]  = -Sine;
@@ -49,7 +50,7 @@ static FUSDMatrix MakeRotation(int32 Axis, double Degrees)
 }
 
 // A unit quaternion as a rotation for row vectors, from its real part and imaginary parts
-static FUSDMatrix MakeQuaternionRotation(double Real, double I, double J, double K)
+static FDoubleMatrix MakeQuaternionRotation(double Real, double I, double J, double K)
 {
     const double Length = std::sqrt(Real * Real + I * I + J * J + K * K);
     if (Length > 0.0)
@@ -60,7 +61,7 @@ static FUSDMatrix MakeQuaternionRotation(double Real, double I, double J, double
         K    /= Length;
     }
 
-    FUSDMatrix Result = USD::MakeIdentity();
+    FDoubleMatrix Result = DoubleMatrix::MakeIdentity();
     Result.M[0][0] = 1.0 - 2.0 * (J * J + K * K);
     Result.M[0][1] = 2.0 * (I * J + K * Real);
     Result.M[0][2] = 2.0 * (I * K - J * Real);
@@ -73,7 +74,7 @@ static FUSDMatrix MakeQuaternionRotation(double Real, double I, double J, double
     return Result;
 }
 
-static FMatrix4 ToMatrix4(const FUSDMatrix& Matrix)
+static FMatrix4 ToMatrix4(const FDoubleMatrix& Matrix)
 {
     float Values[16];
     for (int32 Index = 0; Index < 16; ++Index)
@@ -1004,16 +1005,16 @@ private:
     }
 
     // A prim's xform ops composed as UsdGeomXformable composes them: each op's matrix, inverted for !invert!, the last op first
-    FUSDMatrix ComputeLocalTransform(const FString& Path, bool& bOutResetsStack)
+    FDoubleMatrix ComputeLocalTransform(const FString& Path, bool& bOutResetsStack)
     {
         bOutResetsStack = false;
         const FUSDValue* Order = GetValue(Path + TEXT(".xformOpOrder"));
         if (!Order)
         {
-            return USD::MakeIdentity();
+            return DoubleMatrix::MakeIdentity();
         }
 
-        FUSDMatrix Result = USD::MakeIdentity();
+        FDoubleMatrix Result = DoubleMatrix::MakeIdentity();
         for (int32 Index = Order->Strings.Size() - 1; Index >= 0; --Index)
         {
             FString OpName = Order->Strings[Index];
@@ -1029,19 +1030,19 @@ private:
                 OpName = OpName.SubString(8, OpName.Length() - 8);
             }
 
-            FUSDMatrix Op;
+            FDoubleMatrix Op;
             if (!GetOpMatrix(Path, OpName, Op))
             {
                 continue;
             }
 
-            Result = USD::Multiply(Result, bInvert ? USD::Invert(Op) : Op);
+            Result = DoubleMatrix::Multiply(Result, bInvert ? DoubleMatrix::Invert(Op) : Op);
         }
 
         return Result;
     }
 
-    bool GetOpMatrix(const FString& Path, const FString& OpName, FUSDMatrix& OutMatrix)
+    bool GetOpMatrix(const FString& Path, const FString& OpName, FDoubleMatrix& OutMatrix)
     {
         const FUSDValue* Value = GetValue(Path + TEXT(".") + OpName);
         if (!Value || !OpName.StartsWith(TEXT("xformOp:")))
@@ -1055,7 +1056,7 @@ private:
         const FString Type   = Colon >= 0 ? Rest.SubString(0, Colon) : Rest;
         const auto    Number = [Value](int32 Index) { return USD::GetComponent(*Value, Index); };
 
-        OutMatrix = USD::MakeIdentity();
+        OutMatrix = DoubleMatrix::MakeIdentity();
         if (Type == TEXT("translate"))
         {
             for (int32 Axis = 0; Axis < 3; ++Axis)
@@ -1080,7 +1081,7 @@ private:
             for (int32 Position = 0; Position < 3; ++Position)
             {
                 const int32 Axis = Type[6 + Position] - 'X';
-                OutMatrix = USD::Multiply(OutMatrix, MakeRotation(Axis, Number(Axis)));
+                OutMatrix = DoubleMatrix::Multiply(OutMatrix, MakeRotation(Axis, Number(Axis)));
             }
         }
         else if (Type == TEXT("orient"))
@@ -1104,9 +1105,9 @@ private:
     }
 
     // A transform in the stage's space to the engine's: turned to Y-up, its translation in metres, and mirrored as the flags ask
-    FMatrix4 ToEngineTransform(const FUSDMatrix& Transform) const
+    FMatrix4 ToEngineTransform(const FDoubleMatrix& Transform) const
     {
-        FUSDMatrix Converted = USD::Multiply(USD::Multiply(UpInverse, Transform), UpRotation);
+        FDoubleMatrix Converted = DoubleMatrix::Multiply(DoubleMatrix::Multiply(UpInverse, Transform), UpRotation);
         for (int32 Axis = 0; Axis < 3; ++Axis)
         {
             Converted.M[3][Axis] *= MetersPerUnit;
@@ -1152,7 +1153,7 @@ private:
     }
 
     // A rotation for row vectors as a quaternion (x, y, z, w)
-    static void ToQuaternion(const FUSDMatrix& Matrix, double (&OutQuaternion)[4])
+    static void ToQuaternion(const FDoubleMatrix& Matrix, double (&OutQuaternion)[4])
     {
         const double Trace = Matrix.M[0][0] + Matrix.M[1][1] + Matrix.M[2][2];
         if (Trace > 0.0)
@@ -1190,9 +1191,9 @@ private:
     }
 
     // The change of basis from the stage's space to the engine's: up axis, then the mirrors the flags ask for
-    FUSDMatrix GetEngineBasis() const
+    FDoubleMatrix GetEngineBasis() const
     {
-        FUSDMatrix Basis = UpRotation;
+        FDoubleMatrix Basis = UpRotation;
         for (int32 Row = 0; Row < 3; ++Row)
         {
             Basis.M[Row][2] *= (Flags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None ? -1.0 : 1.0;
@@ -1205,11 +1206,11 @@ private:
     // A native instance as an instance of its prototype: the first instance of each prototype converts its children once, under a prototype
     // root beneath an instancer node at the scene's root, and every instance is placed by its world transform, scaled, then rotated, then
     // positioned as an instance list holds them. A transform that shears can't be held that way, so that instance keeps its own copy
-    bool PlaceInstance(const FString& Path, int32 Prototype, const FUSDMatrix& World, bool& bOutPlaced, FString& OutError)
+    bool PlaceInstance(const FString& Path, int32 Prototype, const FDoubleMatrix& World, bool& bOutPlaced, FString& OutError)
     {
         bOutPlaced = false;
         double Scale[3];
-        FUSDMatrix Rotation = USD::MakeIdentity();
+        FDoubleMatrix Rotation = DoubleMatrix::MakeIdentity();
         for (int32 Row = 0; Row < 3; ++Row)
         {
             Scale[Row] = std::sqrt(World.M[Row][0] * World.M[Row][0] + World.M[Row][1] * World.M[Row][1] + World.M[Row][2] * World.M[Row][2]);
@@ -1267,7 +1268,7 @@ private:
             bInPrototype = true;
             for (const FString& Name : GetPrimField(Path, TEXT("primChildren"))->Strings)
             {
-                if (!ConvertPrim(Path + TEXT("/") + Name, RootIndex, USD::MakeIdentity(), OutError))
+                if (!ConvertPrim(Path + TEXT("/") + Name, RootIndex, DoubleMatrix::MakeIdentity(), OutError))
                 {
                     bInPrototype = false;
                     return false;
@@ -1286,16 +1287,16 @@ private:
         }
 
         // Rotation and scale conjugated by the change of basis, which only permutes and flips the axes
-        const FUSDMatrix Basis        = GetEngineBasis();
-        const FUSDMatrix BasisInverse = USD::Invert(Basis);
-        FUSDMatrix Scaling = USD::MakeIdentity();
+        const FDoubleMatrix Basis        = GetEngineBasis();
+        const FDoubleMatrix BasisInverse = DoubleMatrix::Invert(Basis);
+        FDoubleMatrix Scaling = DoubleMatrix::MakeIdentity();
         for (int32 Axis = 0; Axis < 3; ++Axis)
         {
             Scaling.M[Axis][Axis] = Scale[Axis];
         }
 
-        const FUSDMatrix Turned = USD::Multiply(USD::Multiply(BasisInverse, Rotation), Basis);
-        const FUSDMatrix Scaled = USD::Multiply(USD::Multiply(BasisInverse, Scaling), Basis);
+        const FDoubleMatrix Turned = DoubleMatrix::Multiply(DoubleMatrix::Multiply(BasisInverse, Rotation), Basis);
+        const FDoubleMatrix Scaled = DoubleMatrix::Multiply(DoubleMatrix::Multiply(BasisInverse, Scaling), Basis);
         double Quaternion[4];
         ToQuaternion(Turned, Quaternion);
 
@@ -1320,13 +1321,13 @@ private:
 
     // A PointInstancer: its node, its prototypes converted under it with their roots' own transforms, and its instances in its space, as
     // UsdGeomPointInstancer places them: scaled, then oriented, then positioned, those with invisible or inactive ids left out
-    bool ConvertInstancer(const FString& Path, int32 Parent, const FUSDMatrix& ParentWorld, FString& OutError)
+    bool ConvertInstancer(const FString& Path, int32 Parent, const FDoubleMatrix& ParentWorld, FString& OutError)
     {
         bool       bResetsStack = false;
-        FUSDMatrix Local        = ComputeLocalTransform(Path, bResetsStack);
+        FDoubleMatrix Local        = ComputeLocalTransform(Path, bResetsStack);
         if (bResetsStack)
         {
-            Local = USD::Multiply(Local, USD::Invert(ParentWorld));
+            Local = DoubleMatrix::Multiply(Local, DoubleMatrix::Invert(ParentWorld));
         }
 
         FImportNode InstancerNode;
@@ -1349,7 +1350,7 @@ private:
         for (const FString& PrototypePath : PrototypePaths)
         {
             const int32 First = Scene.Nodes.Size();
-            if (!ConvertPrim(PrototypePath, NodeIndex, USD::MakeIdentity(), OutError))
+            if (!ConvertPrim(PrototypePath, NodeIndex, DoubleMatrix::MakeIdentity(), OutError))
             {
                 bInPrototype = bWasInPrototype;
                 return false;
@@ -1377,7 +1378,7 @@ private:
                     bHoldsPrototype = bHoldsPrototype || PrototypePath == ChildPath || PrototypePath.StartsWith(ChildPath + TEXT("/"));
                 }
 
-                if (!bHoldsPrototype && !ConvertPrim(ChildPath, NodeIndex, USD::Multiply(Local, ParentWorld), OutError))
+                if (!bHoldsPrototype && !ConvertPrim(ChildPath, NodeIndex, DoubleMatrix::Multiply(Local, ParentWorld), OutError))
                 {
                     return false;
                 }
@@ -1433,8 +1434,8 @@ private:
         }
 
         Excluded.Sort();
-        const FUSDMatrix Basis        = GetEngineBasis();
-        const FUSDMatrix BasisInverse = USD::Invert(Basis);
+        const FDoubleMatrix Basis        = GetEngineBasis();
+        const FDoubleMatrix BasisInverse = DoubleMatrix::Invert(Basis);
         int32 NumDropped = 0;
         for (int32 Index = 0; Index < NumInstances; ++Index)
         {
@@ -1447,17 +1448,17 @@ private:
             }
 
             // Rotation and scale conjugated by the change of basis, which only permutes and flips the axes
-            FUSDMatrix Rotation = bOrientations
+            FDoubleMatrix Rotation = bOrientations
                 ? MakeQuaternionRotation(USD::GetComponent(*Orientations, Index * 4 + 3), USD::GetComponent(*Orientations, Index * 4), USD::GetComponent(*Orientations, Index * 4 + 1), USD::GetComponent(*Orientations, Index * 4 + 2))
-                : USD::MakeIdentity();
-            FUSDMatrix Scale = USD::MakeIdentity();
+                : DoubleMatrix::MakeIdentity();
+            FDoubleMatrix Scale = DoubleMatrix::MakeIdentity();
             for (int32 Axis = 0; Axis < 3; ++Axis)
             {
                 Scale.M[Axis][Axis] = bScales ? USD::GetComponent(*Scales, Index * 3 + Axis) : 1.0;
             }
 
-            Rotation = USD::Multiply(USD::Multiply(BasisInverse, Rotation), Basis);
-            Scale    = USD::Multiply(USD::Multiply(BasisInverse, Scale), Basis);
+            Rotation = DoubleMatrix::Multiply(DoubleMatrix::Multiply(BasisInverse, Rotation), Basis);
+            Scale    = DoubleMatrix::Multiply(DoubleMatrix::Multiply(BasisInverse, Scale), Basis);
 
             double Quaternion[4];
             ToQuaternion(Rotation, Quaternion);
@@ -1487,7 +1488,7 @@ private:
         return true;
     }
 
-    bool ConvertPrim(const FString& Path, int32 Parent, const FUSDMatrix& ParentWorld, FString& OutError)
+    bool ConvertPrim(const FString& Path, int32 Parent, const FDoubleMatrix& ParentWorld, FString& OutError)
     {
         if (!IsImported(Path))
         {
@@ -1541,13 +1542,13 @@ private:
         }
 
         bool       bResetsStack = false;
-        FUSDMatrix Local        = ComputeLocalTransform(Path, bResetsStack);
+        FDoubleMatrix Local        = ComputeLocalTransform(Path, bResetsStack);
         if (bResetsStack)
         {
-            Local = USD::Multiply(Local, USD::Invert(ParentWorld));
+            Local = DoubleMatrix::Multiply(Local, DoubleMatrix::Invert(ParentWorld));
         }
 
-        const FUSDMatrix World = USD::Multiply(Local, ParentWorld);
+        const FDoubleMatrix World = DoubleMatrix::Multiply(Local, ParentWorld);
 
         FImportNode Node;
         Node.Name           = GetName(Path);
@@ -1574,7 +1575,7 @@ private:
             }
             else
             {
-                Node.LocalTransform = ToEngineTransform(USD::Multiply(UpRotation, Local));
+                Node.LocalTransform = ToEngineTransform(DoubleMatrix::Multiply(UpRotation, Local));
             }
         }
 
@@ -1915,7 +1916,7 @@ private:
 
     // A dome light's panorama, which imports as an environment asset, turned the way the dome is: its pole along +Y for a DomeLight, along
     // the stage's up axis for a DomeLight_1, or as an authored poleAxis says, which tools write on either
-    void ConvertDomeLight(const FString& Path, const FString& TypeName, const FUSDMatrix& World)
+    void ConvertDomeLight(const FString& Path, const FString& TypeName, const FDoubleMatrix& World)
     {
         const FUSDValue* Texture = GetValue(Path + TEXT(".inputs:texture:file"));
         if (!Texture)
@@ -1946,7 +1947,7 @@ private:
         const bool    bPoleZ   = PoleAxis == TEXT("Z") || (PoleAxis == TEXT("scene") && !bUpright);
 
         // The dome's turn without its position or scale, as a sky is infinitely far
-        FUSDMatrix Frame = World;
+        FDoubleMatrix Frame = World;
         for (int32 Row = 0; Row < 3; ++Row)
         {
             const double Length = std::sqrt(Frame.M[Row][0] * Frame.M[Row][0] + Frame.M[Row][1] * Frame.M[Row][1] + Frame.M[Row][2] * Frame.M[Row][2]);
@@ -1962,7 +1963,7 @@ private:
         Environment.Name        = GetName(Path);
         Environment.SourcePath  = ResolveFile(File::NormalizePath(Texture->Strings[0]));
         Environment.Intensity   = static_cast<float>(GetLightNumber(Path, TEXT("intensity"), 1.0) * std::pow(2.0, GetLightNumber(Path, TEXT("exposure"), 0.0)));
-        Environment.Orientation = ToMatrix4(USD::Multiply(USD::Multiply(bPoleZ ? MakeRotation(0, 90.0) : USD::MakeIdentity(), Frame), GetEngineBasis()));
+        Environment.Orientation = ToMatrix4(DoubleMatrix::Multiply(DoubleMatrix::Multiply(bPoleZ ? MakeRotation(0, 90.0) : DoubleMatrix::MakeIdentity(), Frame), GetEngineBasis()));
     }
 
     // A primvar or the normals attribute, with its indices and interpolation, its fallback interpolation as the schema has it
@@ -2933,7 +2934,7 @@ private:
         Surface.VKnots = GetDoubles(Path + TEXT(".vKnots"));
         Surface.Points = GetDoubles(Path + TEXT(".points"));
         FUSDSkinBinding Skin;
-        FUSDMatrix      SkelToPrim;
+        FDoubleMatrix      SkelToPrim;
         const int32     SkinSkeleton = GetSkinning(Path, Skin, SkelToPrim);
         if (SkinSkeleton >= 0 && !PlaceInBindPose(Path, Skin, SkeletonEntries[SkinSkeleton].Skeleton, SkelToPrim, Surface.Points))
         {
@@ -3478,13 +3479,13 @@ private:
     }
 
     // A prim's transform to the stage's space, its ancestors' composed above its own up to one that resets the transform stack
-    FUSDMatrix ComputeWorldTransform(const FString& Path)
+    FDoubleMatrix ComputeWorldTransform(const FString& Path)
     {
-        FUSDMatrix World = USD::MakeIdentity();
+        FDoubleMatrix World = DoubleMatrix::MakeIdentity();
         for (FString Current = Path; Current.Length() > 1; Current = GetParentPath(Current))
         {
             bool bResetsStack = false;
-            World = USD::Multiply(World, ComputeLocalTransform(Current, bResetsStack));
+            World = DoubleMatrix::Multiply(World, ComputeLocalTransform(Current, bResetsStack));
             if (bResetsStack)
             {
                 break;
@@ -3517,7 +3518,7 @@ private:
 
     // A prim UsdSkel skins with joint influences: its binding, the transform from its skeleton's space into its own, and its skeleton, or -1
     // for one it doesn't. Blend shapes alone leave a bind pose as authored
-    int32 GetSkinning(const FString& Path, FUSDSkinBinding& OutBinding, FUSDMatrix& OutSkelToPrim)
+    int32 GetSkinning(const FString& Path, FUSDSkinBinding& OutBinding, FDoubleMatrix& OutSkelToPrim)
     {
         TArray<FString> Warnings;
         const bool bBound = USDSkel::GetBinding(Stage, Path, bHasStartTimeCode ? StartTimeCode : 0.0, OutBinding, Warnings);
@@ -3532,7 +3533,7 @@ private:
             return -1;
         }
 
-        OutSkelToPrim = USD::Multiply(ComputeWorldTransform(OutBinding.SkeletonPath), USD::Invert(ComputeWorldTransform(Path)));
+        OutSkelToPrim = DoubleMatrix::Multiply(ComputeWorldTransform(OutBinding.SkeletonPath), DoubleMatrix::Invert(ComputeWorldTransform(Path)));
         SkinnedPrims.Add(Path, Skeleton);
         ++NumSkinnedPrims;
         return Skeleton;
@@ -3540,7 +3541,7 @@ private:
 
     // A skinned prim's points in their bind pose, as UsdSkel poses them with each joint at its bind transform: through the geometry bind
     // transform into the skeleton's space, weighted by the joints, and from there into the prim's own space
-    bool PlaceInBindPose(const FString& Path, const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const FUSDMatrix& SkelToPrim, TArray<double>& InOutPoints)
+    bool PlaceInBindPose(const FString& Path, const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const FDoubleMatrix& SkelToPrim, TArray<double>& InOutPoints)
     {
         if (Skeleton.BindTransforms.IsEmpty())
         {
@@ -3556,8 +3557,8 @@ private:
             Points[Index] = static_cast<float>(InOutPoints[Index]);
         }
 
-        TArray<FUSDMatrix> BindPose;
-        BindPose.Reset(Skeleton.Joints.Size(), USD::MakeIdentity());
+        TArray<FDoubleMatrix> BindPose;
+        BindPose.Reset(Skeleton.Joints.Size(), DoubleMatrix::MakeIdentity());
         FString Error;
         if (!USDSkel::SkinPoints(Binding, Skeleton, BindPose, Points.Data(), NumPoints, Error))
         {
@@ -3584,7 +3585,7 @@ private:
     }
 
     // A skinned prim's normals with its points in their bind pose, one a face corner, carried into the prim's space by the inverse transpose
-    void PlaceNormalsInBindPose(const FString& Path, const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const FUSDMatrix& SkelToPrim, const TArray<int32>& Counts,
+    void PlaceNormalsInBindPose(const FString& Path, const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const FDoubleMatrix& SkelToPrim, const TArray<int32>& Counts,
                                 const TArray<int32>& Indices, int32 NumPoints, FUSDPrimvar& InOutNormals, FUSDValue& OutStorage)
     {
         if (Skeleton.BindTransforms.IsEmpty())
@@ -3607,8 +3608,8 @@ private:
             }
         }
 
-        TArray<FUSDMatrix> BindPose;
-        BindPose.Reset(Skeleton.Joints.Size(), USD::MakeIdentity());
+        TArray<FDoubleMatrix> BindPose;
+        BindPose.Reset(Skeleton.Joints.Size(), DoubleMatrix::MakeIdentity());
         FString Error;
         if (!USDSkel::SkinNormals(Binding, Skeleton, BindPose, Indices.Data(), NumPoints, Normals.Data(), Indices.Size(), Error))
         {
@@ -3616,7 +3617,7 @@ private:
             return;
         }
 
-        const FUSDMatrix Inverse = USD::Invert(SkelToPrim);
+        const FDoubleMatrix Inverse = DoubleMatrix::Invert(SkelToPrim);
         OutStorage = FUSDValue();
         OutStorage.Type   = EUSDValueType::Vec3d;
         OutStorage.bArray = true;
@@ -3691,7 +3692,7 @@ private:
         }
 
         FUSDSkinBinding Skin;
-        FUSDMatrix      SkelToPrim;
+        FDoubleMatrix      SkelToPrim;
         const int32     SkinSkeleton = Generated && Generated->bBindPosed ? -1 : GetSkinning(Path, Skin, SkelToPrim);
         if (SkinSkeleton >= 0 && !PlaceInBindPose(Path, Skin, SkeletonEntries[SkinSkeleton].Skeleton, SkelToPrim, Points))
         {
@@ -4668,8 +4669,8 @@ private:
     bool                       bSubdivisionCages;
     FImportScene&              Scene;
 
-    FUSDMatrix UpRotation    = USD::MakeIdentity();
-    FUSDMatrix UpInverse     = USD::MakeIdentity();
+    FDoubleMatrix UpRotation    = DoubleMatrix::MakeIdentity();
+    FDoubleMatrix UpInverse     = DoubleMatrix::MakeIdentity();
     double     MetersPerUnit = DefaultMetersPerUnit;
     bool       bUpright      = true;
 
@@ -4760,7 +4761,7 @@ bool FUSDConverter::Convert(FString& OutError)
         const TArray<FString> Names = Children->Strings;
         for (const FString& Name : Names)
         {
-            if (!ConvertPrim(FString(TEXT("/")) + Name, -1, USD::MakeIdentity(), OutError))
+            if (!ConvertPrim(FString(TEXT("/")) + Name, -1, DoubleMatrix::MakeIdentity(), OutError))
             {
                 return false;
             }

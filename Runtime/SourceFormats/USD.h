@@ -310,12 +310,6 @@ struct FUSDLayer
     TMap<FString, int32> SpecIndices;
 };
 
-// A transform as Gf keeps a matrix4d, row by row, with row vectors multiplying it from the left
-struct FUSDMatrix
-{
-    double M[4][4];
-};
-
 struct FUSDZEntry
 {
     /** @brief The file's path inside the package, such as "Textures/Paint.png" */
@@ -469,12 +463,4 @@ struct SOURCEFORMATS_API USD
 
     /** @brief A flattened attribute's value at Time: from its time samples, else its spline, else its default; false when it has none */
     static bool GetValueAtTime(const FUSDSpec& Attribute, double Time, FUSDValue& OutValue, bool bHeld = false);
-
-    NODISCARD static FUSDMatrix MakeIdentity();
-
-    /** @return Returns Left times Right, so a point is transformed by Left first */
-    NODISCARD static FUSDMatrix Multiply(const FUSDMatrix& Left, const FUSDMatrix& Right);
-
-    /** @return Returns the inverse by Gauss-Jordan elimination with partial pivoting, or the matrix itself when it's singular */
-    NODISCARD static FUSDMatrix Invert(const FUSDMatrix& Matrix);
 };

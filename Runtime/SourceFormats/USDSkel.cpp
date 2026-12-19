@@ -280,7 +280,7 @@ static bool GetTokens(const FUSDLayer& Stage, const FString& AttributePath, TArr
     return Value != nullptr;
 }
 
-static void ReadMatrices(const FUSDValue& Value, TArray<FUSDMatrix>& OutMatrices)
+static void ReadMatrices(const FUSDValue& Value, TArray<FDoubleMatrix>& OutMatrices)
 {
     OutMatrices.Resize(Value.Type == EUSDValueType::Matrix4d ? USD::GetNumElements(Value) : 0);
     for (int32 Matrix = 0; Matrix < OutMatrices.Size(); ++Matrix)
@@ -399,7 +399,7 @@ static void ComputeParents(const TArray<FString>& Joints, TArray<int32>& OutPare
 }
 
 // The upper 3x3 of a transform as ExtractRotationMatrix gives it
-static FMatrix3d GetUpper(const FUSDMatrix& Matrix)
+static FMatrix3d GetUpper(const FDoubleMatrix& Matrix)
 {
     FMatrix3d Result;
     for (int32 Row = 0; Row < 3; ++Row)
@@ -476,7 +476,7 @@ static FMatrix3d Transpose3(const FMatrix3d& Matrix)
 }
 
 // The transform normals take: the inverse transpose of the upper 3x3
-static FMatrix3d GetNormalTransform(const FUSDMatrix& Matrix)
+static FMatrix3d GetNormalTransform(const FDoubleMatrix& Matrix)
 {
     return Transpose3(Invert3(GetUpper(Matrix)));
 }
@@ -737,7 +737,7 @@ static void Jacobi3(const FMatrix3d& Matrix, double (&OutValues)[3], double (&Ou
 }
 
 // GfMatrix4d::Factor's rotation-and-shear factor U and translation T, false for a singular matrix
-static bool Factor(const FUSDMatrix& Matrix, FMatrix3d& OutU, double (&OutTranslation)[3])
+static bool Factor(const FDoubleMatrix& Matrix, FMatrix3d& OutU, double (&OutTranslation)[3])
 {
     const FMatrix3d A = GetUpper(Matrix);
     for (int32 Axis = 0; Axis < 3; ++Axis)
@@ -903,7 +903,7 @@ static int32 GetPivotJoint(const int32* Indices, const float* Weights, int32 Cou
     return Pivot;
 }
 
-static void ConvertToDualQuaternions(const TArray<FUSDMatrix>& Transforms, TArray<FDualQuaternion>& OutQuaternions, TArray<FMatrix3d>& OutScales, bool& bOutScaled)
+static void ConvertToDualQuaternions(const TArray<FDoubleMatrix>& Transforms, TArray<FDualQuaternion>& OutQuaternions, TArray<FMatrix3d>& OutScales, bool& bOutScaled)
 {
     bOutScaled = false;
     OutQuaternions.Resize(Transforms.Size());
@@ -923,7 +923,7 @@ static void ConvertToDualQuaternions(const TArray<FUSDMatrix>& Transforms, TArra
         OutQuaternions[Joint] = MakeDualQuaternion(ExtractRotation(U), Translation);
 
         // The scale left when the rotation and translation are taken out, the joint's transform times their inverse
-        FUSDMatrix Rigid = USD::MakeIdentity();
+        FDoubleMatrix Rigid = DoubleMatrix::MakeIdentity();
         for (int32 Row = 0; Row < 3; ++Row)
         {
             for (int32 Column = 0; Column < 3; ++Column)
@@ -934,7 +934,7 @@ static void ConvertToDualQuaternions(const TArray<FUSDMatrix>& Transforms, TArra
             Rigid.M[3][Row] = Translation[Row];
         }
 
-        FMatrix3d Scale = GetUpper(USD::Multiply(Transforms[Joint], USD::Invert(Rigid)));
+        FMatrix3d Scale = GetUpper(DoubleMatrix::Multiply(Transforms[Joint], DoubleMatrix::Invert(Rigid)));
         for (int32 Row = 0; Row < 3; ++Row)
         {
             for (int32 Column = 0; Column < 3; ++Column)
@@ -986,7 +986,7 @@ static bool GetVaryingInfluences(const FUSDSkinBinding& Binding, int32 NumPoints
 }
 
 // The skinning transforms in the order the binding's joint indices count in: through its own joint order when it has one
-static void OrderTransforms(const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const TArray<FUSDMatrix>& Transforms, TArray<FUSDMatrix>& OutTransforms)
+static void OrderTransforms(const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const TArray<FDoubleMatrix>& Transforms, TArray<FDoubleMatrix>& OutTransforms)
 {
     OutTransforms.Clear();
     if (!Binding.bJointOrder)
@@ -996,7 +996,7 @@ static void OrderTransforms(const FUSDSkinBinding& Binding, const FUSDSkeleton& 
     }
 
     const FUSDAnimMapper Mapper(Skeleton.Joints, Binding.Joints);
-    Mapper.Remap(Transforms, OutTransforms, USD::MakeIdentity());
+    Mapper.Remap(Transforms, OutTransforms, DoubleMatrix::MakeIdentity());
 }
 
 static bool CheckJointIndices(const TArray<int32>& Indices, int32 NumJoints, FString& OutError)
@@ -1277,9 +1277,9 @@ bool USDSkel::GetBinding(const FUSDLayer& Stage, const FString& Path, double Tim
     FUSDValue GeomBind;
     if (!Key.GeomBindTransform.IsEmpty() && GetValueAt(Stage, Key.GeomBindTransform, Time, GeomBind) && GeomBind.Type == EUSDValueType::Matrix4d)
     {
-        TArray<FUSDMatrix> Matrices;
+        TArray<FDoubleMatrix> Matrices;
         ReadMatrices(GeomBind, Matrices);
-        OutBinding.GeomBindTransform = Matrices.IsEmpty() ? USD::MakeIdentity() : Matrices[0];
+        OutBinding.GeomBindTransform = Matrices.IsEmpty() ? DoubleMatrix::MakeIdentity() : Matrices[0];
     }
 
     const FUSDValue* Method = Key.SkinningMethod.IsEmpty() ? nullptr : GetDefault(Stage, Key.SkinningMethod);
@@ -1303,7 +1303,7 @@ bool USDSkel::GetBinding(const FUSDLayer& Stage, const FString& Path, double Tim
 
 // A SkelAnimation's joint transforms at Time from its translations, rotations and scales, each a float3, quatf and half3 a joint, composed
 // as UsdSkelMakeTransform composes them in float
-static bool ReadAnimationTransforms(const FUSDLayer& Stage, const FString& Animation, int32 NumJoints, double Time, TArray<FUSDMatrix>& OutTransforms)
+static bool ReadAnimationTransforms(const FUSDLayer& Stage, const FString& Animation, int32 NumJoints, double Time, TArray<FDoubleMatrix>& OutTransforms)
 {
     FUSDValue Translations;
     FUSDValue Rotations;
@@ -1335,8 +1335,8 @@ static bool ReadAnimationTransforms(const FUSDLayer& Stage, const FString& Anima
             { static_cast<float>(2.0 * (K * I + J * R)), static_cast<float>(2.0 * (J * K - I * R)), static_cast<float>(1.0 - 2.0 * (J * J + I * I)) },
         };
 
-        FUSDMatrix& Transform = OutTransforms[Joint];
-        Transform = USD::MakeIdentity();
+        FDoubleMatrix& Transform = OutTransforms[Joint];
+        Transform = DoubleMatrix::MakeIdentity();
         for (int32 Row = 0; Row < 3; ++Row)
         {
             const float Scale = static_cast<float>(USD::GetComponent(Scales, Joint * 3 + Row));
@@ -1352,7 +1352,7 @@ static bool ReadAnimationTransforms(const FUSDLayer& Stage, const FString& Anima
     return true;
 }
 
-bool USDSkel::ComputeJointTransforms(const FUSDLayer& Stage, const FUSDSkeleton& Skeleton, double Time, bool bAtRest, TArray<FUSDMatrix>& OutTransforms, FString& OutError)
+bool USDSkel::ComputeJointTransforms(const FUSDLayer& Stage, const FUSDSkeleton& Skeleton, double Time, bool bAtRest, TArray<FDoubleMatrix>& OutTransforms, FString& OutError)
 {
     const int32 NumJoints = Skeleton.Joints.Size();
     TArray<FString> AnimationJoints;
@@ -1363,7 +1363,7 @@ bool USDSkel::ComputeJointTransforms(const FUSDLayer& Stage, const FUSDSkeleton&
 
     const FUSDAnimMapper Mapper(AnimationJoints, Skeleton.Joints);
     const bool bRest = Skeleton.RestTransforms.Size() == NumJoints;
-    TArray<FUSDMatrix> Local;
+    TArray<FDoubleMatrix> Local;
     if (bAtRest || Skeleton.AnimationPath.IsEmpty() || Mapper.IsNull())
     {
         if (!bRest)
@@ -1388,10 +1388,10 @@ bool USDSkel::ComputeJointTransforms(const FUSDLayer& Stage, const FUSDSkeleton&
             Local = Skeleton.RestTransforms;
         }
 
-        TArray<FUSDMatrix> Animated;
+        TArray<FDoubleMatrix> Animated;
         if (ReadAnimationTransforms(Stage, Skeleton.AnimationPath, AnimationJoints.Size(), Time, Animated))
         {
-            Mapper.Remap(Animated, Local, USD::MakeIdentity());
+            Mapper.Remap(Animated, Local, DoubleMatrix::MakeIdentity());
         }
         else if (!Mapper.IsSparse())
         {
@@ -1409,13 +1409,13 @@ bool USDSkel::ComputeJointTransforms(const FUSDLayer& Stage, const FUSDSkeleton&
     for (int32 Joint = 0; Joint < NumJoints; ++Joint)
     {
         const int32 Parent = Skeleton.Parents[Joint];
-        OutTransforms[Joint] = Parent >= 0 ? USD::Multiply(Local[Joint], OutTransforms[Parent]) : Local[Joint];
+        OutTransforms[Joint] = Parent >= 0 ? DoubleMatrix::Multiply(Local[Joint], OutTransforms[Parent]) : Local[Joint];
     }
 
     return true;
 }
 
-bool USDSkel::ComputeSkinningTransforms(const FUSDLayer& Stage, const FUSDSkeleton& Skeleton, double Time, TArray<FUSDMatrix>& OutTransforms, FString& OutError)
+bool USDSkel::ComputeSkinningTransforms(const FUSDLayer& Stage, const FUSDSkeleton& Skeleton, double Time, TArray<FDoubleMatrix>& OutTransforms, FString& OutError)
 {
     if (!ComputeJointTransforms(Stage, Skeleton, Time, false, OutTransforms, OutError))
     {
@@ -1430,7 +1430,7 @@ bool USDSkel::ComputeSkinningTransforms(const FUSDLayer& Stage, const FUSDSkelet
 
     for (int32 Joint = 0; Joint < OutTransforms.Size(); ++Joint)
     {
-        OutTransforms[Joint] = USD::Multiply(USD::Invert(Skeleton.BindTransforms[Joint]), OutTransforms[Joint]);
+        OutTransforms[Joint] = DoubleMatrix::Multiply(DoubleMatrix::Invert(Skeleton.BindTransforms[Joint]), OutTransforms[Joint]);
     }
 
     return true;
@@ -1634,11 +1634,11 @@ bool USDSkel::ApplyBlendShapes(const FUSDLayer& Stage, const FUSDSkinBinding& Bi
     return true;
 }
 
-bool USDSkel::SkinPoints(const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const TArray<FUSDMatrix>& SkinningTransforms, float* InOutPoints, int32 NumPoints, FString& OutError)
+bool USDSkel::SkinPoints(const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const TArray<FDoubleMatrix>& SkinningTransforms, float* InOutPoints, int32 NumPoints, FString& OutError)
 {
     TArray<int32> Indices;
     TArray<float> Weights;
-    TArray<FUSDMatrix> Transforms;
+    TArray<FDoubleMatrix> Transforms;
     if (!GetVaryingInfluences(Binding, NumPoints, Indices, Weights, OutError))
     {
         return false;
@@ -1665,7 +1665,7 @@ bool USDSkel::SkinPoints(const FUSDSkinBinding& Binding, const FUSDSkeleton& Ske
         ConvertToDualQuaternions(Transforms, Quaternions, Scales, bScaled);
     }
 
-    const FUSDMatrix& GeomBind = Binding.GeomBindTransform;
+    const FDoubleMatrix& GeomBind = Binding.GeomBindTransform;
     const int32       Count    = Binding.InfluencesPerPoint;
     for (int32 Point = 0; Point < NumPoints; ++Point)
     {
@@ -1693,7 +1693,7 @@ bool USDSkel::SkinPoints(const FUSDSkinBinding& Binding, const FUSDSkeleton& Ske
                     continue;
                 }
 
-                const FUSDMatrix& Joint = Transforms[PointIndices[Influence]];
+                const FDoubleMatrix& Joint = Transforms[PointIndices[Influence]];
                 for (int32 Axis = 0; Axis < 3; ++Axis)
                 {
                     Skinned[Axis] += static_cast<float>(Initial[0] * Joint.M[0][Axis] + Initial[1] * Joint.M[1][Axis] + Initial[2] * Joint.M[2][Axis] + Joint.M[3][Axis]) * Weight;
@@ -1765,12 +1765,12 @@ bool USDSkel::SkinPoints(const FUSDSkinBinding& Binding, const FUSDSkeleton& Ske
     return true;
 }
 
-bool USDSkel::SkinNormals(const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const TArray<FUSDMatrix>& SkinningTransforms, const int32* PointIndices, int32 NumPoints,
+bool USDSkel::SkinNormals(const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const TArray<FDoubleMatrix>& SkinningTransforms, const int32* PointIndices, int32 NumPoints,
                           float* InOutNormals, int32 NumNormals, FString& OutError)
 {
     TArray<int32> Indices;
     TArray<float> Weights;
-    TArray<FUSDMatrix> Transforms;
+    TArray<FDoubleMatrix> Transforms;
     if (!GetVaryingInfluences(Binding, PointIndices ? NumPoints : NumNormals, Indices, Weights, OutError))
     {
         return false;

@@ -21,9 +21,9 @@ static FString GetSkelFixturePath(const CHAR_T* Name)
     return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/") + Name;
 }
 
-static FUSDMatrix ReadMatrix(const FJsonValue& Values)
+static FDoubleMatrix ReadMatrix(const FJsonValue& Values)
 {
-    FUSDMatrix Matrix;
+    FDoubleMatrix Matrix;
     for (int32 Index = 0; Index < 16; ++Index)
     {
         Matrix.M[Index / 4][Index % 4] = Values[Index].GetDoubleOr(0.0);
@@ -32,7 +32,7 @@ static FUSDMatrix ReadMatrix(const FJsonValue& Values)
     return Matrix;
 }
 
-static double CompareMatrices(const TArray<FUSDMatrix>& Actual, const FJsonValue& Expected)
+static double CompareMatrices(const TArray<FDoubleMatrix>& Actual, const FJsonValue& Expected)
 {
     if (Actual.Size() != Expected.Num())
     {
@@ -79,7 +79,7 @@ static void ReadComponents(const FUSDLayer& Stage, const FString& AttributePath,
 }
 
 // Points by a transform as GfMatrix4d::Transform takes them, with the divide by w
-static void TransformPoints(const FUSDMatrix& Matrix, TArray<float>& InOutPoints)
+static void TransformPoints(const FDoubleMatrix& Matrix, TArray<float>& InOutPoints)
 {
     for (int32 Point = 0; Point < InOutPoints.Size() / 3; ++Point)
     {
@@ -98,9 +98,9 @@ static void TransformPoints(const FUSDMatrix& Matrix, TArray<float>& InOutPoints
 }
 
 // Normals by a transform's inverse transpose, unnormalized as UsdSkelBakeSkinning leaves them
-static void TransformNormals(const FUSDMatrix& Matrix, TArray<float>& InOutNormals)
+static void TransformNormals(const FDoubleMatrix& Matrix, TArray<float>& InOutNormals)
 {
-    const FUSDMatrix Inverse = USD::Invert(Matrix);
+    const FDoubleMatrix Inverse = DoubleMatrix::Invert(Matrix);
     for (int32 Normal = 0; Normal < InOutNormals.Size() / 3; ++Normal)
     {
         float* const N = &InOutNormals[Normal * 3];
@@ -119,7 +119,7 @@ static void TransformNormals(const FUSDMatrix& Matrix, TArray<float>& InOutNorma
 
 // A prim's points, and its normals when it has them, at Time as UsdSkelBakeSkinning makes them: blend shapes first, then the skinning
 // into the skeleton's space and from there into the prim's own
-static bool BakePrim(const FUSDLayer& Stage, const FString& Path, double Time, const FUSDMatrix& SkelToPrim, TArray<float>& OutPoints, TArray<float>& OutNormals, FString& OutError)
+static bool BakePrim(const FUSDLayer& Stage, const FString& Path, double Time, const FDoubleMatrix& SkelToPrim, TArray<float>& OutPoints, TArray<float>& OutNormals, FString& OutError)
 {
     FUSDSkinBinding Binding;
     TArray<FString> Warnings;
@@ -148,7 +148,7 @@ static bool BakePrim(const FUSDLayer& Stage, const FString& Path, double Time, c
         return true;
     }
 
-    TArray<FUSDMatrix> Transforms;
+    TArray<FDoubleMatrix> Transforms;
     if (!USDSkel::ComputeSkinningTransforms(Stage, Skeleton, Time, Transforms, OutError) || !USDSkel::SkinPoints(Binding, Skeleton, Transforms, OutPoints.Data(), NumPoints, OutError))
     {
         return false;
@@ -214,8 +214,8 @@ bool USDSkel_Test()
             for (int32 TimeIndex = 0; TimeIndex < Times.Num(); ++TimeIndex)
             {
                 const double Time = Times[TimeIndex].Find(TEXT("time"))->GetDoubleOr(0.0);
-                TArray<FUSDMatrix> Joint;
-                TArray<FUSDMatrix> Skinning;
+                TArray<FDoubleMatrix> Joint;
+                TArray<FDoubleMatrix> Skinning;
                 const bool bComputed = USDSkel::ComputeJointTransforms(Stage, Skeleton, Time, false, Joint, Error) && USDSkel::ComputeSkinningTransforms(Stage, Skeleton, Time, Skinning, Error);
                 const double JointError    = CompareMatrices(Joint, *Times[TimeIndex].Find(TEXT("skel")));
                 const double SkinningError = CompareMatrices(Skinning, *Times[TimeIndex].Find(TEXT("skinning")));
