@@ -5,6 +5,7 @@
 #include "SourceFormats/Compression.h"
 #include "SourceFormats/OpenVDB.h"
 
+#include <cmath>
 #include <limits>
 
 // OpenVDB's file layout, following OpenVDB 13's io::Archive, io::File and io::GridDescriptor: a 64-bit magic number, the file version, the
@@ -76,6 +77,65 @@ static constexpr FOpenVDBValueType ValueTypes[] =
     { TEXT("ptidx32"), 4, false },
     { TEXT("ptdataidx32"), 4, false },
 };
+
+struct FOpenVDBPointType
+{
+    const CHAR_T*          ValueType;
+    const CHAR_T*          Codec;
+    int32                  StorageSize;
+    EOpenVDBPointValueType Decoded;
+    int32                  Components;
+};
+
+// The attribute arrays OpenVDB registers for point data grids, by value type and codec, with the bytes a value takes in the codec's storage
+// and what it decodes to: halves (trnc), fixed point within a voxel (fxpt) or the unit range (ufxpt) in 8 or 16 bits, and unit vectors in 16
+// bits (uvec); strings (str) are indices into the descriptor's strings and group arrays (grp) eight groups' bits
+static constexpr FOpenVDBPointType PointTypes[] =
+{
+    { TEXT("bool"), TEXT("null"), 1, EOpenVDBPointValueType::Bool, 1 },
+    { TEXT("int8"), TEXT("null"), 1, EOpenVDBPointValueType::Int8, 1 },
+    { TEXT("int16"), TEXT("null"), 2, EOpenVDBPointValueType::Int16, 1 },
+    { TEXT("int32"), TEXT("null"), 4, EOpenVDBPointValueType::Int32, 1 },
+    { TEXT("int64"), TEXT("null"), 8, EOpenVDBPointValueType::Int64, 1 },
+    { TEXT("float"), TEXT("null"), 4, EOpenVDBPointValueType::Float, 1 },
+    { TEXT("double"), TEXT("null"), 8, EOpenVDBPointValueType::Double, 1 },
+    { TEXT("float"), TEXT("trnc"), 2, EOpenVDBPointValueType::Float, 1 },
+    { TEXT("float"), TEXT("ufxpt8"), 1, EOpenVDBPointValueType::Float, 1 },
+    { TEXT("float"), TEXT("ufxpt16"), 2, EOpenVDBPointValueType::Float, 1 },
+    { TEXT("vec3i"), TEXT("null"), 12, EOpenVDBPointValueType::Int32, 3 },
+    { TEXT("vec3s"), TEXT("null"), 12, EOpenVDBPointValueType::Float, 3 },
+    { TEXT("vec3d"), TEXT("null"), 24, EOpenVDBPointValueType::Double, 3 },
+    { TEXT("vec3s"), TEXT("trnc"), 6, EOpenVDBPointValueType::Float, 3 },
+    { TEXT("vec3s"), TEXT("fxpt8"), 3, EOpenVDBPointValueType::Float, 3 },
+    { TEXT("vec3s"), TEXT("fxpt16"), 6, EOpenVDBPointValueType::Float, 3 },
+    { TEXT("vec3s"), TEXT("ufxpt8"), 3, EOpenVDBPointValueType::Float, 3 },
+    { TEXT("vec3s"), TEXT("ufxpt16"), 6, EOpenVDBPointValueType::Float, 3 },
+    { TEXT("vec3s"), TEXT("uvec"), 2, EOpenVDBPointValueType::Float, 3 },
+    { TEXT("mat3s"), TEXT("null"), 36, EOpenVDBPointValueType::Float, 9 },
+    { TEXT("mat3d"), TEXT("null"), 72, EOpenVDBPointValueType::Double, 9 },
+    { TEXT("mat4s"), TEXT("null"), 64, EOpenVDBPointValueType::Float, 16 },
+    { TEXT("mat4d"), TEXT("null"), 128, EOpenVDBPointValueType::Double, 16 },
+    { TEXT("quats"), TEXT("null"), 16, EOpenVDBPointValueType::Float, 4 },
+    { TEXT("quatd"), TEXT("null"), 32, EOpenVDBPointValueType::Double, 4 },
+    { TEXT("uint8"), TEXT("grp"), 1, EOpenVDBPointValueType::UInt8, 1 },
+    { TEXT("uint32"), TEXT("str"), 4, EOpenVDBPointValueType::UInt32, 1 },
+};
+
+// An attribute array's serialization flags: a stride written, one value for every point, compressed in memory (which OpenVDB 13 ignores),
+// and values in paged streams; any higher bit is one OpenVDB can't read
+static constexpr uint8 WriteStrided     = 0x1;
+static constexpr uint8 WriteUniform     = 0x2;
+static constexpr uint8 WritePaged       = 0x8;
+static constexpr uint8 MaxSerialization = 0x10;
+
+// A leaf's voxel offsets are written whole after a 16-bit size: of their Blosc chunk, or this for the offsets as they are
+static constexpr uint16 RawVoxelBuffer = 0xFFFF;
+
+// OpenVDB pads what it gives Blosc with zeros to this many bytes, so a chunk of fewer holds this many
+static constexpr uint64 BloscPadBytes = 128;
+
+// Bounds on a descriptor's attribute and group counts, far beyond any OpenVDB writes, so a corrupt count is refused before it's allocated
+static constexpr uint64 MaxPointAttributes = 1u << 16;
 
 // How a node's values are stored when the active mask compresses them: which inactive values are written and whether a mask chooses between them
 enum class EOpenVDBMaskCompression : int8
@@ -863,6 +923,411 @@ static bool ReadLeafBuffer(FOpenVDBStream& Stream, FOpenVDBTree& Tree, int32 Lea
     return ReadCompressedValues(Stream, Tree, Grid, Node.ValueMask, NumValues, bValues ? Node.Values.Data() : nullptr, OutError);
 }
 
+static const FOpenVDBPointType* FindPointType(const FOpenVDBPointAttribute& Attribute)
+{
+    for (const FOpenVDBPointType& Entry : PointTypes)
+    {
+        if (Attribute.ValueType == Entry.ValueType && Attribute.Codec == Entry.Codec)
+        {
+            return &Entry;
+        }
+    }
+
+    return nullptr;
+}
+
+// A Blosc chunk of Expected bytes as OpenVDB's bloscDecompress takes it: one of 128 bytes holds fewer, padded with zeros
+static bool DecompressPadded(const uint8* Chunk, uint64 ChunkSize, uint64 Expected, TArray<uint8>& OutBytes, FString& OutError)
+{
+    uint64 Size = 0;
+    if (!Blosc::GetDecompressedSize(Chunk, ChunkSize, Size) || Expected > static_cast<uint64>(std::numeric_limits<int32>::max()) ||
+        (Size != Expected && !(Size == BloscPadBytes && Expected <= BloscPadBytes)))
+    {
+        OutError = FString::Printf(TEXT("a Blosc chunk holds %llu bytes where %llu are expected"), Size, Expected);
+        return false;
+    }
+
+    OutBytes.Resize(static_cast<int32>(Size));
+    if (!Blosc::Decompress(Chunk, ChunkSize, OutBytes.Data(), Size, OutError))
+    {
+        return false;
+    }
+
+    OutBytes.Resize(static_cast<int32>(Expected));
+    return true;
+}
+
+// A descriptor as AttributeSet::Descriptor::read reads it: the attribute count, each attribute's value type and codec, each name with its
+// attribute's index, the groups' names and offsets, then its metadata
+static bool ReadPointDescriptor(FOpenVDBStream& Stream, const FOpenVDBGridInfo& Grid, FOpenVDBPointDescriptor& OutDescriptor, FString& OutError)
+{
+    uint64 NumAttributes = 0;
+    if (!Stream.Read(NumAttributes) || NumAttributes > MaxPointAttributes)
+    {
+        OutError = FString::Printf(TEXT("grid '%s''s point descriptor is cut short or has %llu attributes"), *Grid.Name, NumAttributes);
+        return false;
+    }
+
+    OutDescriptor.Attributes.Resize(static_cast<int32>(NumAttributes));
+    for (FOpenVDBPointAttribute& Attribute : OutDescriptor.Attributes)
+    {
+        if (!Stream.ReadString(Attribute.ValueType) || !Stream.ReadString(Attribute.Codec))
+        {
+            OutError = FString::Printf(TEXT("grid '%s''s point descriptor is cut short"), *Grid.Name);
+            return false;
+        }
+    }
+
+    TArray<bool> bNamed;
+    bNamed.Resize(static_cast<int32>(NumAttributes));
+    for (bool& bFlag : bNamed)
+    {
+        bFlag = false;
+    }
+
+    for (uint64 Count = 0; Count < NumAttributes; ++Count)
+    {
+        FString Name;
+        uint64  Index = 0;
+        if (!Stream.ReadString(Name) || !Stream.Read(Index) || Index >= NumAttributes || bNamed[static_cast<int32>(Index)])
+        {
+            OutError = FString::Printf(TEXT("grid '%s''s point descriptor is cut short or names an attribute twice or past its %llu"), *Grid.Name, NumAttributes);
+            return false;
+        }
+
+        bNamed[static_cast<int32>(Index)]                  = true;
+        OutDescriptor.Attributes[static_cast<int32>(Index)].Name = Name;
+    }
+
+    uint64 NumGroups = 0;
+    if (!Stream.Read(NumGroups) || NumGroups > MaxPointAttributes * 8)
+    {
+        OutError = FString::Printf(TEXT("grid '%s''s point descriptor is cut short or has %llu groups"), *Grid.Name, NumGroups);
+        return false;
+    }
+
+    for (uint64 Count = 0; Count < NumGroups; ++Count)
+    {
+        FOpenVDBPointGroup& Group = OutDescriptor.Groups.Emplace();
+        if (!Stream.ReadString(Group.Name) || !Stream.Read(Group.Offset))
+        {
+            OutError = FString::Printf(TEXT("grid '%s''s point groups are cut short"), *Grid.Name);
+            return false;
+        }
+    }
+
+    const FString Owner = FString::Printf(TEXT("grid '%s''s point descriptor"), *Grid.Name);
+    return ReadMetadataMap(Stream, OutDescriptor.Metadata, *Owner, OutError);
+}
+
+// The values a leaf's array holds, as TypedAttributeArray::dataSize counts them: one for a uniform array, its points times its stride, or its
+// values in all without a constant stride
+static uint64 GetPointDataSize(const FOpenVDBPointArray& Array)
+{
+    if (Array.bUniform)
+    {
+        return 1;
+    }
+
+    return (Array.Flags & OpenVDB::PointArrayConstantStride) != 0 ? static_cast<uint64>(Array.Size) * Array.StrideOrTotalSize : Array.StrideOrTotalSize;
+}
+
+// An attribute's paged stream over the leaves, as PagedInputStream reads it: each leaf's bytes are the next of the current page, a page's
+// header read where the last is used up; on the second pass each page's bytes are read where the last is used up
+struct FOpenVDBPagedStream
+{
+    TArray<int32> Compressed;
+    TArray<int32> Uncompressed;
+    TArray<int32> LeafPage;
+    TArray<int32> LeafOffset;
+};
+
+// A point data grid's buffers over the passes Grid::readBuffers reads them in, each going over the leaves in buffer order as
+// PointDataLeafNode::readBuffers reads them, with a pass count first. With A attributes, as the pass count says, pass 0 reads each leaf's
+// voxel buffer size; pass 1 its descriptor (only the first leaf's, when that one's header says every leaf shares it, and skipping the bytes
+// its header asks to) and its arrays' metadata; passes 2 to A + 1 an attribute's page headers, where its arrays are paged; pass A + 2 each
+// leaf's value mask and voxel offsets; passes A + 3 to 2A + 2 an attribute's arrays, paged or each leaf's own; the passes after clean up.
+// Without bValues the buffers are stepped over, decompressing nothing, to find where a grid written to a stream ends
+static bool ReadPointBuffers(FOpenVDBStream& Stream, FOpenVDBTree& Tree, const FOpenVDBGridInfo& Grid, bool bValues, FOpenVDBPoints& OutPoints, FString& OutError)
+{
+    OutPoints = FOpenVDBPoints();
+    uint16 NumPasses = 0;
+    if (!Stream.Read(NumPasses) || NumPasses < 4)
+    {
+        OutError = FString::Printf(TEXT("grid '%s''s point buffers are cut short or have %u passes, fewer than any point grid writes"), *Grid.Name, NumPasses);
+        return false;
+    }
+
+    const int32   NumAttributes = (NumPasses - 4) / 2;
+    const int32   NumValues     = 1 << (3 * Tree.Log2Dims.Last());
+    TArray<int32> Nodes;
+    GetLeafOrder(Tree, Nodes);
+    OutPoints.Leaves.Resize(Nodes.Size());
+    for (int32 Leaf = 0; Leaf < Nodes.Size(); ++Leaf)
+    {
+        OutPoints.Leaves[Leaf].Node = Nodes[Leaf];
+        uint16 Unused = 0;
+        if (!Stream.Read(Unused))
+        {
+            OutError = FString::Printf(TEXT("grid '%s''s voxel buffer sizes are cut short"), *Grid.Name);
+            return false;
+        }
+    }
+
+    // Each array's bytes as its metadata gives them and its serialization flags, by leaf and attribute
+    TArray<TArray<uint64>> Bytes;
+    TArray<TArray<uint8>>  Serialization;
+    Bytes.Resize(Nodes.Size());
+    Serialization.Resize(Nodes.Size());
+    int32 Shared = -1;
+    for (int32 Leaf = 0; Leaf < Nodes.Size(); ++Leaf)
+    {
+        FOpenVDBPointLeaf& PointLeaf = OutPoints.Leaves[Leaf];
+        if (Shared >= 0)
+        {
+            PointLeaf.Descriptor = Shared;
+        }
+        else
+        {
+            uint8 Header = 0;
+            if (!Stream.Read(Header) || Header > 3)
+            {
+                OutError = FString::Printf(TEXT("grid '%s''s point descriptor header is cut short or has flags OpenVDB doesn't know"), *Grid.Name);
+                return false;
+            }
+
+            PointLeaf.Descriptor = OutPoints.Descriptors.Size();
+            if (!ReadPointDescriptor(Stream, Grid, OutPoints.Descriptors.Emplace(), OutError))
+            {
+                return false;
+            }
+
+            Shared = (Header & 1) != 0 ? PointLeaf.Descriptor : -1;
+            uint64 Skip = 0;
+            if ((Header & 2) != 0 && (!Stream.Read(Skip) || !Stream.Skip(Skip)))
+            {
+                OutError = FString::Printf(TEXT("grid '%s''s point descriptor is followed by fewer bytes than it says to skip"), *Grid.Name);
+                return false;
+            }
+        }
+
+        const FOpenVDBPointDescriptor& Descriptor = OutPoints.Descriptors[PointLeaf.Descriptor];
+        if (Descriptor.Attributes.Size() > NumAttributes)
+        {
+            OutError = FString::Printf(TEXT("grid '%s' has a leaf of %d attributes, more than its %u passes read"), *Grid.Name, Descriptor.Attributes.Size(), NumPasses);
+            return false;
+        }
+
+        for (const FOpenVDBPointAttribute& Attribute : Descriptor.Attributes)
+        {
+            if (!FindPointType(Attribute))
+            {
+                OutError = FString::Printf(TEXT("grid '%s''s attribute '%s' is of the type %s in the codec %s, which OpenVDB doesn't register"), *Grid.Name, *Attribute.Name, *Attribute.ValueType, *Attribute.Codec);
+                return false;
+            }
+
+            FOpenVDBPointArray& Array = PointLeaf.Arrays.Emplace();
+            uint64 Size  = 0;
+            uint8  Flags = 0;
+            if (!Stream.Read(Size) || !Stream.Read(Array.Flags) || !Stream.Read(Flags) || !Stream.Read(Array.Size) || Size < 6 || Flags >= MaxSerialization ||
+                ((Flags & WriteStrided) != 0 && !Stream.Read(Array.StrideOrTotalSize)))
+            {
+                OutError = FString::Printf(TEXT("grid '%s''s attribute '%s''s metadata is cut short or has serialization flags OpenVDB doesn't know"), *Grid.Name, *Attribute.Name);
+                return false;
+            }
+
+            Array.bUniform = (Flags & WriteUniform) != 0;
+            Bytes[Leaf].Add(Size - 6);
+            Serialization[Leaf].Add(Flags);
+        }
+    }
+
+    // The page headers of each attribute's paged arrays
+    TArray<FOpenVDBPagedStream> Paged;
+    Paged.Resize(NumAttributes);
+    for (int32 Attribute = 0; Attribute < NumAttributes; ++Attribute)
+    {
+        FOpenVDBPagedStream& Pages = Paged[Attribute];
+        Pages.LeafPage.Resize(Nodes.Size());
+        Pages.LeafOffset.Resize(Nodes.Size());
+        int64 Used = 0;
+        for (int32 Leaf = 0; Leaf < Nodes.Size(); ++Leaf)
+        {
+            Pages.LeafPage[Leaf] = -1;
+            if (Attribute >= Bytes[Leaf].Size() || (Serialization[Leaf][Attribute] & WritePaged) == 0)
+            {
+                continue;
+            }
+
+            if (Pages.Uncompressed.IsEmpty() || Used == Pages.Uncompressed.Last())
+            {
+                int32 Compressed   = 0;
+                int32 Uncompressed = 0;
+                if (!Stream.Read(Compressed) || Compressed == 0 || (Compressed > 0 && (!Stream.Read(Uncompressed) || Uncompressed <= 0)))
+                {
+                    OutError = FString::Printf(TEXT("grid '%s''s page headers are cut short or empty"), *Grid.Name);
+                    return false;
+                }
+
+                Pages.Compressed.Add(Compressed);
+                Pages.Uncompressed.Add(Compressed > 0 ? Uncompressed : -Compressed);
+                Used = 0;
+            }
+
+            Pages.LeafPage[Leaf]   = Pages.Compressed.Size() - 1;
+            Pages.LeafOffset[Leaf] = static_cast<int32>(Used);
+            Used += static_cast<int64>(Bytes[Leaf][Attribute]);
+            if (Used > Pages.Uncompressed.Last())
+            {
+                OutError = FString::Printf(TEXT("grid '%s''s attribute %d runs past its page of %d bytes"), *Grid.Name, Attribute, Pages.Uncompressed.Last());
+                return false;
+            }
+        }
+    }
+
+    // Each leaf's value mask and voxel offsets, the end of each voxel's points
+    for (int32 Leaf = 0; Leaf < Nodes.Size(); ++Leaf)
+    {
+        FOpenVDBNode&  Node = Tree.Nodes[Nodes[Leaf]];
+        TArray<uint64> Mask;
+        uint16         Size = 0;
+        if (!ReadMask(Stream, NumValues, Mask) || !Stream.Read(Size))
+        {
+            OutError = FString::Printf(TEXT("grid '%s''s voxel offsets are cut short"), *Grid.Name);
+            return false;
+        }
+
+        const uint64 Expected = static_cast<uint64>(NumValues) * sizeof(uint32);
+        if (!bValues)
+        {
+            if (!Stream.Skip(Size == RawVoxelBuffer ? Expected : Size))
+            {
+                OutError = FString::Printf(TEXT("grid '%s''s voxel offsets are cut short"), *Grid.Name);
+                return false;
+            }
+
+            continue;
+        }
+
+        TArray<uint8> Chunk;
+        if (Size == RawVoxelBuffer ? !Stream.ReadBytes(Expected, Node.Values) : (!Stream.ReadBytes(Size, Chunk) || !DecompressPadded(Chunk.Data(), Size, Expected, Node.Values, OutError)))
+        {
+            OutError = FString::Printf(TEXT("grid '%s''s voxel offsets at (%d, %d, %d) can't be read: %s"), *Grid.Name, Node.Origin[0], Node.Origin[1], Node.Origin[2],
+                                       OutError.IsEmpty() ? TEXT("they're cut short") : *OutError);
+            return false;
+        }
+
+        for (int32 Voxel = 1; Voxel < NumValues; ++Voxel)
+        {
+            uint32 Previous = 0;
+            uint32 End      = 0;
+            Memory::Memcpy(&Previous, Node.Values.Data() + (Voxel - 1) * 4, sizeof(Previous));
+            Memory::Memcpy(&End, Node.Values.Data() + Voxel * 4, sizeof(End));
+            if (End < Previous)
+            {
+                OutError = FString::Printf(TEXT("grid '%s''s voxel offsets at (%d, %d, %d) go backwards"), *Grid.Name, Node.Origin[0], Node.Origin[1], Node.Origin[2]);
+                return false;
+            }
+        }
+    }
+
+    // Each attribute's arrays: a paged one from its page, read as the last is used up and decompressed, otherwise each leaf's own, a byte saying
+    // whether it's in Blosc before all but a uniform one
+    for (int32 Attribute = 0; Attribute < NumAttributes; ++Attribute)
+    {
+        const FOpenVDBPagedStream& Pages = Paged[Attribute];
+        TArray<uint8> Page;
+        int32 PageIndex = -1;
+        for (int32 Leaf = 0; Leaf < Nodes.Size(); ++Leaf)
+        {
+            FOpenVDBPointLeaf& PointLeaf = OutPoints.Leaves[Leaf];
+            if (Attribute >= PointLeaf.Arrays.Size())
+            {
+                continue;
+            }
+
+            FOpenVDBPointArray&           Array      = PointLeaf.Arrays[Attribute];
+            const FOpenVDBPointAttribute& Desc       = OutPoints.Descriptors[PointLeaf.Descriptor].Attributes[Attribute];
+            const uint64                  Count      = Bytes[Leaf][Attribute];
+            const uint64                  Expected   = GetPointDataSize(Array) * static_cast<uint64>(FindPointType(Desc)->StorageSize);
+            if ((Serialization[Leaf][Attribute] & WritePaged) != 0)
+            {
+                if (Pages.LeafPage[Leaf] != PageIndex)
+                {
+                    PageIndex = Pages.LeafPage[Leaf];
+                    const int32 Compressed = Pages.Compressed[PageIndex];
+                    const uint64 Stored    = static_cast<uint64>(Compressed > 0 ? Compressed : -Compressed);
+                    TArray<uint8> Chunk;
+                    if (!bValues)
+                    {
+                        if (!Stream.Skip(Stored))
+                        {
+                            OutError = FString::Printf(TEXT("grid '%s''s attribute '%s''s page is cut short"), *Grid.Name, *Desc.Name);
+                            return false;
+                        }
+                    }
+                    else if (Compressed < 0 ? !Stream.ReadBytes(Stored, Page) : (!Stream.ReadBytes(Stored, Chunk) ||
+                             !DecompressPadded(Chunk.Data(), Stored, static_cast<uint64>(Pages.Uncompressed[PageIndex]), Page, OutError)))
+                    {
+                        OutError = FString::Printf(TEXT("grid '%s''s attribute '%s''s page can't be read: %s"), *Grid.Name, *Desc.Name, OutError.IsEmpty() ? TEXT("it's cut short") : *OutError);
+                        return false;
+                    }
+                }
+
+                if (bValues)
+                {
+                    Array.Storage.Resize(static_cast<int32>(Count));
+                    Memory::Memcpy(Array.Storage.Data(), Page.Data() + Pages.LeafOffset[Leaf], Count);
+                }
+            }
+            else
+            {
+                uint8 bBlosc = 0;
+                if ((!Array.bUniform && !Stream.Read(bBlosc)) || (bValues ? !Stream.ReadBytes(Count, Array.Storage) : !Stream.Skip(Count)))
+                {
+                    OutError = FString::Printf(TEXT("grid '%s''s attribute '%s''s values are cut short"), *Grid.Name, *Desc.Name);
+                    return false;
+                }
+
+                if (bValues && bBlosc == 1)
+                {
+                    TArray<uint8> Chunk = ::Move(Array.Storage);
+                    if (!DecompressPadded(Chunk.Data(), static_cast<uint64>(Chunk.Size()), Expected, Array.Storage, OutError))
+                    {
+                        OutError = FString::Printf(TEXT("grid '%s''s attribute '%s''s values can't be read: %s"), *Grid.Name, *Desc.Name, *OutError);
+                        return false;
+                    }
+                }
+            }
+
+            if (bValues && static_cast<uint64>(Array.Storage.Size()) != Expected)
+            {
+                OutError = FString::Printf(TEXT("grid '%s''s attribute '%s' holds %d bytes where its %u points need %llu"), *Grid.Name, *Desc.Name, Array.Storage.Size(), Array.Size, Expected);
+                return false;
+            }
+        }
+    }
+
+    // Each array covers its leaf's points, the end of its last voxel's
+    for (int32 Leaf = 0; bValues && Leaf < Nodes.Size(); ++Leaf)
+    {
+        const FOpenVDBNode& Node   = Tree.Nodes[Nodes[Leaf]];
+        uint32              Points = 0;
+        Memory::Memcpy(&Points, Node.Values.Data() + (NumValues - 1) * 4, sizeof(Points));
+        for (int32 Attribute = 0; Attribute < OutPoints.Leaves[Leaf].Arrays.Size(); ++Attribute)
+        {
+            if (OutPoints.Leaves[Leaf].Arrays[Attribute].Size != Points)
+            {
+                OutError = FString::Printf(TEXT("grid '%s''s leaf at (%d, %d, %d) has %u points but its attribute '%s' covers %u"), *Grid.Name, Node.Origin[0], Node.Origin[1], Node.Origin[2], Points,
+                                           *OutPoints.Descriptors[OutPoints.Leaves[Leaf].Descriptor].Attributes[Attribute].Name, OutPoints.Leaves[Leaf].Arrays[Attribute].Size);
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 int32 OpenVDB::GetValueSize(const FString& ValueType)
 {
     for (const FOpenVDBValueType& Entry : ValueTypes)
@@ -1011,6 +1476,172 @@ const uint8* OpenVDB::GetValue(const FOpenVDBTree& Tree, const int32 (&Coord)[3]
         bOutActive = IsBitOn(Current.ValueMask, Bit);
         return Current.Values.IsEmpty() ? nullptr : Current.Values.Data() + static_cast<int64>(Bit) * Tree.ValueSize;
     }
+}
+
+void OpenVDB::IndexToWorld(const FOpenVDBTransform& Transform, const double (&Index)[3], double (&OutWorld)[3])
+{
+    double Point[3] = { Index[0], Index[1], Index[2] };
+    if (Transform.bFrustum)
+    {
+        // NonlinearFrustumMap::applyFrustumMap: the bounds' near face centred on the origin, z scaled to the depth, and x and y over the near
+        // face's width, widening linearly with depth to the far face's by the taper
+        const double* Min   = Transform.FrustumBounds;
+        const double* Max   = Transform.FrustumBounds + 3;
+        const double  Lx    = Max[0] - Min[0];
+        const double  Ly    = Max[1] - Min[1];
+        const double  Lz    = Max[2] - Min[2];
+        const double  Gamma = (1.0 / Transform.Taper - 1.0) / Transform.Depth;
+        const double  Z     = (Point[2] - Min[2]) * (Transform.Depth / Lz);
+        const double  Scale = (Gamma * Z + 1.0) / Lx;
+        Point[0] = (Point[0] - Min[0] - 0.5 * Lx) * Scale;
+        Point[1] = (Point[1] - Min[1] - 0.5 * Ly) * Scale;
+        Point[2] = Z;
+    }
+
+    for (int32 Axis = 0; Axis < 3; ++Axis)
+    {
+        OutWorld[Axis] = Point[0] * Transform.Matrix[Axis] + Point[1] * Transform.Matrix[4 + Axis] + Point[2] * Transform.Matrix[8 + Axis] + Transform.Matrix[12 + Axis];
+    }
+}
+
+bool OpenVDB::GetPointValueType(const FOpenVDBPointAttribute& Attribute, EOpenVDBPointValueType& OutType, int32& OutComponents)
+{
+    const FOpenVDBPointType* Type = FindPointType(Attribute);
+    OutType       = Type ? Type->Decoded : EOpenVDBPointValueType::Unknown;
+    OutComponents = Type ? Type->Components : 0;
+    return Type != nullptr;
+}
+
+int32 OpenVDB::GetPointValueTypeSize(EOpenVDBPointValueType Type)
+{
+    switch (Type)
+    {
+        case EOpenVDBPointValueType::Bool:
+        case EOpenVDBPointValueType::Int8:
+        case EOpenVDBPointValueType::UInt8:
+            return 1;
+        case EOpenVDBPointValueType::Int16:
+            return 2;
+        case EOpenVDBPointValueType::Int32:
+        case EOpenVDBPointValueType::UInt32:
+        case EOpenVDBPointValueType::Float:
+            return 4;
+        case EOpenVDBPointValueType::Int64:
+        case EOpenVDBPointValueType::Double:
+            return 8;
+        default:
+            return 0;
+    }
+}
+
+int32 OpenVDB::GetPointStorageSize(const FOpenVDBPointAttribute& Attribute)
+{
+    const FOpenVDBPointType* Type = FindPointType(Attribute);
+    return Type ? Type->StorageSize : 0;
+}
+
+bool OpenVDB::DecodePointArray(const FOpenVDBPointAttribute& Attribute, const FOpenVDBPointArray& Array, TArray<uint8>& OutValues, FString& OutError)
+{
+    OutValues.Clear();
+    const FOpenVDBPointType* Type = FindPointType(Attribute);
+    if (!Type)
+    {
+        OutError = FString::Printf(TEXT("attribute '%s' is of the type %s in the codec %s, which OpenVDB doesn't register"), *Attribute.Name, *Attribute.ValueType, *Attribute.Codec);
+        return false;
+    }
+
+    // A uniform array's one value stands for every value its points have
+    const bool   bConstant = (Array.Flags & PointArrayConstantStride) != 0;
+    const uint64 Count     = bConstant ? static_cast<uint64>(Array.Size) * Array.StrideOrTotalSize : Array.StrideOrTotalSize;
+    const uint64 Stored    = Array.bUniform ? 1 : Count;
+    const int32  ValueSize = GetPointValueTypeSize(Type->Decoded) * Type->Components;
+    if (static_cast<uint64>(Array.Storage.Size()) != Stored * static_cast<uint64>(Type->StorageSize) || Count * ValueSize > static_cast<uint64>(std::numeric_limits<int32>::max()))
+    {
+        OutError = FString::Printf(TEXT("attribute '%s' holds %d bytes where its %llu values need %llu, or decodes to more than can be held"), *Attribute.Name, Array.Storage.Size(), Stored,
+                                   Stored * static_cast<uint64>(Type->StorageSize));
+        return false;
+    }
+
+    OutValues.Resize(static_cast<int32>(Count * ValueSize));
+    const FString& Codec    = Attribute.Codec;
+    const bool     bFixed8  = Codec == TEXT("fxpt8") || Codec == TEXT("ufxpt8");
+    const bool     bFixed16 = Codec == TEXT("fxpt16") || Codec == TEXT("ufxpt16");
+    const float    Offset   = Codec.StartsWith(TEXT("fxpt")) ? 0.5f : 0.0f;
+    for (uint64 Index = 0; Index < Count; ++Index)
+    {
+        const uint8* Source      = Array.Storage.Data() + (Array.bUniform ? 0 : Index) * Type->StorageSize;
+        uint8*       Destination = OutValues.Data() + Index * ValueSize;
+        float        Floats[3]   = {};
+        if (bFixed8 || bFixed16)
+        {
+            // FixedPointCodec: the code over the largest code, a position shifted to its voxel's centre
+            for (int32 Component = 0; Component < Type->Components; ++Component)
+            {
+                uint16 Code = 0;
+                Memory::Memcpy(&Code, Source + Component * (bFixed8 ? 1 : 2), bFixed8 ? 1 : 2);
+                Floats[Component] = static_cast<float>(Code) / (bFixed8 ? 255.0f : 65535.0f) - Offset;
+            }
+        }
+        else if (Codec == TEXT("trnc"))
+        {
+            for (int32 Component = 0; Component < Type->Components; ++Component)
+            {
+                FFloat16 Half;
+                Memory::Memcpy(&Half.Encoded, Source + Component * 2, sizeof(uint16));
+                Floats[Component] = Half.GetFloat();
+            }
+        }
+        else if (Codec == TEXT("uvec"))
+        {
+            // QuantizedUnitVec::unpack: signs in the top three bits, x and y in 7 bits each folded where they sum past 126, z what's left of
+            // 126, scaled to unit length by a weight OpenVDB tabulates in double precision
+            uint16 Data = 0;
+            Memory::Memcpy(&Data, Source, sizeof(Data));
+            uint16 XBits = static_cast<uint16>((Data & 0x1F80) >> 7);
+            uint16 YBits = static_cast<uint16>(Data & 0x007F);
+            if (XBits + YBits > 126)
+            {
+                XBits = static_cast<uint16>(127 - XBits);
+                YBits = static_cast<uint16>(127 - YBits);
+            }
+
+            const double X      = XBits;
+            const double Y      = YBits;
+            const double Z      = 126 - XBits - YBits;
+            const float  Weight = static_cast<float>(1.0 / std::sqrt(X * X + Y * Y + Z * Z));
+            Floats[0] = static_cast<float>(XBits) * Weight;
+            Floats[1] = static_cast<float>(YBits) * Weight;
+            Floats[2] = static_cast<float>(126 - XBits - YBits) * Weight;
+            for (int32 Component = 0; Component < 3; ++Component)
+            {
+                Floats[Component] = (Data & (0x8000 >> Component)) != 0 ? -Floats[Component] : Floats[Component];
+            }
+        }
+        else
+        {
+            Memory::Memcpy(Destination, Source, static_cast<uint64>(ValueSize));
+            if (Type->Decoded == EOpenVDBPointValueType::Bool)
+            {
+                Destination[0] = Destination[0] != 0 ? 1 : 0;
+            }
+
+            continue;
+        }
+
+        Memory::Memcpy(Destination, Floats, static_cast<uint64>(ValueSize));
+    }
+
+    return true;
+}
+
+FString OpenVDB::GetPointString(const FOpenVDBPointDescriptor& Descriptor, uint32 Value)
+{
+    if (Value == 0)
+    {
+        return FString();
+    }
+
+    return GetString(FindMetadata(Descriptor.Metadata, FString::Printf(TEXT("string:%u"), Value - 1)), FString());
 }
 
 // A tree's topology as OpenVDB's Tree and RootNode read it: a buffer count, the background, the tile and child counts, then each tile's
@@ -1315,6 +1946,49 @@ bool FOpenVDBFile::ReadValues(int32 Index, FOpenVDBTree& InOutTree, FString& Out
     return true;
 }
 
+bool FOpenVDBFile::ReadPoints(int32 Index, FOpenVDBTree& InOutTree, FOpenVDBPoints& OutPoints, FString& OutError) const
+{
+    OutPoints = FOpenVDBPoints();
+    if (Index < 0 || Index >= Grids.Size())
+    {
+        OutError = FString::Printf(TEXT("the file has no grid %d"), Index);
+        return false;
+    }
+
+    const FOpenVDBGridInfo* Owner = &Grids[Index];
+    for (int32 Depth = 0; !Owner->InstanceParent.IsEmpty() && Depth < Grids.Size(); ++Depth)
+    {
+        const int32 Parent = Grids.FindWithPredicate([Owner](const FOpenVDBGridInfo& Other) { return Other.UniqueName == Owner->InstanceParent; });
+        if (Parent < 0)
+        {
+            OutError = FString::Printf(TEXT("grid '%s' shares the tree of '%s', which the file doesn't have"), *Grids[Index].Name, *Owner->InstanceParent);
+            return false;
+        }
+
+        Owner = &Grids[Parent];
+    }
+
+    if (InOutTree.ValueType != TEXT("ptdataidx32"))
+    {
+        OutError = FString::Printf(TEXT("grid '%s' of %s values isn't a point data grid"), *Grids[Index].Name, *InOutTree.ValueType);
+        return false;
+    }
+
+    FOpenVDBStream Stream(Reader, static_cast<uint64>(Owner->BlockOffset));
+    if (!ReadPointBuffers(Stream, InOutTree, *Owner, true, OutPoints, OutError))
+    {
+        return false;
+    }
+
+    if (Stream.GetPosition() != static_cast<uint64>(Owner->EndOffset))
+    {
+        OutError = FString::Printf(TEXT("grid '%s''s buffers end at %llu, not at its end at %lld"), *Grids[Index].Name, Stream.GetPosition(), Owner->EndOffset);
+        return false;
+    }
+
+    return true;
+}
+
 bool FOpenVDBFile::WalkStreamGrid(FOpenVDBGridInfo& InOutGrid, FString& OutError)
 {
     FOpenVDBStream    Stream(Reader, InOutGrid.TransformOffset);
@@ -1338,9 +2012,21 @@ bool FOpenVDBFile::WalkStreamGrid(FOpenVDBGridInfo& InOutGrid, FString& OutError
     }
 
     InOutGrid.BlockOffset = static_cast<int64>(Stream.GetPosition());
-    if (Tree.ValueType == TEXT("ptidx32") || Tree.ValueType == TEXT("ptdataidx32"))
+    if (Tree.ValueType == TEXT("ptdataidx32"))
     {
-        OutError = FString::Printf(TEXT("grid '%s' is a point grid written to a stream, whose buffers can't be walked to the next grid"), *InOutGrid.Name);
+        FOpenVDBPoints Points;
+        if (!ReadPointBuffers(Stream, Tree, InOutGrid, false, Points, OutError))
+        {
+            return false;
+        }
+
+        InOutGrid.EndOffset = static_cast<int64>(Stream.GetPosition());
+        return true;
+    }
+
+    if (Tree.ValueType == TEXT("ptidx32"))
+    {
+        OutError = FString::Printf(TEXT("grid '%s' is a point index grid written to a stream, whose buffers can't be walked to the next grid"), *InOutGrid.Name);
         return false;
     }
 

@@ -104,6 +104,74 @@ struct FOpenVDBTree
     TArray<FOpenVDBNode>     Nodes;
 };
 
+// The type a point attribute's values decode to, each value its components of it: strings decode to their indices and group arrays to their
+// bits
+enum class EOpenVDBPointValueType : uint8
+{
+    Unknown,
+    Bool,
+    Int8,
+    Int16,
+    Int32,
+    Int64,
+    UInt8,
+    UInt32,
+    Float,
+    Double,
+};
+
+// An attribute of a point data grid: its name, and its value type and codec as OpenVDB names them, such as vec3s and fxpt16, uint32 and str
+// for strings, or uint8 and grp for an array of eight groups' bits
+struct FOpenVDBPointAttribute
+{
+    FString Name;
+    FString ValueType;
+    FString Codec;
+};
+
+// A group of a point data grid: its name and its bit among the grid's group arrays, bit Offset % 8 of the (Offset / 8)th in attribute order
+struct FOpenVDBPointGroup
+{
+    FString Name;
+    uint64  Offset = 0;
+};
+
+// The attributes of a point data grid's leaves as AttributeSet::Descriptor reads them, in their arrays' order, its groups, and its metadata,
+// which holds its strings ("string:N" for the string value N + 1 stands for) and attributes' defaults ("default:name")
+struct FOpenVDBPointDescriptor
+{
+    TArray<FOpenVDBPointAttribute> Attributes;
+    TArray<FOpenVDBPointGroup>     Groups;
+    TArray<FOpenVDBMetadata>       Metadata;
+};
+
+// A leaf's array of an attribute: its flags as written, the points it covers, its values per point or, without a constant stride, its values in
+// all, whether it holds one value for every point, and its values in the codec's storage, decompressed
+struct FOpenVDBPointArray
+{
+    uint8         Flags             = 0;
+    uint32        Size              = 0;
+    uint32        StrideOrTotalSize = 1;
+    bool          bUniform          = false;
+    TArray<uint8> Storage;
+};
+
+// A leaf of a point data grid: its node in the tree, the descriptor of its attributes, and its array of each
+struct FOpenVDBPointLeaf
+{
+    int32                      Node       = -1;
+    int32                      Descriptor = -1;
+    TArray<FOpenVDBPointArray> Arrays;
+};
+
+// A point data grid's points: its descriptors, one every leaf shares or one per leaf, and its leaves in the order their buffers are written,
+// the points of each in the order of their voxels, which the leaf node's values end: each voxel's value is where its points end in the leaf
+struct FOpenVDBPoints
+{
+    TArray<FOpenVDBPointDescriptor> Descriptors;
+    TArray<FOpenVDBPointLeaf>       Leaves;
+};
+
 struct SOURCEFORMATS_API OpenVDB
 {
     /** @brief The first and last file versions read: 222 brought the node mask compression every later file uses, and OpenVDB itself reads
@@ -118,6 +186,11 @@ struct SOURCEFORMATS_API OpenVDB
 
     /** @brief The separator OpenVDB puts between a grid's name and its number among grids of that name in a unique name */
     static constexpr CHAR_T UniqueNameSeparator = 0x1E;
+
+    /** @brief An array's flags: a transient array isn't written, a hidden one is, and one without a constant stride counts its values in all */
+    static constexpr uint8 PointArrayTransient      = 0x1;
+    static constexpr uint8 PointArrayHidden         = 0x2;
+    static constexpr uint8 PointArrayConstantStride = 0x8;
 
     /** @return Returns the type OpenVDB's name for a metadata type stands for, or Unknown */
     NODISCARD static EOpenVDBMetadataType GetMetadataType(const FString& TypeName);
@@ -157,6 +230,29 @@ struct SOURCEFORMATS_API OpenVDB
     /** @return Returns the value at an index coordinate, from the leaf or tile that holds it or else the background, with whether it's
      *  active; null where a node's values haven't been read */
     NODISCARD static const uint8* GetValue(const FOpenVDBTree& Tree, const int32 (&Coord)[3], bool& bOutActive);
+
+    /** @brief A position in index space in world space, through a linear map's matrix or a frustum map's taper and depth and then its linear
+     *  map, as OpenVDB's Transform::indexToWorld maps it */
+    static void IndexToWorld(const FOpenVDBTransform& Transform, const double (&Index)[3], double (&OutWorld)[3]);
+
+    /** @brief The type and count of the components an attribute's values decode to: three for a vector, whatever its codec, nine and sixteen
+     *  for matrices and four for a quaternion; false for a value type and codec OpenVDB doesn't register */
+    static bool GetPointValueType(const FOpenVDBPointAttribute& Attribute, EOpenVDBPointValueType& OutType, int32& OutComponents);
+
+    /** @return Returns the bytes a component of the type takes, 0 for Unknown */
+    NODISCARD static int32 GetPointValueTypeSize(EOpenVDBPointValueType Type);
+
+    /** @return Returns the bytes a value takes in an attribute's codec, such as 6 for vec3s in fxpt16, or 0 for a pair OpenVDB doesn't
+     *  register */
+    NODISCARD static int32 GetPointStorageSize(const FOpenVDBPointAttribute& Attribute);
+
+    /** @brief A leaf array's values decoded as OpenVDB's codecs decode them, its values per point for each point in turn, a uniform array's
+     *  one value for every point: fixed point to floats (positions from -0.5 to 0.5 within their voxel), halves and unit vectors to floats,
+     *  everything else as stored. An array without a constant stride decodes its values in all */
+    static bool DecodePointArray(const FOpenVDBPointAttribute& Attribute, const FOpenVDBPointArray& Array, TArray<uint8>& OutValues, FString& OutError);
+
+    /** @return Returns the string a string attribute's value stands for, "" for 0 or a value the descriptor holds no string for */
+    NODISCARD static FString GetPointString(const FOpenVDBPointDescriptor& Descriptor, uint32 Value);
 };
 
 // An OpenVDB file: its header, its metadata and its grids' descriptors and metadata, read without the grids' trees
@@ -174,6 +270,10 @@ public:
     /** @brief Read the values of a tree ReadGrid read: its internal nodes' tiles and its leaves' buffers, in OpenVDB's order, each decoded
      *  and put back at full precision; false for point grids, whose buffers hold points */
     bool ReadValues(int32 Index, FOpenVDBTree& InOutTree, FString& OutError) const;
+
+    /** @brief Read the points of a point data grid ReadGrid read, over the passes OpenVDB writes them in: each leaf's voxel offsets, as its
+     *  node's values, its descriptor and its attribute arrays decompressed; false for a grid of another type */
+    bool ReadPoints(int32 Index, FOpenVDBTree& InOutTree, FOpenVDBPoints& OutPoints, FString& OutError) const;
 
     NODISCARD FORCEINLINE uint32 GetFileVersion() const
     {

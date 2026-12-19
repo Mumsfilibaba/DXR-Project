@@ -68,6 +68,12 @@ struct ASSETCORE_API FAssetFile
 
     /** @return Returns the chunk id as its four characters, for messages */
     NODISCARD static FString ChunkIdToString(uint32 Id);
+
+    /** @brief Append text to a payload's table as a payload writes names: a 32-bit length and its UTF-8 bytes */
+    static void AppendText(TArray<uint8>& Bytes, const FString& Text);
+
+    /** @brief Read text AppendText wrote at InOutPosition, moving past it; false for text cut short or of more than 64 KB */
+    static bool ReadText(const TArray<uint8>& Bytes, uint64& InOutPosition, FString& OutText);
 };
 
 class ASSETCORE_API FAssetFileWriter

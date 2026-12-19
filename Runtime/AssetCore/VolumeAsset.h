@@ -94,12 +94,14 @@ private:
     TArray<uint32>          BufferCRCs;
 };
 
-// A frame of a volume sequence: its number in its file's name, its time in seconds, and the volume asset it is
+// A frame of a volume sequence: its number in its file's name, its time in seconds, and the volume asset and point cloud it is, either unset
+// for a sequence whose files have no voxel grids or no point grids
 struct FVolumeSequenceFrame
 {
     int32     Frame = 0;
     double    Time  = 0.0;
     FAssetRef Volume;
+    FAssetRef Points;
 
     void Serialize(FJsonArchive& Archive);
 };
@@ -118,9 +120,10 @@ struct FVolumeSequenceAssetData
 
 struct ASSETCORE_API VolumeSequenceAssets
 {
-    static constexpr int32 CurrentVersion = 1;
+    /** @brief Version 2 added each frame's point cloud, a frame's volume becoming optional */
+    static constexpr int32 CurrentVersion = 2;
 
-    /** @brief Write a sequence in the text format, its frames' volumes listed as Dependencies */
+    /** @brief Write a sequence in the text format, its frames' volumes and point clouds listed as Dependencies */
     NODISCARD static FJsonValue ToJson(const FVolumeSequenceAssetData& Sequence);
 
     /** @brief Read a sequence, failing with every error and its field path */

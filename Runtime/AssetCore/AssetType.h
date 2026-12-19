@@ -21,8 +21,11 @@ enum class EAssetType : uint32
     /** @brief A volume's grids, each a NanoVDB buffer, such as an OpenVDB file's density and temperature */
     Volume        = 10,
 
-    /** @brief A text asset listing a volume's frames, each a volume asset, in order with the rate they play at */
+    /** @brief A text asset listing an OpenVDB sequence's frames, each a volume asset or a point cloud or both, in order with their times */
     VolumeSequence = 11,
+
+    /** @brief Point clouds, each its points' positions in world space and their named attributes, such as an OpenVDB file's point grids */
+    PointCloud     = 12,
 };
 
 struct ASSETCORE_API AssetTypes

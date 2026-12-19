@@ -13,6 +13,7 @@ static constexpr EAssetType NamedTypes[] =
     EAssetType::GeometryCache,
     EAssetType::Volume,
     EAssetType::VolumeSequence,
+    EAssetType::PointCloud,
 };
 
 const CHAR_T* AssetTypes::GetName(EAssetType Type)
@@ -30,6 +31,7 @@ const CHAR_T* AssetTypes::GetName(EAssetType Type)
         case EAssetType::GeometryCache: return TEXT("GeometryCache");
         case EAssetType::Volume:      return TEXT("Volume");
         case EAssetType::VolumeSequence: return TEXT("VolumeSequence");
+        case EAssetType::PointCloud:  return TEXT("PointCloud");
         default:                      return TEXT("Unknown");
     }
 }

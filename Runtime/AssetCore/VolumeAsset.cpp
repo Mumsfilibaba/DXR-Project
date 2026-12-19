@@ -42,37 +42,6 @@ static_assert(sizeof(FVolumeGridEntry) == 56, "A DXVL grid entry is 56 bytes");
 static constexpr uint32 PayloadMagic   = MakeAssetChunkId("DXVL");
 static constexpr uint32 PayloadVersion = 1;
 static constexpr uint32 HalfFlag       = 1u << 0;
-static constexpr uint32 MaxTextLength  = 1u << 16;
-
-static void AppendText(TArray<uint8>& Bytes, const FString& Text)
-{
-    const TStringConversion<ANSICHAR, CHAR_T> Utf8   = StringCast<ANSICHAR>(Text);
-    const uint32                              Length = static_cast<uint32>(Utf8.Length());
-    const int32                               Start  = Bytes.Size();
-    Bytes.Resize(Start + static_cast<int32>(sizeof(Length) + Length));
-    Memory::Memcpy(Bytes.Data() + Start, &Length, sizeof(Length));
-    Memory::Memcpy(Bytes.Data() + Start + sizeof(Length), Utf8.Get(), Length);
-}
-
-static bool ReadText(const TArray<uint8>& Bytes, uint64& InOutPosition, FString& OutText)
-{
-    uint32 Length = 0;
-    if (InOutPosition + sizeof(Length) > static_cast<uint64>(Bytes.Size()))
-    {
-        return false;
-    }
-
-    Memory::Memcpy(&Length, Bytes.Data() + InOutPosition, sizeof(Length));
-    InOutPosition += sizeof(Length);
-    if (Length > MaxTextLength || InOutPosition + Length > static_cast<uint64>(Bytes.Size()))
-    {
-        return false;
-    }
-
-    OutText = StringCast<CHAR_T>(reinterpret_cast<const ANSICHAR*>(Bytes.Data() + InOutPosition), static_cast<int32>(Length)).ToString();
-    InOutPosition += Length;
-    return true;
-}
 
 static FJsonValue MakeBounds(const int32 (&Values)[3])
 {
@@ -179,11 +148,11 @@ bool FVolumeWriter::AddGrid(const FVolumeGridDesc& Desc, const uint8* Buffer, ui
     const int32 Start = Table.Size();
     Table.Resize(Start + static_cast<int32>(sizeof(Entry)));
     Memory::Memcpy(Table.Data() + Start, &Entry, sizeof(Entry));
-    AppendText(Table, Desc.Name);
-    AppendText(Table, Desc.GridClass);
-    AppendText(Table, Desc.ValueType);
-    AppendText(Table, Desc.SharedWith);
-    AppendText(Table, Desc.VectorType);
+    FAssetFile::AppendText(Table, Desc.Name);
+    FAssetFile::AppendText(Table, Desc.GridClass);
+    FAssetFile::AppendText(Table, Desc.ValueType);
+    FAssetFile::AppendText(Table, Desc.SharedWith);
+    FAssetFile::AppendText(Table, Desc.VectorType);
     Grids.Add(Desc);
     BufferSizes.Add(Size);
     return true;
@@ -329,8 +298,8 @@ bool FVolumeReader::OpenAsset(const FString& Filename, FString& OutError)
 
         Memory::Memcpy(&Entry, Table.Data() + Position, sizeof(Entry));
         Position += sizeof(Entry);
-        if (!ReadText(Table, Position, Desc.Name) || !ReadText(Table, Position, Desc.GridClass) || !ReadText(Table, Position, Desc.ValueType) ||
-            !ReadText(Table, Position, Desc.SharedWith) || !ReadText(Table, Position, Desc.VectorType))
+        if (!FAssetFile::ReadText(Table, Position, Desc.Name) || !FAssetFile::ReadText(Table, Position, Desc.GridClass) || !FAssetFile::ReadText(Table, Position, Desc.ValueType) ||
+            !FAssetFile::ReadText(Table, Position, Desc.SharedWith) || !FAssetFile::ReadText(Table, Position, Desc.VectorType))
         {
             OutError = FString::Printf(TEXT("the volume's grid table is cut short at grid %u of %u"), Index + 1, Header.NumGrids);
             return false;
@@ -398,7 +367,12 @@ void FVolumeSequenceFrame::Serialize(FJsonArchive& Archive)
 {
     Archive.Field(TEXT("Frame"), Frame);
     Archive.Field(TEXT("Time"), Time);
-    Archive.Field(TEXT("Volume"), Volume);
+    Archive.Field(TEXT("Volume"), Volume, FAssetRef());
+    Archive.Field(TEXT("Points"), Points, FAssetRef());
+    if (Archive.IsLoading() && !Volume.IsSet() && !Points.IsSet())
+    {
+        Archive.AddError(TEXT("the frame has neither a volume nor a point cloud"));
+    }
 }
 
 void FVolumeSequenceAssetData::Serialize(FJsonArchive& Archive)
@@ -424,9 +398,12 @@ void FVolumeSequenceAssetData::Serialize(FJsonArchive& Archive)
         TArray<FGuid> Dependencies;
         for (const FVolumeSequenceFrame& Frame : Frames)
         {
-            if (Frame.Volume.GetGuid().IsValid())
+            for (const FAssetRef* Ref : { &Frame.Volume, &Frame.Points })
             {
-                Dependencies.AddUnique(Frame.Volume.GetGuid());
+                if (Ref->IsSet())
+                {
+                    Dependencies.AddUnique(Ref->GetGuid());
+                }
             }
         }
 

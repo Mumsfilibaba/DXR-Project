@@ -72,6 +72,37 @@ uint64 FAssetFile::GetContentHash(const FAssetChunkEntry& Chunk)
     return (uint64(Chunk.CRC) << 32) ^ Chunk.Size;
 }
 
+void FAssetFile::AppendText(TArray<uint8>& Bytes, const FString& Text)
+{
+    const TStringConversion<ANSICHAR, CHAR_T> Utf8   = StringCast<ANSICHAR>(Text);
+    const uint32                              Length = static_cast<uint32>(Utf8.Length());
+    const int32                               Start  = Bytes.Size();
+    Bytes.Resize(Start + static_cast<int32>(sizeof(Length) + Length));
+    Memory::Memcpy(Bytes.Data() + Start, &Length, sizeof(Length));
+    Memory::Memcpy(Bytes.Data() + Start + sizeof(Length), Utf8.Get(), Length);
+}
+
+bool FAssetFile::ReadText(const TArray<uint8>& Bytes, uint64& InOutPosition, FString& OutText)
+{
+    static constexpr uint32 MaxTextLength = 1u << 16;
+    uint32 Length = 0;
+    if (InOutPosition + sizeof(Length) > static_cast<uint64>(Bytes.Size()))
+    {
+        return false;
+    }
+
+    Memory::Memcpy(&Length, Bytes.Data() + InOutPosition, sizeof(Length));
+    InOutPosition += sizeof(Length);
+    if (Length > MaxTextLength || InOutPosition + Length > static_cast<uint64>(Bytes.Size()))
+    {
+        return false;
+    }
+
+    OutText = StringCast<CHAR_T>(reinterpret_cast<const ANSICHAR*>(Bytes.Data() + InOutPosition), static_cast<int32>(Length)).ToString();
+    InOutPosition += Length;
+    return true;
+}
+
 FString FAssetFile::ChunkIdToString(uint32 Id)
 {
     const ANSICHAR Characters[5] =

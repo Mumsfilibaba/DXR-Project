@@ -23,6 +23,12 @@ static FString GetOpenVDBFixturePath(const FString& Name)
     return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/OpenVDB/") + Name;
 }
 
+static bool ReadVDBFixture(const FString& Filename, TArray<uint8>& OutBytes)
+{
+    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
+    return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
+}
+
 static bool WriteVDBBytes(const FString& Filename, const TArray<uint8>& Bytes)
 {
     File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
@@ -559,6 +565,240 @@ static bool MatchesValues(const FString& Fixture, FString& OutDifference)
     return true;
 }
 
+// A decoded value's components as doubles
+static TArray<double> GetPointComponents(EOpenVDBPointValueType Type, int32 Components, const uint8* Value)
+{
+    TArray<double> Result;
+    const int32    Size = OpenVDB::GetPointValueTypeSize(Type);
+    for (int32 Index = 0; Index < Components; ++Index)
+    {
+        const uint8* Component = Value + Index * Size;
+        double       Number    = 0.0;
+        switch (Type)
+        {
+            case EOpenVDBPointValueType::Bool:
+            case EOpenVDBPointValueType::UInt8:  Number = Component[0]; break;
+            case EOpenVDBPointValueType::Int8:   Number = static_cast<int8>(Component[0]); break;
+            case EOpenVDBPointValueType::Int16:  { int16 V; Memory::Memcpy(&V, Component, 2); Number = V; break; }
+            case EOpenVDBPointValueType::Int32:  { int32 V; Memory::Memcpy(&V, Component, 4); Number = V; break; }
+            case EOpenVDBPointValueType::UInt32: { uint32 V; Memory::Memcpy(&V, Component, 4); Number = V; break; }
+            case EOpenVDBPointValueType::Int64:  { int64 V; Memory::Memcpy(&V, Component, 8); Number = static_cast<double>(V); break; }
+            case EOpenVDBPointValueType::Float:  { float V; Memory::Memcpy(&V, Component, 4); Number = V; break; }
+            case EOpenVDBPointValueType::Double: { double V; Memory::Memcpy(&V, Component, 8); Number = V; break; }
+            default: break;
+        }
+
+        Result.Add(Number);
+    }
+
+    return Result;
+}
+
+static bool NearlyEqual(double Value, double Expected)
+{
+    return std::fabs(Value - Expected) <= 1.0e-6 * Math::Max(1.0, std::fabs(Expected));
+}
+
+// Every point of a file of points.vdb's grids against what write_points_fixture.py encoded, and each grid's leaves, voxels and voxel offsets
+// against OpenVDB's reading: each point's voxel, world position through the grid's transform, attribute values decoded, strings, and groups.
+// The grids are taken in the fixture's order by name, so OpenVDB's own writing of them, in its order beside a voxel grid, reads the same
+static bool MatchesPoints(const FString& Filename, FString& OutDifference)
+{
+    FJsonValue   Expected;
+    FOpenVDBFile File;
+    FString      Error;
+    if (!Json::LoadFromFile(GetOpenVDBFixturePath(TEXT("points.json")), Expected) || !File.Open(Filename, Error))
+    {
+        OutDifference = FString::Printf(TEXT("the point fixture can't be read: %s"), *Error);
+        return false;
+    }
+
+    const FJsonValue& Points = *Expected.Find(TEXT("points"));
+    const FJsonValue& Grids  = *Expected.Find(TEXT("openvdb"));
+    TArray<FString>   Order;
+    for (int32 Point = 0; Point < Points.Num(); ++Point)
+    {
+        Order.AddUnique(Points[Point].Find(TEXT("grid"))->GetStringOr(TEXT("")));
+    }
+
+    int32 Next = 0;
+    for (const FString& Name : Order)
+    {
+        const int32 Index = File.GetGrids().FindWithPredicate([&Name](const FOpenVDBGridInfo& Grid) { return Grid.Name == Name; });
+        if (Index < 0)
+        {
+            OutDifference = FString::Printf(TEXT("grid '%s' isn't in the file"), *Name);
+            return false;
+        }
+
+        const FOpenVDBGridInfo& Grid = File.GetGrids()[Index];
+        FOpenVDBTransform       Transform;
+        FOpenVDBTree            Tree;
+        FOpenVDBPoints          Read;
+        if (!File.ReadGrid(Index, Transform, Tree, Error) || !File.ReadPoints(Index, Tree, Read, Error))
+        {
+            OutDifference = FString::Printf(TEXT("grid '%s' isn't read: %s"), *Grid.Name, *Error);
+            return false;
+        }
+
+        // OpenVDB's leaves, active voxels and each active voxel's end offset
+        const FJsonValue* Library = nullptr;
+        for (int32 Candidate = 0; Candidate < Grids.Num(); ++Candidate)
+        {
+            Library = Grids[Candidate].Find(TEXT("name"))->GetStringOr(TEXT("")) == Grid.Name ? &Grids[Candidate] : Library;
+        }
+
+        int64 Voxels = 0;
+        int32 Min[3];
+        int32 Max[3];
+        OpenVDB::CountActiveVoxels(Tree, Voxels, Min, Max);
+        if (!Library || Read.Leaves.Size() != Library->Find(TEXT("leaves"))->GetInt64Or(-1) || Voxels != Library->Find(TEXT("active_voxels"))->GetInt64Or(-1))
+        {
+            OutDifference = FString::Printf(TEXT("grid '%s' has %d leaves and %lld voxels"), *Grid.Name, Read.Leaves.Size(), Voxels);
+            return false;
+        }
+
+        const FJsonValue& Offsets = *Library->Find(TEXT("offsets"));
+        for (int32 Offset = 0; Offset < Offsets.Num(); ++Offset)
+        {
+            const int32  Coord[3] = { static_cast<int32>(Offsets[Offset][0][0].GetInt64Or(0)), static_cast<int32>(Offsets[Offset][0][1].GetInt64Or(0)), static_cast<int32>(Offsets[Offset][0][2].GetInt64Or(0)) };
+            bool         bActive  = false;
+            const uint8* Value    = OpenVDB::GetValue(Tree, Coord, bActive);
+            uint32       End      = 0;
+            if (Value)
+            {
+                Memory::Memcpy(&End, Value, sizeof(End));
+            }
+
+            if (!Value || !bActive || End != static_cast<uint32>(Offsets[Offset][1].GetInt64Or(-1)))
+            {
+                OutDifference = FString::Printf(TEXT("grid '%s''s voxel (%d, %d, %d) ends its points at %u"), *Grid.Name, Coord[0], Coord[1], Coord[2], End);
+                return false;
+            }
+        }
+
+        for (const FOpenVDBPointLeaf& Leaf : Read.Leaves)
+        {
+            const FOpenVDBPointDescriptor& Descriptor = Read.Descriptors[Leaf.Descriptor];
+            const FOpenVDBNode&            Node       = Tree.Nodes[Leaf.Node];
+            TArray<TArray<uint8>>          Decoded;
+            for (int32 Attribute = 0; Attribute < Descriptor.Attributes.Size(); ++Attribute)
+            {
+                if (!OpenVDB::DecodePointArray(Descriptor.Attributes[Attribute], Leaf.Arrays[Attribute], Decoded.Emplace(), Error))
+                {
+                    OutDifference = FString::Printf(TEXT("grid '%s''s attribute doesn't decode: %s"), *Grid.Name, *Error);
+                    return false;
+                }
+            }
+
+            // The group arrays in attribute order, the nth holding the bits of groups n * 8 to n * 8 + 7
+            TArray<int32> GroupArrays;
+            for (int32 Attribute = 0; Attribute < Descriptor.Attributes.Size(); ++Attribute)
+            {
+                if (Descriptor.Attributes[Attribute].Codec == TEXT("grp"))
+                {
+                    GroupArrays.Add(Attribute);
+                }
+            }
+
+            uint32 Begin = 0;
+            for (int32 Voxel = 0; Voxel < 512; ++Voxel)
+            {
+                uint32 End = 0;
+                Memory::Memcpy(&End, Node.Values.Data() + Voxel * 4, sizeof(End));
+                for (uint32 Point = Begin; Point < End; ++Point, ++Next)
+                {
+                    const FJsonValue& Want    = Points[Next];
+                    const int32       Ijk[3]  = { Node.Origin[0] + ((Voxel >> 6) & 7), Node.Origin[1] + ((Voxel >> 3) & 7), Node.Origin[2] + (Voxel & 7) };
+                    bool              bSame   = Want.Find(TEXT("grid"))->GetStringOr(TEXT("")) == Grid.Name;
+                    for (int32 Axis = 0; Axis < 3; ++Axis)
+                    {
+                        bSame = bSame && Ijk[Axis] == Want.Find(TEXT("voxel"))->operator[](Axis).GetInt64Or(-1);
+                    }
+
+                    // Every attribute the fixture encoded for the point is one its leaf has
+                    for (const CHAR_T* Key : { TEXT("N"), TEXT("Cd"), TEXT("id"), TEXT("density"), TEXT("name"), TEXT("weights"), TEXT("temperature"), TEXT("age") })
+                    {
+                        bSame = bSame && (!Want.Find(Key) || Descriptor.Attributes.ContainsWithPredicate([Key](const FOpenVDBPointAttribute& Attribute) { return Attribute.Name == Key; }));
+                    }
+
+                    for (int32 Attribute = 0; bSame && Attribute < Descriptor.Attributes.Size(); ++Attribute)
+                    {
+                        const FOpenVDBPointAttribute& Desc = Descriptor.Attributes[Attribute];
+                        EOpenVDBPointValueType        Type = EOpenVDBPointValueType::Unknown;
+                        int32                         Components = 0;
+                        OpenVDB::GetPointValueType(Desc, Type, Components);
+                        const int32          Stride = static_cast<int32>(Leaf.Arrays[Attribute].StrideOrTotalSize);
+                        const int32          Size   = OpenVDB::GetPointValueTypeSize(Type) * Components;
+                        const TArray<double> Values = GetPointComponents(Type, Components * Stride, Decoded[Attribute].Data() + static_cast<int64>(Point) * Size * Stride);
+                        if (Desc.Name == TEXT("P"))
+                        {
+                            const double Index3[3] = { Ijk[0] + Values[0], Ijk[1] + Values[1], Ijk[2] + Values[2] };
+                            double       World[3];
+                            OpenVDB::IndexToWorld(Transform, Index3, World);
+                            for (int32 Axis = 0; Axis < 3; ++Axis)
+                            {
+                                bSame = bSame && NearlyEqual(World[Axis], Want.Find(TEXT("world"))->operator[](Axis).GetDoubleOr(1.0e300));
+                            }
+                        }
+                        else if (Desc.Codec == TEXT("str"))
+                        {
+                            bSame = OpenVDB::GetPointString(Descriptor, static_cast<uint32>(Values[0])) == Want.Find(*Desc.Name)->GetStringOr(TEXT("?"));
+                        }
+                        else if (Desc.Codec != TEXT("grp"))
+                        {
+                            const FJsonValue* Field = Want.Find(*Desc.Name);
+                            bSame = Field != nullptr && (Field->IsArray() ? Field->Num() == Values.Size() : Values.Size() == 1);
+                            for (int32 Component = 0; bSame && Component < Values.Size(); ++Component)
+                            {
+                                bSame = NearlyEqual(Values[Component], (Field->IsArray() ? (*Field)[Component] : *Field).GetDoubleOr(1.0e300));
+                            }
+                        }
+                    }
+
+                    // Each group's bit: the fixture lists a point's groups, or flags "inside" and "odd"
+                    const FJsonValue* Listed = Want.Find(TEXT("groups"));
+                    for (const FOpenVDBPointGroup& Group : Descriptor.Groups)
+                    {
+                        const int32 Array   = static_cast<int32>(Group.Offset / 8);
+                        const bool  bMember = Array < GroupArrays.Size() && ((Decoded[GroupArrays[Array]][Point] >> (Group.Offset % 8)) & 1) != 0;
+                        bool        bWanted = false;
+                        if (Listed)
+                        {
+                            for (int32 Item = 0; Item < Listed->Num(); ++Item)
+                            {
+                                bWanted = bWanted || (*Listed)[Item].GetStringOr(TEXT("")) == Group.Name;
+                            }
+                        }
+                        else
+                        {
+                            bWanted = Want.Find(*Group.Name) && Want.Find(*Group.Name)->GetBoolOr(false);
+                        }
+
+                        bSame = bSame && bMember == bWanted;
+                    }
+
+                    if (!bSame)
+                    {
+                        OutDifference = FString::Printf(TEXT("grid '%s''s point %u of the leaf at (%d, %d, %d), fixture point %d, isn't what was encoded"), *Grid.Name, Point, Node.Origin[0], Node.Origin[1], Node.Origin[2], Next);
+                        return false;
+                    }
+                }
+
+                Begin = End;
+            }
+        }
+    }
+
+    if (Next != Points.Num())
+    {
+        OutDifference = FString::Printf(TEXT("%d points read of the %d encoded"), Next, Points.Num());
+        return false;
+    }
+
+    return true;
+}
+
 bool OpenVDB_Test()
 {
     TEST_BEGIN();
@@ -764,6 +1004,122 @@ bool OpenVDB_Test()
             }
 
             TEST_EXPECT(bSame);
+        }
+    }
+
+    TEST_SECTION(TEXT("Point data grids (write_points_fixture.py, read back by OpenVDB, and OpenVDB's own writing of them): each grid's leaves, voxels and voxel offsets as OpenVDB reads them, and every point's voxel, world position and attributes as encoded, over shared and per-leaf descriptors, uniform, strided and paged arrays, raw, padded and Blosc pages, strings and ten groups"));
+    {
+        // The file built by the format, and OpenVDB's own writing of it under Blosc
+        for (const CHAR_T* Fixture : { TEXT("points.vdb"), TEXT("points_openvdb.vdb") })
+        {
+            FString Difference;
+            TEST_EXPECT(MatchesPoints(GetOpenVDBFixturePath(Fixture), Difference));
+            if (!Difference.IsEmpty())
+            {
+                LOG_ERROR("%s: %s", Fixture, *Difference);
+            }
+        }
+
+        // The descriptors: one shared by the points grid's leaves after a header asking for five bytes to be skipped, one per leaf for the
+        // mixed grid, whose second leaf adds temperature as doubles
+        FOpenVDBFile      File;
+        FOpenVDBTransform Transform;
+        FOpenVDBTree      Tree;
+        FOpenVDBPoints    Points;
+        FString           Error;
+        TEST_EXPECT(File.Open(GetOpenVDBFixturePath(TEXT("points.vdb")), Error) && File.GetGrids().Size() == 3);
+        TEST_EXPECT(File.ReadGrid(0, Transform, Tree, Error) && File.ReadPoints(0, Tree, Points, Error) && Points.Descriptors.Size() == 1 && Points.Leaves.Size() == 2);
+        const bool bShared = Points.Descriptors.Size() == 1 && Points.Descriptors[0].Attributes.Size() == 8 && Points.Leaves.Size() == 2 && Points.Leaves[0].Arrays.Size() == 8;
+        TEST_EXPECT(bShared && Points.Descriptors[0].Attributes[0].Name == TEXT("P") && Points.Descriptors[0].Attributes[0].Codec == TEXT("fxpt16"));
+        TEST_EXPECT(bShared && Points.Descriptors[0].Groups.Size() == 2 && OpenVDB::GetPointString(Points.Descriptors[0], 2) == TEXT("fire") && OpenVDB::GetPointString(Points.Descriptors[0], 0).IsEmpty());
+        TEST_EXPECT(bShared && Points.Leaves[0].Arrays[7].StrideOrTotalSize == 3 && (Points.Leaves[0].Arrays[7].Flags & OpenVDB::PointArrayConstantStride) != 0);
+        TEST_EXPECT(File.ReadGrid(1, Transform, Tree, Error) && File.ReadPoints(1, Tree, Points, Error) && Points.Descriptors.Size() == 2 && Points.Leaves.Size() == 2 && Points.Leaves[1].Descriptor == 1);
+        TEST_EXPECT(Points.Descriptors.Size() == 2 && Points.Descriptors[1].Attributes.Size() == 3 && Points.Descriptors[1].Attributes[2].ValueType == TEXT("double") && Points.Leaves.Size() == 2 &&
+                    Points.Leaves[0].Arrays.Size() == 2 && Points.Leaves[0].Arrays[1].bUniform);
+
+        // A point grid's buffers aren't voxel values, and a voxel grid has no points
+        TEST_EXPECT(!File.ReadValues(1, Tree, Error) && Error.Contains(TEXT("point grid")));
+        FOpenVDBFile Voxels;
+        TEST_EXPECT(Voxels.Open(GetOpenVDBFixturePath(TEXT("trees.vdb")), Error) && Voxels.ReadGrid(0, Transform, Tree, Error) && !Voxels.ReadPoints(0, Tree, Points, Error) && Error.Contains(TEXT("isn't a point data grid")));
+    }
+
+    TEST_SECTION(TEXT("Point data grids written to a stream, walked over their passes to the same places, with the same points; and an attribute codec OpenVDB doesn't register refused by name"));
+    {
+        FOpenVDBFile  Seekable;
+        FString       Error;
+        TArray<uint8> Bytes;
+        TEST_EXPECT(Seekable.Open(GetOpenVDBFixturePath(TEXT("points.vdb")), Error));
+        TFileRef<IPlatformFile> Source = FPlatformFile::OpenForRead(GetOpenVDBFixturePath(TEXT("points.vdb")));
+        TEST_EXPECT(Source && File::ReadFile(Source.Get(), Bytes));
+        Source.Close();
+        TArray<uint8> Unregistered = Bytes;
+        Bytes[20] = 0;
+        for (const FOpenVDBGridInfo& Grid : Seekable.GetGrids())
+        {
+            Memory::Memzero(Bytes.Data() + Grid.GridOffset - 24, 24);
+        }
+
+        FOpenVDBFile Stream;
+        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/points_stream.vdb"), Bytes) && Stream.Open(Root + TEXT("/points_stream.vdb"), Error) && Stream.GetGrids().Size() == 3);
+        for (int32 Index = 0; Index < Stream.GetGrids().Size() && Index < Seekable.GetGrids().Size(); ++Index)
+        {
+            const FOpenVDBGridInfo& Walked   = Stream.GetGrids()[Index];
+            const FOpenVDBGridInfo& Expected = Seekable.GetGrids()[Index];
+            TEST_EXPECT(Walked.BlockOffset == Expected.BlockOffset && Walked.EndOffset == Expected.EndOffset);
+        }
+
+        FString Difference;
+        TEST_EXPECT(MatchesPoints(Root + TEXT("/points_stream.vdb"), Difference));
+        if (!Difference.IsEmpty())
+        {
+            LOG_ERROR("%s", *Difference);
+        }
+
+        // The points grid's positions in a codec of the same length OpenVDB doesn't know
+        for (int32 Index = 0; Index + 6 <= Unregistered.Size(); ++Index)
+        {
+            if (std::memcmp(Unregistered.Data() + Index, "fxpt16", 6) == 0)
+            {
+                Unregistered[Index + 4] = '9';
+                break;
+            }
+        }
+
+        FOpenVDBFile      File;
+        FOpenVDBTransform Transform;
+        FOpenVDBTree      Tree;
+        FOpenVDBPoints    Points;
+        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/points_codec.vdb"), Unregistered) && File.Open(Root + TEXT("/points_codec.vdb"), Error) && File.ReadGrid(0, Transform, Tree, Error));
+        TEST_EXPECT(!File.ReadPoints(0, Tree, Points, Error) && Error.Contains(TEXT("fxpt96")) && Error.Contains(TEXT("doesn't register")));
+
+        // The points grid's header no longer saying to skip the five bytes after its descriptor: they're read as the arrays' metadata, which
+        // is then refused rather than trusted, and every later byte offset of the grid
+        TArray<uint8> Unskipped;
+        TEST_EXPECT(ReadVDBFixture(GetOpenVDBFixturePath(TEXT("points.vdb")), Unskipped));
+        const uint64 Header = static_cast<uint64>(Seekable.GetGrids()[0].BlockOffset) + 2 + 2 * 2;
+        TEST_EXPECT(Unskipped[static_cast<int32>(Header)] == 3);
+        Unskipped[static_cast<int32>(Header)] = 1;
+        FOpenVDBFile Damaged;
+        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/points_unskipped.vdb"), Unskipped) && Damaged.Open(Root + TEXT("/points_unskipped.vdb"), Error) && Damaged.ReadGrid(0, Transform, Tree, Error));
+        TEST_EXPECT(!Damaged.ReadPoints(0, Tree, Points, Error) && !Error.IsEmpty());
+    }
+
+    TEST_SECTION(TEXT("Index to world through a frustum map, as Blender's OpenVDB 13 maps grid 'frustum' of trees.vdb: bounds (0, 0, 0) to (10, 10, 10), a taper of 0.5 and a depth of 20"));
+    {
+        FOpenVDBFile      File;
+        FOpenVDBTransform Transform;
+        FOpenVDBTree      Tree;
+        FString           Error;
+        TEST_EXPECT(File.Open(GetOpenVDBFixturePath(TEXT("trees.vdb")), Error));
+        const int32 Frustum = File.GetGrids().FindWithPredicate([](const FOpenVDBGridInfo& Grid) { return Grid.Name == TEXT("frustum"); });
+        TEST_EXPECT(Frustum >= 0 && File.ReadGrid(Frustum, Transform, Tree, Error) && Transform.bFrustum);
+        const double Index[4][3] = { { 0, 0, 0 }, { 10, 10, 10 }, { 5, 5, 5 }, { 3, -5, 7 } };
+        const double World[4][3] = { { -0.5, -0.5, 0.0 }, { 1.0, 1.0, 20.0 }, { 0.0, 0.0, 10.0 }, { -0.34, -1.7000000000000002, 14.0 } };
+        for (int32 Point = 0; Point < 4; ++Point)
+        {
+            double Mapped[3];
+            OpenVDB::IndexToWorld(Transform, Index[Point], Mapped);
+            TEST_EXPECT(std::fabs(Mapped[0] - World[Point][0]) < 1.0e-12 && std::fabs(Mapped[1] - World[Point][1]) < 1.0e-12 && std::fabs(Mapped[2] - World[Point][2]) < 1.0e-12);
         }
     }
 

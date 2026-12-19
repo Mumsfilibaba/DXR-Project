@@ -383,7 +383,7 @@ TArray<FString> FModelAssetFactory::GetExtensions() const
 TArray<EAssetType> FModelAssetFactory::GetAssetTypes() const
 {
     return { EAssetType::Mesh, EAssetType::Material, EAssetType::Texture, EAssetType::InstanceList, EAssetType::Environment, EAssetType::Animation, EAssetType::GeometryCache,
-             EAssetType::Volume, EAssetType::VolumeSequence };
+             EAssetType::Volume, EAssetType::VolumeSequence, EAssetType::PointCloud };
 }
 
 void FModelAssetFactory::GetCompanionFiles(const FString& SourcePath, TArray<FString>& OutFiles) const
@@ -1023,9 +1023,13 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
                     TArray<FImportedAsset> VolumeAssets;
                     FJsonValue             VolumeSettings;
                     FString                VolumeError;
-                    if (!VolumeFactory->Import(VolumeContext, VolumeAssets, VolumeSettings, VolumeError) || VolumeAssets.IsEmpty())
+                    // A file of point grids alone imports as a point cloud, with no volume for the field to play
+                    const bool  bImported = VolumeFactory->Import(VolumeContext, VolumeAssets, VolumeSettings, VolumeError);
+                    const int32 Imported  = VolumeAssets.FindWithPredicate([](const FImportedAsset& Asset) { return Asset.Type == EAssetType::Volume; });
+                    if (!bImported || Imported < 0)
                     {
-                        Context.AddWarning(FString::Printf(TEXT("'%s''s field '%s' couldn't import '%s': %s"), *Volume.Name, *Field.Name, *Source, *VolumeError));
+                        Context.AddWarning(FString::Printf(TEXT("'%s''s field '%s' couldn't import '%s': %s"), *Volume.Name, *Field.Name, *Source,
+                                                           bImported ? TEXT("it has no voxel grids") : *VolumeError));
                         continue;
                     }
 
@@ -1036,8 +1040,8 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
                     Index = VolumeFiles.Size();
                     VolumeFiles.Add(Source);
-                    VolumeGuids.Add(VolumeAssets[0].Guid);
-                    VolumePaths.Add(Context.GetAssetPath(VolumeAssets[0].Name, VolumeAssets[0].Type));
+                    VolumeGuids.Add(VolumeAssets[Imported].Guid);
+                    VolumePaths.Add(Context.GetAssetPath(VolumeAssets[Imported].Name, VolumeAssets[Imported].Type));
                     for (FImportedAsset& Asset : VolumeAssets)
                     {
                         Context.RequestGuid(Asset.Name, Asset.Guid);
