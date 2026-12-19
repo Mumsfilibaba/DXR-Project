@@ -284,6 +284,7 @@ bool FVolumeAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedA
         Asset.DataFile = File::CombinePath(Context.GetDestinationDirectory(), Asset.Name + TEXT(".dxvl.tmp"));
         FVolumeSequenceFrame& Frame = SequenceData.Frames.Emplace();
         Frame.Frame  = Frames[Index];
+        Frame.Time   = Frames[Index] / FrameRate;
         Frame.Volume = FAssetRef(Asset.Guid, Context.GetAssetPath(Asset.Name, Asset.Type));
     }
 

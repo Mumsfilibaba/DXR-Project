@@ -5,12 +5,17 @@
 #include <AssetCore/AssetMetadata.h>
 #include <AssetCore/VolumeAsset.h>
 #include <AssetCore/VolumeAssetFactory.h>
+#include <AssetCore/ModelAssetFactory.h>
+#include <AssetCore/TextureAssetFactory.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Json/Json.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 
 #include "TestCommon/TestMacros.h"
+
+#include <cmath>
+#include <cstring>
 
 // Volume assets: payloads written here and read back, damaged copies refused, and Blender's OpenVDB file imported through the factory, its
 // grids against what OpenVDB reads of them (write_openvdb_fixtures.py)
@@ -289,6 +294,66 @@ bool VolumeAsset_Test()
         Stopped.Settings.AddMember(TEXT("FrameRate"), FJsonValue(0.0));
         const FAssetImportResult Refused = AssetImporter.ImportFile(Sources + TEXT("/smoke.0003.vdb"), TEXT("/Project/Stopped"), Stopped);
         TEST_EXPECT(Refused.Error != EAssetImportError::None && Refused.Message.Contains(TEXT("isn't above 0")));
+    }
+
+    TEST_SECTION(TEXT("Volumes a USD scene places: each file its fields read imported once as a volume asset beside the model's, and a field with a file per time sample a sequence at the scene's times playing its grid"));
+    {
+        const FString Stage = Root + TEXT("/Stage");
+        TArray<uint8> Bytes;
+        TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(TEXT("fluid_zip_16.vdb")), Bytes) && File::CreateDirectoryTree(Stage) && WriteVolumeBytes(Stage + TEXT("/smoke_0001.vdb"), Bytes));
+        TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(TEXT("fluid_blosc_32.vdb")), Bytes) && WriteVolumeBytes(Stage + TEXT("/smoke_0002.vdb"), Bytes));
+        TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(TEXT("fluid_none_32.vdb")), Bytes) && WriteVolumeBytes(Stage + TEXT("/heat.vdb"), Bytes));
+        const char* Text =
+            "#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n\n"
+            "def Volume \"Smoke\"\n{\n    rel field:density = </Smoke/Density>\n    rel field:temperature = </Smoke/Heat>\n\n"
+            "    def OpenVDBAsset \"Density\"\n    {\n        token fieldName = \"density\"\n        asset filePath.timeSamples = {\n            1: @./smoke_0001.vdb@,\n            2: @./smoke_0002.vdb@,\n        }\n    }\n\n"
+            "    def OpenVDBAsset \"Heat\"\n    {\n        token fieldName = \"temperature\"\n        asset filePath = @./smoke_0001.vdb@\n    }\n}\n\n"
+            "def Volume \"Puff\"\n{\n    rel field:density = </Puff/Density>\n\n"
+            "    def OpenVDBAsset \"Density\"\n    {\n        token fieldName = \"density\"\n        asset filePath = @./heat.vdb@\n    }\n}\n";
+        TArray<uint8> Usda;
+        Usda.Append(reinterpret_cast<const uint8*>(Text), static_cast<int32>(std::strlen(Text)));
+        TEST_EXPECT(WriteVolumeBytes(Stage + TEXT("/volumes.usda"), Usda));
+
+        const FString Content = Root + TEXT("/StageGame/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        TSharedPtr<FModelAssetFactory>   ModelFactory   = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+        TSharedPtr<FVolumeAssetFactory>  VolumeFactory  = MakeSharedPtr<FVolumeAssetFactory>();
+        ModelFactory->SetVolumeFactory(VolumeFactory);
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(ModelFactory);
+        AssetImporter.RegisterFactory(VolumeFactory);
+
+        // smoke_0001.vdb, read by two fields, imports once, and its number doesn't pull smoke_0002 into a sequence of its own
+        const FAssetImportResult Result = AssetImporter.ImportFile(Stage + TEXT("/volumes.usda"), TEXT("/Project/Stage"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None);
+        if (Result.Error != EAssetImportError::None)
+        {
+            LOG_ERROR("The stage's import failed: %s", *Result.Message);
+        }
+        for (const CHAR_T* Asset : { TEXT("/Project/Stage/Volumes/smoke_0001.dxrasset"), TEXT("/Project/Stage/Volumes/smoke_0002.dxrasset"), TEXT("/Project/Stage/Volumes/heat.dxrasset"),
+                                    TEXT("/Project/Stage/Volumes/Smoke_density.dxrvolumeseq") })
+        {
+            TEST_EXPECT(Result.WrittenAssets.Contains(FString(Asset)));
+        }
+
+        TEST_EXPECT(!Result.WrittenAssets.ContainsWithPredicate([](const FString& Path) { return Path.Contains(TEXT("Smoke_temperature")) || Path.Contains(TEXT("Puff_density")); }));
+        TEST_EXPECT(Result.WrittenAssets.FindWithPredicate([](const FString& Path) { return Path.Contains(TEXT("smoke_0001_")) || Path.Contains(TEXT("/smoke/")); }) < 0);
+        TEST_EXPECT(!Result.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("left out")); }));
+
+        FJsonValue               Document;
+        FVolumeSequenceAssetData Sequence;
+        FString                  Error;
+        TEST_EXPECT(Json::LoadFromFile(Content + TEXT("/Stage/Volumes/Smoke_density.dxrvolumeseq"), Document) && VolumeSequenceAssets::FromJson(Document, Sequence, Error));
+        TEST_EXPECT(Sequence.Frames.Size() == 2 && Sequence.FrameRate == 0.0 && Sequence.Grid == TEXT("density"));
+        TEST_EXPECT(Sequence.Frames.Size() == 2 && std::fabs(Sequence.Frames[0].Time - 1.0 / 24.0) < 1.0e-12 && std::fabs(Sequence.Frames[1].Time - 2.0 / 24.0) < 1.0e-12);
+        TEST_EXPECT(Sequence.Frames.Size() == 2 && Sequence.Frames[0].Volume.GetPath() == TEXT("/Project/Stage/Volumes/smoke_0001.dxrasset") && Sequence.Frames[1].Volume.GetPath() == TEXT("/Project/Stage/Volumes/smoke_0002.dxrasset"));
+
+        FVolumeReader Reader;
+        TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Stage/Volumes/heat.dxrasset"), Error) && Reader.GetGrids().Size() == 5);
     }
 
     File::DeleteDirectoryTree(Root);

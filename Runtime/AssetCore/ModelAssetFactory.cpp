@@ -12,6 +12,7 @@
 #include "AssetCore/MaterialAsset.h"
 #include "AssetCore/MeshAsset.h"
 #include "AssetCore/ModelAssetFactory.h"
+#include "AssetCore/VolumeAsset.h"
 
 static constexpr const CHAR_T* MeshFolder      = TEXT("Meshes/");
 static constexpr const CHAR_T* MaterialFolder  = TEXT("Materials/");
@@ -381,7 +382,8 @@ TArray<FString> FModelAssetFactory::GetExtensions() const
 
 TArray<EAssetType> FModelAssetFactory::GetAssetTypes() const
 {
-    return { EAssetType::Mesh, EAssetType::Material, EAssetType::Texture, EAssetType::InstanceList, EAssetType::Environment, EAssetType::Animation, EAssetType::GeometryCache };
+    return { EAssetType::Mesh, EAssetType::Material, EAssetType::Texture, EAssetType::InstanceList, EAssetType::Environment, EAssetType::Animation, EAssetType::GeometryCache,
+             EAssetType::Volume, EAssetType::VolumeSequence };
 }
 
 void FModelAssetFactory::GetCompanionFiles(const FString& SourcePath, TArray<FString>& OutFiles) const
@@ -602,8 +604,9 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     {
         UsedMaterials.Reset(Scene.Materials.Size(), true);
     }
-    else if (MeshOrder.IsEmpty() && !SelectedInstancers.Contains(true))
+    else if (MeshOrder.IsEmpty() && !SelectedInstancers.Contains(true) && (Scene.Volumes.IsEmpty() || !VolumeFactory))
     {
+        // A scene of volumes alone, such as exported smoke, still imports them
         OutError = FString(TEXT("the nodes to import place no meshes"));
         return false;
     }
@@ -988,11 +991,84 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         }
     }
 
-    // Volume grids import through a volume importer, which the OpenVDB step adds
+    // Each file a scene's volumes read imported once through the volume factory as a volume asset beside the model's, holding every grid of
+    // the file; a field with a file per time sample also gets a sequence of them at the times the scene gives, playing the field's grid
+    TArray<FString> VolumeFiles;
+    TArray<FGuid>   VolumeGuids;
+    TArray<FString> VolumePaths;
     for (const FImportVolume& Volume : Scene.Volumes)
     {
-        Context.AddWarning(FString::Printf(TEXT("'%s' is a volume of %d fields in their own files, which a volume importer the engine doesn't have yet imports, so it's left out"),
-                                           *Volume.Name, Volume.Fields.Size()));
+        if (!VolumeFactory)
+        {
+            Context.AddWarning(FString::Printf(TEXT("'%s' is a volume of %d fields in their own files, which only the editor imports, so it's left out"), *Volume.Name, Volume.Fields.Size()));
+            continue;
+        }
+
+        for (const FImportVolumeField& Field : Volume.Fields)
+        {
+            FVolumeSequenceAssetData Sequence;
+            Sequence.FrameRate = 0.0;
+            Sequence.Grid      = Field.GridIndex > 0 ? FString::Printf(TEXT("%s[%d]"), *Field.GridName, Field.GridIndex) : Field.GridName;
+            for (int32 Sample = 0; Sample < Field.SourcePaths.Size(); ++Sample)
+            {
+                const FString& Source = Field.SourcePaths[Sample];
+                int32 Index = VolumeFiles.FindWithPredicate([&Source](const FString& File) { return File.Equals(Source, EStringCaseType::NoCase); });
+                if (Index < 0)
+                {
+                    // A file's own numbering doesn't pull its neighbours in: the scene says which files it reads
+                    const FString VolumeName = Names.Add(TEXT("Volumes/"), File::ExtractFilenameWithoutExtension(Source));
+                    FJsonValue    OneFile    = FJsonValue::MakeObject();
+                    OneFile.AddMember(TEXT("Sequence"), FJsonValue(false));
+                    FAssetImportContext    VolumeContext(Source, Context.GetDestinationFolder(), Context.GetDestinationDirectory(), OneFile, VolumeName);
+                    TArray<FImportedAsset> VolumeAssets;
+                    FJsonValue             VolumeSettings;
+                    FString                VolumeError;
+                    if (!VolumeFactory->Import(VolumeContext, VolumeAssets, VolumeSettings, VolumeError) || VolumeAssets.IsEmpty())
+                    {
+                        Context.AddWarning(FString::Printf(TEXT("'%s''s field '%s' couldn't import '%s': %s"), *Volume.Name, *Field.Name, *Source, *VolumeError));
+                        continue;
+                    }
+
+                    for (const FString& Warning : VolumeContext.GetWarnings())
+                    {
+                        Context.AddWarning(Warning);
+                    }
+
+                    Index = VolumeFiles.Size();
+                    VolumeFiles.Add(Source);
+                    VolumeGuids.Add(VolumeAssets[0].Guid);
+                    VolumePaths.Add(Context.GetAssetPath(VolumeAssets[0].Name, VolumeAssets[0].Type));
+                    for (FImportedAsset& Asset : VolumeAssets)
+                    {
+                        Context.RequestGuid(Asset.Name, Asset.Guid);
+                        OutAssets.Add(::Move(Asset));
+                    }
+                }
+
+                FVolumeSequenceFrame& Frame = Sequence.Frames.Emplace();
+                Frame.Frame  = Sample;
+                Frame.Time   = Sample < Field.Times.Size() ? Field.Times[Sample] : 0.0;
+                Frame.Volume = FAssetRef(VolumeGuids[Index], VolumePaths[Index]);
+            }
+
+            if (Sequence.Frames.Size() < 2)
+            {
+                continue;
+            }
+
+            FImportedAsset& Asset = OutAssets.Emplace();
+            Asset.Name    = Names.Add(TEXT("Volumes/"), MakeFileName(Volume.Name + TEXT("_") + Field.Name));
+            Asset.Type    = EAssetType::VolumeSequence;
+            Asset.Guid    = Context.GetGuid(Asset.Name, Asset.Type);
+            Sequence.Guid = Asset.Guid;
+            const FString                             Text = Json::ToString(VolumeSequenceAssets::ToJson(Sequence));
+            const TStringConversion<ANSICHAR, CHAR_T> Utf8 = StringCast<ANSICHAR>(Text);
+            Asset.Data.Append(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
+            for (const FVolumeSequenceFrame& Frame : Sequence.Frames)
+            {
+                Asset.Dependencies.AddUnique(Frame.Volume.GetGuid());
+            }
+        }
     }
 
     // Each geometry cache a selected node plays, its frames written one at a time to a file beside the assets, which the importer writes as
@@ -1112,6 +1188,11 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
     OutSettings = WriteSettings(Settings);
     return true;
+}
+
+void FModelAssetFactory::SetVolumeFactory(const TSharedPtr<IAssetFactory>& InVolumeFactory)
+{
+    VolumeFactory = InVolumeFactory;
 }
 
 void FModelAssetFactory::SetEnvironmentFactory(const TSharedPtr<IAssetFactory>& InEnvironmentFactory)

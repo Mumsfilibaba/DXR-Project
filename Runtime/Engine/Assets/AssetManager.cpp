@@ -77,7 +77,9 @@ bool FAssetManager::Initialize()
         ModelFactory->SetEnvironmentFactory(EnvironmentFactory);
         AssetManager->AssetImporter.RegisterFactory(ModelFactory);
         AssetManager->AssetImporter.RegisterFactory(EnvironmentFactory);
-        AssetManager->AssetImporter.RegisterFactory(MakeSharedPtr<FVolumeAssetFactory>());
+        TSharedPtr<FVolumeAssetFactory> VolumeFactory = MakeSharedPtr<FVolumeAssetFactory>();
+        ModelFactory->SetVolumeFactory(VolumeFactory);
+        AssetManager->AssetImporter.RegisterFactory(VolumeFactory);
         AssetManager->AssetLoader.RegisterLoader<FTexture>(&TextureAssetLoader::Load);
         AssetManager->AssetLoader.RegisterLoader<FMaterial>(&MaterialAssetLoader::Load);
         AssetManager->AssetLoader.RegisterLoader<FMesh>(&MeshAssetLoader::Load);

@@ -397,6 +397,7 @@ bool FVolumeReader::ReadGrid(int32 Index, TArray<uint8>& OutBuffer, FString& Out
 void FVolumeSequenceFrame::Serialize(FJsonArchive& Archive)
 {
     Archive.Field(TEXT("Frame"), Frame);
+    Archive.Field(TEXT("Time"), Time);
     Archive.Field(TEXT("Volume"), Volume);
 }
 
@@ -416,6 +417,7 @@ void FVolumeSequenceAssetData::Serialize(FJsonArchive& Archive)
     }
 
     Archive.Field(TEXT("FrameRate"), FrameRate);
+    Archive.Field(TEXT("Grid"), Grid, FString());
     Archive.Field(TEXT("Frames"), Frames);
     if (Archive.IsSaving())
     {

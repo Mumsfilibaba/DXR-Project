@@ -77,10 +77,14 @@ public:
     /** @brief The factory a source's skies, such as USD's dome lights, import with as environment assets; without one they're left out with a warning */
     void SetEnvironmentFactory(const TSharedPtr<IAssetFactory>& InEnvironmentFactory);
 
+    /** @brief The factory a scene's volumes import through, each of their files a volume asset beside the model's */
+    void SetVolumeFactory(const TSharedPtr<IAssetFactory>& InVolumeFactory);
+
 private:
     NODISCARD IModelImporter* FindImporter(const FString& SourcePath) const;
 
     TSharedPtr<FTextureAssetFactory>   TextureFactory;
     TSharedPtr<IAssetFactory>          EnvironmentFactory;
+    TSharedPtr<IAssetFactory>          VolumeFactory;
     TArray<TSharedPtr<IModelImporter>> Importers;
 };

@@ -94,21 +94,24 @@ private:
     TArray<uint32>          BufferCRCs;
 };
 
-// A frame of a volume sequence: its number in its file's name and the volume asset it is
+// A frame of a volume sequence: its number in its file's name, its time in seconds, and the volume asset it is
 struct FVolumeSequenceFrame
 {
     int32     Frame = 0;
+    double    Time  = 0.0;
     FAssetRef Volume;
 
     void Serialize(FJsonArchive& Archive);
 };
 
-// A volume sequence, a text asset: its frames in order and the rate they play at, as OpenVDB records no time
+// A volume sequence, a text asset: its frames in order, the rate a numbered sequence plays at (OpenVDB records no time), or 0 where a scene
+// gave each frame's time, and the grid of each frame it plays, or every grid for none
 struct FVolumeSequenceAssetData
 {
     FGuid                        Guid;
     double                       FrameRate = 24.0;
     TArray<FVolumeSequenceFrame> Frames;
+    FString                      Grid;
 
     void Serialize(FJsonArchive& Archive);
 };
