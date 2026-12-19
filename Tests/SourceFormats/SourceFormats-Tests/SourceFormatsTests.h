@@ -15,3 +15,4 @@ bool Subdivision_Test();
 bool USDSkel_Test();
 bool FBX_Test();
 bool Alembic_Test();
+bool AlembicArchive_Test();
