@@ -225,6 +225,56 @@ bool ModelAsset_Test()
         TEST_EXPECT(Combined.MaterialSlots.Size() == 2 && Combined.MaterialSlots[0].Name.Equals(TEXT("Wood")) && Combined.MaterialSlots[1].Name.Equals(TEXT("Metal")));
     }
 
+    TEST_SECTION(TEXT("An instancer's prototype bakes its nodes' meshes in the scene's order, a nested node's before a later sibling's"));
+    {
+        TEST_EXPECT(WriteText(Sources + TEXT("/Grove.usda"), TEXT(R"(#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def PointInstancer "Scatter"
+{
+    rel prototypes = [</Scatter/Prototypes/Tree>]
+    int[] protoIndices = [0, 0]
+    point3f[] positions = [(0, 0, 0), (5, 0, 0)]
+
+    def Scope "Prototypes"
+    {
+        def Xform "Tree"
+        {
+            def Xform "Branch"
+            {
+                def Mesh "Leaf"
+                {
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                    point3f[] points = [(0, 2, 0), (1, 2, 0), (0, 3, 0)]
+                    uniform token subdivisionScheme = "none"
+                }
+            }
+
+            def Mesh "Trunk"
+            {
+                int[] faceVertexCounts = [4]
+                int[] faceVertexIndices = [0, 1, 2, 3]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 2, 0), (0, 2, 0)]
+                uniform token subdivisionScheme = "none"
+            }
+        }
+    }
+}
+)")));
+
+        const FAssetImportResult Result = Importer.ImportFile(Sources + TEXT("/Grove.usda"), TEXT("/Project/Grove"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None);
+
+        FMeshAssetData Tree;
+        FGuid          TreeGuid;
+        TEST_EXPECT(ReadMesh(Content + TEXT("/Grove/Meshes/Scatter_Tree.dxrasset"), Tree, TreeGuid));
+        TEST_EXPECT(Tree.Mesh.SubMeshes.Size() == 2 && Tree.Mesh.SubMeshes[0].IndexCount == 3 && Tree.Mesh.SubMeshes[1].IndexCount == 6);
+    }
+
     File::DeleteDirectoryTree(Root);
 
     TEST_END();

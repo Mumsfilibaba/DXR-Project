@@ -11,22 +11,33 @@
 #include <tiny_obj_loader.h>
 #include <sstream>
 
+// A file's UTF-8 text as tinyobj reads it, read a gigabyte at a time straight into the string, without a byte order mark
 static bool ReadText(const FString& Filename, std::string& OutText)
 {
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
-    if (!FileHandle)
+    const int64             Size       = FileHandle ? FileHandle->Size() : -1;
+    if (Size < 0)
     {
         return false;
     }
 
-    TArray<CHAR_T> Text;
-    if (!File::ReadTextFile(FileHandle.Get(), Text))
+    OutText.resize(static_cast<size_t>(Size));
+    for (int64 Done = 0; Done < Size;)
     {
-        return false;
+        const uint32 Count = static_cast<uint32>(Math::Min<int64>(Size - Done, int64(1) << 30));
+        if (FileHandle->Read(reinterpret_cast<uint8*>(OutText.data()) + Done, Count) != static_cast<int32>(Count))
+        {
+            return false;
+        }
+
+        Done += Count;
     }
 
-    const TStringConversion<ANSICHAR, CHAR_T> Utf8Text = StringCast<ANSICHAR>(Text.Data(), Text.Size() - 1);
-    OutText.assign(Utf8Text.Get(), static_cast<size_t>(Utf8Text.Length()));
+    if (OutText.size() >= 3 && static_cast<uint8>(OutText[0]) == 0xEF && static_cast<uint8>(OutText[1]) == 0xBB && static_cast<uint8>(OutText[2]) == 0xBF)
+    {
+        OutText.erase(0, 3);
+    }
+
     return true;
 }
 
@@ -53,7 +64,7 @@ public:
             return false;
         }
 
-        std::istringstream Stream(Text);
+        std::istringstream Stream(::Move(Text));
         tinyobj::LoadMtl(MaterialMap, Materials, &Stream, Warning, Error);
         return true;
     }
@@ -85,7 +96,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         return false;
     }
 
-    std::istringstream TextStream(Text);
+    std::istringstream TextStream(::Move(Text));
     FOBJMaterialReader MaterialReader(MTLFiledir);
     if (!tinyobj::LoadObj(&Attributes, &Shapes, &Materials, &Warning, &Error, &TextStream, &MaterialReader, true, false))
     {
@@ -241,7 +252,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
                 else
                 {
                     VertexIndex = static_cast<uint32>(MeshData.Vertices.Size());
-                    UniqueVertices[Vertex] = VertexIndex;
+                    UniqueVertices.Add(Vertex, VertexIndex);
                     MeshData.Vertices.Add(Vertex);
                 }
 

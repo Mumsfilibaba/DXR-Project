@@ -98,10 +98,11 @@ public:
 
     /**
      * @brief Build the payloads and thumbnails of several textures. Decoding, resizing, mips and thumbnails run in parallel;
-     * compression runs on the calling thread, one texture at a time.
+     * compression runs on the calling thread, one texture at a time. OnFinished, when given, is called on the calling thread with each
+     * job's index in order once its payload is written or it has failed, so the caller can take each payload before the next is compressed
      * @return Returns true if every job succeeded, and otherwise each failed job says why in its Error
      */
-    bool BuildTextures(TArray<FTextureBuildJob>& Jobs) const;
+    bool BuildTextures(TArray<FTextureBuildJob>& Jobs, TFunction<void(int32)> OnFinished = TFunction<void(int32)>()) const;
 
 private:
     TSharedPtr<ITextureBlockCompressor> Compressor;

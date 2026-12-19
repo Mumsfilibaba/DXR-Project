@@ -452,6 +452,9 @@ struct SOURCEFORMATS_API USD
     /** @brief A component of a numeric value as a double: Index counts components across the elements */
     NODISCARD static double GetComponent(const FUSDValue& Value, int32 Index);
 
+    /** @brief Every component of a numeric value as doubles, as GetComponent gives each */
+    static void GetComponents(const FUSDValue& Value, TArray<double>& OutValues);
+
     /** @brief The value a spline gives at Time as OpenUSD's Ts evaluates it, in its value type's precision; false where it's blocked */
     static bool EvaluateSpline(const FUSDValue& Spline, double Time, double& OutValue);
 

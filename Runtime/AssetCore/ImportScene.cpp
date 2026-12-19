@@ -202,21 +202,52 @@ FMeshData ImportScenes::MakeMesh(const FString& Name, const FGeometryCacheSource
     TRACE_SCOPE(TEXT("MakeMesh"));
     FMeshData Mesh;
     Mesh.Name = Name;
-    for (int32 Slot = 0; Slot < Math::Max(NumSlots, 1); ++Slot)
+
+    // The triangles grouped by slot in one pass, each slot's in their order; a triangle whose slot is out of range is left out
+    const int32   NumTriangles = Frame.FaceCounts.Size();
+    const int32   NumGroups    = Math::Max(NumSlots, 1);
+    TArray<int32> SlotStarts;
+    SlotStarts.Reset(NumGroups + 1, 0);
+    for (int32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
+    {
+        const int32 Slot = Frame.FaceSlots.IsEmpty() ? 0 : Frame.FaceSlots[Triangle];
+        if (Slot >= 0 && Slot < NumGroups)
+        {
+            ++SlotStarts[Slot + 1];
+        }
+    }
+
+    for (int32 Slot = 0; Slot < NumGroups; ++Slot)
+    {
+        SlotStarts[Slot + 1] += SlotStarts[Slot];
+    }
+
+    TArray<int32> SlotTriangles;
+    TArray<int32> SlotEnds = SlotStarts;
+    SlotTriangles.Resize(SlotStarts[NumGroups]);
+    for (int32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
+    {
+        const int32 Slot = Frame.FaceSlots.IsEmpty() ? 0 : Frame.FaceSlots[Triangle];
+        if (Slot >= 0 && Slot < NumGroups)
+        {
+            SlotTriangles[SlotEnds[Slot]++] = Triangle;
+        }
+    }
+
+    Mesh.Indices.Reserve(SlotStarts[NumGroups] * 3);
+    for (int32 Slot = 0; Slot < NumGroups; ++Slot)
     {
         FSubMesh SubMesh;
         SubMesh.BaseVertex    = static_cast<uint32>(Mesh.Vertices.Size());
         SubMesh.StartIndex    = static_cast<uint32>(Mesh.Indices.Size());
         SubMesh.MaterialIndex = Slot;
 
+        // Each slot welds its corners on its own, through a map that grows from empty: which near-equal vertices merge depends on its buckets
+        // (B22), so it isn't sized ahead
         TMap<FSourceVertex, uint32> Welded;
-        for (int32 Triangle = 0; Triangle < Frame.FaceCounts.Size(); ++Triangle)
+        for (int32 Grouped = SlotStarts[Slot]; Grouped < SlotStarts[Slot + 1]; ++Grouped)
         {
-            if ((Frame.FaceSlots.IsEmpty() ? 0 : Frame.FaceSlots[Triangle]) != Slot)
-            {
-                continue;
-            }
-
+            const int32 Triangle = SlotTriangles[Grouped];
             for (int32 Corner = Triangle * 3; Corner < Triangle * 3 + 3; ++Corner)
             {
                 const float* Position = Frame.Positions.Data() + Frame.FaceIndices[Corner] * 3;

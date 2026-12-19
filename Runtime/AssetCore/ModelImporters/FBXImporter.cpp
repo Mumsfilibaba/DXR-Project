@@ -327,14 +327,59 @@ private:
         return nullptr;
     }
 
-    // A layer element's values for each polygon vertex, or none where it can't give them
-    static void Resolve(const FFBXMesh& Mesh, const FFBXLayerElement* Element, TArray<double>& OutValues)
+    // A layer element that gives every polygon vertex a value or none, as ResolveElement accepts one, or nullptr for one it refuses, so each
+    // corner's value can be looked up where it's needed rather than copied per corner
+    static const FFBXLayerElement* CheckCornerElement(const FFBXMesh& Mesh, const FFBXLayerElement* Element)
     {
-        FString Error;
-        if (!Element || !FFBXScene::ResolveElement(Mesh, *Element, EFBXMapping::ByPolygonVertex, OutValues, Error))
+        if (!Element || Element->NumComponents <= 0)
         {
-            OutValues.Clear();
+            return nullptr;
         }
+
+        const int32 NumCorners  = Mesh.PolygonVertices.Size();
+        const int32 NumPolygons = Mesh.PolygonStarts.Size() - 1;
+        int32       MaxSource   = -1;
+        switch (Element->Mapping)
+        {
+            case EFBXMapping::ByPolygonVertex: MaxSource = NumCorners - 1; break;
+            case EFBXMapping::ByPolygon:       MaxSource = NumCorners > 0 ? NumPolygons - 1 : -1; break;
+            case EFBXMapping::AllSame:         MaxSource = NumCorners > 0 ? 0 : -1; break;
+            case EFBXMapping::ByControlPoint:
+            {
+                for (int32 Point : Mesh.PolygonVertices)
+                {
+                    MaxSource = Math::Max(MaxSource, Point);
+                }
+
+                break;
+            }
+
+            default: return nullptr;
+        }
+
+        const int32 NumSources = Element->Reference == EFBXReference::IndexToDirect ? Element->Indices.Size() : Element->Values.Size() / Element->NumComponents;
+        return NumCorners > 0 && MaxSource < NumSources ? Element : nullptr;
+    }
+
+    // A component of the value a corner of Polygon reads from a checked element, zero where its index is -1
+    static float GetCornerComponent(const FFBXMesh& Mesh, const FFBXLayerElement& Element, int32 Corner, int32 Polygon, int32 Component)
+    {
+        int32 Source = Corner;
+        if (Element.Mapping == EFBXMapping::AllSame)
+        {
+            Source = 0;
+        }
+        else if (Element.Mapping == EFBXMapping::ByControlPoint)
+        {
+            Source = Mesh.PolygonVertices[Corner];
+        }
+        else if (Element.Mapping == EFBXMapping::ByPolygon)
+        {
+            Source = Polygon;
+        }
+
+        const int32 Value = Element.Reference == EFBXReference::IndexToDirect ? Element.Indices[Source] : Source;
+        return Value >= 0 ? static_cast<float>(Element.Values[Value * Element.NumComponents + Component]) : 0.0f;
     }
 
     bool ConvertMesh(int32 Model, FString& OutError)
@@ -355,8 +400,17 @@ private:
             return true;
         }
 
+        // The geometric transform places the geometry alone, not child nodes, so it's part of the mesh; geometry shared by several nodes
+        // imports once, unless their geometric transforms differ, and is read only the first time
+        const FFBXTransform    Transform = Source.GetTransform(Source.GetObjectAt(Model));
+        const FMatrix4         Geometric = ToMatrix4(FFBXScene::ComputeGeometricTransform(Transform));
+        const int64            SharedKey = Geometric == FMatrix4::Identity() ? Source.GetObjectAt(Geometry).Id : Source.GetObjectAt(Model).Id;
+        const FSharedGeometry* Shared    = UniqueGeometries.Find(SharedKey);
+
+        // Only the layer elements the mesh is made from are read
+        static const TArray<FString> MeshElements = { TEXT("LayerElementNormal"), TEXT("LayerElementTangent"), TEXT("LayerElementUV"), TEXT("LayerElementMaterial") };
         FFBXMesh Mesh;
-        if (!Source.ReadMesh(Geometry, Mesh, OutError))
+        if (!Shared && !Source.ReadMesh(Geometry, Mesh, OutError, &MeshElements))
         {
             return false;
         }
@@ -366,11 +420,11 @@ private:
 
         // Polygons go to the partition of the material they name; without names, every polygon of three or more corners to one
         TArray<double> PolygonMaterials;
-        const FFBXLayerElement* MaterialElement = FindElement(Mesh, TEXT("LayerElementMaterial"), -1);
+        const FFBXLayerElement* MaterialElement = Shared ? nullptr : FindElement(Mesh, TEXT("LayerElementMaterial"), -1);
         FString Error;
         const bool bPartitioned = MaterialElement && MaterialElement->Mapping == EFBXMapping::ByPolygon &&
                                   FFBXScene::ResolveElement(Mesh, *MaterialElement, EFBXMapping::ByPolygon, PolygonMaterials, Error);
-        int32 NumPartitions = 1;
+        int32 NumPartitions = Shared ? Shared->NumPartitions : 1;
         for (int32 Polygon = 0; bPartitioned && Polygon < PolygonMaterials.Size(); ++Polygon)
         {
             NumPartitions = Math::Max(NumPartitions, static_cast<int32>(PolygonMaterials[Polygon]) + 1);
@@ -389,43 +443,68 @@ private:
         }
 
         Scene.Nodes[NodeIndex].Materials = ::Move(NodeMaterials);
-
-        // The geometric transform places the geometry alone, not child nodes, so it's part of the mesh; geometry shared by several nodes
-        // imports once, unless their geometric transforms differ
-        const FFBXTransform Transform = Source.GetTransform(Source.GetObjectAt(Model));
-        const FMatrix4      Geometric = ToMatrix4(FFBXScene::ComputeGeometricTransform(Transform));
-        const int64         SharedKey = Geometric == FMatrix4::Identity() ? Source.GetObjectAt(Geometry).Id : Source.GetObjectAt(Model).Id;
-        if (const int32* Existing = UniqueGeometries.Find(SharedKey))
+        if (Shared)
         {
-            Scene.Nodes[NodeIndex].Mesh = *Existing;
+            Scene.Nodes[NodeIndex].Mesh = Shared->Mesh;
             return true;
         }
 
-        TArray<double> Normals;
-        TArray<double> Tangents;
-        TArray<double> TexCoords;
-        Resolve(Mesh, FindElement(Mesh, TEXT("LayerElementNormal"), -1), Normals);
-        Resolve(Mesh, FindElement(Mesh, TEXT("LayerElementTangent"), -1), Tangents);
-        Resolve(Mesh, FindElement(Mesh, TEXT("LayerElementUV"), 0), TexCoords);
+        // Each partition's polygons of three or more corners, in order, grouped in one pass
+        const int32   NumPolygons = Mesh.PolygonStarts.Size() - 1;
+        TArray<int32> PartitionStarts;
+        int32         NumIndices = 0;
+        PartitionStarts.Reset(NumPartitions + 1, 0);
+        for (int32 Polygon = 0; Polygon < NumPolygons; ++Polygon)
+        {
+            const int32 Count     = Mesh.PolygonStarts[Polygon + 1] - Mesh.PolygonStarts[Polygon];
+            const int32 Partition = bPartitioned ? static_cast<int32>(PolygonMaterials[Polygon]) : 0;
+            if (Count >= 3 && Partition >= 0 && Partition < NumPartitions)
+            {
+                ++PartitionStarts[Partition + 1];
+                NumIndices += (Count - 2) * 3;
+            }
+        }
 
+        for (int32 Partition = 0; Partition < NumPartitions; ++Partition)
+        {
+            PartitionStarts[Partition + 1] += PartitionStarts[Partition];
+        }
+
+        TArray<int32> PartitionPolygons;
+        TArray<int32> PartitionEnds = PartitionStarts;
+        PartitionPolygons.Resize(PartitionStarts[NumPartitions]);
+        for (int32 Polygon = 0; Polygon < NumPolygons; ++Polygon)
+        {
+            const int32 Count     = Mesh.PolygonStarts[Polygon + 1] - Mesh.PolygonStarts[Polygon];
+            const int32 Partition = bPartitioned ? static_cast<int32>(PolygonMaterials[Polygon]) : 0;
+            if (Count >= 3 && Partition >= 0 && Partition < NumPartitions)
+            {
+                PartitionPolygons[PartitionEnds[Partition]++] = Polygon;
+            }
+        }
+
+        const FFBXLayerElement* NormalElement  = CheckCornerElement(Mesh, FindElement(Mesh, TEXT("LayerElementNormal"), -1));
+        const FFBXLayerElement* TangentElement = CheckCornerElement(Mesh, FindElement(Mesh, TEXT("LayerElementTangent"), -1));
+        const FFBXLayerElement* UVElement      = CheckCornerElement(Mesh, FindElement(Mesh, TEXT("LayerElementUV"), 0));
+        const bool              bTangents      = TangentElement != nullptr;
+
+        // Corners weld into vertices through a map that grows from empty: which near-equal vertices merge depends on its buckets (B22), so it
+        // isn't sized ahead
         FMeshData Data;
         Data.SubMeshes.Resize(NumPartitions);
+        Data.Indices.Reserve(NumIndices);
         TMap<FSourceVertex, uint32> UniqueVertices;
-        const int32 NumPolygons = Mesh.PolygonStarts.Size() - 1;
         for (int32 Partition = 0; Partition < NumPartitions; ++Partition)
         {
             FSubMesh& SubMesh = Data.SubMeshes[Partition];
             SubMesh.BaseVertex    = Data.Vertices.Size();
             SubMesh.StartIndex    = Data.Indices.Size();
             SubMesh.MaterialIndex = Partition;
-            for (int32 Polygon = 0; Polygon < NumPolygons; ++Polygon)
+            for (int32 Grouped = PartitionStarts[Partition]; Grouped < PartitionStarts[Partition + 1]; ++Grouped)
             {
-                const int32 First = Mesh.PolygonStarts[Polygon];
-                const int32 Count = Mesh.PolygonStarts[Polygon + 1] - First;
-                if ((bPartitioned ? static_cast<int32>(PolygonMaterials[Polygon]) : 0) != Partition || Count < 3)
-                {
-                    continue;
-                }
+                const int32 Polygon = PartitionPolygons[Grouped];
+                const int32 First   = Mesh.PolygonStarts[Polygon];
+                const int32 Count   = Mesh.PolygonStarts[Polygon + 1] - First;
 
                 // Fanned from the polygon's first vertex
                 for (int32 Triangle = 0; Triangle < Count - 2; ++Triangle)
@@ -437,19 +516,21 @@ private:
                         FSourceVertex Vertex;
                         const FVector3 Position(static_cast<float>(Mesh.Points[Point * 3]), static_cast<float>(Mesh.Points[Point * 3 + 1]), static_cast<float>(Mesh.Points[Point * 3 + 2]));
                         Vertex.Position = Geometric.Transform(Position);
-                        if (!Normals.IsEmpty())
+                        if (NormalElement)
                         {
-                            Vertex.Normal = Geometric.TransformNormal(FVector3(static_cast<float>(Normals[Corner * 3]), static_cast<float>(Normals[Corner * 3 + 1]), static_cast<float>(Normals[Corner * 3 + 2])));
+                            const FFBXLayerElement& Element = *NormalElement;
+                            Vertex.Normal = Geometric.TransformNormal(FVector3(GetCornerComponent(Mesh, Element, Corner, Polygon, 0), GetCornerComponent(Mesh, Element, Corner, Polygon, 1), GetCornerComponent(Mesh, Element, Corner, Polygon, 2)));
                         }
 
-                        if (!Tangents.IsEmpty())
+                        if (TangentElement)
                         {
-                            Vertex.Tangent = Geometric.TransformNormal(FVector3(static_cast<float>(Tangents[Corner * 3]), static_cast<float>(Tangents[Corner * 3 + 1]), static_cast<float>(Tangents[Corner * 3 + 2])));
+                            const FFBXLayerElement& Element = *TangentElement;
+                            Vertex.Tangent = Geometric.TransformNormal(FVector3(GetCornerComponent(Mesh, Element, Corner, Polygon, 0), GetCornerComponent(Mesh, Element, Corner, Polygon, 1), GetCornerComponent(Mesh, Element, Corner, Polygon, 2)));
                         }
 
-                        if (!TexCoords.IsEmpty())
+                        if (UVElement)
                         {
-                            Vertex.TexCoord = FVector2(static_cast<float>(TexCoords[Corner * 2]), 1.0f - static_cast<float>(TexCoords[Corner * 2 + 1]));
+                            Vertex.TexCoord = FVector2(GetCornerComponent(Mesh, *UVElement, Corner, Polygon, 0), 1.0f - GetCornerComponent(Mesh, *UVElement, Corner, Polygon, 1));
                         }
 
                         uint32 Unique = 0;
@@ -473,6 +554,12 @@ private:
             SubMesh.IndexCount  = Data.Indices.Size() - SubMesh.StartIndex;
         }
 
+        // The source mesh and the weld map aren't needed for the rest
+        UniqueVertices.Reset();
+        Mesh = FFBXMesh();
+        PartitionPolygons.Reset();
+        PolygonMaterials.Reset();
+
         if (bReverseHandedness)
         {
             Data.ReverseHandedness();
@@ -483,7 +570,7 @@ private:
             Data.InvertAxisX();
         }
 
-        if (Tangents.IsEmpty() || bRecalculateTangents)
+        if (!bTangents || bRecalculateTangents)
         {
             Data.CalculateTangents();
         }
@@ -505,9 +592,16 @@ private:
         }
 
         Scene.Nodes[NodeIndex].Mesh = MeshIndex;
-        UniqueGeometries.Add(SharedKey, MeshIndex);
+        UniqueGeometries.Add(SharedKey, FSharedGeometry{ MeshIndex, NumPartitions });
         return true;
     }
+
+    // A geometry imported once: its mesh, and the partitions a node using it gives materials to
+    struct FSharedGeometry
+    {
+        int32 Mesh          = -1;
+        int32 NumPartitions = 1;
+    };
 
     const FFBXScene& Source;
     FString          Directory;
@@ -522,7 +616,7 @@ private:
     TMap<int32, int32>   UniqueMaterials;
     TMap<FString, int32> UniqueTextures;
     TMap<int32, int32>   UniqueNodes;
-    TMap<int64, int32>   UniqueGeometries;
+    TMap<int64, FSharedGeometry> UniqueGeometries;
 };
 
 bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags InFlags, FImportScene& OutScene, FString& OutError)

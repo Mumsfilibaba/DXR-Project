@@ -1,4 +1,5 @@
 #include "Core/Memory/Memory.h"
+#include "Core/Templates/Utility/NonCopyable.h"
 #include "SourceFormats/Compression.h"
 
 #include <libdeflate.h>
@@ -19,19 +20,44 @@ static constexpr uint64 LZ4MinMatch          = 4;
 static constexpr uint64 LZ4NibbleContinues   = 15;
 static constexpr uint8  LZ4ByteContinues     = 255;
 
+// A thread's decompressor, made on its first inflate and kept, as one is reusable and each costs a few tens of kilobytes to make
+class FThreadDecompressor : public FNonCopyable
+{
+public:
+    FThreadDecompressor()
+        : Handle(libdeflate_alloc_decompressor())
+    {
+    }
+
+    ~FThreadDecompressor()
+    {
+        if (Handle)
+        {
+            libdeflate_free_decompressor(Handle);
+        }
+    }
+
+    libdeflate_decompressor* Get() const
+    {
+        return Handle;
+    }
+
+private:
+    libdeflate_decompressor* Handle;
+};
+
 static bool InflateWith(const uint8* Input, uint64 InputSize, uint8* Output, uint64 OutputSize, uint64* OutConsumed, uint64* OutWritten)
 {
-    libdeflate_decompressor* Decompressor = libdeflate_alloc_decompressor();
-    if (!Decompressor)
+    static thread_local FThreadDecompressor Decompressor;
+    if (!Decompressor.Get())
     {
         return false;
     }
 
     size_t Consumed = 0;
     size_t Written  = 0;
-    const libdeflate_result Result = libdeflate_deflate_decompress_ex(Decompressor, Input, static_cast<size_t>(InputSize), Output, static_cast<size_t>(OutputSize),
+    const libdeflate_result Result = libdeflate_deflate_decompress_ex(Decompressor.Get(), Input, static_cast<size_t>(InputSize), Output, static_cast<size_t>(OutputSize),
         &Consumed, OutWritten ? &Written : nullptr);
-    libdeflate_free_decompressor(Decompressor);
 
     if (Result != LIBDEFLATE_SUCCESS)
     {

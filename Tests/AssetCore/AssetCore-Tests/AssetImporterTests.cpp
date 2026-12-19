@@ -208,6 +208,68 @@ public:
     }
 };
 
+// Declares its settings and finishes two images as it makes them, so each is written ahead; its source's lines make it fail after them,
+// return other settings than it declared, or name the second like the first
+class FTestStagedFactory final : public IAssetFactory
+{
+public:
+    /** @brief Whether the last import's first image was written ahead under its temporary name, its payload freed, before the import returned */
+    static inline bool bFirstStaged = false;
+
+    virtual const CHAR_T* GetName() const override
+    {
+        return TEXT("TestStaged");
+    }
+
+    virtual TArray<FString> GetExtensions() const override
+    {
+        return { FString(TEXT(".teststaged")) };
+    }
+
+    virtual TArray<EAssetType> GetAssetTypes() const override
+    {
+        return { EAssetType::Texture };
+    }
+
+    virtual bool Import(FAssetImportContext& Context, TArray<FImportedAsset>& OutAssets, FJsonValue& OutSettings, FString& OutError) override
+    {
+        const TArray<FString> Lines = FTestImageFactory::ReadLines(Context.GetSourcePath());
+        FJsonValue Declared = FJsonValue::MakeObject();
+        Declared.AddMember(TEXT("Mode"), FJsonValue(TEXT("Staged")));
+        Context.SetUsedSettings(Declared);
+
+        const FString FirstName  = Context.GetImportName() + TEXT("_A");
+        const FString SecondName = Lines.Contains(FString(TEXT("duplicate"))) ? FirstName : Context.GetImportName() + TEXT("_B");
+
+        FImportedAsset& First = OutAssets.Emplace();
+        First.Name = FirstName;
+        First.Type = EAssetType::Texture;
+        First.Data = { 4, 5, 6 };
+        Context.FinishAsset(First);
+        bFirstStaged = First.Data.IsEmpty() && !First.StagedFile.IsEmpty() && FPlatformFile::IsFile(*First.StagedFile);
+
+        FImportedAsset& Second = OutAssets.Emplace();
+        Second.Name = SecondName;
+        Second.Type = EAssetType::Texture;
+        Second.Data = { 7 };
+        Context.FinishAsset(Second);
+
+        if (Lines.Contains(FString(TEXT("fail"))))
+        {
+            OutError = TEXT("the staged test says to fail");
+            return false;
+        }
+
+        OutSettings = Declared;
+        if (Lines.Contains(FString(TEXT("other settings"))))
+        {
+            OutSettings.AddMember(TEXT("Other"), FJsonValue(true));
+        }
+
+        return true;
+    }
+};
+
 static FString ReadValue(const FString& DiskPath, FGuid& OutGuid)
 {
     FJsonValue Document;
@@ -469,6 +531,36 @@ bool AssetImporter_Test()
         const FAssetImportResult Result = Importer.ImportFile(ProjectDir + TEXT("/Sources/Bad.testimage"), TEXT("/Project"));
         TEST_EXPECT(Result.Error == EAssetImportError::ImportFailed && Result.Message.Contains(TEXT("the test image says to fail")));
         TEST_EXPECT(!FPlatformFile::IsFile(*(ProjectDir + TEXT("/Content/Bad.dxrasset"))));
+    }
+
+    TEST_SECTION(TEXT("Assets a factory finishes are written ahead under temporary names, renamed into place only when the whole import succeeds"));
+    {
+        Importer.RegisterFactory(MakeSharedPtr<FTestStagedFactory>());
+        const FString Staged = ProjectDir + TEXT("/Content/Staged");
+        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/Crate.teststaged"), TEXT("crate\n")));
+        FTestStagedFactory::bFirstStaged = false;
+        const FAssetImportResult Result = Importer.ImportFile(ProjectDir + TEXT("/Sources/Crate.teststaged"), TEXT("/Project/Staged"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None && Result.WrittenAssets.Size() == 2 && FTestStagedFactory::bFirstStaged);
+
+        FGuid          Guid;
+        FAssetMetadata Metadata;
+        TArray<uint8>  Data;
+        TEST_EXPECT(ReadAsset(Staged + TEXT("/Crate_A.dxrasset"), Guid, Metadata, Data) && Data.Size() == 3 && Data[0] == 4 && Metadata.ImportSettings.Find(TEXT("Mode")));
+        TEST_EXPECT(ReadAsset(Staged + TEXT("/Crate_B.dxrasset"), Guid, Metadata, Data) && Data.Size() == 1 && Data[0] == 7 && Metadata.Name == TEXT("Crate_B"));
+        TEST_EXPECT(!FPlatformFile::IsFile(*(Staged + TEXT("/Crate_A.dxrasset.staged"))) && !FPlatformFile::IsFile(*(Staged + TEXT("/Crate_B.dxrasset.staged"))));
+
+        // Failing after its assets were written ahead, returning other settings than it declared, or naming two assets alike leaves nothing
+        using FCase = TPair<const CHAR_T*, const CHAR_T*>;
+        const FCase Cases[] = { FCase(TEXT("fail"), TEXT("BrokenFail")), FCase(TEXT("other settings"), TEXT("BrokenSettings")), FCase(TEXT("duplicate"), TEXT("BrokenDuplicate")) };
+        for (const FCase& Case : Cases)
+        {
+            const FString Name = Case.Second;
+            TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/") + Name + TEXT(".teststaged"), FString(TEXT("broken\n")) + Case.First + TEXT("\n")));
+            const FAssetImportResult Failed = Importer.ImportFile(ProjectDir + TEXT("/Sources/") + Name + TEXT(".teststaged"), TEXT("/Project/Staged"));
+            TEST_EXPECT(Failed.Error == EAssetImportError::ImportFailed && Failed.WrittenAssets.IsEmpty());
+            TEST_EXPECT(!FPlatformFile::IsFile(*(Staged + TEXT("/") + Name + TEXT("_A.dxrasset"))) && !FPlatformFile::IsFile(*(Staged + TEXT("/") + Name + TEXT("_A.dxrasset.staged"))));
+            TEST_EXPECT(!FPlatformFile::IsFile(*(Staged + TEXT("/") + Name + TEXT("_B.dxrasset"))) && !FPlatformFile::IsFile(*(Staged + TEXT("/") + Name + TEXT("_B.dxrasset.staged"))));
+        }
     }
 
     TEST_SECTION(TEXT("An import writes text assets and assets in folders, and a reimport keeps the text assets edited since"));

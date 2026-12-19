@@ -6,6 +6,7 @@
 #include "SourceFormats/FBX.h"
 
 #include <cerrno>
+#include <charconv>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -301,15 +302,17 @@ private:
             return Fail(Node, Start, FString::Printf(TEXT("has array property %d of %llu elements, more than its %llu deflated bytes or the reader's limit can hold"), Index, Count, StoredSize));
         }
 
-        TArray<uint8>& Inflated = Document.Buffers.Emplace();
-        Inflated.Resize(static_cast<int32>(Size));
-        if (Size > 0 && !Inflate::DecompressZlib(Stored, StoredSize, Inflated.Data(), Size))
+        // Inflated here only to check it, into scratch the next array reuses; it's inflated again where it's read
+        Scratch.Resize(static_cast<int32>(Size));
+        if (Size > 0 && !Inflate::DecompressZlib(Stored, StoredSize, Scratch.Data(), Size))
         {
             return Fail(Node, Start, FString::Printf(TEXT("has array property %d whose %llu deflated bytes don't inflate to its %llu elements"), Index, StoredSize, Count));
         }
 
-        Property.Buffer = Document.Buffers.Size() - 1;
-        Property.Offset = 0;
+        Property.Buffer     = FileBuffer;
+        Property.Offset     = Stored - Reader.GetData();
+        Property.bDeflated  = true;
+        Property.StoredSize = StoredSize;
         return true;
     }
 
@@ -339,6 +342,7 @@ private:
     FFBXDocument& Document;
     FString&      Error;
     FBinaryReader Reader;
+    TArray<uint8> Scratch;
     bool          bWide        = false;
     uint64        SentinelSize = 13;
 };
@@ -602,6 +606,31 @@ private:
             return false;
         }
 
+        // A plain decimal integer or number, as almost every value is, read where it lies: std::from_chars gives what strtoll and strtod
+        // give for it, correctly rounded. Anything else, such as a leading plus or a #INF, is read below
+        const char* const First = Text + Token.Start;
+        const char* const Last  = First + Token.Length;
+        if (Token.Length > 0 && ((First[0] >= '0' && First[0] <= '9') || First[0] == '-' || First[0] == '.'))
+        {
+            int64                        Integer       = 0;
+            const std::from_chars_result IntegerResult = std::from_chars(First, Last, Integer);
+            if (IntegerResult.ec == std::errc() && IntegerResult.ptr == Last)
+            {
+                bOutInteger = true;
+                OutInteger  = Integer;
+                return true;
+            }
+
+            double                       Number       = 0.0;
+            const std::from_chars_result NumberResult = std::from_chars(First, Last, Number, std::chars_format::general);
+            if (NumberResult.ec == std::errc() && NumberResult.ptr == Last)
+            {
+                bOutInteger = false;
+                OutDouble   = Number;
+                return true;
+            }
+        }
+
         Memory::Memcpy(Buffer, Text + Token.Start, Token.Length);
         Buffer[Token.Length] = 0;
 
@@ -726,6 +755,8 @@ private:
 
         TArray<int64>  Integers;
         TArray<double> Doubles;
+        Integers.Reserve(static_cast<int32>(Declared));
+        Doubles.Reserve(static_cast<int32>(Declared));
         bool bAllIntegers = true;
         bool bExpectValue = true;
         while (true)
@@ -917,6 +948,7 @@ bool FFBXDocument::Read(TArray<uint8>&& FileBytes, FString& OutError)
     Nodes.Clear();
     Properties.Clear();
     Buffers.Clear();
+    InflatedArrays.Reset();
     Version       = 0;
     FooterVersion = 0;
     bHasFooter    = false;
@@ -960,7 +992,24 @@ FString FFBXDocument::GetNodePath(int32 Index) const
 
 const uint8* FFBXDocument::GetBytes(const FFBXProperty& Property) const
 {
-    return Buffers[Property.Buffer].Data() + Property.Offset;
+    if (!Property.bDeflated)
+    {
+        return Buffers[Property.Buffer].Data() + Property.Offset;
+    }
+
+    // Each array inflated checked when it was read, so this one inflates; were it to fail, it reads as zeros
+    TUniquePtr<TArray<uint8>>& Inflated = InflatedArrays.FindOrAdd(Property.Offset);
+    if (!Inflated)
+    {
+        Inflated = MakeUniquePtr<TArray<uint8>>();
+        Inflated->Reset(static_cast<int32>(Property.Size), 0);
+        if (Property.Size > 0 && !Inflate::DecompressZlib(Buffers[FileBuffer].Data() + Property.Offset, Property.StoredSize, Inflated->Data(), Property.Size))
+        {
+            Inflated->Reset(static_cast<int32>(Property.Size), 0);
+        }
+    }
+
+    return Inflated->Data();
 }
 
 FString FFBXDocument::GetString(const FFBXProperty& Property) const
@@ -988,6 +1037,18 @@ double FFBXDocument::GetNumber(const FFBXProperty& Property) const
     return IsStringType(Property.Type) || IsArrayType(Property.Type) ? 0.0 : static_cast<double>(Property.Integer);
 }
 
+// Count elements of SourceType from Bytes, each converted to ElementType
+template<typename SourceType, typename ElementType>
+static void ConvertElements(const uint8* Bytes, int64 Count, ElementType* OutValues)
+{
+    for (int64 Index = 0; Index < Count; ++Index)
+    {
+        SourceType Value{};
+        Memory::Memcpy(&Value, Bytes + Index * static_cast<int64>(sizeof(SourceType)), sizeof(SourceType));
+        OutValues[Index] = static_cast<ElementType>(Value);
+    }
+}
+
 template<typename ElementType>
 bool FFBXDocument::ConvertArray(const FFBXProperty& Property, TArray<ElementType>& OutValues) const
 {
@@ -996,50 +1057,32 @@ bool FFBXDocument::ConvertArray(const FFBXProperty& Property, TArray<ElementType
         return false;
     }
 
-    const uint8* Bytes = GetBytes(Property);
-    OutValues.Resize(static_cast<int32>(Property.Count));
-    for (int64 Index = 0; Index < Property.Count; ++Index)
+    // A deflated array is inflated for this read alone
+    TArray<uint8> Inflated;
+    const uint8*  Bytes = nullptr;
+    if (Property.bDeflated)
     {
-        switch (Property.Type)
+        Inflated.Resize(static_cast<int32>(Property.Size));
+        if (Property.Size > 0 && !Inflate::DecompressZlib(Buffers[FileBuffer].Data() + Property.Offset, Property.StoredSize, Inflated.Data(), Property.Size))
         {
-            case EFBXPropertyType::BoolArray: case EFBXPropertyType::ByteArray:
-            {
-                OutValues[static_cast<int32>(Index)] = static_cast<ElementType>(Bytes[Index]);
-                break;
-            }
-
-            case EFBXPropertyType::Int32Array:
-            {
-                int32 Value = 0;
-                Memory::Memcpy(&Value, Bytes + Index * 4, sizeof(Value));
-                OutValues[static_cast<int32>(Index)] = static_cast<ElementType>(Value);
-                break;
-            }
-
-            case EFBXPropertyType::FloatArray:
-            {
-                float Value = 0.0f;
-                Memory::Memcpy(&Value, Bytes + Index * 4, sizeof(Value));
-                OutValues[static_cast<int32>(Index)] = static_cast<ElementType>(Value);
-                break;
-            }
-
-            case EFBXPropertyType::Int64Array:
-            {
-                int64 Value = 0;
-                Memory::Memcpy(&Value, Bytes + Index * 8, sizeof(Value));
-                OutValues[static_cast<int32>(Index)] = static_cast<ElementType>(Value);
-                break;
-            }
-
-            default:
-            {
-                double Value = 0.0;
-                Memory::Memcpy(&Value, Bytes + Index * 8, sizeof(Value));
-                OutValues[static_cast<int32>(Index)] = static_cast<ElementType>(Value);
-                break;
-            }
+            return false;
         }
+
+        Bytes = Inflated.Data();
+    }
+    else
+    {
+        Bytes = GetBytes(Property);
+    }
+
+    OutValues.Resize(static_cast<int32>(Property.Count));
+    switch (Property.Type)
+    {
+        case EFBXPropertyType::BoolArray: case EFBXPropertyType::ByteArray: ConvertElements<uint8>(Bytes, Property.Count, OutValues.Data());  break;
+        case EFBXPropertyType::Int32Array:                                  ConvertElements<int32>(Bytes, Property.Count, OutValues.Data());  break;
+        case EFBXPropertyType::FloatArray:                                  ConvertElements<float>(Bytes, Property.Count, OutValues.Data());  break;
+        case EFBXPropertyType::Int64Array:                                  ConvertElements<int64>(Bytes, Property.Count, OutValues.Data());  break;
+        default:                                                            ConvertElements<double>(Bytes, Property.Count, OutValues.Data()); break;
     }
 
     return true;

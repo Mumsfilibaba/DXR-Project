@@ -13,10 +13,30 @@ FAssetImportContext::FAssetImportContext(const FString& InSourcePath, const FStr
     , Guids()
     , RequestedGuids()
     , Warnings()
+    , UsedSettings()
+    , AssetStager()
 {
 }
 
 FAssetImportContext::~FAssetImportContext() = default;
+
+void FAssetImportContext::SetUsedSettings(const FJsonValue& InUsedSettings)
+{
+    UsedSettings = InUsedSettings;
+}
+
+void FAssetImportContext::FinishAsset(FImportedAsset& Asset)
+{
+    if (AssetStager && UsedSettings.IsObject())
+    {
+        AssetStager(Asset, UsedSettings);
+    }
+}
+
+void FAssetImportContext::SetAssetStager(TFunction<void(FImportedAsset&, const FJsonValue&)>&& InAssetStager)
+{
+    AssetStager = ::Move(InAssetStager);
+}
 
 FGuid FAssetImportContext::GetGuid(const FString& Name, EAssetType Type)
 {

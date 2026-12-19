@@ -42,6 +42,16 @@ struct FMaterialCoordinates
     float Scale[2]     = { 1.0f, 1.0f };
 };
 
+// Room for Count more elements, grown at least by half so a mesh of many primitives doesn't reallocate for each
+template<typename ElementType>
+static void ReserveMore(TArray<ElementType>& Array, int32 Count)
+{
+    if (Array.Size() + Count > Array.Capacity())
+    {
+        Array.Reserve(Math::Max(Array.Size() + Count, Array.Capacity() + Array.Capacity() / 2));
+    }
+}
+
 static void* AllocateForGLTF(void*, cgltf_size Size)
 {
     return Memory::Malloc(Size);
@@ -57,21 +67,29 @@ static cgltf_result ReadFileForGLTF(const cgltf_memory_options*, const cgltf_fil
 {
     const FString Filename = File::NormalizePath(StringCast<CHAR_T>(Path).ToString());
 
-    TArray<uint8>           Bytes;
+    // Read straight into the block cgltf keeps, a gigabyte at a time
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
-    if (!FileHandle || !File::ReadFile(FileHandle.Get(), Bytes))
+    const int64             Size       = FileHandle ? FileHandle->Size() : -1;
+    if (Size < 0)
     {
         return cgltf_result_file_not_found;
     }
 
-    void* Data = Memory::Malloc(Bytes.IsEmpty() ? 1 : Bytes.Size());
-    if (!Bytes.IsEmpty())
+    uint8* Data = static_cast<uint8*>(Memory::Malloc(Size > 0 ? static_cast<uint64>(Size) : 1));
+    for (int64 Done = 0; Done < Size;)
     {
-        Memory::Memcpy(Data, Bytes.Data(), Bytes.Size());
+        const uint32 Count = static_cast<uint32>(Math::Min<int64>(Size - Done, int64(1) << 30));
+        if (FileHandle->Read(Data + Done, Count) != static_cast<int32>(Count))
+        {
+            Memory::Free(Data);
+            return cgltf_result_io_error;
+        }
+
+        Done += Count;
     }
 
     static_cast<TArray<FString>*>(FileOptions->user_data)->AddUnique(Filename);
-    *OutSize = static_cast<cgltf_size>(Bytes.Size());
+    *OutSize = static_cast<cgltf_size>(Size);
     *OutData = Data;
     return cgltf_result_success;
 }
@@ -741,6 +759,8 @@ private:
         SubMesh.StartIndex    = static_cast<uint32>(Mesh.Indices.Size());
         SubMesh.MaterialIndex = Slot;
 
+        ReserveMore(Mesh.Indices, Triangles.Size());
+        ReserveMore(Mesh.Vertices, Normals ? NumVertices : Triangles.Size());
         if (Normals)
         {
             for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)

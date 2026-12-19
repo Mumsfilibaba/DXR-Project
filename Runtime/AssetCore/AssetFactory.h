@@ -1,6 +1,7 @@
 #pragma once
 #include "AssetCore/AssetType.h"
 #include "Core/Containers/Array.h"
+#include "Core/Containers/Function.h"
 #include "Core/Containers/Map.h"
 #include "Core/Containers/String.h"
 #include "Core/Json/JsonValue.h"
@@ -37,6 +38,12 @@ struct FImportedAsset
 
     /** @brief What a stub asset records in its metadata in place of a payload, such as an animation's stacks, or null for none */
     FJsonValue Details;
+
+    /**
+     * @brief The asset written already, under a temporary name beside its destination, by FAssetImportContext::FinishAsset: renamed into
+     * place once the whole import can be written, and deleted otherwise
+     */
+    FString StagedFile;
 };
 
 class ASSETCORE_API FAssetImportContext : public FNonCopyable
@@ -60,6 +67,19 @@ public:
 
     /** @brief Report something the import left out or worked around, such as a texture that couldn't be read */
     void AddWarning(const FString& Warning);
+
+    /** @brief Declare the settings the import uses, as the factory will return them, which lets FinishAsset write each asset as it's finished */
+    void SetUsedSettings(const FJsonValue& InUsedSettings);
+
+    /**
+     * @brief Hand over a finished asset. Once the settings are declared, a binary asset the whole import could write is written under a
+     * temporary name beside its destination and its payload freed, so a large import doesn't hold every payload until it returns.
+     * Otherwise it's left for the importer to check and write
+     */
+    void FinishAsset(FImportedAsset& Asset);
+
+    /** @brief How FinishAsset writes an asset ahead of the importer, given the declared settings; without one, it writes nothing */
+    void SetAssetStager(TFunction<void(FImportedAsset&, const FJsonValue&)>&& InAssetStager);
 
     FORCEINLINE const TArray<FString>& GetWarnings() const
     {
@@ -99,6 +119,12 @@ public:
         return Settings;
     }
 
+    /** @return Returns the settings SetUsedSettings declared, or null */
+    FORCEINLINE const FJsonValue& GetUsedSettings() const
+    {
+        return UsedSettings;
+    }
+
 private:
     FString              SourcePath;
     FString              DestinationFolder;
@@ -108,6 +134,9 @@ private:
     TMap<FString, FGuid> Guids;
     TMap<FString, FGuid> RequestedGuids;
     TArray<FString>      Warnings;
+    FJsonValue           UsedSettings;
+
+    TFunction<void(FImportedAsset&, const FJsonValue&)> AssetStager;
 };
 
 struct IAssetFactory

@@ -20,8 +20,8 @@ static bool HasFBXWarning(const FImportScene& Scene, const CHAR_T* Text)
     return false;
 }
 
-// The FBX importer on the engine's own reader: Blender's export of two textured planes, Blender's rig of a skinned cylinder, and the rig's
-// animation alone
+// The FBX importer on the engine's own reader: Blender's export of two textured planes, of two cubes sharing a mesh, Blender's rig of a
+// skinned cylinder, and the rig's animation alone
 bool FBXImporter_Test()
 {
     TEST_BEGIN();
@@ -54,6 +54,27 @@ bool FBXImporter_Test()
         }
 
         TEST_EXPECT(bPlaced);
+    }
+
+    TEST_SECTION(TEXT("A geometry two models share imports once, as one mesh both nodes place"));
+    {
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("blender_shared.fbx")), EMeshImportFlags::None, Scene, Error));
+        TEST_EXPECT(Scene.Meshes.Size() == 2 && Scene.Nodes.Size() == 3);
+
+        int32 First  = -1;
+        int32 Second = -1;
+        int32 Cone   = -1;
+        for (const FImportNode& Node : Scene.Nodes)
+        {
+            First  = Node.Name == TEXT("First") ? Node.Mesh : First;
+            Second = Node.Name == TEXT("Second") ? Node.Mesh : Second;
+            Cone   = Node.Name == TEXT("Cone") ? Node.Mesh : Cone;
+        }
+
+        TEST_EXPECT(First >= 0 && First == Second && Cone >= 0 && Cone != First);
+        TEST_EXPECT(First >= 0 && Scene.Meshes[First].Indices.Size() == 36);
     }
 
     TEST_SECTION(TEXT("A skinned cylinder imports as a static mesh in its bind pose, and its animation stack as a stub over the stack's span"));

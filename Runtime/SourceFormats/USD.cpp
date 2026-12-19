@@ -95,6 +95,71 @@ int32 USD::GetNumElements(const FUSDValue& Value)
     return Size > 0 ? Value.Data.Size() / Size : 0;
 }
 
+// Count components of SourceType from Bytes as doubles
+template<typename SourceType>
+static void ConvertComponents(const uint8* Bytes, int32 Count, double* OutValues)
+{
+    for (int32 Index = 0; Index < Count; ++Index)
+    {
+        SourceType Number{};
+        Memory::Memcpy(&Number, Bytes + int64(Index) * sizeof(SourceType), sizeof(SourceType));
+        OutValues[Index] = double(Number);
+    }
+}
+
+void USD::GetComponents(const FUSDValue& Value, TArray<double>& OutValues)
+{
+    const int32 Count = GetNumElements(Value) * GetNumComponents(Value.Type);
+    OutValues.Resize(Count);
+    const uint8* Bytes = Value.Data.Data();
+    switch (Value.Type)
+    {
+        case EUSDValueType::Bool:
+        case EUSDValueType::UChar:
+        case EUSDValueType::Specifier:
+        case EUSDValueType::Permission:
+        case EUSDValueType::Variability:
+            ConvertComponents<uint8>(Bytes, Count, OutValues.Data());
+            break;
+
+        case EUSDValueType::Int: case EUSDValueType::Vec2i: case EUSDValueType::Vec3i: case EUSDValueType::Vec4i:
+            ConvertComponents<int32>(Bytes, Count, OutValues.Data());
+            break;
+
+        case EUSDValueType::UInt:
+            ConvertComponents<uint32>(Bytes, Count, OutValues.Data());
+            break;
+
+        case EUSDValueType::Int64:
+            ConvertComponents<int64>(Bytes, Count, OutValues.Data());
+            break;
+
+        case EUSDValueType::UInt64:
+            ConvertComponents<uint64>(Bytes, Count, OutValues.Data());
+            break;
+
+        case EUSDValueType::Half: case EUSDValueType::Vec2h: case EUSDValueType::Vec3h: case EUSDValueType::Vec4h: case EUSDValueType::Quath:
+        {
+            for (int32 Index = 0; Index < Count; ++Index)
+            {
+                FFloat16 Half;
+                Memory::Memcpy(&Half.Encoded, Bytes + int64(Index) * sizeof(uint16), sizeof(uint16));
+                OutValues[Index] = double(Half.GetFloat());
+            }
+
+            break;
+        }
+
+        case EUSDValueType::Float: case EUSDValueType::Vec2f: case EUSDValueType::Vec3f: case EUSDValueType::Vec4f: case EUSDValueType::Quatf:
+            ConvertComponents<float>(Bytes, Count, OutValues.Data());
+            break;
+
+        default:
+            ConvertComponents<double>(Bytes, Count, OutValues.Data());
+            break;
+    }
+}
+
 double USD::GetComponent(const FUSDValue& Value, int32 Index)
 {
     const int32 Size = GetComponentSize(Value.Type);

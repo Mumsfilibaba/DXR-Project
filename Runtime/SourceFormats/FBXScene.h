@@ -483,8 +483,12 @@ public:
     /** @brief Whether a model shows: its Visibility over a half, and its parent's too when it inherits visibility */
     NODISCARD bool IsVisible(int32 Model) const;
 
-    /** @brief A mesh geometry: its points, polygons, edges and layer elements; false with the reason when they don't fit together */
-    bool ReadMesh(int32 Geometry, FFBXMesh& OutMesh, FString& OutError) const;
+    /**
+     * @brief A mesh geometry: its points, polygons, edges and layer elements; false with the reason when they don't fit together.
+     * Elements, when given, names the layer elements to read, such as "LayerElementNormal", and the rest are left out, with the edges
+     * that only elements mapped by edge refer to
+     */
+    bool ReadMesh(int32 Geometry, FFBXMesh& OutMesh, FString& OutError, const TArray<FString>* Elements = nullptr) const;
 
     /**
      * @brief A layer element's values for each item Target counts, NumComponents an item: a value given for a control point or a polygon

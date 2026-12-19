@@ -153,7 +153,7 @@ FString FFBXScene::ReadText(int32 Node, const CHAR_T* Name, int32 Index) const
     return Child >= 0 && Index < Document->GetNode(Child).NumProperties ? Document->GetString(Document->GetProperty(Document->GetNode(Child), Index)) : FString();
 }
 
-bool FFBXScene::ReadMesh(int32 Geometry, FFBXMesh& OutMesh, FString& OutError) const
+bool FFBXScene::ReadMesh(int32 Geometry, FFBXMesh& OutMesh, FString& OutError, const TArray<FString>* Elements) const
 {
     OutMesh = FFBXMesh();
     const FFBXObject& Object = Objects[Geometry];
@@ -169,6 +169,7 @@ bool FFBXScene::ReadMesh(int32 Geometry, FFBXMesh& OutMesh, FString& OutError) c
     TArray<int32> Polygons;
     ReadInts(Node, TEXT("PolygonVertexIndex"), Polygons);
     const int32 NumPoints = OutMesh.Points.Size() / 3;
+    OutMesh.PolygonVertices.Reserve(Polygons.Size());
     OutMesh.PolygonStarts.Add(0);
     for (int32 Index = 0; Index < Polygons.Size(); ++Index)
     {
@@ -187,7 +188,12 @@ bool FFBXScene::ReadMesh(int32 Geometry, FFBXMesh& OutMesh, FString& OutError) c
         }
     }
 
-    ReadInts(Node, TEXT("Edges"), OutMesh.Edges);
+    Polygons.Reset();
+    if (!Elements)
+    {
+        ReadInts(Node, TEXT("Edges"), OutMesh.Edges);
+    }
+
     for (int32 Index = 0; Index < OutMesh.Edges.Size(); ++Index)
     {
         if (OutMesh.Edges[Index] < 0 || OutMesh.Edges[Index] >= OutMesh.PolygonVertices.Size())
@@ -218,7 +224,7 @@ bool FFBXScene::ReadMesh(int32 Geometry, FFBXMesh& OutMesh, FString& OutError) c
             continue;
         }
 
-        if (!ChildNode.Name.StartsWith(TEXT("LayerElement")))
+        if (!ChildNode.Name.StartsWith(TEXT("LayerElement")) || (Elements && !Elements->Contains(ChildNode.Name)))
         {
             continue;
         }

@@ -1275,7 +1275,7 @@ bool FTextureAssetFactory::Import(FAssetImportContext& Context, TArray<FImported
     return true;
 }
 
-bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs) const
+bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs, TFunction<void(int32)> OnFinished) const
 {
     TArray<FTextureAssetData> Textures;
     Textures.Resize(Jobs.Size());
@@ -1327,11 +1327,17 @@ bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs) const
             Job.Thumbnail.Clear();
             Job.UsedSettings.Reset();
             bAllSucceeded = false;
-            continue;
+        }
+        else
+        {
+            TextureAssets::Write(Texture, Job.Data);
+            Texture.Mips.Clear(true);
         }
 
-        TextureAssets::Write(Texture, Job.Data);
-        Texture.Mips.Clear(true);
+        if (OnFinished)
+        {
+            OnFinished(Index);
+        }
     }
 
     return bAllSucceeded;

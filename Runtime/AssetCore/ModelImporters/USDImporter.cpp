@@ -4,6 +4,8 @@
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Platform/PlatformFile.h"
+#include "Core/Tasks/TaskGraph.h"
+#include "Core/Tasks/Tasks.h"
 #include "Core/Templates/CString.h"
 #include "Core/Templates/Utility/NonCopyable.h"
 #include "AssetCore/ModelImporters/ImportTextureFiles.h"
@@ -21,6 +23,16 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+
+// How much of the frames meshes are made from may wait for workers at once
+static constexpr int64 PendingMeshBudget = int64(1) << 30;
+
+static int64 GetSourceFrameBytes(const FGeometryCacheSourceFrame& Frame)
+{
+    const int64 Floats = int64(Frame.Positions.Size()) + Frame.Normals.Size() + Frame.UVs.Size() + Frame.Velocities.Size();
+    const int64 Ints   = int64(Frame.FaceCounts.Size()) + Frame.FaceIndices.Size() + Frame.FaceSlots.Size() + Frame.NormalIndices.Size() + Frame.UVIndices.Size();
+    return (Floats + Ints) * 4;
+}
 
 // The schemas as UsdGeom, UsdShade and UsdPreviewSurface define them (Apache 2.0 modified, Copyright Pixar): xform ops composed for row
 // vectors with the last op in xformOpOrder applied first, primvars by their interpolation, and the preview surface's inputs and fallbacks
@@ -816,14 +828,32 @@ struct FUSDCollection
     bool                                    bRelationships = true;
 };
 
-// A primvar's values, indices and interpolation, looked up per face, point and face corner
+// What a primvar's elements follow: one for the mesh, one per face, one per point (vertex and varying), or one per face corner
+enum class EUSDLookUp : uint8
+{
+    Constant,
+    Face,
+    Point,
+    Corner,
+};
+
+// A primvar's values, indices and interpolation, looked up per face, point and face corner; LookUpBy follows Interpolation, which
+// SetInterpolation sets both of, so a lookup per corner doesn't compare the token
 struct FUSDPrimvar
 {
     const FUSDValue* Values = nullptr;
     TArray<int32>    Indices;
     FString          Interpolation;
-    int32            Count = 0;
+    EUSDLookUp       LookUpBy = EUSDLookUp::Corner;
+    int32            Count    = 0;
 };
+
+static void SetInterpolation(FUSDPrimvar& Primvar, const FString& Interpolation)
+{
+    Primvar.Interpolation = Interpolation;
+    Primvar.LookUpBy      = Interpolation == TEXT("constant") ? EUSDLookUp::Constant : Interpolation == TEXT("uniform") ? EUSDLookUp::Face :
+                            Interpolation == TEXT("vertex") || Interpolation == TEXT("varying") ? EUSDLookUp::Point : EUSDLookUp::Corner;
+}
 
 // A composed stage and how it was composed, kept by the geometry caches that evaluate it after the import
 struct FUSDComposedStage
@@ -898,6 +928,15 @@ public:
         , Scene(InScene)
         , TextureFiles(InScene, this)
     {
+    }
+
+    // A conversion that stops early still waits for the meshes it queued, which write into the queue's own storage
+    ~FUSDConverter()
+    {
+        for (FPendingMesh& Pending : PendingMeshes)
+        {
+            Pending.Task.Wait();
+        }
     }
 
     /** @brief The stage's up axis, units and time codes, which every conversion reads */
@@ -1202,12 +1241,15 @@ private:
     // Every component of an attribute's value as integers, so an int4 array gives four per element
     TArray<int32> GetInts(const FString& AttributePath) const
     {
-        TArray<int32> Result;
+        TArray<int32>  Result;
+        TArray<double> Components;
         if (const FUSDValue* Value = GetValue(AttributePath))
         {
-            for (int32 Index = 0; Index < USD::GetNumElements(*Value) * USD::GetNumComponents(Value->Type); ++Index)
+            USD::GetComponents(*Value, Components);
+            Result.Resize(Components.Size());
+            for (int32 Index = 0; Index < Components.Size(); ++Index)
             {
-                Result.Add(static_cast<int32>(USD::GetComponent(*Value, Index)));
+                Result[Index] = static_cast<int32>(Components[Index]);
             }
         }
 
@@ -2197,7 +2239,7 @@ private:
 
         const FUSDSpec*  Spec          = USD::FindSpec(Stage, AttributePath);
         const FUSDValue* Interpolation = Spec ? USD::FindField(*Spec, TEXT("interpolation")) : nullptr;
-        Primvar.Interpolation = Interpolation && !Interpolation->Strings.IsEmpty() ? Interpolation->Strings[0] : FString(FallbackInterpolation);
+        SetInterpolation(Primvar, Interpolation && !Interpolation->Strings.IsEmpty() ? Interpolation->Strings[0] : FString(FallbackInterpolation));
         Primvar.Indices       = GetInts(AttributePath + TEXT(":indices"));
         Primvar.Count         = USD::GetNumElements(*Primvar.Values);
         return Primvar;
@@ -2207,15 +2249,15 @@ private:
     static int32 LookUp(const FUSDPrimvar& Primvar, int32 Face, int32 Point, int32 Corner)
     {
         int32 Element = Corner;
-        if (Primvar.Interpolation == TEXT("constant"))
+        if (Primvar.LookUpBy == EUSDLookUp::Constant)
         {
             Element = 0;
         }
-        else if (Primvar.Interpolation == TEXT("uniform"))
+        else if (Primvar.LookUpBy == EUSDLookUp::Face)
         {
             Element = Face;
         }
-        else if (Primvar.Interpolation == TEXT("vertex") || Primvar.Interpolation == TEXT("varying"))
+        else if (Primvar.LookUpBy == EUSDLookUp::Point)
         {
             Element = Point;
         }
@@ -3030,11 +3072,7 @@ private:
         TArray<double> Result;
         if (const FUSDValue* Value = GetValue(AttributePath))
         {
-            const int32 Count = USD::GetNumElements(*Value) * USD::GetNumComponents(Value->Type);
-            for (int32 Index = 0; Index < Count; ++Index)
-            {
-                Result.Add(USD::GetComponent(*Value, Index));
-            }
+            USD::GetComponents(*Value, Result);
         }
 
         return Result;
@@ -3810,7 +3848,7 @@ private:
         }
 
         InOutNormals.Values        = &OutStorage;
-        InOutNormals.Interpolation = FString(TEXT("faceVarying"));
+        SetInterpolation(InOutNormals, FString(TEXT("faceVarying")));
         InOutNormals.Indices.Clear();
         InOutNormals.Count         = Indices.Size();
     }
@@ -3837,10 +3875,13 @@ private:
         }
         else
         {
+            // Three components per point, zero past a value that holds fewer
+            USD::GetComponents(*PointValues, Points);
+            const int32 NumRead = Points.Size();
             Points.Resize(NumPoints * 3);
-            for (int32 Index = 0; Index < NumPoints * 3; ++Index)
+            for (int32 Index = NumRead; Index < Points.Size(); ++Index)
             {
-                Points[Index] = USD::GetComponent(*PointValues, Index);
+                Points[Index] = 0.0;
             }
         }
 
@@ -3964,7 +4005,7 @@ private:
         if (Generated && Generated->Normals.Type != EUSDValueType::Invalid)
         {
             Normals.Values        = &Generated->Normals;
-            Normals.Interpolation = Generated->NormalsInterpolation;
+            SetInterpolation(Normals, Generated->NormalsInterpolation);
             Normals.Count         = USD::GetNumElements(Generated->Normals);
         }
         else if (!bSubdivided)
@@ -4013,7 +4054,15 @@ private:
         // Each face's triangles in its own winding, a clockwise face's corners taken in reverse
         if (InOutTriangleFaces.IsEmpty())
         {
+            int32 NumTriangles = 0;
+            for (int32 Face = 0; Face < Faces.Counts.Size(); ++Face)
+            {
+                NumTriangles += Faces.Holes[Face] ? 0 : Math::Max(Faces.Counts[Face] - 2, 0);
+            }
+
             InOutCorners.Clear();
+            InOutCorners.Reserve(NumTriangles * 3);
+            InOutTriangleFaces.Reserve(NumTriangles);
             TArray<int32> Triangles;
             int32 Start = 0;
             for (int32 Face = 0; Face < Faces.Counts.Size(); Start += Faces.Counts[Face], ++Face)
@@ -4058,12 +4107,20 @@ private:
             AddVector(OutFrame.Positions, ToEnginePoint(Position, true));
         }
 
+        // Authored normals' components read once, zero past those the value holds as GetComponent gives them
+        TArray<double> NormalComponents;
+        if (Normals.Values)
+        {
+            USD::GetComponents(*Normals.Values, NormalComponents);
+        }
+
         for (int32 Element = 0; Element < NumNormals; ++Element)
         {
             double Normal[3] = {};
             for (int32 Axis = 0; Axis < 3; ++Axis)
             {
-                Normal[Axis] = Normals.Values ? USD::GetComponent(*Normals.Values, Element * 3 + Axis) : PointNormals[Element * 3 + Axis];
+                const int32 Component = Element * 3 + Axis;
+                Normal[Axis] = Normals.Values ? (Component < NormalComponents.Size() ? NormalComponents[Component] : 0.0) : PointNormals[Component];
             }
 
             const double Length = std::sqrt(Normal[0] * Normal[0] + Normal[1] * Normal[1] + Normal[2] * Normal[2]);
@@ -4125,10 +4182,21 @@ private:
             SlotPerCorner.Add(RefinedTexCoords != nullptr);
             bAnyTexCoords = bAnyTexCoords || NumValues > 0;
             OutFrame.UVs.Reserve(OutFrame.UVs.Size() + NumValues * 2);
+            TArray<double> TexCoordComponents;
+            if (!Direct && TexCoords.Values)
+            {
+                USD::GetComponents(*TexCoords.Values, TexCoordComponents);
+            }
+
+            const auto GetTexCoordComponent = [&TexCoordComponents](int32 Component)
+            {
+                return Component < TexCoordComponents.Size() ? TexCoordComponents[Component] : 0.0;
+            };
+
             for (int32 Element = 0; Element < NumValues; ++Element)
             {
-                double U = Direct ? (*Direct)[Element * 2] : USD::GetComponent(*TexCoords.Values, Element * 2);
-                double V = Direct ? (*Direct)[Element * 2 + 1] : USD::GetComponent(*TexCoords.Values, Element * 2 + 1);
+                double U = Direct ? (*Direct)[Element * 2] : GetTexCoordComponent(Element * 2);
+                double V = Direct ? (*Direct)[Element * 2 + 1] : GetTexCoordComponent(Element * 2 + 1);
                 if (Coordinates.bTransformed)
                 {
                     const double* const Transform = Coordinates.Transform;
@@ -4195,9 +4263,15 @@ private:
         if (Velocities && USD::GetNumElements(*Velocities) == NumPoints)
         {
             OutFrame.Velocities.Reserve(NumPoints * 3);
+            TArray<double> VelocityComponents;
+            USD::GetComponents(*Velocities, VelocityComponents);
+            for (int32 Component = VelocityComponents.Size(); Component < NumPoints * 3; ++Component)
+            {
+                VelocityComponents.Add(0.0);
+            }
             for (int32 Point = 0; Point < NumPoints; ++Point)
             {
-                const double Velocity[3] = { USD::GetComponent(*Velocities, Point * 3), USD::GetComponent(*Velocities, Point * 3 + 1), USD::GetComponent(*Velocities, Point * 3 + 2) };
+                const double Velocity[3] = { VelocityComponents[Point * 3], VelocityComponents[Point * 3 + 1], VelocityComponents[Point * 3 + 2] };
                 AddVector(OutFrame.Velocities, ToEnginePoint(Velocity, true));
             }
         }
@@ -4229,6 +4303,64 @@ private:
                 ::Swap((*Corners)[Index + 1], (*Corners)[Index + 2]);
             }
         }
+    }
+
+    // Weld a frame into a mesh on a worker, mirrored as the settings ask and with tangents, for Scene.Meshes[MeshIndex]. Few are made at
+    // once, so the frames waiting for them stay within a budget: the oldest is put in place before another starts once the workers are
+    // busy or the frames reach it
+    void QueueMesh(int32 MeshIndex, const FString& Name, FGeometryCacheSourceFrame&& Frame, int32 NumSlots)
+    {
+        const int64 FrameBytes = GetSourceFrameBytes(Frame);
+        const int32 MaxPending = FTaskGraph::IsInitialized() ? Math::Max(FTaskGraph::Get().GetNumAnyThreadWorkers(), 1) : 1;
+        while (!PendingMeshes.IsEmpty() && (PendingMeshes.Size() >= MaxPending || PendingBytes + FrameBytes > PendingMeshBudget))
+        {
+            FinishOldestMesh();
+        }
+
+        FPendingMesh& Pending = PendingMeshes.Emplace();
+        Pending.MeshIndex  = MeshIndex;
+        Pending.FrameBytes = FrameBytes;
+        Pending.Mesh       = MakeUniquePtr<FMeshData>();
+        PendingBytes      += FrameBytes;
+
+        FMeshData* const                            Out           = Pending.Mesh.Get();
+        const TSharedPtr<FGeometryCacheSourceFrame> SharedFrame   = MakeSharedPtr<FGeometryCacheSourceFrame>(::Move(Frame));
+        const bool                                  bLeftHanded   = (Flags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None;
+        const bool                                  bInvertAxisX  = (Flags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None;
+        const auto MakeMesh = [Out, SharedFrame, Name, NumSlots, bLeftHanded, bInvertAxisX]()
+        {
+            *Out = ImportScenes::MakeMesh(Name, *SharedFrame, NumSlots);
+            if (bLeftHanded)
+            {
+                Out->ReverseHandedness();
+            }
+
+            if (bInvertAxisX)
+            {
+                Out->InvertAxisX();
+            }
+
+            Out->CalculateTangents();
+        };
+
+        // Without the task graph, as in a tool that doesn't start it, the mesh is made here
+        if (FTaskGraph::IsInitialized())
+        {
+            Pending.Task = Tasks::Launch(TEXT("USD: make mesh"), MakeMesh);
+        }
+        else
+        {
+            MakeMesh();
+        }
+    }
+
+    void FinishOldestMesh()
+    {
+        FPendingMesh& Oldest = PendingMeshes[0];
+        Oldest.Task.Wait();
+        Scene.Meshes[Oldest.MeshIndex] = ::Move(*Oldest.Mesh);
+        PendingBytes -= Oldest.FrameBytes;
+        PendingMeshes.RemoveAt(0);
     }
 
     // A mesh's points, faces, normals and primvars, or for a gprim the mesh generated for it with the gprim's own primvars and bindings; a
@@ -4268,20 +4400,15 @@ private:
             return true;
         }
 
-        FMeshData Mesh = ImportScenes::MakeMesh(GetName(Path), Frame, NumSlots);
-        if ((Flags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None)
-        {
-            Mesh.ReverseHandedness();
-        }
-
-        if ((Flags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None)
-        {
-            Mesh.InvertAxisX();
-        }
-
-        Mesh.CalculateTangents();
+        // The mesh is welded from its frame and given tangents on a worker while the next prims convert, into the place kept for it
+        const bool bFrameUVs        = !Frame.UVIndices.IsEmpty();
+        const bool bFrameVelocities = !Frame.Velocities.IsEmpty();
+        Faces = FUSDMeshFaces();
+        Corners.Reset();
+        TriangleFaces.Reset();
         Node.Mesh = Scene.Meshes.Size();
-        Scene.Meshes.Add(::Move(Mesh));
+        Scene.Meshes.Emplace();
+        QueueMesh(Node.Mesh, GetName(Path), ::Move(Frame), NumSlots);
 
         double PointsStart = std::numeric_limits<double>::max();
         double PointsEnd   = std::numeric_limits<double>::lowest();
@@ -4296,13 +4423,13 @@ private:
             return true;
         }
 
-        AddGeometryCache(Path, Node, SlotCoordinates, Frame, PointsStart, PointsEnd);
+        AddGeometryCache(Path, Node, SlotCoordinates, bFrameUVs, bFrameVelocities, PointsStart, PointsEnd);
         return true;
     }
 
     // A mesh whose points change over time as a geometry cache over the stage's frames, or the frames its points span when the stage doesn't
     // give its own, each frame evaluated when the factory writes the cache
-    void AddGeometryCache(const FString& Path, FImportNode& Node, const TArray<FUSDCoordinates>& SlotCoordinates, const FGeometryCacheSourceFrame& Frame, double PointsStart, double PointsEnd)
+    void AddGeometryCache(const FString& Path, FImportNode& Node, const TArray<FUSDCoordinates>& SlotCoordinates, bool bFrameUVs, bool bFrameVelocities, double PointsStart, double PointsEnd)
     {
         const double First     = bHasStartTimeCode ? StartTimeCode : PointsStart;
         const double Last      = Math::Max(bHasEndTimeCode ? EndTimeCode : PointsEnd, First);
@@ -4318,8 +4445,8 @@ private:
         MeshCache.Path              = Path;
         MeshCache.SlotCoordinates   = SlotCoordinates;
         MeshCache.bConstantTopology = HasConstantTopology(Path, SlotCoordinates);
-        MeshCache.bUVs              = !Frame.UVIndices.IsEmpty();
-        MeshCache.bVelocities       = !Frame.Velocities.IsEmpty();
+        MeshCache.bUVs              = bFrameUVs;
+        MeshCache.bVelocities       = bFrameVelocities;
         for (int32 Index = 0; Index < static_cast<int32>(NumFrames); ++Index)
         {
             MeshCache.TimeCodes.Add(First + Index);
@@ -5118,6 +5245,18 @@ private:
 
     FRefinedSurface LastRefined;
 
+    // A mesh being made on a worker: its place in the scene, its frame's bytes, where it's made, and its task
+    struct FPendingMesh
+    {
+        int32                 MeshIndex  = -1;
+        int64                 FrameBytes = 0;
+        TUniquePtr<FMeshData> Mesh;
+        FTaskHandle           Task;
+    };
+
+    TArray<FPendingMesh> PendingMeshes;
+    int64                PendingBytes = 0;
+
     /** @brief The skeletons met, by path, and the skeleton each skinned prim is bound to */
     TArray<FUSDSkeletonEntry> SkeletonEntries;
     TMap<FString, int32>      SkeletonIndices;
@@ -5314,6 +5453,11 @@ bool FUSDConverter::Convert(FString& OutError)
     if (NumSubdivisionCages > 0)
     {
         Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d subdivision surfaces imported as their cages, as the settings ask"), *Filename, NumSubdivisionCages));
+    }
+
+    while (!PendingMeshes.IsEmpty())
+    {
+        FinishOldestMesh();
     }
 
     return true;

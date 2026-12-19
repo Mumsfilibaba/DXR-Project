@@ -1,6 +1,8 @@
 #pragma once
 #include "Core/Containers/Array.h"
+#include "Core/Containers/Map.h"
 #include "Core/Containers/String.h"
+#include "Core/Containers/UniquePtr.h"
 #include "Core/Templates/Utility/NonCopyable.h"
 
 enum class EFBXPropertyType : uint8
@@ -37,6 +39,10 @@ struct FFBXProperty
     uint64 Offset = 0;
     uint64 Size   = 0;
     int64  Count  = 0;
+
+    /** @brief A binary file's deflated array: Offset is where its StoredSize deflated bytes start in the file, and Size its inflated bytes */
+    bool   bDeflated  = false;
+    uint64 StoredSize = 0;
 };
 
 // A node of the tree: its properties are a run of the document's, and its children are linked from the first through each one's next
@@ -77,7 +83,10 @@ public:
     /** @return Returns a node's path from the root, such as "Objects > Geometry > Vertices" */
     NODISCARD FString GetNodePath(int32 Index) const;
 
-    /** @return Returns the bytes of a string, raw block or array, which stay valid as long as the document */
+    /**
+     * @return Returns the bytes of a string, raw block or array, which stay valid as long as the document. A deflated array is inflated
+     * on the first call and kept; GetArray inflates one each time instead, so the arrays a mesh is read from aren't kept
+     */
     NODISCARD const uint8* GetBytes(const FFBXProperty& Property) const;
 
     /** @return Returns a string or raw block as text, its bytes as they are */
@@ -155,8 +164,11 @@ private:
     TArray<FFBXNode>      Nodes;
     TArray<FFBXProperty>  Properties;
 
-    /** @brief The file's bytes first, then the arrays inflated from it, and for an ASCII file its strings and arrays */
+    /** @brief The file's bytes first, and for an ASCII file its strings and arrays */
     TArray<TArray<uint8>> Buffers;
+
+    /** @brief The deflated arrays GetBytes has inflated, by where they start in the file */
+    mutable TMap<uint64, TUniquePtr<TArray<uint8>>> InflatedArrays;
 
     uint32 Version       = 0;
     uint32 FooterVersion = 0;

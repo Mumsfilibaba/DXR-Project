@@ -378,7 +378,8 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
     FJsonValue             UsedSettings;
     FString                Error;
 
-    // Payload files a factory wrote for assets that don't get written are deleted however the import ends
+    // Payload files a factory wrote, and assets written ahead under temporary names, are deleted however the import ends unless they're
+    // written into place
     struct FDataFileCleanup
     {
         TArray<FImportedAsset>& Assets;
@@ -391,9 +392,97 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
                 {
                     FPlatformFile::DeleteFile(*Asset.DataFile);
                 }
+
+                if (!Asset.StagedFile.IsEmpty())
+                {
+                    FPlatformFile::DeleteFile(*Asset.StagedFile);
+                }
             }
         }
     } DataFileCleanup{ Assets };
+
+    // A binary asset the factory finishes once it has declared its settings is written ahead, as it would be below, under a temporary name
+    // beside its destination, so its payload doesn't wait in memory for the rest. Only one that passes the checks below is; any other is
+    // left for them to refuse
+    const TArray<EAssetType> AllowedTypes = Factory.GetAssetTypes();
+    FAssetMetadata           StagedMetadata;
+    TArray<FString>          StagedNames;
+    FString                  StagingError;
+    bool                     bStagingHashed = false;
+    bool                     bStagingHashRead = false;
+    Context.SetAssetStager([&](FImportedAsset& Asset, const FJsonValue& DeclaredSettings)
+    {
+        const FString FileName  = Asset.Name + GetFileExtension(Asset.Type);
+        const FString AssetFile = File::CombinePath(DestinationDirectory, FileName);
+        const bool    bStageable = StagingError.IsEmpty() && Asset.StagedFile.IsEmpty() && !AssetTypes::GetTextExtension(Asset.Type) && IsValidAssetName(Asset.Name) &&
+                                   AllowedTypes.Contains(Asset.Type) && (bReplaceExisting || !FPlatformFile::IsFile(*AssetFile)) &&
+                                   !StagedNames.ContainsWithPredicate([&FileName](const FString& Staged) { return Staged.Equals(FileName, EStringCaseType::NoCase); });
+        if (!bStageable)
+        {
+            return;
+        }
+
+        if (!bStagingHashed)
+        {
+            bStagingHashed            = true;
+            bStagingHashRead          = ComputeSourceHash(SourcePath, StagedMetadata.SourceHash);
+            StagedMetadata.ImportName = ImportName;
+            StagedMetadata.SourceFile = MakeSourcePath(SourcePath);
+            StagedMetadata.Factory    = Factory.GetName();
+        }
+
+        if (!bStagingHashRead)
+        {
+            return;
+        }
+
+        if (!Asset.Guid.IsValid())
+        {
+            Asset.Guid = Context.GetGuid(Asset.Name, Asset.Type);
+        }
+
+        FAssetMetadata Metadata = StagedMetadata;
+        Metadata.ImportSettings = DeclaredSettings;
+        Metadata.Name           = Asset.Name;
+        Metadata.Dependencies   = Asset.Dependencies;
+        Metadata.Details        = Asset.Details;
+
+        TRACE_SCOPE(TEXT("Import: write asset"));
+        FAssetFileWriter Writer(Asset.Guid, Asset.Type);
+        Writer.SetMetadata(AssetMetadata::ToJson(Metadata));
+        if (Asset.DataFile.IsEmpty())
+        {
+            Writer.SetChunk(AssetChunk::Data, ::Move(Asset.Data));
+        }
+        else
+        {
+            Writer.SetChunkFile(AssetChunk::Data, Asset.DataFile);
+        }
+
+        if (!Asset.Thumbnail.IsEmpty())
+        {
+            Writer.SetChunk(AssetChunk::Thumbnail, ::Move(Asset.Thumbnail));
+        }
+
+        // The payload is the writer's now, so an asset that can't be written ahead fails the import
+        const FString StagedFile = AssetFile + TEXT(".staged");
+        FString       WriteError;
+        if (!File::CreateDirectoryTree(File::GetDirectoryOf(AssetFile)) || !Writer.SaveToFile(StagedFile, WriteError))
+        {
+            StagingError = WriteError.IsEmpty() ? FString::Printf(TEXT("Could not write '%s'"), *StagedFile) : WriteError;
+            return;
+        }
+
+        if (!Asset.DataFile.IsEmpty())
+        {
+            FPlatformFile::DeleteFile(*Asset.DataFile);
+            Asset.DataFile = FString();
+        }
+
+        Asset.Data.Clear(true);
+        Asset.StagedFile = StagedFile;
+        StagedNames.Add(FileName);
+    });
 
     bool bImported = false;
     {
@@ -401,9 +490,19 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         bImported = Factory.Import(Context, Assets, UsedSettings, Error);
     }
 
+    if (!StagingError.IsEmpty())
+    {
+        return MakeError(EAssetImportError::WriteFailed, StagingError);
+    }
+
     if (!bImported)
     {
         return MakeError(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory could not import '%s': %s"), Factory.GetName(), *SourcePath, *Error));
+    }
+
+    if (!StagedNames.IsEmpty() && !UsedSettings.Equals(Context.GetUsedSettings()))
+    {
+        return MakeError(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory returned other settings than it declared, which its assets were written with"), Factory.GetName()));
     }
 
     if (Assets.IsEmpty())
@@ -411,9 +510,8 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         return MakeError(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory imported nothing from '%s'"), Factory.GetName(), *SourcePath));
     }
 
-    // Everything is checked before anything is written
-    const TArray<EAssetType> AllowedTypes = Factory.GetAssetTypes();
-    TArray<FJsonValue>       TextDocuments;
+    // Everything is checked before anything is written into place
+    TArray<FJsonValue> TextDocuments;
     TextDocuments.Resize(Assets.Size());
 
     for (int32 Index = 0; Index < Assets.Size(); ++Index)
@@ -462,8 +560,9 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
     Metadata.SourceFile     = MakeSourcePath(SourcePath);
     Metadata.Factory        = Factory.GetName();
     Metadata.ImportSettings = UsedSettings.IsObject() ? UsedSettings : Settings;
+    Metadata.SourceHash     = StagedMetadata.SourceHash;
 
-    if (!ComputeSourceHash(SourcePath, Metadata.SourceHash))
+    if (!bStagingHashRead && !ComputeSourceHash(SourcePath, Metadata.SourceHash))
     {
         return MakeError(EAssetImportError::WriteFailed, FString::Printf(TEXT("Could not read '%s'"), *SourcePath));
     }
@@ -477,6 +576,18 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         const FString   FileName    = Asset.Name + GetFileExtension(Asset.Type);
         const FString   AssetFile   = File::CombinePath(DestinationDirectory, FileName);
         const FString   VirtualPath = File::CombinePath(DestinationFolder, FileName);
+
+        if (!Asset.StagedFile.IsEmpty())
+        {
+            if (!FPlatformFile::MoveFile(*Asset.StagedFile, *AssetFile))
+            {
+                return MakeError(EAssetImportError::WriteFailed, FString::Printf(TEXT("Could not write '%s'"), *AssetFile));
+            }
+
+            Asset.StagedFile = FString();
+            Result.WrittenAssets.Add(VirtualPath);
+            continue;
+        }
 
         if (AssetTypes::GetTextExtension(Asset.Type))
         {
