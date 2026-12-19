@@ -294,6 +294,63 @@ struct FAlembicCamera
     TArray<FAlembicFilmBackOp> FilmBackOps;
 };
 
+// A light: Alembic keeps only its camera, its shader coming from a material the light has or is assigned
+struct FAlembicLight
+{
+    bool           bHasCamera = false;
+    FAlembicCamera Camera;
+    FAlembicBounds ChildBounds;
+};
+
+// A shader a material defines: its target, such as "arnold" or "prman", its shader type, such as "surface" or "displacement", its name,
+// and its parameters, each a property of the archive with a value of any type
+struct FAlembicShader
+{
+    FString       Target;
+    FString       ShaderType;
+    FString       Name;
+    TArray<int32> Parameters;
+};
+
+// A node of a material's shading network, with its parameters and, for each connected input, the node and output it's connected to
+struct FAlembicMaterialNode
+{
+    FString         Name;
+    FString         Target;
+    FString         Type;
+    TArray<int32>   Parameters;
+    TArray<FString> Inputs;
+    TArray<FString> ConnectedNodes;
+    TArray<FString> ConnectedOutputs;
+};
+
+// A material as Alembic's material flattening combines one: the material compounds it's made of, strongest first, and the shaders, network
+// nodes, network terminals and interface they define, each name and parameter taken from the strongest compound that has it
+struct FAlembicMaterial
+{
+    TArray<int32>                Compounds;
+    TArray<FAlembicShader>       Shaders;
+    TArray<FAlembicMaterialNode> Nodes;
+
+    /** @brief Each terminal, "target.shaderType", and the node and output it is */
+    TArray<FString> Terminals;
+    TArray<FString> TerminalNodes;
+    TArray<FString> TerminalOutputs;
+
+    /** @brief Each interface parameter, the node parameter it maps to, and its property among ".interfaceParams", or -1 */
+    TArray<FString> Interface;
+    TArray<FString> InterfaceNodes;
+    TArray<FString> InterfaceNodeParameters;
+    TArray<int32>   InterfaceParameters;
+};
+
+// A named collection of object paths
+struct FAlembicCollection
+{
+    FString         Name;
+    TArray<FString> Paths;
+};
+
 // Reading Alembic's schemas from an archive: each takes an object, which for an instance reads its source, and a sample selector
 struct SOURCEFORMATS_API AlembicSchemas
 {
@@ -355,6 +412,26 @@ struct SOURCEFORMATS_API AlembicSchemas
     static bool ReadCurves(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FAlembicCurves& OutCurves, FString& OutError);
     static bool ReadPoints(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FAlembicPoints& OutPoints, FString& OutError);
     static bool ReadNuPatch(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FAlembicNuPatch& OutPatch, FString& OutError);
+
+    static bool ReadLight(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FAlembicLight& OutLight, FString& OutError);
+
+    /** @brief The path of the material an object is assigned, its ".material.assign", empty when it has none */
+    NODISCARD static FString GetMaterialAssignment(const FAlembicArchive& Archive, int32 Object);
+
+    /** @brief A material object flattened with the material objects above it, as Alembic flattens one */
+    static bool ReadMaterial(const FAlembicArchive& Archive, int32 Object, FAlembicMaterial& OutMaterial, FString& OutError);
+
+    /** @brief The material an object ends up with: its own ".material" first, then the material it's assigned and those above it; empty
+     *  when it has neither */
+    static bool ReadObjectMaterial(const FAlembicArchive& Archive, int32 Object, FAlembicMaterial& OutMaterial, FString& OutError);
+
+    /** @brief A material's shader for a target and shader type, or nullptr */
+    NODISCARD static const FAlembicShader* FindShader(const FAlembicMaterial& Material, const FString& Target, const FString& ShaderType);
+
+    /** @brief A shader's parameter by name, or -1 */
+    NODISCARD static int32 FindParameter(const FAlembicArchive& Archive, const FAlembicShader& Shader, const FString& Name);
+
+    static bool ReadCollections(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, TArray<FAlembicCollection>& OutCollections, FString& OutError);
 
     /** @brief A camera, or a light's camera, from a compound holding ".core" and its film back */
     static bool ReadCamera(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FAlembicCamera& OutCamera, FString& OutError);

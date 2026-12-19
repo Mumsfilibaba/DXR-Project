@@ -2483,3 +2483,203 @@ bool AlembicSurfaces_Test()
 
     TEST_END();
 }
+
+// Lights, materials and collections, which Blender doesn't write, built here: materials as Alembic's own material flattening test
+// (AbcMaterial/Tests/MaterialAssignAndFlattenTest.cpp) builds them, with the results its README gives, and a shading network
+
+static TArray<uint8> MakeStringBytes(std::initializer_list<const char*> Strings)
+{
+    TArray<uint8> Bytes;
+    for (const char* String : Strings)
+    {
+        for (const char* Character = String; *Character; ++Character)
+        {
+            Bytes.Add(static_cast<uint8>(*Character));
+        }
+
+        Bytes.Add(0);
+    }
+
+    return Bytes;
+}
+
+static FTestProperty MakeString(const FString& Name, const char* Value)
+{
+    return MakeSampled(Name, EAlembicPropertyType::Scalar, EAlembicDataType::String, 1, 1, { MakeBlock(11, MakeStringBytes({ Value })) });
+}
+
+static FTestProperty MakeStringArray(const FString& Name, std::initializer_list<const char*> Values)
+{
+    TArray<uint8> Dimensions;
+    AppendUInt64(Dimensions, Values.size());
+    return MakeSampled(Name, EAlembicPropertyType::Array, EAlembicDataType::String, 1, 1, { MakeBlock(12, MakeStringBytes(Values)), Dimensions });
+}
+
+static FTestProperty MakeFloat(const FString& Name, float Value)
+{
+    return MakeSampled(Name, EAlembicPropertyType::Scalar, EAlembicDataType::Float32, 1, 1, { MakeBlock(13, ToBytes(TArray<float>({ Value }))) });
+}
+
+static FTestProperty MakeCompound(const FString& Name, TArray<FTestProperty> Children, const FString& MetaData = FString())
+{
+    FTestProperty Compound = MakeProperty(Name, EAlembicPropertyType::Compound, MetaData);
+    Compound.Children = ::Move(Children);
+    return Compound;
+}
+
+static FTestObject MakeMaterial(const FString& Name, TArray<FTestProperty> Schema, TArray<FTestObject> Children = {})
+{
+    FTestObject Material = MakeObject(Name, TEXT("schema=AbcMaterial_Material_v1;schemaObjTitle=AbcMaterial_Material_v1:.material"), ::Move(Children));
+    Material.Properties.Add(MakeCompound(TEXT(".material"), ::Move(Schema), TEXT("schema=AbcMaterial_Material_v1")));
+    return Material;
+}
+
+// A float parameter's value
+static float ReadFloat(const FAlembicArchive& Archive, int32 Property)
+{
+    TArray<float>  Values;
+    TArray<uint64> Dimensions;
+    FString        Error;
+    return Property >= 0 && Archive.ReadValues(Property, 0, Values, Dimensions, Error) && !Values.IsEmpty() ? Values[0] : -1.0f;
+}
+
+bool AlembicMaterials_Test()
+{
+    TEST_BEGIN();
+
+    const FString Root = File::MakeAbsolute(TEXT("AlembicMaterialsTests.Scratch"));
+    File::DeleteDirectoryTree(Root);
+
+    TEST_SECTION(TEXT("Materials as Alembic's flattening test builds them: a material, a child material overriding it, assignments, a local material, and a shading network"));
+    {
+        // materialA: a prman surface "paintedplastic" of Kd 0.5 and roughness 0.1, and an arnold network of an image into a standard surface
+        FTestProperty Image = MakeCompound(TEXT("tex"), { MakeString(TEXT("target"), "arnold"), MakeString(TEXT("type"), "image"), MakeCompound(TEXT("params"), { MakeString(TEXT("filename"), "wood.png") }) });
+        FTestProperty Surface = MakeCompound(TEXT("surf"), { MakeString(TEXT("target"), "arnold"), MakeString(TEXT("type"), "standard_surface"),
+                                                              MakeCompound(TEXT("params"), { MakeFloat(TEXT("base"), 0.8f), MakeFloat(TEXT("specular"), 0.5f) }), MakeStringArray(TEXT(".connections"), { "base_color", "tex.out" }) });
+        FTestObject MaterialA = MakeMaterial(TEXT("materialA"), { MakeStringArray(TEXT(".shaderNames"), { "prman.surface", "paintedplastic" }),
+                                                                 MakeCompound(TEXT("prman.surface.params"), { MakeFloat(TEXT("Kd"), 0.5f), MakeFloat(TEXT("roughness"), 0.1f) }),
+                                                                 MakeCompound(TEXT(".nodes"), { Image, Surface }), MakeStringArray(TEXT(".terminals"), { "arnold.surface", "surf.out" }),
+                                                                 MakeStringArray(TEXT(".interface"), { "diffuse", "surf.base" }), MakeCompound(TEXT(".interfaceParams"), { MakeFloat(TEXT("diffuse"), 0.7f) }) });
+
+        // materialB under it: a prman displacement "knobby", roughness 0.2, and its own base for the network's surface
+        FTestProperty Override = MakeCompound(TEXT("surf"), { MakeCompound(TEXT("params"), { MakeFloat(TEXT("base"), 0.9f) }) });
+        MaterialA.Children = { MakeMaterial(TEXT("materialB"), { MakeStringArray(TEXT(".shaderNames"), { "prman.displacement", "knobby" }),
+                                                                MakeCompound(TEXT("prman.surface.params"), { MakeFloat(TEXT("roughness"), 0.2f) }), MakeCompound(TEXT(".nodes"), { Override }) }) };
+
+        // geoA assigned A, geoB assigned B, geoC assigned B with its own roughness of 0.3, geoD assigned by a path of doubled slashes, and
+        // geoE assigned a path that isn't there
+        FTestObject GeoA = MakeObject(TEXT("geoA"));
+        GeoA.Properties = { MakeString(TEXT(".material.assign"), "/materials/materialA") };
+        FTestObject GeoB = MakeObject(TEXT("geoB"));
+        GeoB.Properties = { MakeString(TEXT(".material.assign"), "/materials/materialA/materialB") };
+        FTestObject GeoC = MakeObject(TEXT("geoC"));
+        GeoC.Properties = { MakeString(TEXT(".material.assign"), "/materials/materialA/materialB"), MakeCompound(TEXT(".material"), { MakeCompound(TEXT("prman.surface.params"), { MakeFloat(TEXT("roughness"), 0.3f) }) }) };
+        FTestObject GeoD = MakeObject(TEXT("geoD"));
+        GeoD.Properties = { MakeString(TEXT(".material.assign"), "//materials//materialA/") };
+        FTestObject GeoE = MakeObject(TEXT("geoE"));
+        GeoE.Properties = { MakeString(TEXT(".material.assign"), "/materials/missing") };
+
+        FTestArchive Built = MakeArchive(FString(), 1);
+        Built.Top.Children = { MakeObject(TEXT("materials"), FString(), { MaterialA }), MakeObject(TEXT("geometry"), FString(), { GeoA, GeoB, GeoC, GeoD, GeoE }) };
+
+        FAlembicArchive Archive;
+        FString         Error;
+        TEST_EXPECT(OpenArchive(Root + TEXT("/materials"), Built, Archive, Error));
+        const auto Shader = [&](const FAlembicMaterial& Material, const char* Target, const char* Type) -> const FAlembicShader*
+        {
+            return AlembicSchemas::FindShader(Material, FString(reinterpret_cast<const CHAR_T*>(Target)), FString(reinterpret_cast<const CHAR_T*>(Type)));
+        };
+
+        // geoA: materialA as it is
+        FAlembicMaterial Material;
+        TEST_EXPECT(AlembicSchemas::ReadObjectMaterial(Archive, Archive.FindObject(TEXT("/geometry/geoA")), Material, Error) && Material.Compounds.Size() == 1);
+        const FAlembicShader* Plastic = Shader(Material, "prman", "surface");
+        TEST_EXPECT(Plastic && Plastic->Name == TEXT("paintedplastic") && ReadFloat(Archive, AlembicSchemas::FindParameter(Archive, *Plastic, TEXT("Kd"))) == 0.5f);
+        TEST_EXPECT(Plastic && ReadFloat(Archive, AlembicSchemas::FindParameter(Archive, *Plastic, TEXT("roughness"))) == 0.1f && !Shader(Material, "prman", "displacement"));
+        TEST_EXPECT(AlembicSchemas::GetMaterialAssignment(Archive, Archive.FindObject(TEXT("/geometry/geoA"))) == TEXT("/materials/materialA"));
+
+        // geoB: materialB over materialA, the displacement added and the roughness 0.2
+        TEST_EXPECT(AlembicSchemas::ReadObjectMaterial(Archive, Archive.FindObject(TEXT("/geometry/geoB")), Material, Error) && Material.Compounds.Size() == 2);
+        Plastic = Shader(Material, "prman", "surface");
+        const FAlembicShader* Knobby = Shader(Material, "prman", "displacement");
+        TEST_EXPECT(Plastic && Plastic->Name == TEXT("paintedplastic") && ReadFloat(Archive, AlembicSchemas::FindParameter(Archive, *Plastic, TEXT("roughness"))) == 0.2f);
+        TEST_EXPECT(Plastic && ReadFloat(Archive, AlembicSchemas::FindParameter(Archive, *Plastic, TEXT("Kd"))) == 0.5f && Plastic->Parameters.Size() == 2 && Knobby && Knobby->Name == TEXT("knobby"));
+
+        // The network flattened: materialB's base for the surface node over materialA's, the specular and the connection kept from materialA
+        TEST_EXPECT(Material.Nodes.Size() == 2 && Material.Terminals == TArray<FString>({ TEXT("arnold.surface") }) && Material.TerminalNodes == TArray<FString>({ TEXT("surf") }));
+        const FAlembicMaterialNode* SurfaceNode = Material.Nodes.Size() == 2 ? (Material.Nodes[0].Name == TEXT("surf") ? &Material.Nodes[0] : &Material.Nodes[1]) : nullptr;
+        TEST_EXPECT(SurfaceNode && SurfaceNode->Target == TEXT("arnold") && SurfaceNode->Type == TEXT("standard_surface") && SurfaceNode->Parameters.Size() == 2);
+        TEST_EXPECT(SurfaceNode && SurfaceNode->Inputs == TArray<FString>({ TEXT("base_color") }) && SurfaceNode->ConnectedNodes == TArray<FString>({ TEXT("tex") }) && SurfaceNode->ConnectedOutputs == TArray<FString>({ TEXT("out") }));
+        float Base = -1.0f;
+        for (int32 Parameter : SurfaceNode ? SurfaceNode->Parameters : TArray<int32>())
+        {
+            Base = Archive.GetProperty(Parameter).Name == TEXT("base") ? ReadFloat(Archive, Parameter) : Base;
+        }
+
+        TEST_EXPECT(Base == 0.9f && Material.Interface == TArray<FString>({ TEXT("diffuse") }) && Material.InterfaceNodes == TArray<FString>({ TEXT("surf") }) && Material.InterfaceNodeParameters == TArray<FString>({ TEXT("base") }));
+        TEST_EXPECT(Material.InterfaceParameters.Size() == 1 && ReadFloat(Archive, Material.InterfaceParameters[0]) == 0.7f);
+
+        // geoC: its own roughness of 0.3 over materialB's, the rest as geoB's
+        TEST_EXPECT(AlembicSchemas::ReadObjectMaterial(Archive, Archive.FindObject(TEXT("/geometry/geoC")), Material, Error) && Material.Compounds.Size() == 3);
+        Plastic = Shader(Material, "prman", "surface");
+        TEST_EXPECT(Plastic && ReadFloat(Archive, AlembicSchemas::FindParameter(Archive, *Plastic, TEXT("roughness"))) == 0.3f && ReadFloat(Archive, AlembicSchemas::FindParameter(Archive, *Plastic, TEXT("Kd"))) == 0.5f);
+        TEST_EXPECT(Plastic && Plastic->Name == TEXT("paintedplastic") && Shader(Material, "prman", "displacement"));
+
+        // A material object read on its own flattens with the materials above it; a path of doubled slashes finds its material, and one that
+        // isn't there gives none
+        TEST_EXPECT(AlembicSchemas::ReadMaterial(Archive, Archive.FindObject(TEXT("/materials/materialA/materialB")), Material, Error) && Material.Compounds.Size() == 2);
+        TEST_EXPECT(AlembicSchemas::ReadObjectMaterial(Archive, Archive.FindObject(TEXT("/geometry/geoD")), Material, Error) && Material.Compounds.Size() == 1);
+        TEST_EXPECT(AlembicSchemas::ReadObjectMaterial(Archive, Archive.FindObject(TEXT("/geometry/geoE")), Material, Error) && Material.Compounds.IsEmpty() && Material.Shaders.IsEmpty());
+        TEST_EXPECT(AlembicSchemas::ReadObjectMaterial(Archive, Archive.FindObject(TEXT("/materials")), Material, Error) && Material.Compounds.IsEmpty());
+        TEST_EXPECT(!AlembicSchemas::ReadMaterial(Archive, Archive.FindObject(TEXT("/geometry/geoA")), Material, Error) && Error.Contains(TEXT("isn't a material")));
+        TEST_EXPECT(AlembicSchemas::GetSchema(Archive, Archive.FindObject(TEXT("/materials/materialA"))) == EAlembicSchema::Material && AlembicSchemas::GetMaterialAssignment(Archive, Archive.FindObject(TEXT("/materials"))).IsEmpty());
+    }
+
+    TEST_SECTION(TEXT("Collections of object paths, a light with and without its camera, and a camera's film back operations"));
+    {
+        FTestObject Sets = MakeObject(TEXT("sets"), TEXT("schema=AbcCollection_Collections_v1"));
+        Sets.Properties = { MakeCompound(TEXT(".collection"), { MakeStringArray(TEXT("lights"), { "/key", "/fill" }), MakeStringArray(TEXT("nothing"), {}), MakeFloat(TEXT("weight"), 1.0f) }) };
+
+        TArray<double> Core = { 50, 3.6, 0.1, 2.4, -0.1, 1, 0, 0, 0, 0, 2.8, 7, 0, 0.5, 0.25, 1000 };
+        FTestObject Key = MakeObject(TEXT("key"), TEXT("schema=AbcGeom_Light_v1"));
+        Key.Properties = { MakeCompound(TEXT(".geom"), { MakeCompound(TEXT(".camera"), { MakeSampled(TEXT(".core"), EAlembicPropertyType::Scalar, EAlembicDataType::Float64, 16, 1, { MakeBlock(14, ToBytes(Core)) }) }) }) };
+        FTestObject Fill = MakeObject(TEXT("fill"), TEXT("schema=AbcGeom_Light_v1"));
+        Fill.Properties = { MakeCompound(TEXT(".geom"), {}) };
+
+        // Film back: translate (0.1, 0.2), scale "big" (2, 3), and a 3 by 3 matrix
+        TArray<double> Channels = { 0.1, 0.2, 2, 3, 1, 0, 0, 0, 1, 0, 0.5, 0.5, 1 };
+        FTestObject Lens = MakeObject(TEXT("lens"), TEXT("schema=AbcGeom_Camera_v1"));
+        Lens.Properties = { MakeCompound(TEXT(".geom"), { MakeSampled(TEXT(".core"), EAlembicPropertyType::Scalar, EAlembicDataType::Float64, 16, 1, { MakeBlock(14, ToBytes(Core)) }),
+                                                         MakeStringArray(TEXT(".filmBackOps"), { "t", "sbig", "m" }),
+                                                         MakeSampled(TEXT(".filmBackChannels"), EAlembicPropertyType::Scalar, EAlembicDataType::Float64, 13, 1, { MakeBlock(15, ToBytes(Channels)) }) }) };
+        FTestObject Short = Lens;
+        Short.Name = TEXT("short");
+        Short.Properties[0].Children[2] = MakeSampled(TEXT(".filmBackChannels"), EAlembicPropertyType::Scalar, EAlembicDataType::Float64, 4, 1, { MakeBlock(15, ToBytes(TArray<double>({ 0.1, 0.2, 2, 3 }))) });
+
+        FTestArchive Built = MakeArchive(FString(), 1);
+        Built.Top.Children = { Sets, Key, Fill, Lens, Short };
+
+        FAlembicArchive Archive;
+        FString         Error;
+        TEST_EXPECT(OpenArchive(Root + TEXT("/others"), Built, Archive, Error));
+
+        TArray<FAlembicCollection> Collections;
+        TEST_EXPECT(AlembicSchemas::ReadCollections(Archive, Archive.FindObject(TEXT("/sets")), {}, Collections, Error) && Collections.Size() == 2);
+        TEST_EXPECT(Collections.Size() == 2 && Collections[0].Name == TEXT("lights") && Collections[0].Paths == TArray<FString>({ TEXT("/key"), TEXT("/fill") }) && Collections[1].Paths.IsEmpty());
+
+        FAlembicLight Light;
+        TEST_EXPECT(AlembicSchemas::ReadLight(Archive, Archive.FindObject(TEXT("/key")), {}, Light, Error) && Light.bHasCamera && Light.Camera.FocalLength == 50.0 && Light.Camera.FarClippingPlane == 1000.0);
+        TEST_EXPECT(Light.Camera.FStop == 2.8 && Light.Camera.FocusDistance == 7.0 && Light.Camera.VerticalFilmOffset == -0.1 && Light.Camera.ShutterClose == 0.5);
+        TEST_EXPECT(AlembicSchemas::ReadLight(Archive, Archive.FindObject(TEXT("/fill")), {}, Light, Error) && !Light.bHasCamera && AlembicSchemas::GetSchema(Archive, Archive.FindObject(TEXT("/fill"))) == EAlembicSchema::Light);
+
+        FAlembicCamera Camera;
+        TEST_EXPECT(AlembicSchemas::ReadCamera(Archive, Archive.FindObject(TEXT("/lens")), {}, Camera, Error) && Camera.FilmBackOps.Size() == 3);
+        TEST_EXPECT(Camera.FilmBackOps.Size() == 3 && Camera.FilmBackOps[0].Type == 't' && Camera.FilmBackOps[0].Values[1] == 0.2 && Camera.FilmBackOps[1].Type == 's' && Camera.FilmBackOps[1].Hint == TEXT("big"));
+        TEST_EXPECT(Camera.FilmBackOps.Size() == 3 && Camera.FilmBackOps[1].Values[0] == 2.0 && Camera.FilmBackOps[2].Type == 'm' && Camera.FilmBackOps[2].Values[6] == 0.5 && Camera.FilmBackOps[2].Values[8] == 1.0);
+        TEST_EXPECT(!AlembicSchemas::ReadCamera(Archive, Archive.FindObject(TEXT("/short")), {}, Camera, Error) && Error.Contains(TEXT("4 values")));
+        TEST_EXPECT(!AlembicSchemas::ReadCollections(Archive, Archive.FindObject(TEXT("/key")), {}, Collections, Error) && !AlembicSchemas::ReadLight(Archive, Archive.FindObject(TEXT("/sets")), {}, Light, Error));
+    }
+
+    File::DeleteDirectoryTree(Root);
+    TEST_END();
+}

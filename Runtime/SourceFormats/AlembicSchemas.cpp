@@ -1100,3 +1100,356 @@ bool AlembicSchemas::TessellateNuPatch(const FAlembicNuPatch& Patch, int32 Segme
 
     return true;
 }
+
+bool AlembicSchemas::ReadLight(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FAlembicLight& OutLight, FString& OutError)
+{
+    OutLight = FAlembicLight();
+    int32 Compound = -1;
+    if (!CheckSchema(Archive, Object, EAlembicSchema::Light, TEXT("a light"), Compound, OutError) || !ReadBounds(Archive, Compound, TEXT(".childBnds"), Selector, OutLight.ChildBounds, OutError))
+    {
+        return false;
+    }
+
+    const int32 Camera = Archive.FindProperty(Compound, FString(TEXT(".camera")));
+    OutLight.bHasCamera = Camera >= 0 && Archive.GetProperty(Camera).Type == EAlembicPropertyType::Compound;
+    return !OutLight.bHasCamera || ReadCameraCompound(Archive, Camera, Selector, OutLight.Camera, OutError);
+}
+
+// A string property's first sample's strings, empty when it isn't there
+static bool ReadStringList(const FAlembicArchive& Archive, int32 Compound, const CHAR_T* Name, TArray<FString>& OutStrings, FString& OutError)
+{
+    OutStrings.Clear();
+    const int32 Property = Archive.FindProperty(Compound, FString(Name));
+    if (Property < 0 || Archive.GetProperty(Property).Type == EAlembicPropertyType::Compound || Archive.GetProperty(Property).DataType != EAlembicDataType::String ||
+        Archive.GetProperty(Property).NumSamples == 0)
+    {
+        return true;
+    }
+
+    TArray<uint64> Dimensions;
+    return Archive.ReadStrings(Property, 0, OutStrings, Dimensions, OutError);
+}
+
+// The first Character in Text from Start on, or -1
+static int32 FindCharacter(const FString& Text, CHAR_T Character, int32 Start)
+{
+    for (int32 Index = Math::Max(Start, 0); Index < Text.Length(); ++Index)
+    {
+        if (Text[Index] == Character)
+        {
+            return Index;
+        }
+    }
+
+    return -1;
+}
+
+// "first.rest" split at its first dot, as Alembic's material names are
+static void SplitAtDot(const FString& Value, FString& OutFirst, FString& OutRest)
+{
+    const int32 Dot = FindCharacter(Value, '.', 0);
+    OutFirst = Dot < 0 ? Value : Value.SubString(0, Dot);
+    OutRest  = Dot < 0 ? FString() : Value.SubString(Dot + 1, Value.Length() - Dot - 1);
+}
+
+// Add a compound's properties not yet among Parameters by name, so the strongest compound's parameter of a name is kept
+static void AddParameters(const FAlembicArchive& Archive, int32 Compound, TArray<int32>& InOutParameters)
+{
+    if (Compound < 0 || Archive.GetProperty(Compound).Type != EAlembicPropertyType::Compound)
+    {
+        return;
+    }
+
+    for (int32 Child : Archive.GetProperty(Compound).Children)
+    {
+        bool bFound = false;
+        for (int32 Existing : InOutParameters)
+        {
+            bFound = bFound || Archive.GetProperty(Existing).Name == Archive.GetProperty(Child).Name;
+        }
+
+        if (!bFound)
+        {
+            InOutParameters.Add(Child);
+        }
+    }
+}
+
+// Fold one material compound into a material, weaker than what's there: names and parameters it already has keep theirs
+static bool FlattenCompound(const FAlembicArchive& Archive, int32 Compound, FAlembicMaterial& InOutMaterial, FString& OutError)
+{
+    InOutMaterial.Compounds.Add(Compound);
+
+    // Shaders by "target.shaderType", from their names and from their parameter compounds, "target.shaderType.params"
+    TArray<FString> Pairs;
+    if (!ReadStringList(Archive, Compound, TEXT(".shaderNames"), Pairs, OutError))
+    {
+        return false;
+    }
+
+    TArray<FString> Keys;
+    TArray<FString> Names;
+    for (int32 Index = 0; Index + 1 < Pairs.Size(); Index += 2)
+    {
+        Keys.Add(Pairs[Index]);
+        Names.Add(Pairs[Index + 1]);
+    }
+
+    static const FString ParamsSuffix(TEXT(".params"));
+    for (int32 Child : Archive.GetProperty(Compound).Children)
+    {
+        const FString& Name = Archive.GetProperty(Child).Name;
+        if (Archive.GetProperty(Child).Type == EAlembicPropertyType::Compound && Name.Length() > ParamsSuffix.Length() &&
+            Name.SubString(Name.Length() - ParamsSuffix.Length(), ParamsSuffix.Length()) == ParamsSuffix && FindCharacter(Name.SubString(0, Name.Length() - ParamsSuffix.Length()), '.', 0) >= 0)
+        {
+            const FString Key = Name.SubString(0, Name.Length() - ParamsSuffix.Length());
+            if (!Keys.Contains(Key))
+            {
+                Keys.Add(Key);
+                Names.Add(FString());
+            }
+        }
+    }
+
+    for (int32 Index = 0; Index < Keys.Size(); ++Index)
+    {
+        FString Target;
+        FString ShaderType;
+        SplitAtDot(Keys[Index], Target, ShaderType);
+
+        FAlembicShader* Shader = nullptr;
+        for (FAlembicShader& Existing : InOutMaterial.Shaders)
+        {
+            Shader = (Existing.Target == Target && Existing.ShaderType == ShaderType) ? &Existing : Shader;
+        }
+
+        if (!Shader)
+        {
+            Shader = &InOutMaterial.Shaders.Emplace();
+            Shader->Target     = Target;
+            Shader->ShaderType = ShaderType;
+        }
+
+        Shader->Name = Shader->Name.IsEmpty() ? Names[Index] : Shader->Name;
+        AddParameters(Archive, Archive.FindProperty(Compound, Keys[Index] + ParamsSuffix), Shader->Parameters);
+    }
+
+    // Network nodes, each a compound of "target", "type", "params" and ".connections" pairs of an input and "node.output"
+    const int32 Nodes = Archive.FindProperty(Compound, FString(TEXT(".nodes")));
+    for (int32 NodeProperty : Nodes >= 0 ? Archive.GetProperty(Nodes).Children : TArray<int32>())
+    {
+        if (Archive.GetProperty(NodeProperty).Type != EAlembicPropertyType::Compound)
+        {
+            continue;
+        }
+
+        FAlembicMaterialNode* Node = nullptr;
+        for (FAlembicMaterialNode& Existing : InOutMaterial.Nodes)
+        {
+            Node = Existing.Name == Archive.GetProperty(NodeProperty).Name ? &Existing : Node;
+        }
+
+        if (!Node)
+        {
+            Node = &InOutMaterial.Nodes.Emplace();
+            Node->Name = Archive.GetProperty(NodeProperty).Name;
+        }
+
+        TArray<FString> Target;
+        TArray<FString> Type;
+        TArray<FString> Connections;
+        if (!ReadStringList(Archive, NodeProperty, TEXT("target"), Target, OutError) || !ReadStringList(Archive, NodeProperty, TEXT("type"), Type, OutError) ||
+            !ReadStringList(Archive, NodeProperty, TEXT(".connections"), Connections, OutError))
+        {
+            return false;
+        }
+
+        Node->Target = Node->Target.IsEmpty() && !Target.IsEmpty() ? Target[0] : Node->Target;
+        Node->Type   = Node->Type.IsEmpty() && !Type.IsEmpty() ? Type[0] : Node->Type;
+        AddParameters(Archive, Archive.FindProperty(NodeProperty, FString(TEXT("params"))), Node->Parameters);
+        for (int32 Index = 0; Index + 1 < Connections.Size(); Index += 2)
+        {
+            if (Node->Inputs.Contains(Connections[Index]))
+            {
+                continue;
+            }
+
+            FString ConnectedNode;
+            FString ConnectedOutput;
+            SplitAtDot(Connections[Index + 1], ConnectedNode, ConnectedOutput);
+            Node->Inputs.Add(Connections[Index]);
+            Node->ConnectedNodes.Add(ConnectedNode);
+            Node->ConnectedOutputs.Add(ConnectedOutput);
+        }
+    }
+
+    // Terminals, "target.shaderType" and "node.output", and the interface, a parameter name and "node.parameter"
+    TArray<FString> Terminals;
+    TArray<FString> Interface;
+    if (!ReadStringList(Archive, Compound, TEXT(".terminals"), Terminals, OutError) || !ReadStringList(Archive, Compound, TEXT(".interface"), Interface, OutError))
+    {
+        return false;
+    }
+
+    for (int32 Index = 0; Index + 1 < Terminals.Size(); Index += 2)
+    {
+        if (!InOutMaterial.Terminals.Contains(Terminals[Index]))
+        {
+            FString Node;
+            FString Output;
+            SplitAtDot(Terminals[Index + 1], Node, Output);
+            InOutMaterial.Terminals.Add(Terminals[Index]);
+            InOutMaterial.TerminalNodes.Add(Node);
+            InOutMaterial.TerminalOutputs.Add(Output);
+        }
+    }
+
+    const int32 InterfaceParams = Archive.FindProperty(Compound, FString(TEXT(".interfaceParams")));
+    for (int32 Index = 0; Index + 1 < Interface.Size(); Index += 2)
+    {
+        if (!InOutMaterial.Interface.Contains(Interface[Index]))
+        {
+            FString Node;
+            FString Parameter;
+            SplitAtDot(Interface[Index + 1], Node, Parameter);
+            InOutMaterial.Interface.Add(Interface[Index]);
+            InOutMaterial.InterfaceNodes.Add(Node);
+            InOutMaterial.InterfaceNodeParameters.Add(Parameter);
+            InOutMaterial.InterfaceParameters.Add(Archive.FindProperty(InterfaceParams, Interface[Index]));
+        }
+    }
+
+    return true;
+}
+
+// A material object and the material objects above it, strongest first
+static bool FlattenMaterialObject(const FAlembicArchive& Archive, int32 Object, FAlembicMaterial& InOutMaterial, FString& OutError)
+{
+    for (int32 Current = Object; Current >= 0; Current = Archive.GetObjectAt(Current).Parent)
+    {
+        if (AlembicSchemas::GetSchema(Archive, Current) == EAlembicSchema::Material && !FlattenCompound(Archive, AlembicSchemas::GetSchemaCompound(Archive, Current), InOutMaterial, OutError))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+FString AlembicSchemas::GetMaterialAssignment(const FAlembicArchive& Archive, int32 Object)
+{
+    TArray<FString> Strings;
+    FString         Error;
+    const int32     Property = Object >= 0 && Object < Archive.GetNumObjects() ? Archive.FindProperty(Archive.GetObjectAt(ResolveInstance(Archive, Object)).Properties, FString(TEXT(".material.assign"))) : -1;
+    TArray<uint64>  Dimensions;
+    if (Property < 0 || Archive.GetProperty(Property).Type != EAlembicPropertyType::Scalar || Archive.GetProperty(Property).DataType != EAlembicDataType::String ||
+        Archive.GetProperty(Property).NumSamples == 0 || !Archive.ReadStrings(Property, 0, Strings, Dimensions, Error) || Strings.IsEmpty())
+    {
+        return FString();
+    }
+
+    return Strings[0];
+}
+
+bool AlembicSchemas::ReadMaterial(const FAlembicArchive& Archive, int32 Object, FAlembicMaterial& OutMaterial, FString& OutError)
+{
+    OutMaterial = FAlembicMaterial();
+    int32 Compound = -1;
+    return CheckSchema(Archive, Object, EAlembicSchema::Material, TEXT("a material"), Compound, OutError) && FlattenMaterialObject(Archive, ResolveInstance(Archive, Object), OutMaterial, OutError);
+}
+
+bool AlembicSchemas::ReadObjectMaterial(const FAlembicArchive& Archive, int32 Object, FAlembicMaterial& OutMaterial, FString& OutError)
+{
+    OutMaterial = FAlembicMaterial();
+    if (Object < 0 || Object >= Archive.GetNumObjects())
+    {
+        OutError = FString::Printf(TEXT("there's no object %d"), Object);
+        return false;
+    }
+
+    // The object's own material first
+    const int32 Source = ResolveInstance(Archive, Object);
+    const int32 Local  = Archive.FindProperty(Archive.GetObjectAt(Source).Properties, FString(TEXT(".material")));
+    if (Local >= 0 && Archive.GetProperty(Local).Type == EAlembicPropertyType::Compound && !FlattenCompound(Archive, Local, OutMaterial, OutError))
+    {
+        return false;
+    }
+
+    // Then the material it's assigned, found by its path from the top, empty names skipped, and the materials above it
+    const FString Path = GetMaterialAssignment(Archive, Object);
+    if (Path.IsEmpty())
+    {
+        return true;
+    }
+
+    int32 Current = 0;
+    for (int32 Start = 0; Current >= 0 && Start < Path.Length();)
+    {
+        int32 End = FindCharacter(Path, '/', Start);
+        End = End < 0 ? Path.Length() : End;
+        if (End > Start)
+        {
+            Current = Archive.FindChild(Current, Path.SubString(Start, End - Start));
+        }
+
+        Start = End + 1;
+    }
+
+    return Current < 0 || GetSchema(Archive, Current) != EAlembicSchema::Material || FlattenMaterialObject(Archive, Current, OutMaterial, OutError);
+}
+
+const FAlembicShader* AlembicSchemas::FindShader(const FAlembicMaterial& Material, const FString& Target, const FString& ShaderType)
+{
+    for (const FAlembicShader& Shader : Material.Shaders)
+    {
+        if (Shader.Target == Target && Shader.ShaderType == ShaderType)
+        {
+            return &Shader;
+        }
+    }
+
+    return nullptr;
+}
+
+int32 AlembicSchemas::FindParameter(const FAlembicArchive& Archive, const FAlembicShader& Shader, const FString& Name)
+{
+    for (int32 Parameter : Shader.Parameters)
+    {
+        if (Archive.GetProperty(Parameter).Name == Name)
+        {
+            return Parameter;
+        }
+    }
+
+    return -1;
+}
+
+bool AlembicSchemas::ReadCollections(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, TArray<FAlembicCollection>& OutCollections, FString& OutError)
+{
+    OutCollections.Clear();
+    int32 Compound = -1;
+    if (!CheckSchema(Archive, Object, EAlembicSchema::Collections, TEXT("collections"), Compound, OutError))
+    {
+        return false;
+    }
+
+    // Each string array of the compound is a collection
+    for (int32 Child : Archive.GetProperty(Compound).Children)
+    {
+        const FAlembicProperty& Property = Archive.GetProperty(Child);
+        if (Property.Type != EAlembicPropertyType::Array || Property.DataType != EAlembicDataType::String || Property.Extent != 1)
+        {
+            continue;
+        }
+
+        FAlembicCollection& Collection = OutCollections.Emplace();
+        Collection.Name = Property.Name;
+        TArray<uint64> Dimensions;
+        if (Property.NumSamples > 0 && !Archive.ReadStrings(Child, GetSample(Archive, Child, Selector), Collection.Paths, Dimensions, OutError))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
