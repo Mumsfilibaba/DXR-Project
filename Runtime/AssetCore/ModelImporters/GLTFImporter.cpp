@@ -22,6 +22,8 @@ static constexpr const ANSICHAR* SupportedRequiredExtensions[] =
     "KHR_materials_pbrSpecularGlossiness",
     "KHR_materials_emissive_strength",
     "KHR_materials_unlit",
+    "KHR_materials_transmission",
+    "KHR_materials_ior",
 };
 
 static constexpr const ANSICHAR* CompressedGeometryExtensions[] =
@@ -31,7 +33,7 @@ static constexpr const ANSICHAR* CompressedGeometryExtensions[] =
 };
 
 // The texture views of a material, in the order the one that picks the material's texture coordinates is chosen
-static constexpr int32 NumMaterialTextureViews = 5;
+static constexpr int32 NumMaterialTextureViews = 6;
 
 // A mesh converted to nothing, being of points or lines alone, where -1 is a mesh not yet converted
 static constexpr int32 LeftOutMesh = -2;
@@ -401,6 +403,24 @@ private:
         Views[3] = &Source.occlusion_texture;
         Views[4] = &Source.emissive_texture;
 
+        // KHR_materials_transmission's light passes through refracted by KHR_materials_ior's index; its texture's red is opacity's,
+        // inverted, which approximates a factor below 1 with it
+        Material.IndexOfRefraction = Source.has_ior ? Source.ior.ior : 1.5f;
+        if (Source.has_transmission && Source.transmission.transmission_factor > 0.0f)
+        {
+            Material.Transmission = Source.transmission.transmission_factor;
+            if (Source.transmission.transmission_texture.texture)
+            {
+                Material.Textures[EMaterialTexture::Transmission] = GetSceneTexture(Source.transmission.transmission_texture.texture);
+                Material.Routes[EMaterialScalar::Opacity]         = FMaterialSourceRoute(EMaterialTexture::Transmission, ETextureChannel::R, true);
+                Views[5] = &Source.transmission.transmission_texture;
+                if (Material.Transmission < 1.0f)
+                {
+                    AddWarningOnce(Scene, FString::Printf(TEXT("'%s' scales its transmission texture by %g, which the import reads as 1"), *Material.Name, Material.Transmission));
+                }
+            }
+        }
+
         // The alpha test passes where the opacity times its factor reaches 0.5, so a cutoff c scales the factor by 0.5 / c
         if (Source.alpha_mode == cgltf_alpha_mode_mask)
         {
@@ -412,7 +432,7 @@ private:
             Material.bAlphaBlend = true;
             Material.Opacity     = BaseAlpha;
         }
-        else
+        else if (Material.Textures[EMaterialTexture::Transmission] < 0)
         {
             Material.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute();
         }

@@ -18,6 +18,8 @@ FImportMaterial::FImportMaterial()
     , bMultiplyVertexColor(false)
     , EmissiveColor(0.0f, 0.0f, 0.0f)
     , EmissiveIntensity(1.0f)
+    , Transmission(0.0f)
+    , IndexOfRefraction(1.5f)
     , MaterialFlags(EMaterialFlags::None)
 {
     for (int32& Texture : Textures)

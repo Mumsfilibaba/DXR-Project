@@ -612,7 +612,9 @@ def Scope "Looks"
             TEST_EXPECT(HasWarning(Scene, TEXT("translucency")));
 
             const FImportMaterial& PlainMaterial = Scene.Materials[Plain];
-            TEST_EXPECT(IsNear(PlainMaterial.Diffuse.X, 0.5f) && IsNear(PlainMaterial.Roughness, 0.75f) && PlainMaterial.bAlphaBlend && IsNear(PlainMaterial.Opacity, 0.5f));
+            // A constant opacity of 0.5 without a threshold passes half the light through, as Blender reads a preview surface
+            TEST_EXPECT(IsNear(PlainMaterial.Diffuse.X, 0.5f) && IsNear(PlainMaterial.Roughness, 0.75f) && !PlainMaterial.bAlphaBlend && IsNear(PlainMaterial.Opacity, 1.0f));
+            TEST_EXPECT(IsNear(PlainMaterial.Transmission, 0.5f) && IsNear(PlainMaterial.IndexOfRefraction, 1.5f));
         }
 
         // The world's binding is stronger than its descendants', so Forced takes Plain

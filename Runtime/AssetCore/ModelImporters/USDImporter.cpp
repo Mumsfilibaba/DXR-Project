@@ -5304,8 +5304,10 @@ private:
             }
         }
 
-        // Opacity: alpha-tested above opacityThreshold, and blended below 1 without one
+        // Opacity: alpha-tested above opacityThreshold; without one a texture's is blended, and a constant below 1 is light passing through,
+        // refracted by ior, as Blender reads a preview surface
         const double Threshold = Number(Input(TEXT("opacityThreshold")), 0.0);
+        Material.IndexOfRefraction = static_cast<float>(Number(Input(TEXT("ior")), 1.5));
         FUSDTextureInput OpacityTexture;
         bool bOpacity = false;
         if (GetTextureInput(Input(TEXT("opacity")), OpacityTexture, OutCoordinates, Material.Name))
@@ -5334,6 +5336,11 @@ private:
         {
             Material.MaterialFlags |= EMaterialFlags::EnableAlpha;
             Material.Opacity       *= static_cast<float>(0.5 / Threshold);
+        }
+        else if (bOpacity && Material.Textures[EMaterialTexture::AlphaMask] < 0 && !Material.Routes[EMaterialScalar::Opacity].IsRouted())
+        {
+            Material.Transmission = 1.0f - Material.Opacity;
+            Material.Opacity      = 1.0f;
         }
         else if (bOpacity)
         {

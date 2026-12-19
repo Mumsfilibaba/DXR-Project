@@ -25,7 +25,10 @@ static constexpr const CHAR_T* InstanceFolder  = TEXT("Instances/");
 static constexpr const CHAR_T* AnimationFolder = TEXT("Animations/");
 static constexpr const CHAR_T* GeometryCacheFolder = TEXT("GeometryCaches/");
 
-static constexpr EMaterialFlags ImportedMaterialFlags = EMaterialFlags::EnableHeight | EMaterialFlags::EnableAlpha | EMaterialFlags::EnableNormalMapping | EMaterialFlags::NormalMapPositiveY | EMaterialFlags::DoubleSided | EMaterialFlags::ForceForwardPass;
+static constexpr EMaterialFlags ImportedMaterialFlags = EMaterialFlags::EnableHeight | EMaterialFlags::EnableAlpha | EMaterialFlags::EnableNormalMapping | EMaterialFlags::NormalMapPositiveY | EMaterialFlags::DoubleSided | EMaterialFlags::ForceForwardPass | EMaterialFlags::Translucent | EMaterialFlags::EnableRefraction;
+
+// The most of an opacity texture that may be partly transparent for the Auto blend mode to make its material a mask
+static constexpr float MaskPartialAlpha = 0.25f;
 
 // How much of a constant-topology cache's frames the weld pass keeps for the write pass, which reads the rest again
 static constexpr int64 KeptCacheFramesBudget = int64(1) << 30;
@@ -346,6 +349,21 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         Settings.MaxTextureResolution = static_cast<int32>(Resolution);
     }
 
+    if (const FJsonValue* BlendMode = Value.IsObject() ? Value.Find(TEXT("BlendMode")) : nullptr)
+    {
+        FString Name;
+        const bool bAuto        = BlendMode->TryGetString(Name) && Name.Equals(TEXT("Auto"), EStringCaseType::NoCase);
+        const bool bMask        = Name.Equals(TEXT("Mask"), EStringCaseType::NoCase);
+        const bool bTranslucent = Name.Equals(TEXT("Translucent"), EStringCaseType::NoCase);
+        if (!bAuto && !bMask && !bTranslucent)
+        {
+            OutError = FString(TEXT("BlendMode isn't Auto, Mask or Translucent"));
+            return false;
+        }
+
+        Settings.BlendMode = bMask ? EModelBlendMode::Mask : bTranslucent ? EModelBlendMode::Translucent : EModelBlendMode::Auto;
+    }
+
     if (!ReadBool(Value, TEXT("BlendAsMask"), Settings.bBlendAsMask, OutError))
     {
         return false;
@@ -404,6 +422,7 @@ FJsonValue FModelAssetFactory::WriteSettings(const FModelImportSettings& Setting
     Value.AddMember(TEXT("SubdivisionCages"), FJsonValue(Settings.bSubdivisionCages));
     Value.AddMember(TEXT("CompressTextures"), FJsonValue(Settings.bCompressTextures));
     Value.AddMember(TEXT("MaxTextureResolution"), FJsonValue(Settings.MaxTextureResolution));
+    Value.AddMember(TEXT("BlendMode"), FJsonValue(Settings.BlendMode == EModelBlendMode::Mask ? TEXT("Mask") : Settings.BlendMode == EModelBlendMode::Translucent ? TEXT("Translucent") : TEXT("Auto")));
     Value.AddMember(TEXT("BlendAsMask"), FJsonValue(Settings.bBlendAsMask));
     Value.AddMember(TEXT("BlendMaskCutoff"), FJsonValue(double(Settings.BlendMaskCutoff)));
     return Value;
@@ -783,6 +802,21 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         }
     }
 
+    // The channel each texture gives a blended material's opacity, which its build measures for the Auto blend mode
+    const bool    bMeasureAlpha = !Settings.bBlendAsMask && Settings.BlendMode == EModelBlendMode::Auto;
+    TArray<int32> AlphaChannels;
+    AlphaChannels.Reset(Scene.Textures.Size(), -1);
+    for (int32 MaterialIndex = 0; bMeasureAlpha && MaterialIndex < Scene.Materials.Size(); ++MaterialIndex)
+    {
+        const FImportMaterial&      Source = Scene.Materials[MaterialIndex];
+        const FMaterialSourceRoute& Route  = Source.Routes[EMaterialScalar::Opacity];
+        const int32                 Index  = Route.IsRouted() ? Source.Textures[Route.Texture] : -1;
+        if (UsedMaterials[MaterialIndex] && Source.bAlphaBlend && Index >= 0 && AlphaChannels[Index] < 0)
+        {
+            AlphaChannels[Index] = static_cast<int32>(Route.Channel);
+        }
+    }
+
     TArray<int32>            JobTextures;
     TArray<FTextureBuildJob> Jobs;
 
@@ -802,18 +836,22 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         FTextureBuildJob& Job = Jobs.Emplace();
         Job.SourcePath  = Scene.Textures[TextureIndex].SourcePath;
         Job.SourceBytes = Scene.Textures[TextureIndex].EmbeddedData;
-        Job.Settings    = FTextureAssetFactory::WriteSettings(TextureSettings);
+        Job.Settings     = FTextureAssetFactory::WriteSettings(TextureSettings);
+        Job.AlphaChannel = AlphaChannels[TextureIndex];
         JobTextures.Add(TextureIndex);
     }
 
     // Each texture becomes an asset as soon as it's built, and is written then, so the payloads don't wait for the rest
     TArray<FAssetRef> TextureRefs;
+    TArray<float>     PartialAlphas;
     TextureRefs.Resize(Scene.Textures.Size());
+    PartialAlphas.Reset(Scene.Textures.Size(), -1.0f);
     {
         TRACE_SCOPE(TEXT("Model: textures"));
         TextureFactory->BuildTextures(Jobs, [&](int32 JobIndex)
         {
             FTextureBuildJob& Job = Jobs[JobIndex];
+            PartialAlphas[JobTextures[JobIndex]] = Job.PartialAlpha;
             if (!Job.Error.IsEmpty())
             {
                 Context.AddWarning(FString::Printf(TEXT("A texture is left out: %s"), *Job.Error));
@@ -856,15 +894,36 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Material.EmissiveColor         = FFloatColor(Source.EmissiveColor.X, Source.EmissiveColor.Y, Source.EmissiveColor.Z, 1.0f);
         Material.EmissiveIntensity     = Source.EmissiveIntensity;
 
-        // The alpha test passes where the opacity times its factor reaches 0.5, so a cutoff c scales the factor by 0.5 / c
-        if (Source.bAlphaBlend && Settings.bBlendAsMask)
+        // Light passing through is a translucent surface refracting the sky behind it by what it doesn't cover; a transmission texture
+        // routes opacity inverted, so its factor stays
+        Material.Info.IndexOfRefraction = Source.IndexOfRefraction;
+        if (Source.Transmission > 0.0f)
         {
-            Material.Info.MaterialFlags |= EMaterialFlags::EnableAlpha;
-            Material.Info.Opacity       *= 0.5f / Settings.BlendMaskCutoff;
+            const FMaterialSourceRoute& Route = Source.Routes[EMaterialScalar::Opacity];
+            Material.Info.MaterialFlags      |= EMaterialFlags::Translucent | EMaterialFlags::EnableRefraction;
+            Material.Info.RefractionStrength  = 1.0f;
+            Material.Info.Opacity            *= Route.IsRouted() && Route.Texture == EMaterialTexture::Transmission ? 1.0f : 1.0f - Source.Transmission;
         }
         else if (Source.bAlphaBlend)
         {
-            Context.AddWarning(FString::Printf(TEXT("'%s' blends with its opacity, which the engine doesn't import, so it's opaque"), *Source.Name));
+            // Auto makes a mask of an opacity texture mostly clear or solid, or one whose alpha wasn't measured, at a factor of 1, and blends
+            // the rest
+            const FMaterialSourceRoute& Route   = Source.Routes[EMaterialScalar::Opacity];
+            const int32                 Texture = Route.IsRouted() ? Source.Textures[Route.Texture] : -1;
+            const float                 Partial = Texture >= 0 ? PartialAlphas[Texture] : 1.0f;
+            const bool bClean = Partial <= MaskPartialAlpha && Source.Opacity >= 1.0f;
+            const bool bMask  = Settings.bBlendAsMask || Settings.BlendMode == EModelBlendMode::Mask || (Settings.BlendMode == EModelBlendMode::Auto && bClean);
+
+            // The alpha test passes where the opacity times its factor reaches 0.5, so a cutoff c scales the factor by 0.5 / c
+            if (bMask)
+            {
+                Material.Info.MaterialFlags |= EMaterialFlags::EnableAlpha;
+                Material.Info.Opacity       *= 0.5f / Settings.BlendMaskCutoff;
+            }
+            else
+            {
+                Material.Info.MaterialFlags |= EMaterialFlags::Translucent;
+            }
         }
 
         EMaterialTextureSlot::Type SourceSlots[EMaterialTexture::Count];
@@ -950,8 +1009,9 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             Material.Info.Routes[Scalar] = (Slot < EMaterialTextureSlot::Count) ? FMaterialTextureRoute(Slot, Route.Channel, Route.bInvert) : FMaterialTextureRoute();
         }
 
+        // An opacity of a texture of its own is alpha-tested, unless the surface blends with it
         const FMaterialTextureRoute& OpacityRoute = Material.Info.Routes[EMaterialScalar::Opacity];
-        if (OpacityRoute.IsRouted() && OpacityRoute.Slot != EMaterialTextureSlot::BaseColor)
+        if (OpacityRoute.IsRouted() && OpacityRoute.Slot != EMaterialTextureSlot::BaseColor && !IsEnumFlagSet(Material.Info.MaterialFlags, EMaterialFlags::Translucent))
         {
             Material.Info.MaterialFlags |= EMaterialFlags::EnableAlpha;
         }

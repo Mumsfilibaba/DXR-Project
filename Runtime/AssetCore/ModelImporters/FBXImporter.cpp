@@ -28,6 +28,8 @@ static constexpr FFBXTextureSlot TextureSlots[] =
     { TEXT("SpecularColor"), EMaterialTexture::Specular },
     { TEXT("EmissiveColor"), EMaterialTexture::Emissive },
     { TEXT("AmbientColor"),  EMaterialTexture::AmbientOcclusion },
+    { TEXT("TransparentColor"),   EMaterialTexture::AlphaMask },
+    { TEXT("TransparencyFactor"), EMaterialTexture::AlphaMask },
 };
 
 static FString ExtractPath(const FString& FullFilePath)
@@ -147,11 +149,15 @@ private:
         double Diffuse[3]        = { 1.0, 1.0, 1.0 };
         double Emissive[3]       = { 0.0, 0.0, 0.0 };
         double LegacyEmissive[3] = { 0.0, 0.0, 0.0 };
+        double Transparent[3]    = { 0.0, 0.0, 0.0 };
         double EmissiveFactor    = 1.0;
+        double Transparency      = 0.0;
+        double Opacity           = -1.0;
         bool   bEmissiveColor    = false;
         for (const FFBXPropertyValue& Property : Object.Properties)
         {
-            double* Target = Property.Name == TEXT("DiffuseColor") ? Diffuse : Property.Name == TEXT("EmissiveColor") ? Emissive : Property.Name == TEXT("Emissive") ? LegacyEmissive : nullptr;
+            double* Target = Property.Name == TEXT("DiffuseColor") ? Diffuse : Property.Name == TEXT("EmissiveColor") ? Emissive : Property.Name == TEXT("Emissive") ? LegacyEmissive :
+                             Property.Name == TEXT("TransparentColor") ? Transparent : nullptr;
             if (Target && Property.NumValues >= 3)
             {
                 for (int32 Channel = 0; Channel < 3; ++Channel)
@@ -161,10 +167,32 @@ private:
 
                 bEmissiveColor = bEmissiveColor || Target == Emissive;
             }
-            else if (Property.Name == TEXT("EmissiveFactor") && Property.NumValues >= 1)
+            else if (Property.NumValues >= 1 && (Property.Name == TEXT("EmissiveFactor") || Property.Name == TEXT("TransparencyFactor") || Property.Name == TEXT("Opacity")))
             {
-                EmissiveFactor = Source.GetValueNumber(Property, 0);
+                double& Value = Property.Name == TEXT("EmissiveFactor") ? EmissiveFactor : Property.Name == TEXT("TransparencyFactor") ? Transparency : Opacity;
+                Value = Source.GetValueNumber(Property, 0);
             }
+        }
+
+        // Alpha as Blender and Unity read it: 1 - TransparencyFactor, or where that's 0 or 1, Opacity, or else 1 - TransparentColor's red. A
+        // transparency texture blends: the base colour's own alpha where it's the same image, else its red
+        double Alpha = 1.0 - Transparency;
+        if (Alpha == 0.0 || Alpha == 1.0)
+        {
+            Alpha = Opacity >= 0.0 ? Opacity : 1.0 - Transparent[0];
+        }
+
+        const int32 AlphaTexture = Data.Textures[EMaterialTexture::AlphaMask];
+        Data.Opacity     = static_cast<float>(Math::Clamp(Alpha, 0.0, 1.0));
+        Data.bAlphaBlend = Data.Opacity < 1.0f || AlphaTexture >= 0;
+        if (AlphaTexture >= 0 && AlphaTexture == Data.Textures[EMaterialTexture::Diffuse])
+        {
+            Data.Textures[EMaterialTexture::AlphaMask] = -1;
+            Data.Routes[EMaterialScalar::Opacity]      = FMaterialSourceRoute(EMaterialTexture::Diffuse, ETextureChannel::A);
+        }
+        else if (AlphaTexture >= 0)
+        {
+            Data.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute(EMaterialTexture::AlphaMask, ETextureChannel::R);
         }
 
         const double* Emission = bEmissiveColor ? Emissive : LegacyEmissive;

@@ -154,10 +154,21 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         MaterialData.Routes[EMaterialScalar::Roughness] = FMaterialSourceRoute(EMaterialTexture::Roughness, ETextureChannel::R);
         MaterialData.Routes[EMaterialScalar::Metallic]  = FMaterialSourceRoute(EMaterialTexture::Metallic, ETextureChannel::R);
 
-        if (MaterialData.Textures[EMaterialTexture::AlphaMask] >= 0)
+        // d, or 1 - Tr, and map_d blend; the blend mode decides whether a map's material is a mask. A map_d that's the base colour's image is
+        // its alpha, and one of its own its red, as a grayscale mask is. Ni is the index of refraction
+        if (MaterialData.Textures[EMaterialTexture::AlphaMask] >= 0 && MaterialData.Textures[EMaterialTexture::AlphaMask] == MaterialData.Textures[EMaterialTexture::Diffuse])
+        {
+            MaterialData.Textures[EMaterialTexture::AlphaMask] = -1;
+            MaterialData.Routes[EMaterialScalar::Opacity]      = FMaterialSourceRoute(EMaterialTexture::Diffuse, ETextureChannel::A);
+        }
+        else if (MaterialData.Textures[EMaterialTexture::AlphaMask] >= 0)
         {
             MaterialData.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute(EMaterialTexture::AlphaMask, ETextureChannel::R);
         }
+
+        MaterialData.Opacity           = Math::Clamp(static_cast<float>(Mat.dissolve), 0.0f, 1.0f);
+        MaterialData.bAlphaBlend       = MaterialData.Opacity < 1.0f || Mat.alpha_texname.size() > 0;
+        MaterialData.IndexOfRefraction = Mat.ior > 0.0f ? static_cast<float>(Mat.ior) : 1.5f;
 
         MaterialData.Diffuse       = FVector3(Mat.diffuse[0], Mat.diffuse[1], Mat.diffuse[2]);
         MaterialData.Metallic      = Mat.ambient[0];

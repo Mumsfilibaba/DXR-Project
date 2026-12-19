@@ -4,6 +4,18 @@
 #include "AssetCore/IModelImporter.h"
 #include "AssetCore/ImportScene.h"
 
+enum class EModelBlendMode : uint8
+{
+    /** @brief A mask where the opacity's texture is mostly clear or solid, and translucent where it isn't or the opacity has no texture */
+    Auto = 0,
+
+    /** @brief Alpha-tested at BlendMaskCutoff */
+    Mask = 1,
+
+    /** @brief Alpha-blended in the forward pass */
+    Translucent = 2,
+};
+
 enum class EModelImportMode : uint8
 {
     /** @brief A mesh asset for each mesh the selected nodes place, in its own space, with the first such node's materials as its defaults */
@@ -47,9 +59,10 @@ struct FModelImportSettings
     /** @brief The largest width or height a texture keeps, or 0 for its source's size */
     int32 MaxTextureResolution = 0;
 
-    /** @brief Alpha-test the materials the source alpha-blends, which the engine can't import blended, at BlendMaskCutoff; otherwise they're opaque */
-    bool  bBlendAsMask    = true;
-    float BlendMaskCutoff = 0.5f;
+    /** @brief How the materials the source alpha-blends are imported; BlendAsMask, kept from before, makes them masks whatever BlendMode says */
+    EModelBlendMode BlendMode       = EModelBlendMode::Auto;
+    bool            bBlendAsMask    = false;
+    float           BlendMaskCutoff = 0.5f;
 };
 
 class ASSETCORE_API FModelAssetFactory final : public IAssetFactory

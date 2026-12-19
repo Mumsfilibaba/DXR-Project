@@ -20,6 +20,8 @@ struct EMaterialTexture
 
         /** @brief Light let through a thin surface such as a leaf, kept in the material's reserved slot until the renderer takes it */
         Translucency,
+        /** @brief How much light passes through, refracted, as glTF's transmission texture; opacity reads it inverted */
+        Transmission,
         Count
     };
 };
@@ -89,6 +91,9 @@ struct FImportMaterial
     /** @brief Light the surface gives off: the colour, linear, times the intensity, times the emissive texture where it has one */
     FVector3             EmissiveColor;
     float                EmissiveIntensity;
+    /** @brief How much light passes through the surface, refracted by IndexOfRefraction, from 0 to 1; a transmission texture's route is opacity's */
+    float                Transmission;
+    float                IndexOfRefraction;
 
     EMaterialFlags       MaterialFlags;
 

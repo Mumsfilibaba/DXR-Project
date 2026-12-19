@@ -890,24 +890,25 @@ struct FMaterialXSurfaceInputs
     const CHAR_T* EmissionColor;
     float         EmissionColorDefault;
     const CHAR_T* Transmission;
+    const CHAR_T* IndexOfRefraction;
 };
 
 static const FMaterialXSurfaceInputs SurfaceInputs[] =
 {
     { TEXT("standard_surface"), TEXT("base_color"), 0.8f, TEXT("base"), TEXT("specular_roughness"), 0.2f, TEXT("metalness"), 0.0f, TEXT("normal"), nullptr,
-      TEXT("opacity"), TEXT("emission"), 0.0f, TEXT("emission_color"), 1.0f, TEXT("transmission") },
+      TEXT("opacity"), TEXT("emission"), 0.0f, TEXT("emission_color"), 1.0f, TEXT("transmission"), TEXT("specular_IOR") },
     { TEXT("open_pbr_surface"), TEXT("base_color"), 0.8f, TEXT("base_weight"), TEXT("specular_roughness"), 0.3f, TEXT("base_metalness"), 0.0f, TEXT("geometry_normal"),
-      nullptr, TEXT("geometry_opacity"), TEXT("emission_luminance"), 0.0f, TEXT("emission_color"), 1.0f, TEXT("transmission_weight") },
+      nullptr, TEXT("geometry_opacity"), TEXT("emission_luminance"), 0.0f, TEXT("emission_color"), 1.0f, TEXT("transmission_weight"), TEXT("specular_ior") },
     { TEXT("gltf_pbr"), TEXT("base_color"), 1.0f, nullptr, TEXT("roughness"), 1.0f, TEXT("metallic"), 1.0f, TEXT("normal"), TEXT("occlusion"), TEXT("alpha"),
-      TEXT("emissive_strength"), 1.0f, TEXT("emissive"), 0.0f, TEXT("transmission") },
+      TEXT("emissive_strength"), 1.0f, TEXT("emissive"), 0.0f, TEXT("transmission"), TEXT("ior") },
     { TEXT("UsdPreviewSurface"), TEXT("diffuseColor"), 0.18f, nullptr, TEXT("roughness"), 0.5f, TEXT("metallic"), 0.0f, TEXT("normal"), TEXT("occlusion"),
-      TEXT("opacity"), nullptr, 1.0f, TEXT("emissiveColor"), 0.0f, nullptr },
+      TEXT("opacity"), nullptr, 1.0f, TEXT("emissiveColor"), 0.0f, nullptr, TEXT("ior") },
     { TEXT("disney_principled"), TEXT("baseColor"), 0.16f, nullptr, TEXT("roughness"), 0.5f, TEXT("metallic"), 0.0f, nullptr, nullptr, nullptr, nullptr, 0.0f,
-      nullptr, 0.0f, TEXT("specTrans") },
+      nullptr, 0.0f, TEXT("specTrans"), TEXT("ior") },
 
     // An unlit surface is read as a lit one of its emission colour, rough and not metallic
     { TEXT("surface_unlit"), TEXT("emission_color"), 1.0f, TEXT("emission"), nullptr, 1.0f, nullptr, 0.0f, nullptr, nullptr, TEXT("opacity"), nullptr, 0.0f,
-      nullptr, 0.0f, TEXT("transmission") },
+      nullptr, 0.0f, TEXT("transmission"), nullptr },
 };
 
 // Spaces whose textures are stored with the sRGB curve or a display gamma, which the engine decodes as sRGB
@@ -1014,11 +1015,7 @@ public:
 
         if (Inputs.Transmission)
         {
-            const FMaterialXSymbol Transmission = Reduce(Shader, Inputs.Transmission);
-            if (Transmission.Kind == EMaterialXSymbolKind::Texture || (Transmission.Kind == EMaterialXSymbolKind::Constant && Transmission.Bias[0] > 0.0f))
-            {
-                Textures.AddWarning(FString::Printf(TEXT("'%s' transmits light, which the import reads as opaque"), *Material.Name));
-            }
+            ConvertTransmission(Shader, Inputs);
         }
 
         if (bPreviewSurface)
@@ -1219,6 +1216,44 @@ private:
         else if (bOpacity)
         {
             Material.bAlphaBlend = true;
+        }
+    }
+
+    // Light passing through, refracted by the surface's index: a constant weight, or a texture's channel that opacity reads inverted, its scale
+    // read as 1 with a warning when it isn't
+    void ConvertTransmission(const FMaterialXElement& Shader, const FMaterialXSurfaceInputs& Inputs)
+    {
+        if (Inputs.IndexOfRefraction)
+        {
+            const FMaterialXSymbol Index = Reduce(Shader, Inputs.IndexOfRefraction);
+            if (Index.Kind == EMaterialXSymbolKind::Constant)
+            {
+                Material.IndexOfRefraction = Index.Bias[0];
+            }
+            else if (Index.Kind != EMaterialXSymbolKind::Unset)
+            {
+                Warn(Index, Inputs.IndexOfRefraction);
+            }
+        }
+
+        const FMaterialXSymbol Transmission = Reduce(Shader, Inputs.Transmission);
+        if (Transmission.Kind == EMaterialXSymbolKind::Constant)
+        {
+            Material.Transmission = Math::Clamp(Transmission.Bias[0], 0.0f, 1.0f);
+        }
+        else if (Transmission.Kind == EMaterialXSymbolKind::Texture && Transmission.Bias[0] == 0.0f)
+        {
+            Material.Transmission = 1.0f;
+            Material.Textures[EMaterialTexture::Transmission] = AddTexture(EMaterialTexture::Transmission, Transmission, true);
+            Material.Routes[EMaterialScalar::Opacity]         = FMaterialSourceRoute(EMaterialTexture::Transmission, ToChannel(Transmission.Channels[0]), true);
+            if (Transmission.Scale[0] != 1.0f)
+            {
+                Textures.AddWarning(FString::Printf(TEXT("'%s' scales its transmission texture by %g, which the import reads as 1"), *Material.Name, Transmission.Scale[0]));
+            }
+        }
+        else if (Transmission.Kind != EMaterialXSymbolKind::Unset)
+        {
+            Warn(Transmission, Inputs.Transmission);
         }
     }
 

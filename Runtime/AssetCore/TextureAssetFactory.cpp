@@ -1114,6 +1114,21 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         return false;
     }
 
+    // How much of the channel an opacity reads is neither nearly clear nor nearly solid, for a model telling a mask from a blend
+    if (Job.AlphaChannel >= 0 && Job.AlphaChannel < 4 && !bKeepBlocks && !Levels.IsEmpty())
+    {
+        const FImageLevel& Level   = Levels[0];
+        const int64        Texels  = int64(Level.Width) * Level.Height;
+        int64              Partial = 0;
+        for (int64 Texel = 0; Texel < Texels; ++Texel)
+        {
+            const float Value = Level.Colors.IsEmpty() ? Level.Pixels[Texel * 4 + Job.AlphaChannel] / 255.0f : Level.Colors[Texel * 4 + Job.AlphaChannel];
+            Partial += Value > 0.1f && Value < 0.9f ? 1 : 0;
+        }
+
+        Job.PartialAlpha = Texels > 0 ? static_cast<float>(double(Partial) / double(Texels)) : -1.0f;
+    }
+
     // A normal map whose two channels are red and green gets its z before its mips are made
     if (Settings.Usage == ETextureUsage::Normal && !bKeepBlocks && Channels == 2 && bRedGreen)
     {

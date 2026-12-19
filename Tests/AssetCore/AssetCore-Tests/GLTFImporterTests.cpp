@@ -438,19 +438,24 @@ bool GLTFImporter_Test()
         FMaterialAssetData Glass;
         FString            Error;
         TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/Lamp/Materials/Glass.dxrmaterial"), Glass, Error));
-        TEST_EXPECT(IsEnumFlagSet(Glass.Info.MaterialFlags, EMaterialFlags::EnableAlpha) && IsNear(Glass.Info.Opacity, 0.5f));
+        // Its factor of 0.5 blends it under the Auto blend mode, whatever its texture's alpha
+        TEST_EXPECT(IsEnumFlagSet(Glass.Info.MaterialFlags, EMaterialFlags::Translucent) && !IsEnumFlagSet(Glass.Info.MaterialFlags, EMaterialFlags::EnableAlpha) && IsNear(Glass.Info.Opacity, 0.5f));
         TEST_EXPECT(Glass.Info.Routes[EMaterialScalar::Opacity].Slot == EMaterialTextureSlot::BaseColor && Glass.Info.Routes[EMaterialScalar::Opacity].Channel == ETextureChannel::A);
+        TEST_EXPECT(GetWarningsBesidesCompression(Result.Warnings).IsEmpty());
 
-        FAssetImportOptions Options;
-        Options.Settings = FJsonValue::MakeObject();
-        Options.Settings.AddMember(TEXT("BlendAsMask"), FJsonValue(false));
+        // BlendAsMask, kept from before, and the Mask blend mode alpha-test it at the cutoff instead
+        for (const CHAR_T* Setting : { TEXT("BlendAsMask"), TEXT("BlendMode") })
+        {
+            FAssetImportOptions Options;
+            Options.Settings = FJsonValue::MakeObject();
+            Options.Settings.AddMember(Setting, FString(Setting) == TEXT("BlendAsMask") ? FJsonValue(true) : FJsonValue(TEXT("Mask")));
 
-        const FAssetImportResult Opaque = AssetImporter.ImportFile(Root + TEXT("/Lamp/lamp.glb"), TEXT("/Project/LampOpaque"), Options);
-        TEST_EXPECT(Opaque.Error == EAssetImportError::None);
-        const TArray<FString> OpaqueWarnings = GetWarningsBesidesCompression(Opaque.Warnings);
-        TEST_EXPECT(OpaqueWarnings.Size() == 1 && OpaqueWarnings[0].Contains(TEXT("blends")));
-        TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/LampOpaque/Materials/Glass.dxrmaterial"), Glass, Error));
-        TEST_EXPECT(!IsEnumFlagSet(Glass.Info.MaterialFlags, EMaterialFlags::EnableAlpha));
+            const FString            Folder = FString(TEXT("/Project/Lamp")) + Setting;
+            const FAssetImportResult Masked = AssetImporter.ImportFile(Root + TEXT("/Lamp/lamp.glb"), Folder, Options);
+            TEST_EXPECT(Masked.Error == EAssetImportError::None);
+            TEST_EXPECT(MaterialAssets::LoadFromFile(Content + FString(TEXT("/Lamp")) + Setting + TEXT("/Materials/Glass.dxrmaterial"), Glass, Error));
+            TEST_EXPECT(IsEnumFlagSet(Glass.Info.MaterialFlags, EMaterialFlags::EnableAlpha) && !IsEnumFlagSet(Glass.Info.MaterialFlags, EMaterialFlags::Translucent) && IsNear(Glass.Info.Opacity, 0.5f));
+        }
 
         TArray<FString> Companions;
         ModelFactory->GetCompanionFiles(Root + TEXT("/Plant/plant.gltf"), Companions);

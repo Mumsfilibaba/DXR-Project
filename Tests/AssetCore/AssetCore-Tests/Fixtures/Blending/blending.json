@@ -1,0 +1,120 @@
+{
+ "files": [
+  {
+   "file": "blending.obj",
+   "materials": {
+    "Glass": {
+     "alpha": 1.0,
+     "alpha_textured": false,
+     "transmission": 0.0,
+     "ior": 1.45
+    },
+    "Leaf": {
+     "alpha": 1.0,
+     "alpha_textured": true,
+     "transmission": 0.0,
+     "ior": 1.5
+    },
+    "Smoke": {
+     "alpha": 1.0,
+     "alpha_textured": true,
+     "transmission": 0.0,
+     "ior": 1.5
+    },
+    "Veil": {
+     "alpha": 0.5,
+     "alpha_textured": false,
+     "transmission": 0.0,
+     "ior": 1.5
+    }
+   }
+  },
+  {
+   "file": "blending.fbx",
+   "materials": {
+    "Glass": {
+     "alpha": 1.0,
+     "alpha_textured": false,
+     "transmission": 0.0,
+     "ior": 1.5
+    },
+    "Leaf": {
+     "alpha": 1.0,
+     "alpha_textured": true,
+     "transmission": 0.0,
+     "ior": 1.5
+    },
+    "Smoke": {
+     "alpha": 1.0,
+     "alpha_textured": true,
+     "transmission": 0.0,
+     "ior": 1.5
+    },
+    "Veil": {
+     "alpha": 0.5,
+     "alpha_textured": false,
+     "transmission": 0.0,
+     "ior": 1.5
+    }
+   }
+  },
+  {
+   "file": "blending.glb",
+   "materials": {
+    "Glass": {
+     "alpha": 1.0,
+     "alpha_textured": false,
+     "transmission": 1.0,
+     "ior": 1.45
+    },
+    "Leaf": {
+     "alpha": 1.0,
+     "alpha_textured": true,
+     "transmission": 0.0,
+     "ior": 1.5
+    },
+    "Smoke": {
+     "alpha": 1.0,
+     "alpha_textured": true,
+     "transmission": 0.0,
+     "ior": 1.5
+    },
+    "Veil": {
+     "alpha": 0.5,
+     "alpha_textured": false,
+     "transmission": 0.0,
+     "ior": 1.5
+    }
+   }
+  },
+  {
+   "file": "blending.usda",
+   "materials": {
+    "Glass": {
+     "alpha": 1.0,
+     "alpha_textured": false,
+     "transmission": 1.0,
+     "ior": 1.45
+    },
+    "Leaf": {
+     "alpha": 1.0,
+     "alpha_textured": true,
+     "transmission": 0.0,
+     "ior": 1.5
+    },
+    "Smoke": {
+     "alpha": 1.0,
+     "alpha_textured": true,
+     "transmission": 0.0,
+     "ior": 1.5
+    },
+    "Veil": {
+     "alpha": 1.0,
+     "alpha_textured": false,
+     "transmission": 0.0,
+     "ior": 1.5
+    }
+   }
+  }
+ ]
+}
