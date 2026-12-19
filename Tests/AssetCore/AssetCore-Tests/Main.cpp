@@ -103,6 +103,7 @@ static int32 RunAssetCoreTests()
     if (CommandLine::FindOption(TEXT("LargeFiles")))
     {
         RUN_TEST(TEXT("AssetFileLarge"), AssetFileLarge_Test());
+        RUN_TEST(TEXT("PanoramaLarge"), PanoramaLarge_Test());
     }
 
     FTaskGraph::Release();

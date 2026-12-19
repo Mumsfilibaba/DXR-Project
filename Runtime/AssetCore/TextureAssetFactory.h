@@ -58,11 +58,21 @@ struct FTextureBuildJob
     /** @brief Build an environment's panorama: an OpenEXR cube map's faces are unwrapped into latitude-longitude */
     bool bPanorama = false;
 
+    /** @brief For a panorama, the width it's shrunk to as it's decoded, keeping its shape, when it's wider; 0 keeps it as it is */
+    int32 PanoramaWidth = 0;
+
     /** @brief A channel, 0 to 3, whose share of texels between 0.1 and 0.9 is measured from the decoded image into PartialAlpha, or -1 for none */
     int32 AlphaChannel = -1;
 
     /** @brief The share AlphaChannel asks for, from 0 to 1, or -1 when it wasn't measured, as for a DDS whose blocks are kept */
     float PartialAlpha = -1.0f;
+
+    /** @brief The size of the picture decoded, a cube map's once unwrapped into a panorama, before mips are dropped or a panorama shrunk */
+    int32 SourceWidth  = 0;
+    int32 SourceHeight = 0;
+
+    /** @brief What the import should warn of, each naming the source */
+    TArray<FString> Warnings;
 
     /** @brief Why it failed, naming the source, or empty when it succeeded */
     FString Error;

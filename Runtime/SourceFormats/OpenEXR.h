@@ -244,6 +244,9 @@ struct SOURCEFORMATS_API OpenEXR
      */
     NODISCARD static FMatrix3 GetRec709Matrix(const FEXRHeader& Header);
 
+    /** @return Returns the matrix that turns colours in these primaries, as row vectors, into CIE XYZ with Y 1 for their white */
+    NODISCARD static FMatrix3 GetRGBToXYZ(const FEXRChromaticities& Chromaticities);
+
     /** @return Returns the channel's index, or -1 when the image has none of that name */
     NODISCARD static int32 FindChannel(const FEXRImage& Image, const FString& Name);
 

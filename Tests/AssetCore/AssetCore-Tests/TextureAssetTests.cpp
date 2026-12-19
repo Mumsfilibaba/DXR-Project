@@ -8,6 +8,7 @@
 #include <Core/Image/PngWriter.h>
 #include <Core/Math/Float.h>
 #include <Core/Math/Math.h>
+#include <Core/Memory/Memory.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/CriticalSection.h>
 #include <Core/Platform/PlatformFile.h>
@@ -201,6 +202,148 @@ static bool WriteHdr(const FString& Filename, int32 Width, int32 Height)
     return WriteBytes(Filename, Bytes);
 }
 
+// A Radiance picture of GetTexel(X, Y, OutTexel)'s texels, each scanline's components written as runs, or for a width run-length encoding
+// can't hold, each texel followed by markers repeating it, so banded pictures stay small
+template<typename GetTexelType>
+static bool WriteRadiance(const FString& Filename, int32 Width, int32 Height, const GetTexelType& GetTexel)
+{
+    const FString Header = FString::Printf(TEXT("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y %d +X %d\n"), Height, Width);
+
+    TArray<uint8> Bytes;
+    for (int32 Index = 0; Index < Header.Length(); ++Index)
+    {
+        Bytes.Add(static_cast<uint8>(Header[Index]));
+    }
+
+    TArray<uint8> Texels;
+    Texels.ResizeUninitialized(Width * 4);
+    for (int32 Y = 0; Y < Height; ++Y)
+    {
+        for (int32 X = 0; X < Width; ++X)
+        {
+            GetTexel(X, Y, &Texels[X * 4]);
+        }
+
+        if (Width < 8 || Width > 0x7FFF)
+        {
+            for (int32 X = 0; X < Width;)
+            {
+                Bytes.Append(&Texels[X * 4], 4);
+                int32 Repeats = 0;
+                while (X + 1 + Repeats < Width && Memory::Memcmp(&Texels[(X + 1 + Repeats) * 4], &Texels[X * 4], 4) == 0)
+                {
+                    ++Repeats;
+                }
+
+                for (int32 Count = Repeats; Count > 0; Count >>= 8)
+                {
+                    Bytes.Append({ 1, 1, 1, static_cast<uint8>(Count & 255) });
+                }
+
+                X += 1 + Repeats;
+            }
+
+            continue;
+        }
+
+        Bytes.Append({ 2, 2, static_cast<uint8>(Width >> 8), static_cast<uint8>(Width & 255) });
+        for (int32 Component = 0; Component < 4; ++Component)
+        {
+            for (int32 X = 0; X < Width;)
+            {
+                int32 Run = 1;
+                while (X + Run < Width && Run < 127 && Texels[(X + Run) * 4 + Component] == Texels[X * 4 + Component])
+                {
+                    ++Run;
+                }
+
+                Bytes.Append({ static_cast<uint8>(128 + Run), Texels[X * 4 + Component] });
+                X += Run;
+            }
+        }
+    }
+
+    return WriteBytes(Filename, Bytes);
+}
+
+// What a texel of a picture shrunk to Width by Height should be: the source's values, each weighted by how much of the texel's area it covers
+template<typename GetValueType>
+static double GetAreaAverage(int32 SourceWidth, int32 SourceHeight, int32 Width, int32 Height, int32 X, int32 Y, int32 Channel, const GetValueType& GetValue)
+{
+    const double ScaleX = double(SourceWidth) / double(Width);
+    const double ScaleY = double(SourceHeight) / double(Height);
+    const double Left   = X * ScaleX;
+    const double Right  = (X + 1) * ScaleX;
+    const double Top    = Y * ScaleY;
+    const double Bottom = (Y + 1) * ScaleY;
+
+    double Sum = 0.0;
+    for (int32 SourceY = static_cast<int32>(Top); SourceY < SourceHeight && SourceY < Bottom; ++SourceY)
+    {
+        for (int32 SourceX = static_cast<int32>(Left); SourceX < SourceWidth && SourceX < Right; ++SourceX)
+        {
+            const double Covered = (Math::Min(double(SourceX + 1), Right) - Math::Max(double(SourceX), Left)) * (Math::Min(double(SourceY + 1), Bottom) - Math::Max(double(SourceY), Top));
+            Sum += Covered * GetValue(SourceX, SourceY, Channel);
+        }
+    }
+
+    return Sum / (ScaleX * ScaleY);
+}
+
+// The panorama tests' picture: mantissas of 128 or more, exponent 129, so values from 1 to 2
+static void GetPanoramaTexel(int32 X, int32 Y, uint8* OutTexel)
+{
+    OutTexel[0] = static_cast<uint8>(128 + (X * 5 + Y * 3) % 128);
+    OutTexel[1] = static_cast<uint8>(128 + (X * X + Y) % 128);
+    OutTexel[2] = static_cast<uint8>(128 + (Y * 7) % 128);
+    OutTexel[3] = 129;
+}
+
+// A texel's value as the reader gives it: exponent 129 makes a mantissa M stand for M / 128, and alpha is 1
+template<void (*GetTexel)(int32, int32, uint8*)>
+static double GetTexelValue(int32 X, int32 Y, int32 Channel)
+{
+    uint8 Texel[4];
+    GetTexel(X, Y, Texel);
+    return Channel == 3 ? 1.0 : double(Texel[Channel]) / 128.0;
+}
+
+// The large panoramas' picture: bands 125 texels wide and 1250 tall, so each scanline is a few hundred runs
+static void GetBandedTexel(int32 X, int32 Y, uint8* OutTexel)
+{
+    const int32 Column = X / 125;
+    const int32 Row    = Y / 1250;
+    OutTexel[0] = static_cast<uint8>(128 + (Column * 37) % 128);
+    OutTexel[1] = static_cast<uint8>(128 + (Column * 11 + Row * 29) % 128);
+    OutTexel[2] = static_cast<uint8>(128 + (Row * 53) % 128);
+    OutTexel[3] = 129;
+}
+
+static bool BuildPanorama(const FString& SourcePath, int32 PanoramaWidth, FTextureAssetData& OutTexture, TArray<FString>* OutWarnings = nullptr)
+{
+    TArray<FTextureBuildJob> Jobs;
+    Jobs.Emplace().SourcePath = SourcePath;
+    Jobs[0].bPanorama     = true;
+    Jobs[0].PanoramaWidth = PanoramaWidth;
+
+    FTextureImportSettings Settings;
+    Settings.Usage         = ETextureUsage::HDR;
+    Settings.bSRGB         = false;
+    Settings.bCompress     = false;
+    Settings.bGenerateMips = false;
+    Jobs[0].Settings       = FTextureAssetFactory::WriteSettings(Settings);
+
+    FTextureAssetFactory Factory;
+    FString              Error;
+    const bool           bBuilt = Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, OutTexture, Error);
+    if (OutWarnings)
+    {
+        *OutWarnings = Jobs[0].Warnings;
+    }
+
+    return bBuilt && OutTexture.Mips.Size() == 1;
+}
+
 static TArray<uint8> MakeGradient(int32 Width, int32 Height)
 {
     TArray<uint8> Pixels;
@@ -274,6 +417,38 @@ static float ReadHalfFloat(const FTextureMip& Mip, int32 Index)
     FFloat16 Half;
     Half.Encoded = ReadHalf(Mip, Index);
     return Half.GetFloat();
+}
+
+// Every texel in every RowStep'th row, and the last, matches its area average within a half float's precision
+template<typename GetValueType>
+static bool MatchesShrunk(const FTextureMip& Mip, int32 SourceWidth, int32 SourceHeight, int32 RowStep, const GetValueType& GetValue)
+{
+    const auto MatchesRow = [&](int32 Y)
+    {
+        for (int32 X = 0; X < Mip.Width; ++X)
+        {
+            for (int32 Channel = 0; Channel < 4; ++Channel)
+            {
+                const double Expected = GetAreaAverage(SourceWidth, SourceHeight, Mip.Width, Mip.Height, X, Y, Channel, GetValue);
+                if (Math::Abs(double(ReadHalfFloat(Mip, (Y * Mip.Width + X) * 4 + Channel)) - Expected) > Math::Max(2.0e-3, Math::Abs(Expected) * 1.0e-3))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    };
+
+    for (int32 Y = 0; Y < Mip.Height; Y += RowStep)
+    {
+        if (!MatchesRow(Y))
+        {
+            return false;
+        }
+    }
+
+    return MatchesRow(Mip.Height - 1);
 }
 
 bool TextureAsset_Test()
@@ -896,6 +1071,109 @@ bool TextureAsset_Test()
         FString           Error;
         TEST_EXPECT(Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, Wide, Error));
         TEST_EXPECT(!Wide.Mips.IsEmpty() && Wide.Mips[0].Width == 8200 && Wide.Mips[0].Height == 1);
+    }
+
+    TEST_SECTION(TEXT("A panorama wider than its PanoramaWidth is shrunk to it as it's decoded, keeping its shape, each texel its area's average (3.20c)"));
+    {
+        TEST_EXPECT(WriteRadiance(Sources + TEXT("/Wide.hdr"), 256, 128, GetPanoramaTexel));
+        TEST_EXPECT(WriteRadiance(Sources + TEXT("/Uneven.hdr"), 250, 125, GetPanoramaTexel));
+
+        FTextureAssetData Texture;
+        TArray<FString>   Warnings;
+        TEST_EXPECT(BuildPanorama(Sources + TEXT("/Wide.hdr"), 64, Texture, &Warnings) && Texture.Mips[0].Width == 64 && Texture.Mips[0].Height == 32 && Warnings.IsEmpty());
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && MatchesShrunk(Texture.Mips[0], 256, 128, 1, GetTexelValue<GetPanoramaTexel>));
+
+        TEST_EXPECT(BuildPanorama(Sources + TEXT("/Uneven.hdr"), 64, Texture) && Texture.Mips[0].Width == 64 && Texture.Mips[0].Height == 32);
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && MatchesShrunk(Texture.Mips[0], 250, 125, 1, GetTexelValue<GetPanoramaTexel>));
+
+        // One no wider than PanoramaWidth is kept as it is
+        FTextureAssetData Kept;
+        FTextureAssetData Whole;
+        TEST_EXPECT(BuildPanorama(Sources + TEXT("/Wide.hdr"), 256, Kept) && BuildPanorama(Sources + TEXT("/Wide.hdr"), 0, Whole));
+        TEST_EXPECT(!Kept.Mips.IsEmpty() && !Whole.Mips.IsEmpty() && Kept.Mips[0].Width == 256 && Kept.Mips[0].Data == Whole.Mips[0].Data);
+    }
+
+    TEST_SECTION(TEXT("A panorama decoded whole first, such as a DDS or an OpenEXR, is shrunk the same way once it's decoded (3.20c)"));
+    {
+        // R32G32B32A32_FLOAT, 37 by 21, of values above 0, since a texture keeps none below
+        const auto GetValue = [](int32 X, int32 Y, int32 Channel)
+        {
+            return Channel == 3 ? 1.0 : double(float(X) * 0.375f + float(Y) * 0.125f + float(Channel) * 0.5f + 0.25f);
+        };
+
+        TArray<uint8> Payload;
+        for (int32 Y = 0; Y < 21; ++Y)
+        {
+            for (int32 X = 0; X < 37; ++X)
+            {
+                for (int32 Channel = 0; Channel < 4; ++Channel)
+                {
+                    const float Value = static_cast<float>(GetValue(X, Y, Channel));
+                    Payload.Append(reinterpret_cast<const uint8*>(&Value), 4);
+                }
+            }
+        }
+
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Strip.dds"), MakeDDS(2, 37, 21, 1, false, 1, Payload)));
+
+        FTextureAssetData Shrunk;
+        TArray<FString>   Warnings;
+        TEST_EXPECT(BuildPanorama(Sources + TEXT("/Strip.dds"), 16, Shrunk, &Warnings) && Shrunk.Mips[0].Width == 16 && Shrunk.Mips[0].Height == 9);
+        TEST_EXPECT(!Shrunk.Mips.IsEmpty() && MatchesShrunk(Shrunk.Mips[0], 37, 21, 1, GetValue));
+
+        // It isn't twice as wide as it's tall
+        TEST_EXPECT(Warnings.Size() == 1 && Warnings[0].Contains(TEXT("Strip.dds")) && Warnings[0].Contains(TEXT("37x21")));
+    }
+
+    TEST_SECTION(TEXT("A panorama that isn't twice as wide as it's tall warns, naming its size; an OpenEXR cube map unwrapped is (3.20c)"));
+    {
+        TEST_EXPECT(WriteRadiance(Sources + TEXT("/Square.hdr"), 32, 32, GetPanoramaTexel));
+
+        FTextureAssetData Texture;
+        TArray<FString>   Warnings;
+        TEST_EXPECT(BuildPanorama(Sources + TEXT("/Square.hdr"), 0, Texture, &Warnings));
+        TEST_EXPECT(Warnings.Size() == 1 && Warnings[0].Contains(TEXT("Square.hdr")) && Warnings[0].Contains(TEXT("32x32")));
+        TEST_EXPECT(BuildPanorama(Sources + TEXT("/envmap_cube.exr"), 0, Texture, &Warnings) && Warnings.IsEmpty());
+    }
+
+    TEST_SECTION(TEXT("A Radiance panorama to be shrunk is held only as its texels, so the 2 GB of floats B6 refuses a texture for doesn't apply (3.20c)"));
+    {
+        // Huge.hdr, from the B6 section, is only a header: as a panorama it gets as far as its scanlines
+        FTextureAssetFactory     Factory;
+        TArray<FTextureBuildJob> Jobs;
+        Jobs.Emplace().SourcePath = Sources + TEXT("/Huge.hdr");
+        Jobs[0].bPanorama     = true;
+        Jobs[0].PanoramaWidth = 4096;
+        TEST_EXPECT(!Factory.BuildTextures(Jobs) && Jobs[0].Error.Contains(TEXT("couldn't be decoded")) && Jobs[0].Error.Contains(TEXT("ends inside a scanline")));
+    }
+
+    File::DeleteDirectoryTree(Root);
+
+    TEST_END();
+}
+
+bool PanoramaLarge_Test()
+{
+    TEST_BEGIN();
+
+    const FString Root = File::MakeAbsolute(TEXT("PanoramaLargeTests.Scratch"));
+    File::DeleteDirectoryTree(Root);
+    TEST_EXPECT(File::CreateDirectoryTree(Root));
+
+    TEST_SECTION(TEXT("16384-, 20000- and 32768-wide Radiance panoramas import, shrunk to 4096 by their area averages (3.20c)"));
+    {
+        // The last one's floats are more than an array holds, so it imports only because it's shrunk a row at a time from its texels
+        const int32 Sizes[][2] = { { 16384, 8192 }, { 20000, 10000 }, { 32768, 16384 } };
+        for (const int32 (&Size)[2] : Sizes)
+        {
+            const FString Path = Root + FString::Printf(TEXT("/Sky%d.hdr"), Size[0]);
+            TEST_EXPECT(WriteRadiance(Path, Size[0], Size[1], GetBandedTexel));
+
+            FTextureAssetData Texture;
+            TArray<FString>   Warnings;
+            TEST_EXPECT(BuildPanorama(Path, 4096, Texture, &Warnings) && Texture.Mips[0].Width == 4096 && Texture.Mips[0].Height == 2048 && Warnings.IsEmpty());
+            TEST_EXPECT(!Texture.Mips.IsEmpty() && MatchesShrunk(Texture.Mips[0], Size[0], Size[1], 97, GetTexelValue<GetBandedTexel>));
+        }
     }
 
     File::DeleteDirectoryTree(Root);

@@ -70,7 +70,7 @@ static int32* FindLayerSlot(FEXRLayer& Layer, const FString& Base)
 }
 
 // RGB to XYZ for row vectors, as ImfChromaticities' RGBtoXYZ works it out with Y 1 for white
-static FMatrix3 GetRGBToXYZ(const FEXRChromaticities& Chromaticities)
+FMatrix3 OpenEXR::GetRGBToXYZ(const FEXRChromaticities& Chromaticities)
 {
     const FEXRChromaticity& Red   = Chromaticities.Red;
     const FEXRChromaticity& Green = Chromaticities.Green;
@@ -388,7 +388,7 @@ void OpenEXR::GetLayerColors(const FEXRFile& File, const FEXRLayer& Layer, int32
     const FEXRLevel& Level = Image.Levels[LevelIndex];
 
     // The luminance weights follow the part's primaries
-    const FMatrix3 RGBToXYZ = GetRGBToXYZ(Image.Header.Chromaticities.HasValue() ? Image.Header.Chromaticities.GetValue() : FEXRChromaticities());
+    const FMatrix3 RGBToXYZ = OpenEXR::GetRGBToXYZ(Image.Header.Chromaticities.HasValue() ? Image.Header.Chromaticities.GetValue() : FEXRChromaticities());
     const FVector3 Weights  = FVector3(RGBToXYZ.M[0][1], RGBToXYZ.M[1][1], RGBToXYZ.M[2][1]) / (RGBToXYZ.M[0][1] + RGBToXYZ.M[1][1] + RGBToXYZ.M[2][1]);
 
     const bool bLuminance = Layer.Red < 0 && Layer.Green < 0 && Layer.Blue < 0 && Layer.Luminance >= 0;

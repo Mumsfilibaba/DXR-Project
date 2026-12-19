@@ -12,6 +12,7 @@
 #include "Core/Tasks/Tasks.h"
 #include "SourceFormats/DDS.h"
 #include "SourceFormats/OpenEXR.h"
+#include "SourceFormats/Radiance.h"
 #include "SourceFormats/TIFF.h"
 
 // Static, so the copy Engine compiles for its legacy importers doesn't clash with this one
@@ -94,6 +95,17 @@ static float LinearToSRGB(float Value)
 static uint8 ToByte(float Value)
 {
     return static_cast<uint8>(Math::Clamp(Value, 0.0f, 1.0f) * 255.0f + 0.5f);
+}
+
+// Float RGBA from an HDR source as bytes: colour through the sRGB curve when the texture is sRGB, alpha and linear colour as they are
+static void ColorsToPixels(const TArray<float>& Colors, bool bSRGB, TArray<uint8>& OutPixels)
+{
+    OutPixels.ResizeUninitialized(Colors.Size());
+    for (int32 Index = 0; Index < Colors.Size(); ++Index)
+    {
+        const bool bColor = bSRGB && Index % 4 != 3;
+        OutPixels[Index] = ToByte(bColor ? LinearToSRGB(Math::Max(Colors[Index], 0.0f)) : Colors[Index]);
+    }
 }
 
 template<int32 NumSuffixes>
@@ -299,9 +311,15 @@ static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 
     TArray<float> Colors;
     OpenEXR::GetLayerColors(File, Layer, LevelIndex, Colors);
 
+    // Level 0 is cut to the display window, unless the data window is the same
+    const FEXRBox& DataWindow    = Part.Header.DataWindow;
+    const FEXRBox& DisplayWindow = Part.Header.DisplayWindow;
+    const bool     bSameWindow   = DataWindow.MinX == DisplayWindow.MinX && DataWindow.MinY == DisplayWindow.MinY && DataWindow.MaxX == DisplayWindow.MaxX &&
+        DataWindow.MaxY == DisplayWindow.MaxY;
+
     OutWidth  = Level.Width;
     OutHeight = Level.Height;
-    if (LevelIndex == 0)
+    if (LevelIndex == 0 && !bSameWindow)
     {
         const FEXRBox& Data    = Part.Header.DataWindow;
         const FEXRBox& Display = Part.Header.DisplayWindow;
@@ -356,12 +374,7 @@ static void DecodeEXR(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelI
         return;
     }
 
-    OutLevel.Pixels.ResizeUninitialized(Colors.Size());
-    for (int32 Index = 0; Index < Colors.Size(); ++Index)
-    {
-        const bool bColor = bSRGB && Index % 4 != 3;
-        OutLevel.Pixels[Index] = ToByte(bColor ? LinearToSRGB(Math::Max(Colors[Index], 0.0f)) : Colors[Index]);
-    }
+    ColorsToPixels(Colors, bSRGB, OutLevel.Pixels);
 }
 
 // The levels of a tiled EXR that make up a texture's whole mip chain, each half the one before rounded down, found by size, when it stores
@@ -791,6 +804,125 @@ static void DownsampleColors(const FImageLevel& Source, FImageLevel& OutLevel)
     }
 }
 
+// The height a picture keeps its shape at when shrunk to Width, rounded
+static int32 GetShrunkHeight(int32 SourceWidth, int32 SourceHeight, int32 Width)
+{
+    return Math::Max(static_cast<int32>((int64(SourceHeight) * Width + SourceWidth / 2) / SourceWidth), 1);
+}
+
+// Shrinks rows of RGBA floats, each texel the average of the source area it covers, reading each row once from GetRow(Row), which returns
+// its SourceWidth texels
+template<typename GetRowType>
+static void ShrinkRows(int32 SourceWidth, int32 SourceHeight, int32 Width, int32 Height, const GetRowType& GetRow, FImageLevel& OutLevel)
+{
+    TRACE_SCOPE(TEXT("Texture: shrink panorama"));
+
+    // A source column or row overlaps one texel, or two where a texel's edge crosses it: its first, and the share of it the first takes
+    const auto Overlaps = [](int32 SourceSize, int32 Size, TArray<int32>& OutFirst, TArray<float>& OutShare)
+    {
+        const double Scale = double(SourceSize) / double(Size);
+        OutFirst.ResizeUninitialized(SourceSize);
+        OutShare.ResizeUninitialized(SourceSize);
+        for (int32 Index = 0; Index < SourceSize; ++Index)
+        {
+            const int32  First = Math::Min(static_cast<int32>(double(Index) / Scale), Size - 1);
+            const double Edge  = double(First + 1) * Scale;
+            OutFirst[Index] = First;
+            OutShare[Index] = First + 1 < Size && Edge < double(Index + 1) ? static_cast<float>(Edge - double(Index)) : 1.0f;
+        }
+    };
+
+    TArray<int32> Columns;
+    TArray<float> ColumnShares;
+    TArray<int32> Rows;
+    TArray<float> RowShares;
+    Overlaps(SourceWidth, Width, Columns, ColumnShares);
+    Overlaps(SourceHeight, Height, Rows, RowShares);
+
+    const float ColumnWeight = static_cast<float>(double(Width) / double(SourceWidth));
+    const float RowWeight    = static_cast<float>(double(Height) / double(SourceHeight));
+
+    OutLevel.Width  = Width;
+    OutLevel.Height = Height;
+    OutLevel.Pixels.Clear();
+    OutLevel.Colors.Reset(Width * Height * 4, 0.0f);
+
+    TArray<float> Narrowed;
+    for (int32 Row = 0; Row < SourceHeight; ++Row)
+    {
+        const float* Source = GetRow(Row);
+        Narrowed.Reset(Width * 4, 0.0f);
+        for (int32 Column = 0; Column < SourceWidth; ++Column)
+        {
+            const float  Share  = ColumnShares[Column];
+            const float* Color  = Source + int64(Column) * 4;
+            float*       First  = Narrowed.Data() + int64(Columns[Column]) * 4;
+            for (int32 Channel = 0; Channel < 4; ++Channel)
+            {
+                First[Channel] += Color[Channel] * Share * ColumnWeight;
+            }
+
+            if (Share < 1.0f)
+            {
+                for (int32 Channel = 0; Channel < 4; ++Channel)
+                {
+                    First[4 + Channel] += Color[Channel] * (1.0f - Share) * ColumnWeight;
+                }
+            }
+        }
+
+        const float Share = RowShares[Row];
+        float*      First = OutLevel.Colors.Data() + int64(Rows[Row]) * Width * 4;
+        for (int32 Index = 0; Index < Width * 4; ++Index)
+        {
+            First[Index] += Narrowed[Index] * Share * RowWeight;
+        }
+
+        if (Share < 1.0f)
+        {
+            float* Second = First + int64(Width) * 4;
+            for (int32 Index = 0; Index < Width * 4; ++Index)
+            {
+                Second[Index] += Narrowed[Index] * (1.0f - Share) * RowWeight;
+            }
+        }
+    }
+}
+
+// A Radiance picture's texels as RGBA floats, or as bytes the way an OpenEXR's are, shrunk to Width on the way when that's narrower
+static void DecodeRadiance(const FRadianceImage& Image, bool bFloat, bool bSRGB, int32 Width, FImageLevel& OutLevel)
+{
+    TRACE_SCOPE(TEXT("Texture: decode Radiance"));
+    if (Width < Image.Width)
+    {
+        TArray<float> Row;
+        Row.ResizeUninitialized(Image.Width * 4);
+        const auto GetRow = [&Image, &Row](int32 Y)
+        {
+            Radiance::GetRowColors(Image, Y, Row.Data());
+            return static_cast<const float*>(Row.Data());
+        };
+
+        ShrinkRows(Image.Width, Image.Height, Width, GetShrunkHeight(Image.Width, Image.Height, Width), GetRow, OutLevel);
+    }
+    else
+    {
+        OutLevel.Width  = Image.Width;
+        OutLevel.Height = Image.Height;
+        OutLevel.Colors.ResizeUninitialized(Image.Width * Image.Height * 4);
+        for (int32 Y = 0; Y < Image.Height; ++Y)
+        {
+            Radiance::GetRowColors(Image, Y, OutLevel.Colors.Data() + int64(Y) * Image.Width * 4);
+        }
+    }
+
+    if (!bFloat)
+    {
+        ColorsToPixels(OutLevel.Colors, bSRGB, OutLevel.Pixels);
+        OutLevel.Colors.Clear(true);
+    }
+}
+
 static void ConvertLevel(const FImageLevel& Level, ETextureFormat Format, FTextureMip& OutMip)
 {
     TRACE_SCOPE(TEXT("Texture: convert level"));
@@ -913,6 +1045,10 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
 
     FTIFFImage TIFFImage;
     const bool bTIFF = !bEXR && !bDDS && TIFF::IsTIFF(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+
+    // A Radiance picture is read by its own reader rather than stb_image's, which can't hold one of more than 2 GB of floats
+    FRadianceImage RadianceImage;
+    const bool     bRadiance = !bEXR && !bDDS && !bTIFF && Radiance::IsRadiance(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
     if (bEXR)
     {
         const bool bRead = OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), EXR, Job.Error);
@@ -963,6 +1099,18 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         Height   = TIFFImage.Height;
         Channels = TIFFImage.NumChannels;
     }
+    else if (bRadiance)
+    {
+        if (!Radiance::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, RadianceImage, Job.Error))
+        {
+            Job.Error = FString::Printf(TEXT("'%s' isn't a Radiance image that can be read: %s"), *Job.SourcePath, *Job.Error);
+            return false;
+        }
+
+        Width    = RadianceImage.Width;
+        Height   = RadianceImage.Height;
+        Channels = 3;
+    }
     else if (!stbi_info_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels))
     {
         Job.Error = FString::Printf(TEXT("'%s' isn't an image that can be read: %s"), *Job.SourcePath, *StringCast<CHAR_T>(stbi_failure_reason()).ToString());
@@ -976,7 +1124,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     // An EXR is a float image unless its name says it holds normals, masks or one channel, like a .hdr otherwise
-    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (bTIFF ? TIFFImage.bHDR : (!bEXR && stbi_is_hdr_from_memory(Bytes.Data(), Bytes.Size()) != 0));
+    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (bTIFF ? TIFFImage.bHDR : (bRadiance || (!bEXR && stbi_is_hdr_from_memory(Bytes.Data(), Bytes.Size()) != 0)));
     ETextureUsage DefaultUsage = FTextureAssetFactory::GuessUsage(Job.SourcePath, Channels, bHDR);
     if (bEXR && DefaultUsage == ETextureUsage::Color)
     {
@@ -1006,13 +1154,31 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         }
     }
 
-    // A level is held as RGBA bytes, or as floats for HDR, in an array whose size is an int32, so a larger one is refused rather than
-    // overflowing it (B6)
-    const int64 BytesPerTexel = (bHDR || Settings.Usage == ETextureUsage::HDR) ? 16 : 4;
-    if (int64(Width) * int64(Height) * BytesPerTexel > static_cast<int64>(TNumericLimits<int32>::Max()))
+    // An OpenEXR cube map becomes a panorama four faces wide and two tall, as UnwrapEXRCube makes it, which is larger than the faces
+    Job.SourceWidth  = Width;
+    Job.SourceHeight = Height;
+    if (bEXR && Job.bPanorama)
     {
-        Job.Error = FString::Printf(TEXT("'%s' is %dx%d, whose %lld MB of texels are more than the 2 GB an image is held in"), *Job.SourcePath, Width, Height,
-                                    int64(Width) * int64(Height) * BytesPerTexel / (1024 * 1024));
+        const TOptional<EEXREnvMap>& EnvMap = EXR.Parts[EXRLayer.PartIndex].Header.EnvMap;
+        if (EnvMap.HasValue() && EnvMap.GetValue() == EEXREnvMap::Cube)
+        {
+            const int32 FaceSize = Math::Max(Math::Min(Width, Height / 6), 1);
+            Job.SourceWidth  = FaceSize * 4;
+            Job.SourceHeight = FaceSize * 2;
+        }
+    }
+
+    // A level is held as RGBA bytes, or as floats for HDR, in an array whose size is an int32, so a larger one is refused rather than
+    // overflowing it (B6). A panorama to be shrunk is held whole only once, as floats whose count is then the limit, and a Radiance one only
+    // as the texels its reader holds, since it's shrunk as they're converted
+    const bool  bShrinkPanorama = Job.bPanorama && Job.PanoramaWidth > 0 && Job.SourceWidth > Job.PanoramaWidth;
+    const int64 BytesPerTexel   = (bHDR || Settings.Usage == ETextureUsage::HDR) ? 16 : 4;
+    const int64 MaxBytes        = int64(TNumericLimits<int32>::Max()) * (bShrinkPanorama ? 4 : 1);
+    const int64 SourceBytes     = int64(Job.SourceWidth) * int64(Job.SourceHeight) * BytesPerTexel;
+    if (!(bShrinkPanorama && bRadiance) && SourceBytes > MaxBytes)
+    {
+        Job.Error = FString::Printf(TEXT("'%s' is %dx%d, whose %lld MB of texels are more than the %lld GB an image is held in"), *Job.SourcePath, Job.SourceWidth,
+                                    Job.SourceHeight, SourceBytes / (1024 * 1024), (MaxBytes + 1) >> 30);
         return false;
     }
 
@@ -1101,6 +1267,18 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
             Levels.Add(::Move(Panorama));
         }
     }
+    else if (bRadiance)
+    {
+        bDecoded = Radiance::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, RadianceImage, Job.Error);
+        FileBytes.Clear(true);
+        Job.SourceBytes.Clear(true);
+        if (bDecoded)
+        {
+            DecodeRadiance(RadianceImage, bFloat, Settings.bSRGB, bShrinkPanorama ? Job.PanoramaWidth : RadianceImage.Width, Levels.Emplace());
+        }
+
+        RadianceImage = FRadianceImage();
+    }
     else
     {
         bDecoded = DecodeImage(Bytes, bFloat, Levels.Emplace(), Job.Error);
@@ -1116,6 +1294,27 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     {
         Job.Error = FString::Printf(TEXT("'%s' couldn't be decoded: %s"), *Job.SourcePath, *Job.Error);
         return false;
+    }
+
+    // A panorama wider than the environment bakes from is shrunk to that width, keeping its shape; a Radiance one already was
+    if (bShrinkPanorama && Levels.Size() == 1 && Levels[0].Width > Job.PanoramaWidth && !Levels[0].Colors.IsEmpty())
+    {
+        const FImageLevel& Source = Levels[0];
+        const auto         GetRow = [&Source](int32 Y)
+        {
+            return Source.Colors.Data() + int64(Y) * Source.Width * 4;
+        };
+
+        FImageLevel Shrunk;
+        ShrinkRows(Source.Width, Source.Height, Job.PanoramaWidth, GetShrunkHeight(Source.Width, Source.Height, Job.PanoramaWidth), GetRow, Shrunk);
+        Levels[0] = ::Move(Shrunk);
+    }
+
+    // The environment maps a panorama's width to every direction around and its height from straight up to straight down
+    if (Job.bPanorama && Job.SourceWidth != Job.SourceHeight * 2)
+    {
+        Job.Warnings.Add(FString::Printf(TEXT("'%s' is %dx%d rather than twice as wide as it's tall, so the sky is stretched to fit"), *Job.SourcePath, Job.SourceWidth,
+                                         Job.SourceHeight));
     }
 
     // How much of the channel an opacity reads is neither nearly clear nor nearly solid, for a model telling a mask from a blend

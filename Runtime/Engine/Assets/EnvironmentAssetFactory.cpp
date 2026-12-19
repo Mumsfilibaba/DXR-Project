@@ -417,11 +417,20 @@ bool FEnvironmentAssetFactory::Import(FAssetImportContext& Context, TArray<FImpo
     Job.Settings   = FTextureAssetFactory::WriteSettings(PanoramaSettings);
     Job.bPanorama  = true;
 
+    // Four texels of panorama for each of the sky's at its widest, around the horizon, is all the sky cube samples; a wider panorama is
+    // shrunk to that before it's uploaded, and never past what the device takes
+    Job.PanoramaWidth = Math::Min(Settings.SkySize * 4, static_cast<int32>(RHI::MaxTexture2DSize));
+
     FTextureAssetData Panorama;
     if (!TextureFactory->BuildTextures(Jobs) || !TextureAssets::Read(Jobs[0].Data, Panorama, OutError))
     {
         OutError = Jobs[0].Error.IsEmpty() ? OutError : Jobs[0].Error;
         return false;
+    }
+
+    for (const FString& Warning : Jobs[0].Warnings)
+    {
+        Context.AddWarning(Warning);
     }
 
     FEnvironmentAssetData Environment;
