@@ -1,5 +1,6 @@
 # Writes FBX deformer and animation fixtures:
 #   blender_rig.fbx       Blender's export of a cylinder skinned to a three-bone armature, with a shape key, both animated
+#   blender_animation.fbx the armature and its animation alone, as a separate animation file holds them
 #   fbx_animation.json    what Blender's parser and importer functions read of it: each skin's geometry, type and clusters (bone, indices,
 #                         weights, Transform and TransformLink), each blend shape's channels (DeformPercent, FullWeights, shapes), the bind
 #                         pose, and each stack's span, layers, curve nodes (target, property, channel defaults) and curves' keys
@@ -60,6 +61,8 @@ for frame, angle in ((1, 0), (5, 40), (10, -20)):
     pose_bone.keyframe_insert('rotation_euler', frame=frame)
 rig_path = os.path.join(folder, 'blender_rig.fbx')
 bpy.ops.export_scene.fbx(filepath=rig_path, bake_anim=True, add_leaf_bones=False)
+# The armature's animation alone, as a separate animation file holds it
+bpy.ops.export_scene.fbx(filepath=os.path.join(folder, 'blender_animation.fbx'), object_types={'ARMATURE'}, bake_anim=True, add_leaf_bones=False)
 
 
 def matrix(element, name):

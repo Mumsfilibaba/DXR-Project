@@ -6,6 +6,7 @@
 #include "Core/Platform/PlatformFile.h"
 #include "AssetCore/VertexFormat.h"
 #include "AssetCore/ModelImporters/FBXImporter.h"
+#include "AssetCore/ModelAssetFactory.h"
 #include "SourceFormats/FBX.h"
 #include "SourceFormats/FBXScene.h"
 
@@ -65,7 +66,7 @@ public:
         bReverseHandedness = (InFlags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None && Settings.CoordAxis == 0;
     }
 
-    bool Convert(FString& OutError)
+    bool Convert(const FString& Filename, FString& OutError)
     {
         for (int32 Object = 1; Object < Source.GetNumObjects(); ++Object)
         {
@@ -76,6 +77,12 @@ public:
             }
         }
 
+        if (NumSkinned > 0)
+        {
+            Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d skinned meshes, imported as static meshes in their bind pose; their bones and weights come with skinning"), *Filename, NumSkinned));
+        }
+
+        ConvertAnimationStacks(Filename);
         return true;
     }
 
@@ -155,6 +162,132 @@ private:
         return Index;
     }
 
+    // A node's transform from its parent as the import places it: scaled to the file's units at the roots, and mirrored with the meshes,
+    // which are mirrored in their own space
+    FMatrix4 ToEngineLocal(const FDoubleMatrix& Transform, bool bRoot) const
+    {
+        FMatrix4 Local = ToMatrix4(Transform);
+        if (bRoot && bApplyScaleFactor)
+        {
+            Local = Local * FMatrix4::Scale(UnitScaleFactor);
+        }
+
+        if (bReverseHandedness)
+        {
+            Local = ImportScenes::MirrorTransform(Local, 2);
+        }
+
+        if (bInvertAxisX)
+        {
+            Local = ImportScenes::MirrorTransform(Local, 0);
+        }
+
+        return Local;
+    }
+
+    // A skinned mesh placed where its bind pose puts it: its matrix in the bind pose, or else its first cluster's Transform, which is the
+    // mesh's transform when it was bound, taken from its parent's
+    void PlaceInBindPose(int32 Model, int32 Geometry, int32 NodeIndex)
+    {
+        TArray<int32> Skins;
+        Source.GetDeformers(Geometry, TEXT("Skin"), Skins);
+        if (Skins.IsEmpty())
+        {
+            return;
+        }
+
+        ++NumSkinned;
+        FString Error;
+        bool          bFound = false;
+        FDoubleMatrix World  = DoubleMatrix::MakeIdentity();
+        TArray<int32> Poses;
+        Source.GetPoses(Poses);
+        for (int32 Pose : Poses)
+        {
+            FFBXPose Data;
+            if (!bFound && Source.ReadPose(Pose, Data, Error) && Data.Type == TEXT("BindPose"))
+            {
+                for (const FFBXPoseNode& Node : Data.Nodes)
+                {
+                    if (!bFound && Node.Model == Model && !Node.bLocal)
+                    {
+                        World  = Node.Matrix;
+                        bFound = true;
+                    }
+                }
+            }
+        }
+
+        FFBXSkin Skin;
+        FFBXCluster Cluster;
+        if (!bFound && Source.ReadSkin(Skins[0], Skin, Error) && !Skin.Clusters.IsEmpty() && Source.ReadCluster(Skin.Clusters[0], Cluster, Error))
+        {
+            World  = Cluster.Transform;
+            bFound = true;
+        }
+
+        if (bFound)
+        {
+            const int32 Parent = Source.GetParentModel(Model);
+            const FDoubleMatrix ParentWorld = Parent > 0 ? Source.ComputeWorldTransform(Parent) : DoubleMatrix::MakeIdentity();
+            Scene.Nodes[NodeIndex].LocalTransform = ToEngineLocal(DoubleMatrix::Multiply(World, DoubleMatrix::Invert(ParentWorld)), Scene.Nodes[NodeIndex].Parent < 0);
+        }
+    }
+
+    // Each animation stack as a stub animation over its local span, or else the span its take gives, naming the models it moves
+    void ConvertAnimationStacks(const FString& Filename)
+    {
+        TArray<int32> Stacks;
+        Source.GetAnimationStacks(Stacks);
+        const FFBXDocument& Document = Source.GetDocument();
+        const int32         Takes    = Document.FindChild(0, TEXT("Takes"));
+        const double        Units    = static_cast<double>(Source.GetTimeUnitsPerSecond());
+        for (int32 Stack : Stacks)
+        {
+            const FFBXObject&        Object = Source.GetObjectAt(Stack);
+            const FFBXAnimationStack Data   = Source.ReadAnimationStack(Stack);
+            int64 Start = Data.LocalStart;
+            int64 Stop  = Data.LocalStop;
+            for (int32 Take = Takes >= 0 && Start == 0 && Stop == 0 ? Document.GetNode(Takes).FirstChild : -1; Take >= 0; Take = Document.GetNode(Take).NextSibling)
+            {
+                const FFBXNode& TakeNode = Document.GetNode(Take);
+                const int32     Local    = Document.FindChild(Take, TEXT("LocalTime"));
+                if (TakeNode.Name == TEXT("Take") && TakeNode.NumProperties > 0 && Document.GetString(Document.GetProperty(TakeNode, 0)) == Object.Name && Local >= 0 &&
+                    Document.GetNode(Local).NumProperties >= 2)
+                {
+                    Start = Document.GetInteger(Document.GetProperty(Document.GetNode(Local), 0));
+                    Stop  = Document.GetInteger(Document.GetProperty(Document.GetNode(Local), 1));
+                }
+            }
+
+            FImportAnimation& Animation = Scene.Animations.Emplace();
+            Animation.Name      = Object.Name.IsEmpty() ? FString(TEXT("Take")) : Object.Name;
+            Animation.StartTime = static_cast<double>(Start) / Units;
+            Animation.EndTime   = static_cast<double>(Stop) / Units;
+            for (int32 Layer : Data.Layers)
+            {
+                for (int32 CurveNode : Source.ReadAnimationLayer(Layer).CurveNodes)
+                {
+                    const int32 Target = Source.ReadCurveNode(CurveNode).Target;
+                    if (Target <= 0 || Source.GetObjectAt(Target).Class != TEXT("Model"))
+                    {
+                        continue;
+                    }
+
+                    const int32* Node = UniqueNodes.Find(Target);
+                    const FString Path = Node ? FModelAssetFactory::GetNodePath(Scene, *Node) : Source.GetObjectAt(Target).Name;
+                    if (!Animation.AnimatedNodes.Contains(Path))
+                    {
+                        Animation.AnimatedNodes.Add(Path);
+                    }
+                }
+            }
+
+            Scene.Warnings.Add(FString::Printf(TEXT("'%s' has the animation stack '%s', imported as a stub animation that names the %d models it moves"), *Filename, *Animation.Name,
+                                               Animation.AnimatedNodes.Size()));
+        }
+    }
+
     // Parents before their children; the scene's root isn't a node, so its children are the roots
     int32 AddNode(int32 Model)
     {
@@ -168,25 +301,9 @@ private:
             return *Existing;
         }
 
-        const int32 Parent = AddNode(Source.GetParentModel(Model));
-        FMatrix4 Local = ToMatrix4(FFBXScene::ComputeLocalTransform(Source.GetTransform(Source.GetObjectAt(Model))));
-        if (Parent < 0 && bApplyScaleFactor)
-        {
-            Local = Local * FMatrix4::Scale(UnitScaleFactor);
-        }
-
-        // The meshes are mirrored in their own space, so the transforms placing them are mirrored to match
-        if (bReverseHandedness)
-        {
-            Local = ImportScenes::MirrorTransform(Local, 2);
-        }
-
-        if (bInvertAxisX)
-        {
-            Local = ImportScenes::MirrorTransform(Local, 0);
-        }
-
-        const int32 Index = Scene.Nodes.Size();
+        const int32    Parent = AddNode(Source.GetParentModel(Model));
+        const FMatrix4 Local  = ToEngineLocal(FFBXScene::ComputeLocalTransform(Source.GetTransform(Source.GetObjectAt(Model))), Parent < 0);
+        const int32    Index  = Scene.Nodes.Size();
         FImportNode& Node = Scene.Nodes.Emplace();
         Node.Name           = Source.GetObjectAt(Model).Name;
         Node.Parent         = Parent;
@@ -242,6 +359,7 @@ private:
         }
 
         const int32 NodeIndex = AddNode(Model);
+        PlaceInBindPose(Model, Geometry, NodeIndex);
 
         // Polygons go to the partition of the material they name; without names, every polygon of three or more corners to one
         TArray<double> PolygonMaterials;
@@ -396,6 +514,7 @@ private:
     bool             bInvertAxisX         = false;
     bool             bRecalculateTangents = false;
     float            UnitScaleFactor      = 1.0f;
+    int32            NumSkinned           = 0;
 
     TMap<int32, int32>   UniqueMaterials;
     TMap<FString, int32> UniqueTextures;
@@ -425,7 +544,7 @@ bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
 
     FImportScene Scene;
     FFBXSceneConverter Converter(Source, Filename, InFlags, Scene);
-    if (!Converter.Convert(Error))
+    if (!Converter.Convert(Filename, Error))
     {
         OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Filename, *Error);
         return false;

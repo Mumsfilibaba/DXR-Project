@@ -1,11 +1,27 @@
 #include "FBXImporterTests.h"
 
 #include <AssetCore/ModelImporters/FBXImporter.h>
+#include <Core/Json/Json.h>
+#include <Core/Math/Math.h>
 #include <Core/Misc/Paths.h>
 
 #include "TestCommon/TestMacros.h"
 
-// The FBX importer on the engine's own reader: Blender's export of two textured planes, and Blender's rig, a skinned cylinder
+static bool HasFBXWarning(const FImportScene& Scene, const CHAR_T* Text)
+{
+    for (const FString& Warning : Scene.Warnings)
+    {
+        if (Warning.Contains(Text))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// The FBX importer on the engine's own reader: Blender's export of two textured planes, Blender's rig of a skinned cylinder, and the rig's
+// animation alone
 bool FBXImporter_Test()
 {
     TEST_BEGIN();
@@ -40,12 +56,32 @@ bool FBXImporter_Test()
         TEST_EXPECT(bPlaced);
     }
 
-    TEST_SECTION(TEXT("A skinned cylinder imports as its mesh, its bones left to come with skinning"));
+    TEST_SECTION(TEXT("A skinned cylinder imports as a static mesh in its bind pose, and its animation stack as a stub over the stack's span"));
     {
         FImportScene Scene;
         FString      Error;
+        FJsonValue   Expected;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("blender_rig.fbx")), EMeshImportFlags::None, Scene, Error));
-        TEST_EXPECT(Scene.Meshes.Size() == 1 && Scene.Meshes[0].Indices.Size() > 0);
+        TEST_EXPECT(Json::LoadFromFile(Folder + TEXT("fbx_animation.json"), Expected));
+        TEST_EXPECT(Scene.Meshes.Size() == 1 && Scene.Meshes[0].Indices.Size() > 0 && HasFBXWarning(Scene, TEXT("1 skinned meshes")));
+
+        const FJsonValue* Stacks = Expected.Find(TEXT("stacks"));
+        TEST_EXPECT(Stacks && Scene.Animations.Size() == Stacks->Num());
+        for (int32 Index = 0; Stacks && Index < Scene.Animations.Size() && Index < Stacks->Num(); ++Index)
+        {
+            const FImportAnimation& Animation = Scene.Animations[Index];
+            const double Start = static_cast<double>((*Stacks)[Index].Find(TEXT("localStart"))->GetInt64Or(-1)) / 46186158000.0;
+            const double Stop  = static_cast<double>((*Stacks)[Index].Find(TEXT("localStop"))->GetInt64Or(-1)) / 46186158000.0;
+            TEST_EXPECT(Math::Abs(Animation.StartTime - Start) < 1.0e-9 && Math::Abs(Animation.EndTime - Stop) < 1.0e-9 && Stop > Start && !Animation.AnimatedNodes.IsEmpty());
+        }
+    }
+
+    TEST_SECTION(TEXT("A file of animation alone imports as stub animations and no meshes"));
+    {
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("blender_animation.fbx")), EMeshImportFlags::None, Scene, Error));
+        TEST_EXPECT(Scene.Meshes.IsEmpty() && !Scene.Animations.IsEmpty() && Scene.Animations[0].EndTime > Scene.Animations[0].StartTime);
     }
 
     TEST_SECTION(TEXT("A file that isn't FBX is refused, naming why"));
