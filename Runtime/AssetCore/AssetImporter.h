@@ -27,6 +27,9 @@ enum class EAssetImportError : uint8
 
     /** @brief A file couldn't be read, copied or written */
     WriteFailed,
+
+    /** @brief The factory found nothing it writes in the source, such as a file of cameras alone, which isn't a failure; its warnings say why */
+    NothingToImport,
 };
 
 struct FAssetImportOptions

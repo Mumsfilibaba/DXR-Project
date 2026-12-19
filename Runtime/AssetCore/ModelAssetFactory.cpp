@@ -719,10 +719,25 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     {
         UsedMaterials.Reset(Scene.Materials.Size(), true);
     }
-    else if (MeshOrder.IsEmpty() && !SelectedInstancers.Contains(true) && (Scene.Volumes.IsEmpty() || !VolumeFactory))
+    else if (MeshOrder.IsEmpty() && !SelectedInstancers.Contains(true) && (Scene.Volumes.IsEmpty() || !VolumeFactory) && Scene.Animations.IsEmpty() &&
+             Scene.GeometryCaches.IsEmpty() && Scene.Environments.IsEmpty())
     {
-        // A scene of volumes alone, such as exported smoke, still imports them
-        OutError = FString(TEXT("the nodes to import place no meshes"));
+        // A scene of volumes, animations, caches or skies alone still imports them. One of cameras and lights alone has nothing to write until
+        // models are assets of their own, which isn't a failure
+        bool bPlacesCamerasOrLights = false;
+        for (int32 NodeIndex = 0; NodeIndex < Scene.Nodes.Size(); ++NodeIndex)
+        {
+            const FImportNode& Node = Scene.Nodes[NodeIndex];
+            bPlacesCamerasOrLights = bPlacesCamerasOrLights || (SelectedNodes[NodeIndex] && (Node.Camera >= 0 || Node.Light >= 0));
+        }
+
+        if (bPlacesCamerasOrLights)
+        {
+            Context.AddWarning(FString(TEXT("the nodes to import place cameras and lights alone, which a model import doesn't keep until models are assets of their own")));
+            return true;
+        }
+
+        OutError = FString(TEXT("the nodes to import place nothing a model import writes"));
         return false;
     }
 
@@ -993,7 +1008,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             }
         }
     }
-    else if (!bMaterialsOnly)
+    else if (!bMaterialsOnly && !MeshOrder.IsEmpty())
     {
         FMeshAssetData Combined;
         Combined.Mesh.Name = Context.GetImportName();

@@ -216,6 +216,7 @@ struct FSweepRecord
     FString                        File;
     FString                        Factory;
     bool                           bFailed = false;
+    bool                           bNothingToImport = false;
     FString                        Message;
     TArray<FString>                Warnings;
     TArray<FSweepAsset>            Assets;
@@ -503,7 +504,8 @@ bool SampleSweep_Test()
             Record.PeakOutsideTextures = GetPeakOutsideTextureBuild(Sampler);
             Record.PeakScope = FindOpenScope(Peak.First);
             Record.TopScopes = GetTopScopes(10);
-            Record.bFailed   = Result.Error != EAssetImportError::None;
+            Record.bNothingToImport = Result.Error == EAssetImportError::NothingToImport;
+            Record.bFailed   = Result.Error != EAssetImportError::None && !Record.bNothingToImport;
             Record.Message   = Result.Message;
             Record.Warnings  = Result.Warnings;
             SubdivisionStats::Get(Record.Refinements, Record.CageTriangles, Record.RefinedTriangles);
@@ -588,7 +590,8 @@ bool SampleSweep_Test()
                 TEST_EXPECT(WriteSweepTrace(Trace, Sampler));
             }
 
-            LOG_INFO("[SampleSweep] %s %s: %s, %d assets, %d warnings, %.1f s, %.0f MB", *Record.Factory, *Path, Record.bFailed ? TEXT("FAILED") : TEXT("ok"),
+            const CHAR_T* Outcome = Record.bFailed ? TEXT("FAILED") : Record.bNothingToImport ? TEXT("nothing to import") : TEXT("ok");
+            LOG_INFO("[SampleSweep] %s %s: %s, %d assets, %d warnings, %.1f s, %.0f MB", *Record.Factory, *Path, Outcome,
                      Record.Assets.Size(), Record.Warnings.Size(), Record.Seconds, static_cast<double>(Record.PeakBytes) / (1024.0 * 1024.0));
             if (Record.bFailed)
             {
@@ -614,7 +617,7 @@ bool SampleSweep_Test()
         int32 Failed = 0;
         for (const FSweepRecord& Record : Records)
         {
-            Report += FString::Printf(TEXT("| %s | %s | %s | %.1f | %.0f | %.1f | %.1f | %d | %d | %.0f |\n"), *Record.File, *Record.Factory, Record.bFailed ? *(TEXT("**failed:** ") + Record.Message) : TEXT("ok"),
+            Report += FString::Printf(TEXT("| %s | %s | %s | %.1f | %.0f | %.1f | %.1f | %d | %d | %.0f |\n"), *Record.File, *Record.Factory, Record.bFailed ? *(TEXT("**failed:** ") + Record.Message) : Record.bNothingToImport ? TEXT("nothing to import") : TEXT("ok"),
                                       Record.Seconds, static_cast<double>(Record.PeakBytes) / MB, static_cast<double>(Record.SourceBytes) / MB, static_cast<double>(Record.WrittenBytes) / MB,
                                       Record.Assets.Size(), Record.Warnings.Size(), static_cast<double>(Record.PeakOutsideTextures) / MB);
             Failed += Record.bFailed ? 1 : 0;

@@ -618,7 +618,9 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
 
     if (Assets.IsEmpty())
     {
-        return MakeError(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory imported nothing from '%s'"), Factory.GetName(), *SourcePath));
+        FAssetImportResult Result = MakeError(EAssetImportError::NothingToImport, FString::Printf(TEXT("The %s factory found nothing to import in '%s'"), Factory.GetName(), *SourcePath));
+        Result.Warnings = Context.GetWarnings();
+        return Result;
     }
 
     // Everything is checked before anything is written into place

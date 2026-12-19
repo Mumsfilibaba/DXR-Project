@@ -1723,6 +1723,74 @@ def Xform "Still"
         TEST_EXPECT(Reader.ReadFrame(30, Frame, Error) && std::fabs(Frame.Time - 40.0 / 30.0) < 1.0e-12 && Frame.Indices.Size() == 3);
     }
 
+    TEST_SECTION(TEXT("A file of animation alone imports its stub animation in either mode, one of a camera alone has nothing to import, and an empty one fails"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Lone/motion.usda"), FString(TEXT(R"(#usda 1.0
+(
+    endTimeCode = 10
+    startTimeCode = 0
+    upAxis = "Y"
+)
+
+def Xform "Door"
+{
+    double3 xformOp:translate.timeSamples = {
+        0: (0, 0, 0),
+        10: (1, 0, 0),
+    }
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+)"))));
+        TEST_EXPECT(WriteText(Root + TEXT("/Lone/camera.usda"), FString(TEXT(R"(#usda 1.0
+(
+    upAxis = "Y"
+)
+
+def Camera "View"
+{
+}
+)"))));
+        TEST_EXPECT(WriteText(Root + TEXT("/Lone/empty.usda"), FString(TEXT(R"(#usda 1.0
+(
+    upAxis = "Y"
+)
+
+def Xform "Nothing"
+{
+}
+)"))));
+
+        const FString Content = Root + TEXT("/LoneGame/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        TSharedPtr<FModelAssetFactory>   ModelFactory   = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(ModelFactory);
+
+        for (const CHAR_T* Mode : { TEXT("Separate"), TEXT("Combine") })
+        {
+            FAssetImportOptions Options;
+            Options.Settings = FJsonValue::MakeObject();
+            Options.Settings.AddMember(TEXT("Mode"), FJsonValue(Mode));
+            const FString            Destination = FString(TEXT("/Project/Motion")) + Mode;
+            const FAssetImportResult Motion      = AssetImporter.ImportFile(Root + TEXT("/Lone/motion.usda"), Destination, Options);
+            TEST_EXPECT(Motion.Error == EAssetImportError::None && Motion.WrittenAssets.Size() == 1 && Motion.WrittenAssets.Contains(Destination + TEXT("/Animations/motion.dxrasset")));
+        }
+
+        const FAssetImportResult Camera = AssetImporter.ImportFile(Root + TEXT("/Lone/camera.usda"), TEXT("/Project/Camera"));
+        TEST_EXPECT(Camera.Error == EAssetImportError::NothingToImport && Camera.WrittenAssets.IsEmpty());
+        TEST_EXPECT(Camera.Warnings.Size() == 1 && Camera.Warnings[0].Contains(TEXT("cameras and lights alone")));
+
+        const FAssetImportResult Empty = AssetImporter.ImportFile(Root + TEXT("/Lone/empty.usda"), TEXT("/Project/Empty"));
+        TEST_EXPECT(Empty.Error == EAssetImportError::ImportFailed && Empty.Message.Contains(TEXT("place nothing")));
+    }
+
     TEST_SECTION(TEXT("A cache keeps its faces only while nothing that shapes them changes: faces repeated at every sample keep them, faces rewired among as many points don't"));
     {
         TEST_EXPECT(WriteText(Root + TEXT("/Rewired/rewired.usda"), FString(TEXT(R"(#usda 1.0
