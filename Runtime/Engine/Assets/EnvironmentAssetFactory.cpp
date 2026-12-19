@@ -449,7 +449,11 @@ bool FEnvironmentAssetFactory::Import(FAssetImportContext& Context, TArray<FImpo
     Asset.Type      = EAssetType::Environment;
     Asset.Guid      = Context.GetGuid(Asset.Name, Asset.Type);
     Asset.Thumbnail = ::Move(Jobs[0].Thumbnail);
-    EnvironmentAssets::Write(Environment, Asset.Data);
+    if (!EnvironmentAssets::Write(Environment, Asset.Data, OutError))
+    {
+        OutError = FString::Printf(TEXT("'%s' can't be written: %s"), *Context.GetSourcePath(), *OutError);
+        return false;
+    }
 
     OutSettings = WriteSettings(Settings);
     return true;

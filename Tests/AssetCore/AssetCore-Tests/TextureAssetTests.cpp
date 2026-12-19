@@ -788,12 +788,26 @@ bool TextureAsset_Test()
         TEST_EXPECT(TextureAssets::GetMipSize(ETextureFormat::BC7_UNorm, 8, 4) == 32 && TextureAssets::GetMipSize(ETextureFormat::BC4_UNorm, 1, 1) == 8);
         TEST_EXPECT(TextureAssets::GetRowPitch(ETextureFormat::BC5_UNorm, 10) == 48 && TextureAssets::GetNumRows(ETextureFormat::BC5_UNorm, 10) == 3);
 
-        TArray<uint8> Payload;
-        TextureAssets::Write(Texture, Payload);
-
+        TArray<uint8>     Payload;
         FTextureAssetData Read;
         FString           Error;
+        TEST_EXPECT(TextureAssets::Write(Texture, Payload, Error));
         TEST_EXPECT(TextureAssets::Read(Payload, Read, Error));
+
+        // A payload past 2 GB is refused by name rather than overflowing its array; the mip is reserved, not touched
+        FTextureAssetData Huge;
+        Huge.Format = ETextureFormat::R8G8B8A8_UNorm;
+        FTextureMip& HugeMip = Huge.Mips.Emplace();
+        HugeMip.Width  = 23170;
+        HugeMip.Height = 23170;
+        HugeMip.Data.ResizeUninitialized(0x7FFFFF00);
+        FTextureMip& NextMip = Huge.Mips.Emplace();
+        NextMip.Width  = 11585;
+        NextMip.Height = 11585;
+        NextMip.Data.ResizeUninitialized(4096);
+        TArray<uint8> HugePayload;
+        FString       HugeError;
+        TEST_EXPECT(!TextureAssets::Write(Huge, HugePayload, HugeError) && HugeError.Contains(TEXT("its payload takes")) && HugePayload.IsEmpty());
         TEST_EXPECT(Read.Format == Texture.Format && Read.Usage == Texture.Usage && Read.bSRGB && Read.Mips.Size() == 4);
         TEST_EXPECT(Read.Mips.Size() == 4 && Read.Mips[1].Width == 4 && Read.Mips[1].Height == 2 && Read.Mips[1].Data == Texture.Mips[1].Data);
 

@@ -33,7 +33,8 @@ bool EnvironmentAsset_Test()
     Environment.Diffuse       = MakeCube(ETextureFormat::R16G16B16A16_Float, 8, 1, 30);
 
     TArray<uint8> Payload;
-    EnvironmentAssets::Write(Environment, Payload);
+    FString       WriteError;
+    TEST_EXPECT(EnvironmentAssets::Write(Environment, Payload, WriteError));
 
     TEST_SECTION(TEXT("An environment's three cubes and its filter version survive a round trip"));
     {
@@ -46,6 +47,16 @@ bool EnvironmentAsset_Test()
         TEST_EXPECT(Read.Specular.Mips.Size() == 5 && Read.Specular.Mips[0].Width == 32 && Read.Specular.Mips[0].Data == Environment.Specular.Mips[0].Data);
         TEST_EXPECT(Read.Diffuse.Format == ETextureFormat::R16G16B16A16_Float && Read.Diffuse.Mips.Size() == 1);
         TEST_EXPECT(Read.Diffuse.Mips.Size() == 1 && Read.Diffuse.Mips[0].Data.Size() == 8 * 8 * 8 * 6 && Read.Diffuse.Mips[0].Data[0] == 30);
+    }
+
+    TEST_SECTION(TEXT("An environment whose payload passes 2 GB is refused by name rather than overflowing its array"));
+    {
+        // The sky's mips are reserved, not touched
+        FEnvironmentAssetData Huge = Environment;
+        Huge.Sky.Mips[0].Data.ResizeUninitialized(0x7FFFFF00);
+        TArray<uint8> HugePayload;
+        FString       Error;
+        TEST_EXPECT(!EnvironmentAssets::Write(Huge, HugePayload, Error) && Error.Contains(TEXT("its payload takes")) && HugePayload.IsEmpty());
     }
 
     TEST_SECTION(TEXT("Damaged environment data is refused"));

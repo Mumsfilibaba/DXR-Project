@@ -1484,9 +1484,16 @@ bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs, TFuncti
             Job.UsedSettings.Reset();
             bAllSucceeded = false;
         }
+        else if (!TextureAssets::Write(Texture, Job.Data, Job.Error))
+        {
+            Job.Error = FString::Printf(TEXT("'%s' can't be written: %s"), *Job.SourcePath, *Job.Error);
+            Job.Thumbnail.Clear();
+            Job.UsedSettings.Reset();
+            Texture.Mips.Clear(true);
+            bAllSucceeded = false;
+        }
         else
         {
-            TextureAssets::Write(Texture, Job.Data);
             Texture.Mips.Clear(true);
         }
 

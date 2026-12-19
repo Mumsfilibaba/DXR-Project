@@ -27,7 +27,8 @@ struct ASSETCORE_API EnvironmentAssets
     static constexpr int32 NumCubeFaces = 6;
 
     /** @brief Write an environment asset's DATA payload */
-    static void Write(const FEnvironmentAssetData& Environment, TArray<uint8>& OutPayload);
+    /** @return Returns false, with why, for a payload of more than FAssetFile::MaxPayloadSize, which isn't written */
+    NODISCARD static bool Write(const FEnvironmentAssetData& Environment, TArray<uint8>& OutPayload, FString& OutError);
 
     /** @brief Read an environment asset's DATA payload, checking that each mip has six square faces of the size its format gives */
     static bool Read(const TArray<uint8>& Payload, FEnvironmentAssetData& OutEnvironment, FString& OutError);
