@@ -567,7 +567,7 @@ public:
     }
 
     /** @brief Object 0 is the scene's root, the "RootNode" model, with identifier 0 */
-    NODISCARD FORCEINLINE const FFBXObject& GetObject(int32 Index) const
+    NODISCARD FORCEINLINE const FFBXObject& GetObjectAt(int32 Index) const
     {
         return Objects[Index];
     }

@@ -810,7 +810,7 @@ bool FBX_Test()
             FCRC32 Objects;
             for (int32 Object = 1; Object < Scene.GetNumObjects(); ++Object)
             {
-                const FFBXObject& Entry = Scene.GetObject(Object);
+                const FFBXObject& Entry = Scene.GetObjectAt(Object);
                 Objects.AddValue(Entry.Id);
                 for (const FString* Text : { &Entry.Name, &Entry.Class, &Entry.SubClass })
                 {
@@ -822,8 +822,8 @@ bool FBX_Test()
             FCRC32 Links;
             for (const FFBXConnection& Connection : Scene.GetConnections())
             {
-                Links.AddValue(Scene.GetObject(Connection.Child).Id);
-                Links.AddValue(Scene.GetObject(Connection.Parent).Id);
+                Links.AddValue(Scene.GetObjectAt(Connection.Child).Id);
+                Links.AddValue(Scene.GetObjectAt(Connection.Parent).Id);
                 for (const FString* Text : { &Connection.ChildProperty, &Connection.ParentProperty })
                 {
                     Links.AddValue(static_cast<uint32>(Text->Length()));
@@ -853,7 +853,7 @@ bool FBX_Test()
                     continue;
                 }
 
-                const FFBXTransform Transform = Scene.GetTransform(Scene.GetObject(Object));
+                const FFBXTransform Transform = Scene.GetTransform(Scene.GetObjectAt(Object));
                 const FJsonValue*   World     = Sample.Find(TEXT("world"));
                 const bool bSame = MatchesMatrix(FFBXScene::ComputeLocalTransform(Transform), *Sample.Find(TEXT("local")), 2.0e-5) &&
                                    MatchesMatrix(FFBXScene::ComputeGeometricTransform(Transform), *Sample.Find(TEXT("geometric")), 2.0e-5) &&
@@ -883,12 +883,12 @@ bool FBX_Test()
             int32 Object = -1;
             for (int32 Candidate = 1; Candidate < Scene.GetNumObjects(); ++Candidate)
             {
-                Object = Scene.GetObject(Candidate).Name == Expected.GetMemberName(Index) ? Candidate : Object;
+                Object = Scene.GetObjectAt(Candidate).Name == Expected.GetMemberName(Index) ? Candidate : Object;
             }
 
             const FJsonValue& Reference = Expected.GetMemberValue(Index);
-            const bool bSame = Object > 0 && MatchesMatrix(FFBXScene::ComputeLocalTransform(Scene.GetTransform(Scene.GetObject(Object))), *Reference.Find(TEXT("local")), 1.0e-9) &&
-                               MatchesMatrix(FFBXScene::ComputeGeometricTransform(Scene.GetTransform(Scene.GetObject(Object))), *Reference.Find(TEXT("geometric")), 1.0e-9) &&
+            const bool bSame = Object > 0 && MatchesMatrix(FFBXScene::ComputeLocalTransform(Scene.GetTransform(Scene.GetObjectAt(Object))), *Reference.Find(TEXT("local")), 1.0e-9) &&
+                               MatchesMatrix(FFBXScene::ComputeGeometricTransform(Scene.GetTransform(Scene.GetObjectAt(Object))), *Reference.Find(TEXT("geometric")), 1.0e-9) &&
                                MatchesMatrix(Scene.ComputeWorldTransform(Object), *Reference.Find(TEXT("world")), 1.0e-9);
             if (!bSame)
             {
@@ -905,12 +905,12 @@ bool FBX_Test()
         FFBXScene    Scene;
         FString      Error;
         TEST_EXPECT(ReadFixture(TEXT("ascii_6100.fbx"), Document, Error) && Scene.Read(Document, Error));
-        TEST_EXPECT(Scene.GetNumObjects() >= 3 && Scene.GetObject(1).Class == TEXT("Model") && Scene.GetObject(1).Name == TEXT("Cube") && Scene.GetObject(1).SubClass == TEXT("Mesh"));
+        TEST_EXPECT(Scene.GetNumObjects() >= 3 && Scene.GetObjectAt(1).Class == TEXT("Model") && Scene.GetObjectAt(1).Name == TEXT("Cube") && Scene.GetObjectAt(1).SubClass == TEXT("Mesh"));
         TArray<int32> Geometries;
         Scene.GetChildren(1, TEXT("Geometry"), nullptr, Geometries);
-        TEST_EXPECT(Geometries.Size() == 1 && Scene.GetObject(Geometries[0]).Name == TEXT("Cube") && Scene.GetObject(Geometries[0]).Node == Scene.GetObject(1).Node);
-        const FFBXTransform Transform = Scene.GetTransform(Scene.GetObject(1));
-        TEST_EXPECT(Transform.Translation[2] == -1.5 && Scene.GetInteger(Scene.GetObject(1), TEXT("QuaternionInterpolate"), 7) == 0);
+        TEST_EXPECT(Geometries.Size() == 1 && Scene.GetObjectAt(Geometries[0]).Name == TEXT("Cube") && Scene.GetObjectAt(Geometries[0]).Node == Scene.GetObjectAt(1).Node);
+        const FFBXTransform Transform = Scene.GetTransform(Scene.GetObjectAt(1));
+        TEST_EXPECT(Transform.Translation[2] == -1.5 && Scene.GetInteger(Scene.GetObjectAt(1), TEXT("QuaternionInterpolate"), 7) == 0);
     }
 
     TEST_SECTION(TEXT("Definitions templates as properties' defaults, chosen by class, sub-class and shading model, and version 6's connections by name"));
@@ -974,11 +974,11 @@ Connections:  {
         TEST_EXPECT(Document.Read(::Move(Bytes), Error) && Scene.Read(Document, Error) && Scene.GetNumObjects() == 5);
         if (Scene.GetNumObjects() == 5)
         {
-            const FFBXTransform Hidden = Scene.GetTransform(Scene.GetObject(1));
+            const FFBXTransform Hidden = Scene.GetTransform(Scene.GetObjectAt(1));
             TEST_EXPECT(Hidden.GeometricTranslation[1] == 2.0 && !Scene.IsVisible(1) && !Scene.IsVisible(2) && Scene.GetParentModel(2) == 1);
-            TEST_EXPECT(Scene.GetNumber(Scene.GetObject(3), TEXT("DiffuseFactor"), 0.0) == 0.25 && Scene.GetNumber(Scene.GetObject(4), TEXT("DiffuseFactor"), 0.0) == 0.75);
+            TEST_EXPECT(Scene.GetNumber(Scene.GetObjectAt(3), TEXT("DiffuseFactor"), 0.0) == 0.25 && Scene.GetNumber(Scene.GetObjectAt(4), TEXT("DiffuseFactor"), 0.0) == 0.75);
             double Color[3] = {};
-            TEST_EXPECT(Scene.GetVector(Scene.GetObject(4), TEXT("Maya|baseColor"), Color) && Color[2] == 0.3);
+            TEST_EXPECT(Scene.GetVector(Scene.GetObjectAt(4), TEXT("Maya|baseColor"), Color) && Color[2] == 0.3);
             TArray<int32> Materials;
             Scene.GetChildren(2, TEXT("Material"), TEXT("Material"), Materials);
             TEST_EXPECT(Materials.Size() == 1 && Materials[0] == 3 && Scene.GetConnections().Size() == 3 && Scene.GetWarnings().Size() == 1);
@@ -1004,7 +1004,7 @@ Connections:  {
         FFBXDocument Document6;
         FFBXScene    Scene6;
         TEST_EXPECT(Document6.Read(::Move(Bytes6), Error) && Scene6.Read(Document6, Error) && Scene6.GetNumObjects() == 3);
-        TEST_EXPECT(Scene6.GetNumObjects() == 3 && Scene6.GetParentModel(1) == 0 && Scene6.GetParentModel(2) == 1 && Scene6.GetTransform(Scene6.GetObject(1)).Rotation[1] == 90.0);
+        TEST_EXPECT(Scene6.GetNumObjects() == 3 && Scene6.GetParentModel(1) == 0 && Scene6.GetParentModel(2) == 1 && Scene6.GetTransform(Scene6.GetObjectAt(1)).Rotation[1] == 90.0);
     }
 
     TEST_SECTION(TEXT("Layer elements in every mapping and reference resolved by FBX's rules, edges, Layer nodes, a shape, a line and NURBS"));
@@ -1134,7 +1134,7 @@ Connections:  {
                 const FJsonValue& Values = *Wanted.Find(bPhong ? TEXT("templated") : TEXT("own"));
                 for (int32 Property = 0; bSame && Property < Values.NumMembers(); ++Property)
                 {
-                    const FFBXObject&        Object = Scene.GetObject(Material);
+                    const FFBXObject&        Object = Scene.GetObjectAt(Material);
                     const FString&           Name   = Values.GetMemberName(Property);
                     const FJsonValue&        Value  = Values.GetMemberValue(Property);
                     const FFBXPropertyValue* Found  = nullptr;
@@ -1175,7 +1175,7 @@ Connections:  {
                 bSame = bSame && Links.Size() == WantedLinks.Num();
                 for (int32 Link = 0; bSame && Link < Links.Size(); ++Link)
                 {
-                    bSame = Scene.GetObject(Links[Link].Texture).Id == WantedLinks[Link][0].GetInt64Or(-1) && Links[Link].Property == WantedLinks[Link][1].GetStringOr(TEXT(""));
+                    bSame = Scene.GetObjectAt(Links[Link].Texture).Id == WantedLinks[Link][0].GetInt64Or(-1) && Links[Link].Property == WantedLinks[Link][1].GetStringOr(TEXT(""));
                 }
 
                 NumDifferent += bSame ? 0 : 1;
@@ -1196,7 +1196,7 @@ Connections:  {
                 const FJsonValue* UVSet = Wanted.Find(TEXT("uvSet"));
                 bool bSame = Read.FileName == Wanted.Find(TEXT("fileName"))->GetStringOr(TEXT("-")) && Read.RelativeFileName == Wanted.Find(TEXT("relativeFileName"))->GetStringOr(TEXT("-")) &&
                              Read.UVSet == (UVSet && UVSet->IsString() ? UVSet->GetStringOr(TEXT("")) : FString()) && Read.WrapU == Wanted.Find(TEXT("wrapU"))->GetInt64Or(-1) &&
-                             Read.WrapV == Wanted.Find(TEXT("wrapV"))->GetInt64Or(-1) && (Read.Video >= 0 ? Scene.GetObject(Read.Video).Id : 0) == Wanted.Find(TEXT("video"))->GetInt64Or(-1);
+                             Read.WrapV == Wanted.Find(TEXT("wrapV"))->GetInt64Or(-1) && (Read.Video >= 0 ? Scene.GetObjectAt(Read.Video).Id : 0) == Wanted.Find(TEXT("video"))->GetInt64Or(-1);
                 const double* Parts[3] = { Read.Translation, Read.Rotation, Read.Scaling };
                 const CHAR_T* Names[3] = { TEXT("translation"), TEXT("rotation"), TEXT("scaling") };
                 for (int32 Part = 0; bSame && Part < 3; ++Part)
@@ -1287,7 +1287,7 @@ Connections:  {
         if (Scene.GetNumObjects() == 6)
         {
             TArray<const FFBXPropertyValue*> Compound;
-            Scene.GetCompoundProperties(Scene.GetObject(1), FString(TEXT("Maya")), Compound);
+            Scene.GetCompoundProperties(Scene.GetObjectAt(1), FString(TEXT("Maya")), Compound);
             TEST_EXPECT(Compound.Size() == 2 && Compound[1]->Name == TEXT("Maya|metalness") && Scene.GetShadingModel(1) == TEXT("phong"));
 
             TArray<FFBXTextureLink> Links;
@@ -1313,7 +1313,7 @@ Connections:  {
         FString      Error;
         TEST_EXPECT(Json::LoadFromFile(GetFBXFixturePath(TEXT("fbx_animation.json")), Expected));
         TEST_EXPECT(ReadFixture(TEXT("blender_rig.fbx"), Document, Error) && Scene.Read(Document, Error));
-        const auto IdOf = [&Scene](int32 Object) { return Object >= 0 ? Scene.GetObject(Object).Id : -1; };
+        const auto IdOf = [&Scene](int32 Object) { return Object >= 0 ? Scene.GetObjectAt(Object).Id : -1; };
         int32 NumDifferent = 0;
 
         const FJsonValue& Skins = *Expected.Find(TEXT("skins"));
@@ -1474,7 +1474,7 @@ Connections:  {
         TEST_EXPECT(ReadFixture(TEXT("ascii_6100.fbx"), Document, Error) && Scene.Read(Document, Error));
         TArray<int32> Stacks;
         Scene.GetAnimationStacks(Stacks);
-        TEST_EXPECT(Stacks.Size() == 1 && Scene.GetObject(Stacks[0]).Name == TEXT("Take 001"));
+        TEST_EXPECT(Stacks.Size() == 1 && Scene.GetObjectAt(Stacks[0]).Name == TEXT("Take 001"));
         if (Stacks.Size() == 1)
         {
             const FFBXAnimationStack Stack = Scene.ReadAnimationStack(Stacks[0]);

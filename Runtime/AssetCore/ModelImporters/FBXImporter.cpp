@@ -1,386 +1,382 @@
-#include "Core/Containers/Function.h"
-#include "Core/Math/Matrix4.h"
 #include "Core/Containers/Map.h"
-#include "Core/Containers/StringConversion.h"
+#include "Core/Filesystem/File.h"
+#include "Core/Math/Math.h"
+#include "Core/Math/Matrix4.h"
 #include "Core/Misc/OutputDeviceManager.h"
 #include "Core/Platform/PlatformFile.h"
 #include "AssetCore/VertexFormat.h"
 #include "AssetCore/ModelImporters/FBXImporter.h"
+#include "SourceFormats/FBX.h"
+#include "SourceFormats/FBXScene.h"
 
-#include <ofbx.h>
+// A material property's texture as the import reads it into the material's slots
+struct FFBXTextureSlot
+{
+    const CHAR_T*          Property;
+    EMaterialTexture::Type Slot;
+};
 
-#define INVALID_MATERIAL_INDEX (-1)
+static constexpr FFBXTextureSlot TextureSlots[] =
+{
+    { TEXT("DiffuseColor"),  EMaterialTexture::Diffuse },
+    { TEXT("NormalMap"),     EMaterialTexture::Normal },
+    { TEXT("SpecularColor"), EMaterialTexture::Specular },
+    { TEXT("EmissiveColor"), EMaterialTexture::Emissive },
+    { TEXT("AmbientColor"),  EMaterialTexture::AmbientOcclusion },
+};
 
 static FString ExtractPath(const FString& FullFilePath)
 {
-    int32 Pos = FullFilePath.FindLastChar('/');
-    if (Pos != FString::InvalidIndex)
-    {
-        return FullFilePath.SubString(0, Pos);
-    }
-    else
-    {
-        return FullFilePath;
-    }
+    const int32 Slash = FullFilePath.FindLastChar('/');
+    return Slash != FString::InvalidIndex ? FullFilePath.SubString(0, Slash) : FullFilePath;
 }
 
-static FMatrix4 FBXConvertMatrix(const ofbx::DMatrix& Matrix)
+static FMatrix4 ToMatrix4(const FDoubleMatrix& Matrix)
 {
     FMatrix4 Result;
-    for (uint32 y = 0; y < 4; y++)
+    for (int32 Row = 0; Row < 4; ++Row)
     {
-        for (uint32 x = 0; x < 4; x++)
+        for (int32 Column = 0; Column < 4; ++Column)
         {
-            const uint32 Index = y * 4 + x;
-            Result.M[y][x] = static_cast<float>(Matrix.m[Index]);
+            Result.M[Row][Column] = static_cast<float>(Matrix.M[Row][Column]);
         }
     }
 
     return Result;
 }
 
-#if 0 // Currently unused
-static bool DoesFlipHandness(const FMatrix4& Matrix)
+// Imports through the engine's own FBX reader: each mesh model a node under its parent models, its geometry split by the material each
+// polygon names, the polygons fanned into triangles, with the first normal, tangent and UV layers
+class FFBXSceneConverter
 {
-    FVector3 X(1.0f, 0.0f, 0.0f);
-    X = Matrix.TransformNormal(X);
-    
-    FVector3 Y(0.0f, 1.0f, 0.0f);
-    Y = Matrix.TransformNormal(Y);
-
-    FVector3 Z = Matrix.GetInverse().TransformCoord(X.CrossProduct(Y));
-    return Z.Z < 0.0f;
-}
-#endif
-
-bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags InFlags, FImportScene& OutScene, FString& OutError)
-{
-    const FString Filename = FString(InFilename);
-
-    TFileRef<IPlatformFile> File = FPlatformFile::OpenForRead(Filename);
-    if (!File)
+public:
+    FFBXSceneConverter(const FFBXScene& InSource, const FString& InFilename, EMeshImportFlags InFlags, FImportScene& InScene)
+        : Source(InSource)
+        , Directory(ExtractPath(InFilename))
+        , Scene(InScene)
     {
-        OutError = FString::Printf(TEXT("'%s' can't be opened"), *Filename);
-        return false;
+        const FFBXGlobalSettings& Settings = Source.GetGlobalSettings();
+        bApplyScaleFactor    = (InFlags & EMeshImportFlags::ApplyScaleFactor) != EMeshImportFlags::None;
+        bInvertAxisX         = (InFlags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None;
+        bRecalculateTangents = (InFlags & EMeshImportFlags::RecalculateTangents) != EMeshImportFlags::None;
+        UnitScaleFactor      = static_cast<float>(Settings.UnitScaleFactor);
+
+        // As the import has done since OpenFBX: a file whose CoordAxis is 0 is taken as right-handed
+        bReverseHandedness = (InFlags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None && Settings.CoordAxis == 0;
     }
 
-    // TODO: Utility to read in full file?
-    const int32 FileSize = static_cast<int32>(File->Size());
-    TArray<ofbx::u8> FileContent(FileSize);
-
-    const int32 NumBytesRead = File->Read(FileContent.Data(), FileSize);
-    if (NumBytesRead <= 0)
+    bool Convert(FString& OutError)
     {
-        OutError = FString::Printf(TEXT("'%s' can't be read"), *Filename);
-        return false;
+        for (int32 Object = 1; Object < Source.GetNumObjects(); ++Object)
+        {
+            const FFBXObject& Model = Source.GetObjectAt(Object);
+            if (Model.Class == TEXT("Model") && Model.SubClass == TEXT("Mesh") && !ConvertMesh(Object, OutError))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
-    ofbx::IScene* FBXScene = ofbx::load(FileContent.Data(), FileSize, static_cast<ofbx::u64>(ofbx::LoadFlags::NONE));
-    if (!FBXScene)
+private:
+    int32 AddTexture(int32 Texture)
     {
-        const ANSICHAR* ErrorString = ofbx::getError();
-        OutError = FString::Printf(TEXT("'%s' isn't an FBX file that can be read: %s"), *Filename, StringCast<CHAR_T>(ErrorString).Get());
-        return false;
+        FString Path = Directory + TEXT("/") + Source.ReadTexture(Texture).RelativeFileName;
+        Path.ReplaceAll('\\', '/');
+        if (const int32* Existing = UniqueTextures.Find(Path))
+        {
+            return *Existing;
+        }
+
+        const int32 Index = Scene.Textures.Size();
+        Scene.Textures.Emplace().SourcePath = Path;
+        UniqueTextures.Add(Path, Index);
+        return Index;
     }
 
-    // Array to store indices in when performing triangulation
-    TArray<int32> PartitionIndicies;
-
-    // Unique tables
-    TMap<uint64, int32>         UniqueMaterials;
-    TMap<FString, int32>        UniqueTextures;
-    TMap<uint64, int32>         UniqueNodes;
-    TMap<uint64, int32>         UniqueGeometries;
-    TMap<FSourceVertex, uint32> UniqueVertices;
-
-    FImportScene Scene;
-    Scene.Meshes.Reserve(FBXScene->getMeshCount());
-    Scene.Nodes.Reserve(FBXScene->getMeshCount());
-
-    // Convert data
-    const FString Path = ExtractPath(Filename);
-
-    // Get the global settings
-    const ofbx::GlobalSettings* GlobalSettings = FBXScene->getGlobalSettings();
-
-    const bool bApplyScaleFactor    = (InFlags & EMeshImportFlags::ApplyScaleFactor) != EMeshImportFlags::None;
-    const bool bReverseHandedness   = (InFlags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None && GlobalSettings->CoordAxis == ofbx::CoordSystem_RightHanded;
-    const bool bInvertAxisX         = (InFlags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None;
-    const bool bRecalculateTangents = (InFlags & EMeshImportFlags::RecalculateTangents) != EMeshImportFlags::None;
-
-    const auto AddTexture = [&](const ofbx::Material* Material, ofbx::Texture::TextureType Type) -> int32
+    int32 AddMaterial(int32 Material)
     {
-        const ofbx::Texture* MaterialTexture = Material->getTexture(Type);
-        if (!MaterialTexture)
+        if (const int32* Existing = UniqueMaterials.Find(Material))
+        {
+            return *Existing;
+        }
+
+        const FFBXObject& Object = Source.GetObjectAt(Material);
+        FImportMaterial Data;
+        Data.Name = Object.Name;
+
+        // The first texture connected to each property fills its slot
+        TArray<FFBXTextureLink> Links;
+        Source.GetTextureLinks(Material, Links);
+        for (const FFBXTextureSlot& Slot : TextureSlots)
+        {
+            for (const FFBXTextureLink& Link : Links)
+            {
+                if (Data.Textures[Slot.Slot] < 0 && Link.Property == Slot.Property && Source.GetObjectAt(Link.Texture).Class == TEXT("Texture"))
+                {
+                    Data.Textures[Slot.Slot] = AddTexture(Link.Texture);
+                }
+            }
+        }
+
+        if (Data.Textures[EMaterialTexture::Specular] >= 0)
+        {
+            Data.Routes[EMaterialScalar::Occlusion] = FMaterialSourceRoute(EMaterialTexture::Specular, ETextureChannel::R);
+            Data.Routes[EMaterialScalar::Roughness] = FMaterialSourceRoute(EMaterialTexture::Specular, ETextureChannel::G);
+            Data.Routes[EMaterialScalar::Metallic]  = FMaterialSourceRoute(EMaterialTexture::Specular, ETextureChannel::B);
+        }
+        else
+        {
+            Data.Routes[EMaterialScalar::Occlusion] = FMaterialSourceRoute(EMaterialTexture::AmbientOcclusion, ETextureChannel::R);
+        }
+
+        // The material's own diffuse colour, white without one
+        double Diffuse[3] = { 1.0, 1.0, 1.0 };
+        for (const FFBXPropertyValue& Property : Object.Properties)
+        {
+            if (Property.Name == TEXT("DiffuseColor") && Property.NumValues >= 3)
+            {
+                for (int32 Channel = 0; Channel < 3; ++Channel)
+                {
+                    Diffuse[Channel] = Source.GetValueNumber(Property, Channel);
+                }
+            }
+        }
+
+        Data.Diffuse       = FVector3(static_cast<float>(Diffuse[0]), static_cast<float>(Diffuse[1]), static_cast<float>(Diffuse[2]));
+        Data.AmbientFactor = 1.0f;
+        Data.Roughness     = 1.0f;
+        Data.Metallic      = 1.0f;
+
+        const int32 Index = Scene.Materials.Size();
+        UniqueMaterials.Add(Material, Index);
+        Scene.Materials.Add(::Move(Data));
+        return Index;
+    }
+
+    // Parents before their children; the scene's root isn't a node, so its children are the roots
+    int32 AddNode(int32 Model)
+    {
+        if (Model <= 0)
         {
             return -1;
         }
 
-        ANSICHAR StringBuffer[256];
-        MaterialTexture->getRelativeFileName().toString(StringBuffer);
-
-        // Make sure that correct slashes are used
-        FString TexturePath = Path + '/' + StringCast<CHAR_T>(StringBuffer).ToString();
-        TexturePath.ReplaceAll('\\', '/');
-
-        if (const int32* ExistingIndex = UniqueTextures.Find(TexturePath))
+        if (const int32* Existing = UniqueNodes.Find(Model))
         {
-            return *ExistingIndex;
+            return *Existing;
         }
 
-        const int32 TextureIndex = Scene.Textures.Size();
-        Scene.Textures.Emplace().SourcePath = TexturePath;
-        UniqueTextures.Add(TexturePath, TextureIndex);
-        return TextureIndex;
-    };
-
-    // Parents are added before their children. The scene root isn't a node; its children are the roots.
-    TFunction<int32(const ofbx::Object*)> AddNode = [&](const ofbx::Object* Object) -> int32
-    {
-        if (!Object || Object->getType() == ofbx::Object::Type::ROOT)
-        {
-            return -1;
-        }
-
-        if (const int32* ExistingIndex = UniqueNodes.Find(Object->id))
-        {
-            return *ExistingIndex;
-        }
-
-        const int32 Parent = AddNode(Object->getParent());
-
-        FMatrix4 LocalTransform = FBXConvertMatrix(Object->getLocalTransform());
+        const int32 Parent = AddNode(Source.GetParentModel(Model));
+        FMatrix4 Local = ToMatrix4(FFBXScene::ComputeLocalTransform(Source.GetTransform(Source.GetObjectAt(Model))));
         if (Parent < 0 && bApplyScaleFactor)
         {
-            LocalTransform = LocalTransform * FMatrix4::Scale(GlobalSettings->UnitScaleFactor);
+            Local = Local * FMatrix4::Scale(UnitScaleFactor);
         }
 
         // The meshes are mirrored in their own space, so the transforms placing them are mirrored to match
         if (bReverseHandedness)
         {
-            LocalTransform = ImportScenes::MirrorTransform(LocalTransform, 2);
+            Local = ImportScenes::MirrorTransform(Local, 2);
         }
 
         if (bInvertAxisX)
         {
-            LocalTransform = ImportScenes::MirrorTransform(LocalTransform, 0);
+            Local = ImportScenes::MirrorTransform(Local, 0);
         }
 
-        const int32 NodeIndex = Scene.Nodes.Size();
-
+        const int32 Index = Scene.Nodes.Size();
         FImportNode& Node = Scene.Nodes.Emplace();
-        Node.Name           = StringCast<CHAR_T>(Object->name).ToString();
+        Node.Name           = Source.GetObjectAt(Model).Name;
         Node.Parent         = Parent;
-        Node.LocalTransform = LocalTransform;
+        Node.LocalTransform = Local;
+        UniqueNodes.Add(Model, Index);
+        return Index;
+    }
 
-        UniqueNodes.Add(Object->id, NodeIndex);
-        return NodeIndex;
-    };
-
-    for (int32 MeshIdx = 0; MeshIdx < FBXScene->getMeshCount(); MeshIdx++)
+    static const FFBXLayerElement* FindElement(const FFBXMesh& Mesh, const CHAR_T* Type, int32 TypedIndex)
     {
-        const ofbx::Mesh* CurrentMesh = FBXScene->getMesh(MeshIdx);
-        for (int32 MaterialIdx = 0; MaterialIdx < CurrentMesh->getMaterialCount(); MaterialIdx++)
+        for (const FFBXLayerElement& Element : Mesh.Elements)
         {
-            const ofbx::Material* CurrentMaterial = CurrentMesh->getMaterial(MaterialIdx);
-            if (UniqueMaterials.Contains(CurrentMaterial->id))
+            if (Element.Type == Type && (TypedIndex < 0 || Element.TypedIndex == TypedIndex))
             {
-                continue;
+                return &Element;
             }
-
-            LOG_INFO("[FFBXImporter] Loading Material '%s'", CurrentMaterial->name);
-
-            FImportMaterial MaterialData;
-            MaterialData.Name = StringCast<CHAR_T>(CurrentMaterial->name).ToString();
-
-            MaterialData.Textures[EMaterialTexture::Diffuse]          = AddTexture(CurrentMaterial, ofbx::Texture::TextureType::DIFFUSE);
-            MaterialData.Textures[EMaterialTexture::Normal]           = AddTexture(CurrentMaterial, ofbx::Texture::TextureType::NORMAL);
-            MaterialData.Textures[EMaterialTexture::Specular]         = AddTexture(CurrentMaterial, ofbx::Texture::TextureType::SPECULAR);
-            MaterialData.Textures[EMaterialTexture::Emissive]         = AddTexture(CurrentMaterial, ofbx::Texture::TextureType::EMISSIVE);
-            MaterialData.Textures[EMaterialTexture::AmbientOcclusion] = AddTexture(CurrentMaterial, ofbx::Texture::TextureType::AMBIENT);
-
-            if (MaterialData.Textures[EMaterialTexture::Specular] >= 0)
-            {
-                MaterialData.Routes[EMaterialScalar::Occlusion] = FMaterialSourceRoute(EMaterialTexture::Specular, ETextureChannel::R);
-                MaterialData.Routes[EMaterialScalar::Roughness] = FMaterialSourceRoute(EMaterialTexture::Specular, ETextureChannel::G);
-                MaterialData.Routes[EMaterialScalar::Metallic]  = FMaterialSourceRoute(EMaterialTexture::Specular, ETextureChannel::B);
-            }
-            else
-            {
-                MaterialData.Routes[EMaterialScalar::Occlusion] = FMaterialSourceRoute(EMaterialTexture::AmbientOcclusion, ETextureChannel::R);
-            }
-
-            MaterialData.Diffuse       = FVector3(CurrentMaterial->getDiffuseColor().r, CurrentMaterial->getDiffuseColor().g, CurrentMaterial->getDiffuseColor().b);
-            MaterialData.AmbientFactor = 1.0f; // CurrentMaterial->getSpecularColor().r;
-            MaterialData.Roughness     = 1.0f; // CurrentMaterial->getSpecularColor().g;
-            MaterialData.Metallic      = 1.0f; // CurrentMaterial->getSpecularColor().b;
-
-            // TODO: Other material properties
-            UniqueMaterials[CurrentMaterial->id] = Scene.Materials.Size();
-            Scene.Materials.Add(Move(MaterialData));
         }
 
-        const int32 NodeIndex = AddNode(CurrentMesh);
+        return nullptr;
+    }
 
-        const ofbx::GeometryData& GeometryData = CurrentMesh->getGeometryData();
-        const int32 PartitionCount = GeometryData.getPartitionCount();
-
-        // A partition draws with the material of the same index on the node, so nodes sharing a geometry can each have their own
-        TArray<int32> NodeMaterials;
-        for (int32 PartitionIdx = 0; PartitionIdx < PartitionCount; PartitionIdx++)
+    // A layer element's values for each polygon vertex, or none where it can't give them
+    static void Resolve(const FFBXMesh& Mesh, const FFBXLayerElement* Element, TArray<double>& OutValues)
+    {
+        FString Error;
+        if (!Element || !FFBXScene::ResolveElement(Mesh, *Element, EFBXMapping::ByPolygonVertex, OutValues, Error))
         {
-            int32 MaterialIndex = INVALID_MATERIAL_INDEX;
-            if (PartitionIdx < CurrentMesh->getMaterialCount())
+            OutValues.Clear();
+        }
+    }
+
+    bool ConvertMesh(int32 Model, FString& OutError)
+    {
+        TArray<int32> Materials;
+        Source.GetChildren(Model, TEXT("Material"), nullptr, Materials);
+        for (int32 Material : Materials)
+        {
+            AddMaterial(Material);
+        }
+
+        TArray<int32> Geometries;
+        Source.GetChildren(Model, TEXT("Geometry"), nullptr, Geometries);
+        const int32 Geometry = Geometries.IsEmpty() ? -1 : Geometries[0];
+        if (Geometry < 0 || Source.GetObjectAt(Geometry).SubClass != TEXT("Mesh"))
+        {
+            return true;
+        }
+
+        FFBXMesh Mesh;
+        if (!Source.ReadMesh(Geometry, Mesh, OutError))
+        {
+            return false;
+        }
+
+        const int32 NodeIndex = AddNode(Model);
+
+        // Polygons go to the partition of the material they name; without names, every polygon of three or more corners to one
+        TArray<double> PolygonMaterials;
+        const FFBXLayerElement* MaterialElement = FindElement(Mesh, TEXT("LayerElementMaterial"), -1);
+        FString Error;
+        const bool bPartitioned = MaterialElement && MaterialElement->Mapping == EFBXMapping::ByPolygon &&
+                                  FFBXScene::ResolveElement(Mesh, *MaterialElement, EFBXMapping::ByPolygon, PolygonMaterials, Error);
+        int32 NumPartitions = 1;
+        for (int32 Polygon = 0; bPartitioned && Polygon < PolygonMaterials.Size(); ++Polygon)
+        {
+            NumPartitions = Math::Max(NumPartitions, static_cast<int32>(PolygonMaterials[Polygon]) + 1);
+        }
+
+        TArray<int32> NodeMaterials;
+        for (int32 Partition = 0; Partition < NumPartitions; ++Partition)
+        {
+            const int32* Material = Partition < Materials.Size() ? UniqueMaterials.Find(Materials[Partition]) : nullptr;
+            if (!Material)
             {
-                if (const int32* ExistingMaterialIndex = UniqueMaterials.Find(CurrentMesh->getMaterial(PartitionIdx)->id))
-                {
-                    MaterialIndex = *ExistingMaterialIndex;
-                }
+                LOG_WARNING("[FFBXImporter] Partition in Mesh '%s' has no material", *Source.GetObjectAt(Model).Name);
             }
 
-            if (MaterialIndex == INVALID_MATERIAL_INDEX)
-            {
-                LOG_WARNING("[FFBXImporter] Partition in Mesh '%s' has no material", CurrentMesh->name);
-            }
-
-            NodeMaterials.Add(MaterialIndex);
+            NodeMaterials.Add(Material ? *Material : -1);
         }
 
         Scene.Nodes[NodeIndex].Materials = ::Move(NodeMaterials);
 
-        // The geometric transform applies to the geometry alone, not to child nodes, so it is part of the mesh. Geometry shared by
-        // several nodes is imported once, unless their geometric transforms differ.
-        const FMatrix4  GeometricMatrix = FBXConvertMatrix(CurrentMesh->getGeometricMatrix());
-        const ofbx::Geometry* Geometry  = CurrentMesh->getGeometry();
-        const uint64          SharedKey = (Geometry && GeometricMatrix == FMatrix4::Identity()) ? Geometry->id : CurrentMesh->id;
-
-        if (const int32* ExistingMesh = UniqueGeometries.Find(SharedKey))
+        // The geometric transform places the geometry alone, not child nodes, so it's part of the mesh; geometry shared by several nodes
+        // imports once, unless their geometric transforms differ
+        const FFBXTransform Transform = Source.GetTransform(Source.GetObjectAt(Model));
+        const FMatrix4      Geometric = ToMatrix4(FFBXScene::ComputeGeometricTransform(Transform));
+        const int64         SharedKey = Geometric == FMatrix4::Identity() ? Source.GetObjectAt(Geometry).Id : Source.GetObjectAt(Model).Id;
+        if (const int32* Existing = UniqueGeometries.Find(SharedKey))
         {
-            Scene.Nodes[NodeIndex].Mesh = *ExistingMesh;
-            continue;
+            Scene.Nodes[NodeIndex].Mesh = *Existing;
+            return true;
         }
 
-        ofbx::Vec3Attributes Positions = GeometryData.getPositions();
-        ofbx::Vec3Attributes Normals   = GeometryData.getNormals();
-        ofbx::Vec3Attributes Tangents  = GeometryData.getTangents();
-        ofbx::Vec2Attributes TexCoords = GeometryData.getUVs();
+        TArray<double> Normals;
+        TArray<double> Tangents;
+        TArray<double> TexCoords;
+        Resolve(Mesh, FindElement(Mesh, TEXT("LayerElementNormal"), -1), Normals);
+        Resolve(Mesh, FindElement(Mesh, TEXT("LayerElementTangent"), -1), Tangents);
+        Resolve(Mesh, FindElement(Mesh, TEXT("LayerElementUV"), 0), TexCoords);
 
-        FMeshData MeshData;
-        MeshData.Indices.Reserve(Positions.count);
-        MeshData.Vertices.Reserve(Positions.values_count);
-        MeshData.SubMeshes.Resize(PartitionCount);
-
-        // Clear the mesh data to start a new mesh
-        UniqueVertices.Reserve(Positions.values_count);
-        UniqueVertices.Clear();
-
-        // Go through each mesh partition and add it to the scene as a separate mesh
-        for (int32 PartitionIdx = 0; PartitionIdx < PartitionCount; PartitionIdx++)
+        FMeshData Data;
+        Data.SubMeshes.Resize(NumPartitions);
+        TMap<FSourceVertex, uint32> UniqueVertices;
+        const int32 NumPolygons = Mesh.PolygonStarts.Size() - 1;
+        for (int32 Partition = 0; Partition < NumPartitions; ++Partition)
         {
-            constexpr int32 NumIndiciesPerTriangle = 3;
-            ofbx::GeometryPartition FbxPartition = GeometryData.getPartition(PartitionIdx);
-            PartitionIndicies.Resize(FbxPartition.max_polygon_triangles * NumIndiciesPerTriangle);
-
-            // Create a new partition for the mesh
-            FSubMesh& SubMesh = MeshData.SubMeshes[PartitionIdx];
-            SubMesh.BaseVertex = MeshData.Vertices.Size();
-            SubMesh.StartIndex = MeshData.Indices.Size();
-
-            // Go through each polygon and add it to the mesh
-            for (int32 PolygonIdx = 0; PolygonIdx < FbxPartition.polygon_count; ++PolygonIdx)
+            FSubMesh& SubMesh = Data.SubMeshes[Partition];
+            SubMesh.BaseVertex    = Data.Vertices.Size();
+            SubMesh.StartIndex    = Data.Indices.Size();
+            SubMesh.MaterialIndex = Partition;
+            for (int32 Polygon = 0; Polygon < NumPolygons; ++Polygon)
             {
-                // Triangulate this polygon
-                const ofbx::GeometryPartition::Polygon& Polygon = FbxPartition.polygons[PolygonIdx];
-                const int32 NumIndicies = ofbx::triangulate(GeometryData, Polygon, PartitionIndicies.Data());
-
-                FSourceVertex Vertex;
-                for (int32 IndexIdx = 0; IndexIdx < NumIndicies; ++IndexIdx)
+                const int32 First = Mesh.PolygonStarts[Polygon];
+                const int32 Count = Mesh.PolygonStarts[Polygon + 1] - First;
+                if ((bPartitioned ? static_cast<int32>(PolygonMaterials[Polygon]) : 0) != Partition || Count < 3)
                 {
-                    const int32 VertexIdx = PartitionIndicies[IndexIdx];
+                    continue;
+                }
 
-                    // Position
-                    const ofbx::Vec3 OfbxPosition = Positions.get(VertexIdx);
-                    const FVector3 Position(OfbxPosition.x, OfbxPosition.y, OfbxPosition.z);
-                    Vertex.Position = GeometricMatrix.Transform(Position);
-
-                    // Normal
-                    if (Normals.values)
+                // Fanned from the polygon's first vertex
+                for (int32 Triangle = 0; Triangle < Count - 2; ++Triangle)
+                {
+                    const int32 Corners[3] = { First, First + 1 + Triangle, First + 2 + Triangle };
+                    for (int32 Corner : Corners)
                     {
-                        const ofbx::Vec3 OfbxNormal = Normals.get(VertexIdx);
-                        const FVector3 Normal(OfbxNormal.x, OfbxNormal.y, OfbxNormal.z);
-                        Vertex.Normal = GeometricMatrix.TransformNormal(Normal);
-                    }
+                        const int32 Point = Mesh.PolygonVertices[Corner];
+                        FSourceVertex Vertex;
+                        const FVector3 Position(static_cast<float>(Mesh.Points[Point * 3]), static_cast<float>(Mesh.Points[Point * 3 + 1]), static_cast<float>(Mesh.Points[Point * 3 + 2]));
+                        Vertex.Position = Geometric.Transform(Position);
+                        if (!Normals.IsEmpty())
+                        {
+                            Vertex.Normal = Geometric.TransformNormal(FVector3(static_cast<float>(Normals[Corner * 3]), static_cast<float>(Normals[Corner * 3 + 1]), static_cast<float>(Normals[Corner * 3 + 2])));
+                        }
 
-                    // Tangents
-                    if (Tangents.values)
-                    {
-                        const ofbx::Vec3 OfbxTangent = Tangents.get(VertexIdx);
-                        const FVector3 Tangent(OfbxTangent.x, OfbxTangent.y, OfbxTangent.z);
-                        Vertex.Tangent = GeometricMatrix.TransformNormal(Tangent);
-                    }
+                        if (!Tangents.IsEmpty())
+                        {
+                            Vertex.Tangent = Geometric.TransformNormal(FVector3(static_cast<float>(Tangents[Corner * 3]), static_cast<float>(Tangents[Corner * 3 + 1]), static_cast<float>(Tangents[Corner * 3 + 2])));
+                        }
 
-                    // TexCoords
-                    if (TexCoords.values)
-                    {
-                        // We need to correct UVs (I assume since DirectX coordinate system)
-                        const ofbx::Vec2 OfbxTexCoord = TexCoords.get(VertexIdx);
-                        Vertex.TexCoord = FVector2(OfbxTexCoord.x, 1.0f - OfbxTexCoord.y);
-                    }
+                        if (!TexCoords.IsEmpty())
+                        {
+                            Vertex.TexCoord = FVector2(static_cast<float>(TexCoords[Corner * 2]), 1.0f - static_cast<float>(TexCoords[Corner * 2 + 1]));
+                        }
 
-                    // Only push unique vertices
-                    uint32 UniqueIndex = 0;
-                    if (uint32* ExistingIndex = UniqueVertices.Find(Vertex))
-                    {
-                        UniqueIndex = *ExistingIndex;
-                    }
-                    else
-                    {
-                        UniqueIndex = static_cast<uint32>(MeshData.Vertices.Size());
-                        UniqueVertices[Vertex] = UniqueIndex;
-                        MeshData.Vertices.Add(Vertex);
-                    }
+                        uint32 Unique = 0;
+                        if (const uint32* Existing = UniqueVertices.Find(Vertex))
+                        {
+                            Unique = *Existing;
+                        }
+                        else
+                        {
+                            Unique = static_cast<uint32>(Data.Vertices.Size());
+                            UniqueVertices.Add(Vertex, Unique);
+                            Data.Vertices.Add(Vertex);
+                        }
 
-                    MeshData.Indices.Emplace(UniqueIndex);
+                        Data.Indices.Add(Unique);
+                    }
                 }
             }
 
-            // Set the number of vertices/indices for this partition
-            SubMesh.VertexCount = MeshData.Vertices.Size() - SubMesh.BaseVertex;
-            SubMesh.IndexCount  = MeshData.Indices.Size() - SubMesh.StartIndex;
-
-            SubMesh.MaterialIndex = PartitionIdx;
+            SubMesh.VertexCount = Data.Vertices.Size() - SubMesh.BaseVertex;
+            SubMesh.IndexCount  = Data.Indices.Size() - SubMesh.StartIndex;
         }
 
-        // Convert to left-handed
         if (bReverseHandedness)
         {
-            MeshData.ReverseHandedness();
+            Data.ReverseHandedness();
         }
 
         if (bInvertAxisX)
         {
-            MeshData.InvertAxisX();
+            Data.InvertAxisX();
         }
 
-        // If there are no tangents, then we calculate them
-        if (!Tangents.values || bRecalculateTangents)
+        if (Tangents.IsEmpty() || bRecalculateTangents)
         {
-            MeshData.CalculateTangents();
+            Data.CalculateTangents();
         }
         else
         {
-            MeshData.CalculateTangentSigns();
+            Data.CalculateTangentSigns();
         }
 
-        // Add the mesh to our scene
         int32 MeshIndex = -1;
-        if (!MeshData.Vertices.IsEmpty())
+        if (!Data.Vertices.IsEmpty())
         {
-            LOG_INFO("[FFBXImporter] Loaded Mesh '%s'", StringCast<CHAR_T>(CurrentMesh->name).Get());
-            MeshData.Name = StringCast<CHAR_T>(CurrentMesh->name).ToString();
-
+            Data.Name = Source.GetObjectAt(Model).Name;
             MeshIndex = Scene.Meshes.Size();
-            Scene.Meshes.Add(Move(MeshData));
+            Scene.Meshes.Add(::Move(Data));
         }
         else
         {
@@ -389,13 +385,59 @@ bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
 
         Scene.Nodes[NodeIndex].Mesh = MeshIndex;
         UniqueGeometries.Add(SharedKey, MeshIndex);
+        return true;
+    }
+
+    const FFBXScene& Source;
+    FString          Directory;
+    FImportScene&    Scene;
+    bool             bApplyScaleFactor    = false;
+    bool             bReverseHandedness   = false;
+    bool             bInvertAxisX         = false;
+    bool             bRecalculateTangents = false;
+    float            UnitScaleFactor      = 1.0f;
+
+    TMap<int32, int32>   UniqueMaterials;
+    TMap<FString, int32> UniqueTextures;
+    TMap<int32, int32>   UniqueNodes;
+    TMap<int64, int32>   UniqueGeometries;
+};
+
+bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags InFlags, FImportScene& OutScene, FString& OutError)
+{
+    const FString Filename = FString(InFilename);
+    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
+    TArray<uint8> Bytes;
+    if (!FileHandle || !File::ReadFile(FileHandle.Get(), Bytes))
+    {
+        OutError = FString::Printf(TEXT("'%s' can't be read"), *Filename);
+        return false;
+    }
+
+    FFBXDocument Document;
+    FFBXScene    Source;
+    FString      Error;
+    if (!Document.Read(::Move(Bytes), Error) || !Source.Read(Document, Error))
+    {
+        OutError = FString::Printf(TEXT("'%s' isn't an FBX file that can be read: %s"), *Filename, *Error);
+        return false;
+    }
+
+    FImportScene Scene;
+    FFBXSceneConverter Converter(Source, Filename, InFlags, Scene);
+    if (!Converter.Convert(Error))
+    {
+        OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Filename, *Error);
+        return false;
+    }
+
+    for (const FString& Warning : Source.GetWarnings())
+    {
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Filename, *Warning));
     }
 
     Scene.Meshes.Shrink();
     Scene.Materials.Shrink();
-
-    FBXScene->destroy();
-
     LOG_INFO("[FFBXImporter]: Loaded Model '%s' which contains %d nodes, %d meshes and %d materials", *Filename, Scene.Nodes.Size(), Scene.Meshes.Size(), Scene.Materials.Size());
     OutScene = ::Move(Scene);
     return true;

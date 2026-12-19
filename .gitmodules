@@ -5,9 +5,6 @@
 	path = ThirdParty/ImGui/imgui
 	url = https://github.com/Mumsfilibaba/imgui
 	branch = docking
-[submodule "ThirdParty/OpenFBX/OpenFBX"]
-	path = ThirdParty/OpenFBX/OpenFBX
-	url = https://github.com/Mumsfilibaba/OpenFBX
 [submodule "ThirdParty/SPIRV-Cross/SPIRV-Cross"]
 	path = ThirdParty/SPIRV-Cross/SPIRV-Cross
 	url = https://github.com/Mumsfilibaba/SPIRV-Cross

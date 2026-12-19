@@ -24,6 +24,7 @@
 #include "ImportSceneTests.h"
 #include "ModelAssetTests.h"
 #include "GLTFImporterTests.h"
+#include "FBXImporterTests.h"
 #include "USDImporterTests.h"
 #include "MaterialXMaterialsTests.h"
 
@@ -63,6 +64,7 @@ static int32 RunAssetCoreTests()
     RUN_TEST(TEXT("ImportScene"), ImportScene_Test());
     RUN_TEST(TEXT("ModelAsset"), ModelAsset_Test());
     RUN_TEST(TEXT("GLTFImporter"), GLTFImporter_Test());
+    RUN_TEST(TEXT("FBXImporter"), FBXImporter_Test());
     RUN_TEST(TEXT("USDImporter"), USDImporter_Test());
     RUN_TEST(TEXT("MaterialXMaterials"), MaterialXMaterials_Test());
 
