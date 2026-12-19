@@ -6,14 +6,15 @@
 #include "Core/Templates/Utility/NonCopyable.h"
 #include "AssetCore/AssetFile.h"
 
-// A grid of a volume: its name, its class (fog volume, level set, staggered or unknown) and value type as OpenVDB names them, its active
-// voxels and their bounds in index space, inclusive and inverted for a grid with none, whether its source stored its floats as halves, and
-// the grid whose voxels it shares, if any
+// A grid of a volume: its name, its class (fog volume, level set, staggered or unknown), value type and vector type (invariant, covariant,
+// covariant normalize, contravariant relative or contravariant absolute) as OpenVDB names them, its active voxels and their bounds in index
+// space, inclusive and inverted for a grid with none, whether its source stored its floats as halves, and the grid whose voxels it shares
 struct FVolumeGridDesc
 {
     FString Name;
     FString GridClass;
     FString ValueType;
+    FString VectorType;
     int64   NumVoxels    = 0;
     int32   BoundsMin[3] = { 0, 0, 0 };
     int32   BoundsMax[3] = { -1, -1, -1 };

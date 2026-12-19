@@ -90,6 +90,9 @@ struct FTestGrid
     /** @brief The transform and topology, which the block offset follows; four bytes stand for them when it's empty */
     TArray<uint8>         Topology;
     uint32                Compression = OpenVDB::CompressBlosc | OpenVDB::CompressActiveMask;
+
+    /** @brief The leaves' buffers; four bytes stand for them when it's empty */
+    TArray<uint8>         Buffers;
 };
 
 // A file by OpenVDB's layout: the header, the file's metadata, and each grid's descriptor followed by its compression, its metadata and
@@ -126,7 +129,12 @@ static TArray<uint8> MakeVDB(const TArray<FTestMetadata>& FileMetadata, const TA
 
         Bytes.Append(Grid.Topology);
         const int64 BlockOffset = Bytes.Size();
-        AppendValue(Bytes, static_cast<uint32>(0xDEADBEEF));
+        if (Grid.Buffers.IsEmpty())
+        {
+            AppendValue(Bytes, static_cast<uint32>(0xDEADBEEF));
+        }
+
+        Bytes.Append(Grid.Buffers);
         const int64 EndOffset = Bytes.Size();
         const int64 Written[3] = { GridOffset, *Grid.InstanceParent ? 0 : BlockOffset, EndOffset };
         Memory::Memcpy(Bytes.Data() + Offsets, Written, sizeof(Written));
@@ -255,6 +263,39 @@ static TArray<uint8> MakeTileTopology(bool bHalf)
         AppendValue(Bytes, 2.0f);
     }
 
+    return Bytes;
+}
+
+// A tree of one leaf at the origin, under the root's one child and a node of each level, each the first child of the one above, with the
+// leaf's value mask; the internal nodes have no active values, so under the active mask alone they store none
+static TArray<uint8> MakeLeafTopology(const TArray<uint8>& Background, const TArray<uint8>& LeafMask)
+{
+    TArray<uint8> Bytes;
+    AppendVDBString(Bytes, "UniformScaleMap");
+    for (int32 Field = 0; Field < 15; ++Field)
+    {
+        AppendValue(Bytes, 1.0);
+    }
+
+    AppendValue(Bytes, static_cast<int32>(1));
+    Bytes.Append(Background);
+    AppendValue(Bytes, static_cast<uint32>(0));
+    AppendValue(Bytes, static_cast<uint32>(1));
+    for (int32 Axis = 0; Axis < 3; ++Axis)
+    {
+        AppendValue(Bytes, static_cast<int32>(0));
+    }
+
+    for (int32 MaskBytes : { 32768 / 8, 4096 / 8 })
+    {
+        const int32 Start = Bytes.Size();
+        Bytes.Resize(Start + 2 * MaskBytes);
+        Memory::Memzero(Bytes.Data() + Start, 2 * MaskBytes);
+        Bytes[Start] = 1;
+        Bytes.Add(0);
+    }
+
+    Bytes.Append(LeafMask);
     return Bytes;
 }
 
@@ -550,7 +591,7 @@ bool OpenVDB_Test()
 
         // Each grid's descriptor and metadata as written, two grids named "dup" told apart by their unique names
         const FJsonValue* WalkGrids = Walk.Find(TEXT("grids"));
-        TEST_EXPECT(WalkGrids && WalkGrids->Num() == File.GetGrids().Size() && File.GetGrids().Size() == 11);
+        TEST_EXPECT(WalkGrids && WalkGrids->Num() == File.GetGrids().Size() && File.GetGrids().Size() == 14);
         for (int32 Index = 0; WalkGrids && Index < WalkGrids->Num() && Index < File.GetGrids().Size(); ++Index)
         {
             const FOpenVDBGridInfo& Grid = File.GetGrids()[Index];
@@ -611,7 +652,9 @@ bool OpenVDB_Test()
             }
         }
 
-        TEST_EXPECT(File.GetGrids()[7].Name == TEXT("dup") && File.GetGrids()[8].Name == TEXT("dup") && File.GetGrids()[7].UniqueName != File.GetGrids()[8].UniqueName);
+        TEST_EXPECT(File.GetGrids()[10].Name == TEXT("dup") && File.GetGrids()[11].Name == TEXT("dup") && File.GetGrids()[10].UniqueName != File.GetGrids()[11].UniqueName);
+        TEST_EXPECT(OpenVDB::GetString(OpenVDB::FindMetadata(File.GetGrids()[8].Metadata, TEXT("class")), FString()) == TEXT("staggered"));
+        TEST_EXPECT(OpenVDB::GetString(OpenVDB::FindMetadata(File.GetGrids()[1].Metadata, TEXT("vector_type")), FString()) == TEXT("contravariant relative"));
         TEST_EXPECT(OpenVDB::GetString(OpenVDB::FindMetadata(File.GetGrids()[0].Metadata, TEXT("class")), FString()) == TEXT("fog volume"));
     }
 
@@ -775,6 +818,49 @@ bool OpenVDB_Test()
             OpenVDB::CountActiveVoxels(Tree, Count, Min, Max);
             TEST_EXPECT(Count == 128 * 128 * 128 && Max[0] == 127 && Max[2] == 127);
         }
+    }
+
+    TEST_SECTION(TEXT("Grid types Python can't write, built here: a half grid of half values, and a mask grid whose leaves' masks are their values"));
+    {
+        // Voxels (0, 0, 0) and (0, 0, 1) of the leaf are active
+        TArray<uint8> LeafMask;
+        LeafMask.Resize(64);
+        Memory::Memzero(LeafMask.Data(), 64);
+        LeafMask[0] = 0x3;
+
+        FTestGrid Half = { "half", "Tree_half_5_4_3", "", {}, MakeLeafTopology(ToBytes<uint16>({ 0xBC00 }), LeafMask), OpenVDB::CompressActiveMask };
+        Half.Buffers = LeafMask;
+        Half.Buffers.Add(0);
+        Half.Buffers.Append(ToBytes<uint16>({ 0x4000, 0x3E00 }));
+        FTestGrid Mask = { "mask", "Tree_mask_5_4_3", "", {}, MakeLeafTopology({ 0 }, LeafMask), OpenVDB::CompressActiveMask };
+        Mask.Buffers = LeafMask;
+        Mask.Buffers.Append(ToBytes<int32>({ 0, 0, 0 }));
+        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/types_built.vdb"), MakeVDB({}, { Half, Mask })));
+
+        FOpenVDBFile      File;
+        FOpenVDBTransform Transform;
+        FOpenVDBTree      Tree;
+        FString           Error;
+        bool              bActive = false;
+        TEST_EXPECT(File.Open(Root + TEXT("/types_built.vdb"), Error) && File.ReadGrid(0, Transform, Tree, Error) && File.ReadValues(0, Tree, Error));
+        TEST_EXPECT(Tree.ValueType == TEXT("half") && Tree.ValueSize == 2 && Tree.Nodes.Size() == 3);
+        const uint8* Value = OpenVDB::GetValue(Tree, { 0, 0, 1 }, bActive);
+        TEST_EXPECT(Value && bActive && Value[0] == 0x00 && Value[1] == 0x3E);
+        Value = OpenVDB::GetValue(Tree, { 0, 1, 0 }, bActive);
+        TEST_EXPECT(Value && !bActive && Value[0] == 0x00 && Value[1] == 0xBC);
+        Value = OpenVDB::GetValue(Tree, { 300, 0, 0 }, bActive);
+        TEST_EXPECT(Value && !bActive && Value[1] == 0xBC);
+
+        int64 Count = 0;
+        int32 Min[3];
+        int32 Max[3];
+        TEST_EXPECT(File.ReadGrid(1, Transform, Tree, Error) && File.ReadValues(1, Tree, Error) && Tree.ValueType == TEXT("mask") && Tree.ValueSize == 1);
+        Value = OpenVDB::GetValue(Tree, { 0, 0, 0 }, bActive);
+        TEST_EXPECT(Value && bActive && Value[0] == 1);
+        Value = OpenVDB::GetValue(Tree, { 0, 0, 2 }, bActive);
+        TEST_EXPECT(Value && !bActive && Value[0] == 0);
+        OpenVDB::CountActiveVoxels(Tree, Count, Min, Max);
+        TEST_EXPECT(Count == 2 && Max[2] == 1 && Min[2] == 0);
     }
 
     TEST_SECTION(TEXT("Metadata of every type OpenVDB registers, point indices as their integers, an unknown type kept by its size, and a grid without a name"));

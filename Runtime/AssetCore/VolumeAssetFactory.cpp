@@ -15,14 +15,15 @@ static FString GetDisplayName(const FString& UniqueName)
     return UniqueName.SubString(0, Separator) + TEXT("[") + UniqueName.SubString(Separator + 1, UniqueName.Length() - Separator - 1) + TEXT("]");
 }
 
-// A grid as the volume asset records it: its class, its value type, and its active voxels and their bounds counted from its tree, a grid
-// that shares another's tree counting that one
+// A grid as the volume asset records it: its class, value type and vector type, and its active voxels and their bounds counted from its
+// tree, a grid that shares another's tree counting that one
 static FVolumeGridDesc MakeGridDesc(const FOpenVDBGridInfo& Grid, const FOpenVDBTree& Tree)
 {
     FVolumeGridDesc Desc;
     Desc.Name      = Grid.Name;
     Desc.GridClass = OpenVDB::GetString(OpenVDB::FindMetadata(Grid.Metadata, TEXT("class")), FString(TEXT("unknown")));
     Desc.ValueType = Tree.ValueType;
+    Desc.VectorType = OpenVDB::GetString(OpenVDB::FindMetadata(Grid.Metadata, TEXT("vector_type")), FString(TEXT("invariant")));
     Desc.bHalf     = Grid.bSaveFloatAsHalf;
     OpenVDB::CountActiveVoxels(Tree, Desc.NumVoxels, Desc.BoundsMin, Desc.BoundsMax);
     return Desc;

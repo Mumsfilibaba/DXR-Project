@@ -1,8 +1,9 @@
 # Writes OpenVDB files with the openvdb module Blender bundles (OpenVDB 13), each <name>.vdb with <name>.json beside it:
 #   grids   a float fog volume "density" of 10 voxels with metadata of each type Python gives (string, bool, int32, double, vec2d, vec3d,
-#           vec4d), a "velocity" of float vectors, "flags" of bools, "counts" of int32, "big" of int64, "precise" of doubles, a copy of
-#           density sharing its tree, two grids named "dup", "half" saved with half floats, and an "empty" grid; the file's own metadata of
-#           a string, an int32, a double, a bool and a vec3d
+#           vec4d), a "velocity" of float vectors, "flags" of bools, "counts" of int32, "big" of int64, "precise" of doubles, "wind" of
+#           double vectors, "cells" of int vectors, "staggered" float vectors of the staggered class, a copy of density sharing its tree, two
+#           grids named "dup", "half" saved with half floats, and an "empty" grid; the file's own metadata of a string, an int32, a double,
+#           a bool and a vec3d
 #   trees   a voxel at (1, 2, 3) under each map Python can make (uniform scale, uniform scale-translate, scale, scale-translate, affine,
 #           and a frustum); "tiles", filled over a 128-voxel internal tile, a whole 4096-voxel root tile and a box across nodes;
 #           "half_tiles", a 128-voxel tile and a leaf saved as half floats, whose few tile values Blosc stores raw; and a level-set sphere
@@ -142,6 +143,14 @@ def write_grids(folder):
 
     velocity = fill(vdb.Vec3SGrid((0.0, 0.0, 0.0)), [((i, 0, 0), (float(i), -1.0, 0.5)) for i in range(4)])
     velocity.name = 'velocity'
+    velocity.vectorType = vdb.VectorType.CONTRAVARIANT_RELATIVE
+    wind = fill(vdb.Vec3DGrid((0.0, 0.0, 0.0)), [((i, 1, 2), (0.1 * i, 1.0 / 3.0, -2.5)) for i in range(5)])
+    wind.name = 'wind'
+    cells = fill(vdb.Vec3IGrid((0, 0, 0)), [((0, i, 0), (i, -i, 1 << 20)) for i in range(3)])
+    cells.name = 'cells'
+    staggered = fill(vdb.Vec3SGrid((0.0, 0.0, 0.0)), [((1, 1, 1), (1.0, 2.0, 3.0)), ((9, 9, 9), (-1.0, 0.5, 0.25))])
+    staggered.name = 'staggered'
+    staggered.gridClass = vdb.GridClass.STAGGERED
     flags = fill(vdb.BoolGrid(False), [((0, 0, 0), True), ((8, 8, 8), True), ((100, -100, 50), False)])
     flags.name = 'flags'
     counts = fill(vdb.Int32Grid(-1), [((3, 3, 3), 42), ((-40, 0, 9), -7)])
@@ -163,7 +172,7 @@ def write_grids(folder):
     empty.name = 'empty'
 
     path = os.path.join(folder, 'grids.vdb')
-    vdb.write(path, grids=[density, velocity, flags, counts, big, precise, instance, first, second, half, empty],
+    vdb.write(path, grids=[density, velocity, flags, counts, big, precise, wind, cells, staggered, instance, first, second, half, empty],
               metadata={'creator': 'write_openvdb_fixtures', 'frame': 12, 'scale': 0.5, 'final': True, 'origin': (1.0, 2.0, 3.0)})
     return path
 

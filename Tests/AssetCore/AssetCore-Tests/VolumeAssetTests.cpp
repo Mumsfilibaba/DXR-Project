@@ -78,8 +78,9 @@ bool VolumeAsset_Test()
         Density.bHalf = true;
         FVolumeGridDesc Velocity = Density;
         Velocity.Name      = TEXT("velocity");
-        Velocity.ValueType = TEXT("vec3s");
-        Velocity.bHalf     = false;
+        Velocity.ValueType  = TEXT("vec3s");
+        Velocity.VectorType = TEXT("contravariant relative");
+        Velocity.bHalf      = false;
         FVolumeGridDesc Copy = Density;
         Copy.Name       = TEXT("copy");
         Copy.SharedWith = TEXT("density");
@@ -104,7 +105,8 @@ bool VolumeAsset_Test()
             const FVolumeGridDesc& First = Reader.GetGrids()[0];
             TEST_EXPECT(First.Name == TEXT("density") && First.GridClass == TEXT("fog volume") && First.ValueType == TEXT("float") && First.NumVoxels == 580752 && First.bHalf);
             TEST_EXPECT(First.BoundsMin[0] == 8 && First.BoundsMin[2] == 7 && First.BoundsMax[1] == 175 && First.BoundsMax[2] == 180 && First.SharedWith.IsEmpty());
-            TEST_EXPECT(Reader.GetGrids()[1].ValueType == TEXT("vec3s") && !Reader.GetGrids()[1].bHalf && Reader.GetGrids()[2].SharedWith == TEXT("density"));
+            TEST_EXPECT(Reader.GetGrids()[1].ValueType == TEXT("vec3s") && Reader.GetGrids()[1].VectorType == TEXT("contravariant relative") && !Reader.GetGrids()[1].bHalf);
+            TEST_EXPECT(Reader.GetGrids()[2].SharedWith == TEXT("density"));
             TEST_EXPECT(Reader.ReadGrid(0, Read, Error) && Read == Small && Reader.ReadGrid(1, Read, Error) && Read == Large);
             TEST_EXPECT(Reader.ReadGrid(2, Read, Error) && Read.IsEmpty() && Reader.GetBufferSize(1) == 5000 && !Reader.ReadGrid(3, Read, Error));
         }
@@ -155,7 +157,7 @@ bool VolumeAsset_Test()
 
         FVolumeReader Reader;
         FString       Error;
-        TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Volumes/grids.dxrasset"), Error) && Reader.GetGrids().Size() == 11);
+        TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Volumes/grids.dxrasset"), Error) && Reader.GetGrids().Size() == 14);
         for (const FVolumeGridDesc& Grid : Reader.GetGrids())
         {
             // Grids of one name are told apart by their value type, as Blender's fixture gives them different ones
@@ -184,10 +186,11 @@ bool VolumeAsset_Test()
             }
 
             TEST_EXPECT(Grid.Name != TEXT("density_instance") || Grid.SharedWith == TEXT("density"));
+            TEST_EXPECT(Grid.VectorType == (Grid.Name == TEXT("velocity") ? TEXT("contravariant relative") : TEXT("invariant")));
         }
 
         FAssetMetadata Metadata;
-        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Volumes/grids.dxrasset"), Metadata, Error) && Metadata.Details.Find(TEXT("Grids"))->Num() == 11);
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Volumes/grids.dxrasset"), Metadata, Error) && Metadata.Details.Find(TEXT("Grids"))->Num() == 14);
         TEST_EXPECT(Metadata.Details.Find(TEXT("FileVersion"))->GetInt64Or(0) == 225 && Metadata.Details.Find(TEXT("Library"))->GetStringOr(TEXT("")) == TEXT("13.0"));
 
         int32 Leftovers = 0;

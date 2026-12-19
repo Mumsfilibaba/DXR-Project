@@ -7,8 +7,8 @@
 #include <limits>
 
 // The DXVL payload, a volume asset's DATA chunk: a header; each grid's NanoVDB buffer, starting on 32 bytes; and last the grid table, an
-// entry per grid with its buffer's place, size and CRC, its flags, voxel count and bounds, then its name, class, value type and the grid it
-// shares voxels with, each a 32-bit length and UTF-8 bytes. The header's CRC covers the header, zeroed where the CRC goes, and the table
+// entry per grid with its buffer's place, size and CRC, its flags, voxel count and bounds, then its name, class, value type, the grid it
+// shares voxels with and its vector type, each a 32-bit length and UTF-8 bytes. The header's CRC covers the header, zeroed where the CRC goes, and the table
 
 struct FVolumePayloadHeader
 {
@@ -179,6 +179,7 @@ bool FVolumeWriter::AddGrid(const FVolumeGridDesc& Desc, const uint8* Buffer, ui
     AppendText(Table, Desc.GridClass);
     AppendText(Table, Desc.ValueType);
     AppendText(Table, Desc.SharedWith);
+    AppendText(Table, Desc.VectorType);
     Grids.Add(Desc);
     BufferSizes.Add(Size);
     return true;
@@ -223,6 +224,7 @@ FJsonValue FVolumeWriter::GetDetails() const
         Grid.AddMember(TEXT("Name"), FJsonValue(Desc.Name));
         Grid.AddMember(TEXT("Class"), FJsonValue(Desc.GridClass));
         Grid.AddMember(TEXT("ValueType"), FJsonValue(Desc.ValueType));
+        Grid.AddMember(TEXT("VectorType"), FJsonValue(Desc.VectorType));
         Grid.AddMember(TEXT("Voxels"), FJsonValue(Desc.NumVoxels));
         Grid.AddMember(TEXT("BoundsMin"), MakeBounds(Desc.BoundsMin));
         Grid.AddMember(TEXT("BoundsMax"), MakeBounds(Desc.BoundsMax));
@@ -324,7 +326,7 @@ bool FVolumeReader::OpenAsset(const FString& Filename, FString& OutError)
         Memory::Memcpy(&Entry, Table.Data() + Position, sizeof(Entry));
         Position += sizeof(Entry);
         if (!ReadText(Table, Position, Desc.Name) || !ReadText(Table, Position, Desc.GridClass) || !ReadText(Table, Position, Desc.ValueType) ||
-            !ReadText(Table, Position, Desc.SharedWith))
+            !ReadText(Table, Position, Desc.SharedWith) || !ReadText(Table, Position, Desc.VectorType))
         {
             OutError = FString::Printf(TEXT("the volume's grid table is cut short at grid %u of %u"), Index + 1, Header.NumGrids);
             return false;

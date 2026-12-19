@@ -7,7 +7,7 @@
    0
   ],
   "has_grid_offsets": 1,
-  "uuid": "B9B0612A-9C73-7E28-2237-982D594E862A",
+  "uuid": "A38FB358-523C-3EC8-FCED-705DEA92FE83",
   "metadata": [
    {
     "name": "creator",
@@ -127,8 +127,8 @@
     "type": "Tree_vec3s_5_4_3",
     "instance_parent": "",
     "grid_offset": 20507,
-    "block_offset": 30332,
-    "end_offset": 30469,
+    "block_offset": 30383,
+    "end_offset": 30520,
     "compression": 6,
     "metadata": [
      {
@@ -165,6 +165,11 @@
       "name": "name",
       "type": "string",
       "bytes": "76656c6f63697479"
+     },
+     {
+      "name": "vector_type",
+      "type": "string",
+      "bytes": "636f6e74726176617269616e742072656c6174697665"
      }
     ]
    },
@@ -172,9 +177,9 @@
     "unique_name": "flags",
     "type": "Tree_bool_5_4_3",
     "instance_parent": "",
-    "grid_offset": 30525,
-    "block_offset": 49679,
-    "end_offset": 50099,
+    "grid_offset": 30576,
+    "block_offset": 49730,
+    "end_offset": 50150,
     "compression": 6,
     "metadata": [
      {
@@ -213,9 +218,9 @@
     "unique_name": "counts",
     "type": "Tree_int32_5_4_3",
     "instance_parent": "",
-    "grid_offset": 50157,
-    "block_offset": 69323,
-    "end_offset": 69509,
+    "grid_offset": 50208,
+    "block_offset": 69374,
+    "end_offset": 69560,
     "compression": 6,
     "metadata": [
      {
@@ -259,9 +264,9 @@
     "unique_name": "big",
     "type": "Tree_int64_5_4_3",
     "instance_parent": "",
-    "grid_offset": 69564,
-    "block_offset": 79380,
-    "end_offset": 79477,
+    "grid_offset": 69615,
+    "block_offset": 79431,
+    "end_offset": 79528,
     "compression": 6,
     "metadata": [
      {
@@ -305,9 +310,9 @@
     "unique_name": "precise",
     "type": "Tree_double_5_4_3",
     "instance_parent": "",
-    "grid_offset": 79537,
-    "block_offset": 89357,
-    "end_offset": 89454,
+    "grid_offset": 79588,
+    "block_offset": 89408,
+    "end_offset": 89505,
     "compression": 6,
     "metadata": [
      {
@@ -348,12 +353,155 @@
     ]
    },
    {
+    "unique_name": "wind",
+    "type": "Tree_vec3d_5_4_3",
+    "instance_parent": "",
+    "grid_offset": 89561,
+    "block_offset": 99394,
+    "end_offset": 99603,
+    "compression": 6,
+    "metadata": [
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "040000000100000002000000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "000000000100000002000000"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "626c6f7363202b206163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "010000000000000000000000009000000000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "70d90d0000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "0500000000000000"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "77696e64"
+     }
+    ]
+   },
+   {
+    "unique_name": "cells",
+    "type": "Tree_vec3i_5_4_3",
+    "instance_parent": "",
+    "grid_offset": 99660,
+    "block_offset": 109482,
+    "end_offset": 109607,
+    "compression": 6,
+    "metadata": [
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "000000000200000000000000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "000000000000000000000000"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "626c6f7363202b206163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "010000000000000000000000003c00000000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "6041090000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "0300000000000000"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "63656c6c73"
+     }
+    ]
+   },
+   {
+    "unique_name": "staggered",
+    "type": "Tree_vec3s_5_4_3",
+    "instance_parent": "",
+    "grid_offset": 109668,
+    "block_offset": 119599,
+    "end_offset": 119801,
+    "compression": 6,
+    "metadata": [
+     {
+      "name": "class",
+      "type": "string",
+      "bytes": "737461676765726564"
+     },
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "090000000900000009000000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "010000000100000001000000"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "626c6f7363202b206163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "020000000000000000000000000024000000000000002400000000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "c059090000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "0200000000000000"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "737461676765726564"
+     }
+    ]
+   },
+   {
     "unique_name": "density_instance",
     "type": "Tree_float_5_4_3",
     "instance_parent": "density",
-    "grid_offset": 89529,
+    "grid_offset": 119876,
     "block_offset": 0,
-    "end_offset": 89993,
+    "end_offset": 120340,
     "compression": 6,
     "metadata": [
      {
@@ -407,9 +555,9 @@
     "unique_name": "dup\u001e0",
     "type": "Tree_int32_5_4_3",
     "instance_parent": "",
-    "grid_offset": 90050,
-    "block_offset": 99862,
-    "end_offset": 99955,
+    "grid_offset": 120397,
+    "block_offset": 130209,
+    "end_offset": 130302,
     "compression": 6,
     "metadata": [
      {
@@ -453,9 +601,9 @@
     "unique_name": "dup\u001e1",
     "type": "Tree_float_5_4_3",
     "instance_parent": "",
-    "grid_offset": 100012,
-    "block_offset": 109824,
-    "end_offset": 109917,
+    "grid_offset": 130359,
+    "block_offset": 140171,
+    "end_offset": 140264,
     "compression": 6,
     "metadata": [
      {
@@ -499,9 +647,9 @@
     "unique_name": "half",
     "type": "Tree_float_5_4_3_HalfFloat",
     "instance_parent": "",
-    "grid_offset": 109983,
-    "block_offset": 129588,
-    "end_offset": 130053,
+    "grid_offset": 140330,
+    "block_offset": 159935,
+    "end_offset": 160400,
     "compression": 6,
     "metadata": [
      {
@@ -590,9 +738,9 @@
     "unique_name": "empty",
     "type": "Tree_float_5_4_3",
     "instance_parent": "",
-    "grid_offset": 130110,
-    "block_offset": 130561,
-    "end_offset": 130561,
+    "grid_offset": 160457,
+    "block_offset": 160908,
+    "end_offset": 160908,
     "compression": 6,
     "metadata": [
      {
@@ -633,7 +781,7 @@
     ]
    }
   ],
-  "size": 130561
+  "size": 160908
  },
  "openvdb": {
   "metadata": {
@@ -884,6 +1032,338 @@
      "file_mem_bytes": 309584,
      "file_voxel_count": 1,
      "name": "big"
+    }
+   },
+   {
+    "name": "cells",
+    "value_type": "vec3i",
+    "class": "unknown",
+    "half": false,
+    "shares_with": [],
+    "active_voxels": 3,
+    "bbox": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      2,
+      0
+     ]
+    ],
+    "leaves": 1,
+    "non_leaves": 3,
+    "world_points": [
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      1.0
+     ],
+     [
+      3.0,
+      -5.0,
+      7.0
+     ]
+    ],
+    "values": {
+     "box": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       8,
+       8,
+       8
+      ]
+     ],
+     "crc": 3989930403,
+     "active_crc": 2540074175,
+     "on": [
+      {
+       "coord": [
+        0,
+        0,
+        0
+       ],
+       "value": [
+        0,
+        0,
+        1048576
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        0
+       ],
+       "value": [
+        1,
+        -1,
+        1048576
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        2,
+        0
+       ],
+       "value": [
+        2,
+        -2,
+        1048576
+       ],
+       "count": 1
+      }
+     ],
+     "off": [
+      {
+       "coord": [
+        0,
+        0,
+        1
+       ],
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        2
+       ],
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        3
+       ],
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        4
+       ],
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        5
+       ],
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        6
+       ],
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        7
+       ],
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        1
+       ],
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        2
+       ],
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        3
+       ],
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        4
+       ],
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        5
+       ],
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        6
+       ],
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        7
+       ],
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        2,
+        1
+       ],
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        2,
+        2
+       ],
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "count": 1
+      }
+     ]
+    },
+    "metadata": {
+     "file_bbox_max": [
+      0,
+      2,
+      0
+     ],
+     "file_bbox_min": [
+      0,
+      0,
+      0
+     ],
+     "file_compression": "blosc + active values",
+     "file_mem_bytes": 606560,
+     "file_voxel_count": 3,
+     "name": "cells"
     }
    },
    {
@@ -3196,6 +3676,326 @@
     }
    },
    {
+    "name": "staggered",
+    "value_type": "vec3s",
+    "class": "staggered",
+    "half": false,
+    "shares_with": [],
+    "active_voxels": 2,
+    "bbox": [
+     [
+      1,
+      1,
+      1
+     ],
+     [
+      9,
+      9,
+      9
+     ]
+    ],
+    "leaves": 2,
+    "non_leaves": 3,
+    "world_points": [
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      1.0
+     ],
+     [
+      3.0,
+      -5.0,
+      7.0
+     ]
+    ],
+    "values": {
+     "box": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       16,
+       16,
+       16
+      ]
+     ],
+     "crc": 508691443,
+     "active_crc": 122659566,
+     "on": [
+      {
+       "coord": [
+        1,
+        1,
+        1
+       ],
+       "value": [
+        1.0,
+        2.0,
+        3.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        9,
+        9,
+        9
+       ],
+       "value": [
+        -1.0,
+        0.5,
+        0.25
+       ],
+       "count": 1
+      }
+     ],
+     "off": [
+      {
+       "coord": [
+        0,
+        0,
+        0
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        1
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        2
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        3
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        4
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        5
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        6
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        7
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        0
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        1
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        2
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        3
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        4
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        5
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        6
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        7
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      }
+     ]
+    },
+    "metadata": {
+     "class": "staggered",
+     "file_bbox_max": [
+      9,
+      9,
+      9
+     ],
+     "file_bbox_min": [
+      1,
+      1,
+      1
+     ],
+     "file_compression": "blosc + active values",
+     "file_mem_bytes": 612800,
+     "file_voxel_count": 2,
+     "name": "staggered"
+    }
+   },
+   {
     "name": "velocity",
     "value_type": "vec3s",
     "class": "unknown",
@@ -3537,7 +4337,366 @@
      "file_compression": "blosc + active values",
      "file_mem_bytes": 606560,
      "file_voxel_count": 4,
-     "name": "velocity"
+     "name": "velocity",
+     "vector_type": "contravariant relative"
+    }
+   },
+   {
+    "name": "wind",
+    "value_type": "vec3d",
+    "class": "unknown",
+    "half": false,
+    "shares_with": [],
+    "active_voxels": 5,
+    "bbox": [
+     [
+      0,
+      1,
+      2
+     ],
+     [
+      4,
+      1,
+      2
+     ]
+    ],
+    "leaves": 1,
+    "non_leaves": 3,
+    "world_points": [
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      1.0
+     ],
+     [
+      3.0,
+      -5.0,
+      7.0
+     ]
+    ],
+    "values": {
+     "box": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       8,
+       8,
+       8
+      ]
+     ],
+     "crc": 3793852476,
+     "active_crc": 3763903264,
+     "on": [
+      {
+       "coord": [
+        0,
+        1,
+        2
+       ],
+       "value": [
+        0.0,
+        0.3333333333333333,
+        -2.5
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        1,
+        2
+       ],
+       "value": [
+        0.1,
+        0.3333333333333333,
+        -2.5
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        2,
+        1,
+        2
+       ],
+       "value": [
+        0.2,
+        0.3333333333333333,
+        -2.5
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        1,
+        2
+       ],
+       "value": [
+        0.30000000000000004,
+        0.3333333333333333,
+        -2.5
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        1,
+        2
+       ],
+       "value": [
+        0.4,
+        0.3333333333333333,
+        -2.5
+       ],
+       "count": 1
+      }
+     ],
+     "off": [
+      {
+       "coord": [
+        0,
+        0,
+        0
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        1
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        2
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        3
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        4
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        5
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        6
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        7
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        0
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        1
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        3
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        4
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        5
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        6
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        7
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        2,
+        0
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      }
+     ]
+    },
+    "metadata": {
+     "file_bbox_max": [
+      4,
+      1,
+      2
+     ],
+     "file_bbox_min": [
+      0,
+      1,
+      2
+     ],
+     "file_compression": "blosc + active values",
+     "file_mem_bytes": 907632,
+     "file_voxel_count": 5,
+     "name": "wind"
     }
    }
   ]
