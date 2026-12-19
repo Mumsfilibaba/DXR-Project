@@ -85,6 +85,12 @@ public:
      */
     void SetChunkView(uint32 Id, const void* Data, uint64 Size);
 
+    /**
+     * @brief Add a chunk whose bytes are a file's, read and summed a block at a time when the asset is saved, or replace the one with the
+     * same id. The file has to stay until then. This is how a chunk too large to hold in memory is written.
+     */
+    void SetChunkFile(uint32 Id, const FString& SourceFilename);
+
     /** @brief Set the META chunk to Metadata, written as compact UTF-8 JSON */
     void SetMetadata(const FJsonValue& Metadata);
 
@@ -113,6 +119,7 @@ private:
         const uint8*  ViewData = nullptr;
         uint64        ViewSize = 0;
         bool          bIsView  = false;
+        FString       SourceFile;
     };
 
     FChunk& FindOrAddChunk(uint32 Id);

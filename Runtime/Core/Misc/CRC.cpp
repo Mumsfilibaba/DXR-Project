@@ -27,11 +27,11 @@ struct FCRC32Table
     uint32 Table[4][256];
 };
 
-uint32 CRC32::Generate(const void* Source, uint64 SourceSize)
+uint32 CRC32::Generate(const void* Source, uint64 SourceSize, uint32 Previous)
 {
     static constexpr FCRC32Table CRCTable;
     
-    uint32 Result = 0xFFFFFFFF;
+    uint32 Result = ~Previous;
 
     const uint32* Data32 = reinterpret_cast<const uint32*>(Source);
     for (; SourceSize >= 4; SourceSize -= 4) 

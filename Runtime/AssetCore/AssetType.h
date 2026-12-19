@@ -14,6 +14,9 @@ enum class EAssetType : uint32
 
     /** @brief An animation, a stub until assets can hold one: its metadata's Details name what the source animates, with no payload */
     Animation    = 8,
+
+    /** @brief A deforming mesh's frames, each its triangles and its vertices' positions, normals, UVs and velocities */
+    GeometryCache = 9,
 };
 
 struct ASSETCORE_API AssetTypes

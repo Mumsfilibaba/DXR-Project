@@ -476,14 +476,27 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
 
         FAssetFileWriter Writer(Asset.Guid, Asset.Type);
         Writer.SetMetadata(AssetMetadata::ToJson(Metadata));
-        Writer.SetChunk(AssetChunk::Data, ::Move(Asset.Data));
+        if (Asset.DataFile.IsEmpty())
+        {
+            Writer.SetChunk(AssetChunk::Data, ::Move(Asset.Data));
+        }
+        else
+        {
+            Writer.SetChunkFile(AssetChunk::Data, Asset.DataFile);
+        }
     
         if (!Asset.Thumbnail.IsEmpty())
         {
             Writer.SetChunk(AssetChunk::Thumbnail, ::Move(Asset.Thumbnail));
         }
 
-        if (!File::CreateDirectoryTree(File::GetDirectoryOf(AssetFile)) || !Writer.SaveToFile(AssetFile, Error))
+        const bool bSaved = File::CreateDirectoryTree(File::GetDirectoryOf(AssetFile)) && Writer.SaveToFile(AssetFile, Error);
+        if (!Asset.DataFile.IsEmpty())
+        {
+            FPlatformFile::DeleteFile(*Asset.DataFile);
+        }
+
+        if (!bSaved)
         {
             return MakeError(EAssetImportError::WriteFailed, Error.IsEmpty() ? FString::Printf(TEXT("Could not write '%s'"), *AssetFile) : Error);
         }

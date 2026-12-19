@@ -11,6 +11,8 @@
 #                      cube's corners, as points; and a camera of a 35 mm lens clipping at 0.5 and 200. Its "scene" holds Blender's own
 #                      evaluation of the subdivided cube at level 2 and of the NURBS surface, in Alembic's Y-up space, to refine and
 #                      tessellate against
+#   blender_changing   frames 1-4 at 24 fps of a cube under an Array modifier whose count is the frame's number, so its topology changes
+#                      every frame, with each frame's evaluated points and faces in "scene" to read it back against
 # Each JSON holds three readings of its archive:
 #   "root" and the keys beside it: the Ogawa tree, by the format's own rules: a 16-byte header of "Ogawa", a byte that is 0xFF once the
 #       writer has finished, a 16-bit big-endian version and the root group's offset; groups of a 64-bit child count and 64-bit entries,
@@ -168,9 +170,43 @@ def build_schemas(fps, start, end):
             'smooth_level_2': evaluated['Smooth'], 'surface_mesh': evaluated['Surface']}
 
 
-def export(folder, name, fps, start, end, xsamples=1, gsamples=1, sh_open=0.0, sh_close=1.0, motion='ease', schemas=False):
+def build_changing(fps, start, end):
     import bpy
-    objects = build_schemas(fps, start, end) if schemas else build_scene(fps, start, end, motion)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps, scene.render.fps_base = fps, 1.0
+    scene.frame_start, scene.frame_end = start, end
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, 0))
+    cube = bpy.context.object
+    cube.name = 'Stack'
+    array = cube.modifiers.new('Array', 'ARRAY')
+    array.relative_offset_displace = (1.5, 0.0, 0.0)
+    for frame in range(start, end + 1):
+        array.count = frame
+        array.keyframe_insert('count', frame=frame)
+
+    # Each frame's evaluated mesh in Alembic's Y-up space, its faces as counts and indices
+    frames = []
+    for frame in range(start, end + 1):
+        scene.frame_set(frame)
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        evaluated = cube.evaluated_get(depsgraph)
+        mesh = evaluated.to_mesh()
+        frames.append({'positions': [c for v in mesh.vertices for c in (v.co.x, v.co.z, -v.co.y)],
+                       'counts': [len(p.vertices) for p in mesh.polygons],
+                       'indices': [i for p in mesh.polygons for i in p.vertices]})
+        evaluated.to_mesh_clear()
+    scene.frame_set(start)
+    return {'objects': {o.name: (o.parent.name if o.parent else None) for o in bpy.data.objects},
+            'meshes': {o.name: o.data.name for o in bpy.data.objects if o.type == 'MESH'}, 'frames': frames}
+
+
+def export(folder, name, fps, start, end, xsamples=1, gsamples=1, sh_open=0.0, sh_close=1.0, motion='ease', schemas=False, changing=False):
+    import bpy
+    if changing:
+        objects = build_changing(fps, start, end)
+    else:
+        objects = build_schemas(fps, start, end) if schemas else build_scene(fps, start, end, motion)
     path = os.path.join(folder, name + '.abc')
     bpy.ops.wm.alembic_export(filepath=path, start=start, end=end, xsamples=xsamples, gsamples=gsamples, sh_open=sh_open,
                               sh_close=sh_close, init_scene_frame_range=False, face_sets=schemas, vcolors=schemas,
@@ -388,6 +424,7 @@ FIXTURES = {
     'blender_still': dict(fps=25, start=5, end=5),
     'blender_return': dict(fps=24, start=1, end=9, motion='return'),
     'blender_schemas': dict(fps=24, start=1, end=1, schemas=True),
+    'blender_changing': dict(fps=24, start=1, end=4, changing=True),
 }
 
 if __name__ == '__main__':

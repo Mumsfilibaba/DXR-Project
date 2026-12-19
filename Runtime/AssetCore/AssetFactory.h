@@ -23,6 +23,12 @@ struct FImportedAsset
     /** @brief The payload, written as the DATA chunk, or for a text asset such as a material the whole file: a JSON object in UTF-8 */
     TArray<uint8> Data;
 
+    /**
+     * @brief A file holding the payload in place of Data, for one too large to hold in memory, such as a geometry cache: written as the
+     * DATA chunk a block at a time and deleted once the asset is written
+     */
+    FString DataFile;
+
     /** @brief A PNG thumbnail, written as the THMB chunk, or empty for none */
     TArray<uint8> Thumbnail;
 
