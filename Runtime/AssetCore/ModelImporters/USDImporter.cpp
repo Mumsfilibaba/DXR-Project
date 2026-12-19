@@ -29,8 +29,8 @@ static constexpr int64 PendingMeshBudget = int64(1) << 30;
 
 static int64 GetSourceFrameBytes(const FGeometryCacheSourceFrame& Frame)
 {
-    const int64 Floats = int64(Frame.Positions.Size()) + Frame.Normals.Size() + Frame.UVs.Size() + Frame.Velocities.Size();
-    const int64 Ints   = int64(Frame.FaceCounts.Size()) + Frame.FaceIndices.Size() + Frame.FaceSlots.Size() + Frame.NormalIndices.Size() + Frame.UVIndices.Size();
+    const int64 Floats = int64(Frame.Positions.Size()) + Frame.Normals.Size() + Frame.UVs.Size() + Frame.Colors.Size() + Frame.Velocities.Size();
+    const int64 Ints   = int64(Frame.FaceCounts.Size()) + Frame.FaceIndices.Size() + Frame.FaceSlots.Size() + Frame.NormalIndices.Size() + Frame.UVIndices.Size() + Frame.ColorIndices.Size();
     return (Floats + Ints) * 4;
 }
 
@@ -130,13 +130,21 @@ struct FUSDTextureInput
     double  Bias[4]  = { 0.0, 0.0, 0.0, 0.0 };
 };
 
-// The texture coordinates a material reads: its primvar and the UsdTransform2d on the way
-// The primvar a material's textures read and the affine transform they read it through: u' = T[0] u + T[1] v + T[2], v' = T[3] u + T[4] v + T[5]
+// The primvar a material's textures read and the affine transform they read it through: u' = T[0] u + T[1] v + T[2], v' = T[3] u + T[4] v + T[5];
+// and the primvar its base colour reads as vertex colours, if it reads one
 struct FUSDCoordinates
 {
     FString Primvar;
     bool    bTransformed = false;
     double  Transform[6] = { 1.0, 0.0, 0.0, 0.0, 1.0, 0.0 };
+    FString ColorPrimvar;
+};
+
+// A primvar a subdivision surface refines with it, and the components each of its values has
+struct FUSDRefinedPrimvar
+{
+    FString Name;
+    int32   Width = 2;
 };
 
 struct FUSDScalarInput
@@ -983,7 +991,7 @@ public:
 
         {
             TRACE_SCOPE(TEXT("USD: build frame"));
-            BuildMeshFrame(Cache.Path, nullptr, Cache.SlotCoordinates, Faces, InOutCorners, InOutTriangleFaces, OutFrame);
+            BuildMeshFrame(Cache.Path, nullptr, Cache.SlotCoordinates, Faces, InOutCorners, InOutTriangleFaces, OutFrame, false);
         }
 
         OutFrame.Time = EvaluationTime / TimeCodesPerSecond;
@@ -3418,7 +3426,7 @@ private:
     // Refine a subdivision surface's cage to the settings' level in place: its points, faces, holes and material slots, and each texture
     // coordinate set's UVs per refined face corner. False, with a warning, leaves the cage for a scheme that can't refine it, such as Loop
     // with a face that isn't a triangle
-    bool Subdivide(const FString& Path, const FString& Scheme, const TArray<FString>& TexCoordNames, TArray<double>& InOutPoints, TArray<int32>& InOutCounts, TArray<int32>& InOutIndices, TArray<bool>& InOutHoles, TArray<int32>& InOutFaceSlots, TMap<FString, TArray<double>>& OutCornerTexCoords)
+    bool Subdivide(const FString& Path, const FString& Scheme, const TArray<FUSDRefinedPrimvar>& Primvars, TArray<double>& InOutPoints, TArray<int32>& InOutCounts, TArray<int32>& InOutIndices, TArray<bool>& InOutHoles, TArray<int32>& InOutFaceSlots, TMap<FString, TArray<double>>& OutCornerPrimvars)
     {
         static const CHAR_T* const LinearTokens[] = { TEXT("none"), TEXT("cornersOnly"), TEXT("cornersPlus1"), TEXT("cornersPlus2"), TEXT("boundaries"), TEXT("all") };
 
@@ -3501,12 +3509,13 @@ private:
             Cage.CornerSharpnesses.Add(static_cast<float>(Sharpness));
         }
 
-        // Face-varying texture coordinates refine as channels of the surface, split along their seams: each one's values per corner
+        // Face-varying primvars refine as channels of the surface, split along their seams: each one's values per corner
         TArray<FString>       ChannelNames;
         TArray<TArray<int32>> ChannelValues;
         TArray<int32>         ChannelCounts;
-        for (const FString& Name : TexCoordNames)
+        for (const FUSDRefinedPrimvar& Each : Primvars)
         {
+            const FString&    Name    = Each.Name;
             const FUSDPrimvar Primvar = GetPrimvar(Path + TEXT(".primvars:") + Name, TEXT("constant"));
             if (!Primvar.Values || Primvar.Interpolation != TEXT("faceVarying"))
             {
@@ -3556,7 +3565,7 @@ private:
             {
                 if (Built->AddFaceVaryingChannel(ChannelValues[Index], ChannelCounts[Index], Error) < 0)
                 {
-                    AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has '%s' texture coordinates the surface can't refine, so they're left out: %s"), *Path, *ChannelNames[Index], *Error));
+                    AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has a primvar '%s' the surface can't refine, so it's left out: %s"), *Path, *ChannelNames[Index], *Error));
                     continue;
                 }
 
@@ -3599,8 +3608,10 @@ private:
             FaceStarts[Face] = Start;
         }
 
-        for (const FString& Name : TexCoordNames)
+        for (const FUSDRefinedPrimvar& Each : Primvars)
         {
+            const FString&    Name    = Each.Name;
+            const int32       Width   = Each.Width;
             const FUSDPrimvar Primvar = GetPrimvar(Path + TEXT(".primvars:") + Name, TEXT("constant"));
             const int32       Channel = Channels.Find(Name);
             if (!Primvar.Values || (Primvar.Interpolation == TEXT("faceVarying") && Channel < 0))
@@ -3619,47 +3630,47 @@ private:
             if (Kept && Kept->Interpolation == Primvar.Interpolation && Kept->Type == Primvar.Values->Type && Kept->Indices == Primvar.Indices && Kept->Data.Size() == Data.Size() &&
                 (Kept->Data.Data() == Data.Data() || Memory::Memcmp(Kept->Data.Data(), Data.Data(), Data.Size()) == 0))
             {
-                OutCornerTexCoords.FindOrAdd(Name) = Kept->Corners;
+                OutCornerPrimvars.FindOrAdd(Name) = Kept->Corners;
                 continue;
             }
 
             // Each set's values as floats, refined as its interpolation says: through the channel, smoothly as the points, or linearly
             const bool bPerPoint = Primvar.Interpolation == TEXT("vertex") || Primvar.Interpolation == TEXT("varying");
             TArray<float> Values;
-            Values.Reset((Channel >= 0 ? Primvar.Count : bPerPoint ? Cage.NumVertices : 0) * 2, 0.0f);
-            for (int32 Value = 0; Value < Values.Size() / 2; ++Value)
+            Values.Reset((Channel >= 0 ? Primvar.Count : bPerPoint ? Cage.NumVertices : 0) * Width, 0.0f);
+            for (int32 Value = 0; Value < Values.Size() / Width; ++Value)
             {
                 const int32 Element = Channel >= 0 ? Value : LookUp(Primvar, 0, Value, 0);
-                for (int32 Component = 0; Component < 2 && Element >= 0; ++Component)
+                for (int32 Component = 0; Component < Width && Element >= 0; ++Component)
                 {
-                    Values[Value * 2 + Component] = static_cast<float>(USD::GetComponent(*Primvar.Values, Element * 2 + Component));
+                    Values[Value * Width + Component] = static_cast<float>(USD::GetComponent(*Primvar.Values, Element * Width + Component));
                 }
             }
 
             TArray<float> RefinedValues;
             if (Channel >= 0)
             {
-                Refiner.InterpolateFaceVarying(Channel, Values.Data(), 2, RefinedValues);
+                Refiner.InterpolateFaceVarying(Channel, Values.Data(), Width, RefinedValues);
             }
             else if (Primvar.Interpolation == TEXT("vertex"))
             {
-                Refiner.InterpolateVertex(Values.Data(), 2, RefinedValues);
+                Refiner.InterpolateVertex(Values.Data(), Width, RefinedValues);
             }
             else if (bPerPoint)
             {
-                Refiner.InterpolateVarying(Values.Data(), 2, RefinedValues);
+                Refiner.InterpolateVarying(Values.Data(), Width, RefinedValues);
             }
 
-            TArray<double>& Corners = OutCornerTexCoords.FindOrAdd(Name);
-            Corners.Reset(Indices.Size() * 2, 0.0);
+            TArray<double>& Corners = OutCornerPrimvars.FindOrAdd(Name);
+            Corners.Reset(Indices.Size() * Width, 0.0);
             for (int32 Face = 0; Face < Refiner.GetNumFaces(); ++Face)
             {
                 for (int32 Corner = FaceStarts[Face]; Corner < FaceStarts[Face] + Refiner.GetFaceVertexCounts()[Face]; ++Corner)
                 {
                     const int32 Element = Channel >= 0 ? Refiner.GetFaceVaryingIndices(Channel)[Corner] : bPerPoint ? Indices[Corner] : LookUp(Primvar, CageFaces[BaseFaces[Face]], 0, 0);
-                    for (int32 Component = 0; Component < 2 && Element >= 0; ++Component)
+                    for (int32 Component = 0; Component < Width && Element >= 0; ++Component)
                     {
-                        Corners[Corner * 2 + Component] = Channel >= 0 || bPerPoint ? RefinedValues[Element * 2 + Component] : USD::GetComponent(*Primvar.Values, Element * 2 + Component);
+                        Corners[Corner * Width + Component] = Channel >= 0 || bPerPoint ? RefinedValues[Element * Width + Component] : USD::GetComponent(*Primvar.Values, Element * Width + Component);
                     }
                 }
             }
@@ -3970,13 +3981,38 @@ private:
     // A mesh prim's frame at the time the converter evaluates, in the engine's space: its faces refined when it's a subdivision surface, then
     // triangulated, or along InOutCorners and InOutTriangleFaces when they hold an earlier frame's triangles, each triangle a face with its
     // slot; normals as authored or smooth from the faces, UVs as each slot's material reads them, and velocities when authored per point
+    // A geometry cache's frames leave colours out, as a cache doesn't hold them
     void BuildMeshFrame(const FString& Path, const FUSDGeneratedMesh* Generated, const TArray<FUSDCoordinates>& SlotCoordinates, FUSDMeshFaces& Faces, TArray<int32>& InOutCorners,
-                        TArray<int32>& InOutTriangleFaces, FGeometryCacheSourceFrame& OutFrame)
+                        TArray<int32>& InOutTriangleFaces, FGeometryCacheSourceFrame& OutFrame, bool bWithColors = true)
     {
         OutFrame = FGeometryCacheSourceFrame();
 
-        // A subdivision surface refines to the settings' level with its texture coordinates; its normals, which USD ignores on one, come
-        // from the refined faces
+        // The primvar the vertex colours come from: the one a slot's material reads as its base colour, else displayColor, else the first of a
+        // colour type, as Blender writes its colour attributes; kept as the rule below says. displayColor's alpha is displayOpacity
+        FString ColorName;
+        bool    bColorRead = false;
+        for (const FUSDCoordinates& Coordinates : SlotCoordinates)
+        {
+            if (!bColorRead && !Coordinates.ColorPrimvar.IsEmpty())
+            {
+                ColorName  = Coordinates.ColorPrimvar;
+                bColorRead = true;
+            }
+        }
+
+        ColorName = bColorRead ? ColorName : FindColorPrimvar(Path);
+
+        const FUSDPrimvar ColorPrimvar   = bWithColors ? GetPrimvar(Path + TEXT(".primvars:") + ColorName, TEXT("constant")) : FUSDPrimvar();
+        const FUSDPrimvar OpacityPrimvar = bWithColors && ColorName == TEXT("displayColor") ? GetPrimvar(Path + TEXT(".primvars:displayOpacity"), TEXT("constant")) : FUSDPrimvar();
+        const int32       ColorWidth     = ColorPrimvar.Values ? Math::Min(USD::GetNumComponents(ColorPrimvar.Values->Type), 4) : 0;
+
+        // Kept where a material reads them or a gprim without one shows them, or where they vary over the mesh; a constant colour on a gprim
+        // whose material doesn't read it is the viewport's, as the curtains' displayColor is. A gprim's generated mesh takes a constant one
+        const bool bColors = ColorPrimvar.Values && ColorWidth >= 3 && (bColorRead || ColorPrimvar.LookUpBy != EUSDLookUp::Constant) &&
+                             (!Generated || ColorPrimvar.LookUpBy == EUSDLookUp::Constant);
+
+        // A subdivision surface refines to the settings' level with its texture coordinates and colours; its normals, which USD ignores on one,
+        // come from the refined faces
         TMap<FString, TArray<double>> CornerTexCoords;
         bool bSubdivided = false;
         const FString Scheme = Generated ? FString(TEXT("none")) : GetToken(Path + TEXT(".subdivisionScheme"), TEXT("catmullClark"));
@@ -3986,18 +4022,27 @@ private:
         }
         else if (Scheme != TEXT("none"))
         {
-            TArray<FString> TexCoordNames;
+            TArray<FUSDRefinedPrimvar> Refined;
             for (const FUSDCoordinates& Coordinates : SlotCoordinates)
             {
                 const FString Name = Coordinates.Primvar.IsEmpty() ? FString(TEXT("st")) : Coordinates.Primvar;
-                if (!TexCoordNames.Contains(Name))
+                if (!Refined.ContainsWithPredicate([&Name](const FUSDRefinedPrimvar& Primvar) { return Primvar.Name == Name; }))
                 {
-                    TexCoordNames.Add(Name);
+                    Refined.Add({ Name, 2 });
+                }
+            }
+
+            if (bColors)
+            {
+                Refined.Add({ ColorName, ColorWidth });
+                if (OpacityPrimvar.Values)
+                {
+                    Refined.Add({ FString(TEXT("displayOpacity")), 1 });
                 }
             }
 
             TRACE_SCOPE(TEXT("USD: subdivide"));
-            bSubdivided = Subdivide(Path, Scheme, TexCoordNames, Faces.Points, Faces.Counts, Faces.Indices, Faces.Holes, Faces.FaceSlots, CornerTexCoords);
+            bSubdivided = Subdivide(Path, Scheme, Refined, Faces.Points, Faces.Counts, Faces.Indices, Faces.Holes, Faces.FaceSlots, CornerTexCoords);
         }
 
         const int32 NumPoints = Faces.Points.Size() / 3;
@@ -4219,6 +4264,70 @@ private:
             }
         }
 
+        // Each corner's colour, white where the primvar has none for it, its alpha displayOpacity's where the colour has three components
+        // The values read once as numbers, a subdivision surface's refined per corner, the others by element
+        TArray<double> ColorValues;
+        TArray<double> OpacityValues;
+        if (bColors)
+        {
+            const TArray<double>* RefinedColors    = bSubdivided ? CornerTexCoords.Find(ColorName) : nullptr;
+            const TArray<double>* RefinedOpacities = bSubdivided && OpacityPrimvar.Values ? CornerTexCoords.Find(FString(TEXT("displayOpacity"))) : nullptr;
+            if (RefinedColors)
+            {
+                ColorValues = *RefinedColors;
+            }
+            else
+            {
+                USD::GetComponents(*ColorPrimvar.Values, ColorValues);
+            }
+
+            if (RefinedOpacities)
+            {
+                OpacityValues = *RefinedOpacities;
+            }
+            else if (OpacityPrimvar.Values)
+            {
+                USD::GetComponents(*OpacityPrimvar.Values, OpacityValues);
+            }
+        }
+
+        const bool bRefinedColors = bColors && bSubdivided;
+
+        // Where opacity is constant or comes with the colour, the frame holds each of the primvar's values once, read by element
+        const bool bColorTable = bColors && !bRefinedColors && (ColorWidth == 4 || OpacityValues.IsEmpty() || OpacityPrimvar.LookUpBy == EUSDLookUp::Constant);
+        if (bColorTable)
+        {
+            const float Alpha = OpacityValues.IsEmpty() ? 1.0f : static_cast<float>(OpacityValues[0]);
+            for (int32 Value = 0; (Value + 1) * ColorWidth <= ColorValues.Size(); ++Value)
+            {
+                const double* Color = ColorValues.Data() + Value * ColorWidth;
+                OutFrame.Colors.Append({ static_cast<float>(Color[0]), static_cast<float>(Color[1]), static_cast<float>(Color[2]), ColorWidth == 4 ? static_cast<float>(Color[3]) : Alpha });
+            }
+
+            // White for a corner the primvar has no value for
+            OutFrame.Colors.Append({ 1.0f, 1.0f, 1.0f, Alpha });
+        }
+
+        const int32 MissingColor = OutFrame.Colors.Size() / 4 - 1;
+        const auto GetCornerColor = [&](int32 Face, int32 Point, int32 Corner, float (&OutColor)[4])
+        {
+            OutColor[0] = OutColor[1] = OutColor[2] = OutColor[3] = 1.0f;
+            const int32 Element = bRefinedColors ? Corner : LookUp(ColorPrimvar, Face, Point, Corner);
+            if (Element >= 0 && (Element + 1) * ColorWidth <= ColorValues.Size())
+            {
+                for (int32 Component = 0; Component < ColorWidth; ++Component)
+                {
+                    OutColor[Component] = static_cast<float>(ColorValues[Element * ColorWidth + Component]);
+                }
+            }
+
+            const int32 Opacity = OpacityValues.IsEmpty() ? -1 : bRefinedColors ? Corner : LookUp(OpacityPrimvar, Face, Point, Corner);
+            if (ColorWidth < 4 && Opacity >= 0 && Opacity < OpacityValues.Size())
+            {
+                OutColor[3] = static_cast<float>(OpacityValues[Opacity]);
+            }
+        };
+
         // A corner without a normal or texture coordinates of its own reads a zero one, added once
         int32 MissingNormal   = -1;
         int32 MissingTexCoord = -1;
@@ -4245,6 +4354,19 @@ private:
                 NormalIndex = NormalIndex < 0 ? MissingNormal : NormalIndex;
 
                 OutFrame.NormalIndices.Add(NormalIndex);
+                if (bColorTable)
+                {
+                    const int32 Element = LookUp(ColorPrimvar, Face, Point, Corner);
+                    OutFrame.ColorIndices.Add(Element >= 0 && Element < MissingColor ? Element : MissingColor);
+                }
+                else if (bColors)
+                {
+                    float Color[4];
+                    GetCornerColor(Face, Point, Corner, Color);
+                    OutFrame.ColorIndices.Add(OutFrame.Colors.Size() / 4);
+                    OutFrame.Colors.Append({ Color[0], Color[1], Color[2], Color[3] });
+                }
+
                 if (!bAnyTexCoords)
                 {
                     continue;
@@ -4388,11 +4510,22 @@ private:
             return true;
         }
 
+        // A slot without a material shows the gprim's displayColor, as a renderer draws one without a material, where it has one
         TArray<FUSDCoordinates> SlotCoordinates;
+        const bool bDisplayColor = GetValue(Path + TEXT(".primvars:displayColor")) != nullptr;
         for (const FString& Material : Faces.SlotMaterials)
         {
             FUSDCoordinates Coordinates;
-            Node.Materials.Add(GetMaterial(Material, Faces.bDoubleSided, Coordinates));
+            if (Material.IsEmpty() && bDisplayColor)
+            {
+                Coordinates.ColorPrimvar = TEXT("displayColor");
+                Node.Materials.Add(GetDisplayColorMaterial(Faces.bDoubleSided));
+            }
+            else
+            {
+                Node.Materials.Add(GetMaterial(Material, Faces.bDoubleSided, Coordinates));
+            }
+
             SlotCoordinates.Add(Coordinates);
         }
 
@@ -4697,6 +4830,49 @@ private:
     }
 
     // A material bound to geometry, converted once, and once more as double-sided when a double-sided gprim binds it
+    // displayColor where a prim authors it, else its first primvar of a colour type, such as color4f[]
+    FString FindColorPrimvar(const FString& Path) const
+    {
+        if (GetValue(Path + TEXT(".primvars:displayColor")))
+        {
+            return TEXT("displayColor");
+        }
+
+        const FUSDValue* Properties = GetPrimField(Path, TEXT("properties"));
+        for (int32 Property = 0; Properties && Property < Properties->Strings.Size(); ++Property)
+        {
+            const FString& Name = Properties->Strings[Property];
+            const FString  Type = GetPrimToken(Path + TEXT(".") + Name, TEXT("typeName"));
+            if (Name.StartsWith(TEXT("primvars:")) && !Name.EndsWith(TEXT(":indices")) && (Type.StartsWith(TEXT("color3")) || Type.StartsWith(TEXT("color4"))))
+            {
+                return Name.SubString(9, Name.Length() - 9);
+            }
+        }
+
+        return TEXT("displayColor");
+    }
+
+    int32 GetDisplayColorMaterial(bool bDoubleSided)
+    {
+        int32& Variant = bDoubleSided ? DisplayColorDouble : DisplayColorSingle;
+        if (Variant < 0)
+        {
+            // UsdPreviewSurface's fallbacks with a white base colour the vertices' colours multiply
+            FImportMaterial Material;
+            Material.Name                 = (bDoubleSided ? DisplayColorSingle : DisplayColorDouble) >= 0 ? (bDoubleSided ? TEXT("DisplayColor_DoubleSided") : TEXT("DisplayColor_SingleSided")) : TEXT("DisplayColor");
+            Material.Diffuse              = FVector3(1.0f, 1.0f, 1.0f);
+            Material.Roughness            = 0.5f;
+            Material.Metallic             = 0.0f;
+            Material.MaterialFlags        = EMaterialFlags::NormalMapPositiveY | (bDoubleSided ? EMaterialFlags::DoubleSided : EMaterialFlags::None);
+            Material.bMultiplyVertexColor = true;
+            Material.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute();
+            Variant = Scene.Materials.Size();
+            Scene.Materials.Add(::Move(Material));
+        }
+
+        return Variant;
+    }
+
     int32 GetMaterial(const FString& MaterialPath, bool bDoubleSided, FUSDCoordinates& OutCoordinates)
     {
         TRACE_SCOPE(TEXT("USD: material"));
@@ -4980,8 +5156,19 @@ private:
             return ResolveInput(Path, Value, Prim, Output) && Value && USD::GetNumElements(*Value) > 0 ? USD::GetComponent(*Value, 0) : Fallback;
         };
 
+        // A base colour read from a primvar is the vertices' colour, which a white base colour multiplies
+        const FUSDValue* DiffuseValue = nullptr;
+        FString DiffuseSource;
+        FString DiffuseOutput;
+        const bool bDiffuseConnected = ResolveInput(Input(TEXT("diffuseColor")), DiffuseValue, DiffuseSource, DiffuseOutput) && !DiffuseSource.IsEmpty();
         FUSDTextureInput Texture;
-        if (GetTextureInput(Input(TEXT("diffuseColor")), Texture, OutCoordinates, Material.Name))
+        if (bDiffuseConnected && GetToken(DiffuseSource + TEXT(".info:id"), TEXT("")).StartsWith(TEXT("UsdPrimvarReader_float")))
+        {
+            OutCoordinates.ColorPrimvar   = ResolveText(DiffuseSource + TEXT(".inputs:varname"), TEXT("displayColor"));
+            Material.Diffuse              = FVector3(1.0f, 1.0f, 1.0f);
+            Material.bMultiplyVertexColor = true;
+        }
+        else if (GetTextureInput(Input(TEXT("diffuseColor")), Texture, OutCoordinates, Material.Name))
         {
             Material.Textures[EMaterialTexture::Diffuse] = AddMaterialTexture(Material, EMaterialTexture::Diffuse, Texture.File, Texture.ColorSpace == TEXT("raw"));
             Material.Diffuse = FVector3(static_cast<float>(Texture.Scale[0]), static_cast<float>(Texture.Scale[1]), static_cast<float>(Texture.Scale[2]));
@@ -5233,6 +5420,10 @@ private:
     bool       bUpright      = true;
 
     TMap<FString, FUSDMaterialEntry>        Materials;
+
+    /** @brief The material a gprim without one shows its displayColor with, single- and double-sided, or -1 before one needs it */
+    int32 DisplayColorSingle = -1;
+    int32 DisplayColorDouble = -1;
     mutable TMap<FString, FUSDBindingsAtPrim>     BindingsCache;
     mutable TMap<FString, FUSDCollection>         CollectionQueries;
     TMap<FString, TSharedPtr<FUSDZPackage>> Packages;

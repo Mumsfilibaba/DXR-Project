@@ -413,7 +413,7 @@ private:
         const FSharedGeometry* Shared    = UniqueGeometries.Find(SharedKey);
 
         // Only the layer elements the mesh is made from are read
-        static const TArray<FString> MeshElements = { TEXT("LayerElementNormal"), TEXT("LayerElementTangent"), TEXT("LayerElementUV"), TEXT("LayerElementMaterial") };
+        static const TArray<FString> MeshElements = { TEXT("LayerElementNormal"), TEXT("LayerElementTangent"), TEXT("LayerElementUV"), TEXT("LayerElementColor"), TEXT("LayerElementMaterial") };
         FFBXMesh Mesh;
         if (!Shared && !Source.ReadMesh(Geometry, Mesh, OutError, &MeshElements))
         {
@@ -491,6 +491,7 @@ private:
         const FFBXLayerElement* NormalElement  = CheckCornerElement(Mesh, FindElement(Mesh, TEXT("LayerElementNormal"), -1));
         const FFBXLayerElement* TangentElement = CheckCornerElement(Mesh, FindElement(Mesh, TEXT("LayerElementTangent"), -1));
         const FFBXLayerElement* UVElement      = CheckCornerElement(Mesh, FindElement(Mesh, TEXT("LayerElementUV"), 0));
+        const FFBXLayerElement* ColorElement   = CheckCornerElement(Mesh, FindElement(Mesh, TEXT("LayerElementColor"), 0));
         const bool              bTangents      = TangentElement != nullptr;
 
         // Without normals, each control point's is smooth over the polygons around it, each weighted by its area
@@ -525,6 +526,7 @@ private:
         }
 
         FMeshData Data;
+        Data.VertexAttributes |= ColorElement ? EMeshVertexAttributes::Color : EMeshVertexAttributes::None;
         Data.SubMeshes.Resize(NumPartitions);
         Data.Indices.Reserve(NumIndices);
         // Each partition welds its corners on its own, so a submesh's indices stay inside the vertices its range gives
@@ -571,6 +573,14 @@ private:
                         if (UVElement)
                         {
                             Vertex.TexCoord = FVector2(GetCornerComponent(Mesh, *UVElement, Corner, Polygon, 0), 1.0f - GetCornerComponent(Mesh, *UVElement, Corner, Polygon, 1));
+                        }
+
+                        // Colour layers hold sRGB-encoded values, as Blender and the DCCs write them
+                        if (ColorElement)
+                        {
+                            const FFBXLayerElement& Element = *ColorElement;
+                            Vertex.Color = FSourceVertex::MakeEncodedColor(GetCornerComponent(Mesh, Element, Corner, Polygon, 0), GetCornerComponent(Mesh, Element, Corner, Polygon, 1),
+                                GetCornerComponent(Mesh, Element, Corner, Polygon, 2), Element.NumComponents >= 4 ? GetCornerComponent(Mesh, Element, Corner, Polygon, 3) : 1.0f);
                         }
 
                         Data.Indices.Add(Welder.Weld(Data.Vertices, Vertex));

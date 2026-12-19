@@ -3,7 +3,10 @@
 #include "Core/Math/MathHash.h"
 #include "Core/Math/Vector3.h"
 #include "Core/Math/FormatStructs.h"
+#include "Core/Math/Color.h"
 #include "Core/Templates/Utility/BitCast.h"
+
+#include <cmath>
 
 // A float's bits with -0 made +0: vertices weld on these, exactly, so that which vertices merge doesn't depend on a hash table's layout
 FORCEINLINE uint32 GetWeldBits(float Value)
@@ -20,7 +23,33 @@ FORCEINLINE FVector3 FoldNegativeZero(const FVector3& Vector)
 
 struct FSourceVertex
 {
-    static constexpr int32 NumWeldWords = 12;
+    static constexpr int32 NumWeldFloats = 12;
+    static constexpr int32 NumWeldWords  = NumWeldFloats + 1;
+
+    // A vertex colour as the Color stream holds it, from linear values: red, green and blue sRGB-encoded so dark colours keep their steps in 8 bits,
+    // alpha as it is
+    static FColor MakeColor(float R, float G, float B, float A)
+    {
+        return MakeEncodedColor(EncodeSRGB(R), EncodeSRGB(G), EncodeSRGB(B), A);
+    }
+
+    // A vertex colour from values already sRGB-encoded, as FBX's colour layers hold them
+    static FColor MakeEncodedColor(float R, float G, float B, float A)
+    {
+        return FFloatColor(R, G, B, A).ToColor();
+    }
+
+    static float EncodeSRGB(float Value)
+    {
+        const float Clamped = Math::Clamp(Value, 0.0f, 1.0f);
+        return Clamped <= 0.0031308f ? Clamped * 12.92f : 1.055f * std::pow(Clamped, 1.0f / 2.4f) - 0.055f;
+    }
+
+    static float DecodeSRGB(float Value)
+    {
+        const float Clamped = Math::Clamp(Value, 0.0f, 1.0f);
+        return Clamped <= 0.04045f ? Clamped / 12.92f : std::pow((Clamped + 0.055f) / 1.055f, 2.4f);
+    }
 
     FSourceVertex()
         : Position()
@@ -28,6 +57,7 @@ struct FSourceVertex
         , Tangent()
         , TangentSign(1.0f)
         , TexCoord()
+        , Color(255, 255, 255, 255)
     {
     }
 
@@ -37,6 +67,7 @@ struct FSourceVertex
         , Tangent(InTangent)
         , TangentSign(1.0f)
         , TexCoord(InTexCoord)
+        , Color(255, 255, 255, 255)
     {
     }
 
@@ -46,17 +77,20 @@ struct FSourceVertex
         , Tangent(InTangent)
         , TangentSign(InTangentSign)
         , TexCoord(InTexCoord)
+        , Color(255, 255, 255, 255)
     {
     }
 
-    // The floats as welding compares and hashes them
+    // The floats' bits and the colour as welding compares and hashes them
     void GetWeldWords(uint32 (&OutWords)[NumWeldWords]) const
     {
-        const float Values[NumWeldWords] = { Position.X, Position.Y, Position.Z, Normal.X, Normal.Y, Normal.Z, Tangent.X, Tangent.Y, Tangent.Z, TangentSign, TexCoord.X, TexCoord.Y };
-        for (int32 Index = 0; Index < NumWeldWords; ++Index)
+        const float Values[NumWeldFloats] = { Position.X, Position.Y, Position.Z, Normal.X, Normal.Y, Normal.Z, Tangent.X, Tangent.Y, Tangent.Z, TangentSign, TexCoord.X, TexCoord.Y };
+        for (int32 Index = 0; Index < NumWeldFloats; ++Index)
         {
             OutWords[Index] = GetWeldBits(Values[Index]);
         }
+
+        OutWords[NumWeldFloats] = Color.ToPackedRGBA();
     }
 
     // Exactly, with -0 and +0 alike, as the hash sees them: vectors' own == compares within a tolerance the hash can't
@@ -87,6 +121,9 @@ struct FSourceVertex
     FVector3 Tangent;
     float    TangentSign;
     FVector2 TexCoord;
+
+    // White where the source has no colours
+    FColor   Color;
 };
 
 template<>

@@ -54,6 +54,12 @@ struct ASSETCORE_API FMeshData
         return FMeshStreamLayout::GetOrCreate(VertexAttributes);
     }
 
+    /** @return Returns whether the vertices' colours are written, which an importer sets when its source has them */
+    FORCEINLINE bool HasVertexColors() const
+    {
+        return IsEnumFlagSet(VertexAttributes, EMeshVertexAttributes::Color);
+    }
+
     FString               Name;
     TArray<FSubMesh>      SubMeshes;
     TArray<uint32>        Indices;

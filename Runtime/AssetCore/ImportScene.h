@@ -84,6 +84,8 @@ struct FImportMaterial
 
     /** @brief The source blends with its opacity, which the engine doesn't yet; the import settings make it alpha-tested or opaque */
     bool                 bAlphaBlend;
+    /** @brief The source multiplies the base colour by the vertices' colours, as glTF does with COLOR_0 */
+    bool                 bMultiplyVertexColor;
 
     EMaterialFlags       MaterialFlags;
 

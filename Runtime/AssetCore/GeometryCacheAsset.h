@@ -21,6 +21,10 @@ struct FGeometryCacheSourceFrame
     TArray<float> UVs;
     TArray<int32> UVIndices;
 
+    /** @brief Linear RGBA, four floats per value, and a value per corner; empty without colours, which a mesh keeps and a cache doesn't */
+    TArray<float> Colors;
+    TArray<int32> ColorIndices;
+
     /** @brief Three floats per point, in units per second */
     TArray<float> Velocities;
 };

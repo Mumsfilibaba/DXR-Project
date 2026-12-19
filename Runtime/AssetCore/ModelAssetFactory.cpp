@@ -35,8 +35,8 @@ static constexpr int64 PrototypeBakeBudget = int64(1) << 30;
 
 static int64 GetSourceFrameBytes(const FGeometryCacheSourceFrame& Frame)
 {
-    const int64 Floats = int64(Frame.Positions.Size()) + Frame.Normals.Size() + Frame.UVs.Size() + Frame.Velocities.Size();
-    const int64 Ints   = int64(Frame.FaceCounts.Size()) + Frame.FaceIndices.Size() + Frame.FaceSlots.Size() + Frame.NormalIndices.Size() + Frame.UVIndices.Size();
+    const int64 Floats = int64(Frame.Positions.Size()) + Frame.Normals.Size() + Frame.UVs.Size() + Frame.Colors.Size() + Frame.Velocities.Size();
+    const int64 Ints   = int64(Frame.FaceCounts.Size()) + Frame.FaceIndices.Size() + Frame.FaceSlots.Size() + Frame.NormalIndices.Size() + Frame.UVIndices.Size() + Frame.ColorIndices.Size();
     return Floats * int64(sizeof(float)) + Ints * int64(sizeof(int32));
 }
 
@@ -136,6 +136,8 @@ static void AppendBakedMesh(const FImportScene& Scene, int32 NodeIndex, const FM
     const uint32 BaseVertex = static_cast<uint32>(InOutMesh.Mesh.Vertices.Size());
     const uint32 BaseIndex  = static_cast<uint32>(InOutMesh.Mesh.Indices.Size());
 
+    // A part with colours gives the combined mesh them; the other parts' vertices are white
+    InOutMesh.Mesh.VertexAttributes |= Placed.VertexAttributes;
     InOutMesh.Mesh.Vertices.Append(Placed.Vertices);
     for (uint32 Index : Placed.Indices)
     {
@@ -850,6 +852,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Material.Info.Roughness        = Source.Roughness;
         Material.Info.Opacity          = Source.Opacity;
         Material.Info.MaterialFlags    = Source.MaterialFlags & ImportedMaterialFlags;
+        Material.bMultiplyVertexColor  = Source.bMultiplyVertexColor;
 
         // The alpha test passes where the opacity times its factor reaches 0.5, so a cutoff c scales the factor by 0.5 / c
         if (Source.bAlphaBlend && Settings.bBlendAsMask)

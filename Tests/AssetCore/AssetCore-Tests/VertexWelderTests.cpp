@@ -32,6 +32,11 @@ bool VertexWelder_Test()
         TEST_EXPECT(PositiveIndex == 2 && NegativeIndex == 2 && Vertices.Size() == 3);
         TEST_EXPECT(THash<FSourceVertex>::GetHash(Positive) == THash<FSourceVertex>::GetHash(Negative) && Positive == Negative);
         TEST_EXPECT(FoldNegativeZero(FVector3(-0.0f, 0.0f, -1.0f)).X == 0.0f && GetWeldBits(FoldNegativeZero(FVector3(-0.0f, 0.0f, -1.0f)).X) == 0u);
+
+        // A colour a step apart keeps a vertex apart
+        FSourceVertex Tinted = MakeVertex(1.0f, 2.0f, 3.0f);
+        Tinted.Color = FColor(255, 255, 254, 255);
+        TEST_EXPECT(Welder.Weld(Vertices, Tinted) == 3 && Welder.Weld(Vertices, MakeVertex(1.0f, 2.0f, 3.0f)) == 0 && Vertices.Size() == 4);
     }
 
     TEST_SECTION(TEXT("Growing"));

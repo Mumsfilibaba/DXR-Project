@@ -99,7 +99,8 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
 
     std::istringstream TextStream(::Move(Text));
     FOBJMaterialReader MaterialReader(MTLFiledir);
-    if (!tinyobj::LoadObj(&Attributes, &Shapes, &Materials, &Warning, &Error, &TextStream, &MaterialReader, true, false))
+    // Colours fall back to white for the points without them, so a file colouring only some keeps theirs
+    if (!tinyobj::LoadObj(&Attributes, &Shapes, &Materials, &Warning, &Error, &TextStream, &MaterialReader, true, true))
     {
         OutError = FString::Printf(TEXT("'%s' can't be read: %s %s"), *Filename, StringCast<CHAR_T>(Error.c_str()).Get(), StringCast<CHAR_T>(Warning.c_str()).Get());
         return false;
@@ -171,6 +172,13 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         SceneMaterialIndex++;
     }
 
+    // A file has colours when a point's isn't white; Blender writes them sRGB-encoded, as it reads them
+    bool bHasColors = false;
+    for (size_t Component = 0; Component < Attributes.colors.size() && !bHasColors; ++Component)
+    {
+        bHasColors = Attributes.colors[Component] != 1.0f;
+    }
+
     // Every object and group becomes a node with an identity transform, placing its own mesh
     FVertexWelder Welder;
 
@@ -189,6 +197,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         FMeshData   MeshData;
         FImportNode Node;
         MeshData.Indices.Reserve(IndexCount);
+        MeshData.VertexAttributes |= bHasColors ? EMeshVertexAttributes::Color : EMeshVertexAttributes::None;
         Welder.Reset();
 
         // A corner without a normal of its own gets one from its face's smoothing group: the face's own in group 0, which is off, and in any
@@ -260,6 +269,10 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
 
                 const uint32 PositionIndex = NumPositionsPerTriangle * Index.vertex_index;
                 Vertex.Position = FVector3(Attributes.vertices[PositionIndex + 0], Attributes.vertices[PositionIndex + 1], Attributes.vertices[PositionIndex + 2]);
+                if (bHasColors && PositionIndex + 2 < Attributes.colors.size())
+                {
+                    Vertex.Color = FSourceVertex::MakeEncodedColor(Attributes.colors[PositionIndex + 0], Attributes.colors[PositionIndex + 1], Attributes.colors[PositionIndex + 2], 1.0f);
+                }
 
                 if (Index.normal_index >= 0)
                 {

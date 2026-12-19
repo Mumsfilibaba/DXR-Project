@@ -640,6 +640,7 @@ private:
         const cgltf_accessor* Tangents  = nullptr;
         const cgltf_accessor* TexCoords = nullptr;
         const cgltf_accessor* Fallback  = nullptr;
+        const cgltf_accessor* Colors    = nullptr;
 
         for (cgltf_size Index = 0; Index < Primitive.attributes_count; ++Index)
         {
@@ -652,6 +653,10 @@ private:
                 case cgltf_attribute_type_texcoord:
                     TexCoords = Attribute.index == Coordinate.Set ? Attribute.data : TexCoords;
                     Fallback  = Attribute.index == 0 ? Attribute.data : Fallback;
+                    break;
+
+                case cgltf_attribute_type_color:
+                    Colors = Attribute.index == 0 ? Attribute.data : Colors;
                     break;
 
                 default:
@@ -675,14 +680,29 @@ private:
         TArray<float> NormalValues;
         TArray<float> TangentValues;
         TArray<float> TexCoordValues;
+        TArray<float> ColorValues;
+        const int32   ColorComponents = Colors ? static_cast<int32>(cgltf_num_components(Colors->type)) : 0;
         if (!ReadFloats(Positions, 3, PositionValues, OutError) || (Normals && !ReadFloats(Normals, 3, NormalValues, OutError)) ||
-            (Tangents && !ReadFloats(Tangents, 4, TangentValues, OutError)) || (TexCoords && !ReadFloats(TexCoords, 2, TexCoordValues, OutError)))
+            (Tangents && !ReadFloats(Tangents, 4, TangentValues, OutError)) || (TexCoords && !ReadFloats(TexCoords, 2, TexCoordValues, OutError)) ||
+            (Colors && (ColorComponents < 3 || !ReadFloats(Colors, ColorComponents, ColorValues, OutError))))
         {
+            OutError = OutError.IsEmpty() ? FString::Printf(TEXT("a primitive of '%s' has colours of %d components"), *Mesh.Name, ColorComponents) : OutError;
             return false;
         }
 
+        // COLOR_0 multiplies the base colour, white where a primitive has none, normalized integers read as their fraction of the largest
+        if (Colors)
+        {
+            Mesh.VertexAttributes |= EMeshVertexAttributes::Color;
+            if (MaterialIndex >= 0 && SceneMaterials[MaterialIndex] >= 0)
+            {
+                Scene.Materials[SceneMaterials[MaterialIndex]].bMultiplyVertexColor = true;
+            }
+        }
+
         const int32 NumVertices = static_cast<int32>(Positions->count);
-        if ((Normals && Normals->count != Positions->count) || (Tangents && Tangents->count != Positions->count) || (TexCoords && TexCoords->count != Positions->count))
+        if ((Normals && Normals->count != Positions->count) || (Tangents && Tangents->count != Positions->count) || (TexCoords && TexCoords->count != Positions->count) ||
+            (Colors && Colors->count != Positions->count))
         {
             OutError = FString::Printf(TEXT("a primitive of '%s' has attributes of different lengths"), *Mesh.Name);
             return false;
@@ -763,6 +783,12 @@ private:
                     ? FVector2(Coordinate.Offset[0] + CosRotation * Coordinate.Scale[0] * U + SinRotation * Coordinate.Scale[1] * V,
                                Coordinate.Offset[1] - SinRotation * Coordinate.Scale[0] * U + CosRotation * Coordinate.Scale[1] * V)
                     : FVector2(U, V);
+            }
+
+            if (Colors)
+            {
+                const float* Color = ColorValues.Data() + Element * ColorComponents;
+                Vertex.Color = FSourceVertex::MakeColor(Color[0], Color[1], Color[2], ColorComponents == 4 ? Color[3] : 1.0f);
             }
 
             return Vertex;

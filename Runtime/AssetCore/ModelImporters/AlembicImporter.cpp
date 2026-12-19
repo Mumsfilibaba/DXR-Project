@@ -87,6 +87,12 @@ struct FAlembicSurface
     TArray<int32> UVIndices;
     TArray<float> Velocities;
     bool          bClockwise = true;
+
+    /** @brief Colours of ColorWidth floats each, three or four, a value per corner, and whether they're sRGB-encoded rather than linear */
+    TArray<float> Colors;
+    TArray<int32> ColorIndices;
+    int32         ColorWidth = 0;
+    bool          bEncodedColors = false;
 };
 
 // The corners of a parameter: its own indices, every corner, the corners' points, or their faces, as its scope says
@@ -244,6 +250,27 @@ static void BuildFrame(const FAlembicSurface& Surface, const TArray<int32>& Corn
         Normal[2] = Normalized.Z;
     }
 
+    if (!Surface.ColorIndices.IsEmpty())
+    {
+        // The frame's colours are linear, so encoded ones are decoded for the mesh to encode again
+        for (int32 Value = 0; Value * Surface.ColorWidth < Surface.Colors.Size(); ++Value)
+        {
+            const float* Color = Surface.Colors.Data() + Value * Surface.ColorWidth;
+            for (int32 Channel = 0; Channel < 3; ++Channel)
+            {
+                OutFrame.Colors.Add(Surface.bEncodedColors ? FSourceVertex::DecodeSRGB(Color[Channel]) : Color[Channel]);
+            }
+
+            OutFrame.Colors.Add(Surface.ColorWidth == 4 ? Color[3] : 1.0f);
+        }
+
+        for (int32 Corner : Corners)
+        {
+            const int32 Value = Surface.ColorIndices[Corner];
+            OutFrame.ColorIndices.Add(Value >= 0 && Value * Surface.ColorWidth < Surface.Colors.Size() ? Value : 0);
+        }
+    }
+
     if (!Surface.UVIndices.IsEmpty())
     {
         for (int32 Value = 0; Value * 2 < Surface.UVs.Size(); ++Value)
@@ -267,8 +294,37 @@ static void BuildFrame(const FAlembicSurface& Surface, const TArray<int32>& Corn
 
 // A geometry object's surface at a sample, in the source's space: a polygon mesh, a SubD refined or as its cage, or a NURBS patch
 // tessellated, with a slot for each face
+// A surface's vertex colours, of three or four components: its arbitrary parameter Cd, linear as Houdini writes it, or else the first one
+// interpreted as a colour, sRGB-encoded as Blender writes its colour attributes and reads them back, and as Maya's colour sets hold them
+static void ReadColors(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, const TArray<int32>& FaceCounts, const TArray<int32>& FaceIndices,
+                       FAlembicSurface& OutSurface)
+{
+    TArray<FString>           Names;
+    TArray<FAlembicGeomParam> Params;
+    AlembicSchemas::GetArbitraryParams(Archive, Object, Names, Params);
+    int32 Chosen = Names.Find(FString(TEXT("Cd")));
+    for (int32 Index = 0; Index < Params.Size() && Chosen < 0; ++Index)
+    {
+        const FString Interpretation = Archive.GetProperty(Params[Index].Values).MetaData.Get(FString(TEXT("interpretation")));
+        Chosen = Interpretation == TEXT("rgb") || Interpretation == TEXT("rgba") ? Index : -1;
+    }
+
+    FAlembicFloatParam Param;
+    FString            Error;
+    if (Chosen < 0 || !AlembicSchemas::ReadFloatParam(Archive, Params[Chosen].Property, Selector, Param, Error) || (Param.Extent != 3 && Param.Extent != 4))
+    {
+        return;
+    }
+
+    OutSurface.ColorIndices   = GetCornerIndices(Param, FaceCounts, FaceIndices);
+    OutSurface.Colors         = ::Move(Param.Values);
+    OutSurface.ColorWidth     = static_cast<int32>(Param.Extent);
+    OutSurface.bEncodedColors = Names[Chosen] != TEXT("Cd");
+}
+
+// A geometry cache's frames leave colours out, as a cache doesn't hold them
 static bool ReadSurface(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, const FModelImportOptions& Options, const TArray<int32>& FaceSlots,
-                        FAlembicSurface& OutSurface, TArray<FString>& OutWarnings, FString& OutError)
+                        FAlembicSurface& OutSurface, TArray<FString>& OutWarnings, FString& OutError, bool bWithColors = true)
 {
     OutSurface = FAlembicSurface();
     switch (AlembicSchemas::GetSchema(Archive, Object))
@@ -290,6 +346,11 @@ static bool ReadSurface(const FAlembicArchive& Archive, int32 Object, const FAle
             OutSurface.UVs           = ::Move(Mesh.UVs.Values);
             OutSurface.Velocities    = ::Move(Mesh.Velocities);
             OutSurface.FaceSlots     = FaceSlots;
+            if (bWithColors)
+            {
+                ReadColors(Archive, Object, Selector, OutSurface.FaceCounts, OutSurface.FaceIndices, OutSurface);
+            }
+
             return true;
         }
 
@@ -310,6 +371,11 @@ static bool ReadSurface(const FAlembicArchive& Archive, int32 Object, const FAle
                 OutSurface.FaceIndices = ::Move(SubD.FaceIndices);
                 OutSurface.Velocities  = ::Move(SubD.Velocities);
                 OutSurface.FaceSlots   = FaceSlots;
+                if (bWithColors)
+                {
+                    ReadColors(Archive, Object, Selector, OutSurface.FaceCounts, OutSurface.FaceIndices, OutSurface);
+                }
+
                 return true;
             }
 
@@ -320,6 +386,19 @@ static bool ReadSurface(const FAlembicArchive& Archive, int32 Object, const FAle
             }
 
             OutWarnings.Append(Refined.Warnings);
+
+            // Colours aren't refined with the surface; its cage keeps them
+            FAlembicSurface Cage;
+            if (bWithColors)
+            {
+                ReadColors(Archive, Object, Selector, SubD.FaceCounts, SubD.FaceIndices, Cage);
+            }
+
+            if (!Cage.ColorIndices.IsEmpty())
+            {
+                OutWarnings.Add(FString(TEXT("vertex colours aren't refined with a subdivision surface, so a refined one leaves them out")));
+            }
+
             OutSurface.Positions   = ::Move(Refined.Positions);
             OutSurface.FaceCounts  = ::Move(Refined.FaceCounts);
             OutSurface.FaceIndices = ::Move(Refined.FaceIndices);
@@ -388,7 +467,7 @@ public:
         FAlembicSurface Surface;
         TArray<FString> Warnings;
         if (Index < 0 || Index >= Times.Size() ||
-            !ReadSurface(*Archive, Object, FAlembicSampleSelector::AtTime(Times[Index], EAlembicSampleSelect::Near), Options, FaceSlots, Surface, Warnings, OutError))
+            !ReadSurface(*Archive, Object, FAlembicSampleSelector::AtTime(Times[Index], EAlembicSampleSelect::Near), Options, FaceSlots, Surface, Warnings, OutError, false))
         {
             OutError = OutError.IsEmpty() ? FString::Printf(TEXT("there's no frame %d"), Index) : OutError;
             return false;

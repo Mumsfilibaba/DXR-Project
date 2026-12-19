@@ -114,6 +114,10 @@ bool FMeshData::PackVertexStreams(TArray<uint8> (&OutStreams)[MESH_MAX_STREAMS])
                         *reinterpret_cast<FVector2*>(Destination) = Vertex.TexCoord;
                         break;
 
+                    case EMeshVertexElement::Color:
+                        *reinterpret_cast<uint32*>(Destination) = Vertex.Color.ToPackedRGBA();
+                        break;
+
                     default:
                         LOG_ERROR("Mesh '%s' declares vertex element %u, which FSourceVertex cannot provide", Name.Data(), UnderlyingTypeValue(Attribute.Element));
                         return false;

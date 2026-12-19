@@ -1,0 +1,73 @@
+#usda 1.0
+(
+    defaultPrim = "root"
+    doc = "Blender v5.2.1 LTS"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "root" (
+    prepend apiSchemas = ["ColorSpaceAPI"]
+    customData = {
+        dictionary Blender = {
+            bool generated = 1
+        }
+    }
+)
+{
+    uniform token colorSpace:name = "lin_rec709_scene"
+
+    def Xform "Quads"
+    {
+        custom string userProperties:blender:object_name = "Quads"
+
+        def Mesh "Quads" (
+            active = true
+            prepend apiSchemas = ["ColorSpaceAPI", "MaterialBindingAPI"]
+        )
+        {
+            uniform token colorSpace:name = "lin_rec709_scene"
+            uniform bool doubleSided = 1
+            float3[] extent = [(0, 0, 0), (2, 1, 0)]
+            int[] faceVertexCounts = [4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 1, 4, 5, 2]
+            rel material:binding = </root/_materials/Painted>
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (2, 0, 0), (2, 1, 0)]
+            color4f[] primvars:Col = [(0.2015563, 0.5028865, 0.049706575, 1), (1, 0, 0, 1), (0, 0, 0, 1), (0, 0.25015837, 1, 0.5019608), (0.89626956, 0.89626956, 0.09989874, 1), (0, 1, 0, 1), (0.5028865, 0.5028865, 0.5028865, 1), (0.049706575, 0.049706575, 0.049706575, 0.2509804)] (
+                interpolation = "faceVarying"
+            )
+            uniform token subdivisionScheme = "none"
+            custom string userProperties:blender:data_name = "Quads"
+        }
+    }
+
+    def Scope "_materials"
+    {
+        def Material "Painted" (
+            prepend apiSchemas = ["ColorSpaceAPI"]
+        )
+        {
+            uniform token colorSpace:name = "lin_rec709_scene"
+            token outputs:surface.connect = </root/_materials/Painted/Principled_BSDF.outputs:surface>
+            custom string userProperties:blender:data_name = "Painted"
+
+            def Shader "Principled_BSDF"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                float inputs:clearcoat = 0
+                float inputs:clearcoatRoughness = 0.03
+                color3f inputs:diffuseColor = (0.8, 0.8, 0.8)
+                float inputs:ior = 1.5
+                float inputs:metallic = 0
+                float inputs:opacity = 1
+                float inputs:roughness = 0.5
+                float inputs:specular = 0.5
+                token outputs:surface
+            }
+        }
+    }
+}
+

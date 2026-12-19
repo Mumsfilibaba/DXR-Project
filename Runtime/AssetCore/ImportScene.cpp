@@ -15,6 +15,7 @@ FImportMaterial::FImportMaterial()
     , Metallic(0.0f)
     , Opacity(1.0f)
     , bAlphaBlend(false)
+    , bMultiplyVertexColor(false)
     , MaterialFlags(EMaterialFlags::None)
 {
     for (int32& Texture : Textures)
@@ -203,6 +204,18 @@ FMeshData ImportScenes::MakeMesh(const FString& Name, const FGeometryCacheSource
     TRACE_SCOPE(TEXT("MakeMesh"));
     FMeshData Mesh;
     Mesh.Name = Name;
+    // Each colour value encoded once, as the stream holds it, for the corners that read it
+    TArray<FColor> Colors;
+    if (!Frame.ColorIndices.IsEmpty())
+    {
+        Mesh.VertexAttributes |= EMeshVertexAttributes::Color;
+        Colors.Reserve(Frame.Colors.Size() / 4);
+        for (int32 Value = 0; Value * 4 + 3 < Frame.Colors.Size(); ++Value)
+        {
+            const float* Color = Frame.Colors.Data() + Value * 4;
+            Colors.Add(FSourceVertex::MakeColor(Color[0], Color[1], Color[2], Color[3]));
+        }
+    }
 
     // The triangles grouped by slot in one pass, each slot's in their order; a triangle whose slot is out of range is left out
     const int32   NumTriangles = Frame.FaceCounts.Size();
@@ -258,6 +271,11 @@ FMeshData ImportScenes::MakeMesh(const FString& Name, const FGeometryCacheSource
                 if (!Frame.UVIndices.IsEmpty())
                 {
                     Vertex.TexCoord = FVector2(Frame.UVs[Frame.UVIndices[Corner] * 2], Frame.UVs[Frame.UVIndices[Corner] * 2 + 1]);
+                }
+
+                if (!Colors.IsEmpty())
+                {
+                    Vertex.Color = Colors[Frame.ColorIndices[Corner]];
                 }
 
                 Mesh.Indices.Add(Welder.Weld(Mesh.Vertices, Vertex));
