@@ -213,7 +213,7 @@ public:
 class FTestStagedFactory final : public IAssetFactory
 {
 public:
-    /** @brief Whether the last import's first image was written ahead under its temporary name, its payload freed, before the import returned */
+    /** @brief Whether the last import's first image was handed over to be written ahead under its temporary name, its payload freed, before the import returned */
     static inline bool bFirstStaged = false;
 
     virtual const CHAR_T* GetName() const override
@@ -246,7 +246,7 @@ public:
         First.Type = EAssetType::Texture;
         First.Data = { 4, 5, 6 };
         Context.FinishAsset(First);
-        bFirstStaged = First.Data.IsEmpty() && !First.StagedFile.IsEmpty() && FPlatformFile::IsFile(*First.StagedFile);
+        bFirstStaged = First.Data.IsEmpty() && First.StagedFile.EndsWith(TEXT(".staged"));
 
         FImportedAsset& Second = OutAssets.Emplace();
         Second.Name = SecondName;

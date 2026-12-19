@@ -1,3 +1,4 @@
+#include "Core/Memory/Memory.h"
 #include "Core/Misc/CRC.h"
 
 struct FCRC32Table
@@ -16,15 +17,17 @@ struct FCRC32Table
             Table[0][Index] = CRC;
         }
         
+        // Each further table carries a byte one more byte along, so eight bytes are summed with one lookup each
         for (int32 Index = 0; Index < 256; Index++)
         {
-            Table[1][Index] = (Table[0][Index] >> 8) ^ Table[0][Table[0][Index] & 0xFF];
-            Table[2][Index] = (Table[1][Index] >> 8) ^ Table[0][Table[1][Index] & 0xFF];
-            Table[3][Index] = (Table[2][Index] >> 8) ^ Table[0][Table[2][Index] & 0xFF];
+            for (int32 Slice = 1; Slice < 8; Slice++)
+            {
+                Table[Slice][Index] = (Table[Slice - 1][Index] >> 8) ^ Table[0][Table[Slice - 1][Index] & 0xFF];
+            }
         }
     }
     
-    uint32 Table[4][256];
+    uint32 Table[8][256];
 };
 
 uint32 CRC32::Generate(const void* Source, uint64 SourceSize, uint32 Previous)
@@ -33,14 +36,19 @@ uint32 CRC32::Generate(const void* Source, uint64 SourceSize, uint32 Previous)
     
     uint32 Result = ~Previous;
 
-    const uint32* Data32 = reinterpret_cast<const uint32*>(Source);
-    for (; SourceSize >= 4; SourceSize -= 4) 
+    // Eight bytes at a time, read as two little-endian words
+    const uint8* Data = reinterpret_cast<const uint8*>(Source);
+    for (; SourceSize >= 8; SourceSize -= 8, Data += 8)
     {
-        Result ^= *Data32++;
-        Result  = CRCTable.Table[3][Result & 0xFF] ^ CRCTable.Table[2][(Result >> 8) & 0xFF] ^ CRCTable.Table[1][(Result >> 16) & 0xFF] ^ CRCTable.Table[0][(Result >> 24) & 0xFF];
+        uint32 Low  = 0;
+        uint32 High = 0;
+        Memory::Memcpy(&Low, Data, sizeof(Low));
+        Memory::Memcpy(&High, Data + 4, sizeof(High));
+        Low   ^= Result;
+        Result = CRCTable.Table[7][Low & 0xFF] ^ CRCTable.Table[6][(Low >> 8) & 0xFF] ^ CRCTable.Table[5][(Low >> 16) & 0xFF] ^ CRCTable.Table[4][Low >> 24] ^
+                 CRCTable.Table[3][High & 0xFF] ^ CRCTable.Table[2][(High >> 8) & 0xFF] ^ CRCTable.Table[1][(High >> 16) & 0xFF] ^ CRCTable.Table[0][High >> 24];
     }
 
-    const uint8* Data = reinterpret_cast<const uint8*>(Data32);
     for (; SourceSize > 0; SourceSize--) 
     {
         Result = (Result >> 8) ^ CRCTable.Table[0][(Result & 0xFF) ^ *Data++];

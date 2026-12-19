@@ -11,6 +11,22 @@ static uint32 CRCOf(const ANSICHAR* Text)
     return CRC32::Generate(Text, static_cast<uint64>(TCString<ANSICHAR>::Strlen(Text)));
 }
 
+// CRC-32 a bit at a time, as its definition gives it
+static uint32 ReferenceCRC(const uint8* Bytes, uint64 Size, uint32 Previous)
+{
+    uint32 Result = ~Previous;
+    for (uint64 Index = 0; Index < Size; ++Index)
+    {
+        Result ^= Bytes[Index];
+        for (int32 Bit = 0; Bit < 8; ++Bit)
+        {
+            Result = (Result >> 1) ^ ((Result & 1) * 0xEDB88320u);
+        }
+    }
+
+    return ~Result;
+}
+
 bool CRC_Test()
 {
     TEST_BEGIN();
@@ -22,6 +38,30 @@ bool CRC_Test()
         TEST_EXPECT_EQ(CRCOf("abc"), 0x352441C2u);
         TEST_EXPECT_EQ(CRCOf("123456789"), 0xCBF43926u);
         TEST_EXPECT_EQ(CRCOf("The quick brown fox jumps over the lazy dog"), 0x414FA339u);
+    }
+
+    TEST_SECTION(TEXT("CRC32 over every length to 300 at every alignment, and continued from an earlier sum, as a bit at a time gives it"));
+    {
+        uint8  Bytes[320];
+        uint32 State = 12345u;
+        for (uint8& Byte : Bytes)
+        {
+            State = State * 1103515245u + 12345u;
+            Byte  = static_cast<uint8>(State >> 16);
+        }
+
+        bool bMatches = true;
+        for (uint64 Offset = 0; Offset < 8; ++Offset)
+        {
+            for (uint64 Size = 0; Size <= 300; ++Size)
+            {
+                bMatches = bMatches && CRC32::Generate(Bytes + Offset, Size) == ReferenceCRC(Bytes + Offset, Size, 0);
+                bMatches = bMatches && CRC32::Generate(Bytes + Offset, Size, 0x9E3779B9u) == ReferenceCRC(Bytes + Offset, Size, 0x9E3779B9u);
+            }
+        }
+
+        TEST_EXPECT(bMatches);
+        TEST_EXPECT_EQ(CRC32::Generate(Bytes + 100, 200, CRC32::Generate(Bytes, 100)), CRC32::Generate(Bytes, 300));
     }
 
     TEST_SECTION(TEXT("CRC32 determinism / distinctness"));

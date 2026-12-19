@@ -4028,25 +4028,28 @@ private:
         if (!Normals.Values)
         {
             PointNormals.Reset(Faces.Points.Size(), 0.0);
-            int32 Start = 0;
+            const double Half  = Faces.bLeftHanded ? -0.5 : 0.5;
+            int32        Start = 0;
             for (int32 Face = 0; Face < Faces.Counts.Size(); Start += Faces.Counts[Face], ++Face)
             {
+                const int32  Count   = Faces.Counts[Face];
+                const int32* Corners = &Faces.Indices[Start];
                 double Normal[3] = {};
-                for (int32 Corner = 0; Corner < Faces.Counts[Face]; ++Corner)
+                for (int32 Corner = 0; Corner < Count; ++Corner)
                 {
-                    const double* Current = &Faces.Points[Faces.Indices[Start + Corner] * 3];
-                    const double* Next    = &Faces.Points[Faces.Indices[Start + (Corner + 1) % Faces.Counts[Face]] * 3];
+                    const double* Current = &Faces.Points[Corners[Corner] * 3];
+                    const double* Next    = &Faces.Points[Corners[Corner + 1 < Count ? Corner + 1 : 0] * 3];
                     Normal[0] += (Current[1] - Next[1]) * (Current[2] + Next[2]);
                     Normal[1] += (Current[2] - Next[2]) * (Current[0] + Next[0]);
                     Normal[2] += (Current[0] - Next[0]) * (Current[1] + Next[1]);
                 }
 
-                for (int32 Corner = 0; Corner < Faces.Counts[Face]; ++Corner)
+                for (int32 Corner = 0; Corner < Count; ++Corner)
                 {
-                    for (int32 Axis = 0; Axis < 3; ++Axis)
-                    {
-                        PointNormals[Faces.Indices[Start + Corner] * 3 + Axis] += (Faces.bLeftHanded ? -0.5 : 0.5) * Normal[Axis];
-                    }
+                    double* Sum = &PointNormals[Corners[Corner] * 3];
+                    Sum[0] += Half * Normal[0];
+                    Sum[1] += Half * Normal[1];
+                    Sum[2] += Half * Normal[2];
                 }
             }
         }

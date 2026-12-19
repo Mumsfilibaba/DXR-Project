@@ -1,8 +1,11 @@
 #include "Core/Containers/StringConversion.h"
+#include "Core/Containers/UniquePtr.h"
 #include "Core/Filesystem/File.h"
 #include "Core/Json/Json.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Platform/PlatformFile.h"
+#include "Core/Tasks/TaskGraph.h"
+#include "Core/Tasks/Tasks.h"
 #include "AssetCore/ModelImporters/FBXImporter.h"
 #include "AssetCore/ModelImporters/GLTFImporter.h"
 #include "AssetCore/ModelImporters/MaterialXImporter.h"
@@ -27,11 +30,43 @@ static constexpr EMaterialFlags ImportedMaterialFlags = EMaterialFlags::EnableHe
 // How much of a constant-topology cache's frames the weld pass keeps for the write pass, which reads the rest again
 static constexpr int64 KeptCacheFramesBudget = int64(1) << 30;
 
+// How much memory the prototypes baked ahead of the one being written may take
+static constexpr int64 PrototypeBakeBudget = int64(1) << 30;
+
 static int64 GetSourceFrameBytes(const FGeometryCacheSourceFrame& Frame)
 {
     const int64 Floats = int64(Frame.Positions.Size()) + Frame.Normals.Size() + Frame.UVs.Size() + Frame.Velocities.Size();
     const int64 Ints   = int64(Frame.FaceCounts.Size()) + Frame.FaceIndices.Size() + Frame.FaceSlots.Size() + Frame.NormalIndices.Size() + Frame.UVIndices.Size();
     return Floats * int64(sizeof(float)) + Ints * int64(sizeof(int32));
+}
+
+// A geometry cache's first pass, for one that keeps one topology: its frames read in turn, the normals and UVs that never differ found from
+// them, and the frames that fit the budget kept for the second pass, or why a frame can't be read
+struct FCacheWeldPass
+{
+    FGeometryCacheWelder              Welder;
+    TArray<FGeometryCacheSourceFrame> KeptFrames;
+    FString                           FrameError;
+    bool                              bRead = true;
+};
+
+static void ReadWeldPass(const FImportGeometryCache& Cache, FCacheWeldPass& Out)
+{
+    int64 KeptBytes = 0;
+    for (uint32 Frame = 0; Cache.Desc.bConstantTopology && Out.bRead && Frame < Cache.Desc.NumFrames; ++Frame)
+    {
+        TRACE_SCOPE(TEXT("Cache: weld pass frame"));
+        FGeometryCacheSourceFrame SourceFrame;
+        Out.bRead = Cache.Source->ReadFrame(static_cast<int32>(Frame), SourceFrame, Out.FrameError);
+        Out.Welder.AddFrame(SourceFrame);
+
+        const int64 FrameBytes = GetSourceFrameBytes(SourceFrame);
+        if (Out.bRead && Out.KeptFrames.Size() == static_cast<int32>(Frame) && KeptBytes + FrameBytes <= KeptCacheFramesBudget)
+        {
+            KeptBytes += FrameBytes;
+            Out.KeptFrames.Add(::Move(SourceFrame));
+        }
+    }
 }
 
 class FAssetNames
@@ -131,6 +166,71 @@ static void AppendBakedMesh(const FImportScene& Scene, int32 NodeIndex, const FM
 
         SubMesh.MaterialIndex = MaterialIndex >= 0 ? InOutMaterialSlots[MaterialIndex] : -1;
         InOutMesh.Mesh.SubMeshes.Add(SubMesh);
+    }
+}
+
+// A prototype baked into one mesh in its instancer's space and serialised: its name, whether it has any triangles, its payload and the
+// materials it depends on, or why it can't be written
+struct FBakedPrototype
+{
+    FString       Name;
+    bool          bEmpty   = true;
+    bool          bWritten = false;
+    TArray<uint8> Payload;
+    TArray<FGuid> Dependencies;
+    FString       Error;
+};
+
+// A node and the nodes under it in the scene's order, from each node's children, as a node's parent comes before it
+static TArray<int32> GetSubtree(const TArray<TArray<int32>>& Children, int32 Root)
+{
+    TArray<int32> Subtree = { Root };
+    for (int32 Visited = 0; Visited < Subtree.Size(); ++Visited)
+    {
+        Subtree.Append(Children[Subtree[Visited]]);
+    }
+
+    Subtree.Sort();
+    return Subtree;
+}
+
+// The memory a prototype's bake takes at most, its meshes counted once as the baked mesh and once more as its payload
+static int64 EstimateBakedBytes(const FImportScene& Scene, const TArray<int32>& Subtree)
+{
+    int64 Bytes = 0;
+    for (int32 NodeIndex : Subtree)
+    {
+        const int32 Mesh = Scene.Nodes[NodeIndex].Mesh;
+        Bytes += Mesh >= 0 ? (int64(Scene.Meshes[Mesh].Vertices.Size()) * int64(sizeof(FSourceVertex)) + int64(Scene.Meshes[Mesh].Indices.Size()) * 4) * 2 : 0;
+    }
+
+    return Bytes;
+}
+
+// A prototype's subtree baked into one mesh in its instancer's space, its meshes appended in the scene's order, and serialised
+static void BakePrototype(const FImportScene& Scene, const TArray<FAssetRef>& MaterialRefs, int32 InstancerIndex, int32 Root, const TArray<int32>& Subtree, FBakedPrototype& Out)
+{
+    TRACE_SCOPE(TEXT("Model: bake prototype"));
+    const FImportInstancer& Instancer   = Scene.Instancers[InstancerIndex];
+    const FMatrix4          ToInstancer = ImportScenes::GetWorldTransform(Scene, Instancer.Node).GetInverse();
+    FMeshAssetData Prototype;
+    Prototype.Mesh.Name = Instancer.Name + TEXT("_") + Scene.Nodes[Root].Name;
+    TArray<int32> MaterialSlots;
+    MaterialSlots.Reset(Scene.Materials.Size(), -1);
+    for (int32 NodeIndex : Subtree)
+    {
+        if (Scene.Nodes[NodeIndex].Mesh >= 0)
+        {
+            AppendBakedMesh(Scene, NodeIndex, ImportScenes::GetWorldTransform(Scene, NodeIndex) * ToInstancer, MaterialRefs, MaterialSlots, Prototype);
+        }
+    }
+
+    Out.Name   = Prototype.Mesh.Name;
+    Out.bEmpty = Prototype.Mesh.Indices.IsEmpty();
+    if (!Out.bEmpty)
+    {
+        Out.Dependencies = MeshAssets::GetDependencies(Prototype);
+        Out.bWritten     = MeshAssets::Write(Prototype, Out.Payload, Out.Error);
     }
 }
 
@@ -930,7 +1030,70 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         }
     }
 
-    // Each instancer's prototypes, each baked into one mesh in the instancer's space, and its instance list naming them
+    // Each instancer's prototypes, each baked into one mesh in the instancer's space and serialised on a worker a few ahead of the one being
+    // written, and its instance list naming them; names, GUIDs and assets are made here in order, so the import is the same however the
+    // workers finish. As many are baked ahead as fit the budget, each counted at its subtree's meshes twice over, baked and serialised
+    TArray<TPair<int32, int32>> PrototypeJobs;
+    for (int32 InstancerIndex = 0; InstancerIndex < Scene.Instancers.Size(); ++InstancerIndex)
+    {
+        for (int32 PrototypeRoot : SelectedInstancers[InstancerIndex] ? Scene.Instancers[InstancerIndex].Prototypes : TArray<int32>())
+        {
+            PrototypeJobs.Add(TPair<int32, int32>(InstancerIndex, PrototypeRoot));
+        }
+    }
+
+    TArray<TUniquePtr<FBakedPrototype>> Baked;
+    TArray<FTaskHandle>                 BakeTasks;
+    TArray<int64>                       BakeBytes;
+    Baked.Resize(PrototypeJobs.Size());
+    BakeTasks.Resize(PrototypeJobs.Size());
+    BakeBytes.Reset(PrototypeJobs.Size(), 0);
+    int32 NextBake     = 0;
+    int64 PendingBytes = 0;
+    const auto LaunchBakes = [&](int32 Written)
+    {
+        while (NextBake < PrototypeJobs.Size())
+        {
+            const int32           Job       = NextBake;
+            const TArray<int32>   Subtree   = GetSubtree(Children, PrototypeJobs[Job].Second);
+            const int64           Estimated = EstimateBakedBytes(Scene, Subtree);
+            if (NextBake > Written && PendingBytes + Estimated > PrototypeBakeBudget)
+            {
+                return;
+            }
+
+            ++NextBake;
+            BakeBytes[Job]  = Estimated;
+            PendingBytes   += Estimated;
+            Baked[Job]      = MakeUniquePtr<FBakedPrototype>();
+            FBakedPrototype* const Out        = Baked[Job].Get();
+            const int32            Instancer  = PrototypeJobs[Job].First;
+            const int32            Root       = PrototypeJobs[Job].Second;
+            const auto             BakeOne    = [&Scene, &MaterialRefs, Out, Subtree, Instancer, Root]()
+            {
+                BakePrototype(Scene, MaterialRefs, Instancer, Root, Subtree, *Out);
+            };
+
+            if (FTaskGraph::IsInitialized())
+            {
+                BakeTasks[Job] = Tasks::Launch(TEXT("Model: bake prototype"), BakeOne);
+            }
+            else
+            {
+                BakeOne();
+            }
+        }
+    };
+
+    const auto WaitForBakes = [&]()
+    {
+        for (int32 Job = 0; Job < NextBake; ++Job)
+        {
+            BakeTasks[Job].Wait();
+        }
+    };
+
+    int32 Job = 0;
     for (int32 InstancerIndex = 0; InstancerIndex < Scene.Instancers.Size(); ++InstancerIndex)
     {
         if (!SelectedInstancers[InstancerIndex])
@@ -941,46 +1104,34 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         TRACE_SCOPE(TEXT("Model: instancer"));
 
         const FImportInstancer& Instancer = Scene.Instancers[InstancerIndex];
-        const FMatrix4 ToInstancer = ImportScenes::GetWorldTransform(Scene, Instancer.Node).GetInverse();
-
-        FInstanceListAssetData List;
-        for (int32 PrototypeRoot : Instancer.Prototypes)
+        FInstanceListAssetData  List;
+        for (int32 Prototype = 0; Prototype < Instancer.Prototypes.Size(); ++Prototype, ++Job)
         {
-            FMeshAssetData Prototype;
-            Prototype.Mesh.Name = Instancer.Name + TEXT("_") + Scene.Nodes[PrototypeRoot].Name;
-            TArray<int32> MaterialSlots;
-            MaterialSlots.Reset(Scene.Materials.Size(), -1);
-            TArray<int32> Subtree = { PrototypeRoot };
-            for (int32 Visited = 0; Visited < Subtree.Size(); ++Visited)
-            {
-                Subtree.Append(Children[Subtree[Visited]]);
-            }
-
-            Subtree.Sort();
-            for (int32 NodeIndex : Subtree)
-            {
-                if (Scene.Nodes[NodeIndex].Mesh >= 0)
-                {
-                    AppendBakedMesh(Scene, NodeIndex, ImportScenes::GetWorldTransform(Scene, NodeIndex) * ToInstancer, MaterialRefs, MaterialSlots, Prototype);
-                }
-            }
-
-            if (Prototype.Mesh.Indices.IsEmpty())
+            LaunchBakes(Job);
+            BakeTasks[Job].Wait();
+            FBakedPrototype& Result = *Baked[Job];
+            PendingBytes -= BakeBytes[Job];
+            if (Result.bEmpty)
             {
                 List.Prototypes.Add(FAssetRef());
+                Baked[Job].Reset();
                 continue;
             }
 
             FImportedAsset& Asset = OutAssets.Emplace();
-            Asset.Name         = Names.Add(MeshFolder, Prototype.Mesh.Name);
+            Asset.Name         = Names.Add(MeshFolder, Result.Name);
             Asset.Type         = EAssetType::Mesh;
             Asset.Guid         = Context.GetGuid(Asset.Name, Asset.Type);
-            Asset.Dependencies = MeshAssets::GetDependencies(Prototype);
-            if (!MeshAssets::Write(Prototype, Asset.Data, OutError))
+            Asset.Dependencies = ::Move(Result.Dependencies);
+            if (!Result.bWritten)
             {
+                OutError = Result.Error;
+                WaitForBakes();
                 return false;
             }
 
+            Asset.Data = ::Move(Result.Payload);
+            Baked[Job].Reset();
             Context.FinishAsset(Asset);
 
             List.Prototypes.Add(FAssetRef(Asset.Guid, Context.GetAssetPath(Asset.Name, Asset.Type)));
@@ -999,6 +1150,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         if (!InstanceListAssets::Write(List, Asset.Data, OutError))
         {
             OutError = FString::Printf(TEXT("the instances of '%s' can't be written: %s"), *Instancer.Name, *OutError);
+            WaitForBakes();
             return false;
         }
 
@@ -1132,6 +1284,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
     // Each geometry cache a selected node plays, its frames written one at a time to a file beside the assets, which the importer writes as
     // the asset's payload; a combined mesh can't play one, so it keeps only the first frame
+    TArray<TPair<int32, int32>> CachesToWrite;
     for (int32 CacheIndex = 0; CacheIndex < Scene.GeometryCaches.Size(); ++CacheIndex)
     {
         int32 CacheNode = -1;
@@ -1152,6 +1305,20 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             continue;
         }
 
+        CachesToWrite.Add(TPair<int32, int32>(CacheIndex, CacheNode));
+    }
+
+    // A cache that keeps one topology passes over its frames twice: first to find the normals and UVs that never differ, which its corners
+    // then share as vertices. The frames that fit the budget are kept from the first pass, and the rest read again. While a cache whose frames
+    // were all kept is written, which reads no source, the next one's first pass reads its frames on a worker
+    TUniquePtr<FCacheWeldPass> NextPass;
+    FTaskHandle                NextTask;
+    for (int32 Item = 0; Item < CachesToWrite.Size(); ++Item)
+    {
+        const int32                 CacheIndex = CachesToWrite[Item].First;
+        const int32                 CacheNode  = CachesToWrite[Item].Second;
+        const FImportGeometryCache& Cache      = Scene.GeometryCaches[CacheIndex];
+
         FImportedAsset& Asset = OutAssets.Emplace();
         Asset.Name     = Names.Add(GeometryCacheFolder, Cache.Name);
         Asset.Type     = EAssetType::GeometryCache;
@@ -1159,28 +1326,35 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Asset.DataFile = File::CombinePath(Context.GetDestinationDirectory(), Asset.Name + TEXT(".dxgc.tmp"));
         File::CreateDirectoryTree(File::GetDirectoryOf(Asset.DataFile));
 
-        // A cache that keeps one topology passes over its frames twice: first to find the normals and UVs that never differ, which its corners
-        // then share as vertices. The frames that fit the budget are kept from the first pass, and the rest read again
-        FGeometryCacheWelder              Welder;
-        TArray<FGeometryCacheSourceFrame> KeptFrames;
-        int64                             KeptBytes = 0;
-        FString                           FrameError;
-        bool                              bWritten = true;
-        for (uint32 Frame = 0; Cache.Desc.bConstantTopology && bWritten && Frame < Cache.Desc.NumFrames; ++Frame)
+        TUniquePtr<FCacheWeldPass> Pass;
+        if (NextPass)
         {
-            TRACE_SCOPE(TEXT("Cache: weld pass frame"));
-            FGeometryCacheSourceFrame SourceFrame;
-            bWritten = Cache.Source->ReadFrame(static_cast<int32>(Frame), SourceFrame, FrameError);
-            Welder.AddFrame(SourceFrame);
-
-            const int64 FrameBytes = GetSourceFrameBytes(SourceFrame);
-            if (bWritten && KeptFrames.Size() == static_cast<int32>(Frame) && KeptBytes + FrameBytes <= KeptCacheFramesBudget)
-            {
-                KeptBytes += FrameBytes;
-                KeptFrames.Add(::Move(SourceFrame));
-            }
+            NextTask.Wait();
+            NextTask = FTaskHandle();
+            Pass     = ::Move(NextPass);
+        }
+        else
+        {
+            Pass = MakeUniquePtr<FCacheWeldPass>();
+            ReadWeldPass(Cache, *Pass);
         }
 
+        const bool bAllKept = Cache.Desc.bConstantTopology && Pass->bRead && Pass->KeptFrames.Size() == static_cast<int32>(Cache.Desc.NumFrames);
+        if (bAllKept && Item + 1 < CachesToWrite.Size() && FTaskGraph::IsInitialized())
+        {
+            NextPass = MakeUniquePtr<FCacheWeldPass>();
+            FCacheWeldPass* const             Out       = NextPass.Get();
+            const FImportGeometryCache* const NextCache = &Scene.GeometryCaches[CachesToWrite[Item + 1].First];
+            NextTask = Tasks::Launch(TEXT("Cache: weld pass"), [NextCache, Out]()
+            {
+                ReadWeldPass(*NextCache, *Out);
+            });
+        }
+
+        FGeometryCacheWelder&              Welder     = Pass->Welder;
+        TArray<FGeometryCacheSourceFrame>& KeptFrames = Pass->KeptFrames;
+        FString&                           FrameError = Pass->FrameError;
+        bool                               bWritten   = Pass->bRead;
         FGeometryCacheWriter Writer;
         bWritten = bWritten && Writer.Begin(Asset.DataFile, Cache.Desc, FrameError);
         for (uint32 Frame = 0; bWritten && Frame < Cache.Desc.NumFrames; ++Frame)
@@ -1207,6 +1381,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         if (!bWritten || !Writer.End(FrameError))
         {
             OutError = FString::Printf(TEXT("'%s''s frames can't be written: %s"), *Cache.Name, *FrameError);
+            NextTask.Wait();
             return false;
         }
 

@@ -6,10 +6,138 @@
 #include "Core/Json/Json.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Platform/PlatformFile.h"
+#include "Core/Tasks/TaskGraph.h"
+#include "Core/Tasks/Tasks.h"
+#include "Core/Templates/Utility/NonCopyable.h"
 
 static constexpr uint64 FnvOffsetBasis = 0xcbf29ce484222325ull;
 static constexpr uint64 FnvPrime       = 0x100000001b3ull;
 static constexpr uint32 HashBlockSize  = 1024 * 1024;
+
+// How much of the payloads of assets written ahead may wait for the writer at once
+static constexpr int64 PendingWriteBudget = int64(1) << 30;
+
+// An asset written ahead on a worker: everything its file is made from, where it goes, and why it couldn't be written
+struct FStagedWrite
+{
+    FGuid         Guid;
+    EAssetType    Type = EAssetType::Unknown;
+    FJsonValue    Metadata;
+    TArray<uint8> Data;
+    FString       DataFile;
+    TArray<uint8> Thumbnail;
+    FString       AssetFile;
+    FString       StagedFile;
+    FString       Error;
+};
+
+// Write an asset under its temporary name, its payload from memory or from its file, which is deleted after
+static void WriteStaged(FStagedWrite& Write)
+{
+    TRACE_SCOPE(TEXT("Import: write asset"));
+    FAssetFileWriter Writer(Write.Guid, Write.Type);
+    Writer.SetMetadata(Write.Metadata);
+    if (Write.DataFile.IsEmpty())
+    {
+        Writer.SetChunk(AssetChunk::Data, ::Move(Write.Data));
+    }
+    else
+    {
+        Writer.SetChunkFile(AssetChunk::Data, Write.DataFile);
+    }
+
+    if (!Write.Thumbnail.IsEmpty())
+    {
+        Writer.SetChunk(AssetChunk::Thumbnail, ::Move(Write.Thumbnail));
+    }
+
+    FString WriteError;
+    if (!File::CreateDirectoryTree(File::GetDirectoryOf(Write.AssetFile)) || !Writer.SaveToFile(Write.StagedFile, WriteError))
+    {
+        Write.Error = WriteError.IsEmpty() ? FString::Printf(TEXT("Could not write '%s'"), *Write.StagedFile) : WriteError;
+    }
+
+    if (!Write.DataFile.IsEmpty())
+    {
+        FPlatformFile::DeleteFile(*Write.DataFile);
+    }
+}
+
+// The assets being written ahead, oldest first, each written on a worker after the one before it so the files go to disk in turn, while the
+// factory makes the next; at most the budget of their payloads waits at once. Every write is waited for when it goes away
+class FStagedWrites : public FNonCopyable
+{
+public:
+    FStagedWrites() = default;
+
+    ~FStagedWrites()
+    {
+        for (FPending& Pending : Pendings)
+        {
+            Pending.Task.Wait();
+        }
+    }
+
+    void Add(const TSharedPtr<FStagedWrite>& Write, int64 Bytes)
+    {
+        while (!Pendings.IsEmpty() && PendingBytes + Bytes > PendingWriteBudget)
+        {
+            FinishOldest();
+        }
+
+        // Without the task graph, as in a tool that doesn't start it, the asset is written here
+        if (!FTaskGraph::IsInitialized())
+        {
+            WriteStaged(*Write);
+            Error = Error.IsEmpty() ? Write->Error : Error;
+            return;
+        }
+
+        TArray<FTaskHandle> Before;
+        if (!Pendings.IsEmpty())
+        {
+            Before.Add(Pendings.Last().Task);
+        }
+
+        FPending& Pending = Pendings.Emplace();
+        Pending.Write  = Write;
+        Pending.Bytes  = Bytes;
+        PendingBytes  += Bytes;
+        Pending.Task   = Tasks::Launch(TEXT("Import: write ahead"), [Write]() { WriteStaged(*Write); }, ENamedThread::AnyThread, ETaskPriority::Normal, Before);
+    }
+
+    // Wait for every write, giving the first that failed's reason, or nothing
+    FString FinishAll()
+    {
+        while (!Pendings.IsEmpty())
+        {
+            FinishOldest();
+        }
+
+        return Error;
+    }
+
+private:
+    struct FPending
+    {
+        TSharedPtr<FStagedWrite> Write;
+        int64                    Bytes = 0;
+        FTaskHandle              Task;
+    };
+
+    void FinishOldest()
+    {
+        FPending& Oldest = Pendings[0];
+        Oldest.Task.Wait();
+        PendingBytes -= Oldest.Bytes;
+        Error         = Error.IsEmpty() ? Oldest.Write->Error : Error;
+        Pendings.RemoveAt(0);
+    }
+
+    TArray<FPending> Pendings;
+    int64            PendingBytes = 0;
+    FString          Error;
+};
 
 static FAssetImportResult MakeError(EAssetImportError Error, const FString& Message)
 {
@@ -407,14 +535,14 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
     const TArray<EAssetType> AllowedTypes = Factory.GetAssetTypes();
     FAssetMetadata           StagedMetadata;
     TArray<FString>          StagedNames;
-    FString                  StagingError;
+    FStagedWrites            StagedWrites;
     bool                     bStagingHashed = false;
     bool                     bStagingHashRead = false;
     Context.SetAssetStager([&](FImportedAsset& Asset, const FJsonValue& DeclaredSettings)
     {
         const FString FileName  = Asset.Name + GetFileExtension(Asset.Type);
         const FString AssetFile = File::CombinePath(DestinationDirectory, FileName);
-        const bool    bStageable = StagingError.IsEmpty() && Asset.StagedFile.IsEmpty() && !AssetTypes::GetTextExtension(Asset.Type) && IsValidAssetName(Asset.Name) &&
+        const bool    bStageable = Asset.StagedFile.IsEmpty() && !AssetTypes::GetTextExtension(Asset.Type) && IsValidAssetName(Asset.Name) &&
                                    AllowedTypes.Contains(Asset.Type) && (bReplaceExisting || !FPlatformFile::IsFile(*AssetFile)) &&
                                    !StagedNames.ContainsWithPredicate([&FileName](const FString& Staged) { return Staged.Equals(FileName, EStringCaseType::NoCase); });
         if (!bStageable)
@@ -447,40 +575,22 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         Metadata.Dependencies   = Asset.Dependencies;
         Metadata.Details        = Asset.Details;
 
-        TRACE_SCOPE(TEXT("Import: write asset"));
-        FAssetFileWriter Writer(Asset.Guid, Asset.Type);
-        Writer.SetMetadata(AssetMetadata::ToJson(Metadata));
-        if (Asset.DataFile.IsEmpty())
-        {
-            Writer.SetChunk(AssetChunk::Data, ::Move(Asset.Data));
-        }
-        else
-        {
-            Writer.SetChunkFile(AssetChunk::Data, Asset.DataFile);
-        }
-
-        if (!Asset.Thumbnail.IsEmpty())
-        {
-            Writer.SetChunk(AssetChunk::Thumbnail, ::Move(Asset.Thumbnail));
-        }
-
-        // The payload is the writer's now, so an asset that can't be written ahead fails the import
-        const FString StagedFile = AssetFile + TEXT(".staged");
-        FString       WriteError;
-        if (!File::CreateDirectoryTree(File::GetDirectoryOf(AssetFile)) || !Writer.SaveToFile(StagedFile, WriteError))
-        {
-            StagingError = WriteError.IsEmpty() ? FString::Printf(TEXT("Could not write '%s'"), *StagedFile) : WriteError;
-            return;
-        }
-
-        if (!Asset.DataFile.IsEmpty())
-        {
-            FPlatformFile::DeleteFile(*Asset.DataFile);
-            Asset.DataFile = FString();
-        }
+        // The payload, and a payload file, are the write's now, so an asset that can't be written ahead fails the import
+        TSharedPtr<FStagedWrite> Write = MakeSharedPtr<FStagedWrite>();
+        Write->Guid       = Asset.Guid;
+        Write->Type       = Asset.Type;
+        Write->Metadata   = AssetMetadata::ToJson(Metadata);
+        Write->Data       = ::Move(Asset.Data);
+        Write->DataFile   = Asset.DataFile;
+        Write->Thumbnail  = ::Move(Asset.Thumbnail);
+        Write->AssetFile  = AssetFile;
+        Write->StagedFile = AssetFile + TEXT(".staged");
+        StagedWrites.Add(Write, static_cast<int64>(Write->Data.Size()) + Write->Thumbnail.Size());
 
         Asset.Data.Clear(true);
-        Asset.StagedFile = StagedFile;
+        Asset.Thumbnail.Clear(true);
+        Asset.DataFile   = FString();
+        Asset.StagedFile = Write->StagedFile;
         StagedNames.Add(FileName);
     });
 
@@ -490,6 +600,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         bImported = Factory.Import(Context, Assets, UsedSettings, Error);
     }
 
+    const FString StagingError = StagedWrites.FinishAll();
     if (!StagingError.IsEmpty())
     {
         return MakeError(EAssetImportError::WriteFailed, StagingError);
