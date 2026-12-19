@@ -11,6 +11,7 @@ static constexpr EAssetType NamedTypes[] =
     EAssetType::InstanceList,
     EAssetType::Animation,
     EAssetType::GeometryCache,
+    EAssetType::Volume,
 };
 
 const CHAR_T* AssetTypes::GetName(EAssetType Type)
@@ -26,6 +27,7 @@ const CHAR_T* AssetTypes::GetName(EAssetType Type)
         case EAssetType::InstanceList: return TEXT("InstanceList");
         case EAssetType::Animation:   return TEXT("Animation");
         case EAssetType::GeometryCache: return TEXT("GeometryCache");
+        case EAssetType::Volume:      return TEXT("Volume");
         default:                      return TEXT("Unknown");
     }
 }

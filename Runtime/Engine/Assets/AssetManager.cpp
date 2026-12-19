@@ -13,6 +13,7 @@
 #include "Engine/Assets/MaterialAssetLoader.h"
 #include "Engine/Assets/MeshAssetLoader.h"
 #include "AssetCore/ModelAssetFactory.h"
+#include "AssetCore/VolumeAssetFactory.h"
 #include "Engine/Assets/TextureAssetLoader.h"
 #include "Engine/Assets/AssetImporters/TextureImporterDDS.h"
 #include "Engine/Assets/AssetImporters/TextureImporterBase.h"
@@ -76,6 +77,7 @@ bool FAssetManager::Initialize()
         ModelFactory->SetEnvironmentFactory(EnvironmentFactory);
         AssetManager->AssetImporter.RegisterFactory(ModelFactory);
         AssetManager->AssetImporter.RegisterFactory(EnvironmentFactory);
+        AssetManager->AssetImporter.RegisterFactory(MakeSharedPtr<FVolumeAssetFactory>());
         AssetManager->AssetLoader.RegisterLoader<FTexture>(&TextureAssetLoader::Load);
         AssetManager->AssetLoader.RegisterLoader<FMaterial>(&MaterialAssetLoader::Load);
         AssetManager->AssetLoader.RegisterLoader<FMesh>(&MeshAssetLoader::Load);

@@ -1,0 +1,129 @@
+# Writes OpenVDB files with the openvdb module Blender bundles (OpenVDB 13), each <name>.vdb with <name>.json beside it:
+#   grids   a float fog volume "density" of 10 voxels with metadata of each type Python gives (string, bool, int32, double, vec2d, vec3d,
+#           vec4d), a "velocity" of float vectors, "flags" of bools, "counts" of int32, "big" of int64, "precise" of doubles, a copy of
+#           density sharing its tree, two grids named "dup", "half" saved with half floats, and an "empty" grid; the file's own metadata of
+#           a string, an int32, a double, a bool and a vec3d
+# Each JSON holds two readings of its file:
+#   "walk": the file read here by OpenVDB's layout: the header, the file's metadata with each value's type and bytes, and each grid's
+#       descriptor (unique name, type, instance parent and offsets), compression flags and metadata
+#   "openvdb": what OpenVDB reads: the file's metadata, and each grid's name, value type, class, half-float flag, the grid whose tree it
+#       shares, its active voxel count and bounds, and its metadata
+# Run with Blender's Python: <Blender>/5.2/python/bin/python.exe -I write_openvdb_fixtures.py <fixture folder>
+import json
+import os
+import struct
+import sys
+
+import openvdb as vdb
+
+
+def walk(path):
+    with open(path, 'rb') as file:
+        data = file.read()
+
+    def string(offset):
+        size = struct.unpack_from('<I', data, offset)[0]
+        return data[offset + 4:offset + 4 + size].decode('latin-1'), offset + 4 + size
+
+    def metadata(offset):
+        count = struct.unpack_from('<I', data, offset)[0]
+        offset += 4
+        values = []
+        for _ in range(count):
+            name, offset = string(offset)
+            kind, offset = string(offset)
+            size = struct.unpack_from('<I', data, offset)[0]
+            values.append({'name': name, 'type': kind, 'bytes': data[offset + 4:offset + 4 + size].hex()})
+            offset += 4 + size
+        return values, offset
+
+    magic, version, major, minor, offsets = struct.unpack_from('<qIIIB', data, 0)
+    result = {'magic': magic, 'file_version': version, 'library_version': [major, minor], 'has_grid_offsets': offsets,
+              'uuid': data[21:57].decode('ascii')}
+    result['metadata'], offset = metadata(57)
+    count = struct.unpack_from('<i', data, offset)[0]
+    offset += 4
+    grids = []
+    for _ in range(count):
+        unique, offset = string(offset)
+        kind, offset = string(offset)
+        parent, offset = string(offset)
+        grid_offset, block_offset, end_offset = struct.unpack_from('<qqq', data, offset)
+        compression = struct.unpack_from('<I', data, grid_offset)[0]
+        values, _ = metadata(grid_offset + 4)
+        grids.append({'unique_name': unique, 'type': kind, 'instance_parent': parent, 'grid_offset': grid_offset,
+                      'block_offset': block_offset, 'end_offset': end_offset, 'compression': compression, 'metadata': values})
+        offset = end_offset
+    result['grids'] = grids
+    result['size'] = len(data)
+    return result
+
+
+def plain(value):
+    if isinstance(value, (bool, int, float, str)):
+        return value
+    return [plain(item) for item in value]
+
+
+def read_openvdb(path):
+    grids = []
+    loaded, file_metadata = vdb.readAll(path)
+    for grid in loaded:
+        box = grid.evalActiveVoxelBoundingBox()
+        shares = [other.name for other in loaded if other is not grid and grid.sharesWith(other)]
+        grids.append({'name': grid.name, 'value_type': grid.valueTypeName, 'class': str(grid.gridClass), 'half': grid.saveFloatAsHalf,
+                      'shares_with': shares, 'active_voxels': grid.activeVoxelCount(), 'bbox': [list(box[0]), list(box[1])],
+                      'metadata': {key: plain(value) for key, value in grid.metadata.items()}})
+    return {'metadata': {key: plain(value) for key, value in file_metadata.items()}, 'grids': grids}
+
+
+def fill(grid, voxels):
+    accessor = grid.getAccessor()
+    for coordinate, value in voxels:
+        accessor.setValueOn(coordinate, value)
+    return grid
+
+
+def write_grids(folder):
+    density = fill(vdb.FloatGrid(0.0), [((i, 2 * i, -i), 0.5 + i) for i in range(10)])
+    density.name = 'density'
+    density.gridClass = vdb.GridClass.FOG_VOLUME
+    density.transform = vdb.createLinearTransform(voxelSize=0.25)
+    for key, value in (('author', 'fixture'), ('lit', True), ('steps', 7), ('weight', 2.5), ('pair', (1.5, -2.0)),
+                       ('offset', (1.0, 2.0, 3.0)), ('tint', (0.25, 0.5, 0.75, 1.0))):
+        density[key] = value
+
+    velocity = fill(vdb.Vec3SGrid((0.0, 0.0, 0.0)), [((i, 0, 0), (float(i), -1.0, 0.5)) for i in range(4)])
+    velocity.name = 'velocity'
+    flags = fill(vdb.BoolGrid(False), [((0, 0, 0), True), ((8, 8, 8), True), ((100, -100, 50), False)])
+    flags.name = 'flags'
+    counts = fill(vdb.Int32Grid(-1), [((3, 3, 3), 42), ((-40, 0, 9), -7)])
+    counts.name = 'counts'
+    big = fill(vdb.Int64Grid(0), [((1, 2, 3), 1 << 40)])
+    big.name = 'big'
+    precise = fill(vdb.DoubleGrid(0.0), [((5, 5, 5), 1.0 / 3.0)])
+    precise.name = 'precise'
+    instance = density.copy()
+    instance.name = 'density_instance'
+    first = fill(vdb.Int32Grid(0), [((0, 0, 0), 1)])
+    first.name = 'dup'
+    second = fill(vdb.FloatGrid(0.0), [((0, 0, 0), 2.0)])
+    second.name = 'dup'
+    half = density.deepCopy()
+    half.name = 'half'
+    half.saveFloatAsHalf = True
+    empty = vdb.FloatGrid(0.0)
+    empty.name = 'empty'
+
+    path = os.path.join(folder, 'grids.vdb')
+    vdb.write(path, grids=[density, velocity, flags, counts, big, precise, instance, first, second, half, empty],
+              metadata={'creator': 'write_openvdb_fixtures', 'frame': 12, 'scale': 0.5, 'final': True, 'origin': (1.0, 2.0, 3.0)})
+    return path
+
+
+if __name__ == '__main__':
+    folder = sys.argv[1]
+    for path in (write_grids(folder),):
+        with open(os.path.splitext(path)[0] + '.json', 'w') as file:
+            json.dump({'walk': walk(path), 'openvdb': read_openvdb(path)}, file, indent=1)
+    print('DONE')

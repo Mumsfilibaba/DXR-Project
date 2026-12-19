@@ -1,0 +1,396 @@
+#include "SourceFormatsTests.h"
+
+#include <Core/Filesystem/File.h>
+#include <Core/Json/Json.h>
+#include <Core/Memory/Memory.h>
+#include <Core/Misc/Paths.h>
+#include <Core/Platform/PlatformFile.h>
+#include <SourceFormats/OpenVDB.h>
+
+#include "TestCommon/TestMacros.h"
+
+#include <cmath>
+#include <cstring>
+
+// OpenVDB files read against Blender's OpenVDB 13 (write_openvdb_fixtures.py): the header, the file's metadata and each grid's descriptor
+// and metadata as the format's walk in Python reads them and as OpenVDB itself does; and files built here, with metadata of every type and
+// damaged ones
+
+static FString GetOpenVDBFixturePath(const FString& Name)
+{
+    return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/OpenVDB/") + Name;
+}
+
+static bool WriteVDBBytes(const FString& Filename, const TArray<uint8>& Bytes)
+{
+    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
+    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
+    return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
+}
+
+static FString ToVDBHex(const TArray<uint8>& Bytes)
+{
+    static const CHAR_T Digits[] = TEXT("0123456789abcdef");
+    FString Hex;
+    for (uint8 Byte : Bytes)
+    {
+        Hex.Append(Digits[Byte >> 4]);
+        Hex.Append(Digits[Byte & 0xF]);
+    }
+
+    return Hex;
+}
+
+template<typename ValueType>
+static void AppendValue(TArray<uint8>& Bytes, ValueType Value)
+{
+    const int32 Start = Bytes.Size();
+    Bytes.Resize(Start + static_cast<int32>(sizeof(ValueType)));
+    Memory::Memcpy(Bytes.Data() + Start, &Value, sizeof(ValueType));
+}
+
+static void AppendVDBString(TArray<uint8>& Bytes, const char* Text)
+{
+    const uint32 Length = static_cast<uint32>(std::strlen(Text));
+    AppendValue(Bytes, Length);
+    for (uint32 Index = 0; Index < Length; ++Index)
+    {
+        Bytes.Add(static_cast<uint8>(Text[Index]));
+    }
+}
+
+struct FTestMetadata
+{
+    const char*   Name;
+    const char*   Type;
+    TArray<uint8> Bytes;
+};
+
+static void AppendMetadata(TArray<uint8>& Bytes, const TArray<FTestMetadata>& Metadata)
+{
+    AppendValue(Bytes, static_cast<uint32>(Metadata.Size()));
+    for (const FTestMetadata& Value : Metadata)
+    {
+        AppendVDBString(Bytes, Value.Name);
+        AppendVDBString(Bytes, Value.Type);
+        AppendValue(Bytes, static_cast<uint32>(Value.Bytes.Size()));
+        Bytes.Append(Value.Bytes);
+    }
+}
+
+struct FTestGrid
+{
+    const char*           UniqueName;
+    const char*           Type;
+    const char*           InstanceParent = "";
+    TArray<FTestMetadata> Metadata;
+};
+
+// A file by OpenVDB's layout: the header, the file's metadata, and each grid's descriptor followed by its compression, its metadata and
+// four bytes standing for its transform, topology and buffers, which are the block
+static TArray<uint8> MakeVDB(const TArray<FTestMetadata>& FileMetadata, const TArray<FTestGrid>& Grids, uint32 Version = 225, uint8 bGridOffsets = 1)
+{
+    TArray<uint8> Bytes;
+    AppendValue(Bytes, static_cast<int64>(0x56444220));
+    AppendValue(Bytes, Version);
+    AppendValue(Bytes, static_cast<uint32>(13));
+    AppendValue(Bytes, static_cast<uint32>(0));
+    Bytes.Add(bGridOffsets);
+    for (const char* Character = "01234567-89ab-cdef-0123-456789abcdef"; *Character; ++Character)
+    {
+        Bytes.Add(static_cast<uint8>(*Character));
+    }
+
+    AppendMetadata(Bytes, FileMetadata);
+    AppendValue(Bytes, static_cast<int32>(Grids.Size()));
+    for (const FTestGrid& Grid : Grids)
+    {
+        AppendVDBString(Bytes, Grid.UniqueName);
+        AppendVDBString(Bytes, Grid.Type);
+        AppendVDBString(Bytes, Grid.InstanceParent);
+        const int32 Offsets = Bytes.Size();
+        Bytes.Resize(Offsets + 24);
+        const int64 GridOffset = Bytes.Size();
+        AppendValue(Bytes, static_cast<uint32>(OpenVDB::CompressBlosc | OpenVDB::CompressActiveMask));
+        AppendMetadata(Bytes, Grid.Metadata);
+        const int64 BlockOffset = Bytes.Size();
+        AppendValue(Bytes, static_cast<uint32>(0xDEADBEEF));
+        const int64 EndOffset = Bytes.Size();
+        const int64 Written[3] = { GridOffset, *Grid.InstanceParent ? 0 : BlockOffset, EndOffset };
+        Memory::Memcpy(Bytes.Data() + Offsets, Written, sizeof(Written));
+    }
+
+    return Bytes;
+}
+
+template<typename ValueType>
+static TArray<uint8> ToBytes(std::initializer_list<ValueType> Values)
+{
+    TArray<uint8> Bytes;
+    for (ValueType Value : Values)
+    {
+        AppendValue(Bytes, Value);
+    }
+
+    return Bytes;
+}
+
+// A metadata value against the walk's: its name, its type's name and its bytes
+static bool MatchesWalk(const FOpenVDBMetadata& Metadata, const FJsonValue& Expected)
+{
+    return Metadata.Name == Expected.Find(TEXT("name"))->GetStringOr(TEXT("")) && Metadata.TypeName == Expected.Find(TEXT("type"))->GetStringOr(TEXT("")) &&
+           ToVDBHex(Metadata.Bytes) == Expected.Find(TEXT("bytes"))->GetStringOr(TEXT(""));
+}
+
+static bool MatchesWalk(const TArray<FOpenVDBMetadata>& Metadata, const FJsonValue* Expected)
+{
+    bool bMatches = Expected && Expected->Num() == Metadata.Size();
+    for (int32 Index = 0; bMatches && Index < Metadata.Size(); ++Index)
+    {
+        bMatches = MatchesWalk(Metadata[Index], (*Expected)[Index]);
+    }
+
+    return bMatches;
+}
+
+// A numeric metadata value against OpenVDB's reading of it, a number or a list of numbers
+static bool MatchesOpenVDB(const FOpenVDBMetadata& Metadata, const FJsonValue& Expected)
+{
+    if (Metadata.Type == EOpenVDBMetadataType::String)
+    {
+        return OpenVDB::GetString(&Metadata, FString()) == Expected.GetStringOr(TEXT("\x01"));
+    }
+
+    TArray<double> Numbers;
+    if (!OpenVDB::GetNumbers(Metadata, Numbers))
+    {
+        return false;
+    }
+
+    if (Expected.IsArray())
+    {
+        bool bMatches = Expected.Num() == Numbers.Size();
+        for (int32 Index = 0; bMatches && Index < Numbers.Size(); ++Index)
+        {
+            bMatches = Expected[Index].GetDoubleOr(-1.0e300) == Numbers[Index];
+        }
+
+        return bMatches;
+    }
+
+    return Numbers.Size() == 1 && (Expected.IsBool() ? (Expected.GetBoolOr(false) ? 1.0 : 0.0) : Expected.GetDoubleOr(-1.0e300)) == Numbers[0];
+}
+
+bool OpenVDB_Test()
+{
+    TEST_BEGIN();
+
+    const FString Root = File::MakeAbsolute(TEXT("OpenVDBTests.Scratch"));
+    File::DeleteDirectoryTree(Root);
+
+    TEST_SECTION(TEXT("Blender's OpenVDB file: the header, the file's metadata and every grid's descriptor and metadata as the format's walk and OpenVDB read them"));
+    {
+        FJsonValue Expected;
+        TEST_EXPECT(Json::LoadFromFile(GetOpenVDBFixturePath(TEXT("grids.json")), Expected) && Expected.Find(TEXT("walk")) && Expected.Find(TEXT("openvdb")));
+        const FJsonValue& Walk     = *Expected.Find(TEXT("walk"));
+        const FJsonValue& Library  = *Expected.Find(TEXT("openvdb"));
+
+        FOpenVDBFile File;
+        FString      Error;
+        TEST_EXPECT(File.Open(GetOpenVDBFixturePath(TEXT("grids.vdb")), Error));
+        TEST_EXPECT(File.GetFileVersion() == static_cast<uint32>(Walk.Find(TEXT("file_version"))->GetInt64Or(0)) && File.GetFileVersion() == 225);
+        TEST_EXPECT(File.GetLibraryMajorVersion() == 13 && File.GetLibraryMinorVersion() == 0 && File.GetUuid() == Walk.Find(TEXT("uuid"))->GetStringOr(TEXT("")));
+        TEST_EXPECT(File.GetSize() == static_cast<uint64>(Walk.Find(TEXT("size"))->GetInt64Or(0)));
+
+        // The file's metadata, each value as written and as OpenVDB gives it
+        TEST_EXPECT(MatchesWalk(File.GetMetadata(), Walk.Find(TEXT("metadata"))));
+        const FJsonValue* FileValues = Library.Find(TEXT("metadata"));
+        for (const FOpenVDBMetadata& Value : File.GetMetadata())
+        {
+            const FJsonValue* Read = FileValues ? FileValues->Find(*Value.Name) : nullptr;
+            TEST_EXPECT(Read && MatchesOpenVDB(Value, *Read));
+        }
+
+        // Each grid's descriptor and metadata as written, two grids named "dup" told apart by their unique names
+        const FJsonValue* WalkGrids = Walk.Find(TEXT("grids"));
+        TEST_EXPECT(WalkGrids && WalkGrids->Num() == File.GetGrids().Size() && File.GetGrids().Size() == 11);
+        for (int32 Index = 0; WalkGrids && Index < WalkGrids->Num() && Index < File.GetGrids().Size(); ++Index)
+        {
+            const FOpenVDBGridInfo& Grid = File.GetGrids()[Index];
+            const FJsonValue&       Walked = (*WalkGrids)[Index];
+            const FString           Type = Walked.Find(TEXT("type"))->GetStringOr(TEXT(""));
+            TEST_EXPECT(Grid.UniqueName == Walked.Find(TEXT("unique_name"))->GetStringOr(TEXT("")) && Grid.InstanceParent == Walked.Find(TEXT("instance_parent"))->GetStringOr(TEXT("")));
+            TEST_EXPECT(Grid.GridType + (Grid.bSaveFloatAsHalf ? TEXT("_HalfFloat") : TEXT("")) == Type && Grid.Compression == static_cast<uint32>(Walked.Find(TEXT("compression"))->GetInt64Or(-1)));
+            TEST_EXPECT(Grid.GridOffset == Walked.Find(TEXT("grid_offset"))->GetInt64Or(-1) && Grid.BlockOffset == Walked.Find(TEXT("block_offset"))->GetInt64Or(-1) &&
+                        Grid.EndOffset == Walked.Find(TEXT("end_offset"))->GetInt64Or(-1));
+            TEST_EXPECT(MatchesWalk(Grid.Metadata, Walked.Find(TEXT("metadata"))) && Grid.TransformOffset > static_cast<uint64>(Grid.GridOffset));
+        }
+
+        // Against OpenVDB: each grid's name, the grid it shares a tree with, its half-float flag, its metadata, and the voxel count and
+        // bounds its stats metadata records, the empty grid's bounds inverted
+        const FJsonValue* LibraryGrids = Library.Find(TEXT("grids"));
+        for (const FOpenVDBGridInfo& Grid : File.GetGrids())
+        {
+            const FJsonValue* Read = nullptr;
+            for (int32 Index = 0; LibraryGrids && Index < LibraryGrids->Num(); ++Index)
+            {
+                const FJsonValue& Candidate = (*LibraryGrids)[Index];
+                const FString     ValueType = Candidate.Find(TEXT("value_type"))->GetStringOr(TEXT(""));
+                if (Candidate.Find(TEXT("name"))->GetStringOr(TEXT("")) == Grid.Name && Grid.GridType == FString(TEXT("Tree_")) + ValueType + TEXT("_5_4_3"))
+                {
+                    Read = &Candidate;
+                }
+            }
+
+            TEST_EXPECT(Read != nullptr);
+            if (!Read)
+            {
+                continue;
+            }
+
+            const FJsonValue* Shares = Read->Find(TEXT("shares_with"));
+            TEST_EXPECT(Grid.bSaveFloatAsHalf == Read->Find(TEXT("half"))->GetBoolOr(false) && (Grid.InstanceParent.IsEmpty() || (Shares->Num() == 1 && (*Shares)[0].GetStringOr(TEXT("")) == Grid.InstanceParent)));
+            const FJsonValue* Values = Read->Find(TEXT("metadata"));
+            for (const FOpenVDBMetadata& Value : Grid.Metadata)
+            {
+                const FJsonValue* ReadValue = Values->Find(*Value.Name);
+                TEST_EXPECT(Value.Type == EOpenVDBMetadataType::Unknown || (ReadValue && MatchesOpenVDB(Value, *ReadValue)));
+            }
+
+            if (!Grid.InstanceParent.IsEmpty())
+            {
+                TEST_EXPECT(!OpenVDB::FindMetadata(Grid.Metadata, TEXT("file_voxel_count")));
+                continue;
+            }
+
+            TArray<double> Min;
+            TArray<double> Max;
+            const FJsonValue& Bounds = *Read->Find(TEXT("bbox"));
+            TEST_EXPECT(OpenVDB::GetInteger(OpenVDB::FindMetadata(Grid.Metadata, TEXT("file_voxel_count")), -1) == Read->Find(TEXT("active_voxels"))->GetInt64Or(-2));
+            TEST_EXPECT(OpenVDB::GetNumbers(*OpenVDB::FindMetadata(Grid.Metadata, TEXT("file_bbox_min")), Min) && OpenVDB::GetNumbers(*OpenVDB::FindMetadata(Grid.Metadata, TEXT("file_bbox_max")), Max));
+            for (int32 Axis = 0; Axis < 3 && Min.Size() == 3 && Max.Size() == 3; ++Axis)
+            {
+                TEST_EXPECT(Min[Axis] == Bounds[0][Axis].GetDoubleOr(0.5) && Max[Axis] == Bounds[1][Axis].GetDoubleOr(0.5));
+            }
+        }
+
+        TEST_EXPECT(File.GetGrids()[7].Name == TEXT("dup") && File.GetGrids()[8].Name == TEXT("dup") && File.GetGrids()[7].UniqueName != File.GetGrids()[8].UniqueName);
+        TEST_EXPECT(OpenVDB::GetString(OpenVDB::FindMetadata(File.GetGrids()[0].Metadata, TEXT("class")), FString()) == TEXT("fog volume"));
+    }
+
+    TEST_SECTION(TEXT("Metadata of every type OpenVDB registers, point indices as their integers, an unknown type kept by its size, and a grid without a name"));
+    {
+        TArray<FTestMetadata> Values;
+        Values.Add({ "b", "bool", { 1 } });
+        Values.Add({ "i", "int32", ToBytes<int32>({ -5 }) });
+        Values.Add({ "l", "int64", ToBytes<int64>({ (1ll << 40) + 3 }) });
+        Values.Add({ "f", "float", ToBytes<float>({ 0.25f }) });
+        Values.Add({ "d", "double", ToBytes<double>({ 1.0 / 3.0 }) });
+        Values.Add({ "h", "half", ToBytes<uint16>({ 0x3C00 }) });
+        Values.Add({ "s", "string", { 'a', 'b' } });
+        Values.Add({ "v2i", "vec2i", ToBytes<int32>({ 1, -2 }) });
+        Values.Add({ "v2s", "vec2s", ToBytes<float>({ 0.5f, 1.5f }) });
+        Values.Add({ "v2d", "vec2d", ToBytes<double>({ 2.5, -3.5 }) });
+        Values.Add({ "v3i", "vec3i", ToBytes<int32>({ 1, 2, 3 }) });
+        Values.Add({ "v3s", "vec3s", ToBytes<float>({ 1.0f, 2.0f, 3.0f }) });
+        Values.Add({ "v3d", "vec3d", ToBytes<double>({ 4.0, 5.0, 6.0 }) });
+        Values.Add({ "v4i", "vec4i", ToBytes<int32>({ 1, 2, 3, 4 }) });
+        Values.Add({ "v4s", "vec4s", ToBytes<float>({ 1.0f, 2.0f, 3.0f, 4.0f }) });
+        Values.Add({ "v4d", "vec4d", ToBytes<double>({ 5.0, 6.0, 7.0, 8.0 }) });
+        TArray<float>  SingleMatrix;
+        TArray<double> DoubleMatrix;
+        for (int32 Element = 0; Element < 16; ++Element)
+        {
+            SingleMatrix.Add(static_cast<float>(Element));
+            DoubleMatrix.Add(Element * 0.5);
+        }
+
+        FTestMetadata Single = { "m4s", "mat4s", {} };
+        FTestMetadata Double = { "m4d", "mat4d", {} };
+        for (int32 Element = 0; Element < 16; ++Element)
+        {
+            AppendValue(Single.Bytes, SingleMatrix[Element]);
+            AppendValue(Double.Bytes, DoubleMatrix[Element]);
+        }
+
+        Values.Add(Single);
+        Values.Add(Double);
+        Values.Add({ "p32", "ptidx32", ToBytes<int32>({ 9 }) });
+        Values.Add({ "p64", "ptdataidx64", ToBytes<int64>({ 10 }) });
+        Values.Add({ "future", "quatd", { 1, 2, 3, 4, 5 } });
+
+        FTestGrid Unnamed = { "", "Tree_float_5_4_3", "", { { "class", "string", { 'f', 'o', 'g' } } } };
+        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/types.vdb"), MakeVDB(Values, { Unnamed })));
+        FOpenVDBFile File;
+        FString      Error;
+        TEST_EXPECT(File.Open(Root + TEXT("/types.vdb"), Error) && File.GetMetadata().Size() == Values.Size() && File.GetUuid() == TEXT("01234567-89ab-cdef-0123-456789abcdef"));
+
+        const TArray<TArray<double>> Expected = {
+            { 1.0 }, { -5.0 }, { 1099511627779.0 }, { 0.25 }, { 1.0 / 3.0 }, { 1.0 }, {}, { 1.0, -2.0 }, { 0.5, 1.5 }, { 2.5, -3.5 }, { 1.0, 2.0, 3.0 }, { 1.0, 2.0, 3.0 },
+            { 4.0, 5.0, 6.0 }, { 1.0, 2.0, 3.0, 4.0 }, { 1.0, 2.0, 3.0, 4.0 }, { 5.0, 6.0, 7.0, 8.0 },
+        };
+
+        for (int32 Index = 0; Index < Expected.Size() && Index < File.GetMetadata().Size(); ++Index)
+        {
+            TArray<double> Numbers;
+            const FOpenVDBMetadata& Value = File.GetMetadata()[Index];
+            TEST_EXPECT(Value.Type == EOpenVDBMetadataType::String || (OpenVDB::GetNumbers(Value, Numbers) && Numbers == Expected[Index]));
+        }
+
+        TArray<double> Numbers;
+        TEST_EXPECT(OpenVDB::GetNumbers(*OpenVDB::FindMetadata(File.GetMetadata(), TEXT("m4s")), Numbers) && Numbers.Size() == 16 && Numbers[15] == 15.0);
+        TEST_EXPECT(OpenVDB::GetNumbers(*OpenVDB::FindMetadata(File.GetMetadata(), TEXT("m4d")), Numbers) && Numbers.Size() == 16 && Numbers[15] == 7.5);
+        TEST_EXPECT(OpenVDB::GetInteger(OpenVDB::FindMetadata(File.GetMetadata(), TEXT("l")), 0) == (1ll << 40) + 3 && OpenVDB::GetInteger(OpenVDB::FindMetadata(File.GetMetadata(), TEXT("p32")), 0) == 9);
+        TEST_EXPECT(OpenVDB::GetInteger(OpenVDB::FindMetadata(File.GetMetadata(), TEXT("p64")), 0) == 10 && OpenVDB::GetInteger(OpenVDB::FindMetadata(File.GetMetadata(), TEXT("b")), 0) == 1);
+        TEST_EXPECT(OpenVDB::GetString(OpenVDB::FindMetadata(File.GetMetadata(), TEXT("s")), FString()) == TEXT("ab"));
+
+        const FOpenVDBMetadata* Future = OpenVDB::FindMetadata(File.GetMetadata(), TEXT("future"));
+        TEST_EXPECT(Future && Future->Type == EOpenVDBMetadataType::Unknown && Future->Bytes.Size() == 5 && !OpenVDB::GetNumbers(*Future, Numbers));
+        TEST_EXPECT(File.GetGrids().Size() == 1 && File.GetGrids()[0].Name.IsEmpty() && File.GetGrids()[0].Compression == (OpenVDB::CompressBlosc | OpenVDB::CompressActiveMask));
+    }
+
+    TEST_SECTION(TEXT("Refused by name: not OpenVDB, versions outside 222 to 225, a stream without grid offsets, a known type of the wrong size, a cut-short file, offsets outside it and a missing instance parent"));
+    {
+        const auto Refuses = [&Root](const TArray<uint8>& Bytes, const CHAR_T* Reason)
+        {
+            static int32 Case = 0;
+            const FString Filename = Root + FString::Printf(TEXT("/refused%d.vdb"), Case++);
+            FOpenVDBFile  File;
+            FString       Error;
+            const bool    bRefused = WriteVDBBytes(Filename, Bytes) && !File.Open(Filename, Error) && Error.Contains(Reason);
+            if (!bRefused)
+            {
+                LOG_ERROR("Expected a refusal naming '%s', got '%s'", Reason, *Error);
+            }
+
+            return bRefused;
+        };
+
+        const FTestGrid Grid = { "density", "Tree_float_5_4_3", "", { { "class", "string", { 'f', 'o', 'g' } } } };
+        TArray<uint8> Bytes = MakeVDB({}, { Grid });
+        Bytes[0] = 'X';
+        TEST_EXPECT(Refuses(Bytes, TEXT("isn't an OpenVDB file")));
+        TEST_EXPECT(Refuses(MakeVDB({}, { Grid }, 221), TEXT("older than 222")));
+        TEST_EXPECT(Refuses(MakeVDB({}, { Grid }, 226), TEXT("newer than 225")));
+        TEST_EXPECT(Refuses(MakeVDB({}, { Grid }, 225, 0), TEXT("written to a stream")));
+        TEST_EXPECT(Refuses(MakeVDB({ { "v", "vec3i", ToBytes<int32>({ 1, 2 }) } }, {}), TEXT("has 8 bytes where it needs 12")));
+        TEST_EXPECT(Refuses({ 'x' }, TEXT("too short")));
+
+        Bytes = MakeVDB({ { "note", "string", { 'h', 'i' } } }, { Grid });
+        Bytes.Resize(70);
+        TEST_EXPECT(Refuses(Bytes, TEXT("cut short")));
+
+        // The grid's end offset: after the header, an empty file metadata, the grid count, the name, the type, the parent, and two offsets
+        Bytes = MakeVDB({}, { Grid });
+        const int32 EndOffsetAt = 57 + 4 + 4 + (4 + 7) + (4 + 16) + 4 + 16;
+        const int64 Outside     = 1 << 20;
+        Memory::Memcpy(Bytes.Data() + EndOffsetAt, &Outside, sizeof(Outside));
+        TEST_EXPECT(Refuses(Bytes, TEXT("outside the file")));
+
+        const FTestGrid Orphan = { "copy", "Tree_float_5_4_3", "missing", {} };
+        TEST_EXPECT(Refuses(MakeVDB({}, { Grid, Orphan }), TEXT("which the file doesn't have")));
+    }
+
+    File::DeleteDirectoryTree(Root);
+    TEST_END();
+}

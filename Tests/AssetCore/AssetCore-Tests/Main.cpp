@@ -20,6 +20,7 @@
 #include "TextureDecodingTests.h"
 #include "EnvironmentAssetTests.h"
 #include "GeometryCacheAssetTests.h"
+#include "VolumeAssetTests.h"
 #include "MaterialAssetTests.h"
 #include "MeshAssetTests.h"
 #include "ImportSceneTests.h"
@@ -62,6 +63,7 @@ static int32 RunAssetCoreTests()
     RUN_TEST(TEXT("TextureDecoding"), TextureDecoding_Test());
     RUN_TEST(TEXT("EnvironmentAsset"), EnvironmentAsset_Test());
     RUN_TEST(TEXT("GeometryCacheAsset"), GeometryCacheAsset_Test());
+    RUN_TEST(TEXT("VolumeAsset"), VolumeAsset_Test());
     RUN_TEST(TEXT("MaterialAsset"), MaterialAsset_Test());
     RUN_TEST(TEXT("MeshAsset"), MeshAsset_Test());
     RUN_TEST(TEXT("ImportScene"), ImportScene_Test());

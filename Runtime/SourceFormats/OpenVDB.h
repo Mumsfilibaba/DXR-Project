@@ -1,0 +1,150 @@
+#pragma once
+#include "Core/Containers/Array.h"
+#include "Core/Containers/String.h"
+#include "Core/Templates/Utility/NonCopyable.h"
+#include "SourceFormats/FileBlockReader.h"
+
+// A metadata value's type as OpenVDB names it, or Unknown for one this reader doesn't know, whose bytes are kept as they are
+enum class EOpenVDBMetadataType : uint8
+{
+    Unknown,
+    Bool,
+    Int32,
+    Int64,
+    Float,
+    Double,
+    Half,
+    String,
+    Vec2i,
+    Vec2s,
+    Vec2d,
+    Vec3i,
+    Vec3s,
+    Vec3d,
+    Vec4i,
+    Vec4s,
+    Vec4d,
+    Mat4s,
+    Mat4d,
+};
+
+// One metadata value of a file or a grid: its name, its type as written and as known, and its bytes as stored, little-endian
+struct FOpenVDBMetadata
+{
+    FString              Name;
+    FString              TypeName;
+    EOpenVDBMetadataType Type = EOpenVDBMetadataType::Unknown;
+    TArray<uint8>        Bytes;
+};
+
+// A grid as the file describes it: its unique name, which tells grids of one name apart, and its name; its type, with whether its floats
+// are stored as halves; the grid whose tree it shares, if any; where its data, its buffers and its end lie; and, read from its data, its
+// compression flags, its metadata and where its transform starts
+struct FOpenVDBGridInfo
+{
+    FString                  UniqueName;
+    FString                  Name;
+    FString                  GridType;
+    bool                     bSaveFloatAsHalf = false;
+    FString                  InstanceParent;
+    int64                    GridOffset  = 0;
+    int64                    BlockOffset = 0;
+    int64                    EndOffset   = 0;
+    uint32                   Compression = 0;
+    TArray<FOpenVDBMetadata> Metadata;
+    uint64                   TransformOffset = 0;
+};
+
+struct SOURCEFORMATS_API OpenVDB
+{
+    /** @brief The first and last file versions read: 222 brought the node mask compression every later file uses, and OpenVDB itself reads
+     *  nothing older; 225 is OpenVDB 12's and 13's */
+    static constexpr uint32 FirstFileVersion = 222;
+    static constexpr uint32 LastFileVersion  = 225;
+
+    /** @brief A grid's compression flags: zlib, the active mask's compression of inactive values, and Blosc */
+    static constexpr uint32 CompressZip        = 0x1;
+    static constexpr uint32 CompressActiveMask = 0x2;
+    static constexpr uint32 CompressBlosc      = 0x4;
+
+    /** @brief The separator OpenVDB puts between a grid's name and its number among grids of that name in a unique name */
+    static constexpr CHAR_T UniqueNameSeparator = 0x1E;
+
+    /** @return Returns the type OpenVDB's name for a metadata type stands for, or Unknown */
+    NODISCARD static EOpenVDBMetadataType GetMetadataType(const FString& TypeName);
+
+    /** @return Returns the bytes a value of a known type takes, 0 for a string, whose bytes are its length, or -1 for an unknown type */
+    NODISCARD static int32 GetMetadataSize(EOpenVDBMetadataType Type);
+
+    /** @return Returns the metadata named Name, or null */
+    NODISCARD static const FOpenVDBMetadata* FindMetadata(const TArray<FOpenVDBMetadata>& Metadata, const FString& Name);
+
+    /** @brief A numeric value's components as doubles: one for a bool or a scalar, two to four for a vector, sixteen for a matrix row by row */
+    static bool GetNumbers(const FOpenVDBMetadata& Metadata, TArray<double>& OutNumbers);
+
+    /** @return Returns an integer value, or a bool as 0 or 1, exactly; Fallback for any other type */
+    NODISCARD static int64 GetInteger(const FOpenVDBMetadata* Metadata, int64 Fallback);
+
+    /** @return Returns a string value, or Fallback for any other type */
+    NODISCARD static FString GetString(const FOpenVDBMetadata* Metadata, const FString& Fallback);
+
+    /** @brief A grid type such as Tree_float_5_4_3 as its value type and the log2 sizes of its nodes below the root, top first; false for a
+     *  type that doesn't name a tree */
+    static bool ParseGridType(const FString& GridType, FString& OutValueType, TArray<int32>& OutLog2Dims);
+};
+
+// An OpenVDB file: its header, its metadata and its grids' descriptors and metadata, read without the grids' trees
+class SOURCEFORMATS_API FOpenVDBFile : public FNonCopyable
+{
+public:
+    /** @brief Read the header, the file's metadata, and each grid's descriptor and metadata; false, saying why, for a file that isn't
+     *  OpenVDB's, one of a version outside those read, or one cut short */
+    bool Open(const FString& Filename, FString& OutError);
+
+    NODISCARD FORCEINLINE uint32 GetFileVersion() const
+    {
+        return FileVersion;
+    }
+
+    NODISCARD FORCEINLINE uint32 GetLibraryMajorVersion() const
+    {
+        return LibraryMajorVersion;
+    }
+
+    NODISCARD FORCEINLINE uint32 GetLibraryMinorVersion() const
+    {
+        return LibraryMinorVersion;
+    }
+
+    /** @return Returns the file's UUID as written, 36 characters with its hyphens */
+    NODISCARD FORCEINLINE const FString& GetUuid() const
+    {
+        return Uuid;
+    }
+
+    NODISCARD FORCEINLINE const TArray<FOpenVDBMetadata>& GetMetadata() const
+    {
+        return Metadata;
+    }
+
+    NODISCARD FORCEINLINE const TArray<FOpenVDBGridInfo>& GetGrids() const
+    {
+        return Grids;
+    }
+
+    NODISCARD FORCEINLINE uint64 GetSize() const
+    {
+        return Reader.GetSize();
+    }
+
+private:
+    bool ReadGridInfo(FOpenVDBGridInfo& InOutGrid, FString& OutError);
+
+    mutable FFileBlockReader Reader;
+    uint32                   FileVersion         = 0;
+    uint32                   LibraryMajorVersion = 0;
+    uint32                   LibraryMinorVersion = 0;
+    FString                  Uuid;
+    TArray<FOpenVDBMetadata> Metadata;
+    TArray<FOpenVDBGridInfo> Grids;
+};

@@ -17,6 +17,9 @@ enum class EAssetType : uint32
 
     /** @brief A deforming mesh's frames, each its triangles and its vertices' positions, normals, UVs and velocities */
     GeometryCache = 9,
+
+    /** @brief A volume's grids, each a NanoVDB buffer, such as an OpenVDB file's density and temperature */
+    Volume        = 10,
 };
 
 struct ASSETCORE_API AssetTypes

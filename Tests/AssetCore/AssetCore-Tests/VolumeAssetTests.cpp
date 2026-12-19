@@ -1,0 +1,209 @@
+#include "VolumeAssetTests.h"
+
+#include <AssetCore/AssetFile.h>
+#include <AssetCore/AssetImporter.h>
+#include <AssetCore/AssetMetadata.h>
+#include <AssetCore/VolumeAsset.h>
+#include <AssetCore/VolumeAssetFactory.h>
+#include <Core/Filesystem/File.h>
+#include <Core/Json/Json.h>
+#include <Core/Misc/Paths.h>
+#include <Core/Platform/PlatformFile.h>
+
+#include "TestCommon/TestMacros.h"
+
+// Volume assets: payloads written here and read back, damaged copies refused, and Blender's OpenVDB file imported through the factory, its
+// grids against what OpenVDB reads of them (write_openvdb_fixtures.py)
+
+static FString GetVolumeFixturePath(const FString& Name)
+{
+    return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/OpenVDB/") + Name;
+}
+
+static bool ReadVolumeBytes(const FString& Filename, TArray<uint8>& OutBytes)
+{
+    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
+    return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
+}
+
+static bool WriteVolumeBytes(const FString& Filename, const TArray<uint8>& Bytes)
+{
+    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
+    return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
+}
+
+// A payload file in a volume asset, or another type's
+static bool WriteVolumeAsset(const FString& Payload, const FString& Asset, EAssetType Type, FString& OutError)
+{
+    FGuid Guid;
+    Guid.A = 2;
+    FAssetFileWriter Writer(Guid, Type);
+    Writer.SetChunkFile(AssetChunk::Data, Payload);
+    return Writer.SaveToFile(Asset, OutError);
+}
+
+bool VolumeAsset_Test()
+{
+    TEST_BEGIN();
+
+    const FString Root = File::MakeAbsolute(TEXT("VolumeAssetTests.Scratch"));
+    File::DeleteDirectoryTree(Root);
+    File::CreateDirectoryTree(Root);
+
+    TEST_SECTION(TEXT("Grids written and read back: their descriptions, buffers on 32 bytes checked against their CRCs, an empty buffer, and damaged payloads refused"));
+    {
+        TArray<uint8> Small;
+        TArray<uint8> Large;
+        for (int32 Index = 0; Index < 100; ++Index)
+        {
+            Small.Add(static_cast<uint8>(Index));
+        }
+
+        for (int32 Index = 0; Index < 5000; ++Index)
+        {
+            Large.Add(static_cast<uint8>(Index * 7));
+        }
+
+        FVolumeGridDesc Density;
+        Density.Name      = TEXT("density");
+        Density.GridClass = TEXT("fog volume");
+        Density.ValueType = TEXT("float");
+        Density.NumVoxels = 580752;
+        Density.BoundsMin[0] = 8;
+        Density.BoundsMin[1] = 12;
+        Density.BoundsMin[2] = 7;
+        Density.BoundsMax[0] = 195;
+        Density.BoundsMax[1] = 175;
+        Density.BoundsMax[2] = 180;
+        Density.bHalf = true;
+        FVolumeGridDesc Velocity = Density;
+        Velocity.Name      = TEXT("velocity");
+        Velocity.ValueType = TEXT("vec3s");
+        Velocity.bHalf     = false;
+        FVolumeGridDesc Copy = Density;
+        Copy.Name       = TEXT("copy");
+        Copy.SharedWith = TEXT("density");
+
+        FVolumeWriter Writer;
+        FString       Error;
+        const FString Payload = Root + TEXT("/grids.dxvl");
+        const FString Asset   = Root + TEXT("/grids.dxrasset");
+        TEST_EXPECT(Writer.Begin(Payload, Error) && Writer.AddGrid(Density, Small.Data(), Small.Size(), Error) && Writer.AddGrid(Velocity, Large.Data(), Large.Size(), Error));
+        TEST_EXPECT(Writer.AddGrid(Copy, nullptr, 0, Error) && Writer.End(Error) && WriteVolumeAsset(Payload, Asset, EAssetType::Volume, Error));
+
+        const FJsonValue Details = Writer.GetDetails();
+        const FJsonValue* Grids  = Details.Find(TEXT("Grids"));
+        TEST_EXPECT(Grids && Grids->Num() == 3 && (*Grids)[1].Find(TEXT("Bytes"))->GetInt64Or(0) == 5000 && (*Grids)[2].Find(TEXT("SharedWith"))->GetStringOr(TEXT("")) == TEXT("density"));
+        TEST_EXPECT((*Grids)[0].Find(TEXT("Voxels"))->GetInt64Or(0) == 580752 && (*Grids)[0].Find(TEXT("BoundsMax"))->Num() == 3 && (*Grids)[0].Find(TEXT("Half"))->GetBoolOr(false));
+
+        FVolumeReader Reader;
+        TArray<uint8> Read;
+        TEST_EXPECT(Reader.OpenAsset(Asset, Error) && Reader.GetGrids().Size() == 3);
+        if (Reader.GetGrids().Size() == 3)
+        {
+            const FVolumeGridDesc& First = Reader.GetGrids()[0];
+            TEST_EXPECT(First.Name == TEXT("density") && First.GridClass == TEXT("fog volume") && First.ValueType == TEXT("float") && First.NumVoxels == 580752 && First.bHalf);
+            TEST_EXPECT(First.BoundsMin[0] == 8 && First.BoundsMin[2] == 7 && First.BoundsMax[1] == 175 && First.BoundsMax[2] == 180 && First.SharedWith.IsEmpty());
+            TEST_EXPECT(Reader.GetGrids()[1].ValueType == TEXT("vec3s") && !Reader.GetGrids()[1].bHalf && Reader.GetGrids()[2].SharedWith == TEXT("density"));
+            TEST_EXPECT(Reader.ReadGrid(0, Read, Error) && Read == Small && Reader.ReadGrid(1, Read, Error) && Read == Large);
+            TEST_EXPECT(Reader.ReadGrid(2, Read, Error) && Read.IsEmpty() && Reader.GetBufferSize(1) == 5000 && !Reader.ReadGrid(3, Read, Error));
+        }
+
+        // The buffers start on 32 bytes: the first after the 32-byte header, the second after the first's 100 bytes rounded up
+        TArray<uint8> Bytes;
+        TEST_EXPECT(ReadVolumeBytes(Payload, Bytes) && Bytes.Size() > 160 && Bytes[32] == 0 && Bytes[33] == 1 && Bytes[160] == 0 && Bytes[161] == 7);
+
+        // A changed buffer byte fails its CRC as it's read; a changed table byte fails the table's as the asset opens
+        TArray<uint8> Damaged = Bytes;
+        Damaged[40] ^= 0xFF;
+        TEST_EXPECT(WriteVolumeBytes(Root + TEXT("/buffer.dxvl"), Damaged) && WriteVolumeAsset(Root + TEXT("/buffer.dxvl"), Root + TEXT("/buffer.dxrasset"), EAssetType::Volume, Error));
+        FVolumeReader DamagedReader;
+        TEST_EXPECT(DamagedReader.OpenAsset(Root + TEXT("/buffer.dxrasset"), Error) && !DamagedReader.ReadGrid(0, Read, Error) && Error.Contains(TEXT("CRC")));
+
+        Damaged = Bytes;
+        Damaged[Damaged.Size() - 2] ^= 0xFF;
+        TEST_EXPECT(WriteVolumeBytes(Root + TEXT("/table.dxvl"), Damaged) && WriteVolumeAsset(Root + TEXT("/table.dxvl"), Root + TEXT("/table.dxrasset"), EAssetType::Volume, Error));
+        FVolumeReader TableReader;
+        TEST_EXPECT(!TableReader.OpenAsset(Root + TEXT("/table.dxrasset"), Error) && Error.Contains(TEXT("CRC")));
+
+        Damaged = Bytes;
+        Damaged[0] = 'X';
+        TEST_EXPECT(WriteVolumeBytes(Root + TEXT("/magic.dxvl"), Damaged) && WriteVolumeAsset(Root + TEXT("/magic.dxvl"), Root + TEXT("/magic.dxrasset"), EAssetType::Volume, Error));
+        FVolumeReader MagicReader;
+        TEST_EXPECT(!MagicReader.OpenAsset(Root + TEXT("/magic.dxrasset"), Error) && Error.Contains(TEXT("DXVL")));
+
+        TEST_EXPECT(WriteVolumeAsset(Payload, Root + TEXT("/mesh.dxrasset"), EAssetType::Mesh, Error));
+        FVolumeReader TypeReader;
+        TEST_EXPECT(!TypeReader.OpenAsset(Root + TEXT("/mesh.dxrasset"), Error) && Error.Contains(TEXT("isn't a volume asset")));
+    }
+
+    TEST_SECTION(TEXT("Blender's OpenVDB file through the factory: one volume asset listing every grid with its class, value type, voxels and bounds as OpenVDB reads them, and a file that isn't OpenVDB's refused"));
+    {
+        FJsonValue Expected;
+        TEST_EXPECT(Json::LoadFromFile(GetVolumeFixturePath(TEXT("grids.json")), Expected) && Expected.Find(TEXT("openvdb")));
+        const FJsonValue* Grids = Expected.Find(TEXT("openvdb")) ? Expected.Find(TEXT("openvdb"))->Find(TEXT("grids")) : nullptr;
+
+        const FString Content = Root + TEXT("/Game/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(MakeSharedPtr<FVolumeAssetFactory>());
+
+        const FAssetImportResult Result = AssetImporter.ImportFile(GetVolumeFixturePath(TEXT("grids.vdb")), TEXT("/Project/Volumes"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None && Result.WrittenAssets.Size() == 1 && Result.WrittenAssets.Contains(FString(TEXT("/Project/Volumes/grids.dxrasset"))));
+
+        FVolumeReader Reader;
+        FString       Error;
+        TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Volumes/grids.dxrasset"), Error) && Reader.GetGrids().Size() == 11);
+        for (const FVolumeGridDesc& Grid : Reader.GetGrids())
+        {
+            // Grids of one name are told apart by their value type, as Blender's fixture gives them different ones
+            const FJsonValue* Read = nullptr;
+            for (int32 Index = 0; Grids && Index < Grids->Num(); ++Index)
+            {
+                const FJsonValue& Candidate = (*Grids)[Index];
+                if (Candidate.Find(TEXT("name"))->GetStringOr(TEXT("")) == Grid.Name && Candidate.Find(TEXT("value_type"))->GetStringOr(TEXT("")) == Grid.ValueType)
+                {
+                    Read = &Candidate;
+                }
+            }
+
+            TEST_EXPECT(Read && Grid.NumVoxels == Read->Find(TEXT("active_voxels"))->GetInt64Or(-2) && Grid.bHalf == Read->Find(TEXT("half"))->GetBoolOr(false));
+            if (!Read)
+            {
+                continue;
+            }
+
+            const FString Class = Read->Find(TEXT("class"))->GetStringOr(TEXT(""));
+            const FJsonValue& Bounds = *Read->Find(TEXT("bbox"));
+            TEST_EXPECT(Grid.GridClass == Class);
+            for (int32 Axis = 0; Axis < 3; ++Axis)
+            {
+                TEST_EXPECT(Grid.BoundsMin[Axis] == Bounds[0][Axis].GetInt64Or(0) && Grid.BoundsMax[Axis] == Bounds[1][Axis].GetInt64Or(0));
+            }
+
+            TEST_EXPECT(Grid.Name != TEXT("density_instance") || Grid.SharedWith == TEXT("density"));
+        }
+
+        FAssetMetadata Metadata;
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Volumes/grids.dxrasset"), Metadata, Error) && Metadata.Details.Find(TEXT("Grids"))->Num() == 11);
+        TEST_EXPECT(Metadata.Details.Find(TEXT("FileVersion"))->GetInt64Or(0) == 225 && Metadata.Details.Find(TEXT("Library"))->GetStringOr(TEXT("")) == TEXT("13.0"));
+
+        int32 Leftovers = 0;
+        File::IterateDirectoryTree(Content, [&Leftovers](const FString& Path, bool bIsDirectory)
+        {
+            Leftovers += !bIsDirectory && Path.EndsWith(TEXT(".tmp")) ? 1 : 0;
+            return true;
+        });
+
+        TEST_EXPECT(Leftovers == 0);
+
+        TEST_EXPECT(WriteVolumeBytes(Root + TEXT("/not.vdb"), { 'n', 'o', 't', ' ', 'a', ' ', 'v', 'o', 'l', 'u', 'm', 'e' }));
+        const FAssetImportResult Refused = AssetImporter.ImportFile(Root + TEXT("/not.vdb"), TEXT("/Project/Volumes"));
+        TEST_EXPECT(Refused.Error != EAssetImportError::None && Refused.Message.Contains(TEXT("too short for an OpenVDB header")));
+    }
+
+    File::DeleteDirectoryTree(Root);
+    TEST_END();
+}
