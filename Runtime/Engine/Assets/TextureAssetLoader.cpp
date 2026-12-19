@@ -19,6 +19,11 @@ EFormat TextureAssetLoader::GetRHIFormat(ETextureFormat Format, bool bSRGB)
     }
 }
 
+EFormat TextureAssetLoader::GetLoadFormat(const FTextureAssetData& Texture)
+{
+    return GetRHIFormat(Texture.Format, Texture.bSRGB);
+}
+
 TSharedPtr<FTexture> TextureAssetLoader::Load(const FAssetData& Asset, const FString& DiskPath, FString& OutError)
 {
     FAssetFileReader  Reader;
@@ -54,7 +59,7 @@ TSharedPtr<FTexture> TextureAssetLoader::Load(const FAssetData& Asset, const FSt
         return nullptr;
     }
 
-    TSharedPtr<FTexture2D> Result = MakeSharedPtr<FTexture2D>(GetRHIFormat(Texture.Format, Texture.bSRGB), TopMip.Width, TopMip.Height, Texture.Mips.Size());
+    TSharedPtr<FTexture2D> Result = MakeSharedPtr<FTexture2D>(GetLoadFormat(Texture), TopMip.Width, TopMip.Height, Texture.Mips.Size());
     Result->CreateData();
 
     for (int32 Index = 0; Index < Texture.Mips.Size(); ++Index)
