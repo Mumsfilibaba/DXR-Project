@@ -150,6 +150,29 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         MaterialData.Textures[EMaterialTexture::Emissive]  = AddTexture(Mat.emissive_texname);
         MaterialData.Textures[EMaterialTexture::Height]    = AddTexture(Mat.displacement_texname);
 
+        // A map's -clamp on clamps it both ways
+        struct FMapOption
+        {
+            EMaterialTexture::Type            Slot;
+            const tinyobj::texture_option_t* Option;
+        };
+
+        const FMapOption Options[] =
+        {
+            { EMaterialTexture::Diffuse, &Mat.diffuse_texopt }, { EMaterialTexture::Normal, &Mat.bump_texopt }, { EMaterialTexture::AlphaMask, &Mat.alpha_texopt },
+            { EMaterialTexture::Emissive, &Mat.emissive_texopt }, { EMaterialTexture::Height, &Mat.displacement_texopt }, { EMaterialTexture::Metallic, &Mat.ambient_texopt },
+            { EMaterialTexture::Roughness, &Mat.specular_highlight_texopt },
+        };
+
+        for (const FMapOption& Option : Options)
+        {
+            const EMaterialTextureWrap Wrap = Option.Option->clamp ? EMaterialTextureWrap::Clamp : EMaterialTextureWrap::Repeat;
+            if (MaterialData.Textures[Option.Slot] >= 0 && !ImportScenes::SetTextureWrap(MaterialData, Option.Slot, Wrap, Wrap))
+            {
+                Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), StringCast<CHAR_T>(Mat.name.c_str()).Get()));
+            }
+        }
+
         // Ke, or white under an emissive map that has none, as Blender reads a map_Ke alone
         const bool bEmissiveMapAlone = MaterialData.Textures[EMaterialTexture::Emissive] >= 0 && Mat.emission[0] == 0.0f && Mat.emission[1] == 0.0f && Mat.emission[2] == 0.0f;
         MaterialData.EmissiveColor = bEmissiveMapAlone ? FVector3(1.0f, 1.0f, 1.0f) : FVector3(Mat.emission[0], Mat.emission[1], Mat.emission[2]);

@@ -260,6 +260,11 @@ public:
     }
 
 private:
+    static EMaterialTextureWrap ToWrap(cgltf_wrap_mode Mode)
+    {
+        return Mode == cgltf_wrap_mode_clamp_to_edge ? EMaterialTextureWrap::Clamp : Mode == cgltf_wrap_mode_mirrored_repeat ? EMaterialTextureWrap::Mirror : EMaterialTextureWrap::Repeat;
+    }
+
     int32 GetSceneTexture(const cgltf_texture* Texture)
     {
         if (!Texture)
@@ -402,6 +407,19 @@ private:
         Views[1] = &Source.normal_texture;
         Views[3] = &Source.occlusion_texture;
         Views[4] = &Source.emissive_texture;
+
+        // Each texture's sampler wraps it; the material keeps its base colour's
+        const EMaterialTexture::Type ViewSlots[] = { EMaterialTexture::Diffuse, EMaterialTexture::Normal, EMaterialTexture::Roughness, EMaterialTexture::AmbientOcclusion,
+                                                     EMaterialTexture::Emissive };
+        for (int32 View = 0; View < 5; ++View)
+        {
+            const cgltf_texture* Texture = Views[View] ? Views[View]->texture : nullptr;
+            if (Texture && !ImportScenes::SetTextureWrap(Material, ViewSlots[View], ToWrap(Texture->sampler ? Texture->sampler->wrap_s : cgltf_wrap_mode_repeat),
+                                                         ToWrap(Texture->sampler ? Texture->sampler->wrap_t : cgltf_wrap_mode_repeat)))
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Material.Name));
+            }
+        }
 
         // KHR_materials_transmission's light passes through refracted by KHR_materials_ior's index; its texture's red is opacity's,
         // inverted, which approximates a factor below 1 with it

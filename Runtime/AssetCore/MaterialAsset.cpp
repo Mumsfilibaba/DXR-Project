@@ -38,6 +38,13 @@ static constexpr const CHAR_T* ScalarNames[] =
 static_assert(ARRAY_COUNT(TextureSlotNames) == EMaterialTextureSlot::Count, "Every texture slot needs a name");
 static_assert(ARRAY_COUNT(ScalarNames) == EMaterialScalar::Count, "Every scalar needs a name");
 
+JSON_ENUM_NAMES_BEGIN(EMaterialTextureWrap)
+    JSON_ENUM_NAME(EMaterialTextureWrap, Repeat)
+    JSON_ENUM_NAME(EMaterialTextureWrap, Clamp)
+    JSON_ENUM_NAME(EMaterialTextureWrap, Mirror)
+    JSON_ENUM_NAME(EMaterialTextureWrap, Border)
+JSON_ENUM_NAMES_END()
+
 JSON_ENUM_NAMES_BEGIN(ETextureChannel)
     JSON_ENUM_NAME(ETextureChannel, R)
     JSON_ENUM_NAME(ETextureChannel, G)
@@ -213,6 +220,8 @@ void FMaterialAssetData::Serialize(FJsonArchive& Archive)
     Archive.Field(TEXT("EmissiveTexture"), EmissiveTexture);
     Archive.Field(TEXT("TranslucencyTexture"), TranslucencyTexture);
     Archive.Field(TEXT("MultiplyVertexColor"), bMultiplyVertexColor, false);
+    Archive.Field(TEXT("WrapU"), WrapU, EMaterialTextureWrap::Repeat);
+    Archive.Field(TEXT("WrapV"), WrapV, EMaterialTextureWrap::Repeat);
     Archive.Field(TEXT("UDIMTiles"), UDIMTiles, TArray<FMaterialUDIMTile>());
 
     if (Archive.IsSaving())

@@ -40,8 +40,8 @@ struct FMaterialXSymbol
     FString File;
     FString ColorSpace;
 
-    /** @brief An address mode other than periodic the texture reads with, which the import doesn't keep */
-    FString AddressMode;
+    /** @brief The address modes the texture reads with along u and v, empty for periodic */
+    FString AddressModes[2];
 
     bool  bNormalMap = false;
     float NormalScale = 1.0f;
@@ -778,12 +778,13 @@ private:
             return Coordinates.Kind == EMaterialXSymbolKind::Unreduced ? Coordinates : MakeUnreduced(Node, TEXT("whose texture coordinates aren't a set of them"));
         }
 
-        for (const CHAR_T* Mode : { TEXT("uaddressmode"), TEXT("vaddressmode") })
+        const CHAR_T* const Modes[2] = { TEXT("uaddressmode"), TEXT("vaddressmode") };
+        for (int32 Axis = 0; Axis < 2; ++Axis)
         {
-            const FMaterialXElement* ModeInput = FindUniform(Node, Mode, Frame);
+            const FMaterialXElement* ModeInput = FindUniform(Node, Modes[Axis], Frame);
             if (ModeInput && !ModeInput->GetValueString().IsEmpty() && ModeInput->GetValueString() != TEXT("periodic"))
             {
-                Symbol.AddressMode = ModeInput->GetValueString();
+                Symbol.AddressModes[Axis] = ModeInput->GetValueString();
             }
         }
 
@@ -1091,9 +1092,16 @@ private:
             bWarnedCoordinates = true;
         }
 
-        if (!Symbol.AddressMode.IsEmpty() && !bWarnedAddressMode)
+        // Its address modes wrap the material where it's the base colour or the first to say: clamp, mirror, and constant as a black border
+        const auto ToWrap = [](const FString& Mode)
         {
-            Textures.AddWarning(FString::Printf(TEXT("'%s' reads a texture with the %s address mode, which the import reads as periodic"), *Material.Name, *Symbol.AddressMode));
+            return Mode == TEXT("clamp") ? EMaterialTextureWrap::Clamp : Mode == TEXT("mirror") ? EMaterialTextureWrap::Mirror : Mode == TEXT("constant") ? EMaterialTextureWrap::Border :
+                   EMaterialTextureWrap::Repeat;
+        };
+
+        if (!ImportScenes::SetTextureWrap(Material, Slot, ToWrap(Symbol.AddressModes[0]), ToWrap(Symbol.AddressModes[1])) && !bWarnedAddressMode)
+        {
+            Textures.AddWarning(FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Material.Name));
             bWarnedAddressMode = true;
         }
 

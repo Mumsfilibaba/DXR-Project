@@ -129,7 +129,17 @@ private:
             {
                 if (Data.Textures[Slot.Slot] < 0 && Link.Property == Slot.Property && Source.GetObjectAt(Link.Texture).Class == TEXT("Texture"))
                 {
+                    // WrapModeU and WrapModeV: 0 repeats and 1 clamps
                     Data.Textures[Slot.Slot] = AddTexture(Link.Texture);
+                    const FFBXObject&        Texture = Source.GetObjectAt(Link.Texture);
+                    const FFBXPropertyValue* WrapU   = Source.FindProperty(Texture, TEXT("WrapModeU"));
+                    const FFBXPropertyValue* WrapV   = Source.FindProperty(Texture, TEXT("WrapModeV"));
+                    const EMaterialTextureWrap U = WrapU && WrapU->NumValues > 0 && Source.GetValueNumber(*WrapU, 0) == 1.0 ? EMaterialTextureWrap::Clamp : EMaterialTextureWrap::Repeat;
+                    const EMaterialTextureWrap V = WrapV && WrapV->NumValues > 0 && Source.GetValueNumber(*WrapV, 0) == 1.0 ? EMaterialTextureWrap::Clamp : EMaterialTextureWrap::Repeat;
+                    if (!ImportScenes::SetTextureWrap(Data, Slot.Slot, U, V))
+                    {
+                        Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Data.Name));
+                    }
                 }
             }
         }

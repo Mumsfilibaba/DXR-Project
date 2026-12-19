@@ -33,6 +33,9 @@ struct ASSETCORE_API FMaterialAssetData
     /** @brief Light let through a thin surface such as a leaf, read and written but not yet rendered */
     FAssetRef TranslucencyTexture;
     bool                bMultiplyVertexColor = false;
+    /** @brief How the material's textures wrap, read and written but not yet sampled by, as the renderer repeats every material's */
+    EMaterialTextureWrap WrapU = EMaterialTextureWrap::Repeat;
+    EMaterialTextureWrap WrapV = EMaterialTextureWrap::Repeat;
 
     /** @brief The tiles of textures split into UDIM tiles, read and written but not yet sampled; each slot shows its lowest tile */
     TArray<FMaterialUDIMTile> UDIMTiles;

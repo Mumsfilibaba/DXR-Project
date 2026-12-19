@@ -243,7 +243,7 @@ bool MaterialXMaterials_Test()
         TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Diffuse, TEXT("textures/placed.png"), true) && IsNear(Material.Diffuse.X, 0.5f));
         TEST_EXPECT(Coordinates.Index == 1 && IsTransform(Coordinates, 0.5f, 0.0f, -0.25f, 0.0f, 0.5f, 0.0f));
         TEST_EXPECT(IsNear(Material.Roughness, 0.2f) && IsNear(Material.Metallic, 0.0f));
-        TEST_EXPECT(Textures.HasWarning(TEXT("clamp address mode")) && Textures.Warnings.Size() == 1);
+        TEST_EXPECT(Material.WrapU == EMaterialTextureWrap::Clamp && Material.WrapV == EMaterialTextureWrap::Repeat && Textures.Warnings.IsEmpty());
 
         // standard_surface's emission of 1 with its emission_color's default of white
         TEST_EXPECT(IsNear(Material.EmissiveColor.Y, 1.0f) && IsNear(Material.EmissiveIntensity, 1.0f) && Material.Textures[EMaterialTexture::Emissive] < 0);
@@ -371,7 +371,9 @@ bool MaterialXMaterials_Test()
             TEST_EXPECT(Color >= 0 && Scene.Textures[Color].SourcePath.EndsWith(TEXT("textures/wood_color.png")) && !Scene.Textures[Color].bLinear);
             TEST_EXPECT(Rough >= 0 && Scene.Textures[Rough].SourcePath.EndsWith(TEXT("textures/wood_rough.png")) && Scene.Textures[Rough].bLinear);
             TEST_EXPECT(IsRoute(Material, EMaterialScalar::Roughness, EMaterialTexture::Roughness, ETextureChannel::R) && IsNear(Material.Metallic, 0.1f));
-            TEST_EXPECT(HasSceneWarning(Scene, TEXT("'M_Wood' reads a texture with the clamp address mode")));
+            // Its colour clamps along u and its roughness repeats: the material takes its base colour's, saying so
+            TEST_EXPECT(Material.WrapU == EMaterialTextureWrap::Clamp && Material.WrapV == EMaterialTextureWrap::Repeat);
+            TEST_EXPECT(HasSceneWarning(Scene, TEXT("'M_Wood' wraps its textures in more than one way")));
         }
 
         const int32 Gltf = FindSceneMaterial(Scene, TEXT("M_Gltf"));

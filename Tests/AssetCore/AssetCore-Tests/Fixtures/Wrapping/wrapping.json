@@ -1,0 +1,40 @@
+{
+ "files": [
+  {
+   "file": "wrapping.obj",
+   "materials": {
+    "Bordered": "REPEAT",
+    "Edged": "REPEAT",
+    "Mirrored": "REPEAT",
+    "Tiled": "REPEAT"
+   }
+  },
+  {
+   "file": "wrapping.fbx",
+   "materials": {
+    "Bordered": "EXTEND",
+    "Edged": "EXTEND",
+    "Mirrored": "EXTEND",
+    "Tiled": "REPEAT"
+   }
+  },
+  {
+   "file": "wrapping.glb",
+   "materials": {
+    "Bordered": "EXTEND",
+    "Edged": "EXTEND",
+    "Mirrored": "MIRROR",
+    "Tiled": "REPEAT"
+   }
+  },
+  {
+   "file": "wrapping.usda",
+   "materials": {
+    "Bordered": "CLIP",
+    "Edged": "EXTEND",
+    "Mirrored": "MIRROR",
+    "Tiled": "REPEAT"
+   }
+  }
+ ]
+}

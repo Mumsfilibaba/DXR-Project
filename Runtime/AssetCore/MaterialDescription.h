@@ -56,6 +56,17 @@ struct EMaterialScalar
     };
 };
 
+// How a material's textures read past the edge of their coordinates, along one axis
+enum class EMaterialTextureWrap : uint8
+{
+    Repeat = 0,
+    Clamp,
+    Mirror,
+
+    /** @brief Black outside the texture, as USD's black and MaterialX's constant are */
+    Border,
+};
+
 enum class ETextureChannel : uint8
 {
     R = 0,

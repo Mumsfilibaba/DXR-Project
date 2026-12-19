@@ -20,6 +20,9 @@ FImportMaterial::FImportMaterial()
     , EmissiveIntensity(1.0f)
     , Transmission(0.0f)
     , IndexOfRefraction(1.5f)
+    , WrapU(EMaterialTextureWrap::Repeat)
+    , WrapV(EMaterialTextureWrap::Repeat)
+    , WrapTexture(-1)
     , MaterialFlags(EMaterialFlags::None)
 {
     for (int32& Texture : Textures)
@@ -53,6 +56,21 @@ FMatrix4 ImportScenes::MirrorTransform(const FMatrix4& Transform, int32 Axis)
     }
 
     return Result;
+}
+
+bool ImportScenes::SetTextureWrap(FImportMaterial& Material, EMaterialTexture::Type Texture, EMaterialTextureWrap WrapU, EMaterialTextureWrap WrapV)
+{
+    const bool bSame = Material.WrapU == WrapU && Material.WrapV == WrapV;
+    if (Material.WrapTexture < 0 || (Texture == EMaterialTexture::Diffuse && Material.WrapTexture != EMaterialTexture::Diffuse))
+    {
+        const bool bFirst = Material.WrapTexture < 0;
+        Material.WrapU       = WrapU;
+        Material.WrapV       = WrapV;
+        Material.WrapTexture = Texture;
+        return bFirst || bSame;
+    }
+
+    return bSame;
 }
 
 FMeshData ImportScenes::BakeNodeMesh(const FImportScene& Scene, int32 NodeIndex)

@@ -96,6 +96,10 @@ struct FImportMaterial
     /** @brief How much light passes through the surface, refracted by IndexOfRefraction, from 0 to 1; a transmission texture's route is opacity's */
     float                Transmission;
     float                IndexOfRefraction;
+    /** @brief How the textures wrap: the base colour's, or else the first texture's that says, as a material has one sampler; see SetTextureWrap */
+    EMaterialTextureWrap WrapU;
+    EMaterialTextureWrap WrapV;
+    int32                WrapTexture;
 
     EMaterialFlags       MaterialFlags;
 
@@ -327,6 +331,12 @@ struct FImportScene
 
 struct ASSETCORE_API ImportScenes
 {
+    /**
+     * @brief Give the material a texture's wrap: the base colour's wins, and another's is taken until it does
+     * @return Returns false where the material wraps otherwise than this texture, which it can't, having one sampler
+     */
+    static bool SetTextureWrap(FImportMaterial& Material, EMaterialTexture::Type Texture, EMaterialTextureWrap WrapU, EMaterialTextureWrap WrapV);
+
     /** @brief A face's corners as triangles in its own winding: a fan for triangles and quads, ear clipping in the face's plane for larger
      *  ones; OutCorners gets three corner numbers, counted within the face, per triangle */
     static void TriangulatePolygon(const TArray<double>& Points, const int32* FacePoints, int32 NumCorners, TArray<int32>& OutCorners);

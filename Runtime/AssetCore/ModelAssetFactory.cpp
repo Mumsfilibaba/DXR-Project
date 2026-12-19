@@ -960,6 +960,8 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Material.Info.Opacity          = Source.Opacity;
         Material.Info.MaterialFlags    = Source.MaterialFlags & ImportedMaterialFlags;
         Material.bMultiplyVertexColor  = Source.bMultiplyVertexColor;
+        Material.WrapU                 = Source.WrapU;
+        Material.WrapV                 = Source.WrapV;
         Material.EmissiveColor         = FFloatColor(Source.EmissiveColor.X, Source.EmissiveColor.Y, Source.EmissiveColor.Z, 1.0f);
         Material.EmissiveIntensity     = Source.EmissiveIntensity;
 

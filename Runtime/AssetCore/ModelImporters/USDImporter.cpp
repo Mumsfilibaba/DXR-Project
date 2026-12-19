@@ -4763,21 +4763,6 @@ private:
             return false;
         }
 
-        for (const FString& Wrap : { OutTexture.WrapS, OutTexture.WrapT })
-        {
-            if (Wrap != TEXT("repeat") && Wrap != TEXT("useMetadata"))
-            {
-                TArray<FString>* Names = WrappingMaterials.Find(Wrap);
-                if (!Names)
-                {
-                    WrappingMaterials.Add(Wrap, TArray<FString>());
-                    Names = WrappingMaterials.Find(Wrap);
-                }
-
-                Names->AddUnique(MaterialName);
-            }
-        }
-
         // The texture coordinates: a primvar reader's, perhaps through a UsdTransform2d, for the first texture that names them
         const FUSDValue* StValue = nullptr;
         FString Reader;
@@ -4842,6 +4827,24 @@ private:
     int32 AddMaterialTexture(FImportMaterial& Material, EMaterialTexture::Type Slot, const FString& Path, bool bLinear)
     {
         return TextureFiles.AddMaterialTexture(Material, Slot, Path, bLinear);
+    }
+
+    // A UsdUVTexture's file as the material's texture, its wrapS and wrapT the material's where it's the base colour or the first to say;
+    // useMetadata repeats, as the file's own metadata is taken to
+    int32 AddTextureInput(FImportMaterial& Material, EMaterialTexture::Type Slot, const FUSDTextureInput& Texture, bool bLinear)
+    {
+        const auto ToWrap = [](const FString& Wrap)
+        {
+            return Wrap == TEXT("clamp") ? EMaterialTextureWrap::Clamp : Wrap == TEXT("mirror") ? EMaterialTextureWrap::Mirror : Wrap == TEXT("black") ? EMaterialTextureWrap::Border :
+                   EMaterialTextureWrap::Repeat;
+        };
+
+        if (!ImportScenes::SetTextureWrap(Material, Slot, ToWrap(Texture.WrapS), ToWrap(Texture.WrapT)))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Material.Name));
+        }
+
+        return AddMaterialTexture(Material, Slot, Texture.File, bLinear);
     }
 
     virtual bool IsPackaged(const FString& Path) const override
@@ -5235,7 +5238,7 @@ private:
         }
         else if (GetTextureInput(Input(TEXT("diffuseColor")), Texture, OutCoordinates, Material.Name))
         {
-            Material.Textures[EMaterialTexture::Diffuse] = AddMaterialTexture(Material, EMaterialTexture::Diffuse, Texture.File, Texture.ColorSpace == TEXT("raw"));
+            Material.Textures[EMaterialTexture::Diffuse] = AddTextureInput(Material, EMaterialTexture::Diffuse, Texture, Texture.ColorSpace == TEXT("raw"));
             Material.Diffuse = FVector3(static_cast<float>(Texture.Scale[0]), static_cast<float>(Texture.Scale[1]), static_cast<float>(Texture.Scale[2]));
             WarnBias(Texture, Material.Name, TEXT("base colour"));
         }
@@ -5260,7 +5263,7 @@ private:
             if (GetTextureInput(Input(Scalar.Name), ScalarTexture, OutCoordinates, Material.Name))
             {
                 const ETextureChannel Channel = GetChannel(ScalarTexture.Output);
-                Material.Textures[Scalar.Slot] = AddMaterialTexture(Material, Scalar.Slot, ScalarTexture.File, true);
+                Material.Textures[Scalar.Slot] = AddTextureInput(Material, Scalar.Slot, ScalarTexture, true);
                 Material.Routes[Scalar.Scalar] = FMaterialSourceRoute(Scalar.Slot, Channel);
 
                 // The shader multiplies a routed texture by the material's factor, so the factor is the texture's scale, not the input's fallback
@@ -5296,7 +5299,7 @@ private:
         FUSDTextureInput NormalTexture;
         if (GetTextureInput(Input(TEXT("normal")), NormalTexture, OutCoordinates, Material.Name))
         {
-            Material.Textures[EMaterialTexture::Normal] = AddMaterialTexture(Material, EMaterialTexture::Normal, NormalTexture.File, true);
+            Material.Textures[EMaterialTexture::Normal] = AddTextureInput(Material, EMaterialTexture::Normal, NormalTexture, true);
             const bool bStandard = std::fabs(NormalTexture.Scale[0] - 2.0) < 1.0e-3 && std::fabs(NormalTexture.Bias[0] + 1.0) < 1.0e-3;
             if (!bStandard)
             {
@@ -5322,7 +5325,7 @@ private:
             }
             else
             {
-                Material.Textures[EMaterialTexture::AlphaMask] = AddMaterialTexture(Material, EMaterialTexture::AlphaMask, OpacityTexture.File, true);
+                Material.Textures[EMaterialTexture::AlphaMask] = AddTextureInput(Material, EMaterialTexture::AlphaMask, OpacityTexture, true);
                 Material.Routes[EMaterialScalar::Opacity]      = FMaterialSourceRoute(EMaterialTexture::AlphaMask, GetChannel(OpacityTexture.Output));
             }
         }
@@ -5356,7 +5359,7 @@ private:
         FUSDTextureInput DisplacementTexture;
         if (GetTextureInput(Input(TEXT("displacement")), DisplacementTexture, OutCoordinates, Material.Name))
         {
-            Material.Textures[EMaterialTexture::Height] = AddMaterialTexture(Material, EMaterialTexture::Height, DisplacementTexture.File, true);
+            Material.Textures[EMaterialTexture::Height] = AddTextureInput(Material, EMaterialTexture::Height, DisplacementTexture, true);
             if (GetChannel(DisplacementTexture.Output) != ETextureChannel::R)
             {
                 AddWarningOnce(Scene, FString::Printf(TEXT("'%s' displaces by its texture's %s, which the import reads as red"), *Material.Name, *DisplacementTexture.Output));
@@ -5368,7 +5371,7 @@ private:
         FUSDTextureInput EmissiveTexture;
         if (GetTextureInput(Input(TEXT("emissiveColor")), EmissiveTexture, OutCoordinates, Material.Name))
         {
-            Material.Textures[EMaterialTexture::Emissive] = AddMaterialTexture(Material, EMaterialTexture::Emissive, EmissiveTexture.File, EmissiveTexture.ColorSpace == TEXT("raw"));
+            Material.Textures[EMaterialTexture::Emissive] = AddTextureInput(Material, EMaterialTexture::Emissive, EmissiveTexture, EmissiveTexture.ColorSpace == TEXT("raw"));
             Material.EmissiveColor = FVector3(static_cast<float>(EmissiveTexture.Scale[0]), static_cast<float>(EmissiveTexture.Scale[1]), static_cast<float>(EmissiveTexture.Scale[2]));
             WarnBias(EmissiveTexture, Material.Name, TEXT("emissive"));
         }
@@ -5515,8 +5518,6 @@ private:
     TMap<FString, TSharedPtr<FUSDZPackage>> Packages;
     FImportTextureFiles                     TextureFiles;
 
-    /** @brief The materials that wrap a texture other than by repeating it, by wrap mode, for one warning per mode */
-    TMap<FString, TArray<FString>> WrappingMaterials;
 
     int32 NumInstancers        = 0;
     int64 TotalInstances       = 0;
@@ -5691,12 +5692,6 @@ bool FUSDConverter::Convert(FString& OutError)
     if (NumOtherGprims > 0)
     {
         Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d curves, point clouds or particle fields, which import as empty nodes until the engine can draw them"), *Filename, NumOtherGprims));
-    }
-
-    for (const FString& Wrap : WrappingMaterials.GetKeys())
-    {
-        const TArray<FString>& Names = *WrappingMaterials.Find(Wrap);
-        Scene.Warnings.Add(FString::Printf(TEXT("%d materials, such as '%s', wrap textures with %s, which the import doesn't keep yet, so they repeat"), Names.Size(), *Names[0], *Wrap));
     }
 
     // Animated transforms as one stub animation over the stage's frames, which names the nodes it moves; each node is placed at the first
