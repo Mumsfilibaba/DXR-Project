@@ -73,7 +73,7 @@ private:
     FString Directory;
 };
 
-bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags /* Flags */, FImportScene& OutScene, FString& OutError)
+bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError)
 {
     TRACE_SCOPE(TEXT("OBJ: import"));
     // Load Scene File
@@ -263,6 +263,17 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
             SubMesh.VertexCount = MeshData.Vertices.Size() - SubMesh.BaseVertex;
             SubMesh.IndexCount  = MeshData.Indices.Size() - SubMesh.StartIndex;
             MeshData.SubMeshes.Add(SubMesh);
+        }
+
+        // Mirrored as the flags ask, as the other importers mirror their meshes, before the tangents are made from them
+        if ((Flags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None)
+        {
+            MeshData.ReverseHandedness();
+        }
+
+        if ((Flags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None)
+        {
+            MeshData.InvertAxisX();
         }
 
         MeshData.CalculateTangents();

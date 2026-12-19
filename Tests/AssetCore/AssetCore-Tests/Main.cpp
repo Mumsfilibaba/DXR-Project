@@ -31,6 +31,7 @@
 #include "ModelAssetTests.h"
 #include "GLTFImporterTests.h"
 #include "FBXImporterTests.h"
+#include "OBJImporterTests.h"
 #include "USDImporterTests.h"
 #include "AlembicImporterTests.h"
 #include "MaterialXMaterialsTests.h"
@@ -78,6 +79,7 @@ static int32 RunAssetCoreTests()
     RUN_TEST(TEXT("ModelAsset"), ModelAsset_Test());
     RUN_TEST(TEXT("GLTFImporter"), GLTFImporter_Test());
     RUN_TEST(TEXT("FBXImporter"), FBXImporter_Test());
+    RUN_TEST(TEXT("OBJImporter"), OBJImporter_Test());
     RUN_TEST(TEXT("USDImporter"), USDImporter_Test());
     RUN_TEST(TEXT("AlembicImporter"), AlembicImporter_Test());
     RUN_TEST(TEXT("MaterialXMaterials"), MaterialXMaterials_Test());

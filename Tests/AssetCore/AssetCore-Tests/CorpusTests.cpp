@@ -150,7 +150,7 @@ static bool MatchesImage(const FTextureAssetFactory& Factory, const FJsonValue& 
 }
 
 // A model of models.json read by its importer against Blender's reading of the same file: the nodes placing meshes, their triangles, the
-// bounds of the vertices those use in the file's own space (the engine mirrors glTF's z; OBJ isn't mirrored until 3.18's B4), skinned
+// bounds of the vertices those use in the file's own space (the engine mirrors z, OBJ's too since 3.18's B4), skinned
 // meshes' bounds left out as Blender doesn't keep the bind pose; the materials the meshes use by name with their base colour, and for glTF
 // their metallic and roughness where no texture drives them; and the cameras and lights
 static bool MatchesModel(const FJsonValue& Model, FString& OutDifference)
@@ -202,7 +202,7 @@ static bool MatchesModel(const FJsonValue& Model, FString& OutDifference)
             for (uint32 Corner = 0; Corner < SubMesh.IndexCount; ++Corner)
             {
                 const FVector3& Position = Mesh.Vertices[Mesh.Indices[SubMesh.StartIndex + Corner]].Position;
-                const double    Source[3] = { Position.X, Position.Y, bOBJ ? Position.Z : -Position.Z };
+                const double    Source[3] = { Position.X, Position.Y, -Position.Z };
                 for (int32 Axis = 0; Axis < 3; ++Axis)
                 {
                     Low[Axis]  = Source[Axis] < Low[Axis] ? Source[Axis] : Low[Axis];
