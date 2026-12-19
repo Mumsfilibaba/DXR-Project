@@ -17,8 +17,8 @@ from mathutils import Vector
 
 # Files the importer refuses until a later step, with why
 REFUSED = {}
-# Files the importer reads but the model factory refuses until a later step: a mesh of points alone stops the whole import
-FACTORY_REFUSED = {'Khronos/MeshPrimitiveModes/MeshPrimitiveModes.gltf': ('has no vertices', '3.18')}
+# Files the importer reads but the model factory refuses until a later step, with why
+FACTORY_REFUSED = {}
 
 KHRONOS = ['AlphaBlendModeTest.glb', 'BoxVertexColors.glb', 'EmissiveStrengthTest.glb', 'MetalRoughSpheresNoTextures.glb', 'MultiUVTest.glb',
            'OrientationTest.glb', 'TextureCoordinateTest.glb', 'UnlitTest.glb', 'VertexColorTest.glb', 'Cameras/Cameras.gltf',
@@ -103,10 +103,13 @@ def read(folder, name):
         # Blender's own helpers, such as the sphere it shapes bones with, aren't the file's
         if obj.type != 'MESH' or any(c.name == 'glTF_not_exported' for c in obj.users_collection):
             continue
-        meshes += 1
-        skinned = skinned or any(m.type == 'ARMATURE' for m in obj.modifiers)
         mesh = obj.data
         mesh.calc_loop_triangles()
+        # A mesh of points or lines alone, which the importer leaves out
+        if not mesh.loop_triangles:
+            continue
+        meshes += 1
+        skinned = skinned or any(m.type == 'ARMATURE' for m in obj.modifiers)
         triangles += len(mesh.loop_triangles)
         corners = {i for t in mesh.loop_triangles for i in t.vertices}
         for index in corners:

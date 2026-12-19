@@ -308,6 +308,43 @@ bool GLTFImporter_Test()
         TEST_EXPECT(bWarned);
     }
 
+    TEST_SECTION(TEXT("A mesh of points or lines alone is left out with a warning, and its node kept for its children"));
+    {
+        TArray<uint8> Buffer;
+        AppendFloats(Buffer, { 0, 0, 0,  1, 0, 0,  0, 1, 0 });
+        TEST_EXPECT(WriteBytes(Root + TEXT("/Points/points.bin"), Buffer));
+        TEST_EXPECT(WriteText(Root + TEXT("/Points/points.gltf"), FString(TEXT(R"({
+            "asset": { "version": "2.0" },
+            "scenes": [ { "nodes": [ 0 ] } ],
+            "nodes": [ { "name": "Cloud", "mesh": 0, "children": [ 1 ] }, { "name": "Face", "mesh": 1 } ],
+            "meshes": [
+                { "name": "Dots", "primitives": [ { "attributes": { "POSITION": 0 }, "mode": 0 }, { "attributes": { "POSITION": 0 }, "mode": 1 } ] },
+                { "name": "Triangle", "primitives": [ { "attributes": { "POSITION": 0 } } ] }
+            ],
+            "buffers": [ { "uri": "points.bin", "byteLength": 36 } ],
+            "bufferViews": [ { "buffer": 0, "byteOffset": 0, "byteLength": 36 } ],
+            "accessors": [ { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [ 0, 0, 0 ], "max": [ 1, 1, 0 ] } ]
+        })"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Points/points.gltf")), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(Scene.Meshes.Size() == 1 && Scene.Meshes[0].Name.Equals(TEXT("Triangle")) && Scene.Nodes.Size() == 2);
+        if (Scene.Meshes.Size() == 1 && Scene.Nodes.Size() == 2)
+        {
+            TEST_EXPECT(Scene.Nodes[0].Name.Equals(TEXT("Cloud")) && Scene.Nodes[0].Mesh == -1 && Scene.Nodes[0].Materials.IsEmpty());
+            TEST_EXPECT(Scene.Nodes[1].Name.Equals(TEXT("Face")) && Scene.Nodes[1].Parent == 0 && Scene.Nodes[1].Mesh == 0);
+        }
+
+        bool bWarned = false;
+        for (const FString& Warning : Scene.Warnings)
+        {
+            bWarned = bWarned || (Warning.Contains(TEXT("Dots")) && Warning.Contains(TEXT("points or lines")));
+        }
+
+        TEST_EXPECT(bWarned);
+    }
+
     // A quad in a GLB, with an embedded image, a texture transform, a blended material, a spot light and a camera
     TArray<uint8> Png;
     TEST_EXPECT(WritePng(Root + TEXT("/Lamp/source.png")) && ReadBytes(Root + TEXT("/Lamp/source.png"), Png));

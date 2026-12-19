@@ -33,6 +33,9 @@ static constexpr const ANSICHAR* CompressedGeometryExtensions[] =
 // The texture views of a material, in the order the one that picks the material's texture coordinates is chosen
 static constexpr int32 NumMaterialTextureViews = 5;
 
+// A mesh converted to nothing, being of points or lines alone, where -1 is a mesh not yet converted
+static constexpr int32 LeftOutMesh = -2;
+
 // The texture coordinates a material's textures read: one set and transform for all of them, as the engine has one set of coordinates
 struct FMaterialCoordinates
 {
@@ -521,8 +524,12 @@ private:
                 return false;
             }
 
-            Node.Mesh      = SceneMeshes[MeshIndex];
-            Node.Materials = MeshSlots[MeshIndex];
+            // A mesh of points or lines alone is left out, and its node kept for its children
+            if (SceneMeshes[MeshIndex] >= 0)
+            {
+                Node.Mesh      = SceneMeshes[MeshIndex];
+                Node.Materials = MeshSlots[MeshIndex];
+            }
         }
 
         if (Source->skin)
@@ -611,6 +618,12 @@ private:
         if (!Mesh.Indices.IsEmpty() && (bNeedsTangents || (Flags & EMeshImportFlags::RecalculateTangents) != EMeshImportFlags::None))
         {
             Mesh.CalculateTangents();
+        }
+
+        if (Mesh.Indices.IsEmpty())
+        {
+            SceneMeshes[MeshIndex] = LeftOutMesh;
+            return true;
         }
 
         SceneMeshes[MeshIndex] = Scene.Meshes.Size();

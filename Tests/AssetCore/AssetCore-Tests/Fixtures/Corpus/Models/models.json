@@ -1558,7 +1558,7 @@
   },
   {
    "file": "Khronos/MeshPrimitiveModes/MeshPrimitiveModes.gltf",
-   "mesh_objects": 7,
+   "mesh_objects": 3,
    "triangles": 16,
    "skinned": false,
    "bounds": [
@@ -1576,9 +1576,7 @@
    "materials": [],
    "images": 0,
    "cameras": 0,
-   "lights": 0,
-   "factory_refused": "has no vertices",
-   "until": "3.18"
+   "lights": 0
   },
   {
    "file": "Khronos/SimpleSkin/SimpleSkin.gltf",
