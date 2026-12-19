@@ -1,0 +1,769 @@
+#include "Core/Math/Math.h"
+#include "SourceFormats/AlembicSchemas.h"
+
+#include <cmath>
+
+// Alembic's geometry schemas keep their properties in a compound of the object's top compound, ".xform" for transforms and ".geom" for
+// the rest, ".faceset" for face sets; an object's visibility is "visible" in its top compound. Bounds are six doubles, the minimum and
+// then the maximum corner
+
+static constexpr double DegreesToRadians = 3.14159265358979323846 / 180.0;
+
+struct FAlembicSchemaName
+{
+    const CHAR_T*  Title;
+    EAlembicSchema Schema;
+    const CHAR_T*  Compound;
+};
+
+static constexpr FAlembicSchemaName SchemaNames[] =
+{
+    { TEXT("AbcGeom_Xform_v3"),             EAlembicSchema::Xform,       TEXT(".xform") },
+    { TEXT("AbcGeom_PolyMesh_v1"),          EAlembicSchema::PolyMesh,    TEXT(".geom") },
+    { TEXT("AbcGeom_SubD_v1"),              EAlembicSchema::SubD,        TEXT(".geom") },
+    { TEXT("AbcGeom_FaceSet_v1"),           EAlembicSchema::FaceSet,     TEXT(".faceset") },
+    { TEXT("AbcGeom_Curve_v2"),             EAlembicSchema::Curves,      TEXT(".geom") },
+    { TEXT("AbcGeom_Points_v1"),            EAlembicSchema::Points,      TEXT(".geom") },
+    { TEXT("AbcGeom_NuPatch_v2"),           EAlembicSchema::NuPatch,     TEXT(".geom") },
+    { TEXT("AbcGeom_Camera_v1"),            EAlembicSchema::Camera,      TEXT(".geom") },
+    { TEXT("AbcGeom_Light_v1"),             EAlembicSchema::Light,       TEXT(".geom") },
+    { TEXT("AbcMaterial_Material_v1"),      EAlembicSchema::Material,    TEXT(".material") },
+    { TEXT("AbcCollection_Collections_v1"), EAlembicSchema::Collections, TEXT(".collection") },
+};
+
+static const FAlembicSchemaName* FindSchemaName(const FAlembicArchive& Archive, int32 Object)
+{
+    const FString Title = Archive.GetObjectAt(Object).MetaData.Get(FString(TEXT("schema")));
+    for (const FAlembicSchemaName& Name : SchemaNames)
+    {
+        if (Title == Name.Title)
+        {
+            return &Name;
+        }
+    }
+
+    return nullptr;
+}
+
+EAlembicSchema AlembicSchemas::GetSchema(const FAlembicArchive& Archive, int32 Object)
+{
+    if (Object < 0 || Object >= Archive.GetNumObjects())
+    {
+        return EAlembicSchema::None;
+    }
+
+    Object = ResolveInstance(Archive, Object);
+    if (const FAlembicSchemaName* Name = FindSchemaName(Archive, Object))
+    {
+        return Name->Schema;
+    }
+
+    return Archive.GetObjectAt(Object).MetaData.Find(FString(TEXT("schema"))) ? EAlembicSchema::Unknown : EAlembicSchema::None;
+}
+
+int32 AlembicSchemas::ResolveInstance(const FAlembicArchive& Archive, int32 Object)
+{
+    for (int32 Step = 0; Object >= 0 && Step < Archive.GetNumObjects() && Archive.GetObjectAt(Object).InstanceSource >= 0; ++Step)
+    {
+        Object = Archive.GetObjectAt(Object).InstanceSource;
+    }
+
+    return Object;
+}
+
+int32 AlembicSchemas::GetSchemaCompound(const FAlembicArchive& Archive, int32 Object)
+{
+    if (Object < 0 || Object >= Archive.GetNumObjects())
+    {
+        return -1;
+    }
+
+    Object = ResolveInstance(Archive, Object);
+    const FAlembicSchemaName* Name = FindSchemaName(Archive, Object);
+    return Name ? Archive.FindProperty(Archive.GetObjectAt(Object).Properties, FString(Name->Compound)) : -1;
+}
+
+uint32 AlembicSchemas::GetSample(const FAlembicArchive& Archive, int32 Property, const FAlembicSampleSelector& Selector)
+{
+    if (Property < 0 || Property >= Archive.GetNumProperties() || Archive.GetProperty(Property).NumSamples == 0)
+    {
+        return 0;
+    }
+
+    return Selector.bTime ? Archive.GetSampleAt(Property, Selector.Time, Selector.Select) : Math::Min(Selector.Index, Archive.GetProperty(Property).NumSamples - 1);
+}
+
+bool AlembicSchemas::IsConstant(const FAlembicArchive& Archive, int32 Property)
+{
+    return Property < 0 || Archive.GetProperty(Property).NumSamples <= 1 || Archive.GetProperty(Property).FirstChangedIndex == 0;
+}
+
+// A property's values at a selector, empty when it isn't there or has no samples, or an error when Required is set
+template<typename ValueType>
+static bool ReadOptional(const FAlembicArchive& Archive, int32 Compound, const CHAR_T* Name, const FAlembicSampleSelector& Selector, TArray<ValueType>& OutValues, bool bRequired, FString& OutError)
+{
+    OutValues.Clear();
+    const int32 Property = Archive.FindProperty(Compound, FString(Name));
+    if (Property < 0 || Archive.GetProperty(Property).NumSamples == 0)
+    {
+        if (bRequired)
+        {
+            OutError = FString::Printf(TEXT("'%s' has no %s"), *Archive.GetObjectAt(Archive.GetProperty(Compound).Object).FullName, Name);
+            return false;
+        }
+
+        return true;
+    }
+
+    TArray<uint64> Dimensions;
+    return Archive.ReadValues(Property, AlembicSchemas::GetSample(Archive, Property, Selector), OutValues, Dimensions, OutError);
+}
+
+// A scalar's first value, or Default when it isn't there
+template<typename ValueType>
+static bool ReadScalar(const FAlembicArchive& Archive, int32 Compound, const CHAR_T* Name, const FAlembicSampleSelector& Selector, ValueType& OutValue, ValueType Default, FString& OutError)
+{
+    TArray<ValueType> Values;
+    if (!ReadOptional(Archive, Compound, Name, Selector, Values, false, OutError))
+    {
+        return false;
+    }
+
+    OutValue = Values.IsEmpty() ? Default : Values[0];
+    return true;
+}
+
+static bool ReadPositions(const FAlembicArchive& Archive, int32 Compound, const FAlembicSampleSelector& Selector, TArray<float>& OutPositions, FString& OutError)
+{
+    const int32 Property = Archive.FindProperty(Compound, FString(TEXT("P")));
+    if (Property >= 0 && Archive.GetProperty(Property).Extent != 3)
+    {
+        OutError = FString::Printf(TEXT("'%s''s positions have %u values each, not 3"), *Archive.GetObjectAt(Archive.GetProperty(Compound).Object).FullName, static_cast<uint32>(Archive.GetProperty(Property).Extent));
+        return false;
+    }
+
+    return ReadOptional(Archive, Compound, TEXT("P"), Selector, OutPositions, true, OutError);
+}
+
+static bool ReadVectors(const FAlembicArchive& Archive, int32 Compound, const CHAR_T* Name, const FAlembicSampleSelector& Selector, TArray<float>& OutValues, FString& OutError)
+{
+    const int32 Property = Archive.FindProperty(Compound, FString(Name));
+    if (Property >= 0 && Archive.GetProperty(Property).Extent != 3)
+    {
+        OutError = FString::Printf(TEXT("'%s''s %s have %u values each, not 3"), *Archive.GetObjectAt(Archive.GetProperty(Compound).Object).FullName, Name, static_cast<uint32>(Archive.GetProperty(Property).Extent));
+        return false;
+    }
+
+    return ReadOptional(Archive, Compound, Name, Selector, OutValues, false, OutError);
+}
+
+// The rotation of Angle degrees about an axis, for row vectors, counterclockwise looking down the axis
+static FDoubleMatrix MakeRotation(double X, double Y, double Z, double Angle)
+{
+    FDoubleMatrix Matrix = DoubleMatrix::MakeIdentity();
+    const double  Length = std::sqrt(X * X + Y * Y + Z * Z);
+    if (Length == 0.0)
+    {
+        return Matrix;
+    }
+
+    X /= Length;
+    Y /= Length;
+    Z /= Length;
+    const double Cosine = std::cos(Angle * DegreesToRadians);
+    const double Sine   = std::sin(Angle * DegreesToRadians);
+    const double Rest   = 1.0 - Cosine;
+    Matrix.M[0][0] = X * X * Rest + Cosine;
+    Matrix.M[0][1] = X * Y * Rest + Z * Sine;
+    Matrix.M[0][2] = X * Z * Rest - Y * Sine;
+    Matrix.M[1][0] = X * Y * Rest - Z * Sine;
+    Matrix.M[1][1] = Y * Y * Rest + Cosine;
+    Matrix.M[1][2] = Y * Z * Rest + X * Sine;
+    Matrix.M[2][0] = X * Z * Rest + Y * Sine;
+    Matrix.M[2][1] = Y * Z * Rest - X * Sine;
+    Matrix.M[2][2] = Z * Z * Rest + Cosine;
+    return Matrix;
+}
+
+static uint32 GetNumChannels(EAlembicXformOpType Type)
+{
+    switch (Type)
+    {
+        case EAlembicXformOpType::Scale:
+        case EAlembicXformOpType::Translate: return 3;
+        case EAlembicXformOpType::Rotate:    return 4;
+        case EAlembicXformOpType::Matrix:    return 16;
+        default:                             return 1;
+    }
+}
+
+FDoubleMatrix AlembicSchemas::ComposeXformOps(const TArray<FAlembicXformOp>& Ops)
+{
+    FDoubleMatrix Result = DoubleMatrix::MakeIdentity();
+    for (const FAlembicXformOp& Op : Ops)
+    {
+        FDoubleMatrix Matrix = DoubleMatrix::MakeIdentity();
+        const double* Values = Op.Values;
+        switch (Op.Type)
+        {
+            case EAlembicXformOpType::Scale:
+            {
+                Matrix.M[0][0] = Values[0];
+                Matrix.M[1][1] = Values[1];
+                Matrix.M[2][2] = Values[2];
+                break;
+            }
+
+            case EAlembicXformOpType::Translate:
+            {
+                Matrix.M[3][0] = Values[0];
+                Matrix.M[3][1] = Values[1];
+                Matrix.M[3][2] = Values[2];
+                break;
+            }
+
+            case EAlembicXformOpType::Rotate:  Matrix = MakeRotation(Values[0], Values[1], Values[2], Values[3]); break;
+            case EAlembicXformOpType::RotateX: Matrix = MakeRotation(1.0, 0.0, 0.0, Values[0]); break;
+            case EAlembicXformOpType::RotateY: Matrix = MakeRotation(0.0, 1.0, 0.0, Values[0]); break;
+            case EAlembicXformOpType::RotateZ: Matrix = MakeRotation(0.0, 0.0, 1.0, Values[0]); break;
+            default:
+            {
+                for (int32 Index = 0; Index < 16; ++Index)
+                {
+                    Matrix.M[Index / 4][Index % 4] = Values[Index];
+                }
+
+                break;
+            }
+        }
+
+        // Each operation goes outside the ones before it, so the first is applied last
+        Result = DoubleMatrix::Multiply(Matrix, Result);
+    }
+
+    return Result;
+}
+
+bool AlembicSchemas::ReadXform(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FAlembicXform& OutXform, FString& OutError)
+{
+    OutXform = FAlembicXform();
+    if (GetSchema(Archive, Object) != EAlembicSchema::Xform)
+    {
+        OutError = FString::Printf(TEXT("'%s' isn't a transform"), Object >= 0 && Object < Archive.GetNumObjects() ? *Archive.GetObjectAt(Object).FullName : TEXT("?"));
+        return false;
+    }
+
+    const int32 Compound = GetSchemaCompound(Archive, Object);
+    if (Compound < 0)
+    {
+        return true;
+    }
+
+    OutXform.bConstantIdentity = Archive.FindProperty(Compound, FString(TEXT("isNotConstantIdentity"))) < 0;
+
+    // The operations are written once, in the first sample of ".ops"; ".vals" holds every operation's values in turn
+    TArray<uint8>  Ops;
+    TArray<double> Values;
+    TArray<uint64> Dimensions;
+    const int32    OpsProperty = Archive.FindProperty(Compound, FString(TEXT(".ops")));
+    if (OpsProperty >= 0 && Archive.GetProperty(OpsProperty).NumSamples > 0 && !Archive.ReadValues(OpsProperty, 0, Ops, Dimensions, OutError))
+    {
+        return false;
+    }
+
+    uint32 NumChannels = 0;
+    for (uint8 Encoded : Ops)
+    {
+        const uint32 Type = Encoded >> 4;
+        if (Type > static_cast<uint32>(EAlembicXformOpType::RotateZ))
+        {
+            OutError = FString::Printf(TEXT("'%s' has transform operation %u, which Alembic doesn't have"), *Archive.GetObjectAt(Object).FullName, Type);
+            return false;
+        }
+
+        FAlembicXformOp& Op = OutXform.Ops.Emplace();
+        Op.Type = static_cast<EAlembicXformOpType>(Type);
+        Op.Hint = static_cast<uint8>(Encoded & 0xF);
+        NumChannels += GetNumChannels(Op.Type);
+    }
+
+    if (!ReadOptional(Archive, Compound, TEXT(".vals"), Selector, Values, false, OutError))
+    {
+        return false;
+    }
+
+    if (!Ops.IsEmpty() && static_cast<uint32>(Values.Size()) < NumChannels)
+    {
+        OutError = FString::Printf(TEXT("'%s' has %d transform values for operations of %u"), *Archive.GetObjectAt(Object).FullName, Values.Size(), NumChannels);
+        return false;
+    }
+
+    int32 Channel = 0;
+    for (FAlembicXformOp& Op : OutXform.Ops)
+    {
+        for (uint32 Index = 0; Index < GetNumChannels(Op.Type); ++Index)
+        {
+            Op.Values[Index] = Values[Channel++];
+        }
+    }
+
+    bool bInherits = true;
+    if (!ReadScalar(Archive, Compound, TEXT(".inherits"), Selector, bInherits, true, OutError))
+    {
+        return false;
+    }
+
+    OutXform.bInherits = bInherits;
+    OutXform.Matrix    = ComposeXformOps(OutXform.Ops);
+    return true;
+}
+
+bool AlembicSchemas::ComputeWorldTransform(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FDoubleMatrix& OutMatrix, FString& OutError)
+{
+    OutMatrix = DoubleMatrix::MakeIdentity();
+    for (int32 Current = Object; Current >= 0; Current = Archive.GetObjectAt(Current).Parent)
+    {
+        if (GetSchema(Archive, Current) != EAlembicSchema::Xform)
+        {
+            continue;
+        }
+
+        FAlembicXform Xform;
+        if (!ReadXform(Archive, Current, Selector, Xform, OutError))
+        {
+            return false;
+        }
+
+        OutMatrix = DoubleMatrix::Multiply(OutMatrix, Xform.Matrix);
+        if (!Xform.bInherits)
+        {
+            break;
+        }
+    }
+
+    return true;
+}
+
+EAlembicVisibility AlembicSchemas::GetVisibility(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector)
+{
+    FString Error;
+    int8    Visibility = static_cast<int8>(EAlembicVisibility::Deferred);
+    if (Object < 0 || Object >= Archive.GetNumObjects() || !ReadScalar(Archive, Archive.GetObjectAt(Object).Properties, TEXT("visible"), Selector, Visibility, static_cast<int8>(-1), Error))
+    {
+        return EAlembicVisibility::Deferred;
+    }
+
+    return Visibility == 0 ? EAlembicVisibility::Hidden : (Visibility == 1 ? EAlembicVisibility::Visible : EAlembicVisibility::Deferred);
+}
+
+bool AlembicSchemas::IsVisible(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector)
+{
+    for (int32 Current = Object; Current >= 0; Current = Archive.GetObjectAt(Current).Parent)
+    {
+        const EAlembicVisibility Visibility = GetVisibility(Archive, Current, Selector);
+        if (Visibility != EAlembicVisibility::Deferred)
+        {
+            return Visibility == EAlembicVisibility::Visible;
+        }
+    }
+
+    return true;
+}
+
+bool AlembicSchemas::ReadBounds(const FAlembicArchive& Archive, int32 Compound, const CHAR_T* Name, const FAlembicSampleSelector& Selector, FAlembicBounds& OutBounds, FString& OutError)
+{
+    OutBounds = FAlembicBounds();
+    TArray<double> Values;
+    if (Compound < 0 || !ReadOptional(Archive, Compound, Name, Selector, Values, false, OutError))
+    {
+        return Compound < 0;
+    }
+
+    if (Values.Size() == 6)
+    {
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        {
+            OutBounds.Min[Axis] = Values[Axis];
+            OutBounds.Max[Axis] = Values[Axis + 3];
+        }
+
+        OutBounds.bValid = true;
+    }
+
+    return true;
+}
+
+bool AlembicSchemas::ReadFloatParam(const FAlembicArchive& Archive, int32 Property, const FAlembicSampleSelector& Selector, FAlembicFloatParam& OutParam, FString& OutError)
+{
+    OutParam = FAlembicFloatParam();
+    FAlembicGeomParam Param;
+    if (Property < 0)
+    {
+        return true;
+    }
+
+    if (!Archive.GetGeomParam(Property, Param))
+    {
+        OutError = FString::Printf(TEXT("'%s' isn't a geometry parameter"), *Archive.GetProperty(Property).Name);
+        return false;
+    }
+
+    // The values and the indices each pick their own sample
+    TArray<uint64> Dimensions;
+    OutParam.Scope  = Param.Scope;
+    OutParam.Extent = Math::Max<uint32>(Archive.GetProperty(Param.Values).Extent, 1);
+    if (Archive.GetProperty(Param.Values).NumSamples > 0 && !Archive.ReadValues(Param.Values, GetSample(Archive, Param.Values, Selector), OutParam.Values, Dimensions, OutError))
+    {
+        return false;
+    }
+
+    if (Param.Indices >= 0 && Archive.GetProperty(Param.Indices).NumSamples > 0 && !Archive.ReadValues(Param.Indices, GetSample(Archive, Param.Indices, Selector), OutParam.Indices, Dimensions, OutError))
+    {
+        return false;
+    }
+
+    const uint32 NumValues = static_cast<uint32>(OutParam.Values.Size()) / OutParam.Extent;
+    for (uint32 Index : OutParam.Indices)
+    {
+        if (Index >= NumValues)
+        {
+            OutError = FString::Printf(TEXT("'%s' has index %u past its %u values"), *Archive.GetProperty(Property).Name, Index, NumValues);
+            return false;
+        }
+    }
+
+    OutParam.bPresent = true;
+    OutParam.bIndexed = Param.Indices >= 0;
+    return true;
+}
+
+void AlembicSchemas::GetArbitraryParams(const FAlembicArchive& Archive, int32 Object, TArray<FString>& OutNames, TArray<FAlembicGeomParam>& OutParams)
+{
+    OutNames.Clear();
+    OutParams.Clear();
+    const int32 Compound  = Archive.FindProperty(GetSchemaCompound(Archive, Object), FString(TEXT(".arbGeomParams")));
+    if (Compound < 0)
+    {
+        return;
+    }
+
+    for (int32 Child : Archive.GetProperty(Compound).Children)
+    {
+        FAlembicGeomParam Param;
+        if (Archive.GetGeomParam(Child, Param))
+        {
+            OutNames.Add(Archive.GetProperty(Child).Name);
+            OutParams.Add(Param);
+        }
+    }
+}
+
+EAlembicTopologyVariance AlembicSchemas::GetTopologyVariance(const FAlembicArchive& Archive, int32 Object)
+{
+    const int32 Compound = GetSchemaCompound(Archive, Object);
+    if (!IsConstant(Archive, Archive.FindProperty(Compound, FString(TEXT(".faceIndices")))) || !IsConstant(Archive, Archive.FindProperty(Compound, FString(TEXT(".faceCounts")))))
+    {
+        return EAlembicTopologyVariance::Heterogeneous;
+    }
+
+    return IsConstant(Archive, Archive.FindProperty(Compound, FString(TEXT("P")))) ? EAlembicTopologyVariance::Constant : EAlembicTopologyVariance::Homogeneous;
+}
+
+// Faces whose counts add up to the indices and whose indices name points that exist
+static bool CheckFaces(const FAlembicArchive& Archive, int32 Object, const TArray<int32>& FaceIndices, const TArray<int32>& FaceCounts, int32 NumPoints, FString& OutError)
+{
+    int64 Corners = 0;
+    for (int32 Count : FaceCounts)
+    {
+        Corners += Count < 0 ? -1 : Count;
+        if (Count < 0)
+        {
+            break;
+        }
+    }
+
+    if (Corners != FaceIndices.Size())
+    {
+        OutError = FString::Printf(TEXT("'%s''s face counts add up to %lld corners where it has %d"), *Archive.GetObjectAt(Object).FullName, Corners, FaceIndices.Size());
+        return false;
+    }
+
+    for (int32 Index : FaceIndices)
+    {
+        if (Index < 0 || Index >= NumPoints)
+        {
+            OutError = FString::Printf(TEXT("'%s' has a face corner on point %d of %d"), *Archive.GetObjectAt(Object).FullName, Index, NumPoints);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static bool CheckSchema(const FAlembicArchive& Archive, int32 Object, EAlembicSchema Schema, const CHAR_T* What, int32& OutCompound, FString& OutError)
+{
+    if (AlembicSchemas::GetSchema(Archive, Object) != Schema)
+    {
+        OutError = FString::Printf(TEXT("'%s' isn't %s"), Object >= 0 && Object < Archive.GetNumObjects() ? *Archive.GetObjectAt(Object).FullName : TEXT("?"), What);
+        return false;
+    }
+
+    OutCompound = AlembicSchemas::GetSchemaCompound(Archive, Object);
+    if (OutCompound < 0)
+    {
+        OutError = FString::Printf(TEXT("'%s' has no schema properties"), *Archive.GetObjectAt(Object).FullName);
+        return false;
+    }
+
+    return true;
+}
+
+bool AlembicSchemas::ReadPolyMesh(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FAlembicPolyMesh& OutMesh, FString& OutError)
+{
+    OutMesh = FAlembicPolyMesh();
+    int32 Compound = -1;
+    if (!CheckSchema(Archive, Object, EAlembicSchema::PolyMesh, TEXT("a polygon mesh"), Compound, OutError) || !ReadPositions(Archive, Compound, Selector, OutMesh.Positions, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT(".faceIndices"), Selector, OutMesh.FaceIndices, true, OutError) || !ReadOptional(Archive, Compound, TEXT(".faceCounts"), Selector, OutMesh.FaceCounts, true, OutError) ||
+        !ReadVectors(Archive, Compound, TEXT(".velocities"), Selector, OutMesh.Velocities, OutError) ||
+        !ReadFloatParam(Archive, Archive.FindProperty(Compound, FString(TEXT("uv"))), Selector, OutMesh.UVs, OutError) ||
+        !ReadFloatParam(Archive, Archive.FindProperty(Compound, FString(TEXT("N"))), Selector, OutMesh.Normals, OutError) ||
+        !ReadBounds(Archive, Compound, TEXT(".selfBnds"), Selector, OutMesh.Bounds, OutError))
+    {
+        return false;
+    }
+
+    return CheckFaces(Archive, ResolveInstance(Archive, Object), OutMesh.FaceIndices, OutMesh.FaceCounts, OutMesh.Positions.Size() / 3, OutError);
+}
+
+bool AlembicSchemas::ReadSubD(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FAlembicSubD& OutSubD, FString& OutError)
+{
+    OutSubD = FAlembicSubD();
+    int32 Compound = -1;
+    if (!CheckSchema(Archive, Object, EAlembicSchema::SubD, TEXT("a subdivision surface"), Compound, OutError) || !ReadPositions(Archive, Compound, Selector, OutSubD.Positions, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT(".faceIndices"), Selector, OutSubD.FaceIndices, true, OutError) || !ReadOptional(Archive, Compound, TEXT(".faceCounts"), Selector, OutSubD.FaceCounts, true, OutError) ||
+        !ReadVectors(Archive, Compound, TEXT(".velocities"), Selector, OutSubD.Velocities, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT(".creaseIndices"), Selector, OutSubD.CreaseIndices, false, OutError) || !ReadOptional(Archive, Compound, TEXT(".creaseLengths"), Selector, OutSubD.CreaseLengths, false, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT(".creaseSharpnesses"), Selector, OutSubD.CreaseSharpnesses, false, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT(".cornerIndices"), Selector, OutSubD.CornerIndices, false, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT(".cornerSharpnesses"), Selector, OutSubD.CornerSharpnesses, false, OutError) || !ReadOptional(Archive, Compound, TEXT(".holes"), Selector, OutSubD.Holes, false, OutError) ||
+        !ReadScalar(Archive, Compound, TEXT(".interpolateBoundary"), Selector, OutSubD.InterpolateBoundary, 0, OutError) ||
+        !ReadScalar(Archive, Compound, TEXT(".faceVaryingInterpolateBoundary"), Selector, OutSubD.FaceVaryingInterpolateBoundary, 0, OutError) ||
+        !ReadScalar(Archive, Compound, TEXT(".faceVaryingPropagateCorners"), Selector, OutSubD.FaceVaryingPropagateCorners, 0, OutError) ||
+        !ReadFloatParam(Archive, Archive.FindProperty(Compound, FString(TEXT("uv"))), Selector, OutSubD.UVs, OutError) ||
+        !ReadBounds(Archive, Compound, TEXT(".selfBnds"), Selector, OutSubD.Bounds, OutError))
+    {
+        return false;
+    }
+
+    OutSubD.Scheme = FString(TEXT("catmull-clark"));
+    const int32 Scheme = Archive.FindProperty(Compound, FString(TEXT(".scheme")));
+    if (Scheme >= 0 && Archive.GetProperty(Scheme).NumSamples > 0)
+    {
+        TArray<FString> Strings;
+        TArray<uint64>  Dimensions;
+        if (!Archive.ReadStrings(Scheme, GetSample(Archive, Scheme, Selector), Strings, Dimensions, OutError))
+        {
+            return false;
+        }
+
+        OutSubD.Scheme = Strings.IsEmpty() ? OutSubD.Scheme : Strings[0];
+    }
+
+    return CheckFaces(Archive, ResolveInstance(Archive, Object), OutSubD.FaceIndices, OutSubD.FaceCounts, OutSubD.Positions.Size() / 3, OutError);
+}
+
+bool AlembicSchemas::ReadFaceSets(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, TArray<FAlembicFaceSet>& OutFaceSets, FString& OutError)
+{
+    OutFaceSets.Clear();
+    const int32 Mesh = ResolveInstance(Archive, Object);
+    for (int32 Child : Archive.GetObjectAt(Mesh).Children)
+    {
+        if (GetSchema(Archive, Child) != EAlembicSchema::FaceSet)
+        {
+            continue;
+        }
+
+        FAlembicFaceSet& FaceSet = OutFaceSets.Emplace();
+        FaceSet.Name   = Archive.GetObjectAt(Child).Name;
+        FaceSet.Object = Child;
+
+        // Exclusivity is read from the last sample, as Alembic reads it
+        const int32 Compound  = GetSchemaCompound(Archive, Child);
+        const int32 Exclusive = Archive.FindProperty(Compound, FString(TEXT(".facesExclusive")));
+        uint32      Value     = 0;
+        if (!ReadOptional(Archive, Compound, TEXT(".faces"), Selector, FaceSet.Faces, false, OutError) ||
+            (Exclusive >= 0 && !ReadScalar(Archive, Compound, TEXT(".facesExclusive"), FAlembicSampleSelector::AtIndex(~0u), Value, 0u, OutError)))
+        {
+            return false;
+        }
+
+        FaceSet.bExclusive = Value == 1;
+    }
+
+    return true;
+}
+
+bool AlembicSchemas::ReadCurves(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FAlembicCurves& OutCurves, FString& OutError)
+{
+    OutCurves = FAlembicCurves();
+    int32         Compound = -1;
+    TArray<uint8> BasisAndType;
+    if (!CheckSchema(Archive, Object, EAlembicSchema::Curves, TEXT("curves"), Compound, OutError) || !ReadPositions(Archive, Compound, Selector, OutCurves.Positions, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT("nVertices"), Selector, OutCurves.NumVertices, true, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT("curveBasisAndType"), Selector, BasisAndType, false, OutError) ||
+        !ReadVectors(Archive, Compound, TEXT(".velocities"), Selector, OutCurves.Velocities, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT(".orders"), Selector, OutCurves.Orders, false, OutError) || !ReadOptional(Archive, Compound, TEXT(".knots"), Selector, OutCurves.Knots, false, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT("w"), Selector, OutCurves.Weights, false, OutError) ||
+        !ReadFloatParam(Archive, Archive.FindProperty(Compound, FString(TEXT("width"))), Selector, OutCurves.Widths, OutError) ||
+        !ReadFloatParam(Archive, Archive.FindProperty(Compound, FString(TEXT("uv"))), Selector, OutCurves.UVs, OutError) ||
+        !ReadFloatParam(Archive, Archive.FindProperty(Compound, FString(TEXT("N"))), Selector, OutCurves.Normals, OutError) ||
+        !ReadBounds(Archive, Compound, TEXT(".selfBnds"), Selector, OutCurves.Bounds, OutError))
+    {
+        return false;
+    }
+
+    // The type, wrap and basis, and the basis again in the fourth byte, which Alembic ignores
+    if (BasisAndType.Size() >= 3)
+    {
+        if (BasisAndType[0] > static_cast<uint8>(EAlembicCurveType::VariableOrder) || BasisAndType[1] > static_cast<uint8>(EAlembicCurveWrap::Periodic) || BasisAndType[2] > static_cast<uint8>(EAlembicCurveBasis::Power))
+        {
+            OutError = FString::Printf(TEXT("'%s' has curve type %u, wrap %u and basis %u, which Alembic doesn't have"), *Archive.GetObjectAt(Object).FullName, BasisAndType[0], BasisAndType[1], BasisAndType[2]);
+            return false;
+        }
+
+        OutCurves.Type  = static_cast<EAlembicCurveType>(BasisAndType[0]);
+        OutCurves.Wrap  = static_cast<EAlembicCurveWrap>(BasisAndType[1]);
+        OutCurves.Basis = static_cast<EAlembicCurveBasis>(BasisAndType[2]);
+    }
+
+    int64 Points = 0;
+    for (int32 Count : OutCurves.NumVertices)
+    {
+        Points += Count < 0 ? 0 : Count;
+    }
+
+    if (Points != OutCurves.Positions.Size() / 3)
+    {
+        OutError = FString::Printf(TEXT("'%s''s curves have %lld points where it has %d"), *Archive.GetObjectAt(Object).FullName, Points, OutCurves.Positions.Size() / 3);
+        return false;
+    }
+
+    return true;
+}
+
+bool AlembicSchemas::ReadPoints(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FAlembicPoints& OutPoints, FString& OutError)
+{
+    OutPoints = FAlembicPoints();
+    int32 Compound = -1;
+    return CheckSchema(Archive, Object, EAlembicSchema::Points, TEXT("points"), Compound, OutError) && ReadPositions(Archive, Compound, Selector, OutPoints.Positions, OutError) &&
+           ReadOptional(Archive, Compound, TEXT(".pointIds"), Selector, OutPoints.Ids, false, OutError) && ReadVectors(Archive, Compound, TEXT(".velocities"), Selector, OutPoints.Velocities, OutError) &&
+           ReadFloatParam(Archive, Archive.FindProperty(Compound, FString(TEXT(".widths"))), Selector, OutPoints.Widths, OutError) &&
+           ReadBounds(Archive, Compound, TEXT(".selfBnds"), Selector, OutPoints.Bounds, OutError);
+}
+
+bool AlembicSchemas::ReadNuPatch(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FAlembicNuPatch& OutPatch, FString& OutError)
+{
+    OutPatch = FAlembicNuPatch();
+    int32 Compound = -1;
+    if (!CheckSchema(Archive, Object, EAlembicSchema::NuPatch, TEXT("a NURBS patch"), Compound, OutError) || !ReadPositions(Archive, Compound, Selector, OutPatch.Positions, OutError) ||
+        !ReadScalar(Archive, Compound, TEXT("nu"), Selector, OutPatch.NumU, 0, OutError) || !ReadScalar(Archive, Compound, TEXT("nv"), Selector, OutPatch.NumV, 0, OutError) ||
+        !ReadScalar(Archive, Compound, TEXT("uOrder"), Selector, OutPatch.UOrder, 0, OutError) || !ReadScalar(Archive, Compound, TEXT("vOrder"), Selector, OutPatch.VOrder, 0, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT("uKnot"), Selector, OutPatch.UKnots, true, OutError) || !ReadOptional(Archive, Compound, TEXT("vKnot"), Selector, OutPatch.VKnots, true, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT("w"), Selector, OutPatch.Weights, false, OutError) || !ReadVectors(Archive, Compound, TEXT(".velocities"), Selector, OutPatch.Velocities, OutError) ||
+        !ReadScalar(Archive, Compound, TEXT("trim_nloops"), Selector, OutPatch.NumTrimLoops, 0, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT("trim_ncurves"), Selector, OutPatch.TrimNumCurves, false, OutError) || !ReadOptional(Archive, Compound, TEXT("trim_n"), Selector, OutPatch.TrimNumVertices, false, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT("trim_order"), Selector, OutPatch.TrimOrders, false, OutError) || !ReadOptional(Archive, Compound, TEXT("trim_knot"), Selector, OutPatch.TrimKnots, false, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT("trim_min"), Selector, OutPatch.TrimMin, false, OutError) || !ReadOptional(Archive, Compound, TEXT("trim_max"), Selector, OutPatch.TrimMax, false, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT("trim_u"), Selector, OutPatch.TrimU, false, OutError) || !ReadOptional(Archive, Compound, TEXT("trim_v"), Selector, OutPatch.TrimV, false, OutError) ||
+        !ReadOptional(Archive, Compound, TEXT("trim_w"), Selector, OutPatch.TrimW, false, OutError) ||
+        !ReadFloatParam(Archive, Archive.FindProperty(Compound, FString(TEXT("uv"))), Selector, OutPatch.UVs, OutError) ||
+        !ReadFloatParam(Archive, Archive.FindProperty(Compound, FString(TEXT("N"))), Selector, OutPatch.Normals, OutError) ||
+        !ReadBounds(Archive, Compound, TEXT(".selfBnds"), Selector, OutPatch.Bounds, OutError))
+    {
+        return false;
+    }
+
+    // NumU by NumV control points with a weight each when weighted; the orders and knots are read as written, as writers differ on them
+    // (Blender writes each order one higher with a knot added at each end), and tessellation makes sense of them
+    if (OutPatch.NumU <= 0 || OutPatch.NumV <= 0 || static_cast<int64>(OutPatch.NumU) * OutPatch.NumV != OutPatch.Positions.Size() / 3 ||
+        (!OutPatch.Weights.IsEmpty() && OutPatch.Weights.Size() != OutPatch.Positions.Size() / 3))
+    {
+        OutError = FString::Printf(TEXT("'%s' is a %d by %d patch with %d points and %d weights, which don't agree"), *Archive.GetObjectAt(Object).FullName, OutPatch.NumU, OutPatch.NumV,
+                                   OutPatch.Positions.Size() / 3, OutPatch.Weights.Size());
+        return false;
+    }
+
+    return true;
+}
+
+bool AlembicSchemas::ReadCamera(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FAlembicCamera& OutCamera, FString& OutError)
+{
+    int32 Compound = -1;
+    OutCamera = FAlembicCamera();
+    return CheckSchema(Archive, Object, EAlembicSchema::Camera, TEXT("a camera"), Compound, OutError) && ReadCameraCompound(Archive, Compound, Selector, OutCamera, OutError);
+}
+
+bool AlembicSchemas::ReadCameraCompound(const FAlembicArchive& Archive, int32 Compound, const FAlembicSampleSelector& Selector, FAlembicCamera& OutCamera, FString& OutError)
+{
+    OutCamera = FAlembicCamera();
+    TArray<double> Core;
+    if (!ReadOptional(Archive, Compound, TEXT(".core"), Selector, Core, true, OutError))
+    {
+        return false;
+    }
+
+    if (Core.Size() != 16)
+    {
+        OutError = FString::Printf(TEXT("a camera's core has %d values, not 16"), Core.Size());
+        return false;
+    }
+
+    double* const Fields[16] = { &OutCamera.FocalLength, &OutCamera.HorizontalAperture, &OutCamera.HorizontalFilmOffset, &OutCamera.VerticalAperture, &OutCamera.VerticalFilmOffset,
+                                 &OutCamera.LensSqueezeRatio, &OutCamera.OverScanLeft, &OutCamera.OverScanRight, &OutCamera.OverScanTop, &OutCamera.OverScanBottom, &OutCamera.FStop,
+                                 &OutCamera.FocusDistance, &OutCamera.ShutterOpen, &OutCamera.ShutterClose, &OutCamera.NearClippingPlane, &OutCamera.FarClippingPlane };
+    for (int32 Index = 0; Index < 16; ++Index)
+    {
+        *Fields[Index] = Core[Index];
+    }
+
+    // Film back operations, named 't', 's' or 'm' and a hint, and their values in turn
+    const int32 OpsProperty = Archive.FindProperty(Compound, FString(TEXT(".filmBackOps")));
+    if (OpsProperty < 0 || Archive.GetProperty(OpsProperty).NumSamples == 0)
+    {
+        return true;
+    }
+
+    TArray<FString> Ops;
+    TArray<double>  Channels;
+    TArray<uint64>  Dimensions;
+    if (!Archive.ReadStrings(OpsProperty, 0, Ops, Dimensions, OutError) || !ReadOptional(Archive, Compound, TEXT(".filmBackChannels"), Selector, Channels, false, OutError))
+    {
+        return false;
+    }
+
+    int32 Channel = 0;
+    for (const FString& Name : Ops)
+    {
+        FAlembicFilmBackOp& Op = OutCamera.FilmBackOps.Emplace();
+        Op.Type = Name.IsEmpty() ? CHAR_T('t') : Name[0];
+        Op.Hint = Name.IsEmpty() ? FString() : Name.SubString(1, Name.Length() - 1);
+        if (Op.Type != 's' && Op.Type != 'm')
+        {
+            Op.Type = 't';
+        }
+
+        const int32 Count = Op.Type == 'm' ? 9 : 2;
+        if (Channel + Count > Channels.Size())
+        {
+            OutError = FString::Printf(TEXT("a camera's film back has %d values for operations needing more"), Channels.Size());
+            return false;
+        }
+
+        for (int32 Index = 0; Index < Count; ++Index)
+        {
+            Op.Values[Index] = Channels[Channel++];
+        }
+    }
+
+    return true;
+}

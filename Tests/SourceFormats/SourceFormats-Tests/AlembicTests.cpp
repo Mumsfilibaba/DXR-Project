@@ -6,6 +6,7 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 #include <SourceFormats/Alembic.h>
+#include <SourceFormats/AlembicSchemas.h>
 #include <SourceFormats/Ogawa.h>
 
 #if PLATFORM_WINDOWS
@@ -1807,6 +1808,292 @@ bool AlembicSamples_Test()
         FAlembicSampleKey Key;
         TEST_EXPECT(Top >= 0 && !Archive.ReadSampleKey(Archive.FindProperty(Top, TEXT("short")), 0, Key, Error) && Error.Contains(TEXT("too few for its key")));
         TEST_EXPECT(!Archive.ReadSample(-1, 0, Values, Dimensions, Error) && !Archive.ReadSample(Archive.GetNumProperties(), 0, Values, Dimensions, Error));
+    }
+
+    File::DeleteDirectoryTree(Root);
+    TEST_END();
+}
+
+// Schemas checked against Blender's export of one of each schema it writes, against the values Blender was given, and against transforms,
+// visibility, instances and damaged schemas built here with their results worked out by hand
+
+static bool IsNear(double Value, double Expected, double Tolerance = 1.0e-9)
+{
+    return std::fabs(Value - Expected) <= Tolerance;
+}
+
+// A point through a matrix for row vectors
+static void TransformPoint(const FDoubleMatrix& Matrix, const double (&Point)[3], double (&OutPoint)[3])
+{
+    for (int32 Axis = 0; Axis < 3; ++Axis)
+    {
+        OutPoint[Axis] = Point[0] * Matrix.M[0][Axis] + Point[1] * Matrix.M[1][Axis] + Point[2] * Matrix.M[2][Axis] + Matrix.M[3][Axis];
+    }
+}
+
+static bool MovesTo(const FDoubleMatrix& Matrix, double X, double Y, double Z, double ToX, double ToY, double ToZ)
+{
+    const double Point[3] = { X, Y, Z };
+    double       Moved[3];
+    TransformPoint(Matrix, Point, Moved);
+    return IsNear(Moved[0], ToX, 1.0e-12) && IsNear(Moved[1], ToY, 1.0e-12) && IsNear(Moved[2], ToZ, 1.0e-12);
+}
+
+static TArray<uint8> EncodeOps(std::initializer_list<uint8> Ops)
+{
+    TArray<uint8> Bytes;
+    for (uint8 Op : Ops)
+    {
+        Bytes.Add(Op);
+    }
+
+    return Bytes;
+}
+
+// An Xform object with operations, their values, an inherits flag and a visibility, any left out when negative or empty
+static FTestObject MakeXform(const FString& Name, const TArray<uint8>& Ops, const TArray<double>& Values, int32 Inherits = -1, int32 Visibility = 2, TArray<FTestObject> Children = {})
+{
+    FTestObject Object = MakeObject(Name, TEXT("schema=AbcGeom_Xform_v3;schemaObjTitle=AbcGeom_Xform_v3:.xform"), ::Move(Children));
+    FTestProperty Xform = MakeProperty(TEXT(".xform"), EAlembicPropertyType::Compound, TEXT("schema=AbcGeom_Xform_v3"));
+    if (!Ops.IsEmpty())
+    {
+        Xform.Children.Add(MakeSampled(TEXT(".ops"), EAlembicPropertyType::Scalar, EAlembicDataType::UInt8, static_cast<uint8>(Ops.Size()), 1, { MakeBlock(1, Ops) }));
+        Xform.Children.Add(MakeSampled(TEXT(".vals"), EAlembicPropertyType::Scalar, EAlembicDataType::Float64, static_cast<uint8>(Values.Size()), 1, { MakeBlock(2, ToBytes(Values)) }));
+    }
+
+    if (Inherits >= 0)
+    {
+        Xform.Children.Add(MakeSampled(TEXT(".inherits"), EAlembicPropertyType::Scalar, EAlembicDataType::Bool, 1, 1, { MakeBlock(3, { static_cast<uint8>(Inherits) }) }));
+    }
+
+    Object.Properties.Add(Xform);
+    if (Visibility != 2)
+    {
+        Object.Properties.Add(MakeSampled(TEXT("visible"), EAlembicPropertyType::Scalar, EAlembicDataType::Int8, 1, 1, { MakeBlock(4, { static_cast<uint8>(static_cast<int8>(Visibility)) }) }));
+    }
+
+    return Object;
+}
+
+// A PolyMesh object of points, face indices and counts
+static FTestObject MakeMesh(const FString& Name, const TArray<float>& Points, const TArray<int32>& Indices, const TArray<int32>& Counts, uint8 PointExtent = 3)
+{
+    FTestObject   Object = MakeObject(Name, TEXT("schema=AbcGeom_PolyMesh_v1;schemaBaseType=AbcGeom_GeomBase_v1"));
+    FTestProperty Geom   = MakeProperty(TEXT(".geom"), EAlembicPropertyType::Compound, TEXT("schema=AbcGeom_PolyMesh_v1"));
+    Geom.Children = { MakeSampled(TEXT("P"), EAlembicPropertyType::Array, EAlembicDataType::Float32, PointExtent, 1, { MakeBlock(5, ToBytes(Points)), {} }),
+                      MakeSampled(TEXT(".faceIndices"), EAlembicPropertyType::Array, EAlembicDataType::Int32, 1, 1, { MakeBlock(6, ToBytes(Indices)), {} }),
+                      MakeSampled(TEXT(".faceCounts"), EAlembicPropertyType::Array, EAlembicDataType::Int32, 1, 1, { MakeBlock(7, ToBytes(Counts)), {} }) };
+    Object.Properties.Add(Geom);
+    return Object;
+}
+
+// An object marked as an instance of Source
+static FTestObject MakeInstance(const FString& Name, const char* Source)
+{
+    FTestObject   Object = MakeObject(Name, TEXT("isInstance=1"));
+    TArray<uint8> Path;
+    for (const char* Character = Source; *Character; ++Character)
+    {
+        Path.Add(static_cast<uint8>(*Character));
+    }
+
+    Path.Add(0);
+    Object.Properties.Add(MakeSampled(TEXT(".instanceSource"), EAlembicPropertyType::Scalar, EAlembicDataType::String, 1, 1, { MakeBlock(8, Path) }));
+    return Object;
+}
+
+bool AlembicSchemas_Test()
+{
+    TEST_BEGIN();
+
+    const FString Root = File::MakeAbsolute(TEXT("AlembicSchemasTests.Scratch"));
+    File::DeleteDirectoryTree(Root);
+
+    TEST_SECTION(TEXT("Blender's export of one of each schema: what each object is, an instance of a collection's cone, transforms, face sets, colours, a SubD, curves, a NURBS patch, points and a camera"));
+    {
+        FAlembicArchive Archive;
+        FString         Error;
+        TEST_EXPECT(Archive.Open(GetAlembicFixturePath(TEXT("blender_schemas.abc")), Error) && Archive.GetWarnings().IsEmpty());
+        const auto Find = [&](const char* Path)
+        {
+            return Archive.FindObject(FString(reinterpret_cast<const CHAR_T*>(Path)));
+        };
+
+        const int32 CubeShape = Find("/Cube/Cube");
+        const int32 Plane     = Find("/Plane/Plane");
+        const int32 Smooth    = Find("/Smooth/Cube_001");
+        const int32 Curve     = Find(reinterpret_cast<const char*>(u8"/Curve/BézierCurve"));
+        const int32 Surface   = Find("/Surface/SurfPatch_0");
+        const int32 Particles = Find("/Emitter/Particles");
+        const int32 Camera    = Find("/Camera/Camera");
+        const int32 Instance  = Find("/First/Cone-0/Cone");
+        const int32 Source    = Find("/Second/Cone-0/Cone");
+        TEST_EXPECT(AlembicSchemas::GetSchema(Archive, 0) == EAlembicSchema::None && AlembicSchemas::GetSchema(Archive, Find("/Cube")) == EAlembicSchema::Xform);
+        TEST_EXPECT(AlembicSchemas::GetSchema(Archive, CubeShape) == EAlembicSchema::PolyMesh && AlembicSchemas::GetSchema(Archive, Find("/Cube/Cube/default")) == EAlembicSchema::FaceSet);
+        TEST_EXPECT(AlembicSchemas::GetSchema(Archive, Smooth) == EAlembicSchema::SubD && AlembicSchemas::GetSchema(Archive, Curve) == EAlembicSchema::Curves);
+        TEST_EXPECT(AlembicSchemas::GetSchema(Archive, Surface) == EAlembicSchema::NuPatch && AlembicSchemas::GetSchema(Archive, Particles) == EAlembicSchema::Points);
+        TEST_EXPECT(AlembicSchemas::GetSchema(Archive, Camera) == EAlembicSchema::Camera && AlembicSchemas::GetSchema(Archive, -1) == EAlembicSchema::None);
+
+        // The second instance of the collection is written as an instance of the first's cone, and reads as it
+        FAlembicPolyMesh InstanceMesh;
+        FAlembicPolyMesh SourceMesh;
+        TEST_EXPECT(Instance >= 0 && Source >= 0 && Archive.GetObjectAt(Instance).InstanceSource == Source && AlembicSchemas::ResolveInstance(Archive, Instance) == Source);
+        TEST_EXPECT(AlembicSchemas::GetSchema(Archive, Instance) == EAlembicSchema::PolyMesh && AlembicSchemas::ReadPolyMesh(Archive, Instance, {}, InstanceMesh, Error) && AlembicSchemas::ReadPolyMesh(Archive, Source, {}, SourceMesh, Error));
+        TEST_EXPECT(InstanceMesh.Positions == SourceMesh.Positions && InstanceMesh.FaceCounts.Size() == 7 && InstanceMesh.Positions.Size() == 7 * 3);
+
+        // Blender's Z-up placements become Alembic's Y-up: (x, y, z) to (x, z, -y)
+        FDoubleMatrix World;
+        TEST_EXPECT(AlembicSchemas::ComputeWorldTransform(Archive, Plane, {}, World, Error) && MovesTo(World, 0, 0, 0, 0, 0, -4));
+        TEST_EXPECT(AlembicSchemas::ComputeWorldTransform(Archive, Instance, {}, World, Error) && MovesTo(World, 0, 0, 0, -4, 0, 0));
+        TEST_EXPECT(AlembicSchemas::ComputeWorldTransform(Archive, Source, {}, World, Error) && MovesTo(World, 0, 0, 0, -8, 0, 0));
+        TEST_EXPECT(AlembicSchemas::ComputeWorldTransform(Archive, Camera, {}, World, Error) && MovesTo(World, 0, 0, 0, 0, 2, 8));
+        FAlembicXform Xform;
+        TEST_EXPECT(AlembicSchemas::ReadXform(Archive, Find("/Plane"), {}, Xform, Error) && Xform.Ops.Size() == 1 && Xform.Ops[0].Type == EAlembicXformOpType::Matrix && Xform.bInherits);
+        TEST_EXPECT(AlembicSchemas::IsVisible(Archive, Plane, {}) && AlembicSchemas::GetVisibility(Archive, Find("/Plane"), {}) == EAlembicVisibility::Visible && AlembicSchemas::GetVisibility(Archive, Plane, {}) == EAlembicVisibility::Deferred);
+        TEST_EXPECT(!AlembicSchemas::ReadXform(Archive, Plane, {}, Xform, Error) && Error.Contains(TEXT("isn't a transform")));
+        Error = FString();
+
+        // The plane cut once each way: 9 points and 4 quads, the two faces on each side a face set of their material
+        FAlembicPolyMesh        Mesh;
+        TArray<FAlembicFaceSet> FaceSets;
+        TEST_EXPECT(AlembicSchemas::ReadPolyMesh(Archive, Plane, {}, Mesh, Error) && Mesh.Positions.Size() == 27 && Mesh.FaceCounts == TArray<int32>({ 4, 4, 4, 4 }) && Mesh.Bounds.bValid);
+        TEST_EXPECT(Mesh.UVs.bPresent && Mesh.UVs.bIndexed && Mesh.UVs.Extent == 2 && Mesh.Normals.bPresent && !Mesh.Normals.bIndexed && Mesh.Normals.Scope == EAlembicGeometryScope::FaceVarying);
+        TEST_EXPECT(AlembicSchemas::ReadFaceSets(Archive, Plane, {}, FaceSets, Error) && FaceSets.Size() == 2);
+        TArray<int32> Covered;
+        for (const FAlembicFaceSet& FaceSet : FaceSets)
+        {
+            TEST_EXPECT((FaceSet.Name == TEXT("Red") || FaceSet.Name == TEXT("Blue")) && FaceSet.Faces.Size() == 2 && !FaceSet.bExclusive);
+            Covered.Append(FaceSet.Faces);
+        }
+
+        Covered.Sort();
+        TEST_EXPECT(Covered == TArray<int32>({ 0, 1, 2, 3 }) && AlembicSchemas::GetTopologyVariance(Archive, Plane) == EAlembicTopologyVariance::Constant);
+
+        // Its colour per corner, written as the attribute stores it, in sRGB: green a half in linear, red and blue adding to 1 in linear,
+        // alpha 1
+        TArray<FString>           Names;
+        TArray<FAlembicGeomParam> Params;
+        FAlembicFloatParam        Colours;
+        AlembicSchemas::GetArbitraryParams(Archive, Plane, Names, Params);
+        TEST_EXPECT(Names == TArray<FString>({ TEXT("Col") }) && AlembicSchemas::ReadFloatParam(Archive, Params.IsEmpty() ? -1 : Params[0].Property, {}, Colours, Error));
+        TEST_EXPECT(Colours.bPresent && Colours.Scope == EAlembicGeometryScope::FaceVarying && Colours.Extent == 4 && Colours.Indices.Size() == 16);
+        const auto ToLinear = [](double Value)
+        {
+            return Value <= 0.04045 ? Value / 12.92 : std::pow((Value + 0.055) / 1.055, 2.4);
+        };
+
+        bool bColours = Colours.Indices.Size() == 16;
+        for (uint32 Index : Colours.Indices)
+        {
+            const float* Colour = Colours.Values.Data() + Index * 4;
+            bColours = bColours && IsNear(ToLinear(Colour[1]), 0.5, 0.005) && IsNear(ToLinear(Colour[0]) + ToLinear(Colour[2]), 1.0, 0.01) && Colour[3] == 1.0f;
+        }
+
+        TEST_EXPECT(bColours);
+
+        // The subdivided cube: Catmull-Clark by default, four creased edges of one sharpness
+        FAlembicSubD SubD;
+        TEST_EXPECT(AlembicSchemas::ReadSubD(Archive, Smooth, {}, SubD, Error) && SubD.Scheme == TEXT("catmull-clark") && SubD.Positions.Size() == 24 && SubD.FaceCounts.Size() == 6);
+        TEST_EXPECT(SubD.CreaseLengths == TArray<int32>({ 2, 2, 2, 2 }) && SubD.CreaseIndices.Size() == 8 && SubD.CreaseSharpnesses.Size() == 4 && SubD.CreaseSharpnesses[0] > 0.0f);
+        TEST_EXPECT(SubD.CreaseSharpnesses.Size() == 4 && SubD.CreaseSharpnesses[0] == SubD.CreaseSharpnesses[3] && SubD.UVs.bPresent && SubD.Holes.IsEmpty());
+
+        // The Bezier curve primitive: two points with their handles, a cubic Bezier of 4 points, a width per point and no knots; the
+        // NURBS surface primitive of 4 by 4 points of order 4, which Blender writes as order 5 with a knot added at each end
+        FAlembicCurves Curves;
+        TEST_EXPECT(AlembicSchemas::ReadCurves(Archive, Curve, {}, Curves, Error) && Curves.NumVertices == TArray<int32>({ 4 }) && Curves.Type == EAlembicCurveType::Cubic);
+        TEST_EXPECT(Curves.Basis == EAlembicCurveBasis::Bezier && Curves.Wrap == EAlembicCurveWrap::NonPeriodic && Curves.Widths.bPresent && Curves.Widths.Values.Size() == 2 && Curves.Knots.IsEmpty());
+        FAlembicNuPatch Patch;
+        TEST_EXPECT(AlembicSchemas::ReadNuPatch(Archive, Surface, {}, Patch, Error) && Patch.NumU == 4 && Patch.NumV == 4 && Patch.UOrder == 5 && Patch.VOrder == 5 && Patch.UKnots.Size() == 10 && Patch.Weights.Size() == 16);
+        FAlembicPoints Points;
+        TEST_EXPECT(AlembicSchemas::ReadPoints(Archive, Particles, {}, Points, Error) && Points.Positions.Size() == 24 && Points.Ids.Size() == 8 && Points.Velocities.Size() == 24 && Points.Widths.bPresent);
+        FAlembicCamera CameraSample;
+        TEST_EXPECT(AlembicSchemas::ReadCamera(Archive, Camera, {}, CameraSample, Error) && IsNear(CameraSample.FocalLength, 35.0) && IsNear(CameraSample.HorizontalAperture, 3.6));
+        TEST_EXPECT(IsNear(CameraSample.NearClippingPlane, 0.5) && IsNear(CameraSample.FarClippingPlane, 200.0) && CameraSample.FilmBackOps.IsEmpty());
+        if (!Error.IsEmpty())
+        {
+            LOG_ERROR("blender_schemas: %s", *Error);
+        }
+
+        // The moving cube's transform is one matrix op; the grid whose shape key moves keeps its topology
+        FAlembicArchive Scene;
+        FAlembicArchive Return;
+        TEST_EXPECT(Scene.Open(GetAlembicFixturePath(TEXT("blender_scene.abc")), Error) && AlembicSchemas::ReadXform(Scene, Scene.FindObject(TEXT("/Cube")), FAlembicSampleSelector::AtIndex(9), Xform, Error));
+        TEST_EXPECT(Xform.Ops.Size() == 1 && Xform.Ops[0].Type == EAlembicXformOpType::Matrix && IsNear(Xform.Matrix.M[3][0], 3.0) && Xform.Matrix.M[3][3] == 1.0);
+        TEST_EXPECT(AlembicSchemas::ReadXform(Scene, Scene.FindObject(TEXT("/Cube")), FAlembicSampleSelector::AtTime(1.0 / 24.0), Xform, Error) && Xform.Matrix.M[3][0] == 0.0);
+        TEST_EXPECT(Return.Open(GetAlembicFixturePath(TEXT("blender_return.abc")), Error) && AlembicSchemas::GetTopologyVariance(Return, Return.FindObject(TEXT("/Grid/Grid"))) == EAlembicTopologyVariance::Homogeneous);
+        TEST_EXPECT(AlembicSchemas::ReadPolyMesh(Return, Return.FindObject(TEXT("/Grid/Grid")), FAlembicSampleSelector::AtTime(5.0 / 24.0, EAlembicSampleSelect::Near), Mesh, Error) && IsNear(Mesh.Positions[1], 0.25, 1.0e-6));
+    }
+
+    TEST_SECTION(TEXT("Transform operations of every kind composed as Alembic composes them, inheritance, visibility through the hierarchy, and transforms Alembic can't read"));
+    {
+        // Translate (1, 2, 3), rotate 90 degrees about Z and scale by 2, the scale applied first: (1, 0, 0) to (2, 0, 0) to (0, 2, 0) to
+        // (1, 4, 3); a child that doesn't inherit stands on its own; a hidden parent hides a deferred child but not a visible one
+        FTestArchive Built = MakeArchive(FString(), 1);
+        FTestObject  Parent = MakeXform(TEXT("parent"), EncodeOps({ 0x10, 0x60, 0x00 }), { 1, 2, 3, 90, 2, 2, 2 }, 1, 0,
+                                        { MakeXform(TEXT("child"), EncodeOps({ 0x10 }), { 10, 0, 0 }, 1, -1), MakeXform(TEXT("loose"), EncodeOps({ 0x10 }), { 10, 0, 0 }, 0, 1) });
+        Built.Top.Children = { Parent, MakeXform(TEXT("axes"), EncodeOps({ 0x24, 0x40, 0x50, 0x30 }), { 0, 0, 2, 90, 90, 90, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1 }),
+                               MakeXform(TEXT("short"), EncodeOps({ 0x10, 0x30 }), { 1, 2, 3 }), MakeXform(TEXT("strange"), EncodeOps({ 0x70 }), { 1 }), MakeXform(TEXT("bare"), {}, {}) };
+
+        FAlembicArchive Archive;
+        FString         Error;
+        FAlembicXform   Xform;
+        FDoubleMatrix   World;
+        TEST_EXPECT(OpenArchive(Root + TEXT("/xforms"), Built, Archive, Error));
+        TEST_EXPECT(AlembicSchemas::ReadXform(Archive, Archive.FindObject(TEXT("/parent")), {}, Xform, Error) && Xform.Ops.Size() == 3 && Xform.Ops[1].Type == EAlembicXformOpType::RotateZ);
+        TEST_EXPECT(MovesTo(Xform.Matrix, 1, 0, 0, 1, 4, 3) && Xform.bInherits && Xform.bConstantIdentity);
+        TEST_EXPECT(AlembicSchemas::ComputeWorldTransform(Archive, Archive.FindObject(TEXT("/parent/child")), {}, World, Error) && MovesTo(World, 0, 0, 0, 1, 22, 3));
+        TEST_EXPECT(AlembicSchemas::ComputeWorldTransform(Archive, Archive.FindObject(TEXT("/parent/loose")), {}, World, Error) && MovesTo(World, 0, 0, 0, 10, 0, 0));
+
+        // Rotate about (0, 0, 2) by 90, about X and about Y by 90, then a matrix translating by (5, 6, 7); the hint stays with its operation
+        TEST_EXPECT(AlembicSchemas::ReadXform(Archive, Archive.FindObject(TEXT("/axes")), {}, Xform, Error) && Xform.Ops.Size() == 4 && Xform.Ops[0].Hint == 4);
+        TArray<FAlembicXformOp> Single;
+        Single.Add(Xform.Ops.Size() == 4 ? Xform.Ops[0] : FAlembicXformOp());
+        TEST_EXPECT(MovesTo(AlembicSchemas::ComposeXformOps(Single), 1, 0, 0, 0, 1, 0));
+        Single[0] = Xform.Ops.Size() == 4 ? Xform.Ops[1] : FAlembicXformOp();
+        TEST_EXPECT(MovesTo(AlembicSchemas::ComposeXformOps(Single), 0, 1, 0, 0, 0, 1));
+        Single[0] = Xform.Ops.Size() == 4 ? Xform.Ops[2] : FAlembicXformOp();
+        TEST_EXPECT(MovesTo(AlembicSchemas::ComposeXformOps(Single), 0, 0, 1, 1, 0, 0));
+        Single[0] = Xform.Ops.Size() == 4 ? Xform.Ops[3] : FAlembicXformOp();
+        TEST_EXPECT(MovesTo(AlembicSchemas::ComposeXformOps(Single), 1, 1, 1, 6, 7, 8) && MovesTo(AlembicSchemas::ComposeXformOps({}), 1, 2, 3, 1, 2, 3));
+
+        TEST_EXPECT(!AlembicSchemas::IsVisible(Archive, Archive.FindObject(TEXT("/parent")), {}) && !AlembicSchemas::IsVisible(Archive, Archive.FindObject(TEXT("/parent/child")), {}));
+        TEST_EXPECT(AlembicSchemas::IsVisible(Archive, Archive.FindObject(TEXT("/parent/loose")), {}) && AlembicSchemas::IsVisible(Archive, Archive.FindObject(TEXT("/axes")), {}));
+        TEST_EXPECT(AlembicSchemas::GetVisibility(Archive, Archive.FindObject(TEXT("/parent/child")), {}) == EAlembicVisibility::Deferred);
+
+        TEST_EXPECT(!AlembicSchemas::ReadXform(Archive, Archive.FindObject(TEXT("/short")), {}, Xform, Error) && Error.Contains(TEXT("3 transform values for operations of 19")));
+        TEST_EXPECT(!AlembicSchemas::ReadXform(Archive, Archive.FindObject(TEXT("/strange")), {}, Xform, Error) && Error.Contains(TEXT("operation 7")));
+        TEST_EXPECT(AlembicSchemas::ReadXform(Archive, Archive.FindObject(TEXT("/bare")), {}, Xform, Error) && Xform.Ops.IsEmpty() && MovesTo(Xform.Matrix, 1, 2, 3, 1, 2, 3));
+    }
+
+    TEST_SECTION(TEXT("Instances of instances, a path through an instance, an instance whose source is missing, and geometry Alembic can't read"));
+    {
+        FTestArchive Built = MakeArchive(FString(), 1);
+        FTestObject  Group = MakeXform(TEXT("group"), {}, {}, -1, 2, { MakeMesh(TEXT("tri"), { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, { 0, 1, 2 }, { 3 }) });
+        FTestObject  Holder = MakeXform(TEXT("holder"), {}, {}, -1, 2, { MakeInstance(TEXT("copy"), "/group") });
+        Built.Top.Children = { Group, Holder, MakeInstance(TEXT("second"), "/holder/copy/tri"), MakeInstance(TEXT("chain"), "/second"), MakeInstance(TEXT("lost"), "/nowhere/tri"),
+                               MakeMesh(TEXT("counts"), { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, { 0, 1, 2 }, { 4 }), MakeMesh(TEXT("range"), { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, { 0, 1, 5 }, { 3 }),
+                               MakeMesh(TEXT("flat"), { 0, 0, 1, 0, 0, 1 }, { 0, 1, 2 }, { 3 }, 2) };
+        FTestObject Missing = MakeMesh(TEXT("missing"), { 0, 0, 0 }, {}, {});
+        Missing.Properties[0].Children.RemoveAt(1);
+        Built.Top.Children.Add(Missing);
+
+        FAlembicArchive Archive;
+        FString         Error;
+        TEST_EXPECT(OpenArchive(Root + TEXT("/instances"), Built, Archive, Error));
+        const int32 Triangle = Archive.FindObject(TEXT("/group/tri"));
+        TEST_EXPECT(Archive.GetObjectAt(Archive.FindObject(TEXT("/holder/copy"))).InstanceSource == Archive.FindObject(TEXT("/group")));
+        TEST_EXPECT(Archive.GetObjectAt(Archive.FindObject(TEXT("/second"))).InstanceSource == Triangle && AlembicSchemas::ResolveInstance(Archive, Archive.FindObject(TEXT("/chain"))) == Triangle);
+        TEST_EXPECT(Archive.GetObjectAt(Archive.FindObject(TEXT("/lost"))).InstanceSource == -1 && Archive.GetWarnings().Size() == 1 && Archive.GetWarnings()[0].Contains(TEXT("/lost")));
+        FAlembicPolyMesh Mesh;
+        TEST_EXPECT(AlembicSchemas::ReadPolyMesh(Archive, Archive.FindObject(TEXT("/chain")), {}, Mesh, Error) && Mesh.FaceCounts == TArray<int32>({ 3 }) && !Mesh.UVs.bPresent && Mesh.Velocities.IsEmpty());
+
+        TEST_EXPECT(!AlembicSchemas::ReadPolyMesh(Archive, Archive.FindObject(TEXT("/counts")), {}, Mesh, Error) && Error.Contains(TEXT("add up to 4 corners where it has 3")));
+        TEST_EXPECT(!AlembicSchemas::ReadPolyMesh(Archive, Archive.FindObject(TEXT("/range")), {}, Mesh, Error) && Error.Contains(TEXT("point 5 of 3")));
+        TEST_EXPECT(!AlembicSchemas::ReadPolyMesh(Archive, Archive.FindObject(TEXT("/flat")), {}, Mesh, Error) && Error.Contains(TEXT("not 3")));
+        TEST_EXPECT(!AlembicSchemas::ReadPolyMesh(Archive, Archive.FindObject(TEXT("/missing")), {}, Mesh, Error) && Error.Contains(TEXT("has no .faceIndices")));
+        TEST_EXPECT(!AlembicSchemas::ReadPolyMesh(Archive, Archive.FindObject(TEXT("/group")), {}, Mesh, Error) && Error.Contains(TEXT("isn't a polygon mesh")));
+        FAlembicCurves Curves;
+        TEST_EXPECT(!AlembicSchemas::ReadCurves(Archive, Triangle, {}, Curves, Error) && Error.Contains(TEXT("isn't curves")));
     }
 
     File::DeleteDirectoryTree(Root);

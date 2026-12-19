@@ -17,3 +17,4 @@ bool FBX_Test();
 bool Alembic_Test();
 bool AlembicArchive_Test();
 bool AlembicSamples_Test();
+bool AlembicSchemas_Test();

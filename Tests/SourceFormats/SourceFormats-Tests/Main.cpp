@@ -35,6 +35,7 @@ static int32 RunSourceFormatsTests()
     RUN_TEST(TEXT("Alembic"), Alembic_Test());
     RUN_TEST(TEXT("AlembicArchive"), AlembicArchive_Test());
     RUN_TEST(TEXT("AlembicSamples"), AlembicSamples_Test());
+    RUN_TEST(TEXT("AlembicSchemas"), AlembicSchemas_Test());
 
     const int32 ExitCode = TestHarness::Report();
     TestHarness::Shutdown();

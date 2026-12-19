@@ -1047,7 +1047,80 @@ bool FAlembicArchive::ReadObjects(FString& OutError)
         }
     }
 
+    // An object marked as an instance reads the object its ".instanceSource" names, by a path that may pass through other instances
+    for (int32 Index = 0; Index < Objects.Size(); ++Index)
+    {
+        if (Objects[Index].MetaData.Get(FString(TEXT("isInstance"))) != TEXT("1"))
+        {
+            continue;
+        }
+
+        Objects[Index].InstanceSource = FindInstanceSource(Index, 0);
+        if (Objects[Index].InstanceSource < 0 || Objects[Index].InstanceSource == Index)
+        {
+            Objects[Index].InstanceSource = -1;
+            Warnings.Add(FString::Printf(TEXT("'%s' is an instance whose source can't be found"), *Objects[Index].FullName));
+        }
+    }
+
     return true;
+}
+
+int32 FAlembicArchive::FindInstanceSource(int32 Object, int32 Depth) const
+{
+    const int32 Property = FindProperty(Objects[Object].Properties, FString(TEXT(".instanceSource")));
+    if (Property < 0 || Properties[Property].DataType != EAlembicDataType::String || Properties[Property].NumSamples == 0)
+    {
+        return -1;
+    }
+
+    TArray<FString> Strings;
+    TArray<uint64>  Dimensions;
+    FString         Error;
+    if (!ReadStrings(Property, 0, Strings, Dimensions, Error) || Strings.IsEmpty())
+    {
+        return -1;
+    }
+
+    return FindInstancePath(Strings[0], Depth);
+}
+
+int32 FAlembicArchive::FindInstancePath(const FString& Path, int32 Depth) const
+{
+    static constexpr int32 MaxDepth = 64;
+    if (Path.IsEmpty() || Depth > MaxDepth)
+    {
+        return -1;
+    }
+
+    int32 Current = 0;
+    for (int32 Start = Path[0] == '/' ? 1 : 0;;)
+    {
+        const int32 End   = FindFrom(Path, '/', Start);
+        int32       Child = FindChild(Current, Path.SubString(Start, End - Start));
+        if (Child < 0)
+        {
+            return -1;
+        }
+
+        // An instance along the way stands for its source
+        if (End < Path.Length() && Objects[Child].MetaData.Get(FString(TEXT("isInstance"))) == TEXT("1"))
+        {
+            Child = FindInstanceSource(Child, Depth + 1);
+            if (Child < 0)
+            {
+                return -1;
+            }
+        }
+
+        if (End >= Path.Length())
+        {
+            return Child;
+        }
+
+        Current = Child;
+        Start   = End + 1;
+    }
 }
 
 bool FAlembicArchive::ReadCompound(int32 Compound, const TArray<FAlembicSource>& Sources, FString& OutError)

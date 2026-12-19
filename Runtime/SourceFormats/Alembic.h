@@ -230,6 +230,10 @@ struct FAlembicObject
     TArray<int32> Children;
     int32         Properties = -1;
 
+    /** @brief For an object marked "isInstance", the object its ".instanceSource" names, which it reads in its place; -1 otherwise, or when
+     *  the source can't be found */
+    int32 InstanceSource = -1;
+
     /** @brief The hashes the writer keeps of its properties and of its children, which only an object one layer has keeps */
     bool  bHashes            = false;
     uint8 PropertiesHash[16] = {};
@@ -469,6 +473,8 @@ private:
     bool ReadObjectHeaders(const FAlembicSource& Source, TArray<FOgawaChild>& OutGroups, TArray<FAlembicObject>& OutHeaders, FAlembicObject& InOutObject, FString& OutError);
     bool ReadPropertyHeaders(const FAlembicSource& Source, TArray<FOgawaChild>& OutGroups, TArray<FAlembicProperty>& OutHeaders, FString& OutError);
     bool Visit(const FAlembicSource& Source, FString& OutError);
+    NODISCARD int32 FindInstanceSource(int32 Object, int32 Depth) const;
+    NODISCARD int32 FindInstancePath(const FString& Path, int32 Depth) const;
     bool FindSampleBlocks(int32 Property, uint32 Sample, FOgawaChild& OutData, FOgawaChild& OutDimensions, FString& OutError) const;
     bool ReadDimensions(int32 Property, const FOgawaChild& Dimensions, uint64 NumValues, TArray<uint64>& OutDimensions, FString& OutError) const;
     NODISCARD FString GetPropertyPath(int32 Property) const;

@@ -5,6 +5,10 @@
 #   blender_still      the same scene at frame 5 only, at 25 fps
 #   blender_return     the same scene over frames 1-9 at 24 fps with the cube moving out and back linearly, and a 3x3 grid whose shape
 #                      key rises and falls linearly, so transforms and points repeat and the writer shares their data blocks
+#   blender_schemas    one of each schema Blender writes, at frame 1 at 24 fps: a cube; a collection of a cone instanced twice, which
+#                      Blender writes as one cone and an instance of it; a plane of two materials, as face sets, with a colour attribute;
+#                      a subdivided cube with creased edges, as a SubD; a Bezier curve; a NURBS surface; eight particles emitted from a
+#                      cube's corners, as points; and a camera of a 35 mm lens clipping at 0.5 and 200
 # Each JSON holds three readings of its archive:
 #   "root" and the keys beside it: the Ogawa tree, by the format's own rules: a 16-byte header of "Ogawa", a byte that is 0xFF once the
 #       writer has finished, a 16-bit big-endian version and the root group's offset; groups of a 64-bit child count and 64-bit entries,
@@ -85,12 +89,79 @@ def set_linear(obj):
             key.interpolation = 'LINEAR'
 
 
-def export(folder, name, fps, start, end, xsamples=1, gsamples=1, sh_open=0.0, sh_close=1.0, motion='ease'):
+def build_schemas(fps, start, end):
     import bpy
-    objects = build_scene(fps, start, end, motion)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps, scene.render.fps_base = fps, 1.0
+    scene.frame_start, scene.frame_end = start, end
+    bpy.ops.mesh.primitive_cube_add(location=(0, 0, 0))
+    cube = bpy.context.object
+    shared = bpy.data.collections.new('Shared')
+    bpy.ops.mesh.primitive_cone_add(vertices=6, location=(0, 0, 0))
+    cone = bpy.context.object
+    for collection in cone.users_collection:
+        collection.objects.unlink(cone)
+    shared.objects.link(cone)
+    for name, x in (('First', -4.0), ('Second', -8.0)):
+        holder = bpy.data.objects.new(name, None)
+        holder.location = (x, 0, 0)
+        holder.instance_type = 'COLLECTION'
+        holder.instance_collection = shared
+        scene.collection.objects.link(holder)
+    bpy.ops.mesh.primitive_plane_add(size=2, location=(0, 4, 0))
+    plane = bpy.context.object
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.subdivide(number_cuts=1)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    for name in ('Red', 'Blue'):
+        plane.data.materials.append(bpy.data.materials.new(name))
+    for polygon in plane.data.polygons:
+        polygon.material_index = 1 if polygon.center.x > 0 else 0
+    colours = plane.data.color_attributes.new('Col', 'BYTE_COLOR', 'CORNER')
+    for index, value in enumerate(colours.data):
+        value.color = (index / 16.0, 0.5, 1.0 - index / 16.0, 1.0)
+    plane.data.color_attributes.active_color = colours
+    plane.data.color_attributes.render_color_index = plane.data.color_attributes.active_color_index
+    bpy.ops.mesh.primitive_cube_add(location=(0, -4, 0))
+    smooth = bpy.context.object
+    smooth.name = 'Smooth'
+    crease = smooth.data.attributes.new('crease_edge', 'FLOAT', 'EDGE')
+    for index in range(len(smooth.data.edges)):
+        crease.data[index].value = 1.0 if index < 4 else 0.0
+    smooth.modifiers.new('Subdivision', 'SUBSURF')
+    bpy.ops.curve.primitive_bezier_curve_add(location=(0, 0, 4))
+    bpy.context.object.name = 'Curve'
+    bpy.ops.surface.primitive_nurbs_surface_surface_add(location=(4, 4, 0))
+    bpy.context.object.name = 'Surface'
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(-4, -4, 0))
+    emitter = bpy.context.object
+    emitter.name = 'Emitter'
+    emitter.modifiers.new('Particles', 'PARTICLE_SYSTEM')
+    particles = emitter.particle_systems[0].settings
+    particles.count = 8
+    particles.frame_start, particles.frame_end = start, start
+    particles.lifetime = 100
+    particles.emit_from = 'VERT'
+    particles.use_emit_random = False
+    particles.physics_type = 'NO'
+    bpy.ops.object.camera_add(location=(0, -8, 2))
+    camera = bpy.context.object
+    camera.data.lens = 35.0
+    camera.data.sensor_width = 36.0
+    camera.data.clip_start, camera.data.clip_end = 0.5, 200.0
+    return {'objects': {o.name: (o.parent.name if o.parent else None) for o in bpy.data.objects},
+            'meshes': {o.name: o.data.name for o in bpy.data.objects if o.type == 'MESH'},
+            'camera': {'lens': 35.0, 'sensor_width': 36.0, 'clip_start': 0.5, 'clip_end': 200.0}}
+
+
+def export(folder, name, fps, start, end, xsamples=1, gsamples=1, sh_open=0.0, sh_close=1.0, motion='ease', schemas=False):
+    import bpy
+    objects = build_schemas(fps, start, end) if schemas else build_scene(fps, start, end, motion)
     path = os.path.join(folder, name + '.abc')
     bpy.ops.wm.alembic_export(filepath=path, start=start, end=end, xsamples=xsamples, gsamples=gsamples, sh_open=sh_open,
-                              sh_close=sh_close, init_scene_frame_range=False)
+                              sh_close=sh_close, init_scene_frame_range=False, face_sets=schemas, vcolors=schemas,
+                              subdiv_schema=schemas, use_instancing=True)
     scene = {'fps': fps, 'start': start, 'end': end, 'xsamples': xsamples, 'gsamples': gsamples, 'sh_open': sh_open,
              'sh_close': sh_close, 'application': 'Blender', 'motion': motion}
     scene.update(objects)
@@ -303,6 +374,7 @@ FIXTURES = {
     'blender_subframes': dict(fps=30, start=1, end=4, xsamples=3, gsamples=2, sh_open=-0.25, sh_close=0.25),
     'blender_still': dict(fps=25, start=5, end=5),
     'blender_return': dict(fps=24, start=1, end=9, motion='return'),
+    'blender_schemas': dict(fps=24, start=1, end=1, schemas=True),
 }
 
 if __name__ == '__main__':
