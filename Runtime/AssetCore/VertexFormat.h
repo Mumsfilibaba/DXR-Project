@@ -5,8 +5,23 @@
 #include "Core/Math/FormatStructs.h"
 #include "Core/Templates/Utility/BitCast.h"
 
+// A float's bits with -0 made +0: vertices weld on these, exactly, so that which vertices merge doesn't depend on a hash table's layout
+FORCEINLINE uint32 GetWeldBits(float Value)
+{
+    const uint32 Bits = BitCast<uint32>(Value);
+    return Bits == 0x80000000u ? 0u : Bits;
+}
+
+// +0 in place of -0, on the bits, since fast floating-point math drops an added zero
+FORCEINLINE FVector3 FoldNegativeZero(const FVector3& Vector)
+{
+    return FVector3(BitCast<float>(GetWeldBits(Vector.X)), BitCast<float>(GetWeldBits(Vector.Y)), BitCast<float>(GetWeldBits(Vector.Z)));
+}
+
 struct FSourceVertex
 {
+    static constexpr int32 NumWeldWords = 12;
+
     FSourceVertex()
         : Position()
         , Normal()
@@ -34,9 +49,32 @@ struct FSourceVertex
     {
     }
 
+    // The floats as welding compares and hashes them
+    void GetWeldWords(uint32 (&OutWords)[NumWeldWords]) const
+    {
+        const float Values[NumWeldWords] = { Position.X, Position.Y, Position.Z, Normal.X, Normal.Y, Normal.Z, Tangent.X, Tangent.Y, Tangent.Z, TangentSign, TexCoord.X, TexCoord.Y };
+        for (int32 Index = 0; Index < NumWeldWords; ++Index)
+        {
+            OutWords[Index] = GetWeldBits(Values[Index]);
+        }
+    }
+
+    // Exactly, with -0 and +0 alike, as the hash sees them: vectors' own == compares within a tolerance the hash can't
     bool operator==(const FSourceVertex& Other) const
     {
-        return Position == Other.Position && Normal == Other.Normal && Tangent == Other.Tangent && TangentSign == Other.TangentSign && TexCoord == Other.TexCoord;
+        uint32 Words[NumWeldWords];
+        uint32 OtherWords[NumWeldWords];
+        GetWeldWords(Words);
+        Other.GetWeldWords(OtherWords);
+        for (int32 Index = 0; Index < NumWeldWords; ++Index)
+        {
+            if (Words[Index] != OtherWords[Index])
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     bool operator!=(const FSourceVertex& Other) const
@@ -56,23 +94,17 @@ struct THash<FSourceVertex>
 {
     static uint64 GetHash(const FSourceVertex& Vertex)
     {
-        uint64 Result = THash<FVector3>::GetHash(Vertex.Position);
-        HashCombine<FVector3>(Result, Vertex.Normal);
-        HashCombine<FVector3>(Result, Vertex.Tangent);
-        HashCombine<float>(Result, Vertex.TangentSign);
-        HashCombine<FVector2>(Result, Vertex.TexCoord);
+        uint32 Words[FSourceVertex::NumWeldWords];
+        Vertex.GetWeldWords(Words);
+        uint64 Result = Words[0];
+        for (int32 Index = 1; Index < FSourceVertex::NumWeldWords; ++Index)
+        {
+            HashCombine<uint32>(Result, Words[Index]);
+        }
+
         return Result;
     }
 };
-
-// +0 in place of -0, as welding hashes a vertex's bits. Done on the bits, since fast floating-point math drops an added zero.
-FORCEINLINE FVector3 FoldNegativeZero(const FVector3& Vector)
-{
-    const uint32 X = BitCast<uint32>(Vector.X);
-    const uint32 Y = BitCast<uint32>(Vector.Y);
-    const uint32 Z = BitCast<uint32>(Vector.Z);
-    return FVector3(BitCast<float>(X == 0x80000000u ? 0u : X), BitCast<float>(Y == 0x80000000u ? 0u : Y), BitCast<float>(Z == 0x80000000u ? 0u : Z));
-}
 
 struct FVertexAttributes
 {

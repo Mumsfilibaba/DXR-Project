@@ -2,6 +2,7 @@
 #include "Core/Math/Math.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "AssetCore/ImportScene.h"
+#include "AssetCore/VertexWelder.h"
 
 #include <cmath>
 
@@ -242,9 +243,8 @@ FMeshData ImportScenes::MakeMesh(const FString& Name, const FGeometryCacheSource
         SubMesh.StartIndex    = static_cast<uint32>(Mesh.Indices.Size());
         SubMesh.MaterialIndex = Slot;
 
-        // Each slot welds its corners on its own, through a map that grows from empty: which near-equal vertices merge depends on its buckets
-        // (B22), so it isn't sized ahead
-        TMap<FSourceVertex, uint32> Welded;
+        // Each slot welds its corners on its own
+        FVertexWelder Welder;
         for (int32 Grouped = SlotStarts[Slot]; Grouped < SlotStarts[Slot + 1]; ++Grouped)
         {
             const int32 Triangle = SlotTriangles[Grouped];
@@ -260,16 +260,7 @@ FMeshData ImportScenes::MakeMesh(const FString& Name, const FGeometryCacheSource
                     Vertex.TexCoord = FVector2(Frame.UVs[Frame.UVIndices[Corner] * 2], Frame.UVs[Frame.UVIndices[Corner] * 2 + 1]);
                 }
 
-                if (const uint32* Existing = Welded.Find(Vertex))
-                {
-                    Mesh.Indices.Add(*Existing);
-                    continue;
-                }
-
-                const uint32 Index = static_cast<uint32>(Mesh.Vertices.Size());
-                Welded.Add(Vertex, Index);
-                Mesh.Vertices.Add(Vertex);
-                Mesh.Indices.Add(Index);
+                Mesh.Indices.Add(Welder.Weld(Mesh.Vertices, Vertex));
             }
         }
 

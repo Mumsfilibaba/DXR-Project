@@ -5,7 +5,7 @@
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Misc/OutputDeviceManager.h"
 #include "Core/Platform/PlatformFile.h"
-#include "AssetCore/VertexFormat.h"
+#include "AssetCore/VertexWelder.h"
 #include "AssetCore/ModelImporters/FBXImporter.h"
 #include "AssetCore/ModelAssetFactory.h"
 #include "SourceFormats/FBX.h"
@@ -524,12 +524,10 @@ private:
             }
         }
 
-        // Corners weld into vertices through a map that grows from empty: which near-equal vertices merge depends on its buckets (B22), so it
-        // isn't sized ahead
         FMeshData Data;
         Data.SubMeshes.Resize(NumPartitions);
         Data.Indices.Reserve(NumIndices);
-        TMap<FSourceVertex, uint32> UniqueVertices;
+        FVertexWelder Welder;
         for (int32 Partition = 0; Partition < NumPartitions; ++Partition)
         {
             FSubMesh& SubMesh = Data.SubMeshes[Partition];
@@ -573,19 +571,7 @@ private:
                             Vertex.TexCoord = FVector2(GetCornerComponent(Mesh, *UVElement, Corner, Polygon, 0), 1.0f - GetCornerComponent(Mesh, *UVElement, Corner, Polygon, 1));
                         }
 
-                        uint32 Unique = 0;
-                        if (const uint32* Existing = UniqueVertices.Find(Vertex))
-                        {
-                            Unique = *Existing;
-                        }
-                        else
-                        {
-                            Unique = static_cast<uint32>(Data.Vertices.Size());
-                            UniqueVertices.Add(Vertex, Unique);
-                            Data.Vertices.Add(Vertex);
-                        }
-
-                        Data.Indices.Add(Unique);
+                        Data.Indices.Add(Welder.Weld(Data.Vertices, Vertex));
                     }
                 }
             }
@@ -594,8 +580,8 @@ private:
             SubMesh.IndexCount  = Data.Indices.Size() - SubMesh.StartIndex;
         }
 
-        // The source mesh and the weld map aren't needed for the rest
-        UniqueVertices.Reset();
+        // The source mesh and the weld table aren't needed for the rest
+        Welder.Reset();
         Mesh = FFBXMesh();
         PartitionPolygons.Reset();
         PolygonMaterials.Reset();

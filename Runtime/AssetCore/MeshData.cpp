@@ -1,4 +1,5 @@
 #include "AssetCore/MeshData.h"
+#include "AssetCore/VertexWelder.h"
 #include "Core/Containers/Map.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Misc/OutputDeviceManager.h"
@@ -143,29 +144,23 @@ void FMeshData::Optimize(uint32 StartVertex)
     // Each vertex from StartVertex on merges into the first identical vertex, and the others keep their order
     const int32 VertexCount = Vertices.Size();
 
-    TMap<FSourceVertex, uint32> FirstVertex;
-    TArray<uint32>              Remap;
+    FVertexWelder  Welder;
+    TArray<uint32> Remap;
     Remap.Resize(VertexCount);
 
+    // A kept vertex is written to its place right after the welder records it there
     uint32 NumKept = 0;
     for (int32 Index = 0; Index < VertexCount; ++Index)
     {
         const FSourceVertex Vertex = Vertices[Index];
-        if (static_cast<uint32>(Index) >= StartVertex)
+        const uint32        First  = Welder.FindOrAdd(Vertices, Vertex, NumKept);
+        if (First != NumKept && static_cast<uint32>(Index) >= StartVertex)
         {
-            if (const uint32* Existing = FirstVertex.Find(Vertex))
-            {
-                Remap[Index] = *Existing;
-                continue;
-            }
+            Remap[Index] = First;
+            continue;
         }
 
         Remap[Index] = NumKept;
-        if (!FirstVertex.Find(Vertex))
-        {
-            FirstVertex.Add(Vertex, NumKept);
-        }
-
         Vertices[NumKept++] = Vertex;
     }
 

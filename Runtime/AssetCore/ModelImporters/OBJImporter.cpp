@@ -6,6 +6,7 @@
 #include "Core/Containers/StringConversion.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Misc/OutputDeviceManager.h"
+#include "AssetCore/VertexWelder.h"
 #include "AssetCore/ModelImporters/OBJImporter.h"
 
 #include <tiny_obj_loader.h>
@@ -171,7 +172,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
     }
 
     // Every object and group becomes a node with an identity transform, placing its own mesh
-    TMap<FSourceVertex, uint32> UniqueVertices;
+    FVertexWelder Welder;
 
     constexpr uint32 NumIndiciesPerTriangle  = 3;
     constexpr uint32 NumPositionsPerTriangle = 3;
@@ -188,7 +189,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         FMeshData   MeshData;
         FImportNode Node;
         MeshData.Indices.Reserve(IndexCount);
-        UniqueVertices.Clear();
+        Welder.Reset();
 
         // A corner without a normal of its own gets one from its face's smoothing group: the face's own in group 0, which is off, and in any
         // other the faces of that group around the same point, each weighted by its area
@@ -280,19 +281,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
                     Vertex.TexCoord = FVector2(Attributes.texcoords[TexCoordIndex + 0], 1.0f - Attributes.texcoords[TexCoordIndex + 1]);
                 }
 
-                uint32 VertexIndex;
-                if (uint32* ExistingIndex = UniqueVertices.Find(Vertex))
-                {
-                    VertexIndex = *ExistingIndex;
-                }
-                else
-                {
-                    VertexIndex = static_cast<uint32>(MeshData.Vertices.Size());
-                    UniqueVertices.Add(Vertex, VertexIndex);
-                    MeshData.Vertices.Add(Vertex);
-                }
-
-                MeshData.Indices.Add(VertexIndex);
+                MeshData.Indices.Add(Welder.Weld(MeshData.Vertices, Vertex));
             }
 
             // Set the number of vertices/indices for this partition
