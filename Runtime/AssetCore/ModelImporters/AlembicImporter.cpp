@@ -1,0 +1,1042 @@
+#include "Core/Containers/Map.h"
+#include "Core/Filesystem/File.h"
+#include "Core/Math/Math.h"
+#include "AssetCore/ModelAssetFactory.h"
+#include "AssetCore/ModelImporters/AlembicImporter.h"
+#include "AssetCore/ModelImporters/ImportTextureFiles.h"
+#include "AssetCore/ModelImporters/MaterialXMaterials.h"
+#include "SourceFormats/Alembic.h"
+#include "SourceFormats/AlembicSchemas.h"
+
+#include <cmath>
+#include <cstdlib>
+
+// Alembic scenes are Y-up and right-handed, in whatever units the writer used, with polygons wound clockwise seen from their front. The
+// import keeps Y up, scales to metres (Maya writes centimetres), mirrors into the engine's space as the other importers do, and winds
+// every triangle as the engine expects
+
+static constexpr int32  NurbsSegmentsPerSpan = 8;
+static constexpr double MayaMetersPerUnit    = 0.01;
+static constexpr int32  MaxDepth             = 256;
+
+static void AddWarningOnce(FImportScene& Scene, const FString& Warning)
+{
+    if (!Scene.Warnings.Contains(Warning))
+    {
+        Scene.Warnings.Add(Warning);
+    }
+}
+
+// The import's space: the source's units in metres, and the mirrors the import flags ask for, each of which turns the winding over
+struct FAlembicSpace
+{
+    double MetersPerUnit = 1.0;
+    bool   bMirrorZ      = false;
+    bool   bMirrorX      = false;
+
+    NODISCARD bool FlipsWinding() const
+    {
+        return bMirrorZ != bMirrorX;
+    }
+
+    void Convert(const float* In, float* Out, bool bScale) const
+    {
+        const double Scale = bScale ? MetersPerUnit : 1.0;
+        Out[0] = static_cast<float>(In[0] * Scale) * (bMirrorX ? -1.0f : 1.0f);
+        Out[1] = static_cast<float>(In[1] * Scale);
+        Out[2] = static_cast<float>(In[2] * Scale) * (bMirrorZ ? -1.0f : 1.0f);
+    }
+
+    NODISCARD FMatrix4 ConvertTransform(const FDoubleMatrix& Matrix) const
+    {
+        FMatrix4 Result = FMatrix4::Identity();
+        for (int32 Row = 0; Row < 4; ++Row)
+        {
+            for (int32 Column = 0; Column < 4; ++Column)
+            {
+                Result.M[Row][Column] = static_cast<float>(Matrix.M[Row][Column] * (Row == 3 && Column < 3 ? MetersPerUnit : 1.0));
+            }
+        }
+
+        if (bMirrorZ)
+        {
+            Result = ImportScenes::MirrorTransform(Result, 2);
+        }
+
+        if (bMirrorX)
+        {
+            Result = ImportScenes::MirrorTransform(Result, 0);
+        }
+
+        return Result;
+    }
+};
+
+// A surface at one sample in the source's space: points, faces as counts and corners, each corner's normal and UV by index into their
+// values, a slot per face, velocities per point, and whether the faces are wound clockwise, as polygon meshes are
+struct FAlembicSurface
+{
+    TArray<float> Positions;
+    TArray<int32> FaceCounts;
+    TArray<int32> FaceIndices;
+    TArray<int32> FaceSlots;
+    TArray<float> Normals;
+    TArray<int32> NormalIndices;
+    TArray<float> UVs;
+    TArray<int32> UVIndices;
+    TArray<float> Velocities;
+    bool          bClockwise = true;
+};
+
+// The corners of a parameter: its own indices, every corner, the corners' points, or their faces, as its scope says
+static TArray<int32> GetCornerIndices(const FAlembicFloatParam& Param, const TArray<int32>& FaceCounts, const TArray<int32>& FaceIndices)
+{
+    TArray<int32> Indices;
+    if (!Param.bPresent)
+    {
+        return Indices;
+    }
+
+    int32 Face  = 0;
+    int32 Start = 0;
+    for (int32 Corner = 0; Corner < FaceIndices.Size(); ++Corner)
+    {
+        while (Face < FaceCounts.Size() && Corner >= Start + FaceCounts[Face])
+        {
+            Start += FaceCounts[Face++];
+        }
+
+        int32 Index = Corner;
+        switch (Param.Scope)
+        {
+            case EAlembicGeometryScope::Vertex:
+            case EAlembicGeometryScope::Varying:  Index = FaceIndices[Corner]; break;
+            case EAlembicGeometryScope::Uniform:  Index = Face; break;
+            case EAlembicGeometryScope::Constant: Index = 0; break;
+            default:                              break;
+        }
+
+        Indices.Add(Param.bIndexed ? static_cast<int32>(Index < Param.Indices.Size() ? Param.Indices[Index] : 0) : Index);
+    }
+
+    // Indices past the values, as a parameter of too few values for its scope gives, leave the parameter out
+    const int32 NumValues = Param.Values.Size() / static_cast<int32>(Math::Max<uint32>(Param.Extent, 1));
+    for (int32 Index : Indices)
+    {
+        if (Index < 0 || Index >= NumValues)
+        {
+            return TArray<int32>();
+        }
+    }
+
+    return Indices;
+}
+
+// The triangles of a surface in the engine's winding, as the source corner of each triangle corner and the face of each triangle: a face
+// wound clockwise is turned counterclockwise, triangulated in its plane, and turned again when the space mirrors once
+static void TriangulateSurface(const FAlembicSurface& Surface, const FAlembicSpace& Space, TArray<int32>& OutCorners, TArray<int32>& OutFaces)
+{
+    OutCorners.Clear();
+    OutFaces.Clear();
+    TArray<double> Points;
+    for (float Value : Surface.Positions)
+    {
+        Points.Add(Value);
+    }
+
+    TArray<int32> Corners;
+    TArray<int32> FacePoints;
+    TArray<int32> Triangles;
+    int32         Start = 0;
+    for (int32 Face = 0; Face < Surface.FaceCounts.Size(); Start += Surface.FaceCounts[Face], ++Face)
+    {
+        const int32 Count = Surface.FaceCounts[Face];
+        Corners.Clear();
+        FacePoints.Clear();
+        for (int32 Corner = 0; Corner < Count; ++Corner)
+        {
+            const int32 Source = Surface.bClockwise && Corner > 0 ? Start + Count - Corner : Start + Corner;
+            Corners.Add(Source);
+            FacePoints.Add(Surface.FaceIndices[Source]);
+        }
+
+        Triangles.Clear();
+        ImportScenes::TriangulatePolygon(Points, FacePoints.Data(), Count, Triangles);
+        for (int32 Index = 0; Index + 2 < Triangles.Size(); Index += 3)
+        {
+            OutCorners.Add(Corners[Triangles[Index]]);
+            OutCorners.Add(Corners[Triangles[Index + (Space.FlipsWinding() ? 2 : 1)]]);
+            OutCorners.Add(Corners[Triangles[Index + (Space.FlipsWinding() ? 1 : 2)]]);
+            OutFaces.Add(Face);
+        }
+    }
+}
+
+// A frame in the engine's space from a surface and its triangles: points scaled and mirrored, one face per triangle, normals as written or
+// weighted by the triangles' areas around each point, UVs with V turned so 0 is the top, velocities scaled and mirrored
+static void BuildFrame(const FAlembicSurface& Surface, const TArray<int32>& Corners, const TArray<int32>& Faces, const FAlembicSpace& Space, double Time, FGeometryCacheSourceFrame& OutFrame)
+{
+    OutFrame = FGeometryCacheSourceFrame();
+    OutFrame.Time = Time;
+    OutFrame.Positions.Resize(Surface.Positions.Size());
+    for (int32 Point = 0; Point * 3 < Surface.Positions.Size(); ++Point)
+    {
+        Space.Convert(Surface.Positions.Data() + Point * 3, OutFrame.Positions.Data() + Point * 3, true);
+    }
+
+    for (int32 Triangle = 0; Triangle < Faces.Size(); ++Triangle)
+    {
+        OutFrame.FaceCounts.Add(3);
+        for (int32 Corner = 0; Corner < 3; ++Corner)
+        {
+            OutFrame.FaceIndices.Add(Surface.FaceIndices[Corners[Triangle * 3 + Corner]]);
+        }
+
+        if (!Surface.FaceSlots.IsEmpty())
+        {
+            OutFrame.FaceSlots.Add(Surface.FaceSlots[Faces[Triangle]]);
+        }
+    }
+
+    if (!Surface.NormalIndices.IsEmpty())
+    {
+        OutFrame.Normals.Resize(Surface.Normals.Size());
+        for (int32 Value = 0; Value * 3 < Surface.Normals.Size(); ++Value)
+        {
+            Space.Convert(Surface.Normals.Data() + Value * 3, OutFrame.Normals.Data() + Value * 3, false);
+        }
+
+        for (int32 Corner : Corners)
+        {
+            OutFrame.NormalIndices.Add(Surface.NormalIndices[Corner]);
+        }
+    }
+    else
+    {
+        // In the engine's space and winding, each triangle's cross product points out of its front
+        OutFrame.Normals.Resize(OutFrame.Positions.Size());
+        for (int32 Index = 0; Index + 2 < OutFrame.FaceIndices.Size(); Index += 3)
+        {
+            const float* A = OutFrame.Positions.Data() + OutFrame.FaceIndices[Index] * 3;
+            const float* B = OutFrame.Positions.Data() + OutFrame.FaceIndices[Index + 1] * 3;
+            const float* C = OutFrame.Positions.Data() + OutFrame.FaceIndices[Index + 2] * 3;
+            const float  Cross[3] = { (B[1] - A[1]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[1] - A[1]), (B[2] - A[2]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[2] - A[2]),
+                                      (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]) };
+            for (int32 Corner = 0; Corner < 3; ++Corner)
+            {
+                for (int32 Axis = 0; Axis < 3; ++Axis)
+                {
+                    OutFrame.Normals[OutFrame.FaceIndices[Index + Corner] * 3 + Axis] += Cross[Axis];
+                }
+            }
+        }
+
+        OutFrame.NormalIndices = OutFrame.FaceIndices;
+    }
+
+    if (!Surface.UVIndices.IsEmpty())
+    {
+        for (int32 Value = 0; Value * 2 < Surface.UVs.Size(); ++Value)
+        {
+            OutFrame.UVs.Add(Surface.UVs[Value * 2]);
+            OutFrame.UVs.Add(1.0f - Surface.UVs[Value * 2 + 1]);
+        }
+
+        for (int32 Corner : Corners)
+        {
+            OutFrame.UVIndices.Add(Surface.UVIndices[Corner]);
+        }
+    }
+
+    OutFrame.Velocities.Resize(Surface.Velocities.Size());
+    for (int32 Point = 0; Point * 3 < Surface.Velocities.Size(); ++Point)
+    {
+        Space.Convert(Surface.Velocities.Data() + Point * 3, OutFrame.Velocities.Data() + Point * 3, true);
+    }
+}
+
+// A frame as the engine's mesh: a submesh per slot, each with its own vertices welded where every attribute matches
+static FMeshData MakeMesh(const FString& Name, const FGeometryCacheSourceFrame& Frame, int32 NumSlots)
+{
+    FMeshData Mesh;
+    Mesh.Name = Name;
+    for (int32 Slot = 0; Slot < Math::Max(NumSlots, 1); ++Slot)
+    {
+        FSubMesh SubMesh;
+        SubMesh.BaseVertex    = static_cast<uint32>(Mesh.Vertices.Size());
+        SubMesh.StartIndex    = static_cast<uint32>(Mesh.Indices.Size());
+        SubMesh.MaterialIndex = Slot;
+
+        TMap<FSourceVertex, uint32> Welded;
+        for (int32 Triangle = 0; Triangle < Frame.FaceCounts.Size(); ++Triangle)
+        {
+            if ((Frame.FaceSlots.IsEmpty() ? 0 : Frame.FaceSlots[Triangle]) != Slot)
+            {
+                continue;
+            }
+
+            for (int32 Corner = Triangle * 3; Corner < Triangle * 3 + 3; ++Corner)
+            {
+                const float* Position = Frame.Positions.Data() + Frame.FaceIndices[Corner] * 3;
+                const float* Normal   = Frame.Normals.Data() + Frame.NormalIndices[Corner] * 3;
+                FSourceVertex Vertex;
+                Vertex.Position = FVector3(Position[0], Position[1], Position[2]);
+                Vertex.Normal   = FVector3(Normal[0], Normal[1], Normal[2]).GetNormalized();
+                if (!Frame.UVIndices.IsEmpty())
+                {
+                    Vertex.TexCoord = FVector2(Frame.UVs[Frame.UVIndices[Corner] * 2], Frame.UVs[Frame.UVIndices[Corner] * 2 + 1]);
+                }
+
+                if (const uint32* Existing = Welded.Find(Vertex))
+                {
+                    Mesh.Indices.Add(*Existing);
+                    continue;
+                }
+
+                const uint32 Index = static_cast<uint32>(Mesh.Vertices.Size());
+                Welded.Add(Vertex, Index);
+                Mesh.Vertices.Add(Vertex);
+                Mesh.Indices.Add(Index);
+            }
+        }
+
+        SubMesh.VertexCount = static_cast<uint32>(Mesh.Vertices.Size()) - SubMesh.BaseVertex;
+        SubMesh.IndexCount  = static_cast<uint32>(Mesh.Indices.Size()) - SubMesh.StartIndex;
+        if (SubMesh.IndexCount > 0)
+        {
+            Mesh.SubMeshes.Add(SubMesh);
+        }
+    }
+
+    Mesh.CalculateTangents();
+    return Mesh;
+}
+
+// A geometry object's surface at a sample, in the source's space: a polygon mesh, a SubD refined or as its cage, or a NURBS patch
+// tessellated, with a slot for each face
+static bool ReadSurface(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, const FModelImportOptions& Options, const TArray<int32>& FaceSlots,
+                        FAlembicSurface& OutSurface, TArray<FString>& OutWarnings, FString& OutError)
+{
+    OutSurface = FAlembicSurface();
+    switch (AlembicSchemas::GetSchema(Archive, Object))
+    {
+        case EAlembicSchema::PolyMesh:
+        {
+            FAlembicPolyMesh Mesh;
+            if (!AlembicSchemas::ReadPolyMesh(Archive, Object, Selector, Mesh, OutError))
+            {
+                return false;
+            }
+
+            OutSurface.Positions     = ::Move(Mesh.Positions);
+            OutSurface.FaceCounts    = ::Move(Mesh.FaceCounts);
+            OutSurface.FaceIndices   = ::Move(Mesh.FaceIndices);
+            OutSurface.NormalIndices = Mesh.Normals.Extent == 3 ? GetCornerIndices(Mesh.Normals, OutSurface.FaceCounts, OutSurface.FaceIndices) : TArray<int32>();
+            OutSurface.Normals       = ::Move(Mesh.Normals.Values);
+            OutSurface.UVIndices     = Mesh.UVs.Extent == 2 ? GetCornerIndices(Mesh.UVs, OutSurface.FaceCounts, OutSurface.FaceIndices) : TArray<int32>();
+            OutSurface.UVs           = ::Move(Mesh.UVs.Values);
+            OutSurface.Velocities    = ::Move(Mesh.Velocities);
+            OutSurface.FaceSlots     = FaceSlots;
+            return true;
+        }
+
+        case EAlembicSchema::SubD:
+        {
+            FAlembicSubD SubD;
+            if (!AlembicSchemas::ReadSubD(Archive, Object, Selector, SubD, OutError))
+            {
+                return false;
+            }
+
+            if (Options.bSubdivisionCages)
+            {
+                OutSurface.UVIndices   = SubD.UVs.Extent == 2 ? GetCornerIndices(SubD.UVs, SubD.FaceCounts, SubD.FaceIndices) : TArray<int32>();
+                OutSurface.UVs         = ::Move(SubD.UVs.Values);
+                OutSurface.Positions   = ::Move(SubD.Positions);
+                OutSurface.FaceCounts  = ::Move(SubD.FaceCounts);
+                OutSurface.FaceIndices = ::Move(SubD.FaceIndices);
+                OutSurface.Velocities  = ::Move(SubD.Velocities);
+                OutSurface.FaceSlots   = FaceSlots;
+                return true;
+            }
+
+            FAlembicSurfaceMesh Refined;
+            if (!AlembicSchemas::RefineSubD(SubD, Math::Max(Options.SubdivisionLevel, 0), Refined, OutError))
+            {
+                return false;
+            }
+
+            OutWarnings.Append(Refined.Warnings);
+            OutSurface.Positions   = ::Move(Refined.Positions);
+            OutSurface.FaceCounts  = ::Move(Refined.FaceCounts);
+            OutSurface.FaceIndices = ::Move(Refined.FaceIndices);
+            OutSurface.UVs         = ::Move(Refined.UVs);
+            for (int32 Corner = 0; !OutSurface.UVs.IsEmpty() && Corner < OutSurface.FaceIndices.Size(); ++Corner)
+            {
+                OutSurface.UVIndices.Add(Corner);
+            }
+
+            for (int32 Face = 0; !FaceSlots.IsEmpty() && Face < Refined.BaseFaces.Size(); ++Face)
+            {
+                OutSurface.FaceSlots.Add(FaceSlots[Refined.BaseFaces[Face]]);
+            }
+
+            return true;
+        }
+
+        default:
+        {
+            FAlembicNuPatch     Patch;
+            FAlembicSurfaceMesh Tessellated;
+            if (!AlembicSchemas::ReadNuPatch(Archive, Object, Selector, Patch, OutError) || !AlembicSchemas::TessellateNuPatch(Patch, NurbsSegmentsPerSpan, Tessellated, OutError))
+            {
+                return false;
+            }
+
+            // Tessellated triangles face along the surface's normals already
+            OutWarnings.Append(Tessellated.Warnings);
+            OutSurface.bClockwise  = false;
+            OutSurface.Positions   = ::Move(Tessellated.Positions);
+            OutSurface.FaceCounts  = ::Move(Tessellated.FaceCounts);
+            OutSurface.FaceIndices = ::Move(Tessellated.FaceIndices);
+            OutSurface.Normals     = ::Move(Tessellated.Normals);
+            OutSurface.UVs         = ::Move(Tessellated.UVs);
+            for (int32 Corner = 0; Corner < OutSurface.FaceIndices.Size(); ++Corner)
+            {
+                OutSurface.NormalIndices.Add(Corner);
+                OutSurface.UVIndices.Add(Corner);
+            }
+
+            return true;
+        }
+    }
+}
+
+// A deforming mesh's frames for its geometry cache, read from the archive when the factory writes the cache; a cache of one topology keeps
+// the first frame's triangles for every frame, as its faces don't change
+class FAlembicFrameSource final : public IGeometryCacheFrameSource
+{
+public:
+    FAlembicFrameSource(const TSharedPtr<FAlembicArchive>& InArchive, int32 InObject, const FModelImportOptions& InOptions, const FAlembicSpace& InSpace, const TArray<int32>& InFaceSlots,
+                        const TArray<double>& InTimes, bool bInConstantTopology)
+        : Archive(InArchive)
+        , Object(InObject)
+        , Options(InOptions)
+        , Space(InSpace)
+        , FaceSlots(InFaceSlots)
+        , Times(InTimes)
+        , bConstantTopology(bInConstantTopology)
+    {
+    }
+
+    virtual bool ReadFrame(int32 Index, FGeometryCacheSourceFrame& OutFrame, FString& OutError) override
+    {
+        FAlembicSurface Surface;
+        TArray<FString> Warnings;
+        if (Index < 0 || Index >= Times.Size() ||
+            !ReadSurface(*Archive, Object, FAlembicSampleSelector::AtTime(Times[Index], EAlembicSampleSelect::Near), Options, FaceSlots, Surface, Warnings, OutError))
+        {
+            OutError = OutError.IsEmpty() ? FString::Printf(TEXT("there's no frame %d"), Index) : OutError;
+            return false;
+        }
+
+        if (!bConstantTopology || Corners.IsEmpty())
+        {
+            TriangulateSurface(Surface, Space, Corners, Faces);
+        }
+
+        BuildFrame(Surface, Corners, Faces, Space, Times[Index], OutFrame);
+        return true;
+    }
+
+private:
+    TSharedPtr<FAlembicArchive> Archive;
+    int32                       Object;
+    FModelImportOptions         Options;
+    FAlembicSpace               Space;
+    TArray<int32>               FaceSlots;
+    TArray<double>              Times;
+    bool                        bConstantTopology;
+    TArray<int32>               Corners;
+    TArray<int32>               Faces;
+};
+
+// Textures a material names, found relative to the archive
+class FAlembicMaterialTextures final : public IMaterialXTextures
+{
+public:
+    FAlembicMaterialTextures(FImportScene& InScene, const FString& InFolder)
+        : Scene(InScene)
+        , Folder(InFolder)
+        , TextureFiles(InScene)
+    {
+    }
+
+    virtual int32 AddTexture(FImportMaterial& Material, EMaterialTexture::Type Slot, const FString& Path, bool bLinear) override
+    {
+        return TextureFiles.AddMaterialTexture(Material, Slot, File::IsAbsolutePath(Path) ? Path : File::CombinePath(Folder, Path), bLinear);
+    }
+
+    virtual void AddWarning(const FString& Warning) override
+    {
+        AddWarningOnce(Scene, Warning);
+    }
+
+private:
+    FImportScene&       Scene;
+    FString             Folder;
+    FImportTextureFiles TextureFiles;
+};
+
+class FAlembicConverter
+{
+public:
+    FAlembicConverter(const TSharedPtr<FAlembicArchive>& InArchive, const FString& InFilename, const FModelImportOptions& InOptions, FImportScene& InScene)
+        : Archive(InArchive)
+        , Filename(InFilename)
+        , Options(InOptions)
+        , Scene(InScene)
+        , Textures(InScene, File::GetDirectoryOf(InFilename))
+    {
+    }
+
+    void Convert()
+    {
+        // Maya writes its working units, centimetres by default, and records itself as the application; other writers work in metres
+        const FAlembicArchiveInfo Info = Archive->GetInfo();
+        if (Info.Application.Contains(TEXT("Maya")))
+        {
+            Space.MetersPerUnit = MayaMetersPerUnit;
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' was written by %s, whose Alembic files are in centimetres, so it's scaled to metres"), *Filename, *Info.Application));
+        }
+
+        Space.bMirrorZ = (Options.Flags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None;
+        Space.bMirrorX = (Options.Flags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None;
+        if (!Archive->GetStartAndEndTime(StartTime, EndTime))
+        {
+            StartTime = 0.0;
+            EndTime   = 0.0;
+        }
+
+        Selector = FAlembicSampleSelector::AtTime(StartTime, EAlembicSampleSelect::Near);
+        for (const FString& Warning : Archive->GetWarnings())
+        {
+            AddWarningOnce(Scene, Warning);
+        }
+
+        MeshOfObject.Reset(Archive->GetNumObjects(), -1);
+        for (int32 Child : Archive->GetObjectAt(0).Children)
+        {
+            ConvertObject(Child, Child, -1, 0);
+        }
+
+        Summarize();
+    }
+
+private:
+    // An object and its children as nodes under Parent; Object is where the node stands in the hierarchy and Source what it reads, which
+    // differ for an instance
+    void ConvertObject(int32 Object, int32 Source, int32 Parent, int32 Depth)
+    {
+        if (Depth > MaxDepth)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' nests deeper than %d objects, as instances of their own ancestors do, so what's below is left out"), *Archive->GetObjectAt(Object).FullName, MaxDepth));
+            return;
+        }
+
+        Source = AlembicSchemas::ResolveInstance(*Archive, Source);
+        const EAlembicSchema Schema = AlembicSchemas::GetSchema(*Archive, Source);
+        if (Schema == EAlembicSchema::FaceSet || Schema == EAlembicSchema::Material || Schema == EAlembicSchema::Collections)
+        {
+            return;
+        }
+
+        if ((Options.Flags & EMeshImportFlags::KeepInvisible) == EMeshImportFlags::None && AlembicSchemas::GetVisibility(*Archive, Object, Selector) == EAlembicVisibility::Hidden)
+        {
+            ++NumHidden;
+            return;
+        }
+
+        const int32 NodeIndex = Scene.Nodes.Size();
+        FImportNode& Node = Scene.Nodes.Emplace();
+        Node.Name   = Archive->GetObjectAt(Object).Name;
+        Node.Parent = Parent;
+        FString Error;
+        switch (Schema)
+        {
+            case EAlembicSchema::Xform:
+            {
+                FAlembicXform Xform;
+                if (AlembicSchemas::ReadXform(*Archive, Source, Selector, Xform, Error))
+                {
+                    Scene.Nodes[NodeIndex].LocalTransform = Space.ConvertTransform(Xform.Matrix);
+                    const int32 Compound = AlembicSchemas::GetSchemaCompound(*Archive, Source);
+                    if (!AlembicSchemas::IsConstant(*Archive, Archive->FindProperty(Compound, FString(TEXT(".vals")))) ||
+                        !AlembicSchemas::IsConstant(*Archive, Archive->FindProperty(Compound, FString(TEXT(".inherits")))))
+                    {
+                        AnimatedNodes.Add(NodeIndex);
+                    }
+
+                    if (!Xform.bInherits)
+                    {
+                        AddWarningOnce(Scene, FString::Printf(TEXT("'%s' doesn't inherit its parent's transform, which the import keeps it under anyway"), *Archive->GetObjectAt(Object).FullName));
+                    }
+                }
+                else
+                {
+                    AddWarningOnce(Scene, FString::Printf(TEXT("'%s''s transform can't be read, so it's left in place: %s"), *Archive->GetObjectAt(Object).FullName, *Error));
+                }
+
+                break;
+            }
+
+            case EAlembicSchema::PolyMesh:
+            case EAlembicSchema::SubD:
+            case EAlembicSchema::NuPatch:
+            {
+                ConvertGeometry(Source, NodeIndex);
+                break;
+            }
+
+            case EAlembicSchema::Camera:
+            {
+                FAlembicCamera Camera;
+                if (AlembicSchemas::ReadCamera(*Archive, Source, Selector, Camera, Error) && Camera.FocalLength > 0.0 && Camera.VerticalAperture > 0.0)
+                {
+                    FImportCamera& Imported = Scene.Cameras.Emplace();
+                    Imported.Name        = Archive->GetObjectAt(Object).Name;
+                    Imported.VerticalFov = static_cast<float>(2.0 * std::atan(Camera.VerticalAperture * 10.0 * 0.5 / Camera.FocalLength));
+                    Imported.AspectRatio = static_cast<float>(Camera.HorizontalAperture / Camera.VerticalAperture);
+                    Imported.NearPlane   = static_cast<float>(Camera.NearClippingPlane * Space.MetersPerUnit);
+                    Imported.FarPlane    = static_cast<float>(Camera.FarClippingPlane * Space.MetersPerUnit);
+                    Scene.Nodes[NodeIndex].Camera = Scene.Cameras.Size() - 1;
+                }
+                else
+                {
+                    AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is a camera that can't be read, so it's left out: %s"), *Archive->GetObjectAt(Object).FullName, *Error));
+                }
+
+                break;
+            }
+
+            case EAlembicSchema::Curves: ++NumCurves; break;
+            case EAlembicSchema::Points: ++NumPoints; break;
+            case EAlembicSchema::Light:  ++NumLights; break;
+            default:                     break;
+        }
+
+        // An instance of an object with children places them too, under itself
+        const int32 Children = Object != Source ? Source : Object;
+        for (int32 Child : Archive->GetObjectAt(Children).Children)
+        {
+            ConvertObject(Child, Child, NodeIndex, Depth + 1);
+        }
+    }
+
+    // A geometry object's mesh at the first sample, made once and placed by every node of it, and a geometry cache when its points change
+    void ConvertGeometry(int32 Object, int32 NodeIndex)
+    {
+        if (MeshOfObject[Object] >= 0)
+        {
+            Scene.Nodes[NodeIndex].Mesh          = MeshOfObject[Object];
+            Scene.Nodes[NodeIndex].Materials     = MaterialsOfMesh[MeshOfObject[Object]];
+            Scene.Nodes[NodeIndex].GeometryCache = CacheOfMesh[MeshOfObject[Object]];
+            return;
+        }
+
+        const FString& Path = Archive->GetObjectAt(Object).FullName;
+        TArray<int32>   FaceSlots;
+        TArray<FString> SlotNames;
+        TArray<int32>   SlotObjects;
+        ReadSlots(Object, FaceSlots, SlotNames, SlotObjects);
+
+        FAlembicSurface Surface;
+        TArray<FString> Warnings;
+        FString         Error;
+        if (!ReadSurface(*Archive, Object, Selector, Options, FaceSlots, Surface, Warnings, Error))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' can't be read, so it's left out: %s"), *Path, *Error));
+            return;
+        }
+
+        for (const FString& Warning : Warnings)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s': %s"), *Path, *Warning));
+        }
+
+        TArray<int32>             Corners;
+        TArray<int32>             Faces;
+        FGeometryCacheSourceFrame Frame;
+        TriangulateSurface(Surface, Space, Corners, Faces);
+        BuildFrame(Surface, Corners, Faces, Space, StartTime, Frame);
+        if (Faces.IsEmpty())
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has no faces of three or more corners, so it's left out"), *Path));
+            return;
+        }
+
+        const int32 MeshIndex = Scene.Meshes.Size();
+        Scene.Meshes.Add(MakeMesh(Archive->GetObjectAt(Object).Name, Frame, SlotNames.Size()));
+
+        TArray<int32> Materials;
+        for (int32 Slot = 0; Slot < SlotNames.Size(); ++Slot)
+        {
+            Materials.Add(GetMaterial(SlotObjects[Slot], SlotNames[Slot]));
+        }
+
+        MeshOfObject[Object] = MeshIndex;
+        MaterialsOfMesh.Add(Materials);
+        CacheOfMesh.Add(-1);
+        Scene.Nodes[NodeIndex].Mesh      = MeshIndex;
+        Scene.Nodes[NodeIndex].Materials = Materials;
+
+        // Points that change over time make a geometry cache of every sample of them, its frames read when the factory writes it
+        const int32 Compound = AlembicSchemas::GetSchemaCompound(*Archive, Object);
+        const int32 Points   = Archive->FindProperty(Compound, FString(TEXT("P")));
+        if (AlembicSchemas::IsConstant(*Archive, Points))
+        {
+            return;
+        }
+
+        const FAlembicProperty&     Property = Archive->GetProperty(Points);
+        const FAlembicTimeSampling& Sampling = Archive->GetTimeSampling(Property.TimeSampling);
+        TArray<double> Times;
+        for (uint32 Sample = 0; Sample < Property.NumSamples; ++Sample)
+        {
+            Times.Add(Sampling.GetSampleTime(Sample));
+        }
+
+        FImportGeometryCache& Cache = Scene.GeometryCaches.Emplace();
+        Cache.Name                    = Archive->GetObjectAt(Object).Name;
+        Cache.Desc.NumFrames          = static_cast<uint32>(Times.Size());
+        Cache.Desc.bConstantTopology  = IsTopologyConstant(Object, Compound);
+        Cache.Desc.bNormals           = true;
+        Cache.Desc.bUVs               = !Frame.UVIndices.IsEmpty();
+        Cache.Desc.bVelocities        = !Frame.Velocities.IsEmpty();
+        for (int32 Material : Materials)
+        {
+            Cache.Desc.SlotNames.Add(Material >= 0 ? Scene.Materials[Material].Name : FString());
+        }
+
+        Cache.Source = MakeSharedPtr<FAlembicFrameSource>(Archive, Object, Options, Space, FaceSlots, Times, Cache.Desc.bConstantTopology);
+        CacheOfMesh[MeshIndex]                   = Scene.GeometryCaches.Size() - 1;
+        Scene.Nodes[NodeIndex].GeometryCache     = CacheOfMesh[MeshIndex];
+        ++NumCaches;
+    }
+
+    // Whether a deforming mesh's faces stay the same: Alembic's own judgement for meshes and SubDs, and for patches whether everything but
+    // the points stays
+    bool IsTopologyConstant(int32 Object, int32 Compound) const
+    {
+        if (AlembicSchemas::GetSchema(*Archive, Object) != EAlembicSchema::NuPatch)
+        {
+            return AlembicSchemas::GetTopologyVariance(*Archive, Object) != EAlembicTopologyVariance::Heterogeneous;
+        }
+
+        for (int32 Child : Archive->GetProperty(Compound).Children)
+        {
+            const FString& Name = Archive->GetProperty(Child).Name;
+            if (Name != TEXT("P") && Name != TEXT("N") && Name != TEXT("uv") && Name != TEXT(".velocities") && Name != TEXT(".selfBnds") && !AlembicSchemas::IsConstant(*Archive, Child))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // A mesh's slots: one per face set, in the order written, and one named after the mesh for faces in none, or for every face of a mesh
+    // without face sets
+    void ReadSlots(int32 Object, TArray<int32>& OutFaceSlots, TArray<FString>& OutNames, TArray<int32>& OutObjects)
+    {
+        OutFaceSlots.Clear();
+        OutNames.Clear();
+        OutObjects.Clear();
+        TArray<FAlembicFaceSet> FaceSets;
+        FString                 Error;
+        int32                   NumFaces = 0;
+        const int32 Counts = Archive->FindProperty(AlembicSchemas::GetSchemaCompound(*Archive, Object), FString(TEXT(".faceCounts")));
+        if (Counts >= 0 && Archive->GetProperty(Counts).NumSamples > 0)
+        {
+            TArray<uint64> Dimensions;
+            TArray<int32>  Values;
+            if (Archive->ReadValues(Counts, AlembicSchemas::GetSample(*Archive, Counts, Selector), Values, Dimensions, Error))
+            {
+                NumFaces = Values.Size();
+            }
+        }
+
+        if (!AlembicSchemas::ReadFaceSets(*Archive, Object, Selector, FaceSets, Error) || FaceSets.IsEmpty() || NumFaces == 0)
+        {
+            OutNames.Add(Archive->GetObjectAt(Object).Name);
+            OutObjects.Add(Object);
+            return;
+        }
+
+        OutFaceSlots.Reset(NumFaces, -1);
+        for (int32 Set = 0; Set < FaceSets.Size(); ++Set)
+        {
+            OutNames.Add(FaceSets[Set].Name);
+            OutObjects.Add(FaceSets[Set].Object);
+            for (int32 Face : FaceSets[Set].Faces)
+            {
+                if (Face >= 0 && Face < NumFaces && OutFaceSlots[Face] < 0)
+                {
+                    OutFaceSlots[Face] = Set;
+                }
+            }
+        }
+
+        if (OutFaceSlots.Contains(-1))
+        {
+            OutNames.Add(Archive->GetObjectAt(Object).Name);
+            OutObjects.Add(Object);
+            for (int32& Slot : OutFaceSlots)
+            {
+                Slot = Slot < 0 ? FaceSets.Size() : Slot;
+            }
+        }
+    }
+
+    // A slot's material: the Alembic material assigned to its face set or mesh, or to the nearest object above with one, mapped when its
+    // surface shader is one MaterialX knows; else a default material named after the slot
+    int32 GetMaterial(int32 Object, const FString& SlotName)
+    {
+        FAlembicMaterial Material;
+        FString          Error;
+        for (int32 Current = Object; Current > 0; Current = Archive->GetObjectAt(Current).Parent)
+        {
+            if (AlembicSchemas::ReadObjectMaterial(*Archive, Current, Material, Error) && !Material.Compounds.IsEmpty())
+            {
+                break;
+            }
+        }
+
+        // Materials are shared by what they're made of, or by name when they're defaults
+        const FString Key = Material.Compounds.IsEmpty() ? TEXT("name:") + SlotName : FString::Printf(TEXT("compound:%d"), Material.Compounds[0]);
+        if (const int32* Existing = MaterialByKey.Find(Key))
+        {
+            return *Existing;
+        }
+
+        FImportMaterial Imported;
+        Imported.Name = SlotName;
+        if (!Material.Compounds.IsEmpty())
+        {
+            const int32 Compound = Material.Compounds[0];
+            const int32 Owner    = Archive->GetProperty(Compound).Object;
+            Imported.Name = Archive->GetProperty(Compound).Name == TEXT(".material") && AlembicSchemas::GetSchema(*Archive, Owner) == EAlembicSchema::Material ? Archive->GetObjectAt(Owner).Name : SlotName;
+            ConvertMaterial(Material, Imported);
+        }
+
+        const int32 Index = Scene.Materials.Size();
+        Scene.Materials.Add(Imported);
+        MaterialByKey.Add(Key, Index);
+        return Index;
+    }
+
+    // A material's surface shader through MaterialX's node of the same name: a shader of a surface type, or the node a network's surface
+    // terminal is, with its parameters as the node's inputs; connected inputs aren't followed
+    void ConvertMaterial(const FAlembicMaterial& Material, FImportMaterial& OutMaterial)
+    {
+        FString                   LibraryError;
+        const FMaterialXDocument* Library = FMaterialXMaterialConverter::GetStandardLibrary(&LibraryError);
+        if (!Library)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("MaterialX's libraries can't be read, so '%s' keeps the import's defaults: %s"), *OutMaterial.Name, *LibraryError));
+            return;
+        }
+
+        const auto FindDefinition = [Library](const FString& Name) -> const FMaterialXElement*
+        {
+            return Library->GetRoot().GetChildOfClass(EMaterialXElementClass::NodeDef, TEXT("ND_") + Name + TEXT("_surfaceshader"));
+        };
+
+        FString                 ShaderName;
+        const TArray<int32>*    Parameters = nullptr;
+        const FMaterialXElement* Definition = nullptr;
+        for (const FAlembicShader& Shader : Material.Shaders)
+        {
+            if (!Definition && Shader.ShaderType == TEXT("surface") && (Definition = FindDefinition(Shader.Name)) != nullptr)
+            {
+                ShaderName = Shader.Name;
+                Parameters = &Shader.Parameters;
+            }
+        }
+
+        for (int32 Terminal = 0; !Definition && Terminal < Material.Terminals.Size(); ++Terminal)
+        {
+            if (!Material.Terminals[Terminal].EndsWith(TEXT(".surface")))
+            {
+                continue;
+            }
+
+            for (const FAlembicMaterialNode& Node : Material.Nodes)
+            {
+                if (!Definition && Node.Name == Material.TerminalNodes[Terminal] && (Definition = FindDefinition(Node.Type)) != nullptr)
+                {
+                    ShaderName = Node.Type;
+                    Parameters = &Node.Parameters;
+                    if (!Node.Inputs.IsEmpty())
+                    {
+                        AddWarningOnce(Scene, FString::Printf(TEXT("'%s''s %s has %d connected inputs, which the import doesn't follow, so they keep their values"), *OutMaterial.Name, *Node.Type, Node.Inputs.Size()));
+                    }
+                }
+            }
+        }
+
+        if (!Definition)
+        {
+            const FString First = Material.Shaders.IsEmpty() ? FString(TEXT("no surface shader")) : Material.Shaders[0].Target + TEXT(" ") + Material.Shaders[0].Name;
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' uses %s, which the import doesn't read, so it keeps the import's defaults"), *OutMaterial.Name, *First));
+            return;
+        }
+
+        FMaterialXDocument Document;
+        Document.SetDataLibrary(Library);
+        FMaterialXElement& Root = Document.GetRoot();
+        FMaterialXElement* Node = Root.AddChildOfCategory(Definition->GetAttribute(TEXT("node")), Root.CreateValidChildName(ShaderName));
+        Node->SetAttribute(TEXT("type"), Definition->GetType());
+        Node->SetAttribute(TEXT("nodedef"), TEXT("ND_") + ShaderName + TEXT("_surfaceshader"));
+        for (int32 Parameter : *Parameters)
+        {
+            const FString&           Name  = Archive->GetProperty(Parameter).Name;
+            const FMaterialXElement* Input = Definition->GetActiveInput(Name);
+            FString                  Value;
+            if (Input && FormatValue(Parameter, Value))
+            {
+                FMaterialXElement* Added = Node->AddChildOfClass(EMaterialXElementClass::Input, Name);
+                Added->SetAttribute(TEXT("type"), Input->GetType());
+                Added->SetAttribute(TEXT("value"), Value);
+            }
+        }
+
+        FMaterialXMaterialConverter Converter(Textures);
+        FMaterialXCoordinates       Coordinates;
+        Converter.Convert(*Node, OutMaterial, Coordinates);
+    }
+
+    // A parameter's first sample as MaterialX writes a value: numbers joined by ", ", bools as true or false, a string as it is
+    bool FormatValue(int32 Property, FString& OutValue) const
+    {
+        const FAlembicProperty& Header = Archive->GetProperty(Property);
+        TArray<uint64>          Dimensions;
+        FString                 Error;
+        if (Header.Type == EAlembicPropertyType::Compound || Header.NumSamples == 0)
+        {
+            return false;
+        }
+
+        if (Header.DataType == EAlembicDataType::String || Header.DataType == EAlembicDataType::WideString)
+        {
+            TArray<FString> Strings;
+            if (!Archive->ReadStrings(Property, 0, Strings, Dimensions, Error) || Strings.IsEmpty())
+            {
+                return false;
+            }
+
+            OutValue = Strings[0];
+            return true;
+        }
+
+        TArray<double> Values;
+        if (!Archive->ReadValues(Property, 0, Values, Dimensions, Error) || Values.IsEmpty())
+        {
+            return false;
+        }
+
+        OutValue = FString();
+        for (int32 Index = 0; Index < Values.Size(); ++Index)
+        {
+            OutValue += Index > 0 ? TEXT(", ") : TEXT("");
+            OutValue += Header.DataType == EAlembicDataType::Bool ? FString(Values[Index] != 0.0 ? TEXT("true") : TEXT("false")) : FString::Printf(TEXT("%.9g"), Values[Index]);
+        }
+
+        return true;
+    }
+
+    void Summarize()
+    {
+        if (NumCurves > 0 || NumPoints > 0)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has %d curves and %d point clouds, which the engine can't draw yet, so they're left out"), *Filename, NumCurves, NumPoints));
+        }
+
+        if (NumLights > 0)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has %d lights, which Alembic keeps only as cameras, so they're left out"), *Filename, NumLights));
+        }
+
+        if (NumHidden > 0)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has %d hidden objects, which are left out"), *Filename, NumHidden));
+        }
+
+        if (NumCaches > 0)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has %d meshes whose points change over time, imported as geometry caches of every frame with their first frame placed"), *Filename, NumCaches));
+        }
+
+        if (!AnimatedNodes.IsEmpty())
+        {
+            FImportAnimation& Animation = Scene.Animations.Emplace();
+            Animation.Name      = File::ExtractFilenameWithoutExtension(Filename);
+            Animation.StartTime = StartTime;
+            Animation.EndTime   = EndTime;
+            for (int32 Node : AnimatedNodes)
+            {
+                Animation.AnimatedNodes.Add(FModelAssetFactory::GetNodePath(Scene, Node));
+            }
+
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' animates %d transforms, imported as a stub animation that names them, each placed at the first frame"), *Filename, AnimatedNodes.Size()));
+        }
+    }
+
+    TSharedPtr<FAlembicArchive> Archive;
+    FString                     Filename;
+    FModelImportOptions         Options;
+    FImportScene&               Scene;
+    FAlembicMaterialTextures    Textures;
+    FAlembicSpace               Space;
+    FAlembicSampleSelector      Selector;
+    double                      StartTime = 0.0;
+    double                      EndTime   = 0.0;
+    TArray<int32>               MeshOfObject;
+    TArray<TArray<int32>>       MaterialsOfMesh;
+    TArray<int32>               CacheOfMesh;
+    TMap<FString, int32>        MaterialByKey;
+    TArray<int32>               AnimatedNodes;
+    int32                       NumCurves = 0;
+    int32                       NumPoints = 0;
+    int32                       NumLights = 0;
+    int32                       NumHidden = 0;
+    int32                       NumCaches = 0;
+};
+
+bool FAlembicImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError)
+{
+    FModelImportOptions Options;
+    Options.Flags = Flags;
+    return ImportFromFile(InFilename, Options, OutScene, OutError);
+}
+
+bool FAlembicImporter::ImportFromFile(const FStringView& InFilename, const FModelImportOptions& Options, FImportScene& OutScene, FString& OutError)
+{
+    const FString               Filename = File::NormalizePath(FString(InFilename));
+    TSharedPtr<FAlembicArchive> Archive  = MakeSharedPtr<FAlembicArchive>();
+    FString                     Error;
+    if (!Archive->Open(Filename, Error))
+    {
+        OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Filename, *Error);
+        return false;
+    }
+
+    FAlembicConverter Converter(Archive, Filename, Options, OutScene);
+    Converter.Convert();
+    return true;
+}
+
+bool FAlembicImporter::MatchExtenstion(const FStringView& FileName)
+{
+    return File::ExtractExtension(FString(FileName)).Equals(TEXT(".abc"), EStringCaseType::NoCase);
+}

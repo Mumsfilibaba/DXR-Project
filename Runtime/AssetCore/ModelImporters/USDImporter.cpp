@@ -2009,105 +2009,6 @@ private:
         return Element >= 0 && Element < Primvar.Count ? Element : -1;
     }
 
-    // A face's corners as triangles: a fan for triangles and quads, and ear clipping in the face's plane for larger ones
-    static void Triangulate(const TArray<double>& Points, const int32* FacePoints, int32 NumCorners, TArray<int32>& OutCorners)
-    {
-        if (NumCorners <= 4)
-        {
-            for (int32 Corner = 1; Corner + 1 < NumCorners; ++Corner)
-            {
-                OutCorners.Add(0);
-                OutCorners.Add(Corner);
-                OutCorners.Add(Corner + 1);
-            }
-
-            return;
-        }
-
-        // Newell's normal picks the plane to project onto
-        double Normal[3] = {};
-        for (int32 Corner = 0; Corner < NumCorners; ++Corner)
-        {
-            const double* Current = &Points[FacePoints[Corner] * 3];
-            const double* Next    = &Points[FacePoints[(Corner + 1) % NumCorners] * 3];
-            Normal[0] += (Current[1] - Next[1]) * (Current[2] + Next[2]);
-            Normal[1] += (Current[2] - Next[2]) * (Current[0] + Next[0]);
-            Normal[2] += (Current[0] - Next[0]) * (Current[1] + Next[1]);
-        }
-
-        const int32 Drop  = std::fabs(Normal[0]) > std::fabs(Normal[1]) ? (std::fabs(Normal[0]) > std::fabs(Normal[2]) ? 0 : 2) : (std::fabs(Normal[1]) > std::fabs(Normal[2]) ? 1 : 2);
-        const int32 AxisU = (Drop + 1) % 3;
-        const int32 AxisV = (Drop + 2) % 3;
-        const double Sign = Normal[Drop] < 0.0 ? -1.0 : 1.0;
-        const auto Projected = [&](int32 Corner, double& OutU, double& OutV)
-        {
-            OutU = Points[FacePoints[Corner] * 3 + AxisU];
-            OutV = Points[FacePoints[Corner] * 3 + AxisV] * Sign;
-        };
-
-        TArray<int32> Remaining;
-        for (int32 Corner = 0; Corner < NumCorners; ++Corner)
-        {
-            Remaining.Add(Corner);
-        }
-
-        int32 Guard = NumCorners * NumCorners;
-        while (Remaining.Size() > 3 && Guard-- > 0)
-        {
-            bool bClipped = false;
-            for (int32 Index = 0; Index < Remaining.Size() && !bClipped; ++Index)
-            {
-                const int32 Previous = Remaining[(Index + Remaining.Size() - 1) % Remaining.Size()];
-                const int32 Current  = Remaining[Index];
-                const int32 Next     = Remaining[(Index + 1) % Remaining.Size()];
-                double AU, AV, BU, BV, CU, CV;
-                Projected(Previous, AU, AV);
-                Projected(Current, BU, BV);
-                Projected(Next, CU, CV);
-                if ((BU - AU) * (CV - AV) - (BV - AV) * (CU - AU) <= 0.0)
-                {
-                    continue;
-                }
-
-                bool bContains = false;
-                for (int32 Other : Remaining)
-                {
-                    if (Other == Previous || Other == Current || Other == Next)
-                    {
-                        continue;
-                    }
-
-                    double PU, PV;
-                    Projected(Other, PU, PV);
-                    const double D1 = (BU - AU) * (PV - AV) - (BV - AV) * (PU - AU);
-                    const double D2 = (CU - BU) * (PV - BV) - (CV - BV) * (PU - BU);
-                    const double D3 = (AU - CU) * (PV - CV) - (AV - CV) * (PU - CU);
-                    bContains = bContains || (D1 >= 0.0 && D2 >= 0.0 && D3 >= 0.0);
-                }
-
-                if (!bContains)
-                {
-                    OutCorners.Add(Previous);
-                    OutCorners.Add(Current);
-                    OutCorners.Add(Next);
-                    Remaining.RemoveAt(Index);
-                    bClipped = true;
-                }
-            }
-
-            if (!bClipped)
-            {
-                break;
-            }
-        }
-
-        for (int32 Index = 1; Index + 1 < Remaining.Size(); ++Index)
-        {
-            OutCorners.Add(Remaining[0]);
-            OutCorners.Add(Remaining[Index]);
-            OutCorners.Add(Remaining[Index + 1]);
-        }
-    }
 
     // A binding relationship's targets, a target that's itself a relationship forwarded to its own targets
     TArray<FString> GetForwardedTargets(const FString& RelationshipPath, int32 Depth = 0) const
@@ -3865,7 +3766,7 @@ private:
                 }
 
                 Triangles.Clear();
-                Triangulate(Points, &Indices[Start], Counts[Face], Triangles);
+                ImportScenes::TriangulatePolygon(Points, &Indices[Start], Counts[Face], Triangles);
                 for (int32 Index = 0; Index < Triangles.Size(); Index += 3)
                 {
                     for (int32 Vertex = 0; Vertex < 3; ++Vertex)

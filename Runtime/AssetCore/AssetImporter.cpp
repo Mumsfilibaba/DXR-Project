@@ -376,6 +376,23 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
     FJsonValue             UsedSettings;
     FString                Error;
 
+    // Payload files a factory wrote for assets that don't get written are deleted however the import ends
+    struct FDataFileCleanup
+    {
+        TArray<FImportedAsset>& Assets;
+
+        ~FDataFileCleanup()
+        {
+            for (const FImportedAsset& Asset : Assets)
+            {
+                if (!Asset.DataFile.IsEmpty())
+                {
+                    FPlatformFile::DeleteFile(*Asset.DataFile);
+                }
+            }
+        }
+    } DataFileCleanup{ Assets };
+
     if (!Factory.Import(Context, Assets, UsedSettings, Error))
     {
         return MakeError(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory could not import '%s': %s"), Factory.GetName(), *SourcePath, *Error));
@@ -494,6 +511,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         if (!Asset.DataFile.IsEmpty())
         {
             FPlatformFile::DeleteFile(*Asset.DataFile);
+            Asset.DataFile = FString();
         }
 
         if (!bSaved)

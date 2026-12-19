@@ -13,6 +13,7 @@
 #                      tessellate against
 #   blender_changing   frames 1-4 at 24 fps of a cube under an Array modifier whose count is the frame's number, so its topology changes
 #                      every frame, with each frame's evaluated points and faces in "scene" to read it back against
+#   blender_scene.usda the blender_scene scene at frame 1 exported as USD instead, for the Alembic importer to match the USD importer on
 # Each JSON holds three readings of its archive:
 #   "root" and the keys beside it: the Ogawa tree, by the format's own rules: a 16-byte header of "Ogawa", a byte that is 0xFF once the
 #       writer has finished, a 16-bit big-endian version and the root group's offset; groups of a 64-bit child count and 64-bit entries,
@@ -199,6 +200,13 @@ def build_changing(fps, start, end):
     scene.frame_set(start)
     return {'objects': {o.name: (o.parent.name if o.parent else None) for o in bpy.data.objects},
             'meshes': {o.name: o.data.name for o in bpy.data.objects if o.type == 'MESH'}, 'frames': frames}
+
+
+def export_usd(folder, name, fps, start, end):
+    import bpy
+    build_scene(fps, start, end, 'ease')
+    bpy.context.scene.frame_set(start)
+    bpy.ops.wm.usd_export(filepath=os.path.join(folder, name + '.usda'), export_animation=False)
 
 
 def export(folder, name, fps, start, end, xsamples=1, gsamples=1, sh_open=0.0, sh_close=1.0, motion='ease', schemas=False, changing=False):
@@ -425,12 +433,16 @@ FIXTURES = {
     'blender_return': dict(fps=24, start=1, end=9, motion='return'),
     'blender_schemas': dict(fps=24, start=1, end=1, schemas=True),
     'blender_changing': dict(fps=24, start=1, end=4, changing=True),
+    'blender_scene_usd': dict(fps=24, start=1, end=10, usd=True),
 }
 
 if __name__ == '__main__':
     if sys.argv[1] == '--walk':
         folder = sys.argv[2]
         for name in sorted(FIXTURES):
+            if FIXTURES[name].get('usd'):
+                continue
+
             path = os.path.join(folder, name + '.abc')
             with open(os.path.splitext(path)[0] + '.json') as file:
                 scene = json.load(file)['scene']
@@ -439,5 +451,9 @@ if __name__ == '__main__':
         arguments = sys.argv[sys.argv.index('--') + 1:]
         folder, names = arguments[0], arguments[1:] or sorted(FIXTURES)
         for name in names:
-            write(folder, *export(folder, name, **FIXTURES[name]))
+            settings = dict(FIXTURES[name])
+            if settings.pop('usd', False):
+                export_usd(folder, name, **settings)
+            else:
+                write(folder, *export(folder, name, **settings))
     print('DONE')

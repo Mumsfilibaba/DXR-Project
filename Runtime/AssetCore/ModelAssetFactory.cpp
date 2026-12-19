@@ -8,6 +8,7 @@
 #include "AssetCore/InstanceListAsset.h"
 #include "AssetCore/ModelImporters/OBJImporter.h"
 #include "AssetCore/ModelImporters/USDImporter.h"
+#include "AssetCore/ModelImporters/AlembicImporter.h"
 #include "AssetCore/MaterialAsset.h"
 #include "AssetCore/MeshAsset.h"
 #include "AssetCore/ModelAssetFactory.h"
@@ -17,6 +18,7 @@ static constexpr const CHAR_T* MaterialFolder  = TEXT("Materials/");
 static constexpr const CHAR_T* TextureFolder   = TEXT("Textures/");
 static constexpr const CHAR_T* InstanceFolder  = TEXT("Instances/");
 static constexpr const CHAR_T* AnimationFolder = TEXT("Animations/");
+static constexpr const CHAR_T* GeometryCacheFolder = TEXT("GeometryCaches/");
 
 static constexpr EMaterialFlags ImportedMaterialFlags = EMaterialFlags::EnableHeight | EMaterialFlags::EnableAlpha | EMaterialFlags::EnableNormalMapping | EMaterialFlags::NormalMapPositiveY | EMaterialFlags::DoubleSided | EMaterialFlags::ForceForwardPass;
 
@@ -362,6 +364,7 @@ FModelAssetFactory::FModelAssetFactory(const TSharedPtr<FTextureAssetFactory>& I
     Importers.Add(MakeSharedPtr<FGLTFImporter>());
     Importers.Add(MakeSharedPtr<FUSDImporter>());
     Importers.Add(MakeSharedPtr<FMaterialXImporter>());
+    Importers.Add(MakeSharedPtr<FAlembicImporter>());
 }
 
 FModelAssetFactory::~FModelAssetFactory() = default;
@@ -373,12 +376,12 @@ const CHAR_T* FModelAssetFactory::GetName() const
 
 TArray<FString> FModelAssetFactory::GetExtensions() const
 {
-    return { FString(TEXT(".obj")), FString(TEXT(".fbx")), FString(TEXT(".gltf")), FString(TEXT(".glb")), FString(TEXT(".usd")), FString(TEXT(".usda")), FString(TEXT(".usdc")), FString(TEXT(".usdz")), FString(TEXT(".mtlx")) };
+    return { FString(TEXT(".obj")), FString(TEXT(".fbx")), FString(TEXT(".gltf")), FString(TEXT(".glb")), FString(TEXT(".usd")), FString(TEXT(".usda")), FString(TEXT(".usdc")), FString(TEXT(".usdz")), FString(TEXT(".mtlx")), FString(TEXT(".abc")) };
 }
 
 TArray<EAssetType> FModelAssetFactory::GetAssetTypes() const
 {
-    return { EAssetType::Mesh, EAssetType::Material, EAssetType::Texture, EAssetType::InstanceList, EAssetType::Environment, EAssetType::Animation };
+    return { EAssetType::Mesh, EAssetType::Material, EAssetType::Texture, EAssetType::InstanceList, EAssetType::Environment, EAssetType::Animation, EAssetType::GeometryCache };
 }
 
 void FModelAssetFactory::GetCompanionFiles(const FString& SourcePath, TArray<FString>& OutFiles) const
@@ -990,6 +993,64 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     {
         Context.AddWarning(FString::Printf(TEXT("'%s' is a volume of %d fields in their own files, which a volume importer the engine doesn't have yet imports, so it's left out"),
                                            *Volume.Name, Volume.Fields.Size()));
+    }
+
+    // Each geometry cache a selected node plays, its frames written one at a time to a file beside the assets, which the importer writes as
+    // the asset's payload; a combined mesh can't play one, so it keeps only the first frame
+    for (int32 CacheIndex = 0; CacheIndex < Scene.GeometryCaches.Size(); ++CacheIndex)
+    {
+        int32 CacheNode = -1;
+        for (int32 NodeIndex = 0; NodeIndex < Scene.Nodes.Size() && CacheNode < 0; ++NodeIndex)
+        {
+            CacheNode = (SelectedNodes[NodeIndex] && !Scene.Nodes[NodeIndex].bPrototype && Scene.Nodes[NodeIndex].GeometryCache == CacheIndex) ? NodeIndex : -1;
+        }
+
+        const FImportGeometryCache& Cache = Scene.GeometryCaches[CacheIndex];
+        if (CacheNode < 0 || !Cache.Source)
+        {
+            continue;
+        }
+
+        if (Settings.Mode == EModelImportMode::Combine)
+        {
+            Context.AddWarning(FString::Printf(TEXT("'%s' changes over time, which a combined mesh can't, so only its first frame is imported"), *Cache.Name));
+            continue;
+        }
+
+        FImportedAsset& Asset = OutAssets.Emplace();
+        Asset.Name     = Names.Add(GeometryCacheFolder, Cache.Name);
+        Asset.Type     = EAssetType::GeometryCache;
+        Asset.Guid     = Context.GetGuid(Asset.Name, Asset.Type);
+        Asset.DataFile = File::CombinePath(Context.GetDestinationDirectory(), Asset.Name + TEXT(".dxgc.tmp"));
+        File::CreateDirectoryTree(File::GetDirectoryOf(Asset.DataFile));
+
+        FGeometryCacheWriter Writer;
+        FString              FrameError;
+        bool                 bWritten = Writer.Begin(Asset.DataFile, Cache.Desc, FrameError);
+        for (uint32 Frame = 0; bWritten && Frame < Cache.Desc.NumFrames; ++Frame)
+        {
+            FGeometryCacheSourceFrame SourceFrame;
+            bWritten = Cache.Source->ReadFrame(static_cast<int32>(Frame), SourceFrame, FrameError) && Writer.AddFrame(SourceFrame, FrameError);
+        }
+
+        if (!bWritten || !Writer.End(FrameError))
+        {
+            OutError = FString::Printf(TEXT("'%s''s frames can't be written: %s"), *Cache.Name, *FrameError);
+            return false;
+        }
+
+        FJsonValue Materials = FJsonValue::MakeArray();
+        for (int32 MaterialIndex : Scene.Nodes[CacheNode].Materials)
+        {
+            Materials.Add(FJsonValue(MaterialIndex >= 0 ? MaterialRefs[MaterialIndex].GetPath() : FString()));
+            if (MaterialIndex >= 0 && MaterialRefs[MaterialIndex].GetGuid().IsValid() && !Asset.Dependencies.Contains(MaterialRefs[MaterialIndex].GetGuid()))
+            {
+                Asset.Dependencies.Add(MaterialRefs[MaterialIndex].GetGuid());
+            }
+        }
+
+        Asset.Details = Writer.GetDetails();
+        Asset.Details.AddMember(TEXT("Materials"), ::Move(Materials));
     }
 
     // Each animation as a stub, its metadata naming what it moves and when, until assets can hold the animation itself

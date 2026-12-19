@@ -27,6 +27,7 @@
 #include "GLTFImporterTests.h"
 #include "FBXImporterTests.h"
 #include "USDImporterTests.h"
+#include "AlembicImporterTests.h"
 #include "MaterialXMaterialsTests.h"
 
 #define ENABLE_CUSTOM_MEMORY (1)
@@ -68,6 +69,7 @@ static int32 RunAssetCoreTests()
     RUN_TEST(TEXT("GLTFImporter"), GLTFImporter_Test());
     RUN_TEST(TEXT("FBXImporter"), FBXImporter_Test());
     RUN_TEST(TEXT("USDImporter"), USDImporter_Test());
+    RUN_TEST(TEXT("AlembicImporter"), AlembicImporter_Test());
     RUN_TEST(TEXT("MaterialXMaterials"), MaterialXMaterials_Test());
 
     if (CommandLine::FindOption(TEXT("LargeFiles")))

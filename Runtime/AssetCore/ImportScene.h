@@ -2,6 +2,8 @@
 #include "Core/Math/Matrix4.h"
 #include "AssetCore/MaterialDescription.h"
 #include "AssetCore/MeshData.h"
+#include "AssetCore/GeometryCacheAsset.h"
+#include "Core/Containers/SharedPtr.h"
 
 struct EMaterialTexture
 {
@@ -179,6 +181,9 @@ struct FImportNode
     /** @brief The scene volume the node places, or -1 for none */
     int32         Volume = -1;
 
+    /** @brief The scene geometry cache the node plays, or -1 for none; the node's mesh is then the cache's first frame */
+    int32         GeometryCache = -1;
+
     /** @brief Part of an instancer's prototype, placed only through its instances */
     bool          bPrototype = false;
 };
@@ -257,6 +262,24 @@ struct FImportAnimation
     TArray<FString> SkinnedNodes;
 };
 
+// Gives a deforming mesh's frames, in the engine's space as the import made the rest of the scene, for the factory to write a geometry
+// cache from once the import is done
+class IGeometryCacheFrameSource
+{
+public:
+    virtual ~IGeometryCacheFrameSource() = default;
+
+    virtual bool ReadFrame(int32 Index, FGeometryCacheSourceFrame& OutFrame, FString& OutError) = 0;
+};
+
+// A mesh whose points change over time: what its cache holds, its material slots named, and where its frames come from
+struct FImportGeometryCache
+{
+    FString                               Name;
+    FGeometryCacheDesc                    Desc;
+    TSharedPtr<IGeometryCacheFrameSource> Source;
+};
+
 struct FImportScene
 {
     TArray<FImportNode>     Nodes;
@@ -280,6 +303,9 @@ struct FImportScene
     /** @brief Animations of the nodes' transforms, which import as stub animation assets */
     TArray<FImportAnimation> Animations;
 
+    /** @brief Meshes whose points change over time, which nodes play through their GeometryCache */
+    TArray<FImportGeometryCache> GeometryCaches;
+
     /** @brief What the importer left out or changed, shown with the import's result */
     TArray<FString>         Warnings;
 
@@ -289,6 +315,10 @@ struct FImportScene
 
 struct ASSETCORE_API ImportScenes
 {
+    /** @brief A face's corners as triangles in its own winding: a fan for triangles and quads, ear clipping in the face's plane for larger
+     *  ones; OutCorners gets three corner numbers, counted within the face, per triangle */
+    static void TriangulatePolygon(const TArray<double>& Points, const int32* FacePoints, int32 NumCorners, TArray<int32>& OutCorners);
+
     /** @return Returns the node's transform relative to the scene: its local transform followed by its parents' */
     NODISCARD static FMatrix4 GetWorldTransform(const FImportScene& Scene, int32 NodeIndex);
 

@@ -1,0 +1,484 @@
+#include "AlembicImporterTests.h"
+
+#include <AssetCore/AssetFile.h>
+#include <AssetCore/AssetImporter.h>
+#include <AssetCore/AssetMetadata.h>
+#include <AssetCore/GeometryCacheAsset.h>
+#include <AssetCore/ModelAssetFactory.h>
+#include <AssetCore/TextureAssetFactory.h>
+#include <AssetCore/ModelImporters/AlembicImporter.h>
+#include <AssetCore/ModelImporters/USDImporter.h>
+#include <Core/Containers/Function.h>
+#include <Core/Containers/Pair.h>
+#include <Core/Filesystem/File.h>
+#include <Core/Json/Json.h>
+#include <Core/Math/Math.h>
+#include <Core/Misc/Paths.h>
+#include <Core/Platform/PlatformFile.h>
+
+#include "TestCommon/TestMacros.h"
+
+#include <cmath>
+
+// Blender's Alembic exports imported: the scene against Blender's USD export of it through the USD importer, which places, mirrors and
+// winds meshes the engine's way already; the schema fixture's face sets, SubD, NURBS surface, instance, camera and what's left out; caches
+// of constant and changing topology through the factory; Maya's centimetres and hidden objects in patched copies
+
+static FString GetFixturePath(const FString& Name)
+{
+    return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/Alembic/") + Name;
+}
+
+static bool Import(IModelImporter& Importer, const FString& Path, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError)
+{
+    return Importer.ImportFromFile(FStringView(Path), Flags, OutScene, OutError);
+}
+
+static bool Import(IModelImporter& Importer, const FString& Path, const FModelImportOptions& Options, FImportScene& OutScene, FString& OutError)
+{
+    return Importer.ImportFromFile(FStringView(Path), Options, OutScene, OutError);
+}
+
+static int32 FindNode(const FImportScene& Scene, const FString& Name, int32 Parent = -2)
+{
+    for (int32 Index = 0; Index < Scene.Nodes.Size(); ++Index)
+    {
+        if (Scene.Nodes[Index].Name == Name && (Parent == -2 || Scene.Nodes[Index].Parent == Parent))
+        {
+            return Index;
+        }
+    }
+
+    return -1;
+}
+
+// The mesh node named Name under a transform node of ParentName
+static int32 FindMeshNode(const FImportScene& Scene, const FString& ParentName, const FString& Name)
+{
+    for (int32 Index = 0; Index < Scene.Nodes.Size(); ++Index)
+    {
+        const FImportNode& Node = Scene.Nodes[Index];
+        if (Node.Name == Name && Node.Mesh >= 0 && Node.Parent >= 0 && Scene.Nodes[Node.Parent].Name == ParentName)
+        {
+            return Index;
+        }
+    }
+
+    return -1;
+}
+
+static FVector3 TransformPoint(const FMatrix4& Matrix, const FVector3& Point)
+{
+    return FVector3(Point.X * Matrix.M[0][0] + Point.Y * Matrix.M[1][0] + Point.Z * Matrix.M[2][0] + Matrix.M[3][0],
+                    Point.X * Matrix.M[0][1] + Point.Y * Matrix.M[1][1] + Point.Z * Matrix.M[2][1] + Matrix.M[3][1],
+                    Point.X * Matrix.M[0][2] + Point.Y * Matrix.M[1][2] + Point.Z * Matrix.M[2][2] + Matrix.M[3][2]);
+}
+
+static bool HasWarning(const FImportScene& Scene, const CHAR_T* Text)
+{
+    return Scene.Warnings.ContainsWithPredicate([Text](const FString& Warning) { return Warning.Contains(Text); });
+}
+
+// A placed mesh's corners in the scene's space, each with its UV
+struct FPlacedCorner
+{
+    FVector3 Position;
+    FVector2 UV;
+};
+
+static TArray<FPlacedCorner> GetPlacedCorners(const FImportScene& Scene, int32 NodeIndex)
+{
+    TArray<FPlacedCorner> Corners;
+    const FMatrix4   World = ImportScenes::GetWorldTransform(Scene, NodeIndex);
+    const FMeshData& Mesh  = Scene.Meshes[Scene.Nodes[NodeIndex].Mesh];
+    for (uint32 Index : Mesh.Indices)
+    {
+        Corners.Add({ TransformPoint(World, Mesh.Vertices[Index].Position), Mesh.Vertices[Index].TexCoord });
+    }
+
+    return Corners;
+}
+
+// Whether every corner of one mesh has a corner of the other at the same place with the same UV, both ways
+static bool SameCorners(const TArray<FPlacedCorner>& Left, const TArray<FPlacedCorner>& Right)
+{
+    const auto Covers = [](const TArray<FPlacedCorner>& From, const TArray<FPlacedCorner>& To)
+    {
+        for (const FPlacedCorner& Corner : From)
+        {
+            bool bFound = false;
+            for (int32 Index = 0; !bFound && Index < To.Size(); ++Index)
+            {
+                bFound = (Corner.Position - To[Index].Position).GetLength() < 1.0e-5f && std::fabs(Corner.UV.X - To[Index].UV.X) < 1.0e-5f && std::fabs(Corner.UV.Y - To[Index].UV.Y) < 1.0e-5f;
+            }
+
+            if (!bFound)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    };
+
+    return !Left.IsEmpty() && Covers(Left, Right) && Covers(Right, Left);
+}
+
+// The area a mesh covers once placed, and whether each triangle's front, by its winding as the engine reads it, faces where its corners'
+// normals do
+static double GetPlacedArea(const FImportScene& Scene, int32 NodeIndex, bool& bOutFacing)
+{
+    const FMatrix4   World = ImportScenes::GetWorldTransform(Scene, NodeIndex);
+    const FMeshData& Mesh  = Scene.Meshes[Scene.Nodes[NodeIndex].Mesh];
+    double Area = 0.0;
+    bOutFacing = true;
+    for (int32 Index = 0; Index + 2 < Mesh.Indices.Size(); Index += 3)
+    {
+        const FVector3 A     = TransformPoint(World, Mesh.Vertices[Mesh.Indices[Index]].Position);
+        const FVector3 B     = TransformPoint(World, Mesh.Vertices[Mesh.Indices[Index + 1]].Position);
+        const FVector3 C     = TransformPoint(World, Mesh.Vertices[Mesh.Indices[Index + 2]].Position);
+        const FVector3 Cross = (B - A).CrossProduct(C - A);
+        Area += 0.5 * Cross.GetLength();
+        const FVector3& Normal = Mesh.Vertices[Mesh.Indices[Index]].Normal;
+        bOutFacing = bOutFacing && Cross.DotProduct(Normal) > 0.0f;
+    }
+
+    return Area;
+}
+
+static bool ReadBytes(const FString& Filename, TArray<uint8>& OutBytes)
+{
+    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
+    return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
+}
+
+static bool WriteBytes(const FString& Filename, const TArray<uint8>& Bytes)
+{
+    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
+    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
+    return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
+}
+
+// A copy of a fixture with the bytes at Offset replaced
+static bool PatchCopy(const FString& From, const FString& To, int32 Offset, const TArray<uint8>& Replacement)
+{
+    TArray<uint8> Bytes;
+    if (!ReadBytes(From, Bytes) || Offset < 0 || Offset + Replacement.Size() > Bytes.Size())
+    {
+        return false;
+    }
+
+    for (int32 Index = 0; Index < Replacement.Size(); ++Index)
+    {
+        Bytes[Offset + Index] = Replacement[Index];
+    }
+
+    return WriteBytes(To, Bytes);
+}
+
+static int32 FindBytes(const TArray<uint8>& Bytes, const char* Text)
+{
+    const int32 Length = static_cast<int32>(std::strlen(Text));
+    for (int32 Offset = 0; Offset + Length <= Bytes.Size(); ++Offset)
+    {
+        if (Memory::Memcmp(Bytes.Data() + Offset, Text, static_cast<uint64>(Length)) == 0)
+        {
+            return Offset;
+        }
+    }
+
+    return -1;
+}
+
+bool AlembicImporter_Test()
+{
+    TEST_BEGIN();
+
+    const FString Root = File::MakeAbsolute(TEXT("AlembicImporterTests.Scratch"));
+    File::DeleteDirectoryTree(Root);
+
+    TEST_SECTION(TEXT("Blender's scene through the Alembic importer against the same scene through Blender's USD export and the USD importer: placement, mirroring, winding, UVs and the camera"));
+    {
+        FAlembicImporter Alembic;
+        FUSDImporter     USD;
+        FImportScene     FromAlembic;
+        FImportScene     FromUSD;
+        FString          Error;
+        TEST_EXPECT(Alembic.MatchExtenstion(TEXT("scene.ABC")) && !Alembic.MatchExtenstion(TEXT("scene.usd")));
+        TEST_EXPECT(Import(Alembic, GetFixturePath(TEXT("blender_scene.abc")), EMeshImportFlags::Default, FromAlembic, Error));
+        TEST_EXPECT(Import(USD, GetFixturePath(TEXT("blender_scene_usd.usda")), EMeshImportFlags::Default, FromUSD, Error));
+
+        // The same corners with the same UVs, the same area, and every triangle facing where its normals do, for the cube and the sphere
+        const CHAR_T* const Meshes[][2] = { { TEXT("Cube"), TEXT("Cube") }, { TEXT("Sphere"), TEXT("Sphere") } };
+        for (const auto& Names : Meshes)
+        {
+            const int32 AlembicNode = FindMeshNode(FromAlembic, Names[0], Names[1]);
+            const int32 USDNode     = FindMeshNode(FromUSD, Names[0], Names[1]);
+            bool bAlembicFacing = false;
+            bool bUSDFacing     = false;
+            TEST_EXPECT(AlembicNode >= 0 && USDNode >= 0);
+            if (AlembicNode < 0 || USDNode < 0)
+            {
+                continue;
+            }
+
+            TEST_EXPECT(SameCorners(GetPlacedCorners(FromAlembic, AlembicNode), GetPlacedCorners(FromUSD, USDNode)));
+            const double AlembicArea = GetPlacedArea(FromAlembic, AlembicNode, bAlembicFacing);
+            const double USDArea     = GetPlacedArea(FromUSD, USDNode, bUSDFacing);
+            TEST_EXPECT(std::fabs(AlembicArea - USDArea) < 1.0e-4 && AlembicArea > 0.0 && bAlembicFacing && bUSDFacing);
+            TEST_EXPECT(FromAlembic.Nodes[AlembicNode].Materials.Size() == 1 && FromAlembic.Nodes[AlembicNode].GeometryCache < 0);
+        }
+
+        // The camera's field of view, aspect and planes
+        const int32 AlembicCamera = FindNode(FromAlembic, TEXT("Camera"));
+        int32       USDCamera     = -1;
+        for (int32 Index = 0; Index < FromUSD.Nodes.Size(); ++Index)
+        {
+            USDCamera = FromUSD.Nodes[Index].Camera >= 0 ? Index : USDCamera;
+        }
+
+        int32 AlembicCameraIndex = -1;
+        for (int32 Index = 0; Index < FromAlembic.Nodes.Size(); ++Index)
+        {
+            AlembicCameraIndex = FromAlembic.Nodes[Index].Camera >= 0 ? FromAlembic.Nodes[Index].Camera : AlembicCameraIndex;
+        }
+
+        TEST_EXPECT(AlembicCamera >= 0 && USDCamera >= 0 && AlembicCameraIndex >= 0);
+        if (USDCamera >= 0 && AlembicCameraIndex >= 0)
+        {
+            const FImportCamera& A = FromAlembic.Cameras[AlembicCameraIndex];
+            const FImportCamera& B = FromUSD.Cameras[FromUSD.Nodes[USDCamera].Camera];
+            // Blender writes an Alembic camera's film back as its 36 by 24 mm sensor whatever the render's aspect, where its USD export uses the
+            // render's 16:9, so the field of view is the 50 mm lens over 24 mm
+            TEST_EXPECT(std::fabs(A.VerticalFov - 2.0f * std::atan(12.0f / 50.0f)) < 1.0e-5f && std::fabs(A.AspectRatio - 1.5f) < 1.0e-5f);
+            TEST_EXPECT(std::fabs(A.NearPlane - B.NearPlane) < 1.0e-5f && std::fabs(A.FarPlane - B.FarPlane) < 1.0e-3f);
+        }
+
+        // The moving cube is a stub animation; nothing deforms
+        TEST_EXPECT(FromAlembic.Animations.Size() == 1 && FromAlembic.Animations[0].AnimatedNodes.Contains(FString(TEXT("Cube"))) && FromAlembic.GeometryCaches.IsEmpty());
+        TEST_EXPECT(std::fabs(FromAlembic.Animations[0].StartTime - 1.0 / 24.0) < 1.0e-9 && std::fabs(FromAlembic.Animations[0].EndTime - 10.0 / 24.0) < 1.0e-9 && HasWarning(FromAlembic, TEXT("animates 1 transforms")));
+    }
+
+    TEST_SECTION(TEXT("Blender's schema fixture: face sets as material slots, a SubD refined or as its cage, a NURBS surface tessellated, an instance sharing its mesh, the camera, and what's left out"));
+    {
+        FAlembicImporter Importer;
+        FImportScene     Scene;
+        FString          Error;
+        TEST_EXPECT(Import(Importer, GetFixturePath(TEXT("blender_schemas.abc")), EMeshImportFlags::Default, Scene, Error));
+
+        // The plane's two face sets, a submesh and a material each, its quads split
+        const int32 Plane = FindMeshNode(Scene, TEXT("Plane"), TEXT("Plane"));
+        TEST_EXPECT(Plane >= 0 && Scene.Nodes[Plane].Materials.Size() == 2 && Scene.Meshes[Scene.Nodes[Plane].Mesh].SubMeshes.Size() == 2);
+        TEST_EXPECT(Plane >= 0 && Scene.Meshes[Scene.Nodes[Plane].Mesh].Indices.Size() == 4 * 2 * 3);
+        bool bNamed = Plane >= 0;
+        for (int32 Material : Plane >= 0 ? Scene.Nodes[Plane].Materials : TArray<int32>())
+        {
+            bNamed = bNamed && Material >= 0 && (Scene.Materials[Material].Name == TEXT("Red") || Scene.Materials[Material].Name == TEXT("Blue"));
+        }
+
+        TEST_EXPECT(bNamed);
+
+        // The SubD refined twice, 96 quads; the NURBS surface of one span each way, 8 by 8 quads; the cone's instance sharing its mesh
+        const int32 Smooth  = FindMeshNode(Scene, TEXT("Smooth"), TEXT("Cube_001"));
+        const int32 Surface = FindMeshNode(Scene, TEXT("Surface"), TEXT("SurfPatch_0"));
+        const int32 First   = FindMeshNode(Scene, TEXT("Cone-0"), TEXT("Cone"));
+        int32       Second  = -1;
+        for (int32 Index = 0; Index < Scene.Nodes.Size(); ++Index)
+        {
+            Second = Index != First && Scene.Nodes[Index].Name == TEXT("Cone") && Scene.Nodes[Index].Mesh >= 0 ? Index : Second;
+        }
+
+        TEST_EXPECT(Smooth >= 0 && Scene.Meshes[Scene.Nodes[Smooth].Mesh].Indices.Size() == 96 * 2 * 3);
+        TEST_EXPECT(Surface >= 0 && Scene.Meshes[Scene.Nodes[Surface].Mesh].Indices.Size() == 8 * 8 * 2 * 3);
+        TEST_EXPECT(First >= 0 && Second >= 0 && Scene.Nodes[First].Mesh == Scene.Nodes[Second].Mesh);
+        if (First >= 0 && Second >= 0)
+        {
+            const float FirstX  = ImportScenes::GetWorldTransform(Scene, First).M[3][0];
+            const float SecondX = ImportScenes::GetWorldTransform(Scene, Second).M[3][0];
+            TEST_EXPECT(Math::Min(FirstX, SecondX) == -8.0f && Math::Max(FirstX, SecondX) == -4.0f);
+        }
+
+        // A 35 mm lens over Blender's 36 by 24 mm sensor, as Blender writes it, clipping at 0.5 and 200
+        TEST_EXPECT(Scene.Cameras.Size() == 1 && std::fabs(Scene.Cameras[0].VerticalFov - 2.0f * std::atan(12.0f / 35.0f)) < 1.0e-5f);
+        TEST_EXPECT(Scene.Cameras.Size() == 1 && std::fabs(Scene.Cameras[0].AspectRatio - 1.5f) < 1.0e-5f && Scene.Cameras[0].NearPlane == 0.5f && Scene.Cameras[0].FarPlane == 200.0f);
+        TEST_EXPECT(HasWarning(Scene, TEXT("1 curves and 1 point clouds")) && HasWarning(Scene, TEXT("orders and knots are read as Blender writes them")));
+
+        // As its cage, the SubD is its six quads
+        FModelImportOptions Options;
+        Options.Flags             = EMeshImportFlags::Default;
+        Options.bSubdivisionCages = true;
+        FImportScene Cages;
+        TEST_EXPECT(Import(Importer, GetFixturePath(TEXT("blender_schemas.abc")), Options, Cages, Error));
+        const int32 Cage = FindMeshNode(Cages, TEXT("Smooth"), TEXT("Cube_001"));
+        TEST_EXPECT(Cage >= 0 && Cages.Meshes[Cages.Nodes[Cage].Mesh].Indices.Size() == 6 * 2 * 3);
+    }
+
+    TEST_SECTION(TEXT("Deforming meshes: the shape-key grid as a cache of one topology and the Array cube as one that changes, their frames in the engine's space and the first placed"));
+    {
+        FAlembicImporter Importer;
+        FImportScene     Scene;
+        FString          Error;
+        TEST_EXPECT(Import(Importer, GetFixturePath(TEXT("blender_return.abc")), EMeshImportFlags::Default, Scene, Error));
+        const int32 Grid = FindMeshNode(Scene, TEXT("Grid"), TEXT("Grid"));
+        TEST_EXPECT(Grid >= 0 && Scene.GeometryCaches.Size() == 1 && Scene.Nodes[Grid].GeometryCache == 0 && HasWarning(Scene, TEXT("1 meshes whose points change over time")));
+        if (Grid >= 0 && Scene.GeometryCaches.Size() == 1)
+        {
+            const FImportGeometryCache& Cache = Scene.GeometryCaches[0];
+            TEST_EXPECT(Cache.Desc.NumFrames == 9 && Cache.Desc.bConstantTopology && Cache.Desc.bNormals && Cache.Desc.bUVs && Cache.Desc.SlotNames.Size() == 1);
+
+            // Frame 0 is the placed mesh: the same points; at its fifth frame the last point is raised 0.25 times the point count
+            FGeometryCacheSourceFrame Frame;
+            TEST_EXPECT(Cache.Source->ReadFrame(0, Frame, Error) && Frame.Time == 1.0 / 24.0);
+            const FMeshData& Mesh = Scene.Meshes[Scene.Nodes[Grid].Mesh];
+            bool bPlaced = !Mesh.Vertices.IsEmpty();
+            for (const FSourceVertex& Vertex : Mesh.Vertices)
+            {
+                bool bFound = false;
+                for (int32 Point = 0; !bFound && Point * 3 < Frame.Positions.Size(); ++Point)
+                {
+                    bFound = (Vertex.Position - FVector3(Frame.Positions[Point * 3], Frame.Positions[Point * 3 + 1], Frame.Positions[Point * 3 + 2])).GetLength() < 1.0e-6f;
+                }
+
+                bPlaced = bPlaced && bFound;
+            }
+
+            TEST_EXPECT(bPlaced && Frame.FaceCounts.Size() * 3 == Frame.FaceIndices.Size());
+            TEST_EXPECT(Cache.Source->ReadFrame(4, Frame, Error) && Frame.Positions.Size() >= 12);
+            float Top = -1.0f;
+            for (int32 Point = 0; Point * 3 < Frame.Positions.Size(); ++Point)
+            {
+                Top = Math::Max(Top, Frame.Positions[Point * 3 + 1]);
+            }
+
+            TEST_EXPECT(std::fabs(Top - 0.25f * static_cast<float>(Frame.Positions.Size() / 3)) < 1.0e-5f && !Cache.Source->ReadFrame(9, Frame, Error));
+        }
+
+        FImportScene Changing;
+        TEST_EXPECT(Import(Importer, GetFixturePath(TEXT("blender_changing.abc")), EMeshImportFlags::Default, Changing, Error) && Changing.GeometryCaches.Size() == 1);
+        if (Changing.GeometryCaches.Size() == 1)
+        {
+            const FImportGeometryCache& Cache = Changing.GeometryCaches[0];
+            TEST_EXPECT(Cache.Desc.NumFrames == 4 && !Cache.Desc.bConstantTopology);
+            for (int32 Index = 0; Index < 4; ++Index)
+            {
+                FGeometryCacheSourceFrame Frame;
+                TEST_EXPECT(Cache.Source->ReadFrame(Index, Frame, Error) && Frame.FaceCounts.Size() == 12 * (Index + 1) && Frame.Positions.Size() == 8 * 3 * (Index + 1));
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("Through the factory: the grid's cache written as an asset read back frame by frame, its mesh, the stub animation, no payload file left, and a combined import keeping the first frame"));
+    {
+        const FString Content = Root + TEXT("/Game/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        TSharedPtr<FModelAssetFactory>   ModelFactory   = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(ModelFactory);
+
+        const FAssetImportResult Result = AssetImporter.ImportFile(GetFixturePath(TEXT("blender_return.abc")), TEXT("/Project/Return"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None);
+        TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Return/GeometryCaches/Grid.dxrasset"))) && Result.WrittenAssets.Contains(FString(TEXT("/Project/Return/Meshes/Grid.dxrasset"))));
+        TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Return/Animations/blender_return.dxrasset"))));
+
+        FGeometryCacheReader Reader;
+        FGeometryCacheFrame  Frame;
+        FString              Error;
+        TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Return/GeometryCaches/Grid.dxrasset"), Error) && Reader.GetNumFrames() == 9 && (Reader.GetFlags() & GeometryCacheAssets::ConstantTopologyFlag));
+        TEST_EXPECT(Reader.ReadFrame(8, Frame, Error) && std::fabs(Frame.Time - 9.0 / 24.0) < 1.0e-12 && !Frame.Indices.IsEmpty() && Reader.GetSlotNames().Size() == 1);
+
+        FAssetMetadata Metadata;
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Return/GeometryCaches/Grid.dxrasset"), Metadata, Error) && Metadata.Details.Find(TEXT("Frames"))->GetInt64Or(-1) == 9);
+        TEST_EXPECT(Metadata.Details.Find(TEXT("Materials"))->Num() == 1 && Metadata.Dependencies.Size() == 1);
+
+        int32 Leftovers = 0;
+        File::IterateDirectoryTree(Content, [&Leftovers](const FString& Path, bool bIsDirectory)
+        {
+            Leftovers += !bIsDirectory && Path.EndsWith(TEXT(".tmp")) ? 1 : 0;
+            return true;
+        });
+
+        TEST_EXPECT(Leftovers == 0);
+
+        FAssetImportOptions Options;
+        Options.Settings = FJsonValue::MakeObject();
+        Options.Settings.AddMember(TEXT("Mode"), FJsonValue(TEXT("Combine")));
+        const FAssetImportResult Combined = AssetImporter.ImportFile(GetFixturePath(TEXT("blender_return.abc")), TEXT("/Project/Combined"), Options);
+        TEST_EXPECT(Combined.Error == EAssetImportError::None && !Combined.WrittenAssets.ContainsWithPredicate([](const FString& Path) { return Path.Contains(TEXT("GeometryCaches")); }));
+        TEST_EXPECT(Combined.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("only its first frame")); }));
+    }
+
+    TEST_SECTION(TEXT("Patched copies: Maya's centimetres scaled to metres, a hidden camera left out unless kept, and a file that isn't Alembic refused"));
+    {
+        // Blender's scene recorded as Maya's, which writes centimetres: the cube's mesh, 2 units across, comes in 2 cm across
+        TArray<uint8> Bytes;
+        TEST_EXPECT(ReadBytes(GetFixturePath(TEXT("blender_scene.abc")), Bytes));
+        const int32 Application = FindBytes(Bytes, "_ai_Application=Blender");
+        TEST_EXPECT(Application >= 0 && PatchCopy(GetFixturePath(TEXT("blender_scene.abc")), Root + TEXT("/maya.abc"), Application + 16, { 'M', 'a', 'y', 'a', ' ', '2', '4' }));
+
+        FAlembicImporter Importer;
+        FImportScene     Scene;
+        FString          Error;
+        TEST_EXPECT(Import(Importer, Root + TEXT("/maya.abc"), EMeshImportFlags::Default, Scene, Error) && HasWarning(Scene, TEXT("centimetres")));
+        const int32 Cube = FindMeshNode(Scene, TEXT("Cube"), TEXT("Cube"));
+        float Extent = 0.0f;
+        for (const FSourceVertex& Vertex : Cube >= 0 ? Scene.Meshes[Scene.Nodes[Cube].Mesh].Vertices : TArray<FSourceVertex>())
+        {
+            Extent = Math::Max(Extent, std::fabs(Vertex.Position.X));
+        }
+
+        TEST_EXPECT(Cube >= 0 && std::fabs(Extent - 0.01f) < 1.0e-7f);
+
+        // The camera's visibility, its single stored sample's value after the 16-byte key, set to hidden. The writer stores equal samples once,
+        // so every object whose visibility is the same block is hidden with it
+        FJsonValue Expected;
+        TEST_EXPECT(Json::LoadFromFile(GetFixturePath(TEXT("blender_scene.json")), Expected));
+        TArray<TPair<FString, int64>> Visibilities;
+        TFunction<void(const FJsonValue&)> Collect = [&](const FJsonValue& Object)
+        {
+            const FJsonValue& Properties = *Object.Find(TEXT("properties"));
+            for (int32 Property = 0; Property < Properties.Num(); ++Property)
+            {
+                if (Properties[Property].Find(TEXT("name"))->GetStringOr(TEXT("")) == TEXT("visible"))
+                {
+                    Visibilities.Add(TPair<FString, int64>(Object.Find(TEXT("full_name"))->GetStringOr(TEXT("")), (*Properties[Property].Find(TEXT("stored")))[0].Find(TEXT("offset"))->GetInt64Or(-1)));
+                }
+            }
+
+            for (int32 Child = 0; Child < Object.Find(TEXT("children"))->Num(); ++Child)
+            {
+                Collect((*Object.Find(TEXT("children")))[Child]);
+            }
+        };
+
+        Collect(*Expected.Find(TEXT("alembic"))->Find(TEXT("top")));
+        int64 Offset = -1;
+        for (const TPair<FString, int64>& Visibility : Visibilities)
+        {
+            Offset = Visibility.First == TEXT("/Camera") ? Visibility.Second : Offset;
+        }
+
+        int32 Sharing = 0;
+        for (const TPair<FString, int64>& Visibility : Visibilities)
+        {
+            Sharing += Visibility.Second == Offset ? 1 : 0;
+        }
+
+        TEST_EXPECT(Offset > 0 && PatchCopy(GetFixturePath(TEXT("blender_scene.abc")), Root + TEXT("/hidden.abc"), static_cast<int32>(Offset) + 8 + 16, { 0 }));
+        FImportScene Hidden;
+        TEST_EXPECT(Import(Importer, Root + TEXT("/hidden.abc"), EMeshImportFlags::Default, Hidden, Error) && Hidden.Cameras.IsEmpty() && FindNode(Hidden, TEXT("Camera")) < 0);
+        // The cube, the sphere under it and the camera share the block; the sphere goes with the cube, so two are left out for themselves
+        TEST_EXPECT(Sharing == 3 && HasWarning(Hidden, TEXT("has 2 hidden objects")) && FindNode(Hidden, TEXT("Cube")) < 0 && FindNode(Hidden, TEXT("Sphere")) < 0);
+        FImportScene Kept;
+        TEST_EXPECT(Import(Importer, Root + TEXT("/hidden.abc"), EMeshImportFlags::Default | EMeshImportFlags::KeepInvisible, Kept, Error) && Kept.Cameras.Size() == 1);
+
+        FImportScene Refused;
+        TEST_EXPECT(!Import(Importer, GetFixturePath(TEXT("blender_scene.json")), EMeshImportFlags::Default, Refused, Error) && Error.Contains(TEXT("can't be imported")));
+    }
+
+    File::DeleteDirectoryTree(Root);
+    TEST_END();
+}
