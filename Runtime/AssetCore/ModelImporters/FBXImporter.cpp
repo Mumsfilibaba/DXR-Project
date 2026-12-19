@@ -18,6 +18,9 @@ struct FFBXTextureSlot
     EMaterialTexture::Type Slot;
 };
 
+// FBX gives its units as centimetres per unit, and the engine works in metres
+static constexpr float CentimetresPerMetre = 100.0f;
+
 static constexpr FFBXTextureSlot TextureSlots[] =
 {
     { TEXT("DiffuseColor"),  EMaterialTexture::Diffuse },
@@ -165,14 +168,14 @@ private:
         return Index;
     }
 
-    // A node's transform from its parent as the import places it: scaled to the file's units at the roots, and mirrored with the meshes,
-    // which are mirrored in their own space
+    // A node's transform from its parent as the import places it: scaled from the file's units to metres at the roots, UnitScaleFactor
+    // being the file's centimetres per unit, and mirrored with the meshes, which are mirrored in their own space
     FMatrix4 ToEngineLocal(const FDoubleMatrix& Transform, bool bRoot) const
     {
         FMatrix4 Local = ToMatrix4(Transform);
         if (bRoot && bApplyScaleFactor)
         {
-            Local = Local * FMatrix4::Scale(UnitScaleFactor);
+            Local = Local * FMatrix4::Scale(UnitScaleFactor / CentimetresPerMetre);
         }
 
         if (bReverseHandedness)

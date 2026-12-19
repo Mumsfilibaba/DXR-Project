@@ -56,6 +56,17 @@ bool FBXImporter_Test()
         }
 
         TEST_EXPECT(bPlaced);
+
+        // Asked to apply the file's units, the planes are placed in metres: Blender's 3 along X lands at 3 (B3)
+        FImportScene Metres;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("blender_textures.fbx")), EMeshImportFlags::ApplyScaleFactor, Metres, Error));
+        float Farthest = 0.0f;
+        for (const FImportNode& Node : Metres.Nodes)
+        {
+            Farthest = Math::Max(Farthest, Node.LocalTransform.M[3][0]);
+        }
+
+        TEST_EXPECT(Farthest > 2.99f && Farthest < 3.01f);
     }
 
     TEST_SECTION(TEXT("A geometry two models share imports once, as one mesh both nodes place"));
