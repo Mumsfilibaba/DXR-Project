@@ -702,6 +702,33 @@ private:
     TMap<int64, FSharedGeometry> UniqueGeometries;
 };
 
+// The application that wrote the file, as its SceneInfo's Original|ApplicationName gives it, or LastSaved|ApplicationName, or empty
+static FString GetApplicationName(const FFBXDocument& Document)
+{
+    const int32 Header     = Document.FindChild(0, TEXT("FBXHeaderExtension"));
+    const int32 Info       = Header >= 0 ? Document.FindChild(Header, TEXT("SceneInfo")) : -1;
+    const int32 Properties = Info >= 0 ? Document.FindChild(Info, TEXT("Properties70")) : -1;
+    FString Original;
+    FString LastSaved;
+    for (int32 Child = Properties >= 0 ? Document.GetNode(Properties).FirstChild : -1; Child >= 0; Child = Document.GetNode(Child).NextSibling)
+    {
+        const FFBXNode& Node = Document.GetNode(Child);
+        if (Node.Name != TEXT("P") || Node.NumProperties < 5)
+        {
+            continue;
+        }
+
+        const FString Name = Document.GetString(Document.GetProperty(Node, 0));
+        FString& Target = Name == TEXT("Original|ApplicationName") ? Original : LastSaved;
+        if (Name == TEXT("Original|ApplicationName") || Name == TEXT("LastSaved|ApplicationName"))
+        {
+            Target = Document.GetString(Document.GetProperty(Node, 4));
+        }
+    }
+
+    return Original.IsEmpty() ? LastSaved : Original;
+}
+
 bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags InFlags, FImportScene& OutScene, FString& OutError)
 {
     TRACE_SCOPE(TEXT("FBX: import"));
@@ -735,6 +762,16 @@ bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
     {
         OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Filename, *Error);
         return false;
+    }
+
+    // Normal maps are green-down unless Blender wrote the file, as it renders them green-up alone; the application saving a file doesn't
+    // tell otherwise, as Maya saved the samples' Bistro and Sun Temple with green-down maps made for Lumberyard and Unreal
+    if (GetApplicationName(Document).StartsWith(TEXT("Blender")))
+    {
+        for (FImportMaterial& Material : Scene.Materials)
+        {
+            Material.MaterialFlags |= EMaterialFlags::NormalMapPositiveY;
+        }
     }
 
     for (const FString& Warning : Source.GetWarnings())

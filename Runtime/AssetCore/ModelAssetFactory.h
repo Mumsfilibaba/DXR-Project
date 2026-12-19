@@ -16,6 +16,18 @@ enum class EModelBlendMode : uint8
     Translucent = 2,
 };
 
+enum class ENormalMapConvention : uint8
+{
+    /** @brief As the source says: green-up for glTF, USD and MaterialX and for files Blender wrote, green-down for other FBX and OBJ files */
+    Source = 0,
+
+    /** @brief Green up, as OpenGL, Blender and Maya author them */
+    PositiveY = 1,
+
+    /** @brief Green down, as Direct3D, 3ds Max and Unreal author them */
+    NegativeY = 2,
+};
+
 enum class EModelImportMode : uint8
 {
     /** @brief A mesh asset for each mesh the selected nodes place, in its own space, with the first such node's materials as its defaults */
@@ -60,6 +72,10 @@ struct FModelImportSettings
     int32 MaxTextureResolution = 0;
 
     /** @brief How the materials the source alpha-blends are imported; BlendAsMask, kept from before, makes them masks whatever BlendMode says */
+    /** @brief Which way the normal maps' green points, for every material, and for materials by name over it */
+    ENormalMapConvention                  NormalMapConvention = ENormalMapConvention::Source;
+    TMap<FString, ENormalMapConvention>   MaterialNormalMapConventions;
+
     EModelBlendMode BlendMode       = EModelBlendMode::Auto;
     bool            bBlendAsMask    = false;
     float           BlendMaskCutoff = 0.5f;

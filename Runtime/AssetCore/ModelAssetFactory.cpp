@@ -350,6 +350,61 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         Settings.MaxTextureResolution = static_cast<int32>(Resolution);
     }
 
+    // A convention by name: Source, PositiveY or NegativeY
+    const auto ReadConvention = [&OutError](const FJsonValue& Convention, const FString& What, ENormalMapConvention& OutConvention)
+    {
+        FString Name;
+        const bool bString = Convention.TryGetString(Name);
+        if (bString && Name.Equals(TEXT("Source"), EStringCaseType::NoCase))
+        {
+            OutConvention = ENormalMapConvention::Source;
+        }
+        else if (bString && Name.Equals(TEXT("PositiveY"), EStringCaseType::NoCase))
+        {
+            OutConvention = ENormalMapConvention::PositiveY;
+        }
+        else if (bString && Name.Equals(TEXT("NegativeY"), EStringCaseType::NoCase))
+        {
+            OutConvention = ENormalMapConvention::NegativeY;
+        }
+        else
+        {
+            OutError = FString::Printf(TEXT("%s isn't Source, PositiveY or NegativeY"), *What);
+            return false;
+        }
+
+        return true;
+    };
+
+    if (const FJsonValue* Convention = Value.IsObject() ? Value.Find(TEXT("NormalMapConvention")) : nullptr)
+    {
+        if (!ReadConvention(*Convention, FString(TEXT("NormalMapConvention")), Settings.NormalMapConvention))
+        {
+            return false;
+        }
+    }
+
+    if (const FJsonValue* Conventions = Value.IsObject() ? Value.Find(TEXT("MaterialNormalMapConventions")) : nullptr)
+    {
+        if (!Conventions->IsObject())
+        {
+            OutError = FString(TEXT("MaterialNormalMapConventions isn't an object of material names and conventions"));
+            return false;
+        }
+
+        for (int32 Index = 0; Index < Conventions->NumMembers(); ++Index)
+        {
+            const FString        Name = Conventions->GetMemberName(Index);
+            ENormalMapConvention Convention;
+            if (!ReadConvention(Conventions->GetMemberValue(Index), FString::Printf(TEXT("MaterialNormalMapConventions.%s"), *Name), Convention))
+            {
+                return false;
+            }
+
+            Settings.MaterialNormalMapConventions.Add(Name, Convention);
+        }
+    }
+
     if (const FJsonValue* BlendMode = Value.IsObject() ? Value.Find(TEXT("BlendMode")) : nullptr)
     {
         FString Name;
@@ -423,6 +478,19 @@ FJsonValue FModelAssetFactory::WriteSettings(const FModelImportSettings& Setting
     Value.AddMember(TEXT("SubdivisionCages"), FJsonValue(Settings.bSubdivisionCages));
     Value.AddMember(TEXT("CompressTextures"), FJsonValue(Settings.bCompressTextures));
     Value.AddMember(TEXT("MaxTextureResolution"), FJsonValue(Settings.MaxTextureResolution));
+    const auto ConventionName = [](ENormalMapConvention Convention)
+    {
+        return Convention == ENormalMapConvention::PositiveY ? TEXT("PositiveY") : Convention == ENormalMapConvention::NegativeY ? TEXT("NegativeY") : TEXT("Source");
+    };
+
+    Value.AddMember(TEXT("NormalMapConvention"), FJsonValue(ConventionName(Settings.NormalMapConvention)));
+    FJsonValue Conventions = FJsonValue::MakeObject();
+    for (const TPair<const FString&, const ENormalMapConvention&>& Pair : Settings.MaterialNormalMapConventions)
+    {
+        Conventions.AddMember(*Pair.First, FJsonValue(ConventionName(Pair.Second)));
+    }
+
+    Value.AddMember(TEXT("MaterialNormalMapConventions"), ::Move(Conventions));
     Value.AddMember(TEXT("BlendMode"), FJsonValue(Settings.BlendMode == EModelBlendMode::Mask ? TEXT("Mask") : Settings.BlendMode == EModelBlendMode::Translucent ? TEXT("Translucent") : TEXT("Auto")));
     Value.AddMember(TEXT("BlendAsMask"), FJsonValue(Settings.bBlendAsMask));
     Value.AddMember(TEXT("BlendMaskCutoff"), FJsonValue(double(Settings.BlendMaskCutoff)));
@@ -980,6 +1048,15 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         if (Material.Textures[EMaterialTextureSlot::Normal].IsSet())
         {
             Material.Info.MaterialFlags |= EMaterialFlags::EnableNormalMapping;
+        }
+
+        // The convention the settings give, a material's own over every material's, or else the source's
+        const ENormalMapConvention* Named      = Settings.MaterialNormalMapConventions.Find(Source.Name);
+        const ENormalMapConvention  Convention = Named ? *Named : Settings.NormalMapConvention;
+        if (Convention != ENormalMapConvention::Source)
+        {
+            Material.Info.MaterialFlags &= ~EMaterialFlags::NormalMapPositiveY;
+            Material.Info.MaterialFlags |= Convention == ENormalMapConvention::PositiveY ? EMaterialFlags::NormalMapPositiveY : EMaterialFlags::None;
         }
 
         // A height map is marched at the material's default parallax scale, as a source's displacement is in its own units

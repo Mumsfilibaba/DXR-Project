@@ -97,6 +97,8 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         return false;
     }
 
+    // Normal maps are green-down unless Blender wrote the file, which its first comment says, as it renders them green-up alone
+    const bool bBlender = Text.rfind("# Blender", 0) == 0;
     std::istringstream TextStream(::Move(Text));
     FOBJMaterialReader MaterialReader(MTLFiledir);
     // Colours fall back to white for the points without them, so a file colouring only some keeps theirs
@@ -175,7 +177,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         MaterialData.Metallic      = Mat.ambient[0];
         MaterialData.AmbientFactor = 1.0f;
         MaterialData.Roughness     = 1.0f;
-        MaterialData.MaterialFlags = EMaterialFlags::None;
+        MaterialData.MaterialFlags = bBlender ? EMaterialFlags::NormalMapPositiveY : EMaterialFlags::None;
 
         if (Mat.name.empty())
         {

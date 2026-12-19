@@ -33,6 +33,7 @@
 #include "EmissiveTests.h"
 #include "BlendingTests.h"
 #include "HeightTests.h"
+#include "NormalMapTests.h"
 #include "ModelAssetTests.h"
 #include "GLTFImporterTests.h"
 #include "FBXImporterTests.h"
@@ -86,6 +87,7 @@ static int32 RunAssetCoreTests()
     RUN_TEST(TEXT("Emissive"), Emissive_Test());
     RUN_TEST(TEXT("Blending"), Blending_Test());
     RUN_TEST(TEXT("Height"), Height_Test());
+    RUN_TEST(TEXT("NormalMap"), NormalMap_Test());
     RUN_TEST(TEXT("ModelAsset"), ModelAsset_Test());
     RUN_TEST(TEXT("GLTFImporter"), GLTFImporter_Test());
     RUN_TEST(TEXT("FBXImporter"), FBXImporter_Test());
