@@ -1499,9 +1499,7 @@
    ],
    "images": 0,
    "cameras": 0,
-   "lights": 0,
-   "refused": "KHR_materials_unlit",
-   "until": "3.18"
+   "lights": 0
   },
   {
    "file": "Khronos/VertexColorTest.glb",

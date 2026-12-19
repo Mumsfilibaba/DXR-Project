@@ -15,9 +15,8 @@ import sys
 import bpy
 from mathutils import Vector
 
-# Files the importer refuses until a later step, with why: UnlitTest requires KHR_materials_unlit, which the importer reads (as lit) only when
-# a file doesn't require it
-REFUSED = {'Khronos/UnlitTest.glb': ('KHR_materials_unlit', '3.18')}
+# Files the importer refuses until a later step, with why
+REFUSED = {}
 # Files the importer reads but the model factory refuses until a later step: a mesh of points alone stops the whole import
 FACTORY_REFUSED = {'Khronos/MeshPrimitiveModes/MeshPrimitiveModes.gltf': ('has no vertices', '3.18')}
 

@@ -277,6 +277,37 @@ bool GLTFImporter_Test()
         TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/Missing/missing.gltf")), EMeshImportFlags::Default, Scene, Error) && Error.Contains(TEXT("missing.gltf")));
     }
 
+    TEST_SECTION(TEXT("A file requiring KHR_materials_unlit imports, its unlit material lit with a warning"));
+    {
+        TArray<uint8> Buffer;
+        AppendFloats(Buffer, { 0, 0, 0,  1, 0, 0,  0, 1, 0 });
+        TEST_EXPECT(WriteBytes(Root + TEXT("/Unlit/unlit.bin"), Buffer));
+        TEST_EXPECT(WriteText(Root + TEXT("/Unlit/unlit.gltf"), FString(TEXT(R"({
+            "asset": { "version": "2.0" },
+            "extensionsUsed": [ "KHR_materials_unlit" ],
+            "extensionsRequired": [ "KHR_materials_unlit" ],
+            "nodes": [ { "mesh": 0 } ],
+            "meshes": [ { "primitives": [ { "attributes": { "POSITION": 0 }, "material": 0 } ] } ],
+            "materials": [ { "name": "Flat", "pbrMetallicRoughness": { "baseColorFactor": [ 1, 0.5, 0.25, 1 ] }, "extensions": { "KHR_materials_unlit": {} } } ],
+            "buffers": [ { "uri": "unlit.bin", "byteLength": 36 } ],
+            "bufferViews": [ { "buffer": 0, "byteOffset": 0, "byteLength": 36 } ],
+            "accessors": [ { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [ 0, 0, 0 ], "max": [ 1, 1, 0 ] } ]
+        })"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Unlit/unlit.gltf")), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(Scene.Meshes.Size() == 1 && Scene.Materials.Size() == 1 && IsNear(Scene.Materials[0].Diffuse.Y, 0.5f));
+
+        bool bWarned = false;
+        for (const FString& Warning : Scene.Warnings)
+        {
+            bWarned = bWarned || (Warning.Contains(TEXT("Flat")) && Warning.Contains(TEXT("unlit")));
+        }
+
+        TEST_EXPECT(bWarned);
+    }
+
     // A quad in a GLB, with an embedded image, a texture transform, a blended material, a spot light and a camera
     TArray<uint8> Png;
     TEST_EXPECT(WritePng(Root + TEXT("/Lamp/source.png")) && ReadBytes(Root + TEXT("/Lamp/source.png"), Png));

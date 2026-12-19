@@ -301,7 +301,7 @@ bool Corpus_Test()
         TEST_EXPECT(Checked == 190);
     }
 
-    TEST_SECTION(TEXT("Models (write_model_corpus.py): a Blender scene as OBJ, glTF and GLB, and Khronos samples, each read as Blender's importers read it: mesh nodes, triangles, bounds, the materials used with their factors, cameras and lights; UnlitTest refused for requiring KHR_materials_unlit until 3.18"));
+    TEST_SECTION(TEXT("Models (write_model_corpus.py): a Blender scene as OBJ, glTF and GLB, and Khronos samples, each read as Blender's importers read it: mesh nodes, triangles, bounds, the materials used with their factors, cameras and lights"));
     {
         FJsonValue Manifest;
         TEST_EXPECT(Json::LoadFromFile(GetCorpusPath(TEXT("Models/models.json")), Manifest) && Manifest.Find(TEXT("models")));

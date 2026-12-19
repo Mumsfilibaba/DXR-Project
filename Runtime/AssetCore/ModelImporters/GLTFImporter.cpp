@@ -21,6 +21,7 @@ static constexpr const ANSICHAR* SupportedRequiredExtensions[] =
     "KHR_lights_punctual",
     "KHR_materials_pbrSpecularGlossiness",
     "KHR_materials_emissive_strength",
+    "KHR_materials_unlit",
 };
 
 static constexpr const ANSICHAR* CompressedGeometryExtensions[] =
