@@ -14,6 +14,12 @@ struct ENGINE_API TextureAssetLoader
      */
     NODISCARD static EFormat GetLoadFormat(const FTextureAssetData& Texture);
 
-    /** @brief Load a texture asset into an FTexture2D with its RHI texture, as the loader FAssetLoader calls for textures */
+    /** @return Returns the first of a texture's mips no wider or taller than MaxSize, which the RHI loads, or -1 when none is */
+    NODISCARD static int32 GetFirstLoadableMip(const FTextureAssetData& Texture, uint32 MaxSize);
+
+    /**
+     * @brief Load a texture asset into an FTexture2D with its RHI texture, as the loader FAssetLoader calls for textures, from its first
+     * mip the RHI can load (B7)
+     */
     static TSharedPtr<FTexture> Load(const FAssetData& Asset, const FString& DiskPath, FString& OutError);
 };

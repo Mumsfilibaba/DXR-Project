@@ -1,5 +1,7 @@
 #include "AssetCore/AssetFile.h"
+#include "Core/Math/Math.h"
 #include "Engine/Assets/TextureAssetLoader.h"
+#include "RHI/RHI.h"
 
 EFormat TextureAssetLoader::GetRHIFormat(ETextureFormat Format, bool bSRGB)
 {
@@ -24,6 +26,19 @@ EFormat TextureAssetLoader::GetLoadFormat(const FTextureAssetData& Texture)
     return GetRHIFormat(Texture.Format, Texture.bSRGB);
 }
 
+int32 TextureAssetLoader::GetFirstLoadableMip(const FTextureAssetData& Texture, uint32 MaxSize)
+{
+    for (int32 Mip = 0; Mip < Texture.Mips.Size(); ++Mip)
+    {
+        if (static_cast<uint32>(Math::Max(Texture.Mips[Mip].Width, Texture.Mips[Mip].Height)) <= MaxSize)
+        {
+            return Mip;
+        }
+    }
+
+    return -1;
+}
+
 TSharedPtr<FTexture> TextureAssetLoader::Load(const FAssetData& Asset, const FString& DiskPath, FString& OutError)
 {
     FAssetFileReader  Reader;
@@ -46,10 +61,19 @@ TSharedPtr<FTexture> TextureAssetLoader::Load(const FAssetData& Asset, const FSt
 
     Payload.Clear(true);
 
-    const FTextureMip& TopMip = Texture.Mips[0];
-    if (Texture.Mips.Size() > MAX_TEXTURE_MIPS)
+    // Mips wider or taller than the RHI loads are left out, as an asset imported for another device may have them
+    const int32 FirstMip = GetFirstLoadableMip(Texture, RHI::MaxTexture2DSize);
+    if (FirstMip < 0)
     {
-        OutError = FString::Printf(TEXT("'%s' has %d mips, more than the %d a texture can have"), *Asset.Path, Texture.Mips.Size(), MAX_TEXTURE_MIPS);
+        OutError = FString::Printf(TEXT("'%s' has no mip of at most the %u texels a side this device loads"), *Asset.Path, RHI::MaxTexture2DSize);
+        return nullptr;
+    }
+
+    const FTextureMip& TopMip  = Texture.Mips[FirstMip];
+    const int32        NumMips = Texture.Mips.Size() - FirstMip;
+    if (NumMips > MAX_TEXTURE_MIPS)
+    {
+        OutError = FString::Printf(TEXT("'%s' has %d mips, more than the %d a texture can have"), *Asset.Path, NumMips, MAX_TEXTURE_MIPS);
         return nullptr;
     }
 
@@ -59,12 +83,12 @@ TSharedPtr<FTexture> TextureAssetLoader::Load(const FAssetData& Asset, const FSt
         return nullptr;
     }
 
-    TSharedPtr<FTexture2D> Result = MakeSharedPtr<FTexture2D>(GetLoadFormat(Texture), TopMip.Width, TopMip.Height, Texture.Mips.Size());
+    TSharedPtr<FTexture2D> Result = MakeSharedPtr<FTexture2D>(GetLoadFormat(Texture), TopMip.Width, TopMip.Height, NumMips);
     Result->CreateData();
 
-    for (int32 Index = 0; Index < Texture.Mips.Size(); ++Index)
+    for (int32 Index = 0; Index < NumMips; ++Index)
     {
-        const FTextureMip& Mip = Texture.Mips[Index];
+        const FTextureMip& Mip = Texture.Mips[FirstMip + Index];
         Result->GetTextureResourceData()->InitMipData(Mip.Data.Data(), TextureAssets::GetRowPitch(Texture.Format, Mip.Width), Mip.Data.Size(), Index);
     }
 

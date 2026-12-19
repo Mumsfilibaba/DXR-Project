@@ -782,6 +782,18 @@ bool TextureAsset_Test()
         FPlatformFile::DeleteFile(*Big);
     }
 
+    TEST_SECTION(TEXT("An image wider or taller than 16384 imports from its first mip that fits, the largest every RHI loads (B7)"));
+    {
+        TEST_EXPECT(WritePng(Sources + TEXT("/Wide.png"), 16400, 2, MakeGradient(16400, 2)));
+        FTextureAssetFactory     Factory;
+        TArray<FTextureBuildJob> Jobs;
+        Jobs.Emplace().SourcePath = Sources + TEXT("/Wide.png");
+        FTextureAssetData Wide;
+        FString           Error;
+        TEST_EXPECT(Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, Wide, Error));
+        TEST_EXPECT(!Wide.Mips.IsEmpty() && Wide.Mips[0].Width == 8200 && Wide.Mips[0].Height == 1);
+    }
+
     File::DeleteDirectoryTree(Root);
 
     TEST_END();

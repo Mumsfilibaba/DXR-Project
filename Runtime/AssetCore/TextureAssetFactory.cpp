@@ -40,6 +40,9 @@ static constexpr const CHAR_T* SingleSuffixes[] =
 
 static constexpr int32 MaxTextureSize = 32768;
 
+// The largest a texture is imported at, the largest D3D12 and Vulkan load: a larger image keeps its mips from the first that fits (B7)
+static constexpr int32 MaxImportResolution = 16384;
+
 // The largest value a half float holds, which BC6H_UF16 can't exceed either
 static constexpr float MaxHalfValue = 65504.0f;
 
@@ -965,9 +968,10 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         EXRLevels = { 0 };
     }
 
-    // The mips the asset keeps start where MaxResolution is met
+    // The mips the asset keeps start where MaxResolution is met, and never above what every RHI loads
+    const int32 MaxResolution = Settings.MaxResolution > 0 ? Math::Min(Settings.MaxResolution, MaxImportResolution) : MaxImportResolution;
     int32 FirstMip = 0;
-    while (Settings.MaxResolution > 0 && Math::Max(Math::Max(Width >> FirstMip, 1), Math::Max(Height >> FirstMip, 1)) > Settings.MaxResolution)
+    while (Math::Max(Math::Max(Width >> FirstMip, 1), Math::Max(Height >> FirstMip, 1)) > MaxResolution)
     {
         ++FirstMip;
     }
@@ -1076,7 +1080,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     int32 FirstLevel = 0;
-    while (Settings.MaxResolution > 0 && Math::Max(Levels[FirstLevel].Width, Levels[FirstLevel].Height) > Settings.MaxResolution)
+    while (FirstLevel + 1 < Levels.Size() && Math::Max(Levels[FirstLevel].Width, Levels[FirstLevel].Height) > MaxResolution)
     {
         ++FirstLevel;
     }
