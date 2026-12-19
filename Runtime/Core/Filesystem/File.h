@@ -22,16 +22,26 @@ struct FDirectoryEntry;
 class CORE_API File
 {
 public:
+    /** @brief The most bytes ReadFile and ReadTextFile read, as an array's size is an int32, leaving room for a text's null-terminator */
+    static constexpr int64 MaxReadSize = 0x7FFFFFFE;
+
+    /**
+     * @return Returns why the rest of a file can't be read whole when it's more than MaxReadSize, naming Filename and its size, such as
+     * "'Big.fbx' is 2.50 GB, more than the 2 GB a file is read whole in"; empty when it can be
+     */
+    NODISCARD static FString GetTooLargeReason(IPlatformFile* InFile, const FString& Filename);
+
     /**
      * @brief Read the rest of the file, from its current position, into a new buffer that OutData takes ownership of
-     * @return Returns false if fewer bytes than the rest of the file could be read. An empty file gives an empty stream.
+     * @return Returns false if fewer bytes than the rest of the file could be read, or the rest is more than MaxReadSize. An empty file
+     * gives an empty stream.
      */
     static bool ReadFile(IPlatformFile* InFile, FByteInputStream& OutData);
 
     /**
      * @brief Read the rest of the file, from its current position, into OutData
-     * @return Returns false and empties OutData if fewer bytes than the rest of the file could be read. An empty file gives
-     * an empty array.
+     * @return Returns false and empties OutData if fewer bytes than the rest of the file could be read, or the rest is more than
+     * MaxReadSize. An empty file gives an empty array.
      */
     static bool ReadFile(IPlatformFile* InFile, TArray<uint8>& OutData);
 

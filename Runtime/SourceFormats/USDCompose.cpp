@@ -2398,10 +2398,11 @@ private:
         else
         {
             TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Normalized);
-            if (!FileHandle || !File::ReadFile(FileHandle.Get(), Bytes))
+            const FString           TooLarge   = File::GetTooLargeReason(FileHandle.Get(), Normalized);
+            if (!FileHandle || !TooLarge.IsEmpty() || !File::ReadFile(FileHandle.Get(), Bytes))
             {
                 LayerIndices.Add(Normalized, -1);
-                Warn(FString::Printf(TEXT("%s can't be opened"), *Normalized));
+                Warn(TooLarge.IsEmpty() ? FString::Printf(TEXT("%s can't be opened"), *Normalized) : TooLarge);
                 return -1;
             }
         }

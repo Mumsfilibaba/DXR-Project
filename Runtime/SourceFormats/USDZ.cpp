@@ -64,6 +64,12 @@ bool FUSDZPackage::Open(const FString& Path, FString& OutError)
 {
     TArray<uint8>           Data;
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Path);
+    OutError = File::GetTooLargeReason(FileHandle.Get(), Path);
+    if (!OutError.IsEmpty())
+    {
+        return false;
+    }
+
     if (!FileHandle || !File::ReadFile(FileHandle.Get(), Data))
     {
         OutError = FString::Printf(TEXT("%s can't be opened"), *Path);

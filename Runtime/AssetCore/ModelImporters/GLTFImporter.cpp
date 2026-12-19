@@ -818,6 +818,12 @@ bool FGLTFImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFla
 
     TArray<uint8>           Bytes;
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
+    OutError = File::GetTooLargeReason(FileHandle.Get(), Filename);
+    if (!OutError.IsEmpty())
+    {
+        return false;
+    }
+
     if (!FileHandle || !File::ReadFile(FileHandle.Get(), Bytes) || Bytes.IsEmpty())
     {
         OutError = FString::Printf(TEXT("'%s' can't be opened"), *Filename);

@@ -23,11 +23,11 @@ struct FPathParts
     TArray<FString> Segments;
 };
 
+// The bytes from the file's position to its end, or -1 for more than File::MaxReadSize
 static int32 GetRemainingBytes(IPlatformFile* InFile)
 {
     const int64 NumBytes = InFile->Size() - InFile->Tell();
-    CHECK((NumBytes >= 0) && (NumBytes < TNumericLimits<int32>::Max()));
-    return static_cast<int32>(NumBytes);
+    return (NumBytes >= 0 && NumBytes <= File::MaxReadSize) ? static_cast<int32>(NumBytes) : -1;
 }
 
 static bool IsSeparator(CHAR_T Char)
@@ -194,11 +194,28 @@ static FString JoinPath(const FPathParts& Parts)
     return Result;
 }
 
+FString File::GetTooLargeReason(IPlatformFile* InFile, const FString& Filename)
+{
+    const int64 NumBytes = InFile ? InFile->Size() - InFile->Tell() : 0;
+    if (NumBytes <= MaxReadSize)
+    {
+        return FString();
+    }
+
+    return FString::Printf(TEXT("'%s' is %.2f GB, more than the 2 GB a file is read whole in"), *Filename, static_cast<double>(NumBytes) / (1024.0 * 1024.0 * 1024.0));
+}
+
 bool File::ReadFile(IPlatformFile* InFile, FByteInputStream& OutData)
 {
     CHECK(InFile != nullptr);
 
     const int32 NumBytes = GetRemainingBytes(InFile);
+    if (NumBytes < 0)
+    {
+        OutData = FByteInputStream();
+        return false;
+    }
+
     if (NumBytes == 0)
     {
         OutData = FByteInputStream();
@@ -221,6 +238,12 @@ bool File::ReadFile(IPlatformFile* InFile, TArray<uint8>& OutData)
     CHECK(InFile != nullptr);
 
     const int32 NumBytes = GetRemainingBytes(InFile);
+    if (NumBytes < 0)
+    {
+        OutData.Clear(true);
+        return false;
+    }
+
     OutData.Resize(NumBytes);
 
     if ((NumBytes > 0) && (InFile->Read(OutData.Data(), static_cast<uint32>(NumBytes)) != NumBytes))
@@ -236,6 +259,12 @@ static bool ReadUtf8TextFile(IPlatformFile* InFile, TArray<ANSICHAR>& OutText)
 {
     const bool  bIsAtStart = InFile->Tell() == 0;
     const int32 NumBytes   = GetRemainingBytes(InFile);
+    if (NumBytes < 0)
+    {
+        OutText.Clear(true);
+        return false;
+    }
+
     OutText.Resize(NumBytes + 1);
 
     if ((NumBytes > 0) && (InFile->Read(reinterpret_cast<uint8*>(OutText.Data()), static_cast<uint32>(NumBytes)) != NumBytes))

@@ -1578,6 +1578,12 @@ public:
         const FString Filename = FindInSearchPaths(InFilename, SearchPaths);
         TArray<uint8> Bytes;
         TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
+        OutError = File::GetTooLargeReason(FileHandle.Get(), Filename);
+        if (!OutError.IsEmpty())
+        {
+            return false;
+        }
+
         if (!FileHandle || !File::ReadFile(FileHandle.Get(), Bytes))
         {
             OutError = TEXT("Failed to open file for reading: ") + Filename;

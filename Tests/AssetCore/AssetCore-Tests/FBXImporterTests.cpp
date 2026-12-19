@@ -129,6 +129,22 @@ bool FBXImporter_Test()
         File::DeleteDirectoryTree(Root);
     }
 
+    TEST_SECTION(TEXT("A file of 2 GB or more is refused by name rather than read (B6)"));
+    {
+        const FString Root = File::MakeAbsolute(TEXT("FBXImporterTests.Scratch"));
+        const FString Big  = Root + TEXT("/Big.fbx");
+        File::CreateDirectoryTree(Root);
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Big);
+            TEST_EXPECT(Handle && Handle->Truncate(int64(5) << 29));
+        }
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(!Importer.ImportFromFile(FStringView(Big), EMeshImportFlags::None, Scene, Error) && Error.Contains(TEXT("Big.fbx")) && Error.Contains(TEXT("2.50 GB")));
+        File::DeleteDirectoryTree(Root);
+    }
+
     TEST_SECTION(TEXT("A skinned cylinder imports as a static mesh in its bind pose, and its animation stack as a stub over the stack's span"));
     {
         FImportScene Scene;

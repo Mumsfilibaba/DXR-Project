@@ -760,6 +760,28 @@ bool TextureAsset_Test()
         TEST_EXPECT(!TextureAssets::Read(WrongMagic, Read, Error) && Error.Contains(TEXT("DXTX")));
     }
 
+    TEST_SECTION(TEXT("A file of 2 GB or more, and an image whose texels need more than 2 GB, are refused by name rather than overflowing (B6)"));
+    {
+        // A 2.5 GB file made by moving its end, and a Radiance header claiming 12000 by 12000 float texels, 2.1 GB of them
+        const FString Big = Sources + TEXT("/Big.png");
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Big);
+            TEST_EXPECT(Handle && Handle->Truncate(int64(5) << 29));
+        }
+
+        const ANSICHAR HugeHeader[] = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 12000 +X 12000\n";
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Huge.hdr"), TArray<uint8>(reinterpret_cast<const uint8*>(HugeHeader), static_cast<int32>(sizeof(HugeHeader) - 1))));
+
+        FTextureAssetFactory     Factory;
+        TArray<FTextureBuildJob> Jobs;
+        Jobs.Emplace().SourcePath = Big;
+        Jobs.Emplace().SourcePath = Sources + TEXT("/Huge.hdr");
+        TEST_EXPECT(!Factory.BuildTextures(Jobs));
+        TEST_EXPECT(Jobs[0].Error.Contains(TEXT("Big.png")) && Jobs[0].Error.Contains(TEXT("2.50 GB")));
+        TEST_EXPECT(Jobs[1].Error.Contains(TEXT("Huge.hdr")) && Jobs[1].Error.Contains(TEXT("12000x12000")));
+        FPlatformFile::DeleteFile(*Big);
+    }
+
     File::DeleteDirectoryTree(Root);
 
     TEST_END();

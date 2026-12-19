@@ -825,6 +825,12 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     if (Job.SourceBytes.IsEmpty())
     {
         TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Job.SourcePath);
+        Job.Error = File::GetTooLargeReason(FileHandle.Get(), Job.SourcePath);
+        if (!Job.Error.IsEmpty())
+        {
+            return false;
+        }
+
         if (!FileHandle || !File::ReadFile(FileHandle.Get(), FileBytes) || FileBytes.IsEmpty())
         {
             Job.Error = FString::Printf(TEXT("Couldn't read '%s'"), *Job.SourcePath);
@@ -940,6 +946,16 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
             Job.Error = FString::Printf(TEXT("'%s' is %dx%d, larger than the %d pixels a texture can be"), *Job.SourcePath, Width, Height, MaxTextureSize);
             return false;
         }
+    }
+
+    // A level is held as RGBA bytes, or as floats for HDR, in an array whose size is an int32, so a larger one is refused rather than
+    // overflowing it (B6)
+    const int64 BytesPerTexel = (bHDR || Settings.Usage == ETextureUsage::HDR) ? 16 : 4;
+    if (int64(Width) * int64(Height) * BytesPerTexel > static_cast<int64>(TNumericLimits<int32>::Max()))
+    {
+        Job.Error = FString::Printf(TEXT("'%s' is %dx%d, whose %lld MB of texels are more than the 2 GB an image is held in"), *Job.SourcePath, Width, Height,
+                                    int64(Width) * int64(Height) * BytesPerTexel / (1024 * 1024));
+        return false;
     }
 
     // An EXR's own mips replace the generated ones when asked for and it stores the whole chain
