@@ -461,6 +461,24 @@ bool TArray_Test()
         TEST_EXPECT(Erase == TArray<int32>({ 1, 3, 5, 7 }));
     }
 
+    TEST_SECTION(TEXT("TArray of large elements past 2 GB in bytes, its size in bytes worked out in 64 bits"));
+    {
+        // Reserved, not constructed, so the 2.2 GB is address space with only the last element's page touched
+        struct FMegabyte
+        {
+            uint8 Bytes[1024 * 1024];
+        };
+
+        TArray<FMegabyte> Large;
+        Large.Reserve(2100);
+        TEST_EXPECT(Large.Capacity() == 2100 && Large.Data() != nullptr);
+        if (Large.Data())
+        {
+            Large.Data()[2099].Bytes[sizeof(FMegabyte) - 1] = 7;
+            TEST_EXPECT(Large.Data()[2099].Bytes[sizeof(FMegabyte) - 1] == 7);
+        }
+    }
+
     TEST_SECTION(TEXT("TArray reallocation stress (FInstanced, seeded size sweep)"));
     {
         FInstanced::Reset();

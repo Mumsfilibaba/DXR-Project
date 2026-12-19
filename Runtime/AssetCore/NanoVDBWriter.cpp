@@ -3,6 +3,7 @@
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
+#include "AssetCore/AssetFile.h"
 #include "AssetCore/NanoVDBWriter.h"
 
 #include <cmath>
@@ -596,6 +597,11 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
         {
             End += GetFixedLeafSize(GridType);
         }
+    }
+
+    if (!FAssetFile::CheckPayloadSize(End, FString::Printf(TEXT("grid '%s'"), *Name), OutError))
+    {
+        return false;
     }
 
     OutBuffer.Resize(static_cast<int32>(End));

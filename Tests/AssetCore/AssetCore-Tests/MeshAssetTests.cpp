@@ -1,5 +1,6 @@
 #include "MeshAssetTests.h"
 
+#include <AssetCore/AssetFile.h>
 #include <AssetCore/MeshAsset.h>
 
 #include "TestCommon/TestMacros.h"
@@ -154,6 +155,14 @@ bool MeshAsset_Test()
         FMeshAssetData BadIndex = MakeCube();
         BadIndex.Mesh.Indices[5] = 1000;
         TEST_EXPECT(!MeshAssets::Write(BadIndex, Payload, Error) && Error.Contains(TEXT("index 5")));
+
+        // A mesh whose packed vertices alone pass 2 GB is refused by name before anything is packed or allocated
+        FMeshAssetData Huge = MakeCube();
+        Huge.Mesh.PackedVertexCount = 100000000;
+        TEST_EXPECT(!MeshAssets::Write(Huge, Payload, Error) && Error.Contains(TEXT("Cube")) && Error.Contains(TEXT("2 GB")) && Payload.IsEmpty());
+
+        TEST_EXPECT(FAssetFile::CheckPayloadSize(FAssetFile::MaxPayloadSize, TEXT("grid 'density'"), Error));
+        TEST_EXPECT(!FAssetFile::CheckPayloadSize(3ull << 30, TEXT("grid 'density'"), Error) && Error.Contains(TEXT("grid 'density' takes 3.00 GB")));
     }
 
     TEST_SECTION(TEXT("Mesh data that is damaged is refused"));

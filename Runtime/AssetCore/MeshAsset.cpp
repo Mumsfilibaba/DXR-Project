@@ -102,6 +102,18 @@ bool MeshAssets::Write(const FMeshAssetData& Mesh, TArray<uint8>& OutPayload, FS
     const TArray<uint8>* Streams     = Data.PackedStreams;
     int32                NumVertices = Data.PackedVertexCount;
 
+    // Checked before the vertices are packed, as each packed stream is an array of its own
+    uint64 PackedSize = static_cast<uint64>(Data.Indices.Size()) * sizeof(uint32);
+    for (uint8 StreamIndex = 0; StreamIndex < MESH_MAX_STREAMS; ++StreamIndex)
+    {
+        PackedSize += static_cast<uint64>(NumVertices > 0 ? NumVertices : Data.Vertices.Size()) * Data.GetStreamLayout().GetStreamStride(StreamIndex);
+    }
+
+    if (!FAssetFile::CheckPayloadSize(PackedSize, FString::Printf(TEXT("'%s'"), *Data.Name), OutError))
+    {
+        return false;
+    }
+
     if (NumVertices <= 0)
     {
         if (!Data.PackVertexStreams(PackedStreams))
@@ -193,6 +205,11 @@ bool MeshAssets::Write(const FMeshAssetData& Mesh, TArray<uint8>& OutPayload, FS
     Header.NumSubMeshes     = static_cast<uint32>(SubMeshes.Size());
     Header.NumMaterialSlots = static_cast<uint32>(Mesh.MaterialSlots.Size());
     Header.Reserved         = 0;
+
+    if (!FAssetFile::CheckPayloadSize(Offset, FString::Printf(TEXT("'%s'"), *Data.Name), OutError))
+    {
+        return false;
+    }
 
     OutPayload.Reset(static_cast<int32>(Offset), 0);
     Memory::Memcpy(OutPayload.Data(), &Header, sizeof(Header));

@@ -61,6 +61,9 @@ struct ASSETCORE_API FAssetFile
     static constexpr uint32          ChunkAlignment = 16;
     static constexpr uint32          MaxChunks      = 64;
 
+    // The most a payload may hold, as it's read whole into an array
+    static constexpr uint64 MaxPayloadSize = 0x7FFFFFFF;
+
     static constexpr const CHAR_T* FileExtension = TEXT(".dxrasset");
 
     /** @return Returns a hash standing for a chunk's bytes, from its CRC and size, which caches key what was built from the chunk by */
@@ -68,6 +71,9 @@ struct ASSETCORE_API FAssetFile
 
     /** @return Returns the chunk id as its four characters, for messages */
     NODISCARD static FString ChunkIdToString(uint32 Id);
+
+    /** @return Returns false, with why naming What and Size, for a payload of more than MaxPayloadSize */
+    NODISCARD static bool CheckPayloadSize(uint64 Size, const FString& What, FString& OutError);
 
     /** @brief Append text to a payload's table as a payload writes names: a 32-bit length and its UTF-8 bytes */
     static void AppendText(TArray<uint8>& Bytes, const FString& Text);

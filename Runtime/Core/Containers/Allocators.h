@@ -74,8 +74,9 @@ public:
             return nullptr;
         }
 
-        const SizeType NewSizeInBytes = static_cast<SizeType>(NewCount) * sizeof(ElementType);
-        CHECK((NewSizeInBytes / sizeof(ElementType)) == static_cast<SizeType>(NewCount));
+        // In 64 bits: an array of large elements passes 2 GB well before its count does
+        const uint64 NewSizeInBytes = static_cast<uint64>(NewCount) * sizeof(ElementType);
+        CHECK((NewSizeInBytes / sizeof(ElementType)) == static_cast<uint64>(NewCount));
 
         Allocation = reinterpret_cast<ElementType*>(Memory::Realloc(Allocation, NewSizeInBytes));
         return Allocation;

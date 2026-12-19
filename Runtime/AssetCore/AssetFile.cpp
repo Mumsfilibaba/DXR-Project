@@ -72,6 +72,17 @@ uint64 FAssetFile::GetContentHash(const FAssetChunkEntry& Chunk)
     return (uint64(Chunk.CRC) << 32) ^ Chunk.Size;
 }
 
+bool FAssetFile::CheckPayloadSize(uint64 Size, const FString& What, FString& OutError)
+{
+    if (Size <= MaxPayloadSize)
+    {
+        return true;
+    }
+
+    OutError = FString::Printf(TEXT("%s takes %.2f GB, more than the 2 GB an asset holds"), *What, static_cast<double>(Size) / (1024.0 * 1024.0 * 1024.0));
+    return false;
+}
+
 void FAssetFile::AppendText(TArray<uint8>& Bytes, const FString& Text)
 {
     const TStringConversion<ANSICHAR, CHAR_T> Utf8   = StringCast<ANSICHAR>(Text);

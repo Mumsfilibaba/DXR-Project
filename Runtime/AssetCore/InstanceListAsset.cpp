@@ -22,7 +22,6 @@ static_assert(sizeof(FInstanceListPayloadPrototype) == 20, "FInstanceListPayload
 
 static constexpr uint32 InstanceListPayloadMagic   = MakeAssetChunkId("DXIL");
 static constexpr uint32 InstanceListPayloadVersion = 1;
-static constexpr uint64 MaxPayloadBytes            = 0x7FFFFFFF;
 
 // Each instance's prototype index, position, rotation and scale, in that order
 static constexpr uint64 InstanceBytes = sizeof(int32) + sizeof(float) * (3 + 4 + 3);
@@ -64,9 +63,8 @@ bool InstanceListAssets::Write(const FInstanceListAssetData& List, TArray<uint8>
     }
 
     const uint64 Size = sizeof(FInstanceListPayloadHeader) + static_cast<uint64>(Prototypes.Size()) + InstanceBytes * static_cast<uint64>(NumInstances);
-    if (Size > MaxPayloadBytes)
+    if (!FAssetFile::CheckPayloadSize(Size, FString::Printf(TEXT("its %d instances"), NumInstances), OutError))
     {
-        OutError = FString::Printf(TEXT("its %d instances take more than an asset holds"), NumInstances);
         return false;
     }
 
