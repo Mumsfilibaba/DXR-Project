@@ -1,5 +1,7 @@
 #include "Core/Math/Math.h"
 #include "SourceFormats/AlembicSchemas.h"
+#include "SourceFormats/NURBS.h"
+#include "SourceFormats/Subdivision.h"
 
 #include <cmath>
 
@@ -546,8 +548,8 @@ bool AlembicSchemas::ReadSubD(const FAlembicArchive& Archive, int32 Object, cons
         !ReadOptional(Archive, Compound, TEXT(".creaseSharpnesses"), Selector, OutSubD.CreaseSharpnesses, false, OutError) ||
         !ReadOptional(Archive, Compound, TEXT(".cornerIndices"), Selector, OutSubD.CornerIndices, false, OutError) ||
         !ReadOptional(Archive, Compound, TEXT(".cornerSharpnesses"), Selector, OutSubD.CornerSharpnesses, false, OutError) || !ReadOptional(Archive, Compound, TEXT(".holes"), Selector, OutSubD.Holes, false, OutError) ||
-        !ReadScalar(Archive, Compound, TEXT(".interpolateBoundary"), Selector, OutSubD.InterpolateBoundary, 0, OutError) ||
-        !ReadScalar(Archive, Compound, TEXT(".faceVaryingInterpolateBoundary"), Selector, OutSubD.FaceVaryingInterpolateBoundary, 0, OutError) ||
+        !ReadScalar(Archive, Compound, TEXT(".interpolateBoundary"), Selector, OutSubD.InterpolateBoundary, -1, OutError) ||
+        !ReadScalar(Archive, Compound, TEXT(".faceVaryingInterpolateBoundary"), Selector, OutSubD.FaceVaryingInterpolateBoundary, -1, OutError) ||
         !ReadScalar(Archive, Compound, TEXT(".faceVaryingPropagateCorners"), Selector, OutSubD.FaceVaryingPropagateCorners, 0, OutError) ||
         !ReadFloatParam(Archive, Archive.FindProperty(Compound, FString(TEXT("uv"))), Selector, OutSubD.UVs, OutError) ||
         !ReadBounds(Archive, Compound, TEXT(".selfBnds"), Selector, OutSubD.Bounds, OutError))
@@ -763,6 +765,337 @@ bool AlembicSchemas::ReadCameraCompound(const FAlembicArchive& Archive, int32 Co
         {
             Op.Values[Index] = Channels[Channel++];
         }
+    }
+
+    return true;
+}
+
+bool AlembicSchemas::RefineSubD(const FAlembicSubD& SubD, int32 Levels, FAlembicSurfaceMesh& OutMesh, FString& OutError)
+{
+    OutMesh = FAlembicSurfaceMesh();
+    FSubdivisionOptions Options;
+    if (SubD.Scheme == TEXT("loop"))
+    {
+        Options.Scheme = ESubdivisionScheme::Loop;
+    }
+    else if (SubD.Scheme == TEXT("bilinear"))
+    {
+        Options.Scheme = ESubdivisionScheme::Bilinear;
+    }
+    else if (SubD.Scheme != TEXT("catmull-clark") && !SubD.Scheme.IsEmpty())
+    {
+        OutMesh.Warnings.Add(FString::Printf(TEXT("subdivision scheme '%s' isn't Alembic's and is refined as catmull-clark"), *SubD.Scheme));
+    }
+
+    // Alembic's integers as OpenUSD maps them, unknown values as their 0
+    switch (SubD.InterpolateBoundary)
+    {
+        case -1:
+        case 1:  Options.Boundary = ESubdivisionBoundary::EdgeAndCorner; break;
+        case 2:  Options.Boundary = ESubdivisionBoundary::EdgeOnly; break;
+        default: Options.Boundary = ESubdivisionBoundary::None; break;
+    }
+
+    switch (SubD.FaceVaryingInterpolateBoundary)
+    {
+        case -1:
+        case 1:  Options.FaceVaryingLinear = ESubdivisionFaceVaryingLinear::CornersPlus1; break;
+        case 2:  Options.FaceVaryingLinear = ESubdivisionFaceVaryingLinear::None; break;
+        case 3:  Options.FaceVaryingLinear = ESubdivisionFaceVaryingLinear::Boundaries; break;
+        default: Options.FaceVaryingLinear = ESubdivisionFaceVaryingLinear::All; break;
+    }
+
+    if (SubD.InterpolateBoundary > 2 || SubD.InterpolateBoundary < -1 || SubD.FaceVaryingInterpolateBoundary > 3 || SubD.FaceVaryingInterpolateBoundary < -1)
+    {
+        OutMesh.Warnings.Add(FString::Printf(TEXT("boundary rules %d and %d aren't Alembic's and are read as 0"), SubD.InterpolateBoundary, SubD.FaceVaryingInterpolateBoundary));
+    }
+
+    FSubdivisionCage Cage;
+    Cage.NumVertices       = SubD.Positions.Size() / 3;
+    Cage.FaceVertexCounts  = SubD.FaceCounts;
+    Cage.FaceVertexIndices = SubD.FaceIndices;
+    Cage.Corners           = SubD.CornerIndices;
+    Cage.CornerSharpnesses = SubD.CornerSharpnesses;
+    Cage.Holes             = SubD.Holes;
+
+    // Creases are runs of points, each pair along a run an edge, with a sharpness per run or per edge
+    int32 NumEdges = 0;
+    for (int32 Length : SubD.CreaseLengths)
+    {
+        NumEdges += Math::Max(Length - 1, 0);
+    }
+
+    const bool bPerRun = SubD.CreaseSharpnesses.Size() == SubD.CreaseLengths.Size();
+    if (!bPerRun && SubD.CreaseSharpnesses.Size() != NumEdges)
+    {
+        OutError = FString::Printf(TEXT("a SubD has %d crease sharpnesses for %d creases of %d edges"), SubD.CreaseSharpnesses.Size(), SubD.CreaseLengths.Size(), NumEdges);
+        return false;
+    }
+
+    int32 Start = 0;
+    int32 Edge  = 0;
+    for (int32 Run = 0; Run < SubD.CreaseLengths.Size(); ++Run)
+    {
+        const int32 Length = SubD.CreaseLengths[Run];
+        if (Length < 0 || Start + Length > SubD.CreaseIndices.Size())
+        {
+            OutError = FString::Printf(TEXT("a SubD's crease %d of %d points runs past its %d crease points"), Run, Length, SubD.CreaseIndices.Size());
+            return false;
+        }
+
+        for (int32 Index = 0; Index + 1 < Length; ++Index, ++Edge)
+        {
+            Cage.CreaseEdges.Add(SubD.CreaseIndices[Start + Index]);
+            Cage.CreaseEdges.Add(SubD.CreaseIndices[Start + Index + 1]);
+            Cage.CreaseSharpnesses.Add(SubD.CreaseSharpnesses[bPerRun ? Run : Edge]);
+        }
+
+        Start += Length;
+    }
+
+    FSubdivisionRefiner Refiner;
+    if (!Refiner.Create(Cage, Options, OutError))
+    {
+        return false;
+    }
+
+    // UVs per face corner refine as a face-varying channel; per vertex they refine with the points
+    int32 Channel = -1;
+    const FAlembicFloatParam& UVs = SubD.UVs;
+    const bool bUVs = UVs.bPresent && UVs.Extent == 2;
+    const bool bCornerUVs = bUVs && UVs.Scope == EAlembicGeometryScope::FaceVarying;
+    const bool bVertexUVs = bUVs && (UVs.Scope == EAlembicGeometryScope::Vertex || UVs.Scope == EAlembicGeometryScope::Varying) && UVs.Values.Size() == SubD.Positions.Size() / 3 * 2 && !UVs.bIndexed;
+    if (bCornerUVs)
+    {
+        TArray<int32> Indices;
+        for (int32 Corner = 0; Corner < SubD.FaceIndices.Size(); ++Corner)
+        {
+            Indices.Add(UVs.bIndexed ? (Corner < UVs.Indices.Size() ? static_cast<int32>(UVs.Indices[Corner]) : -1) : Corner);
+        }
+
+        Channel = Refiner.AddFaceVaryingChannel(Indices, UVs.Values.Size() / 2, OutError);
+        if (Channel < 0)
+        {
+            return false;
+        }
+    }
+    else if (UVs.bPresent && !bVertexUVs)
+    {
+        OutMesh.Warnings.Add(FString(TEXT("a SubD's UVs aren't two values per corner or per vertex, and are left out")));
+    }
+
+    Refiner.Refine(Levels);
+    Refiner.InterpolateVertex(SubD.Positions.Data(), 3, OutMesh.Positions);
+
+    TArray<float> RefinedUVs;
+    if (Channel >= 0)
+    {
+        Refiner.InterpolateFaceVarying(Channel, UVs.Values.Data(), 2, RefinedUVs);
+    }
+    else if (bVertexUVs)
+    {
+        if (UVs.Scope == EAlembicGeometryScope::Vertex)
+        {
+            Refiner.InterpolateVertex(UVs.Values.Data(), 2, RefinedUVs);
+        }
+        else
+        {
+            Refiner.InterpolateVarying(UVs.Values.Data(), 2, RefinedUVs);
+        }
+    }
+
+    // The refined faces, holes left out, with their UVs per corner
+    const TArray<int32>& Counts  = Refiner.GetFaceVertexCounts();
+    const TArray<int32>& Indices = Refiner.GetFaceVertexIndices();
+    int32                First   = 0;
+    for (int32 Face = 0; Face < Counts.Size(); First += Counts[Face], ++Face)
+    {
+        if (Refiner.IsHole(Face))
+        {
+            continue;
+        }
+
+        OutMesh.FaceCounts.Add(Counts[Face]);
+        OutMesh.BaseFaces.Add(Refiner.GetBaseFaces()[Face]);
+        for (int32 Corner = First; Corner < First + Counts[Face]; ++Corner)
+        {
+            OutMesh.FaceIndices.Add(Indices[Corner]);
+            if (!RefinedUVs.IsEmpty())
+            {
+                const int32 Value = Channel >= 0 ? Refiner.GetFaceVaryingIndices(Channel)[Corner] : Indices[Corner];
+                OutMesh.UVs.Add(RefinedUVs[Value * 2]);
+                OutMesh.UVs.Add(RefinedUVs[Value * 2 + 1]);
+            }
+        }
+    }
+
+    OutMesh.Warnings.Append(Refiner.GetWarnings());
+    return true;
+}
+
+// One direction's order and knots as the NURBS code takes them: as written when there are as many knots as points and order make, or
+// as Blender writes them, with one more
+static bool NormalizeKnots(int32 Count, int32 Order, const TArray<float>& Knots, int32& OutOrder, TArray<double>& OutKnots, bool& bOutBlender)
+{
+    OutKnots.Clear();
+    bOutBlender = false;
+    if (Order > 0 && Knots.Size() == Count + Order)
+    {
+        OutOrder = Order;
+        for (float Knot : Knots)
+        {
+            OutKnots.Add(Knot);
+        }
+
+        return true;
+    }
+
+    if (Order > 1 && Knots.Size() == Count + Order + 1)
+    {
+        OutOrder    = Order - 1;
+        bOutBlender = true;
+        for (int32 Index = 1; Index + 1 < Knots.Size(); ++Index)
+        {
+            OutKnots.Add(Knots[Index]);
+        }
+
+        return true;
+    }
+
+    return false;
+}
+
+bool AlembicSchemas::TessellateNuPatch(const FAlembicNuPatch& Patch, int32 SegmentsPerSpan, FAlembicSurfaceMesh& OutMesh, FString& OutError)
+{
+    OutMesh = FAlembicSurfaceMesh();
+    FNURBSSurface Surface;
+    Surface.UCount = Patch.NumU;
+    Surface.VCount = Patch.NumV;
+    bool bBlenderU = false;
+    bool bBlenderV = false;
+    if (!NormalizeKnots(Patch.NumU, Patch.UOrder, Patch.UKnots, Surface.UOrder, Surface.UKnots, bBlenderU) || !NormalizeKnots(Patch.NumV, Patch.VOrder, Patch.VKnots, Surface.VOrder, Surface.VKnots, bBlenderV))
+    {
+        OutError = FString::Printf(TEXT("a %d by %d NURBS patch of orders %d and %d has %d and %d knots, which fit neither Alembic's count nor Blender's"), Patch.NumU, Patch.NumV, Patch.UOrder, Patch.VOrder,
+                                   Patch.UKnots.Size(), Patch.VKnots.Size());
+        return false;
+    }
+
+    if (bBlenderU || bBlenderV)
+    {
+        OutMesh.Warnings.Add(FString(TEXT("a NURBS patch's orders and knots are read as Blender writes them, each order one higher and a knot added at each end")));
+    }
+
+    for (float Value : Patch.Positions)
+    {
+        Surface.Points.Add(Value);
+    }
+
+    for (float Weight : Patch.Weights)
+    {
+        Surface.Weights.Add(Weight);
+    }
+
+    // Trim loops: curves per loop, and per curve its points, order, knots, range and (u, v, w) points in turn
+    int32 Curve = 0;
+    int32 Knot  = 0;
+    int32 Point = 0;
+    for (int32 Loop = 0; Loop < Patch.NumTrimLoops; ++Loop)
+    {
+        if (Loop >= Patch.TrimNumCurves.Size())
+        {
+            OutError = FString::Printf(TEXT("a NURBS patch has %d trim loops but curve counts for %d"), Patch.NumTrimLoops, Patch.TrimNumCurves.Size());
+            return false;
+        }
+
+        FNURBSTrimLoop& TrimLoop = Surface.TrimLoops.Emplace();
+        for (int32 Index = 0; Index < Patch.TrimNumCurves[Loop]; ++Index, ++Curve)
+        {
+            if (Curve >= Patch.TrimNumVertices.Size() || Curve >= Patch.TrimOrders.Size() || Curve >= Patch.TrimMin.Size() || Curve >= Patch.TrimMax.Size())
+            {
+                OutError = FString::Printf(TEXT("a NURBS patch's trim curve %d has no point count, order or range"), Curve);
+                return false;
+            }
+
+            const int32 Count = Patch.TrimNumVertices[Curve];
+            const int32 Order = Patch.TrimOrders[Curve];
+            if (Count <= 0 || Order <= 0 || Knot + Count + Order > Patch.TrimKnots.Size() || Point + Count > Patch.TrimU.Size() || Point + Count > Patch.TrimV.Size() ||
+                (!Patch.TrimW.IsEmpty() && Point + Count > Patch.TrimW.Size()))
+            {
+                OutError = FString::Printf(TEXT("a NURBS patch's trim curve %d of %d points and order %d runs past its knots or points"), Curve, Count, Order);
+                return false;
+            }
+
+            FNURBSTrimCurve& TrimCurve = TrimLoop.Curves.Emplace();
+            TrimCurve.Order    = Order;
+            TrimCurve.Range[0] = Patch.TrimMin[Curve];
+            TrimCurve.Range[1] = Patch.TrimMax[Curve];
+            for (int32 Value = 0; Value < Count + Order; ++Value)
+            {
+                TrimCurve.Knots.Add(Patch.TrimKnots[Knot + Value]);
+            }
+
+            for (int32 Value = 0; Value < Count; ++Value)
+            {
+                TrimCurve.Points.Add(Patch.TrimU[Point + Value]);
+                TrimCurve.Points.Add(Patch.TrimV[Point + Value]);
+                TrimCurve.Points.Add(Patch.TrimW.IsEmpty() ? 1.0 : Patch.TrimW[Point + Value]);
+            }
+
+            Knot  += Count + Order;
+            Point += Count;
+        }
+    }
+
+    FNURBSTessellation Tessellation;
+    if (!NURBS::Tessellate(Surface, SegmentsPerSpan, Tessellation, OutError))
+    {
+        return false;
+    }
+
+    for (double Value : Tessellation.Positions)
+    {
+        OutMesh.Positions.Add(static_cast<float>(Value));
+    }
+
+    // UVs from a UV parameter per control point, blended as the points blend, else the parameters across their range
+    const FAlembicFloatParam& UVs = Patch.UVs;
+    const bool bControlUVs = UVs.bPresent && !UVs.bIndexed && UVs.Extent == 2 && UVs.Values.Size() == Patch.NumU * Patch.NumV * 2;
+    TArray<double> ControlUVs;
+    for (int32 Index = 0; bControlUVs && Index < UVs.Values.Size(); ++Index)
+    {
+        ControlUVs.Add(UVs.Values[Index]);
+    }
+
+    double UMin = 0.0;
+    double UMax = 1.0;
+    double VMin = 0.0;
+    double VMax = 1.0;
+    NURBS::GetRange(Surface.UKnots, Surface.UCount, Surface.UOrder, Surface.URange, UMin, UMax);
+    NURBS::GetRange(Surface.VKnots, Surface.VCount, Surface.VOrder, Surface.VRange, VMin, VMax);
+    for (int32 Corner = 0; Corner < Tessellation.Triangles.Size(); ++Corner)
+    {
+        const int32  Vertex = Tessellation.Triangles[Corner];
+        const double U      = Tessellation.Parameters[Vertex * 2];
+        const double V      = Tessellation.Parameters[Vertex * 2 + 1];
+        if (Corner % 3 == 0)
+        {
+            OutMesh.FaceCounts.Add(3);
+        }
+
+        OutMesh.FaceIndices.Add(Vertex);
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        {
+            OutMesh.Normals.Add(static_cast<float>(Tessellation.Normals[Vertex * 3 + Axis]));
+        }
+
+        double UV[2] = { UMax > UMin ? (U - UMin) / (UMax - UMin) : 0.0, VMax > VMin ? (V - VMin) / (VMax - VMin) : 0.0 };
+        if (bControlUVs)
+        {
+            NURBS::EvaluateControlData(Surface, ControlUVs, 2, U, V, UV);
+        }
+
+        OutMesh.UVs.Add(static_cast<float>(UV[0]));
+        OutMesh.UVs.Add(static_cast<float>(UV[1]));
     }
 
     return true;

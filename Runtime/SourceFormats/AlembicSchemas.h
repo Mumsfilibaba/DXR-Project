@@ -145,9 +145,10 @@ struct FAlembicSubD
     TArray<float> CornerSharpnesses;
     TArray<int32> Holes;
 
-    /** @brief RenderMan's boundary rules: 0 none, 1 edges and corners, 2 edges only; and face-varying interpolation as written */
-    int32 InterpolateBoundary            = 0;
-    int32 FaceVaryingInterpolateBoundary = 0;
+    /** @brief RenderMan's boundary rules: 0 none, 1 edges and corners, 2 edges only; and face-varying interpolation: 0 linear everywhere,
+     *  1 corners and one more, 2 smooth everywhere, 3 linear boundaries; -1 when not written */
+    int32 InterpolateBoundary            = -1;
+    int32 FaceVaryingInterpolateBoundary = -1;
     int32 FaceVaryingPropagateCorners    = 0;
 
     FAlembicFloatParam UVs;
@@ -248,6 +249,19 @@ struct FAlembicNuPatch
     FAlembicBounds     Bounds;
 };
 
+// A surface made into polygons: points, faces as counts and indices into them, and two floats of UV and three of normal per face corner,
+// each empty when the surface doesn't give them; for a refined SubD, each face's face of the cage
+struct FAlembicSurfaceMesh
+{
+    TArray<float>   Positions;
+    TArray<int32>   FaceIndices;
+    TArray<int32>   FaceCounts;
+    TArray<float>   UVs;
+    TArray<float>   Normals;
+    TArray<int32>   BaseFaces;
+    TArray<FString> Warnings;
+};
+
 // An operation on the film back: 't' translate and 's' scale of 2 values, 'm' a 3 by 3 matrix row by row, with its hint
 struct FAlembicFilmBackOp
 {
@@ -327,6 +341,16 @@ struct SOURCEFORMATS_API AlembicSchemas
 
     /** @brief A mesh's or SubD's face sets, its children of the face set schema */
     static bool ReadFaceSets(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, TArray<FAlembicFaceSet>& OutFaceSets, FString& OutError);
+
+    /** @brief A SubD refined Levels times by its scheme with its creases, corners, holes, boundary rules and face-varying UVs, as OpenSubdiv
+     *  refines it; boundary rules that weren't written are edges and corners, and corners and one more for UVs, as OpenUSD reads Alembic */
+    static bool RefineSubD(const FAlembicSubD& SubD, int32 Levels, FAlembicSurfaceMesh& OutMesh, FString& OutError);
+
+    /** @brief A NURBS patch tessellated with SegmentsPerSpan steps across each knot span and cut along its trim loops, as triangles
+     *  counterclockwise in parameter space with normals and UVs per corner: its UV parameter blended per control point when it has one,
+     *  else its parameters across their range. Knots of one more than the points and order make are read as Blender writes them, the
+     *  order one higher and a knot added at each end */
+    static bool TessellateNuPatch(const FAlembicNuPatch& Patch, int32 SegmentsPerSpan, FAlembicSurfaceMesh& OutMesh, FString& OutError);
 
     static bool ReadCurves(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FAlembicCurves& OutCurves, FString& OutError);
     static bool ReadPoints(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FAlembicPoints& OutPoints, FString& OutError);

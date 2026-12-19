@@ -8,7 +8,9 @@
 #   blender_schemas    one of each schema Blender writes, at frame 1 at 24 fps: a cube; a collection of a cone instanced twice, which
 #                      Blender writes as one cone and an instance of it; a plane of two materials, as face sets, with a colour attribute;
 #                      a subdivided cube with creased edges, as a SubD; a Bezier curve; a NURBS surface; eight particles emitted from a
-#                      cube's corners, as points; and a camera of a 35 mm lens clipping at 0.5 and 200
+#                      cube's corners, as points; and a camera of a 35 mm lens clipping at 0.5 and 200. Its "scene" holds Blender's own
+#                      evaluation of the subdivided cube at level 2 and of the NURBS surface, in Alembic's Y-up space, to refine and
+#                      tessellate against
 # Each JSON holds three readings of its archive:
 #   "root" and the keys beside it: the Ogawa tree, by the format's own rules: a 16-byte header of "Ogawa", a byte that is 0xFF once the
 #       writer has finished, a 16-bit big-endian version and the root group's offset; groups of a 64-bit child count and 64-bit entries,
@@ -129,7 +131,9 @@ def build_schemas(fps, start, end):
     crease = smooth.data.attributes.new('crease_edge', 'FLOAT', 'EDGE')
     for index in range(len(smooth.data.edges)):
         crease.data[index].value = 1.0 if index < 4 else 0.0
-    smooth.modifiers.new('Subdivision', 'SUBSURF')
+    subdivision = smooth.modifiers.new('Subdivision', 'SUBSURF')
+    subdivision.levels = subdivision.render_levels = 2
+    subdivision.use_limit_surface = False
     bpy.ops.curve.primitive_bezier_curve_add(location=(0, 0, 4))
     bpy.context.object.name = 'Curve'
     bpy.ops.surface.primitive_nurbs_surface_surface_add(location=(4, 4, 0))
@@ -150,9 +154,18 @@ def build_schemas(fps, start, end):
     camera.data.lens = 35.0
     camera.data.sensor_width = 36.0
     camera.data.clip_start, camera.data.clip_end = 0.5, 200.0
+    # Blender's evaluation of the subdivided cube and the surface in their own space, Z-up turned to Alembic's Y-up: (x, y, z) to (x, z, -y)
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    evaluated = {}
+    for name in ('Smooth', 'Surface'):
+        obj = bpy.data.objects[name].evaluated_get(depsgraph)
+        mesh = obj.to_mesh()
+        evaluated[name] = {'positions': [c for v in mesh.vertices for c in (v.co.x, v.co.z, -v.co.y)], 'faces': len(mesh.polygons)}
+        obj.to_mesh_clear()
     return {'objects': {o.name: (o.parent.name if o.parent else None) for o in bpy.data.objects},
             'meshes': {o.name: o.data.name for o in bpy.data.objects if o.type == 'MESH'},
-            'camera': {'lens': 35.0, 'sensor_width': 36.0, 'clip_start': 0.5, 'clip_end': 200.0}}
+            'camera': {'lens': 35.0, 'sensor_width': 36.0, 'clip_start': 0.5, 'clip_end': 200.0},
+            'smooth_level_2': evaluated['Smooth'], 'surface_mesh': evaluated['Surface']}
 
 
 def export(folder, name, fps, start, end, xsamples=1, gsamples=1, sh_open=0.0, sh_close=1.0, motion='ease', schemas=False):

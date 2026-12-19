@@ -1926,8 +1926,12 @@ bool AlembicSchemas_Test()
         const int32 Surface   = Find("/Surface/SurfPatch_0");
         const int32 Particles = Find("/Emitter/Particles");
         const int32 Camera    = Find("/Camera/Camera");
-        const int32 Instance  = Find("/First/Cone-0/Cone");
-        const int32 Source    = Find("/Second/Cone-0/Cone");
+        // Blender writes whichever instance of the collection it reaches first as the cone and the other as an instance of it
+        const int32 FirstCone  = Find("/First/Cone-0/Cone");
+        const int32 SecondCone = Find("/Second/Cone-0/Cone");
+        const bool  bFirstIsInstance = FirstCone >= 0 && Archive.GetObjectAt(FirstCone).InstanceSource >= 0;
+        const int32 Instance   = bFirstIsInstance ? FirstCone : SecondCone;
+        const int32 Source     = bFirstIsInstance ? SecondCone : FirstCone;
         TEST_EXPECT(AlembicSchemas::GetSchema(Archive, 0) == EAlembicSchema::None && AlembicSchemas::GetSchema(Archive, Find("/Cube")) == EAlembicSchema::Xform);
         TEST_EXPECT(AlembicSchemas::GetSchema(Archive, CubeShape) == EAlembicSchema::PolyMesh && AlembicSchemas::GetSchema(Archive, Find("/Cube/Cube/default")) == EAlembicSchema::FaceSet);
         TEST_EXPECT(AlembicSchemas::GetSchema(Archive, Smooth) == EAlembicSchema::SubD && AlembicSchemas::GetSchema(Archive, Curve) == EAlembicSchema::Curves);
@@ -1944,8 +1948,8 @@ bool AlembicSchemas_Test()
         // Blender's Z-up placements become Alembic's Y-up: (x, y, z) to (x, z, -y)
         FDoubleMatrix World;
         TEST_EXPECT(AlembicSchemas::ComputeWorldTransform(Archive, Plane, {}, World, Error) && MovesTo(World, 0, 0, 0, 0, 0, -4));
-        TEST_EXPECT(AlembicSchemas::ComputeWorldTransform(Archive, Instance, {}, World, Error) && MovesTo(World, 0, 0, 0, -4, 0, 0));
-        TEST_EXPECT(AlembicSchemas::ComputeWorldTransform(Archive, Source, {}, World, Error) && MovesTo(World, 0, 0, 0, -8, 0, 0));
+        TEST_EXPECT(AlembicSchemas::ComputeWorldTransform(Archive, FirstCone, {}, World, Error) && MovesTo(World, 0, 0, 0, -4, 0, 0));
+        TEST_EXPECT(AlembicSchemas::ComputeWorldTransform(Archive, SecondCone, {}, World, Error) && MovesTo(World, 0, 0, 0, -8, 0, 0));
         TEST_EXPECT(AlembicSchemas::ComputeWorldTransform(Archive, Camera, {}, World, Error) && MovesTo(World, 0, 0, 0, 0, 2, 8));
         FAlembicXform Xform;
         TEST_EXPECT(AlembicSchemas::ReadXform(Archive, Find("/Plane"), {}, Xform, Error) && Xform.Ops.Size() == 1 && Xform.Ops[0].Type == EAlembicXformOpType::Matrix && Xform.bInherits);
@@ -2097,5 +2101,385 @@ bool AlembicSchemas_Test()
     }
 
     File::DeleteDirectoryTree(Root);
+    TEST_END();
+}
+
+// SubDs refined and NURBS patches tessellated: Blender's creased cube against Blender's own Subdivision modifier at level 2, Blender's
+// NURBS surface against Blender's own evaluation of it, and cages and patches built here against results worked out by hand
+
+// The distance from a point to a triangle
+static double DistanceToTriangle(const double* Point, const double* A, const double* B, const double* C)
+{
+    // Closest point on the triangle by its barycentric region, after Ericson's Real-Time Collision Detection, 5.1.5
+    double AB[3];
+    double AC[3];
+    double AP[3];
+    for (int32 Axis = 0; Axis < 3; ++Axis)
+    {
+        AB[Axis] = B[Axis] - A[Axis];
+        AC[Axis] = C[Axis] - A[Axis];
+        AP[Axis] = Point[Axis] - A[Axis];
+    }
+
+    const auto Dot = [](const double* X, const double* Y) { return X[0] * Y[0] + X[1] * Y[1] + X[2] * Y[2]; };
+    const double D1 = Dot(AB, AP);
+    const double D2 = Dot(AC, AP);
+    double       Closest[3];
+    const auto   Set = [&](double S, double T)
+    {
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        {
+            Closest[Axis] = A[Axis] + S * AB[Axis] + T * AC[Axis];
+        }
+    };
+
+    double BP[3];
+    double CP[3];
+    for (int32 Axis = 0; Axis < 3; ++Axis)
+    {
+        BP[Axis] = Point[Axis] - B[Axis];
+        CP[Axis] = Point[Axis] - C[Axis];
+    }
+
+    const double D3 = Dot(AB, BP);
+    const double D4 = Dot(AC, BP);
+    const double D5 = Dot(AB, CP);
+    const double D6 = Dot(AC, CP);
+    const double VC = D1 * D4 - D3 * D2;
+    const double VB = D5 * D2 - D1 * D6;
+    const double VA = D3 * D6 - D5 * D4;
+    if (D1 <= 0.0 && D2 <= 0.0)
+    {
+        Set(0.0, 0.0);
+    }
+    else if (D3 >= 0.0 && D4 <= D3)
+    {
+        Set(1.0, 0.0);
+    }
+    else if (D6 >= 0.0 && D5 <= D6)
+    {
+        Set(0.0, 1.0);
+    }
+    else if (VC <= 0.0 && D1 >= 0.0 && D3 <= 0.0)
+    {
+        Set(D1 / (D1 - D3), 0.0);
+    }
+    else if (VB <= 0.0 && D2 >= 0.0 && D6 <= 0.0)
+    {
+        Set(0.0, D2 / (D2 - D6));
+    }
+    else if (VA <= 0.0 && (D4 - D3) >= 0.0 && (D5 - D6) >= 0.0)
+    {
+        const double W = (D4 - D3) / ((D4 - D3) + (D5 - D6));
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        {
+            Closest[Axis] = B[Axis] + W * (C[Axis] - B[Axis]);
+        }
+    }
+    else
+    {
+        const double Denominator = 1.0 / (VA + VB + VC);
+        Set(VB * Denominator, VC * Denominator);
+    }
+
+    double Distance = 0.0;
+    for (int32 Axis = 0; Axis < 3; ++Axis)
+    {
+        Distance += (Point[Axis] - Closest[Axis]) * (Point[Axis] - Closest[Axis]);
+    }
+
+    return std::sqrt(Distance);
+}
+
+static double GetMeshArea(const FAlembicSurfaceMesh& Mesh)
+{
+    double Area  = 0.0;
+    int32  First = 0;
+    for (int32 Count : Mesh.FaceCounts)
+    {
+        for (int32 Corner = 1; Corner + 1 < Count; ++Corner)
+        {
+            const float* A = Mesh.Positions.Data() + Mesh.FaceIndices[First] * 3;
+            const float* B = Mesh.Positions.Data() + Mesh.FaceIndices[First + Corner] * 3;
+            const float* C = Mesh.Positions.Data() + Mesh.FaceIndices[First + Corner + 1] * 3;
+            const double X = (B[1] - A[1]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[1] - A[1]);
+            const double Y = (B[2] - A[2]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[2] - A[2]);
+            const double Z = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
+            Area += 0.5 * std::sqrt(X * X + Y * Y + Z * Z);
+        }
+
+        First += Count;
+    }
+
+    return Area;
+}
+
+// A cage of a W by H grid of unit quads in the XY plane, with UVs per corner from the points' positions
+static FAlembicSubD MakeGridCage(int32 Width, int32 Height)
+{
+    FAlembicSubD SubD;
+    SubD.Scheme = TEXT("catmull-clark");
+    for (int32 Y = 0; Y <= Height; ++Y)
+    {
+        for (int32 X = 0; X <= Width; ++X)
+        {
+            SubD.Positions.Append({ static_cast<float>(X), static_cast<float>(Y), 0.0f });
+        }
+    }
+
+    for (int32 Y = 0; Y < Height; ++Y)
+    {
+        for (int32 X = 0; X < Width; ++X)
+        {
+            const int32 Corner = Y * (Width + 1) + X;
+            SubD.FaceIndices.Append({ Corner, Corner + 1, Corner + Width + 2, Corner + Width + 1 });
+            SubD.FaceCounts.Add(4);
+            for (int32 Index : { Corner, Corner + 1, Corner + Width + 2, Corner + Width + 1 })
+            {
+                SubD.UVs.Values.Append({ SubD.Positions[Index * 3] / Width, SubD.Positions[Index * 3 + 1] / Height });
+            }
+        }
+    }
+
+    SubD.UVs.bPresent = true;
+    SubD.UVs.Scope    = EAlembicGeometryScope::FaceVarying;
+    SubD.UVs.Extent   = 2;
+    return SubD;
+}
+
+bool AlembicSurfaces_Test()
+{
+    TEST_BEGIN();
+
+    TEST_SECTION(TEXT("Blender's creased cube refined at level 2 against Blender's Subdivision modifier, and its NURBS surface tessellated against Blender's evaluation of it"));
+    {
+        FJsonValue      Expected;
+        FAlembicArchive Archive;
+        FString         Error;
+        TEST_EXPECT(Json::LoadFromFile(GetAlembicFixturePath(TEXT("blender_schemas.json")), Expected) && Archive.Open(GetAlembicFixturePath(TEXT("blender_schemas.abc")), Error));
+        const FJsonValue& Scene = *Expected.Find(TEXT("scene"));
+
+        // The same points as the modifier's, matched each to its nearest, and the same quads
+        FAlembicSubD        SubD;
+        FAlembicSurfaceMesh Refined;
+        const FJsonValue&   Smooth = *Scene.Find(TEXT("smooth_level_2"));
+        const FJsonValue&   SmoothPoints = *Smooth.Find(TEXT("positions"));
+        TEST_EXPECT(AlembicSchemas::ReadSubD(Archive, Archive.FindObject(TEXT("/Smooth/Cube_001")), {}, SubD, Error) && AlembicSchemas::RefineSubD(SubD, 2, Refined, Error));
+        TEST_EXPECT(Refined.Positions.Size() == SmoothPoints.Num() && Refined.FaceCounts.Size() == Smooth.Find(TEXT("faces"))->GetInt64Or(-1) && Refined.Warnings.IsEmpty());
+        TEST_EXPECT(Refined.UVs.Size() == Refined.FaceIndices.Size() * 2 && Refined.BaseFaces.Size() == Refined.FaceCounts.Size() && Refined.Normals.IsEmpty());
+        double Farthest = Refined.Positions.Size() == SmoothPoints.Num() ? 0.0 : 1.0;
+        for (int32 Point = 0; Point * 3 < Refined.Positions.Size() && Refined.Positions.Size() == SmoothPoints.Num(); ++Point)
+        {
+            double Nearest = 1.0e30;
+            for (int32 Other = 0; Other * 3 < SmoothPoints.Num(); ++Other)
+            {
+                double Distance = 0.0;
+                for (int32 Axis = 0; Axis < 3; ++Axis)
+                {
+                    const double Difference = Refined.Positions[Point * 3 + Axis] - SmoothPoints[Other * 3 + Axis].GetDoubleOr(0.0);
+                    Distance += Difference * Difference;
+                }
+
+                Nearest = Math::Min(Nearest, Distance);
+            }
+
+            Farthest = Math::Max(Farthest, std::sqrt(Nearest));
+        }
+
+        TEST_EXPECT(Farthest < 1.0e-5);
+        if (Farthest >= 1.0e-5)
+        {
+            LOG_ERROR("Refined cube: a point lies %g from the modifier's", Farthest);
+        }
+
+        // Every point of Blender's evaluation of the surface lies on the tessellation, which keeps the surface's corners
+        FAlembicNuPatch     Patch;
+        FAlembicSurfaceMesh Tessellated;
+        const FJsonValue&   SurfacePoints = *Scene.Find(TEXT("surface_mesh"))->Find(TEXT("positions"));
+        TEST_EXPECT(AlembicSchemas::ReadNuPatch(Archive, Archive.FindObject(TEXT("/Surface/SurfPatch_0")), {}, Patch, Error) && AlembicSchemas::TessellateNuPatch(Patch, 64, Tessellated, Error));
+        TEST_EXPECT(Tessellated.Warnings.Size() == 1 && Tessellated.Warnings[0].Contains(TEXT("Blender")) && Tessellated.FaceCounts.Size() == 64 * 64 * 2);
+        TEST_EXPECT(Tessellated.Normals.Size() == Tessellated.FaceIndices.Size() * 3 && Tessellated.UVs.Size() == Tessellated.FaceIndices.Size() * 2);
+        double Off = 0.0;
+        for (int32 Point = 0; Point * 3 < SurfacePoints.Num(); ++Point)
+        {
+            const double Position[3] = { SurfacePoints[Point * 3].GetDoubleOr(0.0), SurfacePoints[Point * 3 + 1].GetDoubleOr(0.0), SurfacePoints[Point * 3 + 2].GetDoubleOr(0.0) };
+            double       Nearest     = 1.0e30;
+            for (int32 Corner = 0; Corner + 2 < Tessellated.FaceIndices.Size(); Corner += 3)
+            {
+                double Triangle[3][3];
+                for (int32 Vertex = 0; Vertex < 3; ++Vertex)
+                {
+                    for (int32 Axis = 0; Axis < 3; ++Axis)
+                    {
+                        Triangle[Vertex][Axis] = Tessellated.Positions[Tessellated.FaceIndices[Corner + Vertex] * 3 + Axis];
+                    }
+                }
+
+                Nearest = Math::Min(Nearest, DistanceToTriangle(Position, Triangle[0], Triangle[1], Triangle[2]));
+            }
+
+            Off = Math::Max(Off, Nearest);
+        }
+
+        TEST_EXPECT(SurfacePoints.Num() == 256 * 3 && Off < 1.0e-3);
+        if (Off >= 1.0e-3)
+        {
+            LOG_ERROR("Tessellated surface: a point of Blender's lies %g from it", Off);
+        }
+    }
+
+    TEST_SECTION(TEXT("Cages built here: crease runs with a sharpness per run or per edge, every boundary rule, linear UVs, holes, per-vertex UVs, and cages the refiner refuses"));
+    {
+        FAlembicSurfaceMesh Refined;
+        FString             Error;
+
+        // One quad: its faces all lie on the boundary, so with no boundary rule none of the surface is left
+        FAlembicSubD Quad = MakeGridCage(1, 1);
+        const int32 Boundaries[] = { -1, 0, 1, 2, 7 };
+        const int32 Faces[]      = { 16, 0, 16, 16, 0 };
+        for (int32 Index = 0; Index < 5; ++Index)
+        {
+            Quad.InterpolateBoundary = Boundaries[Index];
+            TEST_EXPECT(AlembicSchemas::RefineSubD(Quad, 2, Refined, Error) && Refined.FaceCounts.Size() == Faces[Index] && Refined.Warnings.Size() == (Index == 4 ? 1 : 0));
+        }
+
+        // Under edge-only rules a 2 by 2 grid's corner is smoothed to (1/8, 1/8); linear UVs (0) keep its UV at (0, 0), smooth ones (2)
+        // follow it to (1/16, 1/16), as the UVs are the points halved
+        FAlembicSubD Grid = MakeGridCage(2, 2);
+        Grid.InterpolateBoundary            = 2;
+        Grid.FaceVaryingInterpolateBoundary = 0;
+        const auto CornerUV = [&](float& OutU, float& OutV)
+        {
+            for (int32 Corner = 0; Corner < Refined.FaceIndices.Size(); ++Corner)
+            {
+                const float* Point = Refined.Positions.Data() + Refined.FaceIndices[Corner] * 3;
+                if (std::fabs(Point[0] - 0.125f) < 1.0e-6f && std::fabs(Point[1] - 0.125f) < 1.0e-6f)
+                {
+                    OutU = Refined.UVs[Corner * 2];
+                    OutV = Refined.UVs[Corner * 2 + 1];
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
+        float U = -1.0f;
+        float V = -1.0f;
+        TEST_EXPECT(AlembicSchemas::RefineSubD(Grid, 1, Refined, Error) && Refined.FaceCounts.Size() == 16 && Refined.UVs.Size() == 16 * 4 * 2);
+        TEST_EXPECT(CornerUV(U, V) && U == 0.0f && V == 0.0f);
+        Grid.FaceVaryingInterpolateBoundary = 2;
+        TEST_EXPECT(AlembicSchemas::RefineSubD(Grid, 1, Refined, Error) && CornerUV(U, V) && std::fabs(U - 0.0625f) < 1.0e-6f && std::fabs(V - 0.0625f) < 1.0e-6f);
+
+        // A hole on one face of a 2 by 1 grid leaves the other face's four quads
+        FAlembicSubD Holed = MakeGridCage(2, 1);
+        Holed.Holes = { 1 };
+        TEST_EXPECT(AlembicSchemas::RefineSubD(Holed, 1, Refined, Error) && Refined.FaceCounts.Size() == 4 && Refined.BaseFaces == TArray<int32>({ 0, 0, 0, 0 }));
+
+        // A crease along the middle column of a 2 by 2 grid, as one run of three points with one sharpness or two edges with one each, and
+        // infinitely sharp it keeps the middle column straight at x = 1
+        FAlembicSubD Creased = MakeGridCage(2, 2);
+        Creased.CreaseIndices     = { 1, 4, 7 };
+        Creased.CreaseLengths     = { 3 };
+        Creased.CreaseSharpnesses = { 10.0f };
+        TEST_EXPECT(AlembicSchemas::RefineSubD(Creased, 2, Refined, Error));
+        const TArray<float> PerRun = Refined.Positions;
+        Creased.CreaseSharpnesses = { 10.0f, 10.0f };
+        TEST_EXPECT(AlembicSchemas::RefineSubD(Creased, 2, Refined, Error) && Refined.Positions == PerRun);
+        int32 OnLine = 0;
+        for (int32 Point = 0; Point * 3 < Refined.Positions.Size(); ++Point)
+        {
+            OnLine += std::fabs(Refined.Positions[Point * 3] - 1.0f) < 1.0e-6f ? 1 : 0;
+        }
+
+        TEST_EXPECT(OnLine == 9);
+        Creased.CreaseSharpnesses = { 10.0f, 10.0f, 10.0f };
+        TEST_EXPECT(!AlembicSchemas::RefineSubD(Creased, 1, Refined, Error) && Error.Contains(TEXT("3 crease sharpnesses for 1 creases of 2 edges")));
+        Creased.CreaseSharpnesses = { 10.0f };
+        Creased.CreaseLengths     = { 4 };
+        TEST_EXPECT(!AlembicSchemas::RefineSubD(Creased, 1, Refined, Error) && Error.Contains(TEXT("runs past")));
+
+        // UVs per vertex refine with the points; the Loop scheme refuses quads; an unknown scheme refines as Catmull-Clark with a warning
+        FAlembicSubD Vertex = MakeGridCage(1, 1);
+        Vertex.UVs.Scope  = EAlembicGeometryScope::Vertex;
+        Vertex.UVs.Values = { 0, 0, 1, 0, 0, 1, 1, 1 };
+        TEST_EXPECT(AlembicSchemas::RefineSubD(Vertex, 1, Refined, Error) && Refined.UVs.Size() == 4 * 4 * 2);
+        FAlembicSubD Loop = MakeGridCage(1, 1);
+        Loop.Scheme = TEXT("loop");
+        TEST_EXPECT(!AlembicSchemas::RefineSubD(Loop, 1, Refined, Error) && !Error.IsEmpty());
+        Loop.Scheme = TEXT("butterfly");
+        TEST_EXPECT(AlembicSchemas::RefineSubD(Loop, 1, Refined, Error) && Refined.Warnings.Size() == 1 && Refined.Warnings[0].Contains(TEXT("butterfly")) && Refined.FaceCounts.Size() == 4);
+    }
+
+    TEST_SECTION(TEXT("Patches built here: a flat bilinear patch with UVs per control point, an inner trim loop keeping a quarter of it, and patches whose knots or trims don't fit"));
+    {
+        // A 2 by 2 square of order 2 with knots 0, 0, 1, 1 each way
+        FAlembicNuPatch Patch;
+        Patch.NumU      = 2;
+        Patch.NumV      = 2;
+        Patch.UOrder    = 2;
+        Patch.VOrder    = 2;
+        Patch.UKnots    = { 0, 0, 1, 1 };
+        Patch.VKnots    = { 0, 0, 1, 1 };
+        Patch.Positions = { 0, 0, 0, 2, 0, 0, 0, 2, 0, 2, 2, 0 };
+
+        FAlembicSurfaceMesh Mesh;
+        FString             Error;
+        TEST_EXPECT(AlembicSchemas::TessellateNuPatch(Patch, 4, Mesh, Error) && Mesh.Warnings.IsEmpty() && std::fabs(GetMeshArea(Mesh) - 4.0) < 1.0e-6);
+        bool bFlat = !Mesh.Normals.IsEmpty();
+        for (int32 Index = 0; Index < Mesh.Normals.Size(); Index += 3)
+        {
+            bFlat = bFlat && std::fabs(std::fabs(Mesh.Normals[Index + 2]) - 1.0f) < 1.0e-6f;
+        }
+
+        float UVMax = 0.0f;
+        for (float Value : Mesh.UVs)
+        {
+            UVMax = Math::Max(UVMax, Value);
+        }
+
+        TEST_EXPECT(bFlat && UVMax == 1.0f);
+
+        // UVs of 0 and 2 at the control points blend to twice the parameters
+        Patch.UVs.bPresent = true;
+        Patch.UVs.Extent   = 2;
+        Patch.UVs.Scope    = EAlembicGeometryScope::Vertex;
+        Patch.UVs.Values   = { 0, 0, 2, 0, 0, 2, 2, 2 };
+        TEST_EXPECT(AlembicSchemas::TessellateNuPatch(Patch, 4, Mesh, Error));
+        UVMax = 0.0f;
+        for (float Value : Mesh.UVs)
+        {
+            UVMax = Math::Max(UVMax, Value);
+        }
+
+        TEST_EXPECT(std::fabs(UVMax - 2.0f) < 1.0e-6f);
+
+        // One loop of four linear curves around (0.25, 0.25)-(0.75, 0.75) in parameter space keeps what's inside it
+        Patch.NumTrimLoops    = 1;
+        Patch.TrimNumCurves   = { 4 };
+        Patch.TrimNumVertices = { 2, 2, 2, 2 };
+        Patch.TrimOrders      = { 2, 2, 2, 2 };
+        Patch.TrimMin         = { 0, 0, 0, 0 };
+        Patch.TrimMax         = { 1, 1, 1, 1 };
+        Patch.TrimKnots       = { 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1 };
+        Patch.TrimU           = { 0.25f, 0.75f, 0.75f, 0.75f, 0.75f, 0.25f, 0.25f, 0.25f };
+        Patch.TrimV           = { 0.25f, 0.25f, 0.25f, 0.75f, 0.75f, 0.75f, 0.75f, 0.25f };
+        TEST_EXPECT(AlembicSchemas::TessellateNuPatch(Patch, 4, Mesh, Error) && std::fabs(GetMeshArea(Mesh) - 1.0) < 1.0e-6);
+        if (!Error.IsEmpty())
+        {
+            LOG_ERROR("Trimmed patch: %s", *Error);
+        }
+
+        FAlembicNuPatch Damaged = Patch;
+        Damaged.TrimKnots.RemoveAt(0);
+        TEST_EXPECT(!AlembicSchemas::TessellateNuPatch(Damaged, 4, Mesh, Error) && Error.Contains(TEXT("trim curve 3")));
+        Damaged = Patch;
+        Damaged.TrimNumCurves = {};
+        TEST_EXPECT(!AlembicSchemas::TessellateNuPatch(Damaged, 4, Mesh, Error) && Error.Contains(TEXT("1 trim loops but curve counts for 0")));
+        Damaged = Patch;
+        Damaged.UKnots = { 0, 0, 1 };
+        TEST_EXPECT(!AlembicSchemas::TessellateNuPatch(Damaged, 4, Mesh, Error) && Error.Contains(TEXT("neither Alembic's count nor Blender's")));
+    }
+
     TEST_END();
 }
