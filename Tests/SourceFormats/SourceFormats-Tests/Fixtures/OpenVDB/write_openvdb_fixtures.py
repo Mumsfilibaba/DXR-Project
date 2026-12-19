@@ -11,13 +11,19 @@
 #   "walk": the file read here by OpenVDB's layout: the header, the file's metadata with each value's type and bytes, and each grid's
 #       descriptor (unique name, type, instance parent and offsets), compression flags and metadata
 #   "openvdb": what OpenVDB reads: the file's metadata, and each grid's name, value type, class, half-float flag, the grid whose tree it
-#       shares, its active voxel count and bounds, its leaf and non-leaf node counts (the root among them), its metadata, and where its
-#       transform takes the index points (0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1) and (3, -5, 7), but for a frustum
+#       shares, its active voxel count and bounds, its leaf and non-leaf node counts (the root among them), its metadata, where its
+#       transform takes the index points (0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1) and (3, -5, 7), but for a frustum, and its values: a
+#       box of up to 40 voxels a side from its leaves' first corner, or around the origin for a grid without leaves, with the CRC-32 of
+#       every value in it as OpenVDB reads them (x slowest, z fastest, little-endian, a bool a byte) and of every voxel's active flag as a
+#       byte, and up to 64 of its values that are on, then up to 16 that are off, each with its coordinate
 # Run with Blender's Python: <Blender>/5.2/python/bin/python.exe -I write_openvdb_fixtures.py <fixture folder>
 import json
 import os
 import struct
 import sys
+import zlib
+
+import numpy
 
 import openvdb as vdb
 
@@ -70,6 +76,39 @@ def plain(value):
     return [plain(item) for item in value]
 
 
+DTYPES = {'float': (numpy.float32, ()), 'double': (numpy.float64, ()), 'int32': (numpy.int32, ()), 'int64': (numpy.int64, ()),
+          'bool': (numpy.bool_, ()), 'vec3s': (numpy.float32, (3,)), 'vec3d': (numpy.float64, (3,)), 'vec3i': (numpy.int32, (3,))}
+
+
+def read_values(grid):
+    if grid.valueTypeName not in DTYPES:
+        return None
+    leaves = grid.evalLeafBoundingBox()
+    corner = list(leaves[0]) if grid.leafCount() > 0 else [-4, -4, -4]
+    upper = list(leaves[1]) if grid.leafCount() > 0 else [4, 4, 4]
+    size = [max(1, min(40, upper[axis] - corner[axis] + 1)) for axis in range(3)]
+    dtype, shape = DTYPES[grid.valueTypeName]
+    array = numpy.zeros(tuple(size) + shape, dtype=dtype)
+    grid.copyToArray(array, ijk=tuple(corner))
+    accessor = grid.getConstAccessor()
+    active = bytearray()
+    for i in range(size[0]):
+        for j in range(size[1]):
+            for k in range(size[2]):
+                active.append(1 if accessor.isValueOn((corner[0] + i, corner[1] + j, corner[2] + k)) else 0)
+
+    def sample(iterator, limit):
+        values = []
+        for item in iterator:
+            if len(values) == limit:
+                break
+            values.append({'coord': list(item.min), 'value': plain(item.value), 'count': item.count})
+        return values
+
+    return {'box': [corner, size], 'crc': zlib.crc32(array.tobytes()), 'active_crc': zlib.crc32(bytes(active)),
+            'on': sample(grid.citerOnValues(), 64), 'off': sample(grid.citerOffValues(), 16)}
+
+
 def read_openvdb(path):
     grids = []
     loaded, file_metadata = vdb.readAll(path)
@@ -80,7 +119,7 @@ def read_openvdb(path):
         points = [] if frustum else [list(grid.transform.indexToWorld(p)) for p in ((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (3, -5, 7))]
         grids.append({'name': grid.name, 'value_type': grid.valueTypeName, 'class': str(grid.gridClass), 'half': grid.saveFloatAsHalf,
                       'shares_with': shares, 'active_voxels': grid.activeVoxelCount(), 'bbox': [list(box[0]), list(box[1])],
-                      'leaves': grid.leafCount(), 'non_leaves': grid.nonLeafCount(), 'world_points': points,
+                      'leaves': grid.leafCount(), 'non_leaves': grid.nonLeafCount(), 'world_points': points, 'values': read_values(grid),
                       'metadata': {key: plain(value) for key, value in grid.metadata.items()}})
     return {'metadata': {key: plain(value) for key, value in file_metadata.items()}, 'grids': grids}
 

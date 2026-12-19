@@ -66,6 +66,13 @@ bool FVolumeAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedA
             continue;
         }
 
+        if (Transform.bFrustum)
+        {
+            Context.AddWarning(FString::Printf(TEXT("'%s' is left out: it has a frustum transform, which maps its voxels nonlinearly and which NanoVDB can't hold"),
+                                               *GetDisplayName(Grids[Index].UniqueName)));
+            continue;
+        }
+
         FVolumeGridDesc& Desc = Descs.Add(MakeGridDesc(Grids[Index], Tree));
         Desc.SharedWith = Grids[Index].InstanceParent.IsEmpty() ? FString() : GetDisplayName(Grids[Index].InstanceParent);
     }

@@ -4,6 +4,7 @@
 #include <Core/Json/Json.h>
 #include <Core/Math/Math.h>
 #include <Core/Memory/Memory.h>
+#include <Core/Misc/CRC.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 #include <SourceFormats/OpenVDB.h>
@@ -299,21 +300,23 @@ static bool MatchesTrees(const FString& Fixture, FString& OutDifference)
 
         FOpenVDBTransform Transform;
         FOpenVDBTree      Tree;
-        const bool        bFrustum = Grid.Name == TEXT("frustum");
-        if (!Read || File.ReadGrid(Index, Transform, Tree, Error) == bFrustum || (bFrustum && !Error.Contains(TEXT("frustum"))))
+        if (!Read || !File.ReadGrid(Index, Transform, Tree, Error))
         {
-            OutDifference = FString::Printf(TEXT("%s grid '%s' isn't read as expected: %s"), *Fixture, *Grid.Name, *Error);
+            OutDifference = FString::Printf(TEXT("%s grid '%s' isn't read: %s"), *Fixture, *Grid.Name, *Error);
             return false;
         }
 
-        if (bFrustum)
+        // Blender's frustum: index bounds (0, 0, 0) to (10, 10, 10), a taper of 0.5 and a depth of 20, which OpenVDB gives no points for
+        const bool bFrustum = Grid.Name == TEXT("frustum");
+        if (bFrustum != Transform.bFrustum || (bFrustum && (Transform.Taper != 0.5 || Transform.Depth != 20.0 || Transform.FrustumBounds[3] != 10.0 || Transform.FrustumBounds[0] != 0.0)))
         {
-            continue;
+            OutDifference = FString::Printf(TEXT("%s grid '%s''s %s isn't read as a frustum should be"), *Fixture, *Grid.Name, *Transform.MapType);
+            return false;
         }
 
         const double Points[5][3] = { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 3, -5, 7 } };
         const FJsonValue& World = *Read->Find(TEXT("world_points"));
-        for (int32 Point = 0; Point < 5; ++Point)
+        for (int32 Point = 0; Point < 5 && !bFrustum; ++Point)
         {
             double Placed[3];
             TransformPoint(Transform, Points[Point], Placed);
@@ -353,6 +356,162 @@ static bool MatchesTrees(const FString& Fixture, FString& OutDifference)
         {
             OutDifference = FString::Printf(TEXT("%s grid '%s' counts %lld voxels in %d leaves and %d other nodes"), *Fixture, *Grid.Name, Count, Leaves, Tree.Nodes.Size() - Leaves);
             return false;
+        }
+    }
+
+    return true;
+}
+
+// A value's components as doubles, as the fixture's JSON holds them
+static TArray<double> GetComponents(const FOpenVDBTree& Tree, const uint8* Value)
+{
+    TArray<double> Components;
+    const FString& Type = Tree.ValueType;
+    const int32    Count = Type.StartsWith(TEXT("vec3")) ? 3 : 1;
+    const int32    Size  = Tree.ValueSize / Count;
+    for (int32 Index = 0; Value && Index < Count; ++Index)
+    {
+        const uint8* Component = Value + Index * Size;
+        double       Number    = 0.0;
+        if (Type == TEXT("float") || Type == TEXT("vec3s"))
+        {
+            float Single = 0.0f;
+            Memory::Memcpy(&Single, Component, sizeof(Single));
+            Number = Single;
+        }
+        else if (Type == TEXT("double") || Type == TEXT("vec3d"))
+        {
+            Memory::Memcpy(&Number, Component, sizeof(Number));
+        }
+        else if (Size == 8)
+        {
+            int64 Integer = 0;
+            Memory::Memcpy(&Integer, Component, sizeof(Integer));
+            Number = static_cast<double>(Integer);
+        }
+        else if (Size == 4)
+        {
+            int32 Integer = 0;
+            Memory::Memcpy(&Integer, Component, sizeof(Integer));
+            Number = Integer;
+        }
+        else
+        {
+            Number = Component[0];
+        }
+
+        Components.Add(Number);
+    }
+
+    return Components;
+}
+
+static bool MatchesJsonValue(const TArray<double>& Components, const FJsonValue& Expected)
+{
+    if (Expected.IsArray())
+    {
+        bool bMatches = Expected.Num() == Components.Size();
+        for (int32 Index = 0; bMatches && Index < Components.Size(); ++Index)
+        {
+            bMatches = Expected[Index].GetDoubleOr(-1.0e300) == Components[Index];
+        }
+
+        return bMatches;
+    }
+
+    return Components.Size() == 1 && (Expected.IsBool() ? (Expected.GetBoolOr(false) ? 1.0 : 0.0) : Expected.GetDoubleOr(-1.0e300)) == Components[0];
+}
+
+// Every grid's values read against OpenVDB's: every value and active flag in the fixture's box by their CRC-32, and the values it samples
+// on and off, each where OpenVDB found it
+static bool MatchesValues(const FString& Fixture, FString& OutDifference)
+{
+    FJsonValue   Expected;
+    FOpenVDBFile File;
+    FString      Error;
+    if (!Json::LoadFromFile(GetOpenVDBFixturePath(Fixture + TEXT(".json")), Expected) || !File.Open(GetOpenVDBFixturePath(Fixture + TEXT(".vdb")), Error))
+    {
+        OutDifference = FString::Printf(TEXT("%s can't be read: %s"), *Fixture, *Error);
+        return false;
+    }
+
+    const FJsonValue* Grids = Expected.Find(TEXT("openvdb"))->Find(TEXT("grids"));
+    for (int32 Index = 0; Index < File.GetGrids().Size(); ++Index)
+    {
+        const FOpenVDBGridInfo& Grid = File.GetGrids()[Index];
+        const FJsonValue*       Read = nullptr;
+        for (int32 Candidate = 0; Candidate < Grids->Num(); ++Candidate)
+        {
+            const FString ValueType = (*Grids)[Candidate].Find(TEXT("value_type"))->GetStringOr(TEXT(""));
+            if ((*Grids)[Candidate].Find(TEXT("name"))->GetStringOr(TEXT("")) == Grid.Name && Grid.GridType == FString(TEXT("Tree_")) + ValueType + TEXT("_5_4_3"))
+            {
+                Read = &(*Grids)[Candidate];
+            }
+        }
+
+        const FJsonValue* Values = Read ? Read->Find(TEXT("values")) : nullptr;
+        if (!Values || Values->IsNull())
+        {
+            continue;
+        }
+
+        FOpenVDBTransform Transform;
+        FOpenVDBTree      Tree;
+        if (!File.ReadGrid(Index, Transform, Tree, Error) || !File.ReadValues(Index, Tree, Error))
+        {
+            OutDifference = FString::Printf(TEXT("%s grid '%s''s values can't be read: %s"), *Fixture, *Grid.Name, *Error);
+            return false;
+        }
+
+        // The box's values and flags, x slowest and z fastest
+        const FJsonValue& Box = *Values->Find(TEXT("box"));
+        TArray<uint8>     Dense;
+        TArray<uint8>     Flags;
+        for (int32 X = 0; X < Box[1][0].GetInt64Or(0); ++X)
+        {
+            for (int32 Y = 0; Y < Box[1][1].GetInt64Or(0); ++Y)
+            {
+                for (int32 Z = 0; Z < Box[1][2].GetInt64Or(0); ++Z)
+                {
+                    const int32  Coord[3] = { static_cast<int32>(Box[0][0].GetInt64Or(0)) + X, static_cast<int32>(Box[0][1].GetInt64Or(0)) + Y, static_cast<int32>(Box[0][2].GetInt64Or(0)) + Z };
+                    bool         bActive  = false;
+                    const uint8* Value    = OpenVDB::GetValue(Tree, Coord, bActive);
+                    if (!Value)
+                    {
+                        OutDifference = FString::Printf(TEXT("%s grid '%s' has no value at (%d, %d, %d)"), *Fixture, *Grid.Name, Coord[0], Coord[1], Coord[2]);
+                        return false;
+                    }
+
+                    Dense.Append(Value, Tree.ValueSize);
+                    Flags.Add(bActive ? 1 : 0);
+                }
+            }
+        }
+
+        const int64 CRC       = Values->Find(TEXT("crc"))->GetInt64Or(-1);
+        const int64 ActiveCRC = Values->Find(TEXT("active_crc"))->GetInt64Or(-1);
+        if (CRC32::Generate(Dense.Data(), static_cast<uint64>(Dense.Size())) != static_cast<uint32>(CRC) || CRC32::Generate(Flags.Data(), static_cast<uint64>(Flags.Size())) != static_cast<uint32>(ActiveCRC))
+        {
+            OutDifference = FString::Printf(TEXT("%s grid '%s''s values or active flags in its box differ from OpenVDB's"), *Fixture, *Grid.Name);
+            return false;
+        }
+
+        for (const CHAR_T* List : { TEXT("on"), TEXT("off") })
+        {
+            const FJsonValue& Samples = *Values->Find(List);
+            for (int32 Sample = 0; Sample < Samples.Num(); ++Sample)
+            {
+                const FJsonValue& Item     = Samples[Sample];
+                const int32       Coord[3] = { static_cast<int32>(Item.Find(TEXT("coord"))->operator[](0).GetInt64Or(0)), static_cast<int32>(Item.Find(TEXT("coord"))->operator[](1).GetInt64Or(0)),
+                                               static_cast<int32>(Item.Find(TEXT("coord"))->operator[](2).GetInt64Or(0)) };
+                bool              bActive  = false;
+                const uint8*      Value    = OpenVDB::GetValue(Tree, Coord, bActive);
+                if (bActive != (FString(List) == TEXT("on")) || !MatchesJsonValue(GetComponents(Tree, Value), *Item.Find(TEXT("value"))))
+                {
+                    OutDifference = FString::Printf(TEXT("%s grid '%s''s value at (%d, %d, %d) differs from OpenVDB's"), *Fixture, *Grid.Name, Coord[0], Coord[1], Coord[2]);
+                    return false;
+                }
+            }
         }
     }
 
@@ -486,6 +645,83 @@ bool OpenVDB_Test()
         float Background = 0.0f;
         Memory::Memcpy(&Background, Tree.Background.Data(), sizeof(Background));
         TEST_EXPECT(Background == 1.5f && Transform.Matrix[0] == 0.5 && Transform.Matrix[15] == 1.0);
+    }
+
+    TEST_SECTION(TEXT("Every grid's values against OpenVDB's: every value and active flag in a box and its samples, in Blosc with byte shuffle, Blender's smoke cache in zlib with half floats, raw under the active mask, Blosc without it, and uncompressed"));
+    {
+        // Python's files have tiles, a level set whose mask compression stores inactive values, halves, bools and vectors; the smoke caches
+        // each compression and precision Blender's fluid cache offers
+        for (const CHAR_T* Fixture : { TEXT("grids"), TEXT("trees"), TEXT("fluid_zip_16"), TEXT("fluid_blosc_32"), TEXT("fluid_none_32") })
+        {
+            FString Difference;
+            TEST_EXPECT(MatchesTrees(Fixture, Difference) && MatchesValues(Fixture, Difference));
+            if (!Difference.IsEmpty())
+            {
+                LOG_ERROR("%s", *Difference);
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("A file written to a stream, without grid offsets: Blender's trees found by walking each grid's topology and buffers, at the same places with the same values"));
+    {
+        FOpenVDBFile  Seekable;
+        FString       Error;
+        TArray<uint8> Bytes;
+        TEST_EXPECT(Seekable.Open(GetOpenVDBFixturePath(TEXT("trees.vdb")), Error));
+        TFileRef<IPlatformFile> Source = FPlatformFile::OpenForRead(GetOpenVDBFixturePath(TEXT("trees.vdb")));
+        TEST_EXPECT(Source && File::ReadFile(Source.Get(), Bytes));
+
+        // A stream writes each descriptor with its offsets zeroed, its grid's data right after it, as the seekable file already places them
+        Bytes[20] = 0;
+        for (const FOpenVDBGridInfo& Grid : Seekable.GetGrids())
+        {
+            Memory::Memzero(Bytes.Data() + Grid.GridOffset - 24, 24);
+        }
+
+        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/stream.vdb"), Bytes));
+
+        // Versions 222 to 224 lay grids out as 225 does, the multipass buffers of 224 being for point grids alone, so the same bytes read the
+        // same as a file of each
+        for (uint32 Version : { 222u, 223u, 224u })
+        {
+            TArray<uint8> Older = Bytes;
+            Older[20] = 1;
+            Memory::Memcpy(Older.Data() + 8, &Version, sizeof(Version));
+            for (const FOpenVDBGridInfo& Grid : Seekable.GetGrids())
+            {
+                const int64 Offsets[3] = { Grid.GridOffset, Grid.BlockOffset, Grid.EndOffset };
+                Memory::Memcpy(Older.Data() + Grid.GridOffset - 24, Offsets, sizeof(Offsets));
+            }
+
+            const FString Filename = Root + FString::Printf(TEXT("/version%u.vdb"), Version);
+            FOpenVDBFile  File;
+            FOpenVDBTransform Transform;
+            FOpenVDBTree  Tree;
+            TEST_EXPECT(WriteVDBBytes(Filename, Older) && File.Open(Filename, Error) && File.GetFileVersion() == Version && File.GetGrids().Size() == Seekable.GetGrids().Size());
+            const int32 Sphere = File.GetGrids().FindWithPredicate([](const FOpenVDBGridInfo& Grid) { return Grid.Name == TEXT("sphere"); });
+            TEST_EXPECT(Sphere >= 0 && File.ReadGrid(Sphere, Transform, Tree, Error) && File.ReadValues(Sphere, Tree, Error) && Tree.Nodes.Size() == 186);
+        }
+        FOpenVDBFile Stream;
+        TEST_EXPECT(Stream.Open(Root + TEXT("/stream.vdb"), Error) && Stream.GetGrids().Size() == Seekable.GetGrids().Size());
+        for (int32 Index = 0; Index < Stream.GetGrids().Size() && Index < Seekable.GetGrids().Size(); ++Index)
+        {
+            const FOpenVDBGridInfo& Walked   = Stream.GetGrids()[Index];
+            const FOpenVDBGridInfo& Expected = Seekable.GetGrids()[Index];
+            TEST_EXPECT(Walked.GridOffset == Expected.GridOffset && Walked.BlockOffset == Expected.BlockOffset && Walked.EndOffset == Expected.EndOffset);
+
+            FOpenVDBTransform Transform;
+            FOpenVDBTree      WalkedTree;
+            FOpenVDBTree      ExpectedTree;
+            TEST_EXPECT(Stream.ReadGrid(Index, Transform, WalkedTree, Error) && Stream.ReadValues(Index, WalkedTree, Error));
+            TEST_EXPECT(Seekable.ReadGrid(Index, Transform, ExpectedTree, Error) && Seekable.ReadValues(Index, ExpectedTree, Error));
+            bool bSame = WalkedTree.Nodes.Size() == ExpectedTree.Nodes.Size();
+            for (int32 Node = 0; bSame && Node < WalkedTree.Nodes.Size(); ++Node)
+            {
+                bSame = WalkedTree.Nodes[Node].Values == ExpectedTree.Nodes[Node].Values && !WalkedTree.Nodes[Node].Values.IsEmpty();
+            }
+
+            TEST_EXPECT(bSame);
+        }
     }
 
     TEST_SECTION(TEXT("Maps Python can't make built here, a translation and a unitary map; a root tile counted; and refused by name: a map type and a grid type OpenVDB doesn't register, and a topology that runs past the buffers"));
@@ -635,7 +871,7 @@ bool OpenVDB_Test()
         TEST_EXPECT(Refuses(Bytes, TEXT("isn't an OpenVDB file")));
         TEST_EXPECT(Refuses(MakeVDB({}, { Grid }, 221), TEXT("older than 222")));
         TEST_EXPECT(Refuses(MakeVDB({}, { Grid }, 226), TEXT("newer than 225")));
-        TEST_EXPECT(Refuses(MakeVDB({}, { Grid }, 225, 0), TEXT("written to a stream")));
+        TEST_EXPECT(Refuses(MakeVDB({}, { Grid }, 225, 0), TEXT("transform is cut short")));
         TEST_EXPECT(Refuses(MakeVDB({ { "v", "vec3i", ToBytes<int32>({ 1, 2 }) } }, {}), TEXT("has 8 bytes where it needs 12")));
         TEST_EXPECT(Refuses({ 'x' }, TEXT("too short")));
 

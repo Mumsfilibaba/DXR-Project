@@ -2,6 +2,7 @@
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "SourceFormats/Compression.h"
 #include "SourceFormats/OpenVDB.h"
 
 #include <limits>
@@ -402,8 +403,9 @@ bool OpenVDB::ParseGridType(const FString& GridType, FString& OutValueType, TArr
 }
 
 // A map's fields as OpenVDB 13's math::Maps write them, as a matrix for row vectors: an affine or unitary map's 4x4 matrix as it is; a scale
-// map's scale, then its voxel size and three derived vectors; a translation; and a scale-translate map's translation, then its scale map's
-static bool ReadTransform(FOpenVDBStream& Stream, FOpenVDBTransform& OutTransform, const FString& Grid, FString& OutError)
+// map's scale, then its voxel size and three derived vectors; a translation; a scale-translate map's translation, then its scale map's; and a
+// frustum map's bounds, taper and depth, then the linear map after it
+static bool ReadTransform(FOpenVDBStream& Stream, FOpenVDBTransform& OutTransform, const FString& Grid, FString& OutError, bool bInFrustum = false)
 {
     OutTransform = FOpenVDBTransform();
     if (!Stream.ReadString(OutTransform.MapType))
@@ -444,10 +446,23 @@ static bool ReadTransform(FOpenVDBStream& Stream, FOpenVDBTransform& OutTransfor
         Matrix[5]  = Values[4];
         Matrix[10] = Values[5];
     }
-    else if (Type == TEXT("NonlinearFrustumMap"))
+    else if (Type == TEXT("NonlinearFrustumMap") && !bInFrustum)
     {
-        OutError = FString::Printf(TEXT("grid '%s' has a frustum transform, which maps its voxels nonlinearly, and isn't read"), *Grid);
-        return false;
+        double Frustum[8] = {};
+        FOpenVDBTransform Linear;
+        if (!Stream.Read(Frustum, sizeof(Frustum)) || !ReadTransform(Stream, Linear, Grid, OutError, true))
+        {
+            OutError = OutError.IsEmpty() ? FString::Printf(TEXT("grid '%s''s frustum transform is cut short"), *Grid) : OutError;
+            return false;
+        }
+
+        OutTransform          = Linear;
+        OutTransform.MapType  = Type;
+        OutTransform.bFrustum = true;
+        OutTransform.Taper    = Frustum[6];
+        OutTransform.Depth    = Frustum[7];
+        Memory::Memcpy(OutTransform.FrustumBounds, Frustum, sizeof(OutTransform.FrustumBounds));
+        return true;
     }
     else
     {
@@ -495,10 +510,124 @@ static bool ReadMask(FOpenVDBStream& Stream, int32 NumBits, TArray<uint64>& OutW
     return Stream.Read(OutWords.Data(), static_cast<uint64>(Math::Max(NumBits / 8, 1)));
 }
 
-// Steps over a node's values as OpenVDB's io::readCompressedValues reads them: the mask compression byte, the inactive values and selection
-// mask it calls for, then the values written, the active ones alone under mask compression, each block of zlib or Blosc after its 64-bit
-// size, negative for one stored raw. A grid saved as half floats writes its real values as halves, and nothing at all for none
-static bool SkipCompressedValues(FOpenVDBStream& Stream, const FOpenVDBTree& Tree, const FOpenVDBGridInfo& Grid, int32 NumValues, int32 NumActive, FString& OutError)
+// The bytes a value is written with: a grid saved as half floats writes its real values' components as halves
+static int32 GetStoredValueSize(const FOpenVDBTree& Tree, const FOpenVDBGridInfo& Grid)
+{
+    if (!Grid.bSaveFloatAsHalf || !OpenVDB::IsRealValueType(Tree.ValueType))
+    {
+        return Tree.ValueSize;
+    }
+
+    return Tree.ValueType.StartsWith(TEXT("vec3")) ? 6 : 2;
+}
+
+// A value's components as OpenVDB's math::negative negates them: floating-point and integer components by their sign, a bool by its truth
+static void NegateValue(const FOpenVDBTree& Tree, uint8* Value)
+{
+    const FString& Type = Tree.ValueType;
+    if (Type == TEXT("bool") || Type == TEXT("mask"))
+    {
+        Value[0] = Value[0] != 0 ? 0 : 1;
+        return;
+    }
+
+    const bool  bDouble        = Type == TEXT("double") || Type == TEXT("vec3d");
+    const bool  bHalf          = Type == TEXT("half");
+    const bool  bFloat         = Type == TEXT("float") || Type == TEXT("vec3s");
+    const int32 ComponentSize  = bDouble || Type == TEXT("int64") ? 8 : bHalf ? 2 : 4;
+    for (int32 Offset = 0; Offset + ComponentSize <= Tree.ValueSize; Offset += ComponentSize)
+    {
+        if (bDouble || bFloat || bHalf)
+        {
+            // A floating-point number negates by its sign bit, so 0 becomes -0 as it does in C++
+            Value[Offset + ComponentSize - 1] ^= 0x80;
+        }
+        else if (ComponentSize == 8)
+        {
+            int64 Component = 0;
+            Memory::Memcpy(&Component, Value + Offset, sizeof(Component));
+            Component = static_cast<int64>(0ull - static_cast<uint64>(Component));
+            Memory::Memcpy(Value + Offset, &Component, sizeof(Component));
+        }
+        else
+        {
+            uint32 Component = 0;
+            Memory::Memcpy(&Component, Value + Offset, sizeof(Component));
+            Component = 0u - Component;
+            Memory::Memcpy(Value + Offset, &Component, sizeof(Component));
+        }
+    }
+}
+
+// Halves to a real type's components: floats for float and vec3s, doubles for double and vec3d
+static void ExpandHalves(const FOpenVDBTree& Tree, const uint8* Halves, int32 Count, uint8* OutValues)
+{
+    const bool  bDouble       = Tree.ValueType == TEXT("double") || Tree.ValueType == TEXT("vec3d");
+    const int32 NumComponents = Tree.ValueType.StartsWith(TEXT("vec3")) ? 3 : 1;
+    for (int32 Index = 0; Index < Count * NumComponents; ++Index)
+    {
+        FFloat16 Half;
+        Memory::Memcpy(&Half.Encoded, Halves + Index * 2, sizeof(uint16));
+        const float Value = Half.GetFloat();
+        if (bDouble)
+        {
+            const double Wide = Value;
+            Memory::Memcpy(OutValues + Index * 8, &Wide, sizeof(Wide));
+        }
+        else
+        {
+            Memory::Memcpy(OutValues + Index * 4, &Value, sizeof(Value));
+        }
+    }
+}
+
+// A block of values as io::readData reads it: under Blosc or zlib a 64-bit size and then that many bytes of the chunk, or for a negative
+// size that many bytes as they are; otherwise the bytes themselves. Stepped over when Output is null
+static bool ReadDataBlock(FOpenVDBStream& Stream, uint32 Compression, uint64 Size, uint8* Output, FString& OutError)
+{
+    if ((Compression & (OpenVDB::CompressBlosc | OpenVDB::CompressZip)) == 0)
+    {
+        return Output ? Stream.Read(Output, Size) : Stream.Skip(Size);
+    }
+
+    int64 Written = 0;
+    if (!Stream.Read(Written) || (Written <= 0 && static_cast<uint64>(-Written) != Size))
+    {
+        OutError = FString::Printf(TEXT("a block of %llu bytes is cut short or stored at another size"), Size);
+        return false;
+    }
+
+    if (Written <= 0 || !Output)
+    {
+        return Output && Written <= 0 ? Stream.Read(Output, Size) : Stream.Skip(static_cast<uint64>(Written > 0 ? Written : -Written));
+    }
+
+    TArray<uint8> Chunk;
+    if (!Stream.ReadBytes(static_cast<uint64>(Written), Chunk))
+    {
+        OutError = FString::Printf(TEXT("a compressed block of %lld bytes is cut short"), Written);
+        return false;
+    }
+
+    if ((Compression & OpenVDB::CompressBlosc) != 0)
+    {
+        return Blosc::Decompress(Chunk.Data(), static_cast<uint64>(Chunk.Size()), Output, Size, OutError);
+    }
+
+    if (!Inflate::DecompressZlib(Chunk.Data(), static_cast<uint64>(Chunk.Size()), Output, Size))
+    {
+        OutError = FString::Printf(TEXT("a zlib block doesn't inflate to its %llu bytes"), Size);
+        return false;
+    }
+
+    return true;
+}
+
+// A node's values as OpenVDB's io::readCompressedValues reads them: the mask compression byte, the inactive values and the selection mask
+// it calls for, then the values written, the active ones alone under mask compression, halves for a grid saved as half floats, which
+// writes nothing at all for none. Every value is put back at full precision, an inactive one as the selection mask chooses: the background
+// or its negative, or the values written. Stepped over when OutValues is null
+static bool ReadCompressedValues(FOpenVDBStream& Stream, const FOpenVDBTree& Tree, const FOpenVDBGridInfo& Grid, const TArray<uint64>& ValueMask, int32 NumValues, uint8* OutValues, FString& OutError)
 {
     int8 Metadata = 0;
     if (!Stream.Read(Metadata) || Metadata < 0 || Metadata > static_cast<int8>(EOpenVDBMaskCompression::NoMaskAndAllValues))
@@ -515,31 +644,69 @@ static bool SkipCompressedValues(FOpenVDBStream& Stream, const FOpenVDBTree& Tre
                                Mode == EOpenVDBMaskCompression::MaskAndTwoInactiveValues;
     const bool bHalf         = Grid.bSaveFloatAsHalf && OpenVDB::IsRealValueType(Tree.ValueType);
     const bool bMaskCompress = (Grid.Compression & OpenVDB::CompressActiveMask) != 0;
+    const int32 NumActive    = CountBits(ValueMask);
     const int32 Count        = bMaskCompress && Mode != EOpenVDBMaskCompression::NoMaskAndAllValues ? NumActive : NumValues;
-    const int32 ElementSize  = bHalf ? (Tree.ValueType.StartsWith(TEXT("vec3")) ? 6 : 2) : Tree.ValueSize;
-    const uint64 RawSize     = static_cast<uint64>(Count) * static_cast<uint64>(ElementSize);
-    bool bSkipped = Stream.Skip((bOneInactive ? Tree.ValueSize : 0) + (bTwoInactive ? Tree.ValueSize : 0)) && Stream.Skip(bSelection ? static_cast<uint64>(Math::Max(NumValues / 8, 1)) : 0);
-    if (bSkipped && (bHalf && Count < 1))
+    const int32 StoredSize   = GetStoredValueSize(Tree, Grid);
+    const int32 Size         = Tree.ValueSize;
+
+    // The inactive values: the background, or its negative but where none differ from the background
+    TArray<uint8> Inactive0 = Tree.Background;
+    TArray<uint8> Inactive1 = Tree.Background;
+    if (Mode != EOpenVDBMaskCompression::NoMaskOrInactiveValues)
+    {
+        NegateValue(Tree, Inactive0.Data());
+    }
+
+    TArray<uint64> Selection;
+    bool bRead = (!bOneInactive || Stream.Read(Inactive0.Data(), static_cast<uint64>(Size))) && (!bTwoInactive || Stream.Read(Inactive1.Data(), static_cast<uint64>(Size)));
+    bRead = bRead && (!bSelection || ReadMask(Stream, NumValues, Selection));
+    if (!bRead)
+    {
+        OutError = FString::Printf(TEXT("grid '%s''s inactive values are cut short"), *Grid.Name);
+        return false;
+    }
+
+    TArray<uint8> Stored;
+    if (OutValues)
+    {
+        Stored.Resize(Count * StoredSize);
+    }
+
+    if (!(bHalf && Count < 1) && !ReadDataBlock(Stream, Grid.Compression, static_cast<uint64>(Count) * static_cast<uint64>(StoredSize), OutValues ? Stored.Data() : nullptr, OutError))
+    {
+        OutError = FString::Printf(TEXT("grid '%s''s values can't be read: %s"), *Grid.Name, *OutError);
+        return false;
+    }
+
+    if (!OutValues)
     {
         return true;
     }
 
-    if (bSkipped && (Grid.Compression & (OpenVDB::CompressBlosc | OpenVDB::CompressZip)) != 0)
+    TArray<uint8> Written;
+    if (bHalf)
     {
-        int64 Size = 0;
-        bSkipped = Stream.Read(Size) && (Size > 0 || static_cast<uint64>(-Size) == RawSize) && Stream.Skip(static_cast<uint64>(Size > 0 ? Size : -Size));
+        Written.Resize(Count * Size);
+        ExpandHalves(Tree, Stored.Data(), Count, Written.Data());
     }
-    else if (bSkipped)
+    else
     {
-        bSkipped = Stream.Skip(RawSize);
-    }
-
-    if (!bSkipped)
-    {
-        OutError = FString::Printf(TEXT("grid '%s''s values are cut short or the wrong size"), *Grid.Name);
+        Written = ::Move(Stored);
     }
 
-    return bSkipped;
+    if (Count == NumValues)
+    {
+        Memory::Memcpy(OutValues, Written.Data(), static_cast<uint64>(NumValues) * Size);
+        return true;
+    }
+
+    for (int32 Index = 0, Next = 0; Index < NumValues; ++Index)
+    {
+        const uint8* Value = IsBitOn(ValueMask, Index) ? Written.Data() + (Next++) * Size : (bSelection && IsBitOn(Selection, Index) ? Inactive1.Data() : Inactive0.Data());
+        Memory::Memcpy(OutValues + static_cast<uint64>(Index) * Size, Value, static_cast<uint64>(Size));
+    }
+
+    return true;
 }
 
 // A node and those below it, as OpenVDB's InternalNode and LeafNode read their topology: an internal node's child and value masks, its
@@ -576,7 +743,7 @@ static bool ReadNode(FOpenVDBStream& Stream, FOpenVDBTree& Tree, const FOpenVDBG
     }
 
     const uint64 ValuesOffset = Stream.GetPosition();
-    if (!SkipCompressedValues(Stream, Tree, Grid, NumValues, CountBits(ValueMask), OutError))
+    if (!ReadCompressedValues(Stream, Tree, Grid, ValueMask, NumValues, nullptr, OutError))
     {
         return false;
     }
@@ -605,6 +772,95 @@ static bool ReadNode(FOpenVDBStream& Stream, FOpenVDBTree& Tree, const FOpenVDBG
     }
 
     return true;
+}
+
+// The leaves in the order OpenVDB writes their buffers: the root's children by origin, x then y then z, as its table sorts them, each
+// internal node's children in child mask order, depth first
+static void GetLeafOrder(const FOpenVDBTree& Tree, TArray<int32>& OutLeaves)
+{
+    TArray<int32> Roots = Tree.RootChildren;
+    Roots.SortWithPredicate([&Tree](int32 Left, int32 Right)
+    {
+        const int32* A = Tree.Nodes[Left].Origin;
+        const int32* B = Tree.Nodes[Right].Origin;
+        return A[0] != B[0] ? A[0] < B[0] : A[1] != B[1] ? A[1] < B[1] : A[2] < B[2];
+    });
+
+    TArray<int32> Pending;
+    for (int32 Index = Roots.Size() - 1; Index >= 0; --Index)
+    {
+        Pending.Add(Roots[Index]);
+    }
+
+    while (!Pending.IsEmpty())
+    {
+        const int32 Node = Pending.Last();
+        Pending.Pop();
+        if (Tree.Nodes[Node].Level == 0)
+        {
+            OutLeaves.Add(Node);
+            continue;
+        }
+
+        const TArray<int32>& Children = Tree.Nodes[Node].Children;
+        for (int32 Index = Children.Size() - 1; Index >= 0; --Index)
+        {
+            Pending.Add(Children[Index]);
+        }
+    }
+}
+
+// A leaf's buffer as LeafNode::readBuffers reads it: its value mask again, then its values as a node's are stored; a bool leaf's value mask,
+// origin and a mask of its values; a mask leaf's mask, which is its values, and origin. Stepped over without bValues
+static bool ReadLeafBuffer(FOpenVDBStream& Stream, FOpenVDBTree& Tree, int32 Leaf, const FOpenVDBGridInfo& Grid, bool bValues, FString& OutError)
+{
+    FOpenVDBNode& Node      = Tree.Nodes[Leaf];
+    const int32   Log2Dim   = Tree.Log2Dims.Last();
+    const int32   NumValues = 1 << (3 * Log2Dim);
+    const bool    bBool     = Tree.ValueType == TEXT("bool");
+    const bool    bMask     = Tree.ValueType == TEXT("mask");
+    TArray<uint64> Mask;
+    if (!ReadMask(Stream, NumValues, Mask))
+    {
+        OutError = FString::Printf(TEXT("grid '%s''s leaf buffers are cut short"), *Grid.Name);
+        return false;
+    }
+
+    if (bBool || bMask)
+    {
+        int32          Origin[3] = {};
+        TArray<uint64> Bits;
+        if (!Stream.Read(Origin, sizeof(Origin)) || (bBool && !ReadMask(Stream, NumValues, Bits)))
+        {
+            OutError = FString::Printf(TEXT("grid '%s''s leaf buffers are cut short"), *Grid.Name);
+            return false;
+        }
+
+        if (Origin[0] != Node.Origin[0] || Origin[1] != Node.Origin[1] || Origin[2] != Node.Origin[2])
+        {
+            OutError = FString::Printf(TEXT("grid '%s''s leaf at (%d, %d, %d) has the buffer of one at (%d, %d, %d)"), *Grid.Name, Node.Origin[0], Node.Origin[1], Node.Origin[2], Origin[0], Origin[1], Origin[2]);
+            return false;
+        }
+
+        if (bValues)
+        {
+            const TArray<uint64>& Values = bBool ? Bits : Mask;
+            Node.Values.Resize(NumValues);
+            for (int32 Index = 0; Index < NumValues; ++Index)
+            {
+                Node.Values[Index] = IsBitOn(Values, Index) ? 1 : 0;
+            }
+        }
+
+        return true;
+    }
+
+    if (bValues)
+    {
+        Node.Values.Resize(NumValues * Tree.ValueSize);
+    }
+
+    return ReadCompressedValues(Stream, Tree, Grid, Node.ValueMask, NumValues, bValues ? Node.Values.Data() : nullptr, OutError);
 }
 
 int32 OpenVDB::GetValueSize(const FString& ValueType)
@@ -692,6 +948,138 @@ void OpenVDB::CountActiveVoxels(const FOpenVDBTree& Tree, int64& OutCount, int32
     }
 }
 
+const uint8* OpenVDB::GetValue(const FOpenVDBTree& Tree, const int32 (&Coord)[3], bool& bOutActive)
+{
+    bOutActive = false;
+    const int32 Levels    = Tree.Log2Dims.Size();
+    const int32 RootLog2  = GetTotalLog2Dim(Tree, Levels - 1);
+    int32       Origin[3] = {};
+    for (int32 Axis = 0; Axis < 3; ++Axis)
+    {
+        Origin[Axis] = Coord[Axis] & ~((1 << RootLog2) - 1);
+    }
+
+    int32 Node = -1;
+    for (int32 Child : Tree.RootChildren)
+    {
+        const int32* ChildOrigin = Tree.Nodes[Child].Origin;
+        Node = ChildOrigin[0] == Origin[0] && ChildOrigin[1] == Origin[1] && ChildOrigin[2] == Origin[2] ? Child : Node;
+    }
+
+    if (Node < 0)
+    {
+        for (const FOpenVDBRootTile& Tile : Tree.Tiles)
+        {
+            if (Tile.Origin[0] == Origin[0] && Tile.Origin[1] == Origin[1] && Tile.Origin[2] == Origin[2])
+            {
+                bOutActive = Tile.bActive;
+                return Tile.Value.Data();
+            }
+        }
+
+        return Tree.Background.Data();
+    }
+
+    // Down through the nodes: a child where the child mask has one, else the node's value there
+    while (true)
+    {
+        const FOpenVDBNode& Current   = Tree.Nodes[Node];
+        const int32         Log2Dim   = Tree.Log2Dims[Levels - 1 - Current.Level];
+        const int32         ChildLog2 = Current.Level > 0 ? GetTotalLog2Dim(Tree, Current.Level - 1) : 0;
+        const int32         Mask      = (1 << Log2Dim) - 1;
+        const int32         Bit       = (((Coord[0] >> ChildLog2) & Mask) << (2 * Log2Dim)) + (((Coord[1] >> ChildLog2) & Mask) << Log2Dim) + ((Coord[2] >> ChildLog2) & Mask);
+        if (Current.Level > 0 && IsBitOn(Current.ChildMask, Bit))
+        {
+            int32 Position = 0;
+            for (int32 Word = 0; Word < (Bit >> 6); ++Word)
+            {
+                for (uint64 Bits = Current.ChildMask[Word]; Bits != 0; Bits &= Bits - 1)
+                {
+                    ++Position;
+                }
+            }
+
+            for (uint64 Bits = Current.ChildMask[Bit >> 6] & ((1ull << (Bit & 63)) - 1); Bits != 0; Bits &= Bits - 1)
+            {
+                ++Position;
+            }
+
+            Node = Current.Children[Position];
+            continue;
+        }
+
+        bOutActive = IsBitOn(Current.ValueMask, Bit);
+        return Current.Values.IsEmpty() ? nullptr : Current.Values.Data() + static_cast<int64>(Bit) * Tree.ValueSize;
+    }
+}
+
+// A tree's topology as OpenVDB's Tree and RootNode read it: a buffer count, the background, the tile and child counts, then each tile's
+// origin, value and active flag, and each child's origin and topology, none of it past End
+static bool ReadTopology(FOpenVDBStream& Stream, const FOpenVDBGridInfo& Owner, uint64 End, FOpenVDBTree& OutTree, FString& OutError)
+{
+    OutTree = FOpenVDBTree();
+    if (!OpenVDB::ParseGridType(Owner.GridType, OutTree.ValueType, OutTree.Log2Dims) || OpenVDB::GetValueSize(OutTree.ValueType) == 0)
+    {
+        OutError = FString::Printf(TEXT("grid '%s' is of the type %s, which OpenVDB doesn't register"), *Owner.Name, *Owner.GridType);
+        return false;
+    }
+
+    if (OutTree.Log2Dims.Size() > MaxTreeDepth || OutTree.Log2Dims.ContainsWithPredicate([](int32 Log2Dim) { return Log2Dim < 1 || Log2Dim > 7; }))
+    {
+        OutError = FString::Printf(TEXT("grid '%s''s tree of type %s has nodes of sizes OpenVDB can't build"), *Owner.Name, *Owner.GridType);
+        return false;
+    }
+
+    OutTree.ValueSize = OpenVDB::GetValueSize(OutTree.ValueType);
+    int32  BufferCount = 0;
+    uint32 NumTiles    = 0;
+    uint32 NumChildren = 0;
+    if (!Stream.Read(BufferCount) || !Stream.ReadBytes(static_cast<uint64>(OutTree.ValueSize), OutTree.Background) || !Stream.Read(NumTiles) || !Stream.Read(NumChildren))
+    {
+        OutError = FString::Printf(TEXT("grid '%s''s topology is cut short"), *Owner.Name);
+        return false;
+    }
+
+    if (static_cast<uint64>(NumTiles) * static_cast<uint64>(12 + OutTree.ValueSize + 1) > End - Math::Min(End, Stream.GetPosition()))
+    {
+        OutError = FString::Printf(TEXT("grid '%s''s %u root tiles run past its topology"), *Owner.Name, NumTiles);
+        return false;
+    }
+
+    for (uint32 Tile = 0; Tile < NumTiles; ++Tile)
+    {
+        FOpenVDBRootTile& Added = OutTree.Tiles.Emplace();
+        uint8 bActive = 0;
+        if (!Stream.Read(Added.Origin, sizeof(Added.Origin)) || !Stream.ReadBytes(static_cast<uint64>(OutTree.ValueSize), Added.Value) || !Stream.Read(bActive))
+        {
+            OutError = FString::Printf(TEXT("grid '%s''s root tiles are cut short"), *Owner.Name);
+            return false;
+        }
+
+        Added.bActive = bActive != 0;
+    }
+
+    for (uint32 Child = 0; Child < NumChildren; ++Child)
+    {
+        int32 Origin[3] = {};
+        int32 Node      = -1;
+        if (!Stream.Read(Origin, sizeof(Origin)) || !ReadNode(Stream, OutTree, Owner, OutTree.Log2Dims.Size() - 1, Origin, Node, OutError))
+        {
+            OutError = OutError.IsEmpty() ? FString::Printf(TEXT("grid '%s''s root children are cut short"), *Owner.Name) : OutError;
+            return false;
+        }
+
+        OutTree.RootChildren.Add(Node);
+        if (Stream.GetPosition() > End)
+        {
+            OutError = FString::Printf(TEXT("grid '%s''s topology runs past where its buffers start"), *Owner.Name);
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool FOpenVDBFile::Open(const FString& Filename, FString& OutError)
 {
     Metadata.Clear();
@@ -748,12 +1136,6 @@ bool FOpenVDBFile::Open(const FString& Filename, FString& OutError)
         return false;
     }
 
-    if (bHasGridOffsets == 0 && NumGrids > 0)
-    {
-        OutError = FString(TEXT("it was written to a stream, without the offsets that find each grid, which isn't read yet"));
-        return false;
-    }
-
     for (int32 Index = 0; Index < NumGrids; ++Index)
     {
         FOpenVDBGridInfo Grid;
@@ -770,17 +1152,27 @@ bool FOpenVDBFile::Open(const FString& Filename, FString& OutError)
         Grid.bSaveFloatAsHalf = GridType.EndsWith(HalfFloatSuffix);
         Grid.GridType         = Grid.bSaveFloatAsHalf ? GridType.SubString(0, GridType.Length() - (static_cast<int32>(sizeof(HalfFloatSuffix) / sizeof(CHAR_T)) - 1)) : GridType;
 
-        // Each grid's data lies after its descriptor and ends where the next descriptor starts
+        // Each grid's data lies after its descriptor and ends where the next descriptor starts; in a stream, where its buffers and its end lie
+        // are found by reading it
         const uint64 Size = Reader.GetSize();
         const bool   bInstance = !Grid.InstanceParent.IsEmpty();
-        if (Grid.GridOffset < static_cast<int64>(Stream.GetPosition()) || Grid.EndOffset < Grid.GridOffset || static_cast<uint64>(Grid.EndOffset) > Size ||
-            (!bInstance && (Grid.BlockOffset < Grid.GridOffset || Grid.BlockOffset > Grid.EndOffset)))
+        if (bHasGridOffsets == 0)
+        {
+            Grid.GridOffset  = static_cast<int64>(Stream.GetPosition());
+            Grid.BlockOffset = 0;
+            Grid.EndOffset   = static_cast<int64>(Size);
+            if (!ReadGridInfo(Grid, OutError) || !WalkStreamGrid(Grid, OutError))
+            {
+                return false;
+            }
+        }
+        else if (Grid.GridOffset < static_cast<int64>(Stream.GetPosition()) || Grid.EndOffset < Grid.GridOffset || static_cast<uint64>(Grid.EndOffset) > Size ||
+                 (!bInstance && (Grid.BlockOffset < Grid.GridOffset || Grid.BlockOffset > Grid.EndOffset)))
         {
             OutError = FString::Printf(TEXT("grid '%s''s offsets lie outside the file or out of order"), *Grid.Name);
             return false;
         }
-
-        if (!ReadGridInfo(Grid, OutError))
+        else if (!ReadGridInfo(Grid, OutError))
         {
             return false;
         }
@@ -843,66 +1235,10 @@ bool FOpenVDBFile::ReadGrid(int32 Index, FOpenVDBTransform& OutTransform, FOpenV
         return false;
     }
 
-    if (!OpenVDB::ParseGridType(Owner->GridType, OutTree.ValueType, OutTree.Log2Dims) || OpenVDB::GetValueSize(OutTree.ValueType) == 0)
-    {
-        OutError = FString::Printf(TEXT("grid '%s' is of the type %s, which OpenVDB doesn't register"), *Grid.Name, *Owner->GridType);
-        return false;
-    }
-
-    if (OutTree.Log2Dims.Size() > MaxTreeDepth || OutTree.Log2Dims.ContainsWithPredicate([](int32 Log2Dim) { return Log2Dim < 1 || Log2Dim > 7; }))
-    {
-        OutError = FString::Printf(TEXT("grid '%s''s tree of type %s has nodes of sizes OpenVDB can't build"), *Grid.Name, *Owner->GridType);
-        return false;
-    }
-
-    // The root, as OpenVDB's Tree and RootNode read it: a buffer count, the background, the tile and child counts, then each tile's origin,
-    // value and active flag, and each child's origin and topology
-    OutTree.ValueSize = OpenVDB::GetValueSize(OutTree.ValueType);
-    int32  BufferCount = 0;
-    uint32 NumTiles    = 0;
-    uint32 NumChildren = 0;
-    if (!Stream.Read(BufferCount) || !Stream.ReadBytes(static_cast<uint64>(OutTree.ValueSize), OutTree.Background) || !Stream.Read(NumTiles) || !Stream.Read(NumChildren))
-    {
-        OutError = FString::Printf(TEXT("grid '%s''s topology is cut short"), *Grid.Name);
-        return false;
-    }
-
     const uint64 End = static_cast<uint64>(Owner->BlockOffset);
-    if (static_cast<uint64>(NumTiles) * static_cast<uint64>(12 + OutTree.ValueSize + 1) > End - Math::Min(End, Stream.GetPosition()))
+    if (!ReadTopology(Stream, *Owner, End, OutTree, OutError))
     {
-        OutError = FString::Printf(TEXT("grid '%s''s %u root tiles run past its topology"), *Grid.Name, NumTiles);
         return false;
-    }
-
-    for (uint32 Tile = 0; Tile < NumTiles; ++Tile)
-    {
-        FOpenVDBRootTile& Added = OutTree.Tiles.Emplace();
-        uint8 bActive = 0;
-        if (!Stream.Read(Added.Origin, sizeof(Added.Origin)) || !Stream.ReadBytes(static_cast<uint64>(OutTree.ValueSize), Added.Value) || !Stream.Read(bActive))
-        {
-            OutError = FString::Printf(TEXT("grid '%s''s root tiles are cut short"), *Grid.Name);
-            return false;
-        }
-
-        Added.bActive = bActive != 0;
-    }
-
-    for (uint32 Child = 0; Child < NumChildren; ++Child)
-    {
-        int32 Origin[3] = {};
-        int32 Node      = -1;
-        if (!Stream.Read(Origin, sizeof(Origin)) || !ReadNode(Stream, OutTree, *Owner, OutTree.Log2Dims.Size() - 1, Origin, Node, OutError))
-        {
-            OutError = OutError.IsEmpty() ? FString::Printf(TEXT("grid '%s''s root children are cut short"), *Grid.Name) : OutError;
-            return false;
-        }
-
-        OutTree.RootChildren.Add(Node);
-        if (Stream.GetPosition() > End)
-        {
-            OutError = FString::Printf(TEXT("grid '%s''s topology runs past where its buffers start"), *Grid.Name);
-            return false;
-        }
     }
 
     if (Stream.GetPosition() != End)
@@ -911,6 +1247,114 @@ bool FOpenVDBFile::ReadGrid(int32 Index, FOpenVDBTransform& OutTransform, FOpenV
         return false;
     }
 
+    return true;
+}
+
+bool FOpenVDBFile::ReadValues(int32 Index, FOpenVDBTree& InOutTree, FString& OutError) const
+{
+    if (Index < 0 || Index >= Grids.Size())
+    {
+        OutError = FString::Printf(TEXT("the file has no grid %d"), Index);
+        return false;
+    }
+
+    const FOpenVDBGridInfo* Owner = &Grids[Index];
+    for (int32 Depth = 0; !Owner->InstanceParent.IsEmpty() && Depth < Grids.Size(); ++Depth)
+    {
+        const int32 Parent = Grids.FindWithPredicate([Owner](const FOpenVDBGridInfo& Other) { return Other.UniqueName == Owner->InstanceParent; });
+        if (Parent < 0)
+        {
+            OutError = FString::Printf(TEXT("grid '%s' shares the tree of '%s', which the file doesn't have"), *Grids[Index].Name, *Owner->InstanceParent);
+            return false;
+        }
+
+        Owner = &Grids[Parent];
+    }
+
+    if (InOutTree.ValueType == TEXT("ptidx32") || InOutTree.ValueType == TEXT("ptdataidx32"))
+    {
+        OutError = FString::Printf(TEXT("grid '%s' is a point grid, whose buffers hold points rather than values"), *Grids[Index].Name);
+        return false;
+    }
+
+    // The internal nodes' values, within the topology, then the leaves' buffers from where the grid's buffers start
+    FOpenVDBStream Stream(Reader, 0);
+    for (FOpenVDBNode& Node : InOutTree.Nodes)
+    {
+        if (Node.Level == 0)
+        {
+            continue;
+        }
+
+        const int32 NumValues = 1 << (3 * InOutTree.Log2Dims[InOutTree.Log2Dims.Size() - 1 - Node.Level]);
+        Node.Values.Resize(NumValues * InOutTree.ValueSize);
+        Stream.Seek(Node.ValuesOffset);
+        if (!ReadCompressedValues(Stream, InOutTree, *Owner, Node.ValueMask, NumValues, Node.Values.Data(), OutError))
+        {
+            return false;
+        }
+    }
+
+    TArray<int32> Leaves;
+    GetLeafOrder(InOutTree, Leaves);
+    Stream.Seek(static_cast<uint64>(Owner->BlockOffset));
+    for (int32 Leaf : Leaves)
+    {
+        if (!ReadLeafBuffer(Stream, InOutTree, Leaf, *Owner, true, OutError))
+        {
+            return false;
+        }
+    }
+
+    if (Stream.GetPosition() != static_cast<uint64>(Owner->EndOffset))
+    {
+        OutError = FString::Printf(TEXT("grid '%s''s buffers end at %llu, not at its end at %lld"), *Grids[Index].Name, Stream.GetPosition(), Owner->EndOffset);
+        return false;
+    }
+
+    return true;
+}
+
+bool FOpenVDBFile::WalkStreamGrid(FOpenVDBGridInfo& InOutGrid, FString& OutError)
+{
+    FOpenVDBStream    Stream(Reader, InOutGrid.TransformOffset);
+    FOpenVDBTransform Transform;
+    if (!ReadTransform(Stream, Transform, InOutGrid.Name, OutError))
+    {
+        return false;
+    }
+
+    // A grid that shares another's tree writes only its transform
+    if (!InOutGrid.InstanceParent.IsEmpty())
+    {
+        InOutGrid.EndOffset = static_cast<int64>(Stream.GetPosition());
+        return true;
+    }
+
+    FOpenVDBTree Tree;
+    if (!ReadTopology(Stream, InOutGrid, Reader.GetSize(), Tree, OutError))
+    {
+        return false;
+    }
+
+    InOutGrid.BlockOffset = static_cast<int64>(Stream.GetPosition());
+    if (Tree.ValueType == TEXT("ptidx32") || Tree.ValueType == TEXT("ptdataidx32"))
+    {
+        OutError = FString::Printf(TEXT("grid '%s' is a point grid written to a stream, whose buffers can't be walked to the next grid"), *InOutGrid.Name);
+        return false;
+    }
+
+    TArray<int32> Leaves;
+    GetLeafOrder(Tree, Leaves);
+    for (int32 Leaf : Leaves)
+    {
+        if (!ReadLeafBuffer(Stream, Tree, Leaf, InOutGrid, false, OutError))
+        {
+            return false;
+        }
+    }
+
+    InOutGrid.EndOffset = static_cast<int64>(Stream.GetPosition());
     return true;
 }
 

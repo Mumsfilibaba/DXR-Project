@@ -56,11 +56,16 @@ struct FOpenVDBGridInfo
 };
 
 // A grid's transform: OpenVDB's map type and the matrix taking index coordinates, as row vectors, to world space, its translation in the last
-// row, which every map read is: affine, unitary, scale, uniform scale, translation, scale-translate and uniform scale-translate
+// row, for the linear maps: affine, unitary, scale, uniform scale, translation, scale-translate and uniform scale-translate. A frustum map
+// keeps its bounds in index space (minimum, then maximum), its taper and depth, and its matrix is the linear map that follows the frustum
 struct FOpenVDBTransform
 {
     FString MapType;
     double  Matrix[16] = { 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 };
+    bool    bFrustum          = false;
+    double  FrustumBounds[6]  = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+    double  Taper             = 1.0;
+    double  Depth             = 1.0;
 };
 
 // A tile of a grid's root: its origin, its value as stored and whether it's active
@@ -72,8 +77,9 @@ struct FOpenVDBRootTile
 };
 
 // A node below a grid's root: its level, 0 for a leaf; its origin; its masks as 64-bit words, the child mask empty for a leaf, a bit per
-// child or value with x the slowest and z the fastest; an internal node's children by node index in its child mask's order; and where in the
-// file the values its masks don't hold lie, an internal node's within the topology
+// child or value with x the slowest and z the fastest; an internal node's children by node index in its child mask's order; where in the
+// file an internal node's values lie, within the topology; and once they're read, every value at full precision, a tile's where a child
+// isn't, in the order of the masks' bits
 struct FOpenVDBNode
 {
     int32          Level     = 0;
@@ -82,6 +88,7 @@ struct FOpenVDBNode
     TArray<uint64> ValueMask;
     TArray<int32>  Children;
     uint64         ValuesOffset = 0;
+    TArray<uint8>  Values;
 };
 
 // A grid's tree as its topology describes it: its value type and the bytes a value takes, its nodes' log2 sizes below the root top first, the
@@ -146,19 +153,27 @@ struct SOURCEFORMATS_API OpenVDB
     /** @brief The tree's active voxels, an active tile counted for every voxel it covers, and their bounds, inclusive and inverted for none,
      *  as OpenVDB's activeVoxelCount and evalActiveVoxelBoundingBox give them */
     static void CountActiveVoxels(const FOpenVDBTree& Tree, int64& OutCount, int32 (&OutMin)[3], int32 (&OutMax)[3]);
+
+    /** @return Returns the value at an index coordinate, from the leaf or tile that holds it or else the background, with whether it's
+     *  active; null where a node's values haven't been read */
+    NODISCARD static const uint8* GetValue(const FOpenVDBTree& Tree, const int32 (&Coord)[3], bool& bOutActive);
 };
 
 // An OpenVDB file: its header, its metadata and its grids' descriptors and metadata, read without the grids' trees
 class SOURCEFORMATS_API FOpenVDBFile : public FNonCopyable
 {
 public:
-    /** @brief Read the header, the file's metadata, and each grid's descriptor and metadata; false, saying why, for a file that isn't
-     *  OpenVDB's, one of a version outside those read, or one cut short */
+    /** @brief Read the header, the file's metadata, and each grid's descriptor and metadata, a file written to a stream walked grid by
+     *  grid to find each; false, saying why, for a file that isn't OpenVDB's, one of a version outside those read, or one cut short */
     bool Open(const FString& Filename, FString& OutError);
 
-    /** @brief Read a grid's transform and its tree's topology, a grid that shares another's tree reading that grid's; false for a frustum
-     *  map, a value type OpenVDB doesn't register, or a tree that runs past the grid's data */
+    /** @brief Read a grid's transform and its tree's topology, a grid that shares another's tree reading that grid's; false for a map or
+     *  value type OpenVDB doesn't register, or a tree that runs past the grid's data */
     bool ReadGrid(int32 Index, FOpenVDBTransform& OutTransform, FOpenVDBTree& OutTree, FString& OutError) const;
+
+    /** @brief Read the values of a tree ReadGrid read: its internal nodes' tiles and its leaves' buffers, in OpenVDB's order, each decoded
+     *  and put back at full precision; false for point grids, whose buffers hold points */
+    bool ReadValues(int32 Index, FOpenVDBTree& InOutTree, FString& OutError) const;
 
     NODISCARD FORCEINLINE uint32 GetFileVersion() const
     {
@@ -198,6 +213,9 @@ public:
 
 private:
     bool ReadGridInfo(FOpenVDBGridInfo& InOutGrid, FString& OutError);
+
+    /** @brief Find where a grid written to a stream has its buffers and ends, by reading its transform, topology and buffers */
+    bool WalkStreamGrid(FOpenVDBGridInfo& InOutGrid, FString& OutError);
 
     mutable FFileBlockReader Reader;
     uint32                   FileVersion         = 0;

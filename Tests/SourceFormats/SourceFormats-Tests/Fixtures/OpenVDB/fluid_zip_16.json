@@ -1,0 +1,4736 @@
+{
+ "walk": {
+  "magic": 1447313952,
+  "file_version": 225,
+  "library_version": [
+   13,
+   0
+  ],
+  "has_grid_offsets": 1,
+  "uuid": "53A30DEF-3DFD-8399-B31C-FC0459BD8AA1",
+  "metadata": [],
+  "grids": [
+   {
+    "unique_name": "velocity",
+    "type": "Tree_vec3s_5_4_3_HalfFloat",
+    "instance_parent": "",
+    "grid_offset": 135,
+    "block_offset": 10285,
+    "end_offset": 11577,
+    "compression": 3,
+    "metadata": [
+     {
+      "name": "class",
+      "type": "string",
+      "bytes": "737461676765726564"
+     },
+     {
+      "name": "file_base_resolution",
+      "type": "vec3i",
+      "bytes": "0c0000000c0000000c000000"
+     },
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "090000000900000006000000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "020000000200000001000000"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "7a6970202b206163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "04000000000000000000000000000000f402000000000000800000000000000080000000000000001400000000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "808a090000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "b000000000000000"
+     },
+     {
+      "name": "file_voxel_size",
+      "type": "float",
+      "bytes": "abaa2a3e"
+     },
+     {
+      "name": "is_saved_as_half_float",
+      "type": "bool",
+      "bytes": "01"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "76656c6f63697479"
+     }
+    ]
+   },
+   {
+    "unique_name": "density",
+    "type": "Tree_float_5_4_3_HalfFloat",
+    "instance_parent": "",
+    "grid_offset": 11646,
+    "block_offset": 21782,
+    "end_offset": 22394,
+    "compression": 2,
+    "metadata": [
+     {
+      "name": "class",
+      "type": "string",
+      "bytes": "666f6720766f6c756d65"
+     },
+     {
+      "name": "file_base_resolution",
+      "type": "vec3i",
+      "bytes": "0c0000000c0000000c000000"
+     },
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "090000000900000006000000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "020000000200000001000000"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "6163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "040000000000000000000000000000006f000000000000002d0000000000000030000000000000000c00000000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "70ca040000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "b000000000000000"
+     },
+     {
+      "name": "file_voxel_size",
+      "type": "float",
+      "bytes": "abaa2a3e"
+     },
+     {
+      "name": "is_saved_as_half_float",
+      "type": "bool",
+      "bytes": "01"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "64656e73697479"
+     }
+    ]
+   },
+   {
+    "unique_name": "shadow",
+    "type": "Tree_float_5_4_3_HalfFloat",
+    "instance_parent": "",
+    "grid_offset": 22462,
+    "block_offset": 32807,
+    "end_offset": 35694,
+    "compression": 2,
+    "metadata": [
+     {
+      "name": "class",
+      "type": "string",
+      "bytes": "666f6720766f6c756d65"
+     },
+     {
+      "name": "file_base_resolution",
+      "type": "vec3i",
+      "bytes": "0c0000000c0000000c000000"
+     },
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "0b0000000b0000000b000000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "000000000000000000000000"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "6163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "0700000000000000000000000000002d0000000201310480000000800000002d000000140000001500000051170017001504000002000f01005a500000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "90e3040000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "c006000000000000"
+     },
+     {
+      "name": "file_voxel_size",
+      "type": "float",
+      "bytes": "abaa2a3e"
+     },
+     {
+      "name": "is_saved_as_half_float",
+      "type": "bool",
+      "bytes": "01"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "736861646f77"
+     }
+    ]
+   },
+   {
+    "unique_name": "temperature",
+    "type": "Tree_float_5_4_3_HalfFloat",
+    "instance_parent": "",
+    "grid_offset": 35767,
+    "block_offset": 45907,
+    "end_offset": 46519,
+    "compression": 2,
+    "metadata": [
+     {
+      "name": "class",
+      "type": "string",
+      "bytes": "666f6720766f6c756d65"
+     },
+     {
+      "name": "file_base_resolution",
+      "type": "vec3i",
+      "bytes": "0c0000000c0000000c000000"
+     },
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "090000000900000006000000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "020000000200000001000000"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "6163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "040000000000000000000000000000006e000000000000002c0000000000000030000000000000000c00000000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "70ca040000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "b000000000000000"
+     },
+     {
+      "name": "file_voxel_size",
+      "type": "float",
+      "bytes": "abaa2a3e"
+     },
+     {
+      "name": "is_saved_as_half_float",
+      "type": "bool",
+      "bytes": "01"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "74656d7065726174757265"
+     }
+    ]
+   },
+   {
+    "unique_name": "flame",
+    "type": "Tree_float_5_4_3_HalfFloat",
+    "instance_parent": "",
+    "grid_offset": 46586,
+    "block_offset": 56720,
+    "end_offset": 57332,
+    "compression": 2,
+    "metadata": [
+     {
+      "name": "class",
+      "type": "string",
+      "bytes": "666f6720766f6c756d65"
+     },
+     {
+      "name": "file_base_resolution",
+      "type": "vec3i",
+      "bytes": "0c0000000c0000000c000000"
+     },
+     {
+      "name": "file_bbox_max",
+      "type": "vec3i",
+      "bytes": "090000000900000006000000"
+     },
+     {
+      "name": "file_bbox_min",
+      "type": "vec3i",
+      "bytes": "020000000200000001000000"
+     },
+     {
+      "name": "file_compression",
+      "type": "string",
+      "bytes": "6163746976652076616c756573"
+     },
+     {
+      "name": "file_delayed_load",
+      "type": "__delayedload",
+      "bytes": "040000000000000000000000000000006b000000000000002c000000000000002e000000000000000c00000000000000"
+     },
+     {
+      "name": "file_mem_bytes",
+      "type": "int64",
+      "bytes": "70ca040000000000"
+     },
+     {
+      "name": "file_voxel_count",
+      "type": "int64",
+      "bytes": "b000000000000000"
+     },
+     {
+      "name": "file_voxel_size",
+      "type": "float",
+      "bytes": "abaa2a3e"
+     },
+     {
+      "name": "is_saved_as_half_float",
+      "type": "bool",
+      "bytes": "01"
+     },
+     {
+      "name": "name",
+      "type": "string",
+      "bytes": "666c616d65"
+     }
+    ]
+   }
+  ],
+  "size": 57332
+ },
+ "openvdb": {
+  "metadata": {},
+  "grids": [
+   {
+    "name": "density",
+    "value_type": "float",
+    "class": "fog volume",
+    "half": true,
+    "shares_with": [],
+    "active_voxels": 176,
+    "bbox": [
+     [
+      2,
+      2,
+      1
+     ],
+     [
+      9,
+      9,
+      6
+     ]
+    ],
+    "leaves": 4,
+    "non_leaves": 3,
+    "world_points": [
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      0.1666666716337204,
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.1666666716337204,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.1666666716337204
+     ],
+     [
+      0.5000000149011612,
+      -0.833333358168602,
+      1.1666667014360428
+     ]
+    ],
+    "values": {
+     "box": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       16,
+       16,
+       8
+      ]
+     ],
+     "crc": 2326423208,
+     "active_crc": 2258662184,
+     "on": [
+      {
+       "coord": [
+        2,
+        4,
+        3
+       ],
+       "value": 8.761882781982422e-06,
+       "count": 1
+      },
+      {
+       "coord": [
+        2,
+        5,
+        3
+       ],
+       "value": 0.003948211669921875,
+       "count": 1
+      },
+      {
+       "coord": [
+        2,
+        6,
+        3
+       ],
+       "value": 0.003948211669921875,
+       "count": 1
+      },
+      {
+       "coord": [
+        2,
+        7,
+        3
+       ],
+       "value": 8.761882781982422e-06,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        3,
+        3
+       ],
+       "value": 2.0742416381835938e-05,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        3,
+        4
+       ],
+       "value": 5.3822994232177734e-05,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        4,
+        3
+       ],
+       "value": 0.006977081298828125,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        4,
+        4
+       ],
+       "value": 0.007171630859375,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        4,
+        5
+       ],
+       "value": 3.4809112548828125e-05,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        5,
+        2
+       ],
+       "value": 0.435791015625,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        5,
+        3
+       ],
+       "value": 0.482666015625,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        5,
+        4
+       ],
+       "value": 0.0208282470703125,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        5,
+        5
+       ],
+       "value": 0.0002033710479736328,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        6,
+        2
+       ],
+       "value": 0.435791015625,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        6,
+        3
+       ],
+       "value": 0.482666015625,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        6,
+        4
+       ],
+       "value": 0.0208282470703125,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        6,
+        5
+       ],
+       "value": 0.0002034902572631836,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        7,
+        3
+       ],
+       "value": 0.006977081298828125,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        7,
+        4
+       ],
+       "value": 0.007171630859375,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        7,
+        5
+       ],
+       "value": 3.4809112548828125e-05,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        2,
+        3
+       ],
+       "value": 8.761882781982422e-06,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        3,
+        3
+       ],
+       "value": 0.006977081298828125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        3,
+        4
+       ],
+       "value": 0.007171630859375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        3,
+        5
+       ],
+       "value": 3.4809112548828125e-05,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        1
+       ],
+       "value": 0.399658203125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        2
+       ],
+       "value": 0.76171875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        3
+       ],
+       "value": 0.818359375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        4
+       ],
+       "value": 0.51806640625,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        5
+       ],
+       "value": 0.0142059326171875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        6
+       ],
+       "value": 1.6689300537109375e-06,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        1
+       ],
+       "value": 0.72705078125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        2
+       ],
+       "value": 0.931640625,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        3
+       ],
+       "value": 0.939453125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        4
+       ],
+       "value": 0.84423828125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        5
+       ],
+       "value": 0.03338623046875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        6
+       ],
+       "value": 0.00020444393157958984,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        1
+       ],
+       "value": 0.72705078125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        2
+       ],
+       "value": 0.931640625,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        3
+       ],
+       "value": 0.939453125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        4
+       ],
+       "value": 0.84423828125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        5
+       ],
+       "value": 0.03338623046875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        6
+       ],
+       "value": 0.00020444393157958984,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        1
+       ],
+       "value": 0.399658203125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        2
+       ],
+       "value": 0.76171875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        3
+       ],
+       "value": 0.818359375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        4
+       ],
+       "value": 0.51806640625,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        5
+       ],
+       "value": 0.0142059326171875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        6
+       ],
+       "value": 1.6689300537109375e-06,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        2,
+        3
+       ],
+       "value": 0.003948211669921875,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        3,
+        2
+       ],
+       "value": 0.435791015625,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        3,
+        3
+       ],
+       "value": 0.482666015625,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        3,
+        4
+       ],
+       "value": 0.0208282470703125,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        3,
+        5
+       ],
+       "value": 0.0002033710479736328,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        1
+       ],
+       "value": 0.72705078125,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        2
+       ],
+       "value": 0.931640625,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        3
+       ],
+       "value": 0.939453125,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        4
+       ],
+       "value": 0.84423828125,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        5
+       ],
+       "value": 0.03338623046875,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        6
+       ],
+       "value": 0.00020444393157958984,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        1
+       ],
+       "value": 0.89111328125,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        2
+       ],
+       "value": 0.320068359375,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        3
+       ],
+       "value": 0.2939453125,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        4
+       ],
+       "value": 0.91943359375,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        5
+       ],
+       "value": 0.51318359375,
+       "count": 1
+      }
+     ],
+     "off": [
+      {
+       "coord": [
+        0,
+        0,
+        0
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        1
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        2
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        3
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        4
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        5
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        6
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        7
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        0
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        1
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        2
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        3
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        4
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        5
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        6
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        7
+       ],
+       "value": 0.0,
+       "count": 1
+      }
+     ]
+    },
+    "metadata": {
+     "class": "fog volume",
+     "file_base_resolution": [
+      12,
+      12,
+      12
+     ],
+     "file_bbox_max": [
+      9,
+      9,
+      6
+     ],
+     "file_bbox_min": [
+      2,
+      2,
+      1
+     ],
+     "file_compression": "active values",
+     "file_mem_bytes": 313968,
+     "file_voxel_count": 176,
+     "file_voxel_size": 0.1666666716337204,
+     "is_saved_as_half_float": true,
+     "name": "density"
+    }
+   },
+   {
+    "name": "flame",
+    "value_type": "float",
+    "class": "fog volume",
+    "half": true,
+    "shares_with": [],
+    "active_voxels": 176,
+    "bbox": [
+     [
+      2,
+      2,
+      1
+     ],
+     [
+      9,
+      9,
+      6
+     ]
+    ],
+    "leaves": 4,
+    "non_leaves": 3,
+    "world_points": [
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      0.1666666716337204,
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.1666666716337204,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.1666666716337204
+     ],
+     [
+      0.5000000149011612,
+      -0.833333358168602,
+      1.1666667014360428
+     ]
+    ],
+    "values": {
+     "box": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       16,
+       16,
+       8
+      ]
+     ],
+     "crc": 461848960,
+     "active_crc": 2258662184,
+     "on": [
+      {
+       "coord": [
+        2,
+        4,
+        3
+       ],
+       "value": 0.0033016204833984375,
+       "count": 1
+      },
+      {
+       "coord": [
+        2,
+        5,
+        3
+       ],
+       "value": 0.0701904296875,
+       "count": 1
+      },
+      {
+       "coord": [
+        2,
+        6,
+        3
+       ],
+       "value": 0.0701904296875,
+       "count": 1
+      },
+      {
+       "coord": [
+        2,
+        7,
+        3
+       ],
+       "value": 0.003299713134765625,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        3,
+        3
+       ],
+       "value": 0.004741668701171875,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        3,
+        4
+       ],
+       "value": 0.0081939697265625,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        4,
+        3
+       ],
+       "value": 0.089599609375,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        4,
+        4
+       ],
+       "value": 0.09442138671875,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        4,
+        5
+       ],
+       "value": 0.0065765380859375,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        5,
+        2
+       ],
+       "value": 0.73828125,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        5,
+        3
+       ],
+       "value": 0.77490234375,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        5,
+        4
+       ],
+       "value": 0.15380859375,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        5,
+        5
+       ],
+       "value": 0.01483917236328125,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        6,
+        2
+       ],
+       "value": 0.73828125,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        6,
+        3
+       ],
+       "value": 0.77490234375,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        6,
+        4
+       ],
+       "value": 0.15380859375,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        6,
+        5
+       ],
+       "value": 0.01483917236328125,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        7,
+        3
+       ],
+       "value": 0.089599609375,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        7,
+        4
+       ],
+       "value": 0.09442138671875,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        7,
+        5
+       ],
+       "value": 0.0065765380859375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        2,
+        3
+       ],
+       "value": 0.0033016204833984375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        3,
+        3
+       ],
+       "value": 0.089599609375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        3,
+        4
+       ],
+       "value": 0.09442138671875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        3,
+        5
+       ],
+       "value": 0.0065765380859375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        1
+       ],
+       "value": 0.71240234375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        2
+       ],
+       "value": 0.91064453125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        3
+       ],
+       "value": 0.93798828125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        4
+       ],
+       "value": 0.796875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        5
+       ],
+       "value": 0.13232421875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        6
+       ],
+       "value": 0.0014333724975585938,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        1
+       ],
+       "value": 0.890625,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        2
+       ],
+       "value": 0.953125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        3
+       ],
+       "value": 0.9541015625,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        4
+       ],
+       "value": 0.9521484375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        5
+       ],
+       "value": 0.19287109375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        6
+       ],
+       "value": 0.0159759521484375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        1
+       ],
+       "value": 0.890625,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        2
+       ],
+       "value": 0.953125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        3
+       ],
+       "value": 0.9541015625,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        4
+       ],
+       "value": 0.9521484375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        5
+       ],
+       "value": 0.19287109375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        6
+       ],
+       "value": 0.0159759521484375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        1
+       ],
+       "value": 0.71240234375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        2
+       ],
+       "value": 0.91064453125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        3
+       ],
+       "value": 0.93798828125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        4
+       ],
+       "value": 0.796875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        5
+       ],
+       "value": 0.13232421875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        6
+       ],
+       "value": 0.0014333724975585938,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        2,
+        3
+       ],
+       "value": 0.0701904296875,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        3,
+        2
+       ],
+       "value": 0.73828125,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        3,
+        3
+       ],
+       "value": 0.77490234375,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        3,
+        4
+       ],
+       "value": 0.15380859375,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        3,
+        5
+       ],
+       "value": 0.01483917236328125,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        1
+       ],
+       "value": 0.890625,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        2
+       ],
+       "value": 0.953125,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        3
+       ],
+       "value": 0.9541015625,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        4
+       ],
+       "value": 0.9521484375,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        5
+       ],
+       "value": 0.19287109375,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        6
+       ],
+       "value": 0.0159759521484375,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        1
+       ],
+       "value": 0.943359375,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        2
+       ],
+       "value": 0.60546875,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        3
+       ],
+       "value": 0.58642578125,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        4
+       ],
+       "value": 0.94384765625,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        5
+       ],
+       "value": 0.78955078125,
+       "count": 1
+      }
+     ],
+     "off": [
+      {
+       "coord": [
+        0,
+        0,
+        0
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        1
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        2
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        3
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        4
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        5
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        6
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        7
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        0
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        1
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        2
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        3
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        4
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        5
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        6
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        7
+       ],
+       "value": 0.0,
+       "count": 1
+      }
+     ]
+    },
+    "metadata": {
+     "class": "fog volume",
+     "file_base_resolution": [
+      12,
+      12,
+      12
+     ],
+     "file_bbox_max": [
+      9,
+      9,
+      6
+     ],
+     "file_bbox_min": [
+      2,
+      2,
+      1
+     ],
+     "file_compression": "active values",
+     "file_mem_bytes": 313968,
+     "file_voxel_count": 176,
+     "file_voxel_size": 0.1666666716337204,
+     "is_saved_as_half_float": true,
+     "name": "flame"
+    }
+   },
+   {
+    "name": "shadow",
+    "value_type": "float",
+    "class": "fog volume",
+    "half": true,
+    "shares_with": [],
+    "active_voxels": 1728,
+    "bbox": [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      11,
+      11,
+      11
+     ]
+    ],
+    "leaves": 7,
+    "non_leaves": 3,
+    "world_points": [
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      0.1666666716337204,
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.1666666716337204,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.1666666716337204
+     ],
+     [
+      0.5000000149011612,
+      -0.833333358168602,
+      1.1666667014360428
+     ]
+    ],
+    "values": {
+     "box": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       16,
+       16,
+       16
+      ]
+     ],
+     "crc": 1221634755,
+     "active_crc": 1483797443,
+     "on": [
+      {
+       "coord": [
+        0,
+        0,
+        0
+       ],
+       "value": -1.0,
+       "count": 512
+      },
+      {
+       "coord": [
+        0,
+        0,
+        8
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        9
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        10
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        11
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        8
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        9
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        10
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        11
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        2,
+        8
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        2,
+        9
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        2,
+        10
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        2,
+        11
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        3,
+        8
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        3,
+        9
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        3,
+        10
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        3,
+        11
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        4,
+        8
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        4,
+        9
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        4,
+        10
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        4,
+        11
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        5,
+        8
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        5,
+        9
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        5,
+        10
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        5,
+        11
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        6,
+        8
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        6,
+        9
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        6,
+        10
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        6,
+        11
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        7,
+        8
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        7,
+        9
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        7,
+        10
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        7,
+        11
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        0,
+        8
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        0,
+        9
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        0,
+        10
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        0,
+        11
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        1,
+        8
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        1,
+        9
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        1,
+        10
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        1,
+        11
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        2,
+        8
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        2,
+        9
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        2,
+        10
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        2,
+        11
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        3,
+        8
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        3,
+        9
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        3,
+        10
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        3,
+        11
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        4,
+        8
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        4,
+        9
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        4,
+        10
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        4,
+        11
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        5,
+        8
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        5,
+        9
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        5,
+        10
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        5,
+        11
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        6,
+        8
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        6,
+        9
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        6,
+        10
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        6,
+        11
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        7,
+        8
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        7,
+        9
+       ],
+       "value": -1.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        1,
+        7,
+        10
+       ],
+       "value": -1.0,
+       "count": 1
+      }
+     ],
+     "off": [
+      {
+       "coord": [
+        0,
+        0,
+        12
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        13
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        14
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        15
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        12
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        13
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        14
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        15
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        2,
+        12
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        2,
+        13
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        2,
+        14
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        2,
+        15
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        3,
+        12
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        3,
+        13
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        3,
+        14
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        3,
+        15
+       ],
+       "value": 0.0,
+       "count": 1
+      }
+     ]
+    },
+    "metadata": {
+     "class": "fog volume",
+     "file_base_resolution": [
+      12,
+      12,
+      12
+     ],
+     "file_bbox_max": [
+      11,
+      11,
+      11
+     ],
+     "file_bbox_min": [
+      0,
+      0,
+      0
+     ],
+     "file_compression": "active values",
+     "file_mem_bytes": 320400,
+     "file_voxel_count": 1728,
+     "file_voxel_size": 0.1666666716337204,
+     "is_saved_as_half_float": true,
+     "name": "shadow"
+    }
+   },
+   {
+    "name": "temperature",
+    "value_type": "float",
+    "class": "fog volume",
+    "half": true,
+    "shares_with": [],
+    "active_voxels": 176,
+    "bbox": [
+     [
+      2,
+      2,
+      1
+     ],
+     [
+      9,
+      9,
+      6
+     ]
+    ],
+    "leaves": 4,
+    "non_leaves": 3,
+    "world_points": [
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      0.1666666716337204,
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.1666666716337204,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.1666666716337204
+     ],
+     [
+      0.5000000149011612,
+      -0.833333358168602,
+      1.1666667014360428
+     ]
+    ],
+    "values": {
+     "box": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       16,
+       16,
+       8
+      ]
+     ],
+     "crc": 1892596807,
+     "active_crc": 2258662184,
+     "on": [
+      {
+       "coord": [
+        2,
+        4,
+        3
+       ],
+       "value": 4.9948692321777344e-05,
+       "count": 1
+      },
+      {
+       "coord": [
+        2,
+        5,
+        3
+       ],
+       "value": 0.0225677490234375,
+       "count": 1
+      },
+      {
+       "coord": [
+        2,
+        6,
+        3
+       ],
+       "value": 0.0225677490234375,
+       "count": 1
+      },
+      {
+       "coord": [
+        2,
+        7,
+        3
+       ],
+       "value": 4.9948692321777344e-05,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        3,
+        3
+       ],
+       "value": 7.593631744384766e-05,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        3,
+        4
+       ],
+       "value": 0.00030922889709472656,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        4,
+        3
+       ],
+       "value": 0.031524658203125,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        4,
+        4
+       ],
+       "value": 0.04071044921875,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        4,
+        5
+       ],
+       "value": 0.00019788742065429688,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        5,
+        2
+       ],
+       "value": 2.50390625,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        5,
+        3
+       ],
+       "value": 2.75,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        5,
+        4
+       ],
+       "value": 0.09039306640625,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        5,
+        5
+       ],
+       "value": 0.0007410049438476562,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        6,
+        2
+       ],
+       "value": 2.50390625,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        6,
+        3
+       ],
+       "value": 2.75,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        6,
+        4
+       ],
+       "value": 0.09039306640625,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        6,
+        5
+       ],
+       "value": 0.0007414817810058594,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        7,
+        3
+       ],
+       "value": 0.031524658203125,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        7,
+        4
+       ],
+       "value": 0.04071044921875,
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        7,
+        5
+       ],
+       "value": 0.00019788742065429688,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        2,
+        3
+       ],
+       "value": 4.9948692321777344e-05,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        3,
+        3
+       ],
+       "value": 0.031524658203125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        3,
+        4
+       ],
+       "value": 0.04071044921875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        3,
+        5
+       ],
+       "value": 0.00019788742065429688,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        1
+       ],
+       "value": 2.40234375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        2
+       ],
+       "value": 2.845703125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        3
+       ],
+       "value": 2.919921875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        4
+       ],
+       "value": 2.8359375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        5
+       ],
+       "value": 0.0787353515625,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        6
+       ],
+       "value": 9.5367431640625e-06,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        1
+       ],
+       "value": 2.681640625,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        2
+       ],
+       "value": 2.9296875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        3
+       ],
+       "value": 2.9296875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        4
+       ],
+       "value": 2.89453125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        5
+       ],
+       "value": 0.1368408203125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        6
+       ],
+       "value": 0.0011873245239257812,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        1
+       ],
+       "value": 2.681640625,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        2
+       ],
+       "value": 2.9296875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        3
+       ],
+       "value": 2.9296875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        4
+       ],
+       "value": 2.89453125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        5
+       ],
+       "value": 0.1368408203125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        6
+       ],
+       "value": 0.0011873245239257812,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        1
+       ],
+       "value": 2.40234375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        2
+       ],
+       "value": 2.845703125,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        3
+       ],
+       "value": 2.919921875,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        4
+       ],
+       "value": 2.8359375,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        5
+       ],
+       "value": 0.0787353515625,
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        6
+       ],
+       "value": 9.5367431640625e-06,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        2,
+        3
+       ],
+       "value": 0.0225677490234375,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        3,
+        2
+       ],
+       "value": 2.50390625,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        3,
+        3
+       ],
+       "value": 2.75,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        3,
+        4
+       ],
+       "value": 0.09039306640625,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        3,
+        5
+       ],
+       "value": 0.0007410049438476562,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        1
+       ],
+       "value": 2.681640625,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        2
+       ],
+       "value": 2.9296875,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        3
+       ],
+       "value": 2.9296875,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        4
+       ],
+       "value": 2.89453125,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        5
+       ],
+       "value": 0.1368408203125,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        6
+       ],
+       "value": 0.0011873245239257812,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        1
+       ],
+       "value": 2.857421875,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        2
+       ],
+       "value": 2.400390625,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        3
+       ],
+       "value": 2.376953125,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        4
+       ],
+       "value": 2.91015625,
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        5
+       ],
+       "value": 2.810546875,
+       "count": 1
+      }
+     ],
+     "off": [
+      {
+       "coord": [
+        0,
+        0,
+        0
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        1
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        2
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        3
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        4
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        5
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        6
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        7
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        0
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        1
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        2
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        3
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        4
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        5
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        6
+       ],
+       "value": 0.0,
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        7
+       ],
+       "value": 0.0,
+       "count": 1
+      }
+     ]
+    },
+    "metadata": {
+     "class": "fog volume",
+     "file_base_resolution": [
+      12,
+      12,
+      12
+     ],
+     "file_bbox_max": [
+      9,
+      9,
+      6
+     ],
+     "file_bbox_min": [
+      2,
+      2,
+      1
+     ],
+     "file_compression": "active values",
+     "file_mem_bytes": 313968,
+     "file_voxel_count": 176,
+     "file_voxel_size": 0.1666666716337204,
+     "is_saved_as_half_float": true,
+     "name": "temperature"
+    }
+   },
+   {
+    "name": "velocity",
+    "value_type": "vec3s",
+    "class": "staggered",
+    "half": true,
+    "shares_with": [],
+    "active_voxels": 176,
+    "bbox": [
+     [
+      2,
+      2,
+      1
+     ],
+     [
+      9,
+      9,
+      6
+     ]
+    ],
+    "leaves": 4,
+    "non_leaves": 3,
+    "world_points": [
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      0.1666666716337204,
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.1666666716337204,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.1666666716337204
+     ],
+     [
+      0.5000000149011612,
+      -0.833333358168602,
+      1.1666667014360428
+     ]
+    ],
+    "values": {
+     "box": [
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       16,
+       16,
+       8
+      ]
+     ],
+     "crc": 873772629,
+     "active_crc": 2258662184,
+     "on": [
+      {
+       "coord": [
+        2,
+        4,
+        3
+       ],
+       "value": [
+        -0.1373291015625,
+        -0.07073974609375,
+        -0.277587890625
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        2,
+        5,
+        3
+       ],
+       "value": [
+        -0.1951904296875,
+        -0.08099365234375,
+        -0.427978515625
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        2,
+        6,
+        3
+       ],
+       "value": [
+        -0.195068359375,
+        0.000244140625,
+        -0.427734375
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        2,
+        7,
+        3
+       ],
+       "value": [
+        -0.136962890625,
+        0.08148193359375,
+        -0.277099609375
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        3,
+        3
+       ],
+       "value": [
+        -0.113037109375,
+        -0.113037109375,
+        -0.3359375
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        3,
+        4
+       ],
+       "value": [
+        -0.2493896484375,
+        -0.2493896484375,
+        -0.2744140625
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        4,
+        3
+       ],
+       "value": [
+        -0.186279296875,
+        -0.143798828125,
+        -0.62841796875
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        4,
+        4
+       ],
+       "value": [
+        -0.456787109375,
+        -0.35791015625,
+        -0.44580078125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        4,
+        5
+       ],
+       "value": [
+        -0.454833984375,
+        -0.343017578125,
+        -0.0200958251953125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        5,
+        2
+       ],
+       "value": [
+        0.47705078125,
+        0.344482421875,
+        1.12109375
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        5,
+        3
+       ],
+       "value": [
+        -0.4423828125,
+        -0.31982421875,
+        1.873046875
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        5,
+        4
+       ],
+       "value": [
+        -0.7578125,
+        -0.447998046875,
+        1.0361328125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        5,
+        5
+       ],
+       "value": [
+        -0.5830078125,
+        -0.2352294921875,
+        0.2138671875
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        6,
+        2
+       ],
+       "value": [
+        0.47705078125,
+        0.00018310546875,
+        1.12109375
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        6,
+        3
+       ],
+       "value": [
+        -0.442138671875,
+        0.0003643035888671875,
+        1.873046875
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        6,
+        4
+       ],
+       "value": [
+        -0.7578125,
+        0.0005235671997070312,
+        1.0361328125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        6,
+        5
+       ],
+       "value": [
+        -0.5830078125,
+        0.0005865097045898438,
+        0.2139892578125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        7,
+        3
+       ],
+       "value": [
+        -0.1859130859375,
+        0.320556640625,
+        -0.6279296875
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        7,
+        4
+       ],
+       "value": [
+        -0.4560546875,
+        0.44921875,
+        -0.4453125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        3,
+        7,
+        5
+       ],
+       "value": [
+        -0.4541015625,
+        0.2366943359375,
+        -0.019805908203125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        2,
+        3
+       ],
+       "value": [
+        -0.07073974609375,
+        -0.1373291015625,
+        -0.277587890625
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        3,
+        3
+       ],
+       "value": [
+        -0.143798828125,
+        -0.186279296875,
+        -0.62841796875
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        3,
+        4
+       ],
+       "value": [
+        -0.35791015625,
+        -0.456787109375,
+        -0.44580078125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        3,
+        5
+       ],
+       "value": [
+        -0.343017578125,
+        -0.454833984375,
+        -0.0200958251953125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        1
+       ],
+       "value": [
+        0.908203125,
+        0.908203125,
+        1.294921875
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        2
+       ],
+       "value": [
+        0.3544921875,
+        0.3544921875,
+        2.486328125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        3
+       ],
+       "value": [
+        -0.19287109375,
+        -0.19287109375,
+        2.966796875
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        4
+       ],
+       "value": [
+        -0.79248046875,
+        -0.79248046875,
+        2.658203125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        5
+       ],
+       "value": [
+        -0.7978515625,
+        -0.7978515625,
+        1.556640625
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        4,
+        6
+       ],
+       "value": [
+        -0.39599609375,
+        -0.39599609375,
+        0.64892578125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        1
+       ],
+       "value": [
+        0.759765625,
+        0.31298828125,
+        1.5703125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        2
+       ],
+       "value": [
+        0.0693359375,
+        0.114013671875,
+        2.525390625
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        3
+       ],
+       "value": [
+        0.07403564453125,
+        -0.038177490234375,
+        2.767578125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        4
+       ],
+       "value": [
+        -0.38427734375,
+        -0.2418212890625,
+        2.646484375
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        5
+       ],
+       "value": [
+        -0.90625,
+        -0.343994140625,
+        1.7275390625
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        5,
+        6
+       ],
+       "value": [
+        -0.521484375,
+        -0.275146484375,
+        0.74951171875
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        1
+       ],
+       "value": [
+        0.759765625,
+        8.690357208251953e-05,
+        1.5712890625
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        2
+       ],
+       "value": [
+        0.06939697265625,
+        0.00020873546600341797,
+        2.525390625
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        3
+       ],
+       "value": [
+        0.07415771484375,
+        0.0005202293395996094,
+        2.767578125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        4
+       ],
+       "value": [
+        -0.384033203125,
+        0.0007839202880859375,
+        2.646484375
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        5
+       ],
+       "value": [
+        -0.90576171875,
+        0.0007996559143066406,
+        1.7275390625
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        6,
+        6
+       ],
+       "value": [
+        -0.52099609375,
+        0.0008015632629394531,
+        0.74951171875
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        1
+       ],
+       "value": [
+        0.908203125,
+        -0.31298828125,
+        1.294921875
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        2
+       ],
+       "value": [
+        0.354736328125,
+        -0.11376953125,
+        2.486328125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        3
+       ],
+       "value": [
+        -0.1925048828125,
+        0.039154052734375,
+        2.96875
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        4
+       ],
+       "value": [
+        -0.79150390625,
+        0.243408203125,
+        2.658203125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        5
+       ],
+       "value": [
+        -0.79736328125,
+        0.345947265625,
+        1.556640625
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        4,
+        7,
+        6
+       ],
+       "value": [
+        -0.3955078125,
+        0.27685546875,
+        0.6484375
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        2,
+        3
+       ],
+       "value": [
+        -0.08099365234375,
+        -0.1951904296875,
+        -0.427978515625
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        3,
+        2
+       ],
+       "value": [
+        0.344482421875,
+        0.47705078125,
+        1.12109375
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        3,
+        3
+       ],
+       "value": [
+        -0.31982421875,
+        -0.4423828125,
+        1.873046875
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        3,
+        4
+       ],
+       "value": [
+        -0.447998046875,
+        -0.7578125,
+        1.0361328125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        3,
+        5
+       ],
+       "value": [
+        -0.2352294921875,
+        -0.5830078125,
+        0.2138671875
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        1
+       ],
+       "value": [
+        0.31298828125,
+        0.759765625,
+        1.5703125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        2
+       ],
+       "value": [
+        0.114013671875,
+        0.0693359375,
+        2.525390625
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        3
+       ],
+       "value": [
+        -0.038177490234375,
+        0.07403564453125,
+        2.767578125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        4
+       ],
+       "value": [
+        -0.2418212890625,
+        -0.38427734375,
+        2.646484375
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        5
+       ],
+       "value": [
+        -0.343994140625,
+        -0.90625,
+        1.7275390625
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        4,
+        6
+       ],
+       "value": [
+        -0.275146484375,
+        -0.521484375,
+        0.74951171875
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        1
+       ],
+       "value": [
+        0.117919921875,
+        0.117919921875,
+        1.6474609375
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        2
+       ],
+       "value": [
+        -0.058197021484375,
+        -0.058197021484375,
+        1.8828125
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        3
+       ],
+       "value": [
+        0.1552734375,
+        0.1552734375,
+        1.765625
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        4
+       ],
+       "value": [
+        0.29296875,
+        0.29296875,
+        2.07421875
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        5,
+        5,
+        5
+       ],
+       "value": [
+        -0.273193359375,
+        -0.273193359375,
+        2.66015625
+       ],
+       "count": 1
+      }
+     ],
+     "off": [
+      {
+       "coord": [
+        0,
+        0,
+        0
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        1
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        2
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        3
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        4
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        5
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        6
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        0,
+        7
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        0
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        1
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        2
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        3
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        4
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        5
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        6
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      },
+      {
+       "coord": [
+        0,
+        1,
+        7
+       ],
+       "value": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "count": 1
+      }
+     ]
+    },
+    "metadata": {
+     "class": "staggered",
+     "file_base_resolution": [
+      12,
+      12,
+      12
+     ],
+     "file_bbox_max": [
+      9,
+      9,
+      6
+     ],
+     "file_bbox_min": [
+      2,
+      2,
+      1
+     ],
+     "file_compression": "zip + active values",
+     "file_mem_bytes": 625280,
+     "file_voxel_count": 176,
+     "file_voxel_size": 0.1666666716337204,
+     "is_saved_as_half_float": true,
+     "name": "velocity"
+    }
+   }
+  ]
+ }
+}

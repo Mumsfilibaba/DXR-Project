@@ -203,7 +203,7 @@ bool VolumeAsset_Test()
         const FAssetImportResult Trees = AssetImporter.ImportFile(GetVolumeFixturePath(TEXT("trees.vdb")), TEXT("/Project/Volumes"));
         FVolumeReader TreesReader;
         TEST_EXPECT(Trees.Error == EAssetImportError::None && TreesReader.OpenAsset(Content + TEXT("/Volumes/trees.dxrasset"), Error) && TreesReader.GetGrids().Size() == 8);
-        TEST_EXPECT(Trees.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("'frustum' is left out")) && Warning.Contains(TEXT("frustum transform")); }));
+        TEST_EXPECT(Trees.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("'frustum' is left out")) && Warning.Contains(TEXT("frustum transform")) && Warning.Contains(TEXT("NanoVDB")); }));
         const int32 Tiles = TreesReader.GetGrids().FindWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("tiles"); });
         TEST_EXPECT(Tiles >= 0 && TreesReader.GetGrids()[Tiles].NumVoxels == 68721612018ll && TreesReader.GetGrids()[Tiles].BoundsMax[0] == 8191);
         const int32 Sphere = TreesReader.GetGrids().FindWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("sphere"); });
