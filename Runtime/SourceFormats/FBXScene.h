@@ -91,6 +91,117 @@ struct FFBXTransform
     EFBXInheritType   InheritType   = EFBXInheritType::RrSs;
 };
 
+enum class EFBXMapping : uint8
+{
+    /** @brief What a layer element gives a value to: none, each polygon vertex, control point, polygon or edge, or everything alike */
+    None            = 0,
+    ByPolygonVertex = 1,
+    ByControlPoint  = 2,
+    ByPolygon       = 3,
+    ByEdge          = 4,
+    AllSame         = 5,
+};
+
+enum class EFBXReference : uint8
+{
+    /** @brief Values one an item, or indices one an item into the values; the old "Index" reads as IndexToDirect */
+    Direct        = 0,
+    IndexToDirect = 1,
+};
+
+// A mesh's layer element as its LayerElement node holds it: normals, UVs, colours, materials, smoothing and the rest
+struct FFBXLayerElement
+{
+    /** @brief Its node's name, such as "LayerElementUV", the index layers know it by, and its own name */
+    FString Type;
+    int32   TypedIndex = 0;
+    FString Name;
+
+    EFBXMapping   Mapping   = EFBXMapping::None;
+    EFBXReference Reference = EFBXReference::Direct;
+
+    /** @brief The values, NumComponents each, the indices into them for IndexToDirect, and weights one a value when it has them */
+    int32          NumComponents = 1;
+    TArray<double> Values;
+    TArray<int32>  Indices;
+    TArray<double> Weights;
+};
+
+struct FFBXLayerEntry
+{
+    FString Type;
+    int32   TypedIndex = 0;
+};
+
+// A Layer node: which elements make up one layer of the mesh
+struct FFBXLayer
+{
+    int32                  Index = 0;
+    TArray<FFBXLayerEntry> Elements;
+};
+
+struct FFBXMesh
+{
+    /** @brief The control points, three numbers each */
+    TArray<double> Points;
+
+    /** @brief Each polygon vertex's control point, and where each polygon's vertices start, with the count of them at the end */
+    TArray<int32> PolygonVertices;
+    TArray<int32> PolygonStarts;
+
+    /** @brief Each edge as the polygon vertex it starts from, running to the next vertex of the polygon */
+    TArray<int32> Edges;
+
+    TArray<FFBXLayerElement> Elements;
+    TArray<FFBXLayer>        Layers;
+};
+
+// A blend shape's target: the control points it moves, by how much, and their normals' offsets when it has them
+struct FFBXShape
+{
+    TArray<int32>  Indices;
+    TArray<double> Offsets;
+    TArray<double> Normals;
+};
+
+// A Line geometry: its points, and runs of them, each ended where PointsIndex marks an index as the last of its run
+struct FFBXLine
+{
+    TArray<double> Points;
+    TArray<int32>  PointIndices;
+    TArray<int32>  RunStarts;
+};
+
+struct FFBXNurbsCurve
+{
+    int32   Order     = 4;
+    int32   Dimension = 3;
+    FString Form;
+    bool    bRational = false;
+
+    /** @brief The control points, four numbers each with the weight last, and the knots */
+    TArray<double> Points;
+    TArray<double> Knots;
+};
+
+struct FFBXNurbsSurface
+{
+    int32   OrderU = 4;
+    int32   OrderV = 4;
+    int32   CountU = 0;
+    int32   CountV = 0;
+    int32   StepU  = 4;
+    int32   StepV  = 4;
+    FString FormU;
+    FString FormV;
+    bool    bFlipNormals = false;
+
+    /** @brief The control points, U fastest, four numbers each with the weight last, and the knots along U and V */
+    TArray<double> Points;
+    TArray<double> KnotsU;
+    TArray<double> KnotsV;
+};
+
 struct FFBXGlobalSettings
 {
     /** @brief The axes as 0 for X, 1 for Y and 2 for Z, each with a sign of 1 or -1, and the axes the file was authored with */
@@ -171,6 +282,30 @@ public:
     /** @brief Whether a model shows: its Visibility over a half, and its parent's too when it inherits visibility */
     NODISCARD bool IsVisible(int32 Model) const;
 
+    /** @brief A mesh geometry: its points, polygons, edges and layer elements; false with the reason when they don't fit together */
+    bool ReadMesh(int32 Geometry, FFBXMesh& OutMesh, FString& OutError) const;
+
+    /**
+     * @brief A layer element's values for each item Target counts, NumComponents an item: a value given for a control point or a polygon
+     * reaches each of its polygon vertices, and AllSame reaches everything; false with the reason where the element can't give them
+     */
+    static bool ResolveElement(const FFBXMesh& Mesh, const FFBXLayerElement& Element, EFBXMapping Target, TArray<double>& OutValues, FString& OutError);
+
+    /** @brief The control points an edge joins: its polygon vertex's, and the next one's in the polygon */
+    static void GetEdgePoints(const FFBXMesh& Mesh, int32 Edge, int32& OutFirst, int32& OutSecond);
+
+    /** @brief A shape geometry, a blend shape's target; false with the reason when its arrays don't fit together */
+    bool ReadShape(int32 Geometry, FFBXShape& OutShape, FString& OutError) const;
+
+    /** @brief A Line geometry; false with the reason when an index lies past its points */
+    bool ReadLine(int32 Geometry, FFBXLine& OutLine, FString& OutError) const;
+
+    /** @brief A NurbsCurve geometry; false with the reason when its points and knots don't fit its order */
+    bool ReadNurbsCurve(int32 Geometry, FFBXNurbsCurve& OutCurve, FString& OutError) const;
+
+    /** @brief A NurbsSurface, or version 6's Nurbs, geometry; false with the reason when its points and knots don't fit */
+    bool ReadNurbsSurface(int32 Geometry, FFBXNurbsSurface& OutSurface, FString& OutError) const;
+
     NODISCARD FORCEINLINE const FFBXDocument& GetDocument() const
     {
         return *Document;
@@ -211,6 +346,9 @@ public:
 
 private:
     void ReadProperties(int32 Node, TArray<FFBXPropertyValue>& OutProperties) const;
+    bool ReadDoubles(int32 Node, const CHAR_T* Name, TArray<double>& OutValues) const;
+    bool ReadInts(int32 Node, const CHAR_T* Name, TArray<int32>& OutValues) const;
+    FString ReadText(int32 Node, const CHAR_T* Name, int32 Index) const;
     void ReadTemplates();
     void ReadObjects();
     void ReadConnections();

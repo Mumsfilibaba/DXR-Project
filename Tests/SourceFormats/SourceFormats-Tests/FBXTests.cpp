@@ -1,7 +1,9 @@
 #include "SourceFormatsTests.h"
 
 #include <Core/Filesystem/File.h>
+#include <Core/Containers/Map.h>
 #include <Core/Json/Json.h>
+#include <Core/Math/Math.h>
 #include <Core/Memory/Memory.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
@@ -160,6 +162,197 @@ static bool MatchesMatrix(const FDoubleMatrix& Matrix, const FJsonValue& Expecte
         const double Value = Expected[Index].GetDoubleOr(1.0e300);
         if (std::fabs(Matrix.M[Index / 4][Index % 4] - Value) > Tolerance * std::fmax(1.0, std::fabs(Value)))
         {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static bool CompareNumbers(const TArray<double>& Actual, const FJsonValue& Expected, double Tolerance)
+{
+    if (Actual.Size() != Expected.Num())
+    {
+        return false;
+    }
+
+    for (int32 Index = 0; Index < Actual.Size(); ++Index)
+    {
+        const double Value = Expected[Index].GetDoubleOr(1.0e300);
+        if (std::fabs(Actual[Index] - Value) > Tolerance * std::fmax(1.0, std::fabs(Value)))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// Whether Blender reads a layer element of this mapping and reference into a polygon vertex attribute; it leaves the others empty
+static bool BlenderReadsPerCorner(const FFBXLayerElement& Element)
+{
+    return Element.Mapping == EFBXMapping::ByPolygonVertex || (Element.Mapping == EFBXMapping::ByControlPoint && Element.Reference == EFBXReference::Direct) ||
+           (Element.Mapping == EFBXMapping::AllSame && Element.Reference == EFBXReference::IndexToDirect);
+}
+
+static const FFBXLayerElement* FindElement(const FFBXMesh& Mesh, const CHAR_T* Type, int32 Nth)
+{
+    for (const FFBXLayerElement& Element : Mesh.Elements)
+    {
+        if (Element.Type == Type && Nth-- == 0)
+        {
+            return &Element;
+        }
+    }
+
+    return nullptr;
+}
+
+// Edges as unordered pairs of control points, with a value for each, from a ByEdge element
+static void CollectEdges(const FFBXMesh& Mesh, const FFBXLayerElement* Element, TMap<uint64, double>& OutEdges)
+{
+    TArray<double> Values;
+    FString        Error;
+    if (!Element || Element->Mapping != EFBXMapping::ByEdge || !FFBXScene::ResolveElement(Mesh, *Element, EFBXMapping::ByEdge, Values, Error))
+    {
+        return;
+    }
+
+    for (int32 Edge = 0; Edge < Mesh.Edges.Size(); ++Edge)
+    {
+        int32 First = 0;
+        int32 Second = 0;
+        FFBXScene::GetEdgePoints(Mesh, Edge, First, Second);
+        OutEdges.Add((static_cast<uint64>(Math::Min(First, Second)) << 32) | static_cast<uint64>(Math::Max(First, Second)), Values[Edge]);
+    }
+}
+
+static bool MatchesBlenderMesh(const FFBXMesh& Mesh, const FJsonValue& Reference, FString& OutDifference)
+{
+    TArray<double> Starts;
+    TArray<double> Vertices;
+    for (int32 Start : Mesh.PolygonStarts)
+    {
+        Starts.Add(Start);
+    }
+
+    for (int32 Vertex : Mesh.PolygonVertices)
+    {
+        Vertices.Add(Vertex);
+    }
+
+    if (!CompareNumbers(Mesh.Points, *Reference.Find(TEXT("points")), 1.0e-6) || !CompareNumbers(Starts, *Reference.Find(TEXT("polygonStarts")), 0.0) ||
+        !CompareNumbers(Vertices, *Reference.Find(TEXT("polygonVertices")), 0.0))
+    {
+        OutDifference = FString(TEXT("its control points or polygons differ"));
+        return false;
+    }
+
+    FString Error;
+    TArray<double> Values;
+    if (const FJsonValue* Normals = Reference.Find(TEXT("normals")))
+    {
+        const FFBXLayerElement* Element = FindElement(Mesh, TEXT("LayerElementNormal"), 0);
+        if (!Element || !FFBXScene::ResolveElement(Mesh, *Element, EFBXMapping::ByPolygonVertex, Values, Error))
+        {
+            OutDifference = FString(TEXT("its normals can't be resolved"));
+            return false;
+        }
+
+        if (!CompareNumbers(Values, *Normals, 1.0e-6))
+        {
+            OutDifference = FString(TEXT("its normals differ"));
+            return false;
+        }
+    }
+
+    for (const CHAR_T* Kind : { TEXT("uvs"), TEXT("colors") })
+    {
+        const FJsonValue& Layers = *Reference.Find(Kind);
+        for (int32 Layer = 0; Layer < Layers.Num(); ++Layer)
+        {
+            const FFBXLayerElement* Element = FindElement(Mesh, Kind[0] == 'u' ? TEXT("LayerElementUV") : TEXT("LayerElementColor"), Layer);
+            if (!Element || !BlenderReadsPerCorner(*Element))
+            {
+                continue;
+            }
+
+            if (!FFBXScene::ResolveElement(Mesh, *Element, EFBXMapping::ByPolygonVertex, Values, Error) || !CompareNumbers(Values, Layers[Layer], 1.0e-6))
+            {
+                OutDifference = FString::Printf(TEXT("its %s layer %d differs"), Kind, Layer);
+                return false;
+            }
+        }
+    }
+
+    const FFBXLayerElement* Material = FindElement(Mesh, TEXT("LayerElementMaterial"), 0);
+    const FJsonValue*       Wanted   = Reference.Find(TEXT("materials"));
+    if (Material && Wanted && (Material->Mapping == EFBXMapping::ByPolygon || Material->Mapping == EFBXMapping::AllSame))
+    {
+        if (!FFBXScene::ResolveElement(Mesh, *Material, EFBXMapping::ByPolygon, Values, Error) || !CompareNumbers(Values, *Wanted, 0.0))
+        {
+            OutDifference = FString(TEXT("its materials differ"));
+            return false;
+        }
+    }
+
+    // Smoothing of 0 is a sharp face or edge, and a crease reaches Blender as its square root
+    const FFBXLayerElement* Smoothing = FindElement(Mesh, TEXT("LayerElementSmoothing"), 0);
+    if (const FJsonValue* SharpFaces = Reference.Find(TEXT("sharpFaces")))
+    {
+        if (!Smoothing || !FFBXScene::ResolveElement(Mesh, *Smoothing, EFBXMapping::ByPolygon, Values, Error))
+        {
+            OutDifference = FString(TEXT("its smoothing can't be resolved"));
+            return false;
+        }
+
+        for (int32 Polygon = 0; Polygon < Values.Size(); ++Polygon)
+        {
+            if ((Values[Polygon] == 0.0) != (*SharpFaces)[Polygon].GetBoolOr(Values[Polygon] != 0.0))
+            {
+                OutDifference = FString::Printf(TEXT("its polygon %d's smoothing differs"), Polygon);
+                return false;
+            }
+        }
+    }
+
+    TMap<uint64, double> Edges;
+    CollectEdges(Mesh, Smoothing, Edges);
+    int32 NumSharp = 0;
+    for (const TPair<const uint64&, double&> Edge : Edges)
+    {
+        NumSharp += Edge.Second == 0.0 ? 1 : 0;
+    }
+
+    const FJsonValue* SharpEdges = Reference.Find(TEXT("sharpEdges"));
+    const int32 NumWanted = SharpEdges ? SharpEdges->Num() : 0;
+    for (int32 Index = 0; Index < NumWanted; ++Index)
+    {
+        const uint64 Key = (static_cast<uint64>((*SharpEdges)[Index][0].GetInt64Or(0)) << 32) | static_cast<uint64>((*SharpEdges)[Index][1].GetInt64Or(0));
+        const double* Value = Edges.Find(Key);
+        if (!Value || *Value != 0.0)
+        {
+            OutDifference = FString::Printf(TEXT("its sharp edge %d differs"), Index);
+            return false;
+        }
+    }
+
+    if (NumSharp != NumWanted)
+    {
+        OutDifference = FString::Printf(TEXT("it has %d sharp edges where Blender has %d"), NumSharp, NumWanted);
+        return false;
+    }
+
+    TMap<uint64, double> Creases;
+    CollectEdges(Mesh, FindElement(Mesh, TEXT("LayerElementEdgeCrease"), 0), Creases);
+    const FJsonValue* Creased = Reference.Find(TEXT("creases"));
+    for (int32 Index = 0; Creased && Index < Creased->Num(); ++Index)
+    {
+        const uint64 Key = (static_cast<uint64>((*Creased)[Index][0].GetInt64Or(0)) << 32) | static_cast<uint64>((*Creased)[Index][1].GetInt64Or(0));
+        const double* Value = Creases.Find(Key);
+        if (!Value || std::fabs(std::sqrt(*Value) - (*Creased)[Index][2].GetDoubleOr(-1.0)) > 1.0e-6)
+        {
+            OutDifference = FString::Printf(TEXT("its crease %d differs"), Index);
             return false;
         }
     }
@@ -812,6 +1005,99 @@ Connections:  {
         FFBXScene    Scene6;
         TEST_EXPECT(Document6.Read(::Move(Bytes6), Error) && Scene6.Read(Document6, Error) && Scene6.GetNumObjects() == 3);
         TEST_EXPECT(Scene6.GetNumObjects() == 3 && Scene6.GetParentModel(1) == 0 && Scene6.GetParentModel(2) == 1 && Scene6.GetTransform(Scene6.GetObject(1)).Rotation[1] == 90.0);
+    }
+
+    TEST_SECTION(TEXT("Layer elements in every mapping and reference resolved by FBX's rules, edges, Layer nodes, a shape, a line and NURBS"));
+    {
+        FJsonValue   Expected;
+        FFBXDocument Document;
+        FFBXScene    Scene;
+        FString      Error;
+        TEST_EXPECT(Json::LoadFromFile(GetFBXFixturePath(TEXT("layers.json")), Expected));
+        TEST_EXPECT(ReadFixture(TEXT("layers.fbx"), Document, Error) && Scene.Read(Document, Error));
+        FFBXMesh Mesh;
+        TEST_EXPECT(Scene.FindObject(10) > 0 && Scene.ReadMesh(Scene.FindObject(10), Mesh, Error) && Mesh.PolygonStarts.Size() == 4 && Mesh.PolygonVertices.Size() == 11);
+        TEST_EXPECT(Mesh.Layers.Size() == 2 && Mesh.Layers[0].Elements.Size() == 3 && Mesh.Layers[1].Elements[0].Type == TEXT("LayerElementUV") && Mesh.Layers[1].Elements[0].TypedIndex == 1);
+
+        const FJsonValue& Elements = *Expected.Find(TEXT("elements"));
+        TEST_EXPECT(Mesh.Elements.Size() == Elements.Num());
+        for (int32 Index = 0; Index < Elements.Num() && Index < Mesh.Elements.Size(); ++Index)
+        {
+            const FJsonValue&       Reference = Elements[Index];
+            const FFBXLayerElement& Element   = Mesh.Elements[Index];
+            const EFBXMapping       Target    = Reference.Find(TEXT("target"))->GetStringOr(TEXT("")) == TEXT("edge") ? EFBXMapping::ByEdge : EFBXMapping::ByPolygonVertex;
+            TArray<double> Values;
+            const bool bSame = Element.Type == Reference.Find(TEXT("type"))->GetStringOr(TEXT("")) && Element.TypedIndex == Reference.Find(TEXT("typedIndex"))->GetInt64Or(-1) &&
+                               Element.Name == Reference.Find(TEXT("name"))->GetStringOr(TEXT("-")) && FFBXScene::ResolveElement(Mesh, Element, Target, Values, Error) &&
+                               CompareNumbers(Values, *Reference.Find(TEXT("values")), 0.0);
+            if (!bSame)
+            {
+                LOG_ERROR("layers.fbx: %s %d differs: %s", *Element.Type, Element.TypedIndex, *Error);
+            }
+
+            TEST_EXPECT(bSame);
+        }
+
+        const FJsonValue& EdgePoints = *Expected.Find(TEXT("edgePoints"));
+        bool bEdges = Mesh.Edges.Size() * 2 == EdgePoints.Num();
+        for (int32 Edge = 0; bEdges && Edge < Mesh.Edges.Size(); ++Edge)
+        {
+            int32 First = 0;
+            int32 Second = 0;
+            FFBXScene::GetEdgePoints(Mesh, Edge, First, Second);
+            bEdges = First == EdgePoints[Edge * 2].GetInt64Or(-1) && Second == EdgePoints[Edge * 2 + 1].GetInt64Or(-1);
+        }
+
+        TEST_EXPECT(bEdges);
+
+        // A polygon given value can't reach the control points, and an edge's can't reach polygon vertices
+        TArray<double> Values;
+        TEST_EXPECT(!FFBXScene::ResolveElement(Mesh, Mesh.Elements[4], EFBXMapping::ByControlPoint, Values, Error) && Error.Contains(TEXT("can't give values by control point")));
+        TEST_EXPECT(!FFBXScene::ResolveElement(Mesh, Mesh.Elements[6], EFBXMapping::ByPolygonVertex, Values, Error));
+
+        FFBXShape        Shape;
+        FFBXLine         Line;
+        FFBXNurbsCurve   Curve;
+        FFBXNurbsSurface Surface;
+        TEST_EXPECT(Scene.ReadShape(Scene.FindObject(11), Shape, Error) && Shape.Indices.Size() == 2 && Shape.Indices[1] == 4 && Shape.Offsets[1] == 0.5 && Shape.Normals[4] == 0.1);
+        TEST_EXPECT(Scene.ReadLine(Scene.FindObject(12), Line, Error) && Line.PointIndices.Size() == 5 && Line.RunStarts.Size() == 3 && Line.RunStarts[1] == 3 && Line.PointIndices[4] == 3);
+        TEST_EXPECT(Scene.ReadNurbsCurve(Scene.FindObject(13), Curve, Error) && Curve.Order == 3 && Curve.bRational && Curve.Form == TEXT("Open") && Curve.Points.Size() == 12 && Curve.Points[7] == 0.7);
+        TEST_EXPECT(Scene.ReadNurbsSurface(Scene.FindObject(14), Surface, Error) && Surface.CountU == 2 && Surface.CountV == 3 && Surface.StepV == 5 && Surface.FormV == TEXT("Periodic") &&
+                    Surface.bFlipNormals && Surface.KnotsV.Size() == 5 && Surface.Points.Size() == 24);
+    }
+
+    TEST_SECTION(TEXT("Meshes as Blender's own geometry reader makes them: control points, polygons, normals, UVs, colours, materials, smoothing and creases"));
+    {
+        FJsonValue Expected;
+        TEST_EXPECT(Json::LoadFromFile(GetFBXFixturePath(TEXT("fbx_meshes.json")), Expected));
+        for (int32 FileIndex = 0; FileIndex < Expected.NumMembers(); ++FileIndex)
+        {
+            const FString& File = Expected.GetMemberName(FileIndex);
+            TArray<uint8> Bytes;
+            if (!LoadBytes(Paths::GetEngineDir() + TEXT("/") + File, Bytes))
+            {
+                LOG_INFO("%s isn't on this machine, so it's skipped", *File);
+                continue;
+            }
+
+            FFBXDocument Document;
+            FFBXScene    Scene;
+            FString      Error;
+            TEST_EXPECT(Document.Read(::Move(Bytes), Error) && Scene.Read(Document, Error));
+            const FJsonValue& Meshes = Expected.GetMemberValue(FileIndex);
+            for (int32 MeshIndex = 0; MeshIndex < Meshes.Num(); ++MeshIndex)
+            {
+                const FJsonValue& Reference = Meshes[MeshIndex];
+                FFBXMesh Mesh;
+                FString  Difference;
+                const int32 Object = Scene.FindObject(Reference.Find(TEXT("id"))->GetInt64Or(-1));
+                if (Object < 0 || !Scene.ReadMesh(Object, Mesh, Error) || !MatchesBlenderMesh(Mesh, Reference, Difference))
+                {
+                    LOG_ERROR("%s mesh %lld: %s%s", *File, Reference.Find(TEXT("id"))->GetInt64Or(-1), *Error, *Difference);
+                    TEST_EXPECT(false);
+                }
+            }
+        }
     }
 
     TEST_END();
