@@ -152,10 +152,12 @@ private:
             }
         }
 
+        // A routed texture is scaled by its factor, so under the specular map both are 1; without it the surface is a rough dielectric
+        const bool bSpecularMap = Data.Textures[EMaterialTexture::Specular] >= 0;
         Data.Diffuse       = FVector3(static_cast<float>(Diffuse[0]), static_cast<float>(Diffuse[1]), static_cast<float>(Diffuse[2]));
         Data.AmbientFactor = 1.0f;
         Data.Roughness     = 1.0f;
-        Data.Metallic      = 1.0f;
+        Data.Metallic      = bSpecularMap ? 1.0f : 0.0f;
 
         const int32 Index = Scene.Materials.Size();
         UniqueMaterials.Add(Material, Index);

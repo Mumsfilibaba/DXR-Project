@@ -40,10 +40,12 @@ bool FBXImporter_Test()
             TEST_EXPECT(Mesh.Indices.Size() == 6 && Mesh.Vertices.Size() == 4 && Mesh.SubMeshes.Size() == 1);
         }
 
+        // Without a specular map, whose channels route roughness and metallic, a material is a dielectric (B2)
         for (const FImportMaterial& Material : Scene.Materials)
         {
             const int32 Diffuse = Material.Textures[EMaterialTexture::Diffuse];
             TEST_EXPECT(Diffuse >= 0 && Scene.Textures[Diffuse].SourcePath.EndsWith(Material.Name + TEXT(".png")));
+            TEST_EXPECT(Material.Textures[EMaterialTexture::Specular] < 0 && Material.Metallic == 0.0f && !Material.Routes[EMaterialScalar::Metallic].IsRouted());
         }
 
         // The second plane stands 3 along X, centimetres being Blender's metres times 100 here
