@@ -129,6 +129,46 @@ bool FBXImporter_Test()
         File::DeleteDirectoryTree(Root);
     }
 
+    TEST_SECTION(TEXT("Two materials' polygons sharing an edge weld apart, each submesh's indices inside its own range (B20)"));
+    {
+        // Two quads written here as text, sharing the edge from (1, 0, 0) to (1, 0, 1), each given its own material by polygon
+        const FString Root  = File::MakeAbsolute(TEXT("FBXImporterTests.Scratch"));
+        const FString Quads = Root + TEXT("/quads.fbx");
+        File::CreateDirectoryTree(Root);
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Quads);
+            TEST_EXPECT(Handle && File::WriteTextFile(Handle.Get(), FString(TEXT("; FBX 7.4.0 project file\nObjects:  {\n\tGeometry: 10, \"Geometry::Quads\", \"Mesh\" {\n")
+                TEXT("\t\tVertices: *18 {\n\t\t\ta: 0,0,0,1,0,0,1,0,1,0,0,1,2,0,0,2,0,1\n\t\t}\n")
+                TEXT("\t\tPolygonVertexIndex: *8 {\n\t\t\ta: 0,3,2,-2,1,2,5,-5\n\t\t}\n")
+                TEXT("\t\tLayerElementMaterial: 0 {\n\t\t\tMappingInformationType: \"ByPolygon\"\n\t\t\tReferenceInformationType: \"IndexToDirect\"\n")
+                TEXT("\t\t\tMaterials: *2 {\n\t\t\t\ta: 0,1\n\t\t\t}\n\t\t}\n\t}\n")
+                TEXT("\tModel: 20, \"Model::Quads\", \"Mesh\" {\n\t}\n")
+                TEXT("\tMaterial: 30, \"Material::Left\", \"\" {\n\t}\n\tMaterial: 31, \"Material::Right\", \"\" {\n\t}\n}\n")
+                TEXT("Connections:  {\n\tC: \"OO\",20,0\n\tC: \"OO\",10,20\n\tC: \"OO\",30,20\n\tC: \"OO\",31,20\n}\n"))));
+        }
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Quads), EMeshImportFlags::None, Scene, Error) && Scene.Meshes.Size() == 1);
+        if (Scene.Meshes.Size() == 1)
+        {
+            const FMeshData& Mesh = Scene.Meshes[0];
+            TEST_EXPECT(Mesh.SubMeshes.Size() == 2 && Mesh.Vertices.Size() == 8);
+            for (const FSubMesh& SubMesh : Mesh.SubMeshes)
+            {
+                bool bInside = SubMesh.IndexCount == 6 && SubMesh.VertexCount == 4;
+                for (uint32 Index = SubMesh.StartIndex; Index < SubMesh.StartIndex + SubMesh.IndexCount; ++Index)
+                {
+                    bInside = bInside && Mesh.Indices[Index] >= SubMesh.BaseVertex && Mesh.Indices[Index] < SubMesh.BaseVertex + SubMesh.VertexCount;
+                }
+
+                TEST_EXPECT(bInside);
+            }
+        }
+
+        File::DeleteDirectoryTree(Root);
+    }
+
     TEST_SECTION(TEXT("A texture's path of more than 255 bytes is kept whole (B10)"));
     {
         const FString Root = File::MakeAbsolute(TEXT("FBXImporterTests.Scratch"));

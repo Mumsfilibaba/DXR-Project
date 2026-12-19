@@ -527,9 +527,11 @@ private:
         FMeshData Data;
         Data.SubMeshes.Resize(NumPartitions);
         Data.Indices.Reserve(NumIndices);
+        // Each partition welds its corners on its own, so a submesh's indices stay inside the vertices its range gives
         FVertexWelder Welder;
         for (int32 Partition = 0; Partition < NumPartitions; ++Partition)
         {
+            Welder.Reset();
             FSubMesh& SubMesh = Data.SubMeshes[Partition];
             SubMesh.BaseVertex    = Data.Vertices.Size();
             SubMesh.StartIndex    = Data.Indices.Size();
