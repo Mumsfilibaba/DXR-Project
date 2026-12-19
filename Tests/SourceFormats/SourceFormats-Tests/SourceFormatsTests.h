@@ -14,3 +14,4 @@ bool MaterialX_Test();
 bool Subdivision_Test();
 bool USDSkel_Test();
 bool FBX_Test();
+bool Alembic_Test();
