@@ -1187,7 +1187,15 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     const FTextureMip& TopMip = OutTexture.Mips[0];
-    bOutCompress = !bKeepBlocks && Settings.bCompress && bCanCompress && (TopMip.Width % TextureAssets::BlockSize) == 0 && (TopMip.Height % TextureAssets::BlockSize) == 0;
+    const bool         bBlocks = (TopMip.Width % TextureAssets::BlockSize) == 0 && (TopMip.Height % TextureAssets::BlockSize) == 0;
+    bOutCompress = !bKeepBlocks && Settings.bCompress && bCanCompress && bBlocks;
+
+    // Asked to compress but stored uncompressed, which the import warns of and records rather than its settings saying otherwise (B11)
+    if (!bKeepBlocks && Settings.bCompress && !bOutCompress)
+    {
+        Job.Uncompressed = bCanCompress ? FString::Printf(TEXT("'%s' is stored uncompressed: %dx%d isn't a multiple of the %d texels a block holds"), *Job.SourcePath, TopMip.Width, TopMip.Height, TextureAssets::BlockSize)
+                                        : FString::Printf(TEXT("'%s' is stored uncompressed: there's no texture compressor here"), *Job.SourcePath);
+    }
 
     Job.UsedSettings = FTextureAssetFactory::WriteSettings(Settings);
     return true;
@@ -1332,6 +1340,18 @@ TArray<EAssetType> FTextureAssetFactory::GetAssetTypes() const
     return { EAssetType::Texture };
 }
 
+void FTextureAssetFactory::AddUncompressed(FAssetImportContext& Context, const FTextureBuildJob& Job, FImportedAsset& InOutAsset)
+{
+    if (Job.Uncompressed.IsEmpty())
+    {
+        return;
+    }
+
+    Context.AddWarning(Job.Uncompressed);
+    InOutAsset.Details = InOutAsset.Details.IsObject() ? InOutAsset.Details : FJsonValue::MakeObject();
+    InOutAsset.Details.AddMember(TEXT("Uncompressed"), FJsonValue(Job.Uncompressed));
+}
+
 bool FTextureAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAsset>& OutAssets, FJsonValue& OutSettings, FString& OutError)
 {
     TArray<FTextureBuildJob> Jobs;
@@ -1352,6 +1372,7 @@ bool FTextureAssetFactory::Import(FAssetImportContext& Context, TArray<FImported
     Asset.Guid      = Context.GetGuid(Asset.Name, Asset.Type);
     Asset.Data      = ::Move(Jobs[0].Data);
     Asset.Thumbnail = ::Move(Jobs[0].Thumbnail);
+    AddUncompressed(Context, Jobs[0], Asset);
 
     OutSettings = ::Move(Jobs[0].UsedSettings);
     return true;

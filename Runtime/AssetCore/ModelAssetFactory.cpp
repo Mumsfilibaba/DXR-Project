@@ -809,6 +809,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             Asset.Guid      = Context.GetGuid(Asset.Name, Asset.Type);
             Asset.Data      = ::Move(Job.Data);
             Asset.Thumbnail = ::Move(Job.Thumbnail);
+            FTextureAssetFactory::AddUncompressed(Context, Job, Asset);
 
             TextureRefs[JobTextures[JobIndex]] = FAssetRef(Asset.Guid, Context.GetAssetPath(Asset.Name, Asset.Type));
             Context.FinishAsset(Asset);

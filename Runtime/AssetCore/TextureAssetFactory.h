@@ -61,6 +61,9 @@ struct FTextureBuildJob
     /** @brief Why it failed, naming the source, or empty when it succeeded */
     FString Error;
 
+    /** @brief Why it was stored uncompressed though compression was asked for, naming the source, or empty: the import warns of it and records it */
+    FString Uncompressed;
+
     /** @brief The DATA payload */
     TArray<uint8> Data;
 
@@ -86,6 +89,9 @@ public:
     static bool ReadSettings(const FJsonValue& Value, ETextureUsage DefaultUsage, bool bDefaultUseSourceMips, FTextureImportSettings& OutSettings, FString& OutError);
 
     NODISCARD static FJsonValue WriteSettings(const FTextureImportSettings& Settings);
+
+    /** @brief When a texture was stored uncompressed though asked to be compressed, warn of it and record why in its asset's Details (B11) */
+    static void AddUncompressed(FAssetImportContext& Context, const FTextureBuildJob& Job, FImportedAsset& InOutAsset);
 
     /** @param InCompressor Encodes compressed textures; without one, every texture is stored uncompressed */
     explicit FTextureAssetFactory(const TSharedPtr<ITextureBlockCompressor>& InCompressor = nullptr);

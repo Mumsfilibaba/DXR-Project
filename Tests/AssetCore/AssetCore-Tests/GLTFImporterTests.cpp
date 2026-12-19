@@ -13,6 +13,21 @@
 
 #include "TestCommon/TestMacros.h"
 
+// An import's warnings other than its textures being stored uncompressed, as the tests have no compressor
+static TArray<FString> GetWarningsBesidesCompression(const TArray<FString>& Warnings)
+{
+    TArray<FString> Others;
+    for (const FString& Warning : Warnings)
+    {
+        if (!Warning.Contains(TEXT("stored uncompressed")))
+        {
+            Others.Add(Warning);
+        }
+    }
+
+    return Others;
+}
+
 static bool WriteText(const FString& Filename, const FString& Text)
 {
     File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
@@ -364,7 +379,8 @@ bool GLTFImporter_Test()
 
         const FAssetImportResult Opaque = AssetImporter.ImportFile(Root + TEXT("/Lamp/lamp.glb"), TEXT("/Project/LampOpaque"), Options);
         TEST_EXPECT(Opaque.Error == EAssetImportError::None);
-        TEST_EXPECT(Opaque.Warnings.Size() == 1 && Opaque.Warnings[0].Contains(TEXT("blends")));
+        const TArray<FString> OpaqueWarnings = GetWarningsBesidesCompression(Opaque.Warnings);
+        TEST_EXPECT(OpaqueWarnings.Size() == 1 && OpaqueWarnings[0].Contains(TEXT("blends")));
         TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/LampOpaque/Materials/Glass.dxrmaterial"), Glass, Error));
         TEST_EXPECT(!IsEnumFlagSet(Glass.Info.MaterialFlags, EMaterialFlags::EnableAlpha));
 

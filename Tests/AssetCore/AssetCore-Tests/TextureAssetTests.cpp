@@ -342,6 +342,10 @@ bool TextureAsset_Test()
         TEST_EXPECT(Metadata.ImportSettings.Find(TEXT("GenerateMips")) && Metadata.ImportSettings.Find(TEXT("GenerateMips"))->TryGetBool(bGenerateMips) && bGenerateMips);
         TEST_EXPECT(Metadata.ImportSettings.Find(TEXT("MaxResolution")) && Metadata.ImportSettings.Find(TEXT("MaxResolution"))->TryGetInt64(MaxResolution) && MaxResolution == 0);
 
+        // Asked to compress with no compressor here, it's stored uncompressed, which the import warns of and META records (B11)
+        TEST_EXPECT(Result.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("Brick.png")) && Warning.Contains(TEXT("no texture compressor")); }));
+        TEST_EXPECT(Metadata.Details.IsObject() && Metadata.Details.Find(TEXT("Uncompressed")) && Metadata.Details.Find(TEXT("Uncompressed"))->GetStringOr(TEXT("")).Contains(TEXT("stored uncompressed")));
+
         TEST_EXPECT(Thumbnail.Size() > 24 && Thumbnail[0] == 0x89 && Thumbnail[1] == 'P' && Thumbnail[2] == 'N' && Thumbnail[3] == 'G');
         TEST_EXPECT(Thumbnail.Size() > 24 && ReadBigEndian32(Thumbnail, 16) == 256 && ReadBigEndian32(Thumbnail, 20) == 128);
 
@@ -558,6 +562,14 @@ bool TextureAsset_Test()
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Odd.png"), FJsonValue(), Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm);
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Brick.png"), MakeSettings(TEXT("Compress"), FJsonValue(false)), Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm);
         TEST_EXPECT(Compressor->Calls.Size() == NumCalls);
+
+        // A size blocks don't divide is stored uncompressed and says so; asked not to compress, nothing is said (B11)
+        TArray<FTextureBuildJob> Jobs;
+        Jobs.Emplace().SourcePath = Sources + TEXT("/Odd.png");
+        FTextureBuildJob& Unasked = Jobs.Emplace();
+        Unasked.SourcePath = Sources + TEXT("/Brick.png");
+        Unasked.Settings   = MakeSettings(TEXT("Compress"), FJsonValue(false));
+        TEST_EXPECT(Factory.BuildTextures(Jobs) && Jobs[0].Uncompressed.Contains(TEXT("6x6")) && Jobs[1].Uncompressed.IsEmpty());
 
         Compressor->bFail = true;
 

@@ -12,6 +12,21 @@
 
 #include "TestCommon/TestMacros.h"
 
+// An import's warnings other than its textures being stored uncompressed, as the tests have no compressor
+static TArray<FString> GetWarningsBesidesCompression(const TArray<FString>& Warnings)
+{
+    TArray<FString> Others;
+    for (const FString& Warning : Warnings)
+    {
+        if (!Warning.Contains(TEXT("stored uncompressed")))
+        {
+            Others.Add(Warning);
+        }
+    }
+
+    return Others;
+}
+
 static bool WriteText(const FString& Filename, const FString& Text)
 {
     File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
@@ -119,7 +134,8 @@ bool ModelAsset_Test()
         TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Crate/Textures/wood.dxrasset"))));
         TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Crate/Materials/Metal.dxrmaterial"))));
         TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Crate/Meshes/Lid.dxrasset"))));
-        TEST_EXPECT(Result.Warnings.Size() == 1 && Result.Warnings[0].Contains(TEXT("missing.png")));
+        const TArray<FString> Warnings = GetWarningsBesidesCompression(Result.Warnings);
+        TEST_EXPECT(Warnings.Size() == 1 && Warnings[0].Contains(TEXT("missing.png")));
 
         FTextureAssetData Wood;
         FTextureAssetData Metal;
