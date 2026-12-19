@@ -1,4 +1,9 @@
+#include "Core/Containers/Pair.h"
+#include "Core/Containers/StringConversion.h"
 #include "Core/Filesystem/File.h"
+#include "Core/Json/Json.h"
+#include "Core/Platform/PlatformFile.h"
+#include "Core/Tasks/ParallelFor.h"
 #include "AssetCore/NanoVDBWriter.h"
 #include "AssetCore/VolumeAsset.h"
 #include "AssetCore/VolumeAssetFactory.h"
@@ -60,6 +65,131 @@ static FVolumeGridDesc MakeGridDesc(const FOpenVDBGridInfo& Grid, const FOpenVDB
     return Desc;
 }
 
+// A volume file written as a volume asset's payload to DataFile: each grid read whole and written as a NanoVDB grid, one at a time, so only
+// one grid's values are held. A grid that can't be read, or that NanoVDB can't hold, such as one with a frustum transform, is left out with
+// the reason in OutWarnings. It touches nothing shared, so frames of a sequence import at once
+static bool ImportVolume(const FString& SourcePath, const FString& DataFile, const FNanoVDBOptions& Options, FJsonValue& OutDetails, TArray<FString>& OutWarnings, FString& OutError)
+{
+    FOpenVDBFile Source;
+    FString      Error;
+    if (!Source.Open(SourcePath, Error))
+    {
+        OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *SourcePath, *Error);
+        return false;
+    }
+
+    const TArray<FOpenVDBGridInfo>& Grids = Source.GetGrids();
+    FVolumeWriter Writer;
+    bool          bWritten = File::CreateDirectoryTree(File::GetDirectoryOf(DataFile)) && Writer.Begin(DataFile, Error);
+    for (int32 Index = 0; bWritten && Index < Grids.Size(); ++Index)
+    {
+        FOpenVDBTransform Transform;
+        FOpenVDBTree      Tree;
+        TArray<uint8>     Buffer;
+        if (!Source.ReadGrid(Index, Transform, Tree, Error))
+        {
+            OutWarnings.Add(FString::Printf(TEXT("'%s' is left out: %s"), *GetDisplayName(Grids[Index].UniqueName), *Error));
+            continue;
+        }
+
+        if (Transform.bFrustum)
+        {
+            OutWarnings.Add(FString::Printf(TEXT("'%s' is left out: it has a frustum transform, which maps its voxels nonlinearly and which NanoVDB can't hold"),
+                                            *GetDisplayName(Grids[Index].UniqueName)));
+            continue;
+        }
+
+        FVolumeGridDesc Desc = MakeGridDesc(Grids[Index], Tree);
+        Desc.SharedWith = Grids[Index].InstanceParent.IsEmpty() ? FString() : GetDisplayName(Grids[Index].InstanceParent);
+        if (!Source.ReadValues(Index, Tree, Error) || !NanoVDB::WriteGrid(Grids[Index].Name, Desc.GridClass, Transform, Tree, Options, Buffer, Error))
+        {
+            OutWarnings.Add(FString::Printf(TEXT("'%s' is left out: %s"), *GetDisplayName(Grids[Index].UniqueName), *Error));
+            continue;
+        }
+
+        bWritten = Writer.AddGrid(Desc, Buffer.Data(), static_cast<uint64>(Buffer.Size()), Error);
+    }
+
+    if (!bWritten || !Writer.End(Error))
+    {
+        OutError = FString::Printf(TEXT("'%s''s volume can't be written: %s"), *SourcePath, *Error);
+        return false;
+    }
+
+    OutDetails = Writer.GetDetails();
+    OutDetails.AddMember(TEXT("FileVersion"), FJsonValue(static_cast<int64>(Source.GetFileVersion())));
+    OutDetails.AddMember(TEXT("Library"), FJsonValue(FString::Printf(TEXT("%u.%u"), Source.GetLibraryMajorVersion(), Source.GetLibraryMinorVersion())));
+    OutDetails.AddMember(TEXT("NanoVDB"), FJsonValue(FString::Printf(TEXT("%u.%u.%u"), NanoVDB::MajorVersion, NanoVDB::MinorVersion, NanoVDB::PatchVersion)));
+    return true;
+}
+
+// A numbered file's sequence: its name up to the number, the separator before the number (a dot or an underscore), and every file of its
+// folder with that name, a number after the same separator and the same extension, in the numbers' order. False for a file without a
+// number, or the only one with its name
+static bool FindSequence(const FString& SourcePath, FString& OutPrefix, TArray<FString>& OutFiles, TArray<int32>& OutFrames)
+{
+    OutFiles.Clear();
+    OutFrames.Clear();
+    const FString Directory = File::GetDirectoryOf(SourcePath);
+    const FString Extension = File::ExtractExtension(SourcePath);
+    const FString Stem      = File::ExtractFilenameWithoutExtension(SourcePath);
+    const auto    Split     = [](const FString& Name, FString& OutName, int32& OutFrame)
+    {
+        int32 Start = Name.Length();
+        while (Start > 0 && Name[Start - 1] >= TEXT('0') && Name[Start - 1] <= TEXT('9'))
+        {
+            --Start;
+        }
+
+        if (Start == Name.Length() || Start < 2 || (Name[Start - 1] != TEXT('.') && Name[Start - 1] != TEXT('_')) || Name.Length() - Start > 9)
+        {
+            return false;
+        }
+
+        OutName  = Name.SubString(0, Start);
+        OutFrame = 0;
+        for (int32 Index = Start; Index < Name.Length(); ++Index)
+        {
+            OutFrame = OutFrame * 10 + (Name[Index] - TEXT('0'));
+        }
+
+        return true;
+    };
+
+    int32 Frame = 0;
+    if (!Split(Stem, OutPrefix, Frame))
+    {
+        return false;
+    }
+
+    TArray<FDirectoryEntry> Entries;
+    if (!FPlatformFile::IterateDirectory(*Directory, Entries))
+    {
+        return false;
+    }
+
+    TArray<TPair<int32, FString>> Found;
+    for (const FDirectoryEntry& Entry : Entries)
+    {
+        FString Name;
+        if (!Entry.bIsDirectory && File::ExtractExtension(Entry.Name).Equals(Extension, EStringCaseType::NoCase) &&
+            Split(File::ExtractFilenameWithoutExtension(Entry.Name), Name, Frame) && Name == OutPrefix)
+        {
+            Found.Add(TPair<int32, FString>(Frame, File::CombinePath(Directory, Entry.Name)));
+        }
+    }
+
+    Found.SortWithPredicate([](const TPair<int32, FString>& Left, const TPair<int32, FString>& Right) { return Left.First < Right.First; });
+    for (const TPair<int32, FString>& Entry : Found)
+    {
+        OutFrames.Add(Entry.First);
+        OutFiles.Add(Entry.Second);
+    }
+
+    OutPrefix = OutPrefix.SubString(0, OutPrefix.Length() - 1);
+    return OutFiles.Size() > 1;
+}
+
 const CHAR_T* FVolumeAssetFactory::GetName() const
 {
     return TEXT("Volume");
@@ -72,12 +202,28 @@ TArray<FString> FVolumeAssetFactory::GetExtensions() const
 
 TArray<EAssetType> FVolumeAssetFactory::GetAssetTypes() const
 {
-    return { EAssetType::Volume };
+    return { EAssetType::Volume, EAssetType::VolumeSequence };
+}
+
+void FVolumeAssetFactory::GetCompanionFiles(const FString& SourcePath, TArray<FString>& OutFiles) const
+{
+    FString        Prefix;
+    TArray<FString> Files;
+    TArray<int32>  Frames;
+    if (FindSequence(SourcePath, Prefix, Files, Frames))
+    {
+        for (const FString& Frame : Files)
+        {
+            if (!File::NormalizePath(Frame).Equals(File::NormalizePath(SourcePath), EStringCaseType::NoCase))
+            {
+                OutFiles.Add(Frame);
+            }
+        }
+    }
 }
 
 bool FVolumeAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAsset>& OutAssets, FJsonValue& OutSettings, FString& OutError)
 {
-    FOpenVDBFile    Source;
     FNanoVDBOptions Options;
     FString         Error;
     if (!ReadSettings(Context.GetSettings(), Options, Error))
@@ -86,65 +232,97 @@ bool FVolumeAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedA
         return false;
     }
 
-    if (!Source.Open(Context.GetSourcePath(), Error))
+    // Settings for a numbered file: whether its sequence imports with it, and the rate its frames play at, which OpenVDB doesn't record
+    const FJsonValue& Settings  = Context.GetSettings();
+    const FJsonValue* Sequence  = Settings.IsObject() ? Settings.Find(TEXT("Sequence")) : nullptr;
+    const FJsonValue* Rate      = Settings.IsObject() ? Settings.Find(TEXT("FrameRate")) : nullptr;
+    const bool        bSequence = Sequence ? Sequence->GetBoolOr(true) : true;
+    const double      FrameRate = Rate ? Rate->GetDoubleOr(24.0) : 24.0;
+    if (!(FrameRate > 0.0))
     {
-        OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Context.GetSourcePath(), *Error);
+        OutError = FString::Printf(TEXT("'%s' can't be imported: the frame rate %g isn't above 0"), *Context.GetSourcePath(), FrameRate);
         return false;
     }
 
-    FImportedAsset& Asset = OutAssets.Emplace();
-    Asset.Name     = Context.GetImportName();
-    Asset.Type     = EAssetType::Volume;
-    Asset.Guid     = Context.GetGuid(Asset.Name, Asset.Type);
-    Asset.DataFile = File::CombinePath(Context.GetDestinationDirectory(), Asset.Name + TEXT(".dxvl.tmp"));
-    File::CreateDirectoryTree(File::GetDirectoryOf(Asset.DataFile));
-
-    // Each grid read whole and written as a NanoVDB grid, one at a time, so only one grid's values are held. A grid that can't be read, or
-    // that NanoVDB can't hold, such as one with a frustum transform, is left out with the reason
-    const TArray<FOpenVDBGridInfo>& Grids = Source.GetGrids();
-    FVolumeWriter Writer;
-    bool          bWritten = Writer.Begin(Asset.DataFile, Error);
-    for (int32 Index = 0; bWritten && Index < Grids.Size(); ++Index)
-    {
-        FOpenVDBTransform Transform;
-        FOpenVDBTree      Tree;
-        TArray<uint8>     Buffer;
-        if (!Source.ReadGrid(Index, Transform, Tree, Error))
-        {
-            Context.AddWarning(FString::Printf(TEXT("'%s' is left out: %s"), *GetDisplayName(Grids[Index].UniqueName), *Error));
-            continue;
-        }
-
-        if (Transform.bFrustum)
-        {
-            Context.AddWarning(FString::Printf(TEXT("'%s' is left out: it has a frustum transform, which maps its voxels nonlinearly and which NanoVDB can't hold"),
-                                               *GetDisplayName(Grids[Index].UniqueName)));
-            continue;
-        }
-
-        FVolumeGridDesc Desc = MakeGridDesc(Grids[Index], Tree);
-        Desc.SharedWith = Grids[Index].InstanceParent.IsEmpty() ? FString() : GetDisplayName(Grids[Index].InstanceParent);
-        if (!Source.ReadValues(Index, Tree, Error) || !NanoVDB::WriteGrid(Grids[Index].Name, Desc.GridClass, Transform, Tree, Options, Buffer, Error))
-        {
-            Context.AddWarning(FString::Printf(TEXT("'%s' is left out: %s"), *GetDisplayName(Grids[Index].UniqueName), *Error));
-            continue;
-        }
-
-        bWritten = Writer.AddGrid(Desc, Buffer.Data(), static_cast<uint64>(Buffer.Size()), Error);
-    }
-
-    if (!bWritten || !Writer.End(Error))
-    {
-        OutError = FString::Printf(TEXT("'%s''s volume can't be written: %s"), *Context.GetSourcePath(), *Error);
-        return false;
-    }
-
-    Asset.Details = Writer.GetDetails();
-    Asset.Details.AddMember(TEXT("FileVersion"), FJsonValue(static_cast<int64>(Source.GetFileVersion())));
-    Asset.Details.AddMember(TEXT("Library"), FJsonValue(FString::Printf(TEXT("%u.%u"), Source.GetLibraryMajorVersion(), Source.GetLibraryMinorVersion())));
-    Asset.Details.AddMember(TEXT("NanoVDB"), FJsonValue(FString::Printf(TEXT("%u.%u.%u"), NanoVDB::MajorVersion, NanoVDB::MinorVersion, NanoVDB::PatchVersion)));
     OutSettings = FJsonValue::MakeObject();
     OutSettings.AddMember(TEXT("Precision"), FJsonValue(FString(PrecisionNames[static_cast<int32>(Options.Precision)])));
     OutSettings.AddMember(TEXT("Tolerance"), FJsonValue(static_cast<double>(Options.Tolerance)));
+    OutSettings.AddMember(TEXT("Sequence"), FJsonValue(bSequence));
+    OutSettings.AddMember(TEXT("FrameRate"), FJsonValue(FrameRate));
+
+    FString         Prefix;
+    TArray<FString> Files;
+    TArray<int32>   Frames;
+    if (!bSequence || !FindSequence(Context.GetSourcePath(), Prefix, Files, Frames))
+    {
+        FImportedAsset& Asset = OutAssets.Emplace();
+        Asset.Name     = Context.GetImportName();
+        Asset.Type     = EAssetType::Volume;
+        Asset.Guid     = Context.GetGuid(Asset.Name, Asset.Type);
+        Asset.DataFile = File::CombinePath(Context.GetDestinationDirectory(), Asset.Name + TEXT(".dxvl.tmp"));
+        TArray<FString> Warnings;
+        const bool      bImported = ImportVolume(Context.GetSourcePath(), Asset.DataFile, Options, Asset.Details, Warnings, OutError);
+        for (const FString& Warning : Warnings)
+        {
+            Context.AddWarning(Warning);
+        }
+
+        return bImported;
+    }
+
+    // A sequence: each frame a volume asset in a folder named after it, imported at once, then the sequence listing them in order. The
+    // names and GUIDs come first, as the context isn't shared between threads
+    FVolumeSequenceAssetData SequenceData;
+    SequenceData.FrameRate = FrameRate;
+    const int32 First = OutAssets.Size();
+    for (int32 Index = 0; Index < Files.Size(); ++Index)
+    {
+        FImportedAsset& Asset = OutAssets.Emplace();
+        Asset.Name     = Prefix + TEXT("/") + File::ExtractFilenameWithoutExtension(Files[Index]);
+        Asset.Type     = EAssetType::Volume;
+        Asset.Guid     = Context.GetGuid(Asset.Name, Asset.Type);
+        Asset.DataFile = File::CombinePath(Context.GetDestinationDirectory(), Asset.Name + TEXT(".dxvl.tmp"));
+        FVolumeSequenceFrame& Frame = SequenceData.Frames.Emplace();
+        Frame.Frame  = Frames[Index];
+        Frame.Volume = FAssetRef(Asset.Guid, Context.GetAssetPath(Asset.Name, Asset.Type));
+    }
+
+    TArray<TArray<FString>> Warnings;
+    TArray<FString>         Errors;
+    Warnings.Resize(Files.Size());
+    Errors.Resize(Files.Size());
+    Tasks::ParallelFor(Files.Size(), [&](int32 Index)
+    {
+        FImportedAsset& Asset = OutAssets[First + Index];
+        ImportVolume(Files[Index], Asset.DataFile, Options, Asset.Details, Warnings[Index], Errors[Index]);
+    });
+
+    for (int32 Index = 0; Index < Files.Size(); ++Index)
+    {
+        for (const FString& Warning : Warnings[Index])
+        {
+            Context.AddWarning(FString::Printf(TEXT("%s: %s"), *File::ExtractFilename(Files[Index]), *Warning));
+        }
+
+        if (!Errors[Index].IsEmpty())
+        {
+            OutError = Errors[Index];
+            return false;
+        }
+    }
+
+    FImportedAsset& Asset = OutAssets.Emplace();
+    Asset.Name = Prefix;
+    Asset.Type = EAssetType::VolumeSequence;
+    Asset.Guid = Context.GetGuid(Asset.Name, Asset.Type);
+    SequenceData.Guid = Asset.Guid;
+    const FString                             Text = Json::ToString(VolumeSequenceAssets::ToJson(SequenceData));
+    const TStringConversion<ANSICHAR, CHAR_T> Utf8 = StringCast<ANSICHAR>(Text);
+    Asset.Data.Append(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
+    for (const FVolumeSequenceFrame& Frame : SequenceData.Frames)
+    {
+        Asset.Dependencies.Add(Frame.Volume.GetGuid());
+    }
+
     return true;
 }

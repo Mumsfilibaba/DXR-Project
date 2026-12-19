@@ -5,6 +5,9 @@
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Templates/Utility/NonCopyable.h"
 #include "AssetCore/AssetFile.h"
+#include "AssetCore/AssetRef.h"
+
+class FJsonArchive;
 
 // A grid of a volume: its name, its class (fog volume, level set, staggered or unknown), value type and vector type (invariant, covariant,
 // covariant normalize, contravariant relative or contravariant absolute) as OpenVDB names them, its active voxels and their bounds in index
@@ -89,4 +92,34 @@ private:
     TArray<uint64>          BufferOffsets;
     TArray<uint64>          BufferSizes;
     TArray<uint32>          BufferCRCs;
+};
+
+// A frame of a volume sequence: its number in its file's name and the volume asset it is
+struct FVolumeSequenceFrame
+{
+    int32     Frame = 0;
+    FAssetRef Volume;
+
+    void Serialize(FJsonArchive& Archive);
+};
+
+// A volume sequence, a text asset: its frames in order and the rate they play at, as OpenVDB records no time
+struct FVolumeSequenceAssetData
+{
+    FGuid                        Guid;
+    double                       FrameRate = 24.0;
+    TArray<FVolumeSequenceFrame> Frames;
+
+    void Serialize(FJsonArchive& Archive);
+};
+
+struct ASSETCORE_API VolumeSequenceAssets
+{
+    static constexpr int32 CurrentVersion = 1;
+
+    /** @brief Write a sequence in the text format, its frames' volumes listed as Dependencies */
+    NODISCARD static FJsonValue ToJson(const FVolumeSequenceAssetData& Sequence);
+
+    /** @brief Read a sequence, failing with every error and its field path */
+    static bool FromJson(const FJsonValue& Value, FVolumeSequenceAssetData& OutSequence, FString& OutError);
 };

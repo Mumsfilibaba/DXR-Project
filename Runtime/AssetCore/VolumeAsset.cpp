@@ -1,7 +1,11 @@
 #include "Core/Containers/StringConversion.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Json/JsonArchive.h"
+#include "Core/Json/JsonGuid.h"
+#include "Core/Json/JsonSerializer.h"
 #include "Core/Misc/CRC.h"
+#include "AssetCore/AssetType.h"
 #include "AssetCore/VolumeAsset.h"
 
 #include <limits>
@@ -387,5 +391,78 @@ bool FVolumeReader::ReadGrid(int32 Index, TArray<uint8>& OutBuffer, FString& Out
         return false;
     }
 
+    return true;
+}
+
+void FVolumeSequenceFrame::Serialize(FJsonArchive& Archive)
+{
+    Archive.Field(TEXT("Frame"), Frame);
+    Archive.Field(TEXT("Volume"), Volume);
+}
+
+void FVolumeSequenceAssetData::Serialize(FJsonArchive& Archive)
+{
+    if (Archive.IsSaving())
+    {
+        Archive.SetVersion(VolumeSequenceAssets::CurrentVersion);
+    }
+
+    FString Type = AssetTypes::GetName(EAssetType::VolumeSequence);
+    Archive.Field(TEXT("Guid"), Guid);
+    Archive.Field(TEXT("Type"), Type);
+    if (Archive.IsLoading() && !Type.Equals(AssetTypes::GetName(EAssetType::VolumeSequence)))
+    {
+        Archive.AddError(TEXT("Type is '%s', not VolumeSequence"), Type.Data());
+    }
+
+    Archive.Field(TEXT("FrameRate"), FrameRate);
+    Archive.Field(TEXT("Frames"), Frames);
+    if (Archive.IsSaving())
+    {
+        TArray<FGuid> Dependencies;
+        for (const FVolumeSequenceFrame& Frame : Frames)
+        {
+            if (Frame.Volume.GetGuid().IsValid())
+            {
+                Dependencies.AddUnique(Frame.Volume.GetGuid());
+            }
+        }
+
+        Archive.Field(TEXT("Dependencies"), Dependencies, TArray<FGuid>());
+    }
+}
+
+FJsonValue VolumeSequenceAssets::ToJson(const FVolumeSequenceAssetData& Sequence)
+{
+    FJsonValue Document;
+    TJsonSerializer<FVolumeSequenceAssetData>::Save(Document, Sequence);
+    return Document;
+}
+
+bool VolumeSequenceAssets::FromJson(const FJsonValue& Value, FVolumeSequenceAssetData& OutSequence, FString& OutError)
+{
+    if (!Value.IsObject())
+    {
+        OutError = FString(TEXT("it isn't a JSON object"));
+        return false;
+    }
+
+    FJsonArchive Loader  = FJsonArchive::Loader(Value);
+    const int32  Version = Loader.GetVersion();
+    if (Version < 1 || Version > CurrentVersion)
+    {
+        OutError = FString::Printf(TEXT("it is version %d, but this engine reads versions 1 to %d"), Version, CurrentVersion);
+        return false;
+    }
+
+    FVolumeSequenceAssetData Sequence;
+    Sequence.Serialize(Loader);
+    if (Loader.HasErrors())
+    {
+        OutError = Loader.GetErrorString();
+        return false;
+    }
+
+    OutSequence = ::Move(Sequence);
     return true;
 }

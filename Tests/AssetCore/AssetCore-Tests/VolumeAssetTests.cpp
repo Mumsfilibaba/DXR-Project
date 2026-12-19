@@ -217,6 +217,80 @@ bool VolumeAsset_Test()
         TEST_EXPECT(Refused.Error != EAssetImportError::None && Refused.Message.Contains(TEXT("too short for an OpenVDB header")));
     }
 
+    TEST_SECTION(TEXT("Numbered files as sequences: name.0001.vdb's frames imported at once into a volume each and a sequence listing them at its frame rate, name_7.vdb's too, the frames copied with the source, and a sequence turned off or a lone numbered file kept as one volume"));
+    {
+        // Blender's smoke caches as numbered frames, in the order their numbers give rather than their names'
+        const FString Sources = Root + TEXT("/Sources");
+        TArray<uint8> Bytes;
+        struct FCopy
+        {
+            const CHAR_T* From;
+            const CHAR_T* To;
+        };
+
+        const FCopy Copies[] = {
+            { TEXT("fluid_zip_16.vdb"), TEXT("smoke.0010.vdb") }, { TEXT("fluid_blosc_32.vdb"), TEXT("smoke.0002.vdb") }, { TEXT("fluid_none_32.vdb"), TEXT("smoke.0003.vdb") },
+            { TEXT("grids.vdb"), TEXT("puff_7.vdb") }, { TEXT("trees.vdb"), TEXT("puff_10.vdb") }, { TEXT("grids.vdb"), TEXT("solo.0005.vdb") }, { TEXT("grids.vdb"), TEXT("smoke.0004.txt") },
+        };
+
+        for (const FCopy& Copy : Copies)
+        {
+            TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(Copy.From), Bytes) && File::CreateDirectoryTree(Sources) && WriteVolumeBytes(Sources + TEXT("/") + Copy.To, Bytes));
+        }
+
+        FVolumeAssetFactory Factory;
+        TArray<FString>     Companions;
+        Factory.GetCompanionFiles(Sources + TEXT("/smoke.0002.vdb"), Companions);
+        TEST_EXPECT(Companions.Size() == 2 && Companions.ContainsWithPredicate([](const FString& Path) { return Path.EndsWith(TEXT("smoke.0010.vdb")); }));
+
+        const FString Content = Root + TEXT("/Sequences/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(MakeSharedPtr<FVolumeAssetFactory>());
+
+        FAssetImportOptions Options;
+        Options.Settings = FJsonValue::MakeObject();
+        Options.Settings.AddMember(TEXT("FrameRate"), FJsonValue(30.0));
+        const FAssetImportResult Smoke = AssetImporter.ImportFile(Sources + TEXT("/smoke.0002.vdb"), TEXT("/Project/Smoke"), Options);
+        TEST_EXPECT(Smoke.Error == EAssetImportError::None && Smoke.WrittenAssets.Size() == 4 && Smoke.WrittenAssets.Contains(FString(TEXT("/Project/Smoke/smoke.dxrvolumeseq"))));
+        TEST_EXPECT(Smoke.WrittenAssets.Contains(FString(TEXT("/Project/Smoke/smoke/smoke.0010.dxrasset"))) && Smoke.WrittenAssets.Contains(FString(TEXT("/Project/Smoke/smoke/smoke.0002.dxrasset"))));
+
+        FJsonValue               Document;
+        FVolumeSequenceAssetData Sequence;
+        FString                  Error;
+        TEST_EXPECT(Json::LoadFromFile(Content + TEXT("/Smoke/smoke.dxrvolumeseq"), Document) && VolumeSequenceAssets::FromJson(Document, Sequence, Error));
+        TEST_EXPECT(Sequence.FrameRate == 30.0 && Sequence.Frames.Size() == 3 && Sequence.Guid.IsValid() && Document.Find(TEXT("Dependencies"))->Num() == 3);
+        const int32 Numbers[3] = { 2, 3, 10 };
+        for (int32 Index = 0; Index < Sequence.Frames.Size() && Index < 3; ++Index)
+        {
+            FVolumeReader Frame;
+            TEST_EXPECT(Sequence.Frames[Index].Frame == Numbers[Index] && Sequence.Frames[Index].Volume.GetGuid().IsValid());
+            TEST_EXPECT(Frame.OpenAsset(Content + TEXT("/Smoke/smoke/") + FString::Printf(TEXT("smoke.%04d.dxrasset"), Numbers[Index]), Error) && Frame.GetGrids().Size() == 5);
+            TEST_EXPECT(Sequence.Frames[Index].Volume.GetPath() == FString::Printf(TEXT("/Project/Smoke/smoke/smoke.%04d.dxrasset"), Numbers[Index]));
+        }
+
+        // An underscore numbers frames too, but with sequences turned off only the file chosen imports; a lone numbered file is one volume
+        Options.Settings.AddMember(TEXT("Sequence"), FJsonValue(false));
+        const FAssetImportResult Puff = AssetImporter.ImportFile(Sources + TEXT("/puff_7.vdb"), TEXT("/Project/Puff"), Options);
+        TEST_EXPECT(Puff.Error == EAssetImportError::None && Puff.WrittenAssets.Size() == 1 && Puff.WrittenAssets.Contains(FString(TEXT("/Project/Puff/puff_7.dxrasset"))));
+        // puff_10 sorts before puff_7 by name, after it by number
+        const FAssetImportResult Both = AssetImporter.ImportFile(Sources + TEXT("/puff_10.vdb"), TEXT("/Project/Both"));
+        TEST_EXPECT(Both.Error == EAssetImportError::None && Both.WrittenAssets.Size() == 3 && Both.WrittenAssets.Contains(FString(TEXT("/Project/Both/puff.dxrvolumeseq"))));
+        TEST_EXPECT(Both.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.StartsWith(TEXT("puff_10.vdb: 'frustum' is left out")); }));
+        TEST_EXPECT(Json::LoadFromFile(Content + TEXT("/Both/puff.dxrvolumeseq"), Document) && VolumeSequenceAssets::FromJson(Document, Sequence, Error));
+        TEST_EXPECT(Sequence.Frames.Size() == 2 && Sequence.Frames[0].Frame == 7 && Sequence.Frames[1].Frame == 10 && Sequence.FrameRate == 24.0);
+        const FAssetImportResult Solo = AssetImporter.ImportFile(Sources + TEXT("/solo.0005.vdb"), TEXT("/Project/Solo"));
+        TEST_EXPECT(Solo.Error == EAssetImportError::None && Solo.WrittenAssets.Size() == 1);
+
+        FAssetImportOptions Stopped;
+        Stopped.Settings = FJsonValue::MakeObject();
+        Stopped.Settings.AddMember(TEXT("FrameRate"), FJsonValue(0.0));
+        const FAssetImportResult Refused = AssetImporter.ImportFile(Sources + TEXT("/smoke.0003.vdb"), TEXT("/Project/Stopped"), Stopped);
+        TEST_EXPECT(Refused.Error != EAssetImportError::None && Refused.Message.Contains(TEXT("isn't above 0")));
+    }
+
     File::DeleteDirectoryTree(Root);
     TEST_END();
 }

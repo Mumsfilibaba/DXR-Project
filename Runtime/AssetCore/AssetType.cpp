@@ -12,6 +12,7 @@ static constexpr EAssetType NamedTypes[] =
     EAssetType::Animation,
     EAssetType::GeometryCache,
     EAssetType::Volume,
+    EAssetType::VolumeSequence,
 };
 
 const CHAR_T* AssetTypes::GetName(EAssetType Type)
@@ -28,6 +29,7 @@ const CHAR_T* AssetTypes::GetName(EAssetType Type)
         case EAssetType::Animation:   return TEXT("Animation");
         case EAssetType::GeometryCache: return TEXT("GeometryCache");
         case EAssetType::Volume:      return TEXT("Volume");
+        case EAssetType::VolumeSequence: return TEXT("VolumeSequence");
         default:                      return TEXT("Unknown");
     }
 }
@@ -52,6 +54,7 @@ const CHAR_T* AssetTypes::GetTextExtension(EAssetType Type)
         case EAssetType::Material: return MaterialExtension;
         case EAssetType::Model:    return ModelExtension;
         case EAssetType::Scene:    return SceneExtension;
+        case EAssetType::VolumeSequence: return VolumeSequenceExtension;
         default:                   return nullptr;
     }
 }
@@ -71,6 +74,11 @@ EAssetType AssetTypes::FindByTextExtension(const FString& Extension)
     if (Extension.Equals(SceneExtension, EStringCaseType::NoCase))
     {
         return EAssetType::Scene;
+    }
+
+    if (Extension.Equals(VolumeSequenceExtension, EStringCaseType::NoCase))
+    {
+        return EAssetType::VolumeSequence;
     }
 
     return EAssetType::Unknown;

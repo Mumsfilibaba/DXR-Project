@@ -20,6 +20,9 @@ enum class EAssetType : uint32
 
     /** @brief A volume's grids, each a NanoVDB buffer, such as an OpenVDB file's density and temperature */
     Volume        = 10,
+
+    /** @brief A text asset listing a volume's frames, each a volume asset, in order with the rate they play at */
+    VolumeSequence = 11,
 };
 
 struct ASSETCORE_API AssetTypes
@@ -27,6 +30,7 @@ struct ASSETCORE_API AssetTypes
     static constexpr const CHAR_T* MaterialExtension = TEXT(".dxrmaterial");
     static constexpr const CHAR_T* ModelExtension    = TEXT(".dxrmodel");
     static constexpr const CHAR_T* SceneExtension    = TEXT(".dxrscene");
+    static constexpr const CHAR_T* VolumeSequenceExtension = TEXT(".dxrvolumeseq");
 
     /** @return Returns the type's name, as text assets write it, such as "Material" */
     NODISCARD static const CHAR_T* GetName(EAssetType Type);
