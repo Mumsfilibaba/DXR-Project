@@ -115,6 +115,35 @@ private:
     uint32                  TopologyCRC    = 0;
 };
 
+// Which normals and UVs of a cache that keeps one topology are equal in every frame, found in a pass over every frame before the cache is
+// written, so corners that share a point and whose normals and UVs never differ become one vertex rather than one each, as they do when a
+// source writes a normal or UV per corner
+class ASSETCORE_API FGeometryCacheWelder
+{
+public:
+    /** @brief Split the normals and UVs this frame tells apart; a frame with another number of either keeps all of that kind apart */
+    void AddFrame(const FGeometryCacheSourceFrame& Frame);
+
+    /** @brief Point each corner at the first normal and the first UV of its kind that are equal to its own in every frame */
+    void Apply(FGeometryCacheSourceFrame& InOutFrame) const;
+
+private:
+    // Values a frame tells apart: each value's class, the first value of each class, and the number of values, or -1 before the first frame
+    struct FValueClasses
+    {
+        TArray<int32> Classes;
+        TArray<int32> Firsts;
+        int32         NumValues = -1;
+        bool          bApart    = false;
+    };
+
+    static void Split(FValueClasses& InOutClasses, const TArray<float>& Values, int32 NumComponents);
+    static void Remap(const FValueClasses& Classes, TArray<int32>& InOutIndices);
+
+    FValueClasses Normals;
+    FValueClasses UVs;
+};
+
 // Reads a geometry cache asset a frame at a time from its DATA chunk, checking each frame against its CRC, so a cache of any size is
 // played without loading it whole
 class ASSETCORE_API FGeometryCacheReader : public FNonCopyable

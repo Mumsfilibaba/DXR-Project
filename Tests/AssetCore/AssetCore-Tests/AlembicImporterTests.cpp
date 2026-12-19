@@ -367,7 +367,7 @@ bool AlembicImporter_Test()
         }
     }
 
-    TEST_SECTION(TEXT("Through the factory: the grid's cache written as an asset read back frame by frame, its mesh, the stub animation, no payload file left, and a combined import keeping the first frame"));
+    TEST_SECTION(TEXT("Through the factory: the grid's cache written as an asset read back frame by frame, its mesh, the stub animation, no payload file left, the smooth sphere's corners welded, and a combined import keeping the first frame"));
     {
         const FString Content = Root + TEXT("/Game/Content");
         TEST_EXPECT(File::CreateDirectoryTree(Content));
@@ -402,6 +402,12 @@ bool AlembicImporter_Test()
         });
 
         TEST_EXPECT(Leftovers == 0);
+
+        // A cache that keeps its faces shares a vertex among corners whose normals and UVs never differ: the smooth sphere's 176 corners,
+        // each with a normal of its own, make 70 vertices
+        const FAssetImportResult Smooth = AssetImporter.ImportFile(GetFixturePath(TEXT("blender_smooth.abc")), TEXT("/Project/Smooth"));
+        TEST_EXPECT(Smooth.Error == EAssetImportError::None && Reader.OpenAsset(Content + TEXT("/Smooth/GeometryCaches/Sphere.dxrasset"), Error) && Reader.GetNumFrames() == 3);
+        TEST_EXPECT(Reader.GetNumVertices(0) == 70 && Reader.GetNumIndices(0) == (8 * 4 * 2 + 16) * 3);
 
         FAssetImportOptions Options;
         Options.Settings = FJsonValue::MakeObject();

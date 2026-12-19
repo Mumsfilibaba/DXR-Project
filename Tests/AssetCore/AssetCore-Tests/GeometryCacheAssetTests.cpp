@@ -207,6 +207,43 @@ static FString WritePayloadAsset(const FString& Filename, TArray<uint8> Payload,
 }
 
 // Two quads side by side, one of each of two slots, and a line of two corners, with a velocity per point
+// The vertices welding should give, counted from values rather than indices: corners sharing a point, a UV and, in every frame, a normal,
+// or without bNormals a point and a UV
+static int32 CountWeldedCorners(const TArray<FGeometryCacheSourceFrame>& Frames, bool bNormals = true)
+{
+    const auto GetBits = [](float Value)
+    {
+        uint32 Bits = 0;
+        Memory::Memcpy(&Bits, &Value, sizeof(Bits));
+        return Value == 0.0f ? 0u : Bits;
+    };
+
+    TArray<TArray<uint32>> Keys;
+    for (int32 Corner = 0; Corner < Frames[0].FaceIndices.Size(); ++Corner)
+    {
+        TArray<uint32> Key = { static_cast<uint32>(Frames[0].FaceIndices[Corner]) };
+        for (int32 Component = 0; Component < 2; ++Component)
+        {
+            Key.Add(GetBits(Frames[0].UVs[Frames[0].UVIndices[Corner] * 2 + Component]));
+        }
+
+        for (const FGeometryCacheSourceFrame& Frame : Frames)
+        {
+            for (int32 Component = 0; bNormals && Component < 3; ++Component)
+            {
+                Key.Add(GetBits(Frame.Normals[Frame.NormalIndices[Corner] * 3 + Component]));
+            }
+        }
+
+        if (!Keys.Contains(Key))
+        {
+            Keys.Add(Key);
+        }
+    }
+
+    return Keys.Size();
+}
+
 static FGeometryCacheSourceFrame MakeTwoQuads(double Time)
 {
     FGeometryCacheSourceFrame Frame;
@@ -421,6 +458,121 @@ bool GeometryCacheAsset_Test()
         WithNormals.bNormals = true;
         TEST_EXPECT(Writer.Begin(Root + TEXT("/bad.dxgc"), WithNormals, Error) && !Writer.AddFrame(MakeTwoQuads(0.0), Error) && Error.Contains(TEXT("normal indices")));
         TEST_EXPECT(Writer.Begin(Root + TEXT("/bad.dxgc"), Desc, Error) && Writer.AddFrame(Frames[0], Error) && Writer.AddFrame(Frames[1], Error) && !Writer.AddFrame(Frames[0], Error) && Error.Contains(TEXT("2 frames")));
+    }
+
+    TEST_SECTION(TEXT("Welded vertices: corners sharing a point whose normals and UVs are equal in every frame share a vertex, Blender's smooth sphere among them, every frame as before"));
+    {
+        // Two triangles over an edge, a normal and a UV per corner: point 1's corners agree in both frames, +0 and -0 alike, and point 2's
+        // normals part in the second
+        const auto MakeFold = [](double Time, float Lift)
+        {
+            FGeometryCacheSourceFrame Frame;
+            Frame.Time          = Time;
+            Frame.Positions     = { 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, Lift, 1.0f, 1.0f, 0.0f };
+            Frame.FaceCounts    = { 3, 3 };
+            Frame.FaceIndices   = { 0, 1, 2, 2, 1, 3 };
+            Frame.Normals       = { 0.0f, 0.0f, 1.0f, -0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, Lift, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f };
+            Frame.NormalIndices = { 0, 1, 2, 3, 4, 5 };
+            Frame.UVs           = { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f };
+            Frame.UVIndices     = { 0, 1, 2, 3, 4, 5 };
+            return Frame;
+        };
+
+        const TArray<FGeometryCacheSourceFrame> Folds = { MakeFold(0.0, 0.0f), MakeFold(1.0, 0.5f) };
+        FGeometryCacheWelder Welder;
+        for (const FGeometryCacheSourceFrame& Frame : Folds)
+        {
+            Welder.AddFrame(Frame);
+        }
+
+        TArray<FGeometryCacheSourceFrame> Welded = Folds;
+        for (FGeometryCacheSourceFrame& Frame : Welded)
+        {
+            Welder.Apply(Frame);
+        }
+
+        TEST_EXPECT(Welded[1].NormalIndices == TArray<int32>({ 0, 0, 0, 3, 0, 0 }) && Welded[1].UVIndices == TArray<int32>({ 0, 1, 2, 2, 1, 5 }));
+
+        FGeometryCacheDesc Desc;
+        Desc.NumFrames         = 2;
+        Desc.bConstantTopology = true;
+        Desc.bNormals          = true;
+        Desc.bUVs              = true;
+        FString              Asset;
+        FString              WeldedAsset;
+        FJsonValue           Details;
+        FString              Error;
+        FGeometryCacheReader Reader;
+        FGeometryCacheReader WeldedReader;
+        TEST_EXPECT(WriteCache(Root, TEXT("fold"), Desc, Folds, Asset, Details, Error) && WriteCache(Root, TEXT("fold_welded"), Desc, Welded, WeldedAsset, Details, Error));
+        TEST_EXPECT(Reader.OpenAsset(Asset, Error) && WeldedReader.OpenAsset(WeldedAsset, Error) && Reader.GetNumVertices(0) == 6 && WeldedReader.GetNumVertices(0) == 5);
+        for (int32 Index = 0; Index < 2; ++Index)
+        {
+            FGeometryCacheFrame Frame;
+            FString             Difference;
+            TEST_EXPECT(WeldedReader.ReadFrame(Index, Frame, Error) && MatchesSource(Folds[Index], Frame, false, Difference));
+        }
+
+        // A frame with another number of normals keeps every normal apart; its UVs still weld
+        FGeometryCacheWelder      Uneven;
+        FGeometryCacheSourceFrame Extra = Folds[1];
+        Extra.Normals.Append({ 1.0f, 0.0f, 0.0f });
+        Uneven.AddFrame(Folds[0]);
+        Uneven.AddFrame(Extra);
+        FGeometryCacheSourceFrame Apart = Folds[0];
+        Uneven.Apply(Apart);
+        TEST_EXPECT(Apart.NormalIndices == Folds[0].NormalIndices && Apart.UVIndices == TArray<int32>({ 0, 1, 2, 2, 1, 5 }));
+
+        // Blender's smooth sphere with a sharp equator, its normals written per corner, keeps a vertex per point and UV and a second along
+        // the equator, 70 for its 176 corners; the grid's faces tilt apart, so it keeps a vertex per corner
+        for (const CHAR_T* Fixture : { TEXT("blender_smooth.abc"), TEXT("blender_return.abc") })
+        {
+            const bool      bSphere = FString(Fixture) == TEXT("blender_smooth.abc");
+            FAlembicArchive Archive;
+            TEST_EXPECT(Archive.Open(GetAlembicFixturePath(Fixture), Error));
+            const int32 Object = Archive.FindObject(bSphere ? TEXT("/Ball/Sphere") : TEXT("/Grid/Grid"));
+            TArray<FGeometryCacheSourceFrame> Frames;
+            for (uint32 Sample = 0; Object >= 0 && Sample < (bSphere ? 3u : 9u); ++Sample)
+            {
+                TEST_EXPECT(ReadSourceFrame(Archive, Object, Sample, Frames.Emplace(), Error));
+            }
+
+            if (Frames.IsEmpty() || Frames[0].NormalIndices.IsEmpty() || Frames[0].UVIndices.IsEmpty())
+            {
+                TEST_EXPECT(!Frames.IsEmpty() && !Frames[0].NormalIndices.IsEmpty() && !Frames[0].UVIndices.IsEmpty());
+                continue;
+            }
+
+            FGeometryCacheWelder Smooth;
+            for (const FGeometryCacheSourceFrame& Frame : Frames)
+            {
+                Smooth.AddFrame(Frame);
+            }
+
+            TArray<FGeometryCacheSourceFrame> SmoothWelded = Frames;
+            for (FGeometryCacheSourceFrame& Frame : SmoothWelded)
+            {
+                Smooth.Apply(Frame);
+            }
+
+            Desc.NumFrames = static_cast<uint32>(Frames.Size());
+            const int32 NumCorners = Frames[0].FaceIndices.Size();
+            const int32 Expected   = CountWeldedCorners(Frames);
+            const FString Name = bSphere ? FString(TEXT("sphere")) : FString(TEXT("grid_plain"));
+            TEST_EXPECT(WriteCache(Root, Name, Desc, Frames, Asset, Details, Error) && WriteCache(Root, Name + TEXT("_welded"), Desc, SmoothWelded, WeldedAsset, Details, Error));
+            TEST_EXPECT(Reader.OpenAsset(Asset, Error) && WeldedReader.OpenAsset(WeldedAsset, Error) && Reader.GetNumVertices(0) == static_cast<uint32>(NumCorners));
+            TEST_EXPECT(WeldedReader.GetNumVertices(0) == static_cast<uint32>(Expected) && (bSphere ? Expected == 70 && CountWeldedCorners(Frames, false) == 61 : Expected == NumCorners));
+            for (int32 Index = 0; Index < Frames.Size(); ++Index)
+            {
+                FGeometryCacheFrame Frame;
+                FString             Difference;
+                TEST_EXPECT(WeldedReader.ReadFrame(Index, Frame, Error) && MatchesSource(Frames[Index], Frame, false, Difference));
+                if (!Difference.IsEmpty())
+                {
+                    LOG_ERROR("%s frame %d: %s", Fixture, Index, *Difference);
+                }
+            }
+        }
     }
 
     TEST_SECTION(TEXT("Damaged payloads: another magic, another asset type, a changed frame table, a changed frame, a changed topology and a cut-short payload, and summing a stream in blocks"));

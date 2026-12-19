@@ -13,6 +13,8 @@
 #                      tessellate against
 #   blender_changing   frames 1-4 at 24 fps of a cube under an Array modifier whose count is the frame's number, so its topology changes
 #                      every frame, with each frame's evaluated points and faces in "scene" to read it back against
+#   blender_smooth     frames 1-3 at 24 fps of a smooth UV sphere whose equator is sharp, so Blender keeps and writes a normal per face
+#                      corner, two at each point of the equator, and whose shape key squashes it to half its height and back
 #   blender_scene.usda the blender_scene scene at frame 1 exported as USD instead, for the Alembic importer to match the USD importer on
 # Each JSON holds three readings of its archive:
 #   "root" and the keys beside it: the Ogawa tree, by the format's own rules: a 16-byte header of "Ogawa", a byte that is 0xFF once the
@@ -202,6 +204,33 @@ def build_changing(fps, start, end):
             'meshes': {o.name: o.data.name for o in bpy.data.objects if o.type == 'MESH'}, 'frames': frames}
 
 
+def build_smooth(fps, start, end):
+    import bpy
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps, scene.render.fps_base = fps, 1.0
+    scene.frame_start, scene.frame_end = start, end
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=8, ring_count=6, location=(0, 0, 0))
+    ball = bpy.context.object
+    ball.name = 'Ball'
+    bpy.ops.object.shade_smooth()
+    # A sharp equator splits each of its points' corner normals into the upper half's and the lower half's
+    mesh = ball.data
+    sharp = [e for e in mesh.edges if all(abs(mesh.vertices[v].co.z) < 1e-4 for v in e.vertices)]
+    for edge in sharp:
+        edge.use_edge_sharp = True
+    ball.shape_key_add(name='Basis')
+    squashed = ball.shape_key_add(name='Squashed')
+    for vertex in squashed.data:
+        vertex.co.z *= 0.5
+    for frame, value in ((start, 0.0), ((start + end) // 2, 1.0), (end, 0.0)):
+        squashed.value = value
+        squashed.keyframe_insert('value', frame=frame)
+    return {'objects': {o.name: (o.parent.name if o.parent else None) for o in bpy.data.objects},
+            'meshes': {o.name: o.data.name for o in bpy.data.objects if o.type == 'MESH'},
+            'normals_domain': mesh.normals_domain, 'points': len(mesh.vertices), 'corners': len(mesh.loops), 'sharp_edges': len(sharp)}
+
+
 def export_usd(folder, name, fps, start, end):
     import bpy
     build_scene(fps, start, end, 'ease')
@@ -209,10 +238,13 @@ def export_usd(folder, name, fps, start, end):
     bpy.ops.wm.usd_export(filepath=os.path.join(folder, name + '.usda'), export_animation=False)
 
 
-def export(folder, name, fps, start, end, xsamples=1, gsamples=1, sh_open=0.0, sh_close=1.0, motion='ease', schemas=False, changing=False):
+def export(folder, name, fps, start, end, xsamples=1, gsamples=1, sh_open=0.0, sh_close=1.0, motion='ease', schemas=False, changing=False,
+           smooth=False):
     import bpy
     if changing:
         objects = build_changing(fps, start, end)
+    elif smooth:
+        objects = build_smooth(fps, start, end)
     else:
         objects = build_schemas(fps, start, end) if schemas else build_scene(fps, start, end, motion)
     path = os.path.join(folder, name + '.abc')
@@ -433,6 +465,7 @@ FIXTURES = {
     'blender_return': dict(fps=24, start=1, end=9, motion='return'),
     'blender_schemas': dict(fps=24, start=1, end=1, schemas=True),
     'blender_changing': dict(fps=24, start=1, end=4, changing=True),
+    'blender_smooth': dict(fps=24, start=1, end=3, smooth=True),
     'blender_scene_usd': dict(fps=24, start=1, end=10, usd=True),
 }
 

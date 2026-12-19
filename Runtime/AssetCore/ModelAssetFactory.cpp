@@ -1024,13 +1024,30 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Asset.DataFile = File::CombinePath(Context.GetDestinationDirectory(), Asset.Name + TEXT(".dxgc.tmp"));
         File::CreateDirectoryTree(File::GetDirectoryOf(Asset.DataFile));
 
-        FGeometryCacheWriter Writer;
+        // A cache that keeps one topology reads its frames twice: first to find the normals and UVs that never differ, which its corners then
+        // share as vertices
+        FGeometryCacheWelder Welder;
         FString              FrameError;
-        bool                 bWritten = Writer.Begin(Asset.DataFile, Cache.Desc, FrameError);
+        bool                 bWritten = true;
+        for (uint32 Frame = 0; Cache.Desc.bConstantTopology && bWritten && Frame < Cache.Desc.NumFrames; ++Frame)
+        {
+            FGeometryCacheSourceFrame SourceFrame;
+            bWritten = Cache.Source->ReadFrame(static_cast<int32>(Frame), SourceFrame, FrameError);
+            Welder.AddFrame(SourceFrame);
+        }
+
+        FGeometryCacheWriter Writer;
+        bWritten = bWritten && Writer.Begin(Asset.DataFile, Cache.Desc, FrameError);
         for (uint32 Frame = 0; bWritten && Frame < Cache.Desc.NumFrames; ++Frame)
         {
             FGeometryCacheSourceFrame SourceFrame;
-            bWritten = Cache.Source->ReadFrame(static_cast<int32>(Frame), SourceFrame, FrameError) && Writer.AddFrame(SourceFrame, FrameError);
+            bWritten = Cache.Source->ReadFrame(static_cast<int32>(Frame), SourceFrame, FrameError);
+            if (bWritten && Cache.Desc.bConstantTopology)
+            {
+                Welder.Apply(SourceFrame);
+            }
+
+            bWritten = bWritten && Writer.AddFrame(SourceFrame, FrameError);
         }
 
         if (!bWritten || !Writer.End(FrameError))

@@ -913,3 +913,106 @@ bool FGeometryCacheReader::ReadFrame(int32 Index, FGeometryCacheFrame& OutFrame,
 
     return true;
 }
+
+void FGeometryCacheWelder::Split(FValueClasses& InOutClasses, const TArray<float>& Values, int32 NumComponents)
+{
+    const int32 NumValues = Values.Size() / NumComponents;
+    if (InOutClasses.bApart || (InOutClasses.NumValues >= 0 && InOutClasses.NumValues != NumValues))
+    {
+        InOutClasses.bApart = true;
+        InOutClasses.Classes.Resize(Math::Max(InOutClasses.NumValues, 0));
+        InOutClasses.Firsts.Resize(InOutClasses.Classes.Size());
+        for (int32 Index = 0; Index < InOutClasses.Classes.Size(); ++Index)
+        {
+            InOutClasses.Classes[Index] = Index;
+            InOutClasses.Firsts[Index]  = Index;
+        }
+
+        return;
+    }
+
+    if (InOutClasses.NumValues < 0)
+    {
+        InOutClasses.NumValues = NumValues;
+        InOutClasses.Classes.Reset(NumValues, 0);
+    }
+
+    // Values sorted by their class so far and then their bits, +0 and -0 alike, so each run of equal keys is a class of its own
+    const auto GetBits = [&Values](int32 Index)
+    {
+        uint32 Bits = 0;
+        const float Value = Values[Index];
+        Memory::Memcpy(&Bits, &Value, sizeof(Bits));
+        return Value == 0.0f ? 0u : Bits;
+    };
+
+    const auto Compare = [&](int32 Left, int32 Right)
+    {
+        if (InOutClasses.Classes[Left] != InOutClasses.Classes[Right])
+        {
+            return InOutClasses.Classes[Left] < InOutClasses.Classes[Right] ? -1 : 1;
+        }
+
+        for (int32 Component = 0; Component < NumComponents; ++Component)
+        {
+            const uint32 LeftBits  = GetBits(Left * NumComponents + Component);
+            const uint32 RightBits = GetBits(Right * NumComponents + Component);
+            if (LeftBits != RightBits)
+            {
+                return LeftBits < RightBits ? -1 : 1;
+            }
+        }
+
+        return 0;
+    };
+
+    TArray<int32> Order;
+    Order.Resize(NumValues);
+    for (int32 Index = 0; Index < NumValues; ++Index)
+    {
+        Order[Index] = Index;
+    }
+
+    Order.SortWithPredicate([&Compare](int32 Left, int32 Right)
+    {
+        const int32 Result = Compare(Left, Right);
+        return Result != 0 ? Result < 0 : Left < Right;
+    });
+
+    TArray<int32> Classes;
+    Classes.Resize(NumValues);
+    int32 NumClasses = 0;
+    for (int32 Position = 0; Position < NumValues; ++Position)
+    {
+        NumClasses += Position == 0 || Compare(Order[Position - 1], Order[Position]) != 0 ? 1 : 0;
+        Classes[Order[Position]] = NumClasses - 1;
+    }
+
+    InOutClasses.Classes = ::Move(Classes);
+    InOutClasses.Firsts.Reset(NumClasses, -1);
+    for (int32 Index = 0; Index < NumValues; ++Index)
+    {
+        int32& First = InOutClasses.Firsts[InOutClasses.Classes[Index]];
+        First = First < 0 ? Index : First;
+    }
+}
+
+void FGeometryCacheWelder::Remap(const FValueClasses& Classes, TArray<int32>& InOutIndices)
+{
+    for (int32& Index : InOutIndices)
+    {
+        Index = Index >= 0 && Index < Classes.Classes.Size() ? Classes.Firsts[Classes.Classes[Index]] : Index;
+    }
+}
+
+void FGeometryCacheWelder::AddFrame(const FGeometryCacheSourceFrame& Frame)
+{
+    Split(Normals, Frame.Normals, 3);
+    Split(UVs, Frame.UVs, 2);
+}
+
+void FGeometryCacheWelder::Apply(FGeometryCacheSourceFrame& InOutFrame) const
+{
+    Remap(Normals, InOutFrame.NormalIndices);
+    Remap(UVs, InOutFrame.UVIndices);
+}
