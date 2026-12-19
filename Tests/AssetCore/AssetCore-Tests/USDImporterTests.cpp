@@ -1449,6 +1449,75 @@ def Xform "Rig"
         TEST_EXPECT(!HasWarning(Scene, TEXT("gprims")));
     }
 
+    TEST_SECTION(TEXT("Eight slots reading the same texture coordinates each keep them, the later ones sharing the first's"));
+    {
+        // Triangle k is bound to material Mk and its corners read st (k / 10, 0), (k / 10 + 0.05, 0) and (k / 10, 0.5) through indices
+        static constexpr int32 NumSlots = 8;
+        FString Counts;
+        FString Corners;
+        FString Points;
+        FString TexCoords;
+        FString TexCoordIndices;
+        FString Subsets;
+        FString Materials;
+        for (int32 Slot = 0; Slot < NumSlots; ++Slot)
+        {
+            const CHAR_T* Separator = Slot == 0 ? TEXT("") : TEXT(", ");
+            Counts.Append(FString::Printf(TEXT("%s3"), Separator));
+            Corners.Append(FString::Printf(TEXT("%s%d, %d, %d"), Separator, Slot * 3, Slot * 3 + 1, Slot * 3 + 2));
+            Points.Append(FString::Printf(TEXT("%s(%d, 0, 0), (%d, 0, 0), (%d, 1, 0)"), Separator, Slot, Slot + 1, Slot));
+            TexCoords.Append(FString::Printf(TEXT("%s(%.2f, 0), (%.2f, 0), (%.2f, 0.5)"), Separator, Slot * 0.1, Slot * 0.1 + 0.05, Slot * 0.1));
+            TexCoordIndices.Append(FString::Printf(TEXT("%s%d, %d, %d"), Separator, Slot * 3 + 2, Slot * 3 + 1, Slot * 3));
+            Subsets.Append(FString::Printf(TEXT("    def GeomSubset \"S%d\" (\n        prepend apiSchemas = [\"MaterialBindingAPI\"]\n    )\n    {\n")
+                TEXT("        uniform token elementType = \"face\"\n        uniform token familyName = \"materialBind\"\n        int[] indices = [%d]\n")
+                TEXT("        rel material:binding = </Looks/M%d>\n    }\n"), Slot, Slot, Slot));
+            Materials.Append(FString::Printf(TEXT("    def Material \"M%d\"\n    {\n        token outputs:surface.connect = </Looks/M%d/Surface.outputs:surface>\n")
+                TEXT("        def Shader \"Surface\"\n        {\n            uniform token info:id = \"UsdPreviewSurface\"\n")
+                TEXT("            color3f inputs:diffuseColor = (%d, 0, 0)\n            token outputs:surface\n        }\n    }\n"), Slot, Slot, Slot));
+        }
+
+        // The texture coordinates' indices list each triangle's corners backwards, so they're read through the indices, not in order
+        TEST_EXPECT(WriteText(Root + TEXT("/Slots/slots.usda"), FString::Printf(TEXT("#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n\n")
+            TEXT("def Mesh \"Strip\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n    int[] faceVertexCounts = [%s]\n    int[] faceVertexIndices = [%s]\n")
+            TEXT("    point3f[] points = [%s]\n    texCoord2f[] primvars:st = [%s] (\n        interpolation = \"faceVarying\"\n    )\n    int[] primvars:st:indices = [%s]\n")
+            TEXT("    uniform token subdivisionScheme = \"none\"\n%s}\n\ndef Scope \"Looks\"\n{\n%s}\n"),
+            *Counts, *Corners, *Points, *TexCoords, *TexCoordIndices, *Subsets, *Materials)));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Slots/slots.usda")), EMeshImportFlags::Default, Scene, Error));
+        // Slot 0 is the mesh's own binding, which has none and no faces, and every subset's slot after it shares its coordinates
+        const int32 Strip = FindNode(Scene, TEXT("Strip"));
+        TEST_EXPECT(Strip >= 0 && Scene.Nodes[Strip].Mesh >= 0 && Scene.Nodes[Strip].Materials.Size() == NumSlots + 1);
+        if (Strip >= 0 && Scene.Nodes[Strip].Mesh >= 0)
+        {
+            // Each slot's triangle k keeps its own coordinates, read through the reversed indices with v turned: (k, 0) reads (k / 10, 0.5),
+            // (k + 1, 0) reads (k / 10 + 0.05, 1) and (k, 1) reads (k / 10, 1)
+            const FMeshData& Mesh = Scene.Meshes[Scene.Nodes[Strip].Mesh];
+            TEST_EXPECT(Mesh.SubMeshes.Size() == NumSlots);
+            int32 Matched = 0;
+            for (const FSubMesh& SubMesh : Mesh.SubMeshes)
+            {
+                float Lowest = 1.0e30f;
+                for (uint32 Corner = 0; Corner < SubMesh.IndexCount; ++Corner)
+                {
+                    Lowest = Math::Min(Lowest, Mesh.Vertices[Mesh.Indices[SubMesh.StartIndex + Corner]].Position.X);
+                }
+
+                const float Slot = Lowest;
+                for (uint32 Corner = 0; Corner < SubMesh.IndexCount; ++Corner)
+                {
+                    const FSourceVertex& Vertex = Mesh.Vertices[Mesh.Indices[SubMesh.StartIndex + Corner]];
+                    const float          U      = IsNear(Vertex.Position.X, Slot + 1.0f) ? Slot * 0.1f + 0.05f : Slot * 0.1f;
+                    const float          V      = IsNear(Vertex.Position.X, Slot) && IsNear(Vertex.Position.Y, 0.0f) ? 0.5f : 1.0f;
+                    Matched += IsNear(Vertex.TexCoord.X, U) && IsNear(Vertex.TexCoord.Y, V) ? 1 : 0;
+                }
+            }
+
+            TEST_EXPECT(Matched == NumSlots * 3);
+        }
+    }
+
     TEST_SECTION(TEXT("A USDZ package imports from its root layer, the images inside it carried in the scene as though they lay beside it"));
     {
         FImportScene  Scene;

@@ -4142,6 +4142,12 @@ private:
         TArray<const TArray<double>*> SlotDirect;
         TArray<bool>                  SlotPerCorner;
         bool                          bAnyTexCoords = false;
+
+        // Reserved, as a slot sharing an earlier one's adds that one's entries, and an array growing as it adds would copy from freed memory
+        SlotOffsets.Reserve(SlotCoordinates.Size());
+        SlotTexCoords.Reserve(SlotCoordinates.Size());
+        SlotDirect.Reserve(SlotCoordinates.Size());
+        SlotPerCorner.Reserve(SlotCoordinates.Size());
         for (int32 Slot = 0; Slot < SlotCoordinates.Size(); ++Slot)
         {
             const FUSDCoordinates& Coordinates  = SlotCoordinates[Slot];
