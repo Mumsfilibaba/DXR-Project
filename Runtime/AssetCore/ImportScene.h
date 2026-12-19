@@ -22,6 +22,8 @@ struct EMaterialTexture
         Translucency,
         /** @brief How much light passes through, refracted, as glTF's transmission texture; opacity reads it inverted */
         Transmission,
+        /** @brief A height or displacement map, its red read as the height parallax marches */
+        Height,
         Count
     };
 };

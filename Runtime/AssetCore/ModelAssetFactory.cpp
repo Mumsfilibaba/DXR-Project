@@ -112,6 +112,7 @@ static bool GetTextureUsage(const FImportMaterial& Material, EMaterialTexture::T
         case EMaterialTexture::Diffuse:  OutUsage = ETextureUsage::Color;  return true;
         case EMaterialTexture::Normal:   OutUsage = ETextureUsage::Normal; return true;
         case EMaterialTexture::Emissive: OutUsage = ETextureUsage::Color;  return true;
+        case EMaterialTexture::Height:   OutUsage = ETextureUsage::Single; return true;
         case EMaterialTexture::Translucency: OutUsage = ETextureUsage::Color; return true;
         default: break;
     }
@@ -947,9 +948,9 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             }
 
             const FAssetRef& Texture = TextureRefs[TextureIndex];
-            if (SourceTexture == EMaterialTexture::Diffuse || SourceTexture == EMaterialTexture::Normal)
+            if (SourceTexture == EMaterialTexture::Diffuse || SourceTexture == EMaterialTexture::Normal || SourceTexture == EMaterialTexture::Height)
             {
-                SourceSlots[SourceTexture] = (SourceTexture == EMaterialTexture::Diffuse) ? EMaterialTextureSlot::BaseColor : EMaterialTextureSlot::Normal;
+                SourceSlots[SourceTexture] = SourceTexture == EMaterialTexture::Diffuse ? EMaterialTextureSlot::BaseColor : SourceTexture == EMaterialTexture::Normal ? EMaterialTextureSlot::Normal : EMaterialTextureSlot::Height;
                 Material.Textures[SourceSlots[SourceTexture]] = Texture;
                 continue;
             }
@@ -979,6 +980,12 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         if (Material.Textures[EMaterialTextureSlot::Normal].IsSet())
         {
             Material.Info.MaterialFlags |= EMaterialFlags::EnableNormalMapping;
+        }
+
+        // A height map is marched at the material's default parallax scale, as a source's displacement is in its own units
+        if (Material.Textures[EMaterialTextureSlot::Height].IsSet())
+        {
+            Material.Info.MaterialFlags |= EMaterialFlags::EnableHeight;
         }
 
         // UDIM tiles under the texture field their source texture went to; textures sharing a mask slot share their tiles

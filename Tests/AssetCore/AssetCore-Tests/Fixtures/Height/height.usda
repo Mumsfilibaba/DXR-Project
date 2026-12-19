@@ -1,0 +1,99 @@
+#usda 1.0
+(
+    defaultPrim = "root"
+    doc = "Blender v5.2.1 LTS"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "root" (
+    prepend apiSchemas = ["ColorSpaceAPI"]
+    customData = {
+        dictionary Blender = {
+            bool generated = 1
+        }
+    }
+)
+{
+    uniform token colorSpace:name = "lin_rec709_scene"
+
+    def Xform "Quad"
+    {
+        custom string userProperties:blender:object_name = "Quad"
+
+        def Mesh "Quad" (
+            active = true
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform bool doubleSided = 1
+            float3[] extent = [(0, 0, 0), (1, 1, 0)]
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            rel material:binding = </root/_materials/Bumpy>
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+            texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+                interpolation = "faceVarying"
+            )
+            int[] primvars:st:indices = [0, 1, 2, 3]
+            uniform token subdivisionScheme = "none"
+            custom string userProperties:blender:data_name = "Quad"
+        }
+    }
+
+    def Scope "_materials"
+    {
+        def Material "Bumpy" (
+            prepend apiSchemas = ["ColorSpaceAPI"]
+        )
+        {
+            uniform token colorSpace:name = "lin_rec709_scene"
+            token outputs:displacement.connect = </root/_materials/Bumpy/Principled_BSDF.outputs:displacement>
+            token outputs:surface.connect = </root/_materials/Bumpy/Principled_BSDF.outputs:surface>
+            custom string userProperties:blender:data_name = "Bumpy"
+
+            def Shader "Principled_BSDF"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                float inputs:clearcoat = 0
+                float inputs:clearcoatRoughness = 0.03
+                color3f inputs:diffuseColor = (0.8, 0.8, 0.8)
+                float inputs:displacement.connect = </root/_materials/Bumpy/Image_Texture.outputs:r>
+                float inputs:ior = 1.5
+                float inputs:metallic = 0
+                float inputs:opacity = 1
+                float inputs:roughness = 0.5
+                float inputs:specular = 0.5
+                token outputs:displacement
+                token outputs:surface
+            }
+
+            def Shader "Image_Texture" (
+                prepend apiSchemas = ["ColorSpaceAPI"]
+            )
+            {
+                uniform token colorSpace:name = "srgb_rec709_display"
+                uniform token info:id = "UsdUVTexture"
+                float4 inputs:bias = (-0.005, -0.005, -0.005, 0)
+                asset inputs:file = @./textures/bumps.png@
+                float4 inputs:scale = (0.01, 0.01, 0.01, 1)
+                token inputs:sourceColorSpace = "sRGB"
+                float2 inputs:st.connect = </root/_materials/Bumpy/uvmap.outputs:result>
+                token inputs:wrapS = "repeat"
+                token inputs:wrapT = "repeat"
+                float outputs:r
+            }
+
+            def Shader "uvmap"
+            {
+                uniform token info:id = "UsdPrimvarReader_float2"
+                string inputs:varname = "st"
+                float2 outputs:result
+            }
+        }
+    }
+}
+

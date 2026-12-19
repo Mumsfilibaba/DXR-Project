@@ -5352,6 +5352,17 @@ private:
             AddWarningOnce(Scene, FString::Printf(TEXT("'%s' uses the specular workflow, which the import reads as metallic 0"), *Material.Name));
         }
 
+        // A displacement texture is the height map, its red read; another channel is read as red with a warning
+        FUSDTextureInput DisplacementTexture;
+        if (GetTextureInput(Input(TEXT("displacement")), DisplacementTexture, OutCoordinates, Material.Name))
+        {
+            Material.Textures[EMaterialTexture::Height] = AddMaterialTexture(Material, EMaterialTexture::Height, DisplacementTexture.File, true);
+            if (GetChannel(DisplacementTexture.Output) != ETextureChannel::R)
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' displaces by its texture's %s, which the import reads as red"), *Material.Name, *DisplacementTexture.Output));
+            }
+        }
+
         // A texture's scale is its emission's colour, as a routed texture's is its factor
         double Emissive[4] = {};
         FUSDTextureInput EmissiveTexture;

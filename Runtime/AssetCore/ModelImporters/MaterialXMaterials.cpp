@@ -945,6 +945,24 @@ public:
     {
     }
 
+    // A displacement shader's height, a texture's channel as the height map; a vector displacement or another channel is read as its red
+    void ConvertDisplacement(const FMaterialXElement& Displacement)
+    {
+        const FMaterialXSymbol Height = Reduce(Displacement, TEXT("displacement"));
+        if (Height.Kind == EMaterialXSymbolKind::Texture)
+        {
+            Material.Textures[EMaterialTexture::Height] = AddTexture(EMaterialTexture::Height, Height, true);
+            if (Height.NumComponents != 1 || Height.Channels[0] > 0)
+            {
+                Textures.AddWarning(FString::Printf(TEXT("'%s' displaces by more than a texture's red, which the import reads as its red"), *Material.Name));
+            }
+        }
+        else if (Height.Kind != EMaterialXSymbolKind::Unset && Height.Kind != EMaterialXSymbolKind::Constant)
+        {
+            Warn(Height, TEXT("displacement"));
+        }
+    }
+
     void Convert(const FMaterialXElement& Shader, const FMaterialXSurfaceInputs& Inputs)
     {
         const bool bGLTF = Shader.GetCategory() == TEXT("gltf_pbr");
@@ -1378,7 +1396,14 @@ bool FMaterialXMaterialConverter::Convert(const FMaterialXElement& Node, FImport
     OutMaterial.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute();
     OutCoordinates = FMaterialXCoordinates();
 
-    const FMaterialXElement* Shader = &Node;
+    const FMaterialXElement* Shader       = &Node;
+    const FMaterialXElement* Displacement = nullptr;
+    if (Node.GetCategory() == TEXT("surfacematerial"))
+    {
+        const FMaterialXElement* DisplacementInput = Node.GetInput(TEXT("displacementshader"));
+        Displacement = DisplacementInput ? DisplacementInput->GetConnectedNode() : nullptr;
+    }
+
     if (Node.GetCategory() == TEXT("surfacematerial") || Node.GetCategory() == TEXT("volumematerial"))
     {
         const FMaterialXElement* SurfaceInput = Node.GetInput(TEXT("surfaceshader"));
@@ -1396,6 +1421,11 @@ bool FMaterialXMaterialConverter::Convert(const FMaterialXElement& Node, FImport
         {
             FMaterialXSurfaceConverter Converter(Textures, OutMaterial, OutCoordinates);
             Converter.Convert(*Shader, Inputs);
+            if (Displacement)
+            {
+                Converter.ConvertDisplacement(*Displacement);
+            }
+
             return true;
         }
     }

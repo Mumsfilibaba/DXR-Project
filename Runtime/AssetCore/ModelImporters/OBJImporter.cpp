@@ -146,6 +146,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         MaterialData.Textures[EMaterialTexture::Normal]    = AddTexture(Mat.bump_texname);
         MaterialData.Textures[EMaterialTexture::AlphaMask] = AddTexture(Mat.alpha_texname);
         MaterialData.Textures[EMaterialTexture::Emissive]  = AddTexture(Mat.emissive_texname);
+        MaterialData.Textures[EMaterialTexture::Height]    = AddTexture(Mat.displacement_texname);
 
         // Ke, or white under an emissive map that has none, as Blender reads a map_Ke alone
         const bool bEmissiveMapAlone = MaterialData.Textures[EMaterialTexture::Emissive] >= 0 && Mat.emission[0] == 0.0f && Mat.emission[1] == 0.0f && Mat.emission[2] == 0.0f;

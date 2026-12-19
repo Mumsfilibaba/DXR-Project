@@ -28,6 +28,7 @@ static constexpr FFBXTextureSlot TextureSlots[] =
     { TEXT("SpecularColor"), EMaterialTexture::Specular },
     { TEXT("EmissiveColor"), EMaterialTexture::Emissive },
     { TEXT("AmbientColor"),  EMaterialTexture::AmbientOcclusion },
+    { TEXT("DisplacementColor"),  EMaterialTexture::Height },
     { TEXT("TransparentColor"),   EMaterialTexture::AlphaMask },
     { TEXT("TransparencyFactor"), EMaterialTexture::AlphaMask },
 };
