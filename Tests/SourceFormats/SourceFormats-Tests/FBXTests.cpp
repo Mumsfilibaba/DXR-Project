@@ -1100,5 +1100,210 @@ Connections:  {
         }
     }
 
+
+    TEST_SECTION(TEXT("Materials, textures and videos as Blender's FBX importer reads them, embedded images included"));
+    {
+        FJsonValue Expected;
+        TEST_EXPECT(Json::LoadFromFile(GetFBXFixturePath(TEXT("fbx_materials.json")), Expected));
+        for (int32 FileIndex = 0; FileIndex < Expected.NumMembers(); ++FileIndex)
+        {
+            const FString& File = Expected.GetMemberName(FileIndex);
+            TArray<uint8> Bytes;
+            if (!LoadBytes(Paths::GetEngineDir() + TEXT("/") + File, Bytes))
+            {
+                LOG_INFO("%s isn't on this machine, so it's skipped", *File);
+                continue;
+            }
+
+            FFBXDocument Document;
+            FFBXScene    Scene;
+            FString      Error;
+            TEST_EXPECT(Document.Read(::Move(Bytes), Error) && Scene.Read(Document, Error));
+            const FJsonValue& Reference = Expected.GetMemberValue(FileIndex);
+            int32 NumDifferent = 0;
+
+            const FJsonValue& Materials = *Reference.Find(TEXT("materials"));
+            for (int32 Index = 0; Index < Materials.Num(); ++Index)
+            {
+                const FJsonValue& Wanted   = Materials[Index];
+                const int32       Material = Scene.FindObject(Wanted.Find(TEXT("id"))->GetInt64Or(-1));
+                bool bSame = Material > 0 && Scene.GetShadingModel(Material) == Wanted.Find(TEXT("shading"))->GetStringOr(TEXT("-"));
+
+                // A Phong material's properties fall back on the Phong template as Blender's do; another's are compared where it has them
+                const bool        bPhong = bSame && Scene.GetShadingModel(Material) == TEXT("phong");
+                const FJsonValue& Values = *Wanted.Find(bPhong ? TEXT("templated") : TEXT("own"));
+                for (int32 Property = 0; bSame && Property < Values.NumMembers(); ++Property)
+                {
+                    const FFBXObject&        Object = Scene.GetObject(Material);
+                    const FString&           Name   = Values.GetMemberName(Property);
+                    const FJsonValue&        Value  = Values.GetMemberValue(Property);
+                    const FFBXPropertyValue* Found  = nullptr;
+                    if (bPhong)
+                    {
+                        Found = Scene.FindProperty(Object, *Name);
+                    }
+                    else
+                    {
+                        for (const FFBXPropertyValue& Own : Object.Properties)
+                        {
+                            Found = Own.Name == Name ? &Own : Found;
+                        }
+                    }
+
+                    if (Value.IsNull())
+                    {
+                        bSame = !Found;
+                        continue;
+                    }
+
+                    const int32 Count = Value.IsArray() ? Value.Num() : 1;
+                    bSame = Found && Found->NumValues >= Count;
+                    for (int32 Component = 0; bSame && Component < Count; ++Component)
+                    {
+                        const double Number = Value.IsArray() ? Value[Component].GetDoubleOr(1.0e300) : Value.GetDoubleOr(1.0e300);
+                        bSame = std::fabs(Scene.GetValueNumber(*Found, Component) - Number) <= 1.0e-6 * std::fmax(1.0, std::fabs(Number));
+                    }
+                }
+
+                TArray<FFBXTextureLink> Links;
+                const FJsonValue& WantedLinks = *Wanted.Find(TEXT("links"));
+                if (bSame)
+                {
+                    Scene.GetTextureLinks(Material, Links);
+                }
+
+                bSame = bSame && Links.Size() == WantedLinks.Num();
+                for (int32 Link = 0; bSame && Link < Links.Size(); ++Link)
+                {
+                    bSame = Scene.GetObject(Links[Link].Texture).Id == WantedLinks[Link][0].GetInt64Or(-1) && Links[Link].Property == WantedLinks[Link][1].GetStringOr(TEXT(""));
+                }
+
+                NumDifferent += bSame ? 0 : 1;
+            }
+
+            const FJsonValue& Textures = *Reference.Find(TEXT("textures"));
+            for (int32 Index = 0; Index < Textures.Num(); ++Index)
+            {
+                const FJsonValue& Wanted  = Textures[Index];
+                const int32       Texture = Scene.FindObject(Wanted.Find(TEXT("id"))->GetInt64Or(-1));
+                if (Texture <= 0)
+                {
+                    ++NumDifferent;
+                    continue;
+                }
+
+                const FFBXTexture Read = Scene.ReadTexture(Texture);
+                const FJsonValue* UVSet = Wanted.Find(TEXT("uvSet"));
+                bool bSame = Read.FileName == Wanted.Find(TEXT("fileName"))->GetStringOr(TEXT("-")) && Read.RelativeFileName == Wanted.Find(TEXT("relativeFileName"))->GetStringOr(TEXT("-")) &&
+                             Read.UVSet == (UVSet && UVSet->IsString() ? UVSet->GetStringOr(TEXT("")) : FString()) && Read.WrapU == Wanted.Find(TEXT("wrapU"))->GetInt64Or(-1) &&
+                             Read.WrapV == Wanted.Find(TEXT("wrapV"))->GetInt64Or(-1) && (Read.Video >= 0 ? Scene.GetObject(Read.Video).Id : 0) == Wanted.Find(TEXT("video"))->GetInt64Or(-1);
+                const double* Parts[3] = { Read.Translation, Read.Rotation, Read.Scaling };
+                const CHAR_T* Names[3] = { TEXT("translation"), TEXT("rotation"), TEXT("scaling") };
+                for (int32 Part = 0; bSame && Part < 3; ++Part)
+                {
+                    for (int32 Axis = 0; Axis < 3; ++Axis)
+                    {
+                        bSame = bSame && std::fabs(Parts[Part][Axis] - (*Wanted.Find(Names[Part]))[Axis].GetDoubleOr(1.0e300)) <= 1.0e-9;
+                    }
+                }
+
+                NumDifferent += bSame ? 0 : 1;
+            }
+
+            const FJsonValue& Videos = *Reference.Find(TEXT("videos"));
+            for (int32 Index = 0; Index < Videos.Num(); ++Index)
+            {
+                const int32 Video = Scene.FindObject(Videos[Index].Find(TEXT("id"))->GetInt64Or(-1));
+                TArray<uint8> Content;
+                FCRC32 CRC;
+                if (Video > 0)
+                {
+                    Scene.ReadVideoContent(Video, Content);
+                    CRC.Add(Content.Data(), Content.Size());
+                }
+
+                NumDifferent += Video > 0 && Content.Size() == Videos[Index].Find(TEXT("contentSize"))->GetInt64Or(-1) &&
+                                CRC.Get() == static_cast<uint32>(Videos[Index].Find(TEXT("contentCrc"))->GetInt64Or(0)) ? 0 : 1;
+            }
+
+            if (NumDifferent > 0)
+            {
+                LOG_ERROR("%s: %d materials, textures or videos differ from Blender's", *File, NumDifferent);
+            }
+
+            TEST_EXPECT(NumDifferent == 0);
+        }
+    }
+
+    TEST_SECTION(TEXT("Compound properties, layered textures, a texture's cropping, and base64 content in ASCII"));
+    {
+        static constexpr const char* Text = R"(; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+	FBXVersion: 7400
+}
+Objects:  {
+	Material: 1, "Material::Mat", "" {
+		ShadingModel: "Phong"
+		Properties70:  {
+			P: "Maya", "Compound", "", ""
+			P: "Maya|baseColor", "Color", "", "A",0.5,0.5,0.5
+			P: "Maya|metalness", "Number", "", "A",0.25
+		}
+	}
+	LayeredTexture: 2, "LayeredTexture::Stack", "" {
+		BlendModes: 0,1
+		Alphas: 1,0.5
+	}
+	Texture: 3, "Texture::Base", "" {
+		FileName: "C:/base.png"
+		RelativeFilename: "base.png"
+		Cropping: 1,2,3,4
+		Properties70:  {
+			P: "UVSet", "KString", "", "", "Second"
+			P: "WrapModeU", "enum", "", "",1
+		}
+	}
+	Texture: 4, "Texture::Detail", "" {
+	}
+	Video: 5, "Video::BaseImage", "Clip" {
+		Type: "Clip"
+		Content: , 
+"aGVsbG8gd29y", "bGQ="
+	}
+}
+Connections:  {
+	C: "OP",2,1, "Maya|baseColor"
+	C: "OO",3,2
+	C: "OO",4,2
+	C: "OO",5,3
+}
+)";
+        TArray<uint8> Bytes;
+        Bytes.Append(reinterpret_cast<const uint8*>(Text), static_cast<int32>(std::strlen(Text)));
+        FFBXDocument Document;
+        FFBXScene    Scene;
+        FString      Error;
+        TEST_EXPECT(Document.Read(::Move(Bytes), Error) && Scene.Read(Document, Error) && Scene.GetNumObjects() == 6);
+        if (Scene.GetNumObjects() == 6)
+        {
+            TArray<const FFBXPropertyValue*> Compound;
+            Scene.GetCompoundProperties(Scene.GetObject(1), FString(TEXT("Maya")), Compound);
+            TEST_EXPECT(Compound.Size() == 2 && Compound[1]->Name == TEXT("Maya|metalness") && Scene.GetShadingModel(1) == TEXT("phong"));
+
+            TArray<FFBXTextureLink> Links;
+            Scene.GetTextureLinks(1, Links);
+            const FFBXLayeredTexture Layered = Scene.ReadLayeredTexture(2);
+            TEST_EXPECT(Links.Size() == 1 && Links[0].Texture == 2 && Links[0].Property == TEXT("Maya|baseColor"));
+            TEST_EXPECT(Layered.Layers.Size() == 2 && Layered.Layers[1] == 4 && Layered.BlendModes[1] == 1 && Layered.Alphas[1] == 0.5);
+
+            const FFBXTexture Texture = Scene.ReadTexture(3);
+            TEST_EXPECT(Texture.FileName == TEXT("C:/base.png") && Texture.RelativeFileName == TEXT("base.png") && Texture.Cropping[3] == 4 && Texture.UVSet == TEXT("Second") &&
+                        Texture.WrapU == 1 && Texture.Video == 5);
+
+            TArray<uint8> Content;
+            TEST_EXPECT(Scene.ReadVideoContent(5, Content) && Content.Size() == 11 && std::memcmp(Content.Data(), "hello world", 11) == 0 && Scene.ReadVideo(5).bHasContent);
+        }
+    }
+
     TEST_END();
 }

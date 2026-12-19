@@ -202,6 +202,65 @@ struct FFBXNurbsSurface
     TArray<double> KnotsV;
 };
 
+// A texture, layered texture or procedural texture connected to a property of a material or another object
+struct FFBXTextureLink
+{
+    int32   Texture = -1;
+    FString Property;
+};
+
+// A Texture object as FbxFileTexture keeps it, its video when it has one, and how it lays on its UVs
+struct FFBXTexture
+{
+    FString FileName;
+    FString RelativeFileName;
+    FString Media;
+    FString TextureName;
+    FString UVSet;
+
+    /** @brief FbxTexture::EWrapMode: 0 repeats, 1 clamps */
+    int32 WrapU = 0;
+    int32 WrapV = 0;
+
+    /** @brief The UV transform in its parts, rotation in degrees about Z, and its pivots */
+    double Translation[3]   = { 0.0, 0.0, 0.0 };
+    double Rotation[3]      = { 0.0, 0.0, 0.0 };
+    double Scaling[3]       = { 1.0, 1.0, 1.0 };
+    double RotationPivot[3] = { 0.0, 0.0, 0.0 };
+    double ScalingPivot[3]  = { 0.0, 0.0, 0.0 };
+    bool   bSwapUV          = false;
+
+    /** @brief FbxTexture::EAlphaSource, whether colours are premultiplied, FbxTexture::EBlendMode, and the material's own colour used under it */
+    int32 AlphaSource       = 2;
+    bool  bPremultiplied    = true;
+    int32 BlendMode         = 1;
+    bool  bUseMaterial      = false;
+    bool  bUseMipMap        = false;
+
+    /** @brief Pixels cropped off its left, right, top and bottom */
+    int32 Cropping[4] = { 0, 0, 0, 0 };
+
+    /** @brief The Video object holding its image, or -1 */
+    int32 Video = -1;
+};
+
+struct FFBXVideo
+{
+    FString FileName;
+    FString RelativeFileName;
+    FString Type;
+    bool    bUseMipMap  = false;
+    bool    bHasContent = false;
+};
+
+// A LayeredTexture: its layers bottom first with each one's FbxLayeredTexture::EBlendMode and alpha
+struct FFBXLayeredTexture
+{
+    TArray<int32>  Layers;
+    TArray<int32>  BlendModes;
+    TArray<double> Alphas;
+};
+
 struct FFBXGlobalSettings
 {
     /** @brief The axes as 0 for X, 1 for Y and 2 for Z, each with a sign of 1 or -1, and the axes the file was authored with */
@@ -305,6 +364,22 @@ public:
 
     /** @brief A NurbsSurface, or version 6's Nurbs, geometry; false with the reason when its points and knots don't fit */
     bool ReadNurbsSurface(int32 Geometry, FFBXNurbsSurface& OutSurface, FString& OutError) const;
+
+    /** @brief The textures connected to an object's properties, such as a material's "DiffuseColor" or "Maya|baseColor", in file order */
+    void GetTextureLinks(int32 Object, TArray<FFBXTextureLink>& OutLinks) const;
+
+    /** @brief The properties of an object in a compound, such as "Maya" for "Maya|baseColor", its own and its template's */
+    void GetCompoundProperties(const FFBXObject& Object, const FString& Compound, TArray<const FFBXPropertyValue*>& OutProperties) const;
+
+    /** @brief A material's shading model, as its ShadingModel node gives it, lower case */
+    NODISCARD FString GetShadingModel(int32 Material) const;
+
+    NODISCARD FFBXTexture ReadTexture(int32 Texture) const;
+    NODISCARD FFBXVideo ReadVideo(int32 Video) const;
+    NODISCARD FFBXLayeredTexture ReadLayeredTexture(int32 Texture) const;
+
+    /** @brief The image a Video embeds, raw in binary files and in base64 in ASCII ones; false when it embeds none */
+    bool ReadVideoContent(int32 Video, TArray<uint8>& OutBytes) const;
 
     NODISCARD FORCEINLINE const FFBXDocument& GetDocument() const
     {

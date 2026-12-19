@@ -818,13 +818,9 @@ private:
                 return bExpectValue ? Fail(Node, Token.Line, FString(TEXT("ends its values with a comma"))) : ParseNodes(Node, Depth + 1, true);
             }
 
+            // The FBX SDK starts a video's embedded content with an empty value, "Content: ," before the base64 text
             if (Token.Type == EFBXToken::Comma)
             {
-                if (bExpectValue && Document.Nodes[Node].NumProperties == 0)
-                {
-                    return Fail(Node, Token.Line, FString(TEXT("starts its values with a comma")));
-                }
-
                 bExpectValue = true;
                 continue;
             }
