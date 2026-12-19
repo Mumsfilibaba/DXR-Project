@@ -1,6 +1,7 @@
 #pragma once
 #include "Core/Containers/Set.h"
 #include "Core/Containers/UniquePtr.h"
+#include "Core/Memory/Memory.h"
 #include "SourceFormats/Ogawa.h"
 
 #include <limits>
@@ -34,6 +35,26 @@ enum class EAlembicPropertyType : uint8
 
     /** @brief A property whose samples are arrays of any length of values of Extent elements each */
     Array    = 2,
+};
+
+// Where a geometry parameter's values apply, as its "geoScope" metadata says: once, per face, per vertex (varying and vertex) or per face
+// corner
+enum class EAlembicGeometryScope : uint8
+{
+    Constant    = 0,
+    Uniform     = 1,
+    Varying     = 2,
+    Vertex      = 3,
+    FaceVarying = 4,
+    Unknown     = 5,
+};
+
+// Which sample a time selects: the last at or before it, the first at or after it, or the nearest
+enum class EAlembicSampleSelect : uint8
+{
+    Floor = 0,
+    Ceil  = 1,
+    Near  = 2,
 };
 
 enum class EAlembicTimeSamplingType : uint8
@@ -232,6 +253,43 @@ struct FAlembicLayer
     TArray<int32> ArchiveTimeSamplings;
 };
 
+// A stored sample's key: the 16-byte hash its writer stored with it, which equal samples share, the number of bytes of its values, and
+// the data block it's read from, which the writer shares between equal samples, so either identifies the sample's contents
+struct FAlembicSampleKey
+{
+    uint8  Digest[16] = {};
+    uint64 Size       = 0;
+    int32  Layer      = 0;
+    uint64 Offset     = 0;
+};
+
+// A geometry parameter, such as UVs, normals or an arbitrary attribute: an array property of values, or a compound of ".vals" and
+// ".indices" into them, with where its values apply and how many values make an element
+struct FAlembicGeomParam
+{
+    int32                 Property    = -1;
+    int32                 Values      = -1;
+    int32                 Indices     = -1;
+    EAlembicGeometryScope Scope       = EAlembicGeometryScope::Constant;
+    uint32                ArrayExtent = 1;
+};
+
+// The data type a C++ type reads as
+template<typename ValueType>
+struct TAlembicDataType;
+
+template<> struct TAlembicDataType<bool>   { static constexpr EAlembicDataType Value = EAlembicDataType::Bool; };
+template<> struct TAlembicDataType<uint8>  { static constexpr EAlembicDataType Value = EAlembicDataType::UInt8; };
+template<> struct TAlembicDataType<int8>   { static constexpr EAlembicDataType Value = EAlembicDataType::Int8; };
+template<> struct TAlembicDataType<uint16> { static constexpr EAlembicDataType Value = EAlembicDataType::UInt16; };
+template<> struct TAlembicDataType<int16>  { static constexpr EAlembicDataType Value = EAlembicDataType::Int16; };
+template<> struct TAlembicDataType<uint32> { static constexpr EAlembicDataType Value = EAlembicDataType::UInt32; };
+template<> struct TAlembicDataType<int32>  { static constexpr EAlembicDataType Value = EAlembicDataType::Int32; };
+template<> struct TAlembicDataType<uint64> { static constexpr EAlembicDataType Value = EAlembicDataType::UInt64; };
+template<> struct TAlembicDataType<int64>  { static constexpr EAlembicDataType Value = EAlembicDataType::Int64; };
+template<> struct TAlembicDataType<float>  { static constexpr EAlembicDataType Value = EAlembicDataType::Float32; };
+template<> struct TAlembicDataType<double> { static constexpr EAlembicDataType Value = EAlembicDataType::Float64; };
+
 // The archive information Alembic's writers record in its metadata
 struct FAlembicArchiveInfo
 {
@@ -256,6 +314,16 @@ public:
     NODISCARD static uint32 GetStoredSample(const FAlembicProperty& Property, uint32 Sample);
     NODISCARD static uint32 GetNumStoredSamples(const FAlembicProperty& Property);
 
+    /** @brief The bytes of one value of a data type, 0 for strings */
+    NODISCARD static uint32 GetDataTypeSize(EAlembicDataType Type);
+
+    /** @brief A geometry parameter's scope from its "geoScope" metadata, constant when there's none */
+    NODISCARD static EAlembicGeometryScope GetGeometryScope(const FAlembicMetaData& MetaData);
+
+    /** @brief Convert Count values of one numeric data type to another, as Alembic converts them: clamped to the new type's range, a
+     *  float truncated to an integer, a value that isn't a number becoming 0 as an integer, and anything not 0 becoming 1 as a bool */
+    static void ConvertValues(const uint8* From, EAlembicDataType FromType, uint8* To, EAlembicDataType ToType, uint64 Count);
+
     FAlembicArchive();
     ~FAlembicArchive();
 
@@ -277,6 +345,57 @@ public:
     bool GetStartAndEndTime(double& OutStart, double& OutEnd) const;
 
     NODISCARD FAlembicArchiveInfo GetInfo() const;
+
+    /** @brief The sample of a scalar or array property a time selects through its time sampling, clamped to its samples */
+    NODISCARD uint32 GetSampleAt(int32 Property, double Time, EAlembicSampleSelect Select) const;
+
+    /** @brief A sample's key; samples past the last read the last, as samples are clamped everywhere below */
+    bool ReadSampleKey(int32 Property, uint32 Sample, FAlembicSampleKey& OutKey, FString& OutError) const;
+
+    /** @brief A numeric sample's values as stored, each of the property's extent of elements, and its dimensions, whose product is the
+     *  number of values: 1 for a scalar property, one per rank for an array property; false with the reason for a damaged sample */
+    bool ReadSample(int32 Property, uint32 Sample, TArray<uint8>& OutBytes, TArray<uint64>& OutDimensions, FString& OutError) const;
+
+    /** @brief A numeric sample's values converted to another numeric data type, as ConvertValues converts them */
+    bool ReadSampleAs(int32 Property, uint32 Sample, EAlembicDataType Type, TArray<uint8>& OutBytes, TArray<uint64>& OutDimensions, FString& OutError) const;
+
+    /** @brief A string or wide string sample's strings, the property's extent of them for each value, and its dimensions */
+    bool ReadStrings(int32 Property, uint32 Sample, TArray<FString>& OutStrings, TArray<uint64>& OutDimensions, FString& OutError) const;
+
+    /** @brief A property as a geometry parameter: an array property, or a compound of a ".vals" array and a ".indices" array of uint32;
+     *  false for anything else */
+    bool GetGeomParam(int32 Property, FAlembicGeomParam& OutParam) const;
+
+    /** @brief A geometry parameter's samples, the most of its values' and its indices' */
+    NODISCARD uint32 GetNumSamples(const FAlembicGeomParam& Param) const;
+
+    /** @brief A geometry parameter's values converted to Type and its indices into them, which count up from 0 for one that isn't
+     *  indexed; its values and indices each clamp the sample to their own samples */
+    bool ReadGeomParam(const FAlembicGeomParam& Param, uint32 Sample, EAlembicDataType Type, TArray<uint8>& OutValues, TArray<uint32>& OutIndices, FString& OutError) const;
+
+    /** @brief A geometry parameter's values converted to Type and expanded through its indices, one value per index, or as stored when
+     *  it isn't indexed or its indices are empty; false with the reason for an index past the values */
+    bool ReadExpandedGeomParam(const FAlembicGeomParam& Param, uint32 Sample, EAlembicDataType Type, TArray<uint8>& OutValues, FString& OutError) const;
+
+    /** @brief A numeric sample's values as ValueType, each value's extent of elements in turn */
+    template<typename ValueType>
+    bool ReadValues(int32 Property, uint32 Sample, TArray<ValueType>& OutValues, TArray<uint64>& OutDimensions, FString& OutError) const
+    {
+        TArray<uint8> Bytes;
+        OutValues.Clear();
+        if (!ReadSampleAs(Property, Sample, TAlembicDataType<ValueType>::Value, Bytes, OutDimensions, OutError))
+        {
+            return false;
+        }
+
+        OutValues.Resize(Bytes.Size() / static_cast<int32>(sizeof(ValueType)));
+        if (!Bytes.IsEmpty())
+        {
+            Memory::Memcpy(OutValues.Data(), Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+        }
+
+        return true;
+    }
 
     /** @brief The archive's metadata, its layers' joined with " , " where they share a key */
     NODISCARD FORCEINLINE const FAlembicMetaData& GetMetaData() const
@@ -350,6 +469,9 @@ private:
     bool ReadObjectHeaders(const FAlembicSource& Source, TArray<FOgawaChild>& OutGroups, TArray<FAlembicObject>& OutHeaders, FAlembicObject& InOutObject, FString& OutError);
     bool ReadPropertyHeaders(const FAlembicSource& Source, TArray<FOgawaChild>& OutGroups, TArray<FAlembicProperty>& OutHeaders, FString& OutError);
     bool Visit(const FAlembicSource& Source, FString& OutError);
+    bool FindSampleBlocks(int32 Property, uint32 Sample, FOgawaChild& OutData, FOgawaChild& OutDimensions, FString& OutError) const;
+    bool ReadDimensions(int32 Property, const FOgawaChild& Dimensions, uint64 NumValues, TArray<uint64>& OutDimensions, FString& OutError) const;
+    NODISCARD FString GetPropertyPath(int32 Property) const;
 
     TArray<FAlembicLayer>        Layers;
     TArray<FAlembicObject>       Objects;

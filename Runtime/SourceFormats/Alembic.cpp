@@ -1,5 +1,6 @@
 #include "Core/Containers/Pair.h"
 #include "Core/Containers/StringConversion.h"
+#include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "SourceFormats/Alembic.h"
@@ -1165,6 +1166,11 @@ int32 FAlembicArchive::FindObject(const FString& FullName) const
 
 int32 FAlembicArchive::FindChild(int32 Object, const FString& Name) const
 {
+    if (Object < 0 || Object >= Objects.Size())
+    {
+        return -1;
+    }
+
     for (int32 Child : Objects[Object].Children)
     {
         if (Objects[Child].Name == Name)
@@ -1178,6 +1184,11 @@ int32 FAlembicArchive::FindChild(int32 Object, const FString& Name) const
 
 int32 FAlembicArchive::FindProperty(int32 Compound, const FString& Name) const
 {
+    if (Compound < 0 || Compound >= Properties.Size())
+    {
+        return -1;
+    }
+
     for (int32 Child : Properties[Compound].Children)
     {
         if (Properties[Child].Name == Name)
@@ -1241,4 +1252,710 @@ FAlembicArchiveInfo FAlembicArchive::GetInfo() const
     }
 
     return Info;
+}
+
+// Samples. A scalar property's group holds a data block per stored sample; an array property's a data block and then a dimensions block
+// per stored sample. A data block is the sample's 16-byte key and then its values; an empty block is a sample of no values. A dimensions
+// block is a 64-bit size per rank, or empty for one rank whose size the data's size gives. Strings are written each ending in a zero
+// byte, wide strings as 32-bit code points each ending in a zero
+static constexpr uint64 KeySize = 16;
+
+uint32 FAlembicArchive::GetDataTypeSize(EAlembicDataType Type)
+{
+    switch (Type)
+    {
+        case EAlembicDataType::Bool:
+        case EAlembicDataType::UInt8:
+        case EAlembicDataType::Int8:    return 1;
+        case EAlembicDataType::UInt16:
+        case EAlembicDataType::Int16:
+        case EAlembicDataType::Float16: return 2;
+        case EAlembicDataType::UInt32:
+        case EAlembicDataType::Int32:
+        case EAlembicDataType::Float32: return 4;
+        case EAlembicDataType::UInt64:
+        case EAlembicDataType::Int64:
+        case EAlembicDataType::Float64: return 8;
+        default:                        return 0;
+    }
+}
+
+EAlembicGeometryScope FAlembicArchive::GetGeometryScope(const FAlembicMetaData& MetaData)
+{
+    const FString Scope = MetaData.Get(FString(TEXT("geoScope")));
+    if (Scope.IsEmpty() || Scope == TEXT("con"))
+    {
+        return EAlembicGeometryScope::Constant;
+    }
+
+    if (Scope == TEXT("uni"))
+    {
+        return EAlembicGeometryScope::Uniform;
+    }
+
+    if (Scope == TEXT("var"))
+    {
+        return EAlembicGeometryScope::Varying;
+    }
+
+    if (Scope == TEXT("vtx"))
+    {
+        return EAlembicGeometryScope::Vertex;
+    }
+
+    return Scope == TEXT("fvr") ? EAlembicGeometryScope::FaceVarying : EAlembicGeometryScope::Unknown;
+}
+
+// A value of any numeric type held exactly: integers as 64-bit signed or unsigned, floats as double
+struct FAlembicNumber
+{
+    enum class EKind : uint8
+    {
+        Signed,
+        Unsigned,
+        Float,
+    };
+
+    EKind  Kind     = EKind::Unsigned;
+    int64  Signed   = 0;
+    uint64 Unsigned = 0;
+    double Float    = 0.0;
+};
+
+template<typename ValueType>
+static ValueType LoadValue(const uint8* From)
+{
+    ValueType Value;
+    Memory::Memcpy(&Value, From, sizeof(ValueType));
+    return Value;
+}
+
+static FAlembicNumber LoadNumber(const uint8* From, EAlembicDataType Type)
+{
+    FAlembicNumber Number;
+    switch (Type)
+    {
+        case EAlembicDataType::Bool:    Number.Unsigned = From[0] != 0 ? 1 : 0; break;
+        case EAlembicDataType::UInt8:   Number.Unsigned = From[0]; break;
+        case EAlembicDataType::UInt16:  Number.Unsigned = LoadValue<uint16>(From); break;
+        case EAlembicDataType::UInt32:  Number.Unsigned = LoadValue<uint32>(From); break;
+        case EAlembicDataType::UInt64:  Number.Unsigned = LoadValue<uint64>(From); break;
+        case EAlembicDataType::Int8:    Number.Kind = FAlembicNumber::EKind::Signed; Number.Signed = static_cast<int8>(From[0]); break;
+        case EAlembicDataType::Int16:   Number.Kind = FAlembicNumber::EKind::Signed; Number.Signed = LoadValue<int16>(From); break;
+        case EAlembicDataType::Int32:   Number.Kind = FAlembicNumber::EKind::Signed; Number.Signed = LoadValue<int32>(From); break;
+        case EAlembicDataType::Int64:   Number.Kind = FAlembicNumber::EKind::Signed; Number.Signed = LoadValue<int64>(From); break;
+        case EAlembicDataType::Float32: Number.Kind = FAlembicNumber::EKind::Float; Number.Float = LoadValue<float>(From); break;
+        case EAlembicDataType::Float64: Number.Kind = FAlembicNumber::EKind::Float; Number.Float = LoadValue<double>(From); break;
+        default:
+        {
+            FFloat16 Half;
+            Half.Encoded = LoadValue<uint16>(From);
+            Number.Kind  = FAlembicNumber::EKind::Float;
+            Number.Float = Half.GetFloat();
+            break;
+        }
+    }
+
+    return Number;
+}
+
+template<typename IntegerType>
+static IntegerType ClampToInteger(const FAlembicNumber& Number)
+{
+    using FLimits = std::numeric_limits<IntegerType>;
+    switch (Number.Kind)
+    {
+        case FAlembicNumber::EKind::Float:
+        {
+            if (std::isnan(Number.Float))
+            {
+                return 0;
+            }
+
+            if (Number.Float <= static_cast<double>(FLimits::min()))
+            {
+                return FLimits::min();
+            }
+
+            return Number.Float >= static_cast<double>(FLimits::max()) ? FLimits::max() : static_cast<IntegerType>(Number.Float);
+        }
+
+        case FAlembicNumber::EKind::Signed:
+        {
+            if (Number.Signed < 0)
+            {
+                return (FLimits::is_signed && Number.Signed >= static_cast<int64>(FLimits::min())) ? static_cast<IntegerType>(Number.Signed) : FLimits::min();
+            }
+
+            return static_cast<uint64>(Number.Signed) > static_cast<uint64>(FLimits::max()) ? FLimits::max() : static_cast<IntegerType>(Number.Signed);
+        }
+
+        default:
+        {
+            return Number.Unsigned > static_cast<uint64>(FLimits::max()) ? FLimits::max() : static_cast<IntegerType>(Number.Unsigned);
+        }
+    }
+}
+
+static double ToDouble(const FAlembicNumber& Number)
+{
+    switch (Number.Kind)
+    {
+        case FAlembicNumber::EKind::Float:  return Number.Float;
+        case FAlembicNumber::EKind::Signed: return static_cast<double>(Number.Signed);
+        default:                            return static_cast<double>(Number.Unsigned);
+    }
+}
+
+// A double clamped to plus or minus Limit, leaving a value that isn't a number as it is
+static double ClampFloat(double Value, double Limit)
+{
+    if (std::isnan(Value))
+    {
+        return Value;
+    }
+
+    return Value < -Limit ? -Limit : (Value > Limit ? Limit : Value);
+}
+
+template<typename ValueType>
+static void StoreValue(uint8* To, ValueType Value)
+{
+    Memory::Memcpy(To, &Value, sizeof(ValueType));
+}
+
+static void StoreNumber(uint8* To, EAlembicDataType Type, const FAlembicNumber& Number)
+{
+    switch (Type)
+    {
+        case EAlembicDataType::Bool:
+        {
+            const bool bSet = Number.Kind == FAlembicNumber::EKind::Float ? (std::isnan(Number.Float) || Number.Float != 0.0) : (Number.Signed != 0 || Number.Unsigned != 0);
+            To[0] = bSet ? 1 : 0;
+            break;
+        }
+
+        case EAlembicDataType::UInt8:   StoreValue(To, ClampToInteger<uint8>(Number)); break;
+        case EAlembicDataType::Int8:    StoreValue(To, ClampToInteger<int8>(Number)); break;
+        case EAlembicDataType::UInt16:  StoreValue(To, ClampToInteger<uint16>(Number)); break;
+        case EAlembicDataType::Int16:   StoreValue(To, ClampToInteger<int16>(Number)); break;
+        case EAlembicDataType::UInt32:  StoreValue(To, ClampToInteger<uint32>(Number)); break;
+        case EAlembicDataType::Int32:   StoreValue(To, ClampToInteger<int32>(Number)); break;
+        case EAlembicDataType::UInt64:  StoreValue(To, ClampToInteger<uint64>(Number)); break;
+        case EAlembicDataType::Int64:   StoreValue(To, ClampToInteger<int64>(Number)); break;
+        case EAlembicDataType::Float32: StoreValue(To, static_cast<float>(ClampFloat(ToDouble(Number), std::numeric_limits<float>::max()))); break;
+        case EAlembicDataType::Float64: StoreValue(To, ToDouble(Number)); break;
+        default:
+        {
+            // Half's largest finite value
+            const FFloat16 Half(static_cast<float>(ClampFloat(ToDouble(Number), 65504.0)));
+            StoreValue(To, Half.Encoded);
+            break;
+        }
+    }
+}
+
+void FAlembicArchive::ConvertValues(const uint8* From, EAlembicDataType FromType, uint8* To, EAlembicDataType ToType, uint64 Count)
+{
+    const uint64 FromSize = GetDataTypeSize(FromType);
+    const uint64 ToSize   = GetDataTypeSize(ToType);
+    if (FromType == ToType)
+    {
+        Memory::Memcpy(To, From, Count * FromSize);
+        return;
+    }
+
+    for (uint64 Index = 0; Index < Count; ++Index)
+    {
+        StoreNumber(To + Index * ToSize, ToType, LoadNumber(From + Index * FromSize, FromType));
+    }
+}
+
+FString FAlembicArchive::GetPropertyPath(int32 Property) const
+{
+    FString Path = Properties[Property].Name;
+    for (int32 Parent = Properties[Property].Parent; Parent >= 0 && Properties[Parent].Parent >= 0; Parent = Properties[Parent].Parent)
+    {
+        Path = Properties[Parent].Name + TEXT("/") + Path;
+    }
+
+    return Objects[Properties[Property].Object].FullName + TEXT(":") + Path;
+}
+
+uint32 FAlembicArchive::GetSampleAt(int32 Property, double Time, EAlembicSampleSelect Select) const
+{
+    if (Property < 0 || Property >= Properties.Size())
+    {
+        return 0;
+    }
+
+    const FAlembicProperty& Header = Properties[Property];
+    if (Header.Type == EAlembicPropertyType::Compound || Header.NumSamples == 0)
+    {
+        return 0;
+    }
+
+    const FAlembicTimeSampling& Sampling = TimeSamplings[Header.TimeSampling];
+    FAlembicSampleTime          Found;
+    switch (Select)
+    {
+        case EAlembicSampleSelect::Floor: Found = Sampling.GetFloorSample(Time, Header.NumSamples); break;
+        case EAlembicSampleSelect::Ceil:  Found = Sampling.GetCeilSample(Time, Header.NumSamples); break;
+        default:                          Found = Sampling.GetNearSample(Time, Header.NumSamples); break;
+    }
+
+    return Math::Min(Found.Index, Header.NumSamples - 1);
+}
+
+bool FAlembicArchive::FindSampleBlocks(int32 Property, uint32 Sample, FOgawaChild& OutData, FOgawaChild& OutDimensions, FString& OutError) const
+{
+    if (Property < 0 || Property >= Properties.Size())
+    {
+        OutError = FString::Printf(TEXT("there's no property %d"), Property);
+        return false;
+    }
+
+    const FAlembicProperty& Header = Properties[Property];
+    if (Header.Type == EAlembicPropertyType::Compound)
+    {
+        OutError = FString::Printf(TEXT("'%s' is a compound property, which has no samples"), *GetPropertyPath(Property));
+        return false;
+    }
+
+    if (Header.NumSamples == 0)
+    {
+        OutError = FString::Printf(TEXT("'%s' has no samples"), *GetPropertyPath(Property));
+        return false;
+    }
+
+    TArray<FOgawaChild> Blocks;
+    if (!Layers[Header.Source.Layer].Archive->ReadGroup(Header.Source.Group, Blocks, OutError))
+    {
+        return false;
+    }
+
+    const bool   bArray = Header.Type == EAlembicPropertyType::Array;
+    const uint32 Stored = GetStoredSample(Header, Math::Min(Sample, Header.NumSamples - 1));
+    const uint64 First  = static_cast<uint64>(Stored) * (bArray ? 2 : 1);
+    if (First + (bArray ? 2 : 1) > static_cast<uint64>(Blocks.Size()) || !Blocks[static_cast<int32>(First)].bData || (bArray && !Blocks[static_cast<int32>(First) + 1].bData))
+    {
+        OutError = FString::Printf(TEXT("'%s' has no stored sample %u, of %d blocks"), *GetPropertyPath(Property), Stored, Blocks.Size());
+        return false;
+    }
+
+    OutData       = Blocks[static_cast<int32>(First)];
+    OutDimensions = bArray ? Blocks[static_cast<int32>(First) + 1] : FOgawaChild{ 0, true };
+    return true;
+}
+
+bool FAlembicArchive::ReadSampleKey(int32 Property, uint32 Sample, FAlembicSampleKey& OutKey, FString& OutError) const
+{
+    OutKey = FAlembicSampleKey();
+    FOgawaChild Data;
+    FOgawaChild Dimensions;
+    uint64      Size = 0;
+    if (!FindSampleBlocks(Property, Sample, Data, Dimensions, OutError) || !Layers[Properties[Property].Source.Layer].Archive->GetDataSize(Data, Size, OutError))
+    {
+        return false;
+    }
+
+    OutKey.Layer  = Properties[Property].Source.Layer;
+    OutKey.Offset = Data.Offset;
+    if (Size == 0)
+    {
+        return true;
+    }
+
+    if (Size < KeySize)
+    {
+        OutError = FString::Printf(TEXT("a sample of '%s' is %llu bytes, too few for its key"), *GetPropertyPath(Property), Size);
+        return false;
+    }
+
+    OutKey.Size = Size - KeySize;
+    return Layers[OutKey.Layer].Archive->ReadData(Data, 0, KeySize, OutKey.Digest, OutError);
+}
+
+// An array sample's dimensions: one rank of the values the data holds when none are written, else a size per rank whose product must be
+// the number of values
+bool FAlembicArchive::ReadDimensions(int32 Property, const FOgawaChild& Dimensions, uint64 NumValues, TArray<uint64>& OutDimensions, FString& OutError) const
+{
+    OutDimensions.Clear();
+    const FOgawaArchive& Archive = *Layers[Properties[Property].Source.Layer].Archive;
+    uint64               Size    = 0;
+    if (!Archive.GetDataSize(Dimensions, Size, OutError))
+    {
+        return false;
+    }
+
+    if (Size == 0)
+    {
+        OutDimensions.Add(NumValues);
+        return true;
+    }
+
+    if (Size % sizeof(uint64) != 0 || Size / sizeof(uint64) > 64)
+    {
+        OutError = FString::Printf(TEXT("a sample of '%s' has dimensions of %llu bytes, not a whole number of ranks"), *GetPropertyPath(Property), Size);
+        return false;
+    }
+
+    OutDimensions.Resize(static_cast<int32>(Size / sizeof(uint64)));
+    if (!Archive.ReadData(Dimensions, 0, Size, OutDimensions.Data(), OutError))
+    {
+        return false;
+    }
+
+    uint64 Product = 1;
+    for (uint64 Dimension : OutDimensions)
+    {
+        Product = (Dimension != 0 && Product > ~0ull / Dimension) ? ~0ull : Product * Dimension;
+    }
+
+    if (Product != NumValues)
+    {
+        OutError = FString::Printf(TEXT("a sample of '%s' has dimensions of %llu values but holds %llu"), *GetPropertyPath(Property), Product, NumValues);
+        return false;
+    }
+
+    return true;
+}
+
+bool FAlembicArchive::ReadSample(int32 Property, uint32 Sample, TArray<uint8>& OutBytes, TArray<uint64>& OutDimensions, FString& OutError) const
+{
+    OutBytes.Clear();
+    OutDimensions.Clear();
+    FOgawaChild Data;
+    FOgawaChild Dimensions;
+    if (!FindSampleBlocks(Property, Sample, Data, Dimensions, OutError))
+    {
+        return false;
+    }
+
+    const FAlembicProperty& Header    = Properties[Property];
+    const uint64            ValueSize = static_cast<uint64>(GetDataTypeSize(Header.DataType)) * Header.Extent;
+    if (ValueSize == 0)
+    {
+        OutError = Header.Extent == 0 ? FString::Printf(TEXT("'%s' has an extent of 0"), *GetPropertyPath(Property)) : FString::Printf(TEXT("'%s' holds strings, which ReadStrings reads"), *GetPropertyPath(Property));
+        return false;
+    }
+
+    const FOgawaArchive& Archive = *Layers[Header.Source.Layer].Archive;
+    uint64               Size    = 0;
+    if (!Archive.GetDataSize(Data, Size, OutError))
+    {
+        return false;
+    }
+
+    const bool bScalar = Header.Type == EAlembicPropertyType::Scalar;
+    if (Size == 0 && !bScalar)
+    {
+        return ReadDimensions(Property, Dimensions, 0, OutDimensions, OutError);
+    }
+
+    if (Size < KeySize || (bScalar && Size != ValueSize + KeySize) || (Size - KeySize) % ValueSize != 0)
+    {
+        OutError = FString::Printf(TEXT("a sample of '%s' is %llu bytes, not its key and whole values of %llu bytes%s"), *GetPropertyPath(Property), Size, ValueSize, bScalar ? TEXT(", one for a scalar") : TEXT(""));
+        return false;
+    }
+
+    const uint64 Bytes = Size - KeySize;
+    if (Bytes > static_cast<uint64>(std::numeric_limits<int32>::max()))
+    {
+        OutError = FString::Printf(TEXT("a sample of '%s' is %llu bytes, more than can be read at once"), *GetPropertyPath(Property), Bytes);
+        return false;
+    }
+
+    if (bScalar)
+    {
+        OutDimensions.Add(1);
+    }
+    else if (!ReadDimensions(Property, Dimensions, Bytes / ValueSize, OutDimensions, OutError))
+    {
+        return false;
+    }
+
+    OutBytes.Resize(static_cast<int32>(Bytes));
+    return Archive.ReadData(Data, KeySize, Bytes, OutBytes.Data(), OutError);
+}
+
+bool FAlembicArchive::ReadSampleAs(int32 Property, uint32 Sample, EAlembicDataType Type, TArray<uint8>& OutBytes, TArray<uint64>& OutDimensions, FString& OutError) const
+{
+    if (GetDataTypeSize(Type) == 0)
+    {
+        OutError = FString(TEXT("samples can't be converted to strings"));
+        return false;
+    }
+
+    TArray<uint8> Stored;
+    if (!ReadSample(Property, Sample, Stored, OutDimensions, OutError))
+    {
+        return false;
+    }
+
+    const EAlembicDataType StoredType = Properties[Property].DataType;
+    if (StoredType == Type)
+    {
+        OutBytes = ::Move(Stored);
+        return true;
+    }
+
+    const uint64 Count = static_cast<uint64>(Stored.Size()) / GetDataTypeSize(StoredType);
+    const uint64 Size  = Count * GetDataTypeSize(Type);
+    if (Size > static_cast<uint64>(std::numeric_limits<int32>::max()))
+    {
+        OutError = FString::Printf(TEXT("a sample of '%s' is %llu bytes converted, more than can be read at once"), *GetPropertyPath(Property), Size);
+        return false;
+    }
+
+    OutBytes.Resize(static_cast<int32>(Size));
+    ConvertValues(Stored.Data(), StoredType, OutBytes.Data(), Type, Count);
+    return true;
+}
+
+// A code point added to a string, as UTF-8 for narrow strings and UTF-16 for wide ones
+static void AppendCodePoint(FString& String, uint32 CodePoint)
+{
+    if constexpr (sizeof(CHAR_T) == 1)
+    {
+        if (CodePoint < 0x80)
+        {
+            String.Append(static_cast<CHAR_T>(CodePoint));
+        }
+        else if (CodePoint < 0x800)
+        {
+            String.Append(static_cast<CHAR_T>(0xC0 | (CodePoint >> 6)));
+            String.Append(static_cast<CHAR_T>(0x80 | (CodePoint & 0x3F)));
+        }
+        else if (CodePoint < 0x10000)
+        {
+            String.Append(static_cast<CHAR_T>(0xE0 | (CodePoint >> 12)));
+            String.Append(static_cast<CHAR_T>(0x80 | ((CodePoint >> 6) & 0x3F)));
+            String.Append(static_cast<CHAR_T>(0x80 | (CodePoint & 0x3F)));
+        }
+        else
+        {
+            String.Append(static_cast<CHAR_T>(0xF0 | (CodePoint >> 18)));
+            String.Append(static_cast<CHAR_T>(0x80 | ((CodePoint >> 12) & 0x3F)));
+            String.Append(static_cast<CHAR_T>(0x80 | ((CodePoint >> 6) & 0x3F)));
+            String.Append(static_cast<CHAR_T>(0x80 | (CodePoint & 0x3F)));
+        }
+    }
+    else if (CodePoint < 0x10000)
+    {
+        String.Append(static_cast<CHAR_T>(CodePoint));
+    }
+    else
+    {
+        String.Append(static_cast<CHAR_T>(0xD800 + ((CodePoint - 0x10000) >> 10)));
+        String.Append(static_cast<CHAR_T>(0xDC00 + ((CodePoint - 0x10000) & 0x3FF)));
+    }
+}
+
+bool FAlembicArchive::ReadStrings(int32 Property, uint32 Sample, TArray<FString>& OutStrings, TArray<uint64>& OutDimensions, FString& OutError) const
+{
+    OutStrings.Clear();
+    OutDimensions.Clear();
+    FOgawaChild Data;
+    FOgawaChild Dimensions;
+    if (!FindSampleBlocks(Property, Sample, Data, Dimensions, OutError))
+    {
+        return false;
+    }
+
+    const FAlembicProperty& Header = Properties[Property];
+    const bool              bWide  = Header.DataType == EAlembicDataType::WideString;
+    if (Header.DataType != EAlembicDataType::String && !bWide)
+    {
+        OutError = FString::Printf(TEXT("'%s' doesn't hold strings"), *GetPropertyPath(Property));
+        return false;
+    }
+
+    const FOgawaArchive& Archive = *Layers[Header.Source.Layer].Archive;
+    uint64               Size    = 0;
+    TArray<uint8>        Bytes;
+    if (!Archive.GetDataSize(Data, Size, OutError))
+    {
+        return false;
+    }
+
+    if (Size != 0 && (Size < KeySize || Size - KeySize > static_cast<uint64>(std::numeric_limits<int32>::max())))
+    {
+        OutError = FString::Printf(TEXT("a sample of '%s' is %llu bytes, not its key and strings"), *GetPropertyPath(Property), Size);
+        return false;
+    }
+
+    if (Size > KeySize)
+    {
+        Bytes.Resize(static_cast<int32>(Size - KeySize));
+        if (!Archive.ReadData(Data, KeySize, Size - KeySize, Bytes.Data(), OutError))
+        {
+            return false;
+        }
+    }
+
+    // Every string ends in a zero, so the last byte or code point must be one
+    const int32 UnitSize = bWide ? 4 : 1;
+    if (Bytes.Size() % UnitSize != 0 || (!Bytes.IsEmpty() && (bWide ? LoadValue<uint32>(Bytes.Data() + Bytes.Size() - 4) : Bytes.Last()) != 0))
+    {
+        OutError = FString::Printf(TEXT("a sample of '%s' doesn't end its last string"), *GetPropertyPath(Property));
+        return false;
+    }
+
+    int32 Start = 0;
+    for (int32 Offset = 0; Offset < Bytes.Size(); Offset += UnitSize)
+    {
+        const uint32 Unit = bWide ? LoadValue<uint32>(Bytes.Data() + Offset) : Bytes[Offset];
+        if (Unit != 0)
+        {
+            continue;
+        }
+
+        FString& String = OutStrings.Emplace();
+        if (bWide)
+        {
+            for (int32 Code = Start; Code < Offset; Code += 4)
+            {
+                AppendCodePoint(String, LoadValue<uint32>(Bytes.Data() + Code));
+            }
+        }
+        else
+        {
+            String = ToString(Bytes.Data() + Start, static_cast<uint64>(Offset - Start));
+        }
+
+        Start = Offset + UnitSize;
+    }
+
+    // Each value is the property's extent of strings
+    const uint64 Extent = Math::Max<uint64>(Header.Extent, 1);
+    if (static_cast<uint64>(OutStrings.Size()) % Extent != 0)
+    {
+        OutError = FString::Printf(TEXT("a sample of '%s' holds %d strings, not whole values of %llu"), *GetPropertyPath(Property), OutStrings.Size(), Extent);
+        return false;
+    }
+
+    if (Header.Type == EAlembicPropertyType::Scalar)
+    {
+        if (static_cast<uint64>(OutStrings.Size()) != Extent)
+        {
+            OutError = FString::Printf(TEXT("a sample of '%s' holds %d strings where its value has %llu"), *GetPropertyPath(Property), OutStrings.Size(), Extent);
+            return false;
+        }
+
+        OutDimensions.Add(1);
+        return true;
+    }
+
+    return ReadDimensions(Property, Dimensions, static_cast<uint64>(OutStrings.Size()) / Extent, OutDimensions, OutError);
+}
+
+bool FAlembicArchive::GetGeomParam(int32 Property, FAlembicGeomParam& OutParam) const
+{
+    OutParam = FAlembicGeomParam();
+    if (Property < 0 || Property >= Properties.Size())
+    {
+        return false;
+    }
+
+    const FAlembicProperty& Header = Properties[Property];
+    if (Header.Type == EAlembicPropertyType::Array)
+    {
+        OutParam.Values = Property;
+    }
+    else if (Header.Type == EAlembicPropertyType::Compound)
+    {
+        // An indexed parameter needs both, the indices as uint32, as Alembic reads them
+        const int32 Values  = FindProperty(Property, FString(TEXT(".vals")));
+        const int32 Indices = FindProperty(Property, FString(TEXT(".indices")));
+        if (Values < 0 || Indices < 0 || Properties[Values].Type != EAlembicPropertyType::Array || Properties[Indices].Type != EAlembicPropertyType::Array ||
+            Properties[Indices].DataType != EAlembicDataType::UInt32 || Properties[Indices].Extent != 1)
+        {
+            return false;
+        }
+
+        OutParam.Values  = Values;
+        OutParam.Indices = Indices;
+    }
+    else
+    {
+        return false;
+    }
+
+    OutParam.Property = Property;
+    OutParam.Scope    = GetGeometryScope(Properties[OutParam.Values].MetaData);
+
+    const FString ArrayExtent = Properties[OutParam.Values].MetaData.Get(FString(TEXT("arrayExtent")));
+    OutParam.ArrayExtent = ArrayExtent.IsEmpty() ? 1 : static_cast<uint32>(std::strtoul(StringCast<ANSICHAR>(*ArrayExtent).Get(), nullptr, 10));
+    return true;
+}
+
+uint32 FAlembicArchive::GetNumSamples(const FAlembicGeomParam& Param) const
+{
+    const uint32 Values = Param.Values >= 0 ? Properties[Param.Values].NumSamples : 0;
+    return Param.Indices >= 0 ? Math::Max(Values, Properties[Param.Indices].NumSamples) : Values;
+}
+
+bool FAlembicArchive::ReadGeomParam(const FAlembicGeomParam& Param, uint32 Sample, EAlembicDataType Type, TArray<uint8>& OutValues, TArray<uint32>& OutIndices, FString& OutError) const
+{
+    OutIndices.Clear();
+    TArray<uint64> Dimensions;
+    if (Param.Values < 0 || !ReadSampleAs(Param.Values, Sample, Type, OutValues, Dimensions, OutError))
+    {
+        OutError = Param.Values < 0 ? FString(TEXT("the geometry parameter has no values")) : OutError;
+        return false;
+    }
+
+    if (Param.Indices >= 0)
+    {
+        return ReadValues(Param.Indices, Sample, OutIndices, Dimensions, OutError);
+    }
+
+    const uint64 Count = static_cast<uint64>(OutValues.Size()) / (static_cast<uint64>(GetDataTypeSize(Type)) * Math::Max<uint64>(Properties[Param.Values].Extent, 1));
+    OutIndices.Resize(static_cast<int32>(Count));
+    for (int32 Index = 0; Index < OutIndices.Size(); ++Index)
+    {
+        OutIndices[Index] = static_cast<uint32>(Index);
+    }
+
+    return true;
+}
+
+bool FAlembicArchive::ReadExpandedGeomParam(const FAlembicGeomParam& Param, uint32 Sample, EAlembicDataType Type, TArray<uint8>& OutValues, FString& OutError) const
+{
+    TArray<uint8>  Values;
+    TArray<uint32> Indices;
+    if (!ReadGeomParam(Param, Sample, Type, Values, Indices, OutError))
+    {
+        return false;
+    }
+
+    if (Param.Indices < 0 || Indices.IsEmpty())
+    {
+        OutValues = ::Move(Values);
+        return true;
+    }
+
+    const uint64 ValueSize = static_cast<uint64>(GetDataTypeSize(Type)) * Math::Max<uint64>(Properties[Param.Values].Extent, 1);
+    const uint64 Count     = static_cast<uint64>(Values.Size()) / ValueSize;
+    if (static_cast<uint64>(Indices.Size()) * ValueSize > static_cast<uint64>(std::numeric_limits<int32>::max()))
+    {
+        OutError = FString::Printf(TEXT("'%s' expands to more than can be read at once"), *GetPropertyPath(Param.Property));
+        return false;
+    }
+
+    OutValues.Resize(static_cast<int32>(static_cast<uint64>(Indices.Size()) * ValueSize));
+    for (int32 Index = 0; Index < Indices.Size(); ++Index)
+    {
+        if (Indices[Index] >= Count)
+        {
+            OutError = FString::Printf(TEXT("'%s' has index %u at %d, past its %llu values"), *GetPropertyPath(Param.Property), Indices[Index], Index, Count);
+            OutValues.Clear();
+            return false;
+        }
+
+        Memory::Memcpy(OutValues.Data() + static_cast<uint64>(Index) * ValueSize, Values.Data() + static_cast<uint64>(Indices[Index]) * ValueSize, ValueSize);
+    }
+
+    return true;
 }

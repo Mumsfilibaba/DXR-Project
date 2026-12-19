@@ -629,6 +629,13 @@ struct FTestProperty
     uint32                SizeHint        = 0;
     bool                  bNoGroup        = false;
     TArray<FTestProperty> Children;
+
+    /** @brief The first and last changed samples, written when not negative */
+    int32 FirstChanged = -1;
+    int32 LastChanged  = -1;
+
+    /** @brief The data blocks of a scalar or array property's group, keys included */
+    TArray<TArray<uint8>> Blocks;
 };
 
 struct FTestObject
@@ -683,7 +690,13 @@ static uint64 WriteCompound(TArray<uint8>& Bytes, const TArray<FTestProperty>& P
     {
         if (!Property.bNoGroup)
         {
-            Entries.Add(Property.Type == EAlembicPropertyType::Compound ? WriteCompound(Bytes, Property.Children) : AppendGroup(Bytes, {}));
+            TArray<uint64> Blocks;
+            for (const TArray<uint8>& Block : Property.Blocks)
+            {
+                Blocks.Add(AppendData(Bytes, Block));
+            }
+
+            Entries.Add(Property.Type == EAlembicPropertyType::Compound ? WriteCompound(Bytes, Property.Children) : AppendGroup(Bytes, Blocks));
         }
     }
 
@@ -694,13 +707,19 @@ static uint64 WriteCompound(TArray<uint8>& Bytes, const TArray<FTestProperty>& P
         uint32       Info  = static_cast<uint32>(Property.Type) | (Property.SizeHint << 2) | (Index << 20);
         if (Property.Type != EAlembicPropertyType::Compound)
         {
-            Info |= (Property.DataType << 4) | (static_cast<uint32>(Property.Extent) << 12) | (Property.TimeSampling != 0 ? 0x100 : 0);
+            Info |= (Property.DataType << 4) | (static_cast<uint32>(Property.Extent) << 12) | (Property.TimeSampling != 0 ? 0x100 : 0) | (Property.FirstChanged >= 0 ? 0x200 : 0);
         }
 
         AppendUInt32(Headers, Info);
         if (Property.Type != EAlembicPropertyType::Compound)
         {
             AppendSized(Headers, Property.NumSamples, Property.SizeHint);
+            if (Property.FirstChanged >= 0)
+            {
+                AppendSized(Headers, static_cast<uint32>(Property.FirstChanged), Property.SizeHint);
+                AppendSized(Headers, static_cast<uint32>(Property.LastChanged), Property.SizeHint);
+            }
+
             if (Property.TimeSampling != 0)
             {
                 AppendSized(Headers, Property.TimeSampling, Property.SizeHint);
@@ -1272,6 +1291,522 @@ bool AlembicArchive_Test()
         Twice.Top.Children[0].Properties.Add(MakeProperty(TEXT("p"), EAlembicPropertyType::Array));
         TEST_EXPECT(OpenArchive(Root + TEXT("/twice"), Twice, Archive, Error) && Archive.GetWarnings().Size() == 2 && GetChildNames(Archive, 0) == TArray<FString>({ TEXT("x") }));
         TEST_EXPECT(Archive.FindObject(TEXT("/x")) >= 0 && Archive.GetObjectAt(Archive.FindObject(TEXT("/x"))).MetaData.Get(TEXT("second")).IsEmpty());
+    }
+
+    File::DeleteDirectoryTree(Root);
+    TEST_END();
+}
+
+// Samples checked against Blender's exports in two ways: the values Blender was given (the cube's corners, faces and custom properties,
+// flat normals, the sphere's counts, and transforms of a cube moving out and back whose repeats the writer shares), and every stored
+// sample as write_alembic_fixtures.py reads it. Strings, ranks, conversions, geometry parameters and damaged samples are built here
+
+static bool MatchesSamples(const FAlembicArchive& Archive, int32 Compound, const FJsonValue& Expected, FString& OutDifference)
+{
+    const FAlembicProperty& Parent = Archive.GetProperty(Compound);
+    for (int32 Index = 0; Index < Expected.Num() && Index < Parent.Children.Size(); ++Index)
+    {
+        const int32             PropertyIndex = Parent.Children[Index];
+        const FAlembicProperty& Property      = Archive.GetProperty(PropertyIndex);
+        const FJsonValue&       Wanted        = Expected[Index];
+        if (Property.Type == EAlembicPropertyType::Compound)
+        {
+            if (!MatchesSamples(Archive, PropertyIndex, *Wanted.Find(TEXT("properties")), OutDifference))
+            {
+                return false;
+            }
+
+            continue;
+        }
+
+        const FJsonValue& Stored = *Wanted.Find(TEXT("stored"));
+        if (FAlembicArchive::GetNumStoredSamples(Property) != static_cast<uint32>(Stored.Num()))
+        {
+            OutDifference = FString::Printf(TEXT("'%s' stores %u samples where %d are expected"), *Property.Name, FAlembicArchive::GetNumStoredSamples(Property), Stored.Num());
+            return false;
+        }
+
+        const bool bStrings = Property.DataType == EAlembicDataType::String || Property.DataType == EAlembicDataType::WideString;
+        for (uint32 Sample = 0; Sample < Property.NumSamples; ++Sample)
+        {
+            const FJsonValue& Block = Stored[static_cast<int32>(FAlembicArchive::GetStoredSample(Property, Sample))];
+            const uint64      Size  = static_cast<uint64>(Block.Find(TEXT("size"))->GetInt64Or(-1));
+            FAlembicSampleKey Key;
+            FString           Error;
+            TArray<uint64>    Dimensions;
+            bool bMatches = Archive.ReadSampleKey(PropertyIndex, Sample, Key, Error) && Key.Offset == static_cast<uint64>(Block.Find(TEXT("offset"))->GetInt64Or(-1)) &&
+                            Key.Size == (Size >= 16 ? Size - 16 : 0) && (Size < 16 || ToHex(Key.Digest, 16) == Block.Find(TEXT("key"))->GetStringOr(TEXT("")));
+
+            uint64 NumValues = 0;
+            if (bStrings)
+            {
+                TArray<FString>   Strings;
+                const FJsonValue& WantedStrings = *Block.Find(TEXT("strings"));
+                bMatches = bMatches && Archive.ReadStrings(PropertyIndex, Sample, Strings, Dimensions, Error) && Strings.Size() == WantedStrings.Num();
+                for (int32 String = 0; bMatches && String < Strings.Size(); ++String)
+                {
+                    bMatches = Strings[String] == WantedStrings[String].GetStringOr(TEXT("\x01"));
+                }
+
+                NumValues = static_cast<uint64>(Strings.Size()) / Math::Max<uint64>(Property.Extent, 1);
+            }
+            else
+            {
+                TArray<uint8> Bytes;
+                bMatches  = bMatches && Archive.ReadSample(PropertyIndex, Sample, Bytes, Dimensions, Error) && ComputeCRC32(Bytes) == static_cast<uint32>(Block.Find(TEXT("crc"))->GetInt64Or(-1));
+                NumValues = static_cast<uint64>(Bytes.Size()) / (FAlembicArchive::GetDataTypeSize(Property.DataType) * Math::Max<uint64>(Property.Extent, 1));
+            }
+
+            // Dimensions as written, or one rank of the values when none are
+            const FJsonValue* WantedDimensions = Block.Find(TEXT("dims"));
+            if (bMatches && Property.Type == EAlembicPropertyType::Array && WantedDimensions->Num() > 0)
+            {
+                bMatches = Dimensions.Size() == WantedDimensions->Num();
+                for (int32 Rank = 0; bMatches && Rank < Dimensions.Size(); ++Rank)
+                {
+                    bMatches = Dimensions[Rank] == static_cast<uint64>((*WantedDimensions)[Rank].GetInt64Or(-1));
+                }
+            }
+            else if (bMatches)
+            {
+                bMatches = Dimensions.Size() == 1 && Dimensions[0] == (Property.Type == EAlembicPropertyType::Scalar ? 1 : NumValues);
+            }
+
+            if (!bMatches)
+            {
+                OutDifference = FString::Printf(TEXT("sample %u of '%s' differs (%s)"), Sample, *Property.Name, *Error);
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+static bool MatchesObjectSamples(const FAlembicArchive& Archive, int32 ObjectIndex, const FJsonValue& Expected, FString& OutDifference)
+{
+    const FAlembicObject& Object = Archive.GetObjectAt(ObjectIndex);
+    if (!MatchesSamples(Archive, Object.Properties, *Expected.Find(TEXT("properties")), OutDifference))
+    {
+        return false;
+    }
+
+    const FJsonValue& Children = *Expected.Find(TEXT("children"));
+    for (int32 Index = 0; Index < Children.Num() && Index < Object.Children.Size(); ++Index)
+    {
+        if (!MatchesObjectSamples(Archive, Object.Children[Index], Children[Index], OutDifference))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// A data block of a sample: a key of KeyByte repeated, then the values
+static TArray<uint8> MakeBlock(uint8 KeyByte, const TArray<uint8>& Values)
+{
+    TArray<uint8> Block;
+    for (int32 Byte = 0; Byte < 16; ++Byte)
+    {
+        Block.Add(KeyByte);
+    }
+
+    Block.Append(Values);
+    return Block;
+}
+
+template<typename ValueType>
+static TArray<uint8> ToBytes(const TArray<ValueType>& Values)
+{
+    TArray<uint8> Bytes;
+    Bytes.Resize(Values.Size() * static_cast<int32>(sizeof(ValueType)));
+    if (!Values.IsEmpty())
+    {
+        Memory::Memcpy(Bytes.Data(), Values.Data(), static_cast<uint64>(Bytes.Size()));
+    }
+
+    return Bytes;
+}
+
+static FTestProperty MakeSampled(const FString& Name, EAlembicPropertyType Type, EAlembicDataType DataType, uint8 Extent, uint32 NumSamples, TArray<TArray<uint8>> Blocks, const FString& MetaData = FString())
+{
+    FTestProperty Property = MakeProperty(Name, Type, MetaData, NumSamples);
+    Property.DataType = static_cast<uint32>(DataType);
+    Property.Extent   = Extent;
+    Property.Blocks   = ::Move(Blocks);
+    return Property;
+}
+
+template<typename ValueType>
+static TArray<ValueType> Convert(const TArray<uint8>& From, EAlembicDataType FromType)
+{
+    const uint64      Count = static_cast<uint64>(From.Size()) / FAlembicArchive::GetDataTypeSize(FromType);
+    TArray<ValueType> Values;
+    Values.Resize(static_cast<int32>(Count));
+    FAlembicArchive::ConvertValues(From.Data(), FromType, reinterpret_cast<uint8*>(Values.Data()), TAlembicDataType<ValueType>::Value, Count);
+    return Values;
+}
+
+static int32 FindChildProperty(const FAlembicArchive& Archive, int32 Compound, std::initializer_list<const CHAR_T*> Names)
+{
+    int32 Found = Compound;
+    for (const CHAR_T* Name : Names)
+    {
+        Found = Found >= 0 ? Archive.FindProperty(Found, Name) : -1;
+    }
+
+    return Found;
+}
+
+bool AlembicSamples_Test()
+{
+    TEST_BEGIN();
+
+    const FString Root = File::MakeAbsolute(TEXT("AlembicSamplesTests.Scratch"));
+    File::DeleteDirectoryTree(Root);
+
+    TEST_SECTION(TEXT("Every stored sample of Blender's exports as write_alembic_fixtures.py reads it: keys, data blocks, values, strings and dimensions"));
+    {
+        const CHAR_T* const Names[] = { TEXT("blender_scene"), TEXT("blender_subframes"), TEXT("blender_still"), TEXT("blender_return") };
+        for (const CHAR_T* Name : Names)
+        {
+            FJsonValue      Expected;
+            FAlembicArchive Archive;
+            FString         Error;
+            FString         Difference;
+            TEST_EXPECT(Json::LoadFromFile(GetAlembicFixturePath(FString(Name) + TEXT(".json")), Expected) && Archive.Open(GetAlembicFixturePath(FString(Name) + TEXT(".abc")), Error));
+            TEST_EXPECT(MatchesReading(Archive, *Expected.Find(TEXT("alembic")), Difference) && MatchesObjectSamples(Archive, 0, *Expected.Find(TEXT("alembic"))->Find(TEXT("top")), Difference));
+            if (!Error.IsEmpty() || !Difference.IsEmpty())
+            {
+                LOG_ERROR("%s: %s%s", Name, *Error, *Difference);
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("Blender's exports against the values Blender was given: the cube's corners, faces, UVs, normals and custom properties, the sphere's counts, and the cube's path"));
+    {
+        FAlembicArchive Archive;
+        FString         Error;
+        TArray<uint64>  Dimensions;
+        TEST_EXPECT(Archive.Open(GetAlembicFixturePath(TEXT("blender_scene.abc")), Error));
+
+        // The default cube: eight corners at plus or minus 1 and six quads
+        const int32    Shape = Archive.FindObject(TEXT("/Cube/Cube"));
+        const int32    Geom  = Shape >= 0 ? Archive.FindProperty(Archive.GetObjectAt(Shape).Properties, TEXT(".geom")) : -1;
+        TArray<float>  Points;
+        TArray<int32>  Counts;
+        TArray<int32>  Indices;
+        TEST_EXPECT(Geom >= 0 && Archive.ReadValues(Archive.FindProperty(Geom, TEXT("P")), 0, Points, Dimensions, Error) && Points.Size() == 24 && Dimensions == TArray<uint64>({ 8 }));
+        bool bCorners = Points.Size() == 24;
+        for (int32 Index = 0; bCorners && Index < Points.Size(); ++Index)
+        {
+            bCorners = std::fabs(std::fabs(Points[Index]) - 1.0f) < 1.0e-6f;
+        }
+
+        TEST_EXPECT(bCorners && Archive.ReadValues(Archive.FindProperty(Geom, TEXT(".faceCounts")), 0, Counts, Dimensions, Error) && Counts == TArray<int32>({ 4, 4, 4, 4, 4, 4 }));
+        TEST_EXPECT(Geom >= 0 && Archive.ReadValues(Archive.FindProperty(Geom, TEXT(".faceIndices")), 0, Indices, Dimensions, Error) && Indices.Size() == 24);
+        bool bInRange = true;
+        for (int32 Index : Indices)
+        {
+            bInRange = bInRange && Index >= 0 && Index < 8;
+        }
+
+        TEST_EXPECT(bInRange);
+
+        // Face-varying normals, not indexed, each along an axis; UVs indexed, one index a corner
+        FAlembicGeomParam Normals;
+        FAlembicGeomParam UVs;
+        TArray<uint8>     Values;
+        TArray<uint32>    UVIndices;
+        TEST_EXPECT(Geom >= 0 && Archive.GetGeomParam(Archive.FindProperty(Geom, TEXT("N")), Normals) && Normals.Indices < 0 && Normals.Scope == EAlembicGeometryScope::FaceVarying);
+        TEST_EXPECT(Archive.ReadExpandedGeomParam(Normals, 0, EAlembicDataType::Float32, Values, Error) && Values.Size() == 24 * 3 * 4);
+        TArray<float> NormalValues = Convert<float>(Values, EAlembicDataType::Float32);
+        bool bAxes = NormalValues.Size() == 72;
+        for (int32 Index = 0; bAxes && Index < 24; ++Index)
+        {
+            const float X = std::fabs(NormalValues[Index * 3]);
+            const float Y = std::fabs(NormalValues[Index * 3 + 1]);
+            const float Z = std::fabs(NormalValues[Index * 3 + 2]);
+            bAxes = std::fabs(X + Y + Z - 1.0f) < 1.0e-6f && std::fabs(X * Y + Y * Z + Z * X) < 1.0e-6f;
+        }
+
+        TEST_EXPECT(bAxes);
+        TEST_EXPECT(Geom >= 0 && Archive.GetGeomParam(Archive.FindProperty(Geom, TEXT("uv")), UVs) && UVs.Indices >= 0 && UVs.Scope == EAlembicGeometryScope::FaceVarying && UVs.ArrayExtent == 1);
+        TEST_EXPECT(Archive.ReadGeomParam(UVs, 0, EAlembicDataType::Float32, Values, UVIndices, Error) && UVIndices.Size() == 24 && Values.Size() < 24 * 2 * 4);
+        TEST_EXPECT(Archive.ReadExpandedGeomParam(UVs, 0, EAlembicDataType::Float64, Values, Error) && Values.Size() == 24 * 2 * 8 && Archive.GetNumSamples(UVs) == 1);
+
+        // The sphere of 8 segments and 6 rings: 42 points, 16 triangles at the poles and 32 quads
+        const int32 Sphere = Archive.FindObject(TEXT("/Cube/Sphere/Sphere"));
+        const int32 SphereGeom = Sphere >= 0 ? Archive.FindProperty(Archive.GetObjectAt(Sphere).Properties, TEXT(".geom")) : -1;
+        TEST_EXPECT(SphereGeom >= 0 && Archive.ReadValues(Archive.FindProperty(SphereGeom, TEXT("P")), 0, Points, Dimensions, Error) && Points.Size() == 42 * 3);
+        TEST_EXPECT(SphereGeom >= 0 && Archive.ReadValues(Archive.FindProperty(SphereGeom, TEXT(".faceCounts")), 0, Counts, Dimensions, Error) && Counts.Size() == 48);
+        int32 Triangles = 0;
+        for (int32 Count : Counts)
+        {
+            Triangles += Count == 3 ? 1 : 0;
+        }
+
+        TEST_EXPECT(Triangles == 16);
+
+        // Custom properties: 2.5, 7, "box" and (1, 2, 3); visibility as 1, visible
+        const int32 User = FindChildProperty(Archive, Archive.GetObjectAt(Archive.FindObject(TEXT("/Cube"))).Properties, { TEXT(".xform"), TEXT(".userProperties") });
+        TArray<double>  Doubles;
+        TArray<int32>   Ints;
+        TArray<FString> Strings;
+        TArray<int8>    Visible;
+        TEST_EXPECT(User >= 0 && Archive.ReadValues(Archive.FindProperty(User, TEXT("weight")), 3, Doubles, Dimensions, Error) && Doubles == TArray<double>({ 2.5 }));
+        TEST_EXPECT(User >= 0 && Archive.ReadValues(Archive.FindProperty(User, TEXT("count")), 0, Ints, Dimensions, Error) && Ints == TArray<int32>({ 7 }));
+        TEST_EXPECT(User >= 0 && Archive.ReadStrings(Archive.FindProperty(User, TEXT("label")), 0, Strings, Dimensions, Error) && Strings == TArray<FString>({ TEXT("box") }));
+        TEST_EXPECT(User >= 0 && Archive.ReadValues(Archive.FindProperty(User, TEXT("vector")), 0, Doubles, Dimensions, Error) && Doubles == TArray<double>({ 1.0, 2.0, 3.0 }) && Dimensions == TArray<uint64>({ 3 }));
+        TEST_EXPECT(Archive.ReadValues(Archive.FindProperty(Archive.GetObjectAt(Archive.FindObject(TEXT("/Cube"))).Properties, TEXT("visible")), 0, Visible, Dimensions, Error) && Visible == TArray<int8>({ 1 }));
+
+        // The cube's translation, the matrix's 13th value, from 0 at frame 1 to 3 at frame 10, rising each frame
+        const int32 Vals = FindChildProperty(Archive, Archive.GetObjectAt(Archive.FindObject(TEXT("/Cube"))).Properties, { TEXT(".xform"), TEXT(".vals") });
+        double      Previous = -1.0;
+        bool        bRising  = Vals >= 0;
+        for (uint32 Sample = 0; bRising && Sample < 10; ++Sample)
+        {
+            bRising = Archive.ReadValues(Vals, Sample, Doubles, Dimensions, Error) && Doubles.Size() == 16 && Doubles[12] > Previous && Doubles[15] == 1.0;
+            Previous = bRising ? Doubles[12] : Previous;
+            bRising = bRising && (Sample != 0 || Doubles[12] == 0.0) && (Sample != 9 || std::fabs(Doubles[12] - 3.0) < 1.0e-9);
+        }
+
+        TEST_EXPECT(bRising);
+
+        // Samples by time: frame f is at f/24 s
+        TEST_EXPECT(Vals >= 0 && Archive.GetSampleAt(Vals, 1.0 / 24.0, EAlembicSampleSelect::Floor) == 0 && Archive.GetSampleAt(Vals, 5.5 / 24.0, EAlembicSampleSelect::Floor) == 4);
+        TEST_EXPECT(Vals >= 0 && Archive.GetSampleAt(Vals, 5.5 / 24.0, EAlembicSampleSelect::Ceil) == 5 && Archive.GetSampleAt(Vals, 5.4 / 24.0, EAlembicSampleSelect::Near) == 4 && Archive.GetSampleAt(Vals, 5.6 / 24.0, EAlembicSampleSelect::Near) == 5);
+        TEST_EXPECT(Vals >= 0 && Archive.GetSampleAt(Vals, 100.0, EAlembicSampleSelect::Near) == 9 && Archive.GetSampleAt(Vals, -1.0, EAlembicSampleSelect::Ceil) == 0);
+
+        // Out and back linearly: 0, 1, 2, 3, 4, 3, 2, 1, 0, the repeats sharing their data blocks and keys
+        FAlembicArchive Return;
+        TEST_EXPECT(Return.Open(GetAlembicFixturePath(TEXT("blender_return.abc")), Error));
+        const int32 ReturnVals = FindChildProperty(Return, Return.GetObjectAt(Return.FindObject(TEXT("/Cube"))).Properties, { TEXT(".xform"), TEXT(".vals") });
+        const double Path[] = { 0.0, 1.0, 2.0, 3.0, 4.0, 3.0, 2.0, 1.0, 0.0 };
+        bool bPath = ReturnVals >= 0 && Return.GetProperty(ReturnVals).NumSamples == 9;
+        for (uint32 Sample = 0; bPath && Sample < 9; ++Sample)
+        {
+            FAlembicSampleKey Key;
+            FAlembicSampleKey Mirror;
+            bPath = Return.ReadValues(ReturnVals, Sample, Doubles, Dimensions, Error) && std::fabs(Doubles[12] - Path[Sample]) < 1.0e-9 &&
+                    Return.ReadSampleKey(ReturnVals, Sample, Key, Error) && Return.ReadSampleKey(ReturnVals, 8 - Sample, Mirror, Error) &&
+                    Key.Offset == Mirror.Offset && Memory::Memcmp(Key.Digest, Mirror.Digest, 16) == 0 && Key.Size == 128;
+        }
+
+        // The grid's shape key rises to 1 and falls back over the frames, lifting vertex i by 0.25 (i + 1) at its full weight, along
+        // Alembic's y, which is Blender's z
+        const int32 Grid = Return.FindObject(TEXT("/Grid/Grid"));
+        const int32 GridPoints = Grid >= 0 ? FindChildProperty(Return, Return.GetObjectAt(Grid).Properties, { TEXT(".geom"), TEXT("P") }) : -1;
+        bool bRaised = GridPoints >= 0 && Return.GetProperty(GridPoints).NumSamples == 9 && FAlembicArchive::GetNumStoredSamples(Return.GetProperty(GridPoints)) == 9;
+        for (uint32 Sample = 0; bRaised && Sample < 9; ++Sample)
+        {
+            TArray<float>     GridValues;
+            FAlembicSampleKey Key;
+            FAlembicSampleKey Mirror;
+            const double      Weight = (Sample <= 4 ? Sample : 8 - Sample) / 4.0;
+            bRaised = Return.ReadValues(GridPoints, Sample, GridValues, Dimensions, Error) && GridValues.Size() >= 12 && Dimensions == TArray<uint64>({ static_cast<uint64>(GridValues.Size() / 3) });
+            for (int32 Vertex = 0; bRaised && Vertex < GridValues.Size() / 3; ++Vertex)
+            {
+                bRaised = std::fabs(GridValues[Vertex * 3 + 1] - Weight * 0.25 * (Vertex + 1)) < 1.0e-5;
+            }
+
+            bRaised = bRaised && Return.ReadSampleKey(GridPoints, Sample, Key, Error) && Return.ReadSampleKey(GridPoints, 8 - Sample, Mirror, Error) && Key.Offset == Mirror.Offset;
+        }
+
+        TEST_EXPECT(bRaised);
+
+        FAlembicSampleKey First;
+        FAlembicSampleKey Middle;
+        TEST_EXPECT(bPath && Return.ReadSampleKey(ReturnVals, 0, First, Error) && Return.ReadSampleKey(ReturnVals, 4, Middle, Error) && First.Offset != Middle.Offset && Memory::Memcmp(First.Digest, Middle.Digest, 16) != 0);
+    }
+
+    TEST_SECTION(TEXT("Converting between data types: integers clamped to the new type's range, floats truncated, values that aren't numbers, bools, and half floats"));
+    {
+        TEST_EXPECT(Convert<uint8>(ToBytes(TArray<int32>({ 300, -5, 7 })), EAlembicDataType::Int32) == TArray<uint8>({ 255, 0, 7 }));
+        TEST_EXPECT(Convert<int8>(ToBytes(TArray<int32>({ 300, -300, -7 })), EAlembicDataType::Int32) == TArray<int8>({ 127, -128, -7 }));
+        TEST_EXPECT(Convert<int32>(ToBytes(TArray<uint32>({ 0xFFFFFFFFu, 5 })), EAlembicDataType::UInt32) == TArray<int32>({ 2147483647, 5 }));
+        TEST_EXPECT(Convert<uint32>(ToBytes(TArray<int32>({ -1, 5 })), EAlembicDataType::Int32) == TArray<uint32>({ 0, 5 }));
+        TEST_EXPECT(Convert<uint64>(ToBytes(TArray<int8>({ -1, 100 })), EAlembicDataType::Int8) == TArray<uint64>({ 0, 100 }));
+        TEST_EXPECT(Convert<int64>(ToBytes(TArray<uint64>({ ~0ull, 3 })), EAlembicDataType::UInt64) == TArray<int64>({ std::numeric_limits<int64>::max(), 3 }));
+
+        const double Special[] = { 1.0e10, -1.0e10, std::nan(""), 2.9, -2.9, std::numeric_limits<double>::infinity() };
+        TArray<double> Doubles;
+        Doubles.Append(Special, 6);
+        TEST_EXPECT(Convert<int32>(ToBytes(Doubles), EAlembicDataType::Float64) == TArray<int32>({ 2147483647, -2147483647 - 1, 0, 2, -2, 2147483647 }));
+        TEST_EXPECT(Convert<uint8>(ToBytes(Doubles), EAlembicDataType::Float64) == TArray<uint8>({ 255, 0, 0, 2, 0, 255 }));
+        TEST_EXPECT(Convert<bool>(ToBytes(Doubles), EAlembicDataType::Float64) == TArray<bool>({ true, true, true, true, true, true }));
+        TEST_EXPECT(Convert<bool>(ToBytes(TArray<double>({ 0.0, -0.0 })), EAlembicDataType::Float64) == TArray<bool>({ false, false }));
+        const TArray<float> Floats = Convert<float>(ToBytes(Doubles), EAlembicDataType::Float64);
+        TEST_EXPECT(Floats.Size() == 6 && Floats[0] == 1.0e10f && std::isnan(Floats[2]) && Floats[5] == std::numeric_limits<float>::max() && Floats[4] == -2.9f);
+        TEST_EXPECT(Convert<int32>(ToBytes(TArray<bool>({ true, false })), EAlembicDataType::Bool) == TArray<int32>({ 1, 0 }));
+        TEST_EXPECT(Convert<double>(ToBytes(TArray<int64>({ -3, 4 })), EAlembicDataType::Int64) == TArray<double>({ -3.0, 4.0 }));
+
+        // Half floats: 70000 clamps to 65504, its largest; 1.5 and -2 are exact
+        const TArray<uint8>  Halves  = [&]() { TArray<uint8> Bytes; Bytes.Resize(6); FAlembicArchive::ConvertValues(ToBytes(TArray<float>({ 70000.0f, 1.5f, -2.0f })).Data(), EAlembicDataType::Float32, Bytes.Data(), EAlembicDataType::Float16, 3); return Bytes; }();
+        TEST_EXPECT(Convert<float>(Halves, EAlembicDataType::Float16) == TArray<float>({ 65504.0f, 1.5f, -2.0f }) && Convert<int16>(Halves, EAlembicDataType::Float16) == TArray<int16>({ 32767, 1, -2 }));
+        TEST_EXPECT(FAlembicArchive::GetDataTypeSize(EAlembicDataType::Float16) == 2 && FAlembicArchive::GetDataTypeSize(EAlembicDataType::String) == 0 && FAlembicArchive::GetDataTypeSize(EAlembicDataType::Bool) == 1);
+    }
+
+    TEST_SECTION(TEXT("Built samples: strings and wide strings, ranks, empty arrays, repeated samples, samples past the last, geometry parameters and their scopes"));
+    {
+        TArray<uint8> Wide;
+        AppendUInt32(Wide, 0xE9);
+        AppendUInt32(Wide, 0);
+        AppendUInt32(Wide, 0x1F600);
+        AppendUInt32(Wide, 'x');
+        AppendUInt32(Wide, 0);
+        TArray<uint8> Two;
+        AppendUInt64(Two, 2);
+        TArray<uint8> TwoByThree;
+        AppendUInt64(TwoByThree, 2);
+        AppendUInt64(TwoByThree, 3);
+
+        FTestArchive Built = MakeArchive(FString(), 3);
+        FTestObject  Object = MakeObject(TEXT("o"));
+        Object.Properties = {
+            MakeSampled(TEXT("pair"), EAlembicPropertyType::Scalar, EAlembicDataType::String, 2, 1, { MakeBlock(1, { 'a', 'b', 0, 0 }) }),
+            MakeSampled(TEXT("wide"), EAlembicPropertyType::Array, EAlembicDataType::WideString, 1, 1, { MakeBlock(2, Wide), Two }),
+            MakeSampled(TEXT("grid"), EAlembicPropertyType::Array, EAlembicDataType::Float32, 1, 1, { MakeBlock(3, ToBytes(TArray<float>({ 1, 2, 3, 4, 5, 6 }))), TwoByThree }),
+            MakeSampled(TEXT("empty"), EAlembicPropertyType::Array, EAlembicDataType::Int32, 1, 1, { {}, {} }),
+            MakeSampled(TEXT("steps"), EAlembicPropertyType::Scalar, EAlembicDataType::Int16, 1, 5, { MakeBlock(4, ToBytes(TArray<int16>({ 10 }))), MakeBlock(5, ToBytes(TArray<int16>({ 20 }))), MakeBlock(6, ToBytes(TArray<int16>({ 30 }))) }),
+        };
+        Object.Properties.Last().FirstChanged = 2;
+        Object.Properties.Last().LastChanged  = 3;
+
+        // UVs indexed per corner, positions per vertex without indices, a parameter whose values and indices have different counts
+        FTestProperty Indexed = MakeProperty(TEXT("uv"), EAlembicPropertyType::Compound, TEXT("isGeomParam=true;geoScope=fvr"));
+        Indexed.Children = { MakeSampled(TEXT(".vals"), EAlembicPropertyType::Array, EAlembicDataType::Float32, 2, 1, { MakeBlock(7, ToBytes(TArray<float>({ 0, 0, 1, 0, 1, 1, 0, 1 }))), {} }, TEXT("geoScope=fvr;arrayExtent=1")),
+                             MakeSampled(TEXT(".indices"), EAlembicPropertyType::Array, EAlembicDataType::UInt32, 1, 3, { MakeBlock(8, ToBytes(TArray<uint32>({ 0, 1, 1, 3, 2 }))), {}, {}, {}, MakeBlock(9, ToBytes(TArray<uint32>({ 0, 4 }))), {} }) };
+        FTestProperty BadIndices = Indexed;
+        BadIndices.Name = TEXT("bad");
+        BadIndices.Children[1].DataType = static_cast<uint32>(EAlembicDataType::Int32);
+        FTestProperty NoIndices = Indexed;
+        NoIndices.Name = TEXT("lone");
+        NoIndices.Children.RemoveAt(1);
+        Object.Properties.Add(Indexed);
+        Object.Properties.Add(BadIndices);
+        Object.Properties.Add(NoIndices);
+        Object.Properties.Add(MakeSampled(TEXT("Pv"), EAlembicPropertyType::Array, EAlembicDataType::Float64, 3, 1, { MakeBlock(10, ToBytes(TArray<double>({ 1, 2, 3, 4, 5, 6 }))), {} }, TEXT("geoScope=vtx;arrayExtent=2")));
+        Built.Top.Children = { Object };
+
+        FAlembicArchive Archive;
+        FString         Error;
+        TEST_EXPECT(OpenArchive(Root + TEXT("/built"), Built, Archive, Error));
+        const int32 Top = Archive.FindObject(TEXT("/o")) >= 0 ? Archive.GetObjectAt(Archive.FindObject(TEXT("/o"))).Properties : -1;
+
+        TArray<FString> Strings;
+        TArray<uint64>  Dimensions;
+        TEST_EXPECT(Top >= 0 && Archive.ReadStrings(Archive.FindProperty(Top, TEXT("pair")), 0, Strings, Dimensions, Error) && Strings == TArray<FString>({ TEXT("ab"), TEXT("") }) && Dimensions == TArray<uint64>({ 1 }));
+        TEST_EXPECT(Top >= 0 && Archive.ReadStrings(Archive.FindProperty(Top, TEXT("wide")), 0, Strings, Dimensions, Error) && Strings.Size() == 2 && Dimensions == TArray<uint64>({ 2 }));
+        TEST_EXPECT(Strings.Size() == 2 && Strings[0] == FString(reinterpret_cast<const CHAR_T*>(u8"é")) && Strings[1] == FString(reinterpret_cast<const CHAR_T*>(u8"\U0001F600x")));
+
+        TArray<float> Grid;
+        TEST_EXPECT(Top >= 0 && Archive.ReadValues(Archive.FindProperty(Top, TEXT("grid")), 0, Grid, Dimensions, Error) && Grid.Size() == 6 && Dimensions == TArray<uint64>({ 2, 3 }));
+        TArray<int32> Empty;
+        TEST_EXPECT(Top >= 0 && Archive.ReadValues(Archive.FindProperty(Top, TEXT("empty")), 0, Empty, Dimensions, Error) && Empty.IsEmpty() && Dimensions == TArray<uint64>({ 0 }));
+
+        // Changed from sample 2 to 3 of 5: samples 0 and 1 read the first, 4 and past the last read the last
+        TArray<int16> Step;
+        const int32   Steps = Top >= 0 ? Archive.FindProperty(Top, TEXT("steps")) : -1;
+        TArray<int16> Read;
+        for (uint32 Sample = 0; Steps >= 0 && Sample < 7; ++Sample)
+        {
+            TEST_EXPECT(Archive.ReadValues(Steps, Sample, Step, Dimensions, Error) && Step.Size() == 1);
+            Read.Add(Step.IsEmpty() ? int16(-1) : Step[0]);
+        }
+
+        TEST_EXPECT(Read == TArray<int16>({ 10, 10, 20, 30, 30, 30, 30 }));
+
+        // Indexed UVs expand through their indices; the indices' third sample is the values' only sample read through other indices
+        FAlembicGeomParam UV;
+        TArray<uint8>     Values;
+        TArray<uint32>    Indices;
+        TEST_EXPECT(Top >= 0 && Archive.GetGeomParam(Archive.FindProperty(Top, TEXT("uv")), UV) && UV.Scope == EAlembicGeometryScope::FaceVarying && UV.Indices >= 0 && Archive.GetNumSamples(UV) == 3);
+        TEST_EXPECT(Archive.ReadGeomParam(UV, 0, EAlembicDataType::Float32, Values, Indices, Error) && Indices == TArray<uint32>({ 0, 1, 1, 3, 2 }) && Values.Size() == 32);
+        TEST_EXPECT(Archive.ReadExpandedGeomParam(UV, 0, EAlembicDataType::Float32, Values, Error) && Convert<float>(Values, EAlembicDataType::Float32) == TArray<float>({ 0, 0, 1, 0, 1, 0, 0, 1, 1, 1 }));
+        TEST_EXPECT(Archive.ReadExpandedGeomParam(UV, 1, EAlembicDataType::Float32, Values, Error) && Values.Size() == 32);
+        TEST_EXPECT(!Archive.ReadExpandedGeomParam(UV, 2, EAlembicDataType::Float32, Values, Error) && Error.Contains(TEXT("index 4")));
+
+        FAlembicGeomParam Param;
+        TEST_EXPECT(Top >= 0 && !Archive.GetGeomParam(Archive.FindProperty(Top, TEXT("bad")), Param) && !Archive.GetGeomParam(Archive.FindProperty(Top, TEXT("lone")), Param) && !Archive.GetGeomParam(Archive.FindProperty(Top, TEXT("steps")), Param));
+        TEST_EXPECT(Top >= 0 && Archive.GetGeomParam(Archive.FindProperty(Top, TEXT("Pv")), Param) && Param.Indices < 0 && Param.Scope == EAlembicGeometryScope::Vertex && Param.ArrayExtent == 2);
+        TEST_EXPECT(Archive.ReadGeomParam(Param, 0, EAlembicDataType::Float32, Values, Indices, Error) && Indices == TArray<uint32>({ 0, 1 }) && Convert<float>(Values, EAlembicDataType::Float32) == TArray<float>({ 1, 2, 3, 4, 5, 6 }));
+
+        FAlembicMetaData Scope;
+        const CHAR_T* const Scopes[] = { TEXT("con"), TEXT("uni"), TEXT("var"), TEXT("vtx"), TEXT("fvr"), TEXT("xyz") };
+        TEST_EXPECT(FAlembicArchive::GetGeometryScope(Scope) == EAlembicGeometryScope::Constant);
+        for (int32 Index = 0; Index < 6; ++Index)
+        {
+            Scope.Set(TEXT("geoScope"), Scopes[Index]);
+            TEST_EXPECT(FAlembicArchive::GetGeometryScope(Scope) == static_cast<EAlembicGeometryScope>(Index));
+        }
+
+        // Reading a property the wrong way names why
+        TEST_EXPECT(!Archive.ReadSample(Top, 0, Values, Dimensions, Error) && Error.Contains(TEXT("compound")));
+        TEST_EXPECT(!Archive.ReadSample(Archive.FindProperty(Top, TEXT("pair")), 0, Values, Dimensions, Error) && Error.Contains(TEXT("ReadStrings")));
+        TEST_EXPECT(!Archive.ReadStrings(Archive.FindProperty(Top, TEXT("grid")), 0, Strings, Dimensions, Error) && !Archive.ReadSampleAs(Archive.FindProperty(Top, TEXT("grid")), 0, EAlembicDataType::String, Values, Dimensions, Error));
+    }
+
+    TEST_SECTION(TEXT("Damaged samples: values that aren't whole, dimensions that disagree, scalars of the wrong size, blocks too short for their key, missing samples and strings cut short"));
+    {
+        FAlembicArchive Archive;
+        FString         Error;
+        TArray<uint8>   Values;
+        TArray<uint64>  Dimensions;
+        TArray<FString> Strings;
+        TArray<uint8>   TwoByTwo;
+        AppendUInt64(TwoByTwo, 2);
+        AppendUInt64(TwoByTwo, 2);
+        TArray<uint8> Three;
+        AppendUInt64(Three, 3);
+
+        FTestArchive Damaged = MakeArchive(FString(), 3);
+        FTestObject  Object  = MakeObject(TEXT("o"));
+        Object.Properties = {
+            MakeSampled(TEXT("ragged"), EAlembicPropertyType::Array, EAlembicDataType::Float32, 1, 1, { MakeBlock(1, { 1, 2, 3, 4, 5, 6, 7 }), {} }),
+            MakeSampled(TEXT("shape"), EAlembicPropertyType::Array, EAlembicDataType::Float32, 1, 1, { MakeBlock(2, ToBytes(TArray<float>({ 1, 2, 3, 4, 5, 6 }))), TwoByTwo }),
+            MakeSampled(TEXT("ranks"), EAlembicPropertyType::Array, EAlembicDataType::Float32, 1, 1, { MakeBlock(3, ToBytes(TArray<float>({ 1, 2 }))), { 1, 2, 3 } }),
+            MakeSampled(TEXT("scalar"), EAlembicPropertyType::Scalar, EAlembicDataType::Float32, 3, 1, { MakeBlock(4, ToBytes(TArray<float>({ 1, 2 }))) }),
+            MakeSampled(TEXT("short"), EAlembicPropertyType::Array, EAlembicDataType::UInt8, 1, 1, { { 1, 2, 3, 4, 5 }, {} }),
+            MakeSampled(TEXT("missing"), EAlembicPropertyType::Scalar, EAlembicDataType::UInt8, 1, 3, { MakeBlock(5, { 1 }) }),
+            MakeSampled(TEXT("open"), EAlembicPropertyType::Array, EAlembicDataType::String, 1, 1, { MakeBlock(6, { 'a', 0, 'b' }), {} }),
+            MakeSampled(TEXT("count"), EAlembicPropertyType::Array, EAlembicDataType::String, 1, 1, { MakeBlock(7, { 'a', 0, 'b', 0 }), Three }),
+            MakeSampled(TEXT("pairs"), EAlembicPropertyType::Scalar, EAlembicDataType::String, 2, 1, { MakeBlock(8, { 'a', 0, 'b', 0, 'c', 0 }) }),
+            MakeSampled(TEXT("zero"), EAlembicPropertyType::Array, EAlembicDataType::Float32, 0, 1, { MakeBlock(9, { 1, 2, 3, 4 }), {} }),
+            MakeSampled(TEXT("none"), EAlembicPropertyType::Array, EAlembicDataType::Float32, 1, 0, {}),
+        };
+        Damaged.Top.Children = { Object };
+        TEST_EXPECT(OpenArchive(Root + TEXT("/damaged"), Damaged, Archive, Error));
+        const int32 Top = Archive.FindObject(TEXT("/o")) >= 0 ? Archive.GetObjectAt(Archive.FindObject(TEXT("/o"))).Properties : -1;
+        const auto Refuses = [&](const CHAR_T* Name, const CHAR_T* Reason)
+        {
+            const int32 Property = Top >= 0 ? Archive.FindProperty(Top, Name) : -1;
+            const bool  bStrings = Property >= 0 && Archive.GetProperty(Property).DataType == EAlembicDataType::String;
+            const bool  bRefused = Property >= 0 && !(bStrings ? Archive.ReadStrings(Property, 0, Strings, Dimensions, Error) : Archive.ReadSample(Property, 2, Values, Dimensions, Error)) && Error.Contains(Reason);
+            if (!bRefused)
+            {
+                LOG_ERROR("Expected '%s' refused naming '%s', got '%s'", Name, Reason, *Error);
+            }
+
+            return bRefused;
+        };
+
+        TEST_EXPECT(Refuses(TEXT("ragged"), TEXT("whole values")));
+        TEST_EXPECT(Refuses(TEXT("shape"), TEXT("dimensions of 4 values but holds 6")));
+        TEST_EXPECT(Refuses(TEXT("ranks"), TEXT("not a whole number of ranks")));
+        TEST_EXPECT(Refuses(TEXT("scalar"), TEXT("one for a scalar")));
+        TEST_EXPECT(Refuses(TEXT("short"), TEXT("not its key")));
+        TEST_EXPECT(Refuses(TEXT("missing"), TEXT("no stored sample 2")));
+        TEST_EXPECT(Refuses(TEXT("open"), TEXT("doesn't end its last string")));
+        TEST_EXPECT(Refuses(TEXT("count"), TEXT("dimensions of 3 values but holds 2")));
+        TEST_EXPECT(Refuses(TEXT("pairs"), TEXT("not whole values of 2")));
+        TEST_EXPECT(Refuses(TEXT("zero"), TEXT("extent of 0")));
+        TEST_EXPECT(Refuses(TEXT("none"), TEXT("has no samples")));
+
+        FAlembicSampleKey Key;
+        TEST_EXPECT(Top >= 0 && !Archive.ReadSampleKey(Archive.FindProperty(Top, TEXT("short")), 0, Key, Error) && Error.Contains(TEXT("too few for its key")));
+        TEST_EXPECT(!Archive.ReadSample(-1, 0, Values, Dimensions, Error) && !Archive.ReadSample(Archive.GetNumProperties(), 0, Values, Dimensions, Error));
     }
 
     File::DeleteDirectoryTree(Root);

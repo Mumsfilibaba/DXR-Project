@@ -3,16 +3,21 @@
 #   blender_subframes  the same scene over frames 1-4 at 30 fps with 3 transform and 2 geometry samples a frame, which Blender writes
 #                      as cyclic time samplings
 #   blender_still      the same scene at frame 5 only, at 25 fps
+#   blender_return     the same scene over frames 1-9 at 24 fps with the cube moving out and back linearly, and a 3x3 grid whose shape
+#                      key rises and falls linearly, so transforms and points repeat and the writer shares their data blocks
 # Each JSON holds three readings of its archive:
 #   "root" and the keys beside it: the Ogawa tree, by the format's own rules: a 16-byte header of "Ogawa", a byte that is 0xFF once the
 #       writer has finished, a 16-bit big-endian version and the root group's offset; groups of a 64-bit child count and 64-bit entries,
 #       data blocks flagged by the top bit; data blocks of a 64-bit size and their bytes. Each data block is written as its size and
 #       CRC-32, each group as its children, with its offset so the reader's view can be matched
 #   "alembic": the archive read here by Alembic's layout: the format and library versions, archive metadata, time samplings with their
-#       sample counts, indexed metadata, and every object and property header
+#       sample counts, indexed metadata, and every object and property header, with every stored sample of every scalar and array
+#       property: its key, data block offset and size, the CRC-32 of its values, its dimensions and, for strings, the strings
 #   "scene": what Blender was asked to write, which the test checks the archive against on its own
-# Run with Blender 5.2:
-#   blender -b --factory-startup --python write_alembic_fixtures.py -- <fixture folder>
+# Run with Blender 5.2 to export the named fixtures, or all of them:
+#   blender -b --factory-startup --python write_alembic_fixtures.py -- <fixture folder> [name ...]
+# or with any Python 3 to read the archives already in the folder again, keeping each JSON's "scene":
+#   python write_alembic_fixtures.py --walk <fixture folder>
 import json
 import os
 import struct
@@ -24,7 +29,7 @@ POD_NAMES = ['bool', 'uint8', 'int8', 'uint16', 'int16', 'uint32', 'int32', 'uin
 ACYCLIC_TIME_PER_CYCLE = sys.float_info.max / 32.0
 
 
-def build_scene(fps, start, end):
+def build_scene(fps, start, end, motion):
     import bpy
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -36,9 +41,26 @@ def build_scene(fps, start, end):
     cube['count'] = 7
     cube['label'] = 'box'
     cube['vector'] = [1.0, 2.0, 3.0]
-    cube.keyframe_insert('location', frame=start)
-    cube.location.x = 3
-    cube.keyframe_insert('location', frame=end)
+    if motion == 'return':
+        middle = (start + end) // 2
+        for frame, x in ((start, 0.0), (middle, float(middle - start)), (end, 0.0)):
+            cube.location.x = x
+            cube.keyframe_insert('location', frame=frame)
+        set_linear(cube)
+        bpy.ops.mesh.primitive_grid_add(x_subdivisions=3, y_subdivisions=3, size=2, location=(0, -3, 0))
+        grid = bpy.context.object
+        grid.shape_key_add(name='Basis')
+        raised = grid.shape_key_add(name='Raised')
+        for index, vertex in enumerate(raised.data):
+            vertex.co.z = 0.25 * (index + 1)
+        for frame, value in ((start, 0.0), (middle, 1.0), (end, 0.0)):
+            raised.value = value
+            raised.keyframe_insert('value', frame=frame)
+        set_linear(grid.data.shape_keys)
+    else:
+        cube.keyframe_insert('location', frame=start)
+        cube.location.x = 3
+        cube.keyframe_insert('location', frame=end)
     bpy.ops.mesh.primitive_uv_sphere_add(segments=8, ring_count=6, location=(0, 3, 0))
     sphere = bpy.context.object
     sphere.parent = cube
@@ -47,14 +69,30 @@ def build_scene(fps, start, end):
             'meshes': {o.name: o.data.name for o in bpy.data.objects if o.type == 'MESH'}}
 
 
-def export(folder, name, fps, start, end, xsamples=1, gsamples=1, sh_open=0.0, sh_close=1.0):
+def set_linear(obj):
+    # Blender 5's layered actions keep their curves in channel bags; older ones on the action
+    action = obj.animation_data.action
+    curves = []
+    if hasattr(action, 'layers'):
+        for layer in action.layers:
+            for strip in layer.strips:
+                for bag in strip.channelbags:
+                    curves.extend(bag.fcurves)
+    if hasattr(action, 'fcurves'):
+        curves.extend(action.fcurves)
+    for curve in curves:
+        for key in curve.keyframe_points:
+            key.interpolation = 'LINEAR'
+
+
+def export(folder, name, fps, start, end, xsamples=1, gsamples=1, sh_open=0.0, sh_close=1.0, motion='ease'):
     import bpy
-    objects = build_scene(fps, start, end)
+    objects = build_scene(fps, start, end, motion)
     path = os.path.join(folder, name + '.abc')
     bpy.ops.wm.alembic_export(filepath=path, start=start, end=end, xsamples=xsamples, gsamples=gsamples, sh_open=sh_open,
                               sh_close=sh_close, init_scene_frame_range=False)
     scene = {'fps': fps, 'start': start, 'end': end, 'xsamples': xsamples, 'gsamples': gsamples, 'sh_open': sh_open,
-             'sh_close': sh_close, 'application': 'Blender'}
+             'sh_close': sh_close, 'application': 'Blender', 'motion': motion}
     scene.update(objects)
     return path, scene
 
@@ -145,6 +183,29 @@ def read_alembic(data):
         indexed.append(metadata(buffer[position + 1:position + 1 + size].decode('utf-8')))
         position += 1 + size
 
+    def stored_samples(header, group, kind):
+        # Sample 0, then one for each sample from the first change to the last; arrays keep a dimensions block after each
+        count, first, last = header['samples'], header['first_changed'], header['last_changed']
+        stored = 0 if count == 0 else (1 if (first == 0 and last == 0) or last < first else last - first + 2)
+        blocks = children(group)
+        result = []
+        for index in range(stored):
+            offset = blocks[index * (2 if kind != 1 else 1)][0]
+            size = struct.unpack_from('<Q', data, offset)[0] if offset else 0
+            values = data[offset + 24:offset + 8 + size] if size >= 16 else b''
+            sample = {'key': data[offset + 8:offset + 24].hex() if size >= 16 else '', 'offset': offset, 'size': size,
+                      'crc': zlib.crc32(values)}
+            if kind != 1:
+                dims = block(blocks[index * 2 + 1])
+                sample['dims'] = list(struct.unpack('<%dQ' % (len(dims) // 8), dims))
+            if header['pod'] == 'string':
+                sample['strings'] = [text.decode('utf-8') for text in values.split(b'\0')[:-1]]
+            elif header['pod'] == 'wstring':
+                codes = struct.unpack('<%dI' % (len(values) // 4), values)
+                sample['strings'] = ''.join(chr(code) if code else '\0' for code in codes).split('\0')[:-1]
+            result.append(sample)
+        return result
+
     def hinted(buffer, position, hint):
         size = (1, 2, 4)[hint]
         return int.from_bytes(buffer[position:position + size], 'little'), position + size
@@ -190,6 +251,8 @@ def read_alembic(data):
                 header['metadata'] = indexed[index]
             if kind == 0:
                 header['properties'] = properties(entries[len(result)][0])
+            else:
+                header['stored'] = stored_samples(header, entries[len(result)][0], kind)
             result.append(header)
         return result
 
@@ -235,9 +298,24 @@ def write(folder, path, scene):
         json.dump(result, file, separators=(',', ':'))
 
 
+FIXTURES = {
+    'blender_scene': dict(fps=24, start=1, end=10),
+    'blender_subframes': dict(fps=30, start=1, end=4, xsamples=3, gsamples=2, sh_open=-0.25, sh_close=0.25),
+    'blender_still': dict(fps=25, start=5, end=5),
+    'blender_return': dict(fps=24, start=1, end=9, motion='return'),
+}
+
 if __name__ == '__main__':
-    folder = sys.argv[sys.argv.index('--') + 1]
-    write(folder, *export(folder, 'blender_scene', 24, 1, 10))
-    write(folder, *export(folder, 'blender_subframes', 30, 1, 4, xsamples=3, gsamples=2, sh_open=-0.25, sh_close=0.25))
-    write(folder, *export(folder, 'blender_still', 25, 5, 5))
+    if sys.argv[1] == '--walk':
+        folder = sys.argv[2]
+        for name in sorted(FIXTURES):
+            path = os.path.join(folder, name + '.abc')
+            with open(os.path.splitext(path)[0] + '.json') as file:
+                scene = json.load(file)['scene']
+            write(folder, path, scene)
+    else:
+        arguments = sys.argv[sys.argv.index('--') + 1:]
+        folder, names = arguments[0], arguments[1:] or sorted(FIXTURES)
+        for name in names:
+            write(folder, *export(folder, name, **FIXTURES[name]))
     print('DONE')
