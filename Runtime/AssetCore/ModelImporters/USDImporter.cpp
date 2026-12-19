@@ -5001,8 +5001,26 @@ private:
             FUSDTextureInput ScalarTexture;
             if (GetTextureInput(Input(Scalar.Name), ScalarTexture, OutCoordinates, Material.Name))
             {
+                const ETextureChannel Channel = GetChannel(ScalarTexture.Output);
                 Material.Textures[Scalar.Slot] = AddMaterialTexture(Material, Scalar.Slot, ScalarTexture.File, true);
-                Material.Routes[Scalar.Scalar] = FMaterialSourceRoute(Scalar.Slot, GetChannel(ScalarTexture.Output));
+                Material.Routes[Scalar.Scalar] = FMaterialSourceRoute(Scalar.Slot, Channel);
+
+                // The shader multiplies a routed texture by the material's factor, so the factor is the texture's scale, not the input's fallback
+                const float Scale = static_cast<float>(ScalarTexture.Scale[static_cast<int32>(Channel)]);
+                if (Scalar.Scalar == EMaterialScalar::Roughness)
+                {
+                    Material.Roughness = Scale;
+                }
+                else if (Scalar.Scalar == EMaterialScalar::Metallic)
+                {
+                    Material.Metallic = Scale;
+                }
+                else if (Scale != 1.0f)
+                {
+                    AddWarningOnce(Scene, FString::Printf(TEXT("'%s' scales its %s texture, which the import leaves out"), *Material.Name, Scalar.Name));
+                }
+
+                WarnChannelBias(ScalarTexture, Channel, Material.Name, Scalar.Name);
                 continue;
             }
 
@@ -5035,6 +5053,9 @@ private:
         if (GetTextureInput(Input(TEXT("opacity")), OpacityTexture, OutCoordinates, Material.Name))
         {
             bOpacity = true;
+            const ETextureChannel Channel = GetChannel(OpacityTexture.Output);
+            Material.Opacity = static_cast<float>(OpacityTexture.Scale[static_cast<int32>(Channel)]);
+            WarnChannelBias(OpacityTexture, Channel, Material.Name, TEXT("opacity"));
             if (OpacityTexture.File == DiffuseFile && OpacityTexture.Output == TEXT("a"))
             {
                 Material.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute(EMaterialTexture::Diffuse, ETextureChannel::A);
@@ -5086,6 +5107,14 @@ private:
     void WarnBias(const FUSDTextureInput& Texture, const FString& MaterialName, const CHAR_T* What)
     {
         if (Texture.Bias[0] != 0.0 || Texture.Bias[1] != 0.0 || Texture.Bias[2] != 0.0)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' biases its %s texture, which the import leaves out"), *MaterialName, What));
+        }
+    }
+
+    void WarnChannelBias(const FUSDTextureInput& Texture, ETextureChannel Channel, const FString& MaterialName, const CHAR_T* What)
+    {
+        if (Texture.Bias[static_cast<int32>(Channel)] != 0.0)
         {
             AddWarningOnce(Scene, FString::Printf(TEXT("'%s' biases its %s texture, which the import leaves out"), *MaterialName, What));
         }

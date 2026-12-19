@@ -534,6 +534,7 @@ def Scope "Looks"
             uniform token info:id = "UsdUVTexture"
             asset inputs:file = @./Textures/Bark_BaseColor.png@
             token inputs:sourceColorSpace = "raw"
+            float4 inputs:scale = (1, 1, 1, 0.5)
             float2 inputs:st.connect = </Looks/Bark/Placement.outputs:result>
             float3 outputs:rgb
             float outputs:a
@@ -543,6 +544,8 @@ def Scope "Looks"
         {
             uniform token info:id = "UsdUVTexture"
             asset inputs:file = @./Textures/Bark_ORM.png@
+            float4 inputs:scale = (1, 0.8, 0.6, 1)
+            float4 inputs:bias = (0, 0, 0.1, 0)
             float2 inputs:st.connect = </Looks/Bark/Placement.outputs:result>
             float outputs:r
             float outputs:g
@@ -592,11 +595,16 @@ def Scope "Looks"
             TEST_EXPECT(ORM >= 0 && Material.Textures[EMaterialTexture::Metallic] == ORM && Material.Textures[EMaterialTexture::AmbientOcclusion] == ORM);
             TEST_EXPECT(Material.Routes[EMaterialScalar::Roughness].Channel == ETextureChannel::G && Material.Routes[EMaterialScalar::Metallic].Channel == ETextureChannel::B);
             TEST_EXPECT(Material.Routes[EMaterialScalar::Occlusion].Texture == EMaterialTexture::AmbientOcclusion && Material.Routes[EMaterialScalar::Occlusion].Channel == ETextureChannel::R);
+
+            // A routed texture is multiplied by its factor, so roughness and metallic take the texture's scale for their channels, not the
+            // preview surface's fallbacks of 0.5 and 0; metallic's bias is left out with a warning
+            TEST_EXPECT(IsNear(Material.Roughness, 0.8f) && IsNear(Material.Metallic, 0.6f));
+            TEST_EXPECT(HasWarning(Scene, TEXT("biases its metallic texture")) && !HasWarning(Scene, TEXT("scales its occlusion")));
             TEST_EXPECT(Material.Textures[EMaterialTexture::Normal] >= 0 && IsEnumFlagSet(Material.MaterialFlags, EMaterialFlags::NormalMapPositiveY));
 
-            // Opacity from the base colour's alpha, alpha-tested at 0.25, so its factor is 0.5 / 0.25
+            // Opacity from the base colour's alpha scaled by 0.5, alpha-tested at 0.25, so its factor is 0.5 * 0.5 / 0.25
             TEST_EXPECT(Material.Routes[EMaterialScalar::Opacity].Texture == EMaterialTexture::Diffuse && Material.Routes[EMaterialScalar::Opacity].Channel == ETextureChannel::A);
-            TEST_EXPECT(IsEnumFlagSet(Material.MaterialFlags, EMaterialFlags::EnableAlpha) && IsNear(Material.Opacity, 2.0f) && !Material.bAlphaBlend);
+            TEST_EXPECT(IsEnumFlagSet(Material.MaterialFlags, EMaterialFlags::EnableAlpha) && IsNear(Material.Opacity, 1.0f) && !Material.bAlphaBlend);
 
             // The translucency map beside the base colour, its name in another case, found by its stem
             const int32 Translucency = Material.Textures[EMaterialTexture::Translucency];
