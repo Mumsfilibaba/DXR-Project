@@ -128,11 +128,13 @@ public:
     void Apply(FGeometryCacheSourceFrame& InOutFrame) const;
 
 private:
-    // Values a frame tells apart: each value's class, the first value of each class, and the number of values, or -1 before the first frame
+    // Values a frame tells apart: each value's class, the first value of each class, the number of values, or -1 before the first frame,
+    // and the last frame's values, which a frame repeating them leaves as they are
     struct FValueClasses
     {
         TArray<int32> Classes;
         TArray<int32> Firsts;
+        TArray<float> Last;
         int32         NumValues = -1;
         bool          bApart    = false;
     };

@@ -236,26 +236,26 @@ bool FAssetFileWriter::SaveToFile(const FString& Filename, FString& OutError) co
 
     TArray<const uint8*> ChunkData;
     TArray<uint64>       ChunkSizes;
-    TArray<uint32>       ChunkCRCs;
+    bool                 bFileChunks = false;
 
     for (const FChunk* Chunk : Ordered)
     {
         ChunkData.Add(Chunk->bIsView ? Chunk->ViewData : Chunk->OwnedData.Data());
         ChunkSizes.Add(Chunk->bIsView ? Chunk->ViewSize : static_cast<uint64>(Chunk->OwnedData.Size()));
-        ChunkCRCs.Add(0);
 
-        // A file's chunk is summed a block at a time first, as the table that holds its sum comes before it
+        // A file's chunk is only sized here; it's summed as it's copied, and the table that holds its sum is written again after it
         if (!Chunk->SourceFile.IsEmpty())
         {
-            uint32 CRC = 0;
-            if (!VisitFileBlocks(Chunk->SourceFile, ChunkSizes.Last(), [&CRC](const uint8* Block, uint32 Count) { CRC = CRC32::Generate(Block, Count, CRC); return true; }))
+            TFileRef<IPlatformFile> Source = FPlatformFile::OpenForRead(Chunk->SourceFile);
+            if (!Source.IsValid())
             {
                 OutError = FString::Printf(TEXT("Could not read '%s'"), *Chunk->SourceFile);
                 return false;
             }
 
-            ChunkData.Last() = nullptr;
-            ChunkCRCs.Last() = CRC;
+            ChunkData.Last()  = nullptr;
+            ChunkSizes.Last() = static_cast<uint64>(Source->Size());
+            bFileChunks       = true;
         }
     }
 
@@ -274,7 +274,7 @@ bool FAssetFileWriter::SaveToFile(const FString& Filename, FString& OutError) co
 
         FAssetChunkEntry& Entry = Entries.Emplace();
         Entry.Id     = Ordered[Index]->Id;
-        Entry.CRC    = Ordered[Index]->SourceFile.IsEmpty() ? CRC32::Generate(ChunkData[Index], ChunkSizes[Index]) : ChunkCRCs[Index];
+        Entry.CRC    = Ordered[Index]->SourceFile.IsEmpty() ? CRC32::Generate(ChunkData[Index], ChunkSizes[Index]) : 0;
         Entry.Offset = Offset;
         Entry.Size   = ChunkSizes[Index];
 
@@ -317,7 +317,10 @@ bool FAssetFileWriter::SaveToFile(const FString& Filename, FString& OutError) co
             if (bWritten && !Ordered[Index]->SourceFile.IsEmpty())
             {
                 uint64 Copied = 0;
-                bWritten = VisitFileBlocks(Ordered[Index]->SourceFile, Copied, [&TempFile](const uint8* Block, uint32 Count) { return WriteBytes(TempFile.Get(), Block, Count); }) && Copied == Entries[Index].Size;
+                uint32 CRC    = 0;
+                bWritten = VisitFileBlocks(Ordered[Index]->SourceFile, Copied, [&TempFile, &CRC](const uint8* Block, uint32 Count) { CRC = CRC32::Generate(Block, Count, CRC); return WriteBytes(TempFile.Get(), Block, Count); }) &&
+                           Copied == Entries[Index].Size;
+                Entries[Index].CRC = CRC;
             }
             else if (bWritten)
             {
@@ -325,6 +328,13 @@ bool FAssetFileWriter::SaveToFile(const FString& Filename, FString& OutError) co
             }
 
             Position = Entries[Index].Offset + Entries[Index].Size;
+        }
+
+        if (bWritten && bFileChunks)
+        {
+            Header.HeaderCRC = ComputeHeaderCRC(Header, Entries.Data(), Header.NumChunks);
+            bWritten = TempFile->SeekFromStart(0) && WriteBytes(TempFile.Get(), reinterpret_cast<const uint8*>(&Header), sizeof(FAssetFileHeader)) &&
+                       WriteBytes(TempFile.Get(), reinterpret_cast<const uint8*>(Entries.Data()), Entries.Size() * sizeof(FAssetChunkEntry));
         }
 
         if (!bWritten)

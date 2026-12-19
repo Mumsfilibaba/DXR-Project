@@ -1698,6 +1698,66 @@ def Mesh "Rewired"
         }
     }
 
+    TEST_SECTION(TEXT("A deforming subdivision surface's frames read in turn, its refiner and unchanged UVs kept between them, match each frame refined from scratch"));
+    {
+        // The UVs change at time 3 and the crease at time 4. A copy starting at each time reads that time's frame first, refined from scratch
+        const FString Surface = TEXT(R"(
+def Mesh "Surface"
+{
+    int[] faceVertexCounts = [4, 4]
+    int[] faceVertexIndices = [0, 1, 4, 3, 1, 2, 5, 4]
+    point3f[] points.timeSamples = {
+        1: [(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 1, 0), (1, 1, 0), (2, 1, 0)],
+        2: [(0, 0, 0.5), (1, 0, 0), (2, 0, 0.5), (0, 1, 0), (1, 1, 0.25), (2, 1, 0)],
+        3: [(0, 0, 1), (1, 0, 0), (2, 0, 1), (0, 1, 0), (1, 1, 0.5), (2, 1, 0)],
+        4: [(0, 0, 1.5), (1, 0, 0), (2, 0, 1.5), (0, 1, 0), (1, 1, 0.75), (2, 1, 0)],
+    }
+    int[] creaseIndices = [1, 4]
+    int[] creaseLengths = [2]
+    float[] creaseSharpnesses.timeSamples = {
+        1: [0],
+        3: [0],
+        4: [3],
+    }
+    texCoord2f[] primvars:st (
+        interpolation = "faceVarying"
+    )
+    texCoord2f[] primvars:st.timeSamples = {
+        1: [(0, 0), (0.5, 0), (1, 0), (0, 1), (0.5, 1), (1, 1)],
+        2: [(0, 0), (0.5, 0), (1, 0), (0, 1), (0.5, 1), (1, 1)],
+        3: [(0, 0), (0.25, 0), (1, 0), (0, 0.5), (0.25, 0.5), (1, 0.5)],
+        4: [(0, 0), (0.25, 0), (1, 0), (0, 0.5), (0.25, 0.5), (1, 0.5)],
+    }
+    int[] primvars:st:indices = [0, 1, 4, 3, 1, 2, 5, 4]
+}
+)");
+
+        FModelImportOptions Options;
+        Options.Flags            = EMeshImportFlags::None;
+        Options.SubdivisionLevel = 2;
+        for (int32 Start = 1; Start <= 4; ++Start)
+        {
+            const FString Header = FString::Printf(TEXT("#usda 1.0\n(\n    endTimeCode = 4\n    metersPerUnit = 1\n    startTimeCode = %d\n    upAxis = \"Y\"\n)\n"), Start);
+            TEST_EXPECT(WriteText(Root + FString::Printf(TEXT("/Refined/refined_%d.usda"), Start), Header + Surface));
+        }
+
+        FImportScene InTurn;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Refined/refined_1.usda")), Options, InTurn, Error) && InTurn.GeometryCaches.Size() == 1);
+        for (int32 Frame = 0; InTurn.GeometryCaches.Size() == 1 && Frame < 4; ++Frame)
+        {
+            FGeometryCacheSourceFrame Read;
+            TEST_EXPECT(InTurn.GeometryCaches[0].Source->ReadFrame(Frame, Read, Error) && Read.Positions.Size() > 6 * 3 && Read.UVs.Size() > 6 * 2);
+
+            FImportScene              Alone;
+            FGeometryCacheSourceFrame Fresh;
+            TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + FString::Printf(TEXT("/Refined/refined_%d.usda"), Frame + 1)), Options, Alone, Error) && Alone.GeometryCaches.Size() == 1);
+            TEST_EXPECT(Alone.GeometryCaches.Size() == 1 && Alone.GeometryCaches[0].Source->ReadFrame(0, Fresh, Error));
+            TEST_EXPECT(Read.Positions == Fresh.Positions && Read.Normals == Fresh.Normals && Read.UVs == Fresh.UVs && Read.FaceCounts == Fresh.FaceCounts && Read.FaceIndices == Fresh.FaceIndices);
+            TEST_EXPECT(Read.FaceSlots == Fresh.FaceSlots && Read.NormalIndices == Fresh.NormalIndices && Read.UVIndices == Fresh.UVIndices);
+        }
+    }
+
     TEST_SECTION(TEXT("Blender's deforming meshes as geometry caches: a grid that keeps its faces and an Array cube whose faces change, every frame against Blender's own evaluation"));
     {
         const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD");

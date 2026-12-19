@@ -75,6 +75,11 @@ struct FGeometryCacheWriter::FTopology
     TArray<int32>                 FaceSlots;
     TArray<int32>                 NormalIndices;
     TArray<int32>                 UVIndices;
+
+    /** @brief The highest point, normal and UV the corners name, which a later frame of the same topology needs values for */
+    int32                         MaxPoint  = -1;
+    int32                         MaxNormal = -1;
+    int32                         MaxUV     = -1;
 };
 
 // The entries of a frame table, which may not be aligned for them
@@ -321,6 +326,13 @@ bool FGeometryCacheWriter::BuildTopology(const FGeometryCacheSourceFrame& Frame,
         }
     }
 
+    for (int32 Corner = 0; Corner < NumCorners; ++Corner)
+    {
+        OutTopology.MaxPoint  = Math::Max(OutTopology.MaxPoint, Frame.FaceIndices[Corner]);
+        OutTopology.MaxNormal = Desc.bNormals ? Math::Max(OutTopology.MaxNormal, Frame.NormalIndices[Corner]) : -1;
+        OutTopology.MaxUV     = Desc.bUVs ? Math::Max(OutTopology.MaxUV, Frame.UVIndices[Corner]) : -1;
+    }
+
     OutTopology.FaceCounts    = Frame.FaceCounts;
     OutTopology.FaceIndices   = Frame.FaceIndices;
     OutTopology.FaceSlots     = Frame.FaceSlots;
@@ -329,28 +341,23 @@ bool FGeometryCacheWriter::BuildTopology(const FGeometryCacheSourceFrame& Frame,
     return true;
 }
 
-// Indices and submeshes as the payload writes them
-static void AppendTopology(const TArray<uint32>& Indices, const TArray<FGeometryCacheSubMesh>& SubMeshes, TArray<uint8>& OutBytes)
+// Indices and submeshes as the payload writes them, from Cursor, which moves past them and their padding
+static void WriteTopology(const TArray<uint32>& Indices, const TArray<FGeometryCacheSubMesh>& SubMeshes, uint8*& InOutCursor)
 {
-    const auto Append = [&OutBytes](const void* Data, uint64 Size)
+    const uint64 IndexBytes = static_cast<uint64>(Indices.Size()) * sizeof(uint32);
+    if (IndexBytes > 0)
     {
-        const int32 Start = OutBytes.Size();
-        OutBytes.Resize(Start + static_cast<int32>(Size));
-        if (Size > 0)
-        {
-            Memory::Memcpy(OutBytes.Data() + Start, Data, Size);
-        }
-    };
-
-    Append(Indices.Data(), static_cast<uint64>(Indices.Size()) * sizeof(uint32));
-    OutBytes.Resize(static_cast<int32>(Align16(static_cast<uint64>(OutBytes.Size()))));
-    for (const FGeometryCacheSubMesh& SubMesh : SubMeshes)
-    {
-        const FGeometryCachePayloadSubMesh Entry = { SubMesh.FirstIndex, SubMesh.NumIndices, SubMesh.Slot };
-        Append(&Entry, sizeof(Entry));
+        Memory::Memcpy(InOutCursor, Indices.Data(), IndexBytes);
     }
 
-    OutBytes.Resize(static_cast<int32>(Align16(static_cast<uint64>(OutBytes.Size()))));
+    InOutCursor += Align16(IndexBytes);
+    for (int32 Index = 0; Index < SubMeshes.Size(); ++Index)
+    {
+        const FGeometryCachePayloadSubMesh Entry = { SubMeshes[Index].FirstIndex, SubMeshes[Index].NumIndices, SubMeshes[Index].Slot };
+        Memory::Memcpy(InOutCursor + Index * sizeof(Entry), &Entry, sizeof(Entry));
+    }
+
+    InOutCursor += Align16(static_cast<uint64>(SubMeshes.Size()) * sizeof(FGeometryCachePayloadSubMesh));
 }
 
 bool FGeometryCacheWriter::AddFrame(const FGeometryCacheSourceFrame& Frame, FString& OutError)
@@ -368,19 +375,42 @@ bool FGeometryCacheWriter::AddFrame(const FGeometryCacheSourceFrame& Frame, FStr
         return false;
     }
 
-    FTopology Built;
-    if (!BuildTopology(Frame, Built, OutError))
+    // A cache that keeps one topology builds the first frame's alone; a later frame only has to have the same faces, and values for every
+    // point, normal and UV they name
+    FTopology  Built;
+    const bool bReuse = Desc.bConstantTopology && FirstTopology;
+    if (bReuse)
+    {
+        const FTopology& Kept = *FirstTopology;
+        if (Frame.FaceCounts != Kept.FaceCounts || Frame.FaceIndices != Kept.FaceIndices || Frame.FaceSlots != Kept.FaceSlots ||
+            (Desc.bNormals && Frame.NormalIndices != Kept.NormalIndices) || (Desc.bUVs && Frame.UVIndices != Kept.UVIndices))
+        {
+            OutError = FString::Printf(TEXT("frame %d's topology differs from the first frame's, which the cache keeps for every frame"), NumFrames);
+            return false;
+        }
+
+        if (Frame.Positions.Size() % 3 != 0 || Frame.Positions.Size() / 3 <= Kept.MaxPoint || (Desc.bNormals && Frame.Normals.Size() / 3 <= Kept.MaxNormal) ||
+            (Desc.bUVs && Frame.UVs.Size() / 2 <= Kept.MaxUV) || (Desc.bVelocities && Frame.Velocities.Size() != Frame.Positions.Size()))
+        {
+            OutError = FString::Printf(TEXT("frame %d has fewer points, normals, UVs or velocities than its corners name"), NumFrames);
+            return false;
+        }
+    }
+    else if (!BuildTopology(Frame, Built, OutError))
     {
         OutError = FString::Printf(TEXT("frame %d: %s"), NumFrames, *OutError);
         return false;
     }
 
     const uint32 Flags = GetFlags(Desc);
-    TArray<uint8> Bytes;
     if (Desc.bConstantTopology && !FirstTopology)
     {
         // The first frame's topology, written once ahead of the frames
-        AppendTopology(Built.Indices, Built.SubMeshes, Bytes);
+        TArray<uint8> Bytes;
+        Bytes.Resize(static_cast<int32>(GetFrameSize(Flags & ~GeometryCacheAssets::ConstantTopologyFlag, 0, static_cast<uint32>(Built.Indices.Size()), static_cast<uint32>(Built.SubMeshes.Size()))));
+        Memory::Memzero(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+        uint8* Cursor = Bytes.Data();
+        WriteTopology(Built.Indices, Built.SubMeshes, Cursor);
         TopologyOffset = Position;
         TopologySize   = static_cast<uint64>(Bytes.Size());
         TopologyCRC    = CRC32::Generate(Bytes.Data(), TopologySize);
@@ -391,32 +421,33 @@ bool FGeometryCacheWriter::AddFrame(const FGeometryCacheSourceFrame& Frame, FStr
         }
 
         FirstTopology = MakeUniquePtr<FTopology>(Built);
-        Bytes.Clear();
-    }
-    else if (Desc.bConstantTopology)
-    {
-        const FTopology& Kept = *FirstTopology;
-        if (Built.FaceCounts != Kept.FaceCounts || Built.FaceIndices != Kept.FaceIndices || Built.FaceSlots != Kept.FaceSlots || Built.NormalIndices != Kept.NormalIndices ||
-            Built.UVIndices != Kept.UVIndices)
-        {
-            OutError = FString::Printf(TEXT("frame %d's topology differs from the first frame's, which the cache keeps for every frame"), NumFrames);
-            return false;
-        }
     }
 
-    const FTopology& Topology = Desc.bConstantTopology ? *FirstTopology : Built;
-    if (!Desc.bConstantTopology)
-    {
-        AppendTopology(Topology.Indices, Topology.SubMeshes, Bytes);
-    }
-
-    // The vertices' data, the frame's bounds taken from their positions
-    const int32 NumVertices = Topology.VertexPoints.Size();
-    FGeometryCacheFrameEntry Entry = {};
+    // The frame's bytes, sized once from what it holds and written in place, its padding zero
+    const FTopology&         Topology    = Desc.bConstantTopology ? *FirstTopology : Built;
+    const int32              NumVertices = Topology.VertexPoints.Size();
+    FGeometryCacheFrameEntry Entry       = {};
     Entry.Time         = Frame.Time;
     Entry.NumVertices  = static_cast<uint32>(NumVertices);
     Entry.NumIndices   = static_cast<uint32>(Topology.Indices.Size());
     Entry.NumSubMeshes = static_cast<uint32>(Topology.SubMeshes.Size());
+    const uint64 FrameSize = GetFrameSize(Flags, Entry.NumVertices, Entry.NumIndices, Entry.NumSubMeshes);
+    if (FrameSize > static_cast<uint64>(std::numeric_limits<int32>::max()))
+    {
+        OutError = FString::Printf(TEXT("frame %d's %llu bytes are more than a frame holds"), NumFrames, FrameSize);
+        return false;
+    }
+
+    TArray<uint8> Bytes;
+    Bytes.Resize(static_cast<int32>(FrameSize));
+    Memory::Memzero(Bytes.Data(), FrameSize);
+    uint8* Cursor = Bytes.Data();
+    if (!Desc.bConstantTopology)
+    {
+        WriteTopology(Topology.Indices, Topology.SubMeshes, Cursor);
+    }
+
+    // The vertices' data, the frame's bounds taken from their positions
     for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)
     {
         for (int32 Axis = 0; Axis < 3; ++Axis)
@@ -427,16 +458,15 @@ bool FGeometryCacheWriter::AddFrame(const FGeometryCacheSourceFrame& Frame, FStr
         }
     }
 
-    const auto AppendValue = [&Bytes](const void* Data, int32 Size)
+    const auto AppendValue = [&Cursor](const void* Data, int32 Size)
     {
-        const int32 Start = Bytes.Size();
-        Bytes.Resize(Start + Size);
-        Memory::Memcpy(Bytes.Data() + Start, Data, static_cast<uint64>(Size));
+        Memory::Memcpy(Cursor, Data, static_cast<uint64>(Size));
+        Cursor += Size;
     };
 
-    const auto Pad = [&Bytes]()
+    const auto Pad = [&Bytes, &Cursor]()
     {
-        Bytes.Resize(static_cast<int32>(Align16(static_cast<uint64>(Bytes.Size()))));
+        Cursor = Bytes.Data() + Align16(static_cast<uint64>(Cursor - Bytes.Data()));
     };
 
     for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)
@@ -487,9 +517,9 @@ bool FGeometryCacheWriter::AddFrame(const FGeometryCacheSourceFrame& Frame, FStr
 
     Pad();
     Entry.Offset = Position;
-    Entry.Size   = static_cast<uint64>(Bytes.Size());
+    Entry.Size   = static_cast<uint64>(Cursor - Bytes.Data());
     Entry.CRC    = CRC32::Generate(Bytes.Data(), Entry.Size);
-    if (Entry.Size != GetFrameSize(Flags, Entry.NumVertices, Entry.NumIndices, Entry.NumSubMeshes) || !WriteBytes(Bytes.Data(), Entry.Size))
+    if (Entry.Size != FrameSize || !WriteBytes(Bytes.Data(), Entry.Size))
     {
         OutError = FString::Printf(TEXT("Could not write frame %d"), NumFrames);
         return false;
@@ -938,6 +968,14 @@ void FGeometryCacheWelder::Split(FValueClasses& InOutClasses, const TArray<float
         InOutClasses.NumValues = NumValues;
         InOutClasses.Classes.Reset(NumValues, 0);
     }
+
+    // A frame can only split classes further: one whose values are all apart already, or that repeats the last frame's, changes nothing
+    if (InOutClasses.Firsts.Size() == NumValues || Values == InOutClasses.Last)
+    {
+        return;
+    }
+
+    InOutClasses.Last = Values;
 
     // Values sorted by their class so far and then their bits, +0 and -0 alike, so each run of equal keys is a class of its own
     const auto GetBits = [&Values](int32 Index)

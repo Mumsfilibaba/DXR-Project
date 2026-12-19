@@ -919,7 +919,13 @@ public:
         EvaluationTime     = Cache.TimeCodes[Frame];
         EvaluatedValues.Clear();
         FUSDMeshFaces Faces;
-        if (!ReadMeshFaces(Cache.Path, nullptr, Faces, OutError))
+        bool          bRead = false;
+        {
+            TRACE_SCOPE(TEXT("USD: frame faces"));
+            bRead = ReadMeshFaces(Cache.Path, nullptr, Faces, OutError);
+        }
+
+        if (!bRead)
         {
             return false;
         }
@@ -936,7 +942,11 @@ public:
             InOutTriangleFaces.Clear();
         }
 
-        BuildMeshFrame(Cache.Path, nullptr, Cache.SlotCoordinates, Faces, InOutCorners, InOutTriangleFaces, OutFrame);
+        {
+            TRACE_SCOPE(TEXT("USD: build frame"));
+            BuildMeshFrame(Cache.Path, nullptr, Cache.SlotCoordinates, Faces, InOutCorners, InOutTriangleFaces, OutFrame);
+        }
+
         OutFrame.Time = EvaluationTime / TimeCodesPerSecond;
 
         // Every frame carries the UVs and velocities the cache's first frame does, zero where this one lacks them
@@ -960,6 +970,7 @@ public:
             OutFrame.Velocities.Reset(OutFrame.Positions.Size(), 0.0f);
         }
 
+        TRACE_SCOPE(TEXT("USD: mirror frame"));
         MirrorFrame(OutFrame);
         return true;
     }
@@ -3452,21 +3463,10 @@ private:
             Cage.CornerSharpnesses.Add(static_cast<float>(Sharpness));
         }
 
-        FString Error;
-        FSubdivisionRefiner Refiner;
-        if (!Refiner.Create(Cage, Options, Error))
-        {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' can't be refined as a subdivision surface, so its cage is imported: %s"), *Path, *Error));
-            return false;
-        }
-
-        for (const FString& Warning : Refiner.GetWarnings())
-        {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' %s"), *Path, *Warning));
-        }
-
-        // Face-varying texture coordinates refine as channels of the surface, split along their seams
-        TArray<FString> Channels;
+        // Face-varying texture coordinates refine as channels of the surface, split along their seams: each one's values per corner
+        TArray<FString>       ChannelNames;
+        TArray<TArray<int32>> ChannelValues;
+        TArray<int32>         ChannelCounts;
         for (const FString& Name : TexCoordNames)
         {
             const FUSDPrimvar Primvar = GetPrimvar(Path + TEXT(".primvars:") + Name, TEXT("constant"));
@@ -3475,7 +3475,8 @@ private:
                 continue;
             }
 
-            TArray<int32> FaceValues;
+            TArray<int32>& FaceValues = ChannelValues.Emplace();
+            FaceValues.Reserve(Cage.FaceVertexIndices.Size());
             for (int32 Face = 0; Face < CageFaces.Size(); ++Face)
             {
                 for (int32 Corner = 0; Corner < Cage.FaceVertexCounts[Face]; ++Corner)
@@ -3484,16 +3485,62 @@ private:
                 }
             }
 
-            if (Refiner.AddFaceVaryingChannel(FaceValues, Primvar.Count, Error) < 0)
-            {
-                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has '%s' texture coordinates the surface can't refine, so they're left out: %s"), *Path, *Name, *Error));
-                continue;
-            }
-
-            Channels.Add(Name);
+            ChannelNames.Add(Name);
+            ChannelCounts.Add(Primvar.Count);
         }
 
-        Refiner.Refine(SubdivisionLevel);
+        // The last surface's refiner serves any surface identical in everything it was built from, as a deforming mesh's frames are
+        const FSubdivisionOptions& KeptOptions = LastRefined.Options;
+        const bool bSameSurface = LastRefined.Refiner && KeptOptions.Scheme == Options.Scheme && KeptOptions.Boundary == Options.Boundary &&
+                                  KeptOptions.FaceVaryingLinear == Options.FaceVaryingLinear && KeptOptions.TriangleRule == Options.TriangleRule && KeptOptions.CreaseMethod == Options.CreaseMethod &&
+                                  LastRefined.Cage.NumVertices == Cage.NumVertices && LastRefined.Cage.FaceVertexCounts == Cage.FaceVertexCounts &&
+                                  LastRefined.Cage.FaceVertexIndices == Cage.FaceVertexIndices && LastRefined.Cage.CreaseEdges == Cage.CreaseEdges &&
+                                  LastRefined.Cage.CreaseSharpnesses == Cage.CreaseSharpnesses && LastRefined.Cage.Corners == Cage.Corners &&
+                                  LastRefined.Cage.CornerSharpnesses == Cage.CornerSharpnesses && LastRefined.Cage.Holes == Cage.Holes && LastRefined.ChannelNames == ChannelNames &&
+                                  LastRefined.ChannelValues == ChannelValues && LastRefined.ChannelCounts == ChannelCounts;
+        if (!bSameSurface)
+        {
+            FString                         Error;
+            TUniquePtr<FSubdivisionRefiner> Built = MakeUniquePtr<FSubdivisionRefiner>();
+            LastRefined = FRefinedSurface();
+            if (!Built->Create(Cage, Options, Error))
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' can't be refined as a subdivision surface, so its cage is imported: %s"), *Path, *Error));
+                return false;
+            }
+
+            for (const FString& Warning : Built->GetWarnings())
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' %s"), *Path, *Warning));
+            }
+
+            for (int32 Index = 0; Index < ChannelNames.Size(); ++Index)
+            {
+                if (Built->AddFaceVaryingChannel(ChannelValues[Index], ChannelCounts[Index], Error) < 0)
+                {
+                    AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has '%s' texture coordinates the surface can't refine, so they're left out: %s"), *Path, *ChannelNames[Index], *Error));
+                    continue;
+                }
+
+                LastRefined.Channels.Add(ChannelNames[Index]);
+            }
+
+            Built->Refine(SubdivisionLevel);
+            LastRefined.Options       = Options;
+            LastRefined.Cage          = Cage;
+            LastRefined.ChannelNames  = ::Move(ChannelNames);
+            LastRefined.ChannelValues = ::Move(ChannelValues);
+            LastRefined.ChannelCounts = ::Move(ChannelCounts);
+            LastRefined.Refiner       = ::Move(Built);
+        }
+
+        const FSubdivisionRefiner& Refiner  = *LastRefined.Refiner;
+        const TArray<FString>&     Channels = LastRefined.Channels;
+        if (LastRefined.CageFaces != CageFaces)
+        {
+            LastRefined.CageFaces = CageFaces;
+            LastRefined.TexCoords.Clear();
+        }
 
         TArray<float> Source;
         Source.Resize(InOutPoints.Size());
@@ -3520,6 +3567,21 @@ private:
             const int32       Channel = Channels.Find(Name);
             if (!Primvar.Values || (Primvar.Interpolation == TEXT("faceVarying") && Channel < 0))
             {
+                continue;
+            }
+
+            // A set refines to the same corners as long as it reads the same values, as a deforming mesh's unchanging UVs do every frame
+            FRefinedTexCoords* Kept = nullptr;
+            for (FRefinedTexCoords& Candidate : LastRefined.TexCoords)
+            {
+                Kept = Candidate.Name == Name ? &Candidate : Kept;
+            }
+
+            const FUSDBytes& Data = Primvar.Values->Data;
+            if (Kept && Kept->Interpolation == Primvar.Interpolation && Kept->Type == Primvar.Values->Type && Kept->Indices == Primvar.Indices && Kept->Data.Size() == Data.Size() &&
+                (Kept->Data.Data() == Data.Data() || Memory::Memcmp(Kept->Data.Data(), Data.Data(), Data.Size()) == 0))
+            {
+                OutCornerTexCoords.FindOrAdd(Name) = Kept->Corners;
                 continue;
             }
 
@@ -3563,6 +3625,14 @@ private:
                     }
                 }
             }
+
+            Kept = Kept ? Kept : &LastRefined.TexCoords.Emplace();
+            Kept->Name          = Name;
+            Kept->Interpolation = Primvar.Interpolation;
+            Kept->Type          = Primvar.Values->Type;
+            Kept->Data          = Data;
+            Kept->Indices       = Primvar.Indices;
+            Kept->Corners       = Corners;
         }
 
         InOutPoints.Resize(Refined.Size());
@@ -3885,6 +3955,7 @@ private:
                 }
             }
 
+            TRACE_SCOPE(TEXT("USD: subdivide"));
             bSubdivided = Subdivide(Path, Scheme, TexCoordNames, Faces.Points, Faces.Counts, Faces.Indices, Faces.Holes, Faces.FaceSlots, CornerTexCoords);
         }
 
@@ -3973,13 +4044,20 @@ private:
             Values.Add(Vector.Z);
         };
 
+        const int32 NumNormals   = Normals.Values ? Normals.Count : NumPoints;
+        const int32 NumTriangles = InOutTriangleFaces.Size();
+        OutFrame.Positions.Reserve(NumPoints * 3);
+        OutFrame.Normals.Reserve(NumNormals * 3 + 3);
+        OutFrame.FaceCounts.Reserve(NumTriangles);
+        OutFrame.FaceSlots.Reserve(NumTriangles);
+        OutFrame.FaceIndices.Reserve(NumTriangles * 3);
+        OutFrame.NormalIndices.Reserve(NumTriangles * 3);
         for (int32 Point = 0; Point < NumPoints; ++Point)
         {
             const double Position[3] = { Faces.Points[Point * 3], Faces.Points[Point * 3 + 1], Faces.Points[Point * 3 + 2] };
             AddVector(OutFrame.Positions, ToEnginePoint(Position, true));
         }
 
-        const int32 NumNormals = Normals.Values ? Normals.Count : NumPoints;
         for (int32 Element = 0; Element < NumNormals; ++Element)
         {
             double Normal[3] = {};
@@ -4046,6 +4124,7 @@ private:
             SlotDirect.Add(Direct);
             SlotPerCorner.Add(RefinedTexCoords != nullptr);
             bAnyTexCoords = bAnyTexCoords || NumValues > 0;
+            OutFrame.UVs.Reserve(OutFrame.UVs.Size() + NumValues * 2);
             for (int32 Element = 0; Element < NumValues; ++Element)
             {
                 double U = Direct ? (*Direct)[Element * 2] : USD::GetComponent(*TexCoords.Values, Element * 2);
@@ -4066,7 +4145,8 @@ private:
         // A corner without a normal or texture coordinates of its own reads a zero one, added once
         int32 MissingNormal   = -1;
         int32 MissingTexCoord = -1;
-        for (int32 Triangle = 0; Triangle < InOutTriangleFaces.Size(); ++Triangle)
+        OutFrame.UVIndices.Reserve(bAnyTexCoords ? NumTriangles * 3 : 0);
+        for (int32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
         {
             const int32 Face = InOutTriangleFaces[Triangle];
             const int32 Slot = Faces.FaceSlots[Face];
@@ -4114,6 +4194,7 @@ private:
         const FUSDValue* Velocities = Generated || bSubdivided ? nullptr : GetValue(Path + TEXT(".velocities"));
         if (Velocities && USD::GetNumElements(*Velocities) == NumPoints)
         {
+            OutFrame.Velocities.Reserve(NumPoints * 3);
             for (int32 Point = 0; Point < NumPoints; ++Point)
             {
                 const double Velocity[3] = { USD::GetComponent(*Velocities, Point * 3), USD::GetComponent(*Velocities, Point * 3 + 1), USD::GetComponent(*Velocities, Point * 3 + 2) };
@@ -5007,6 +5088,35 @@ private:
     int32 NumDeformingMeshes   = 0;
     int32 NumGeometryCaches    = 0;
     int32 NumSkinnedPrims      = 0;
+
+    // A texture coordinate set refined through the last surface, with the values, indices and interpolation it was refined from
+    struct FRefinedTexCoords
+    {
+        FString        Name;
+        FString        Interpolation;
+        EUSDValueType  Type = EUSDValueType::Invalid;
+        FUSDBytes      Data;
+        TArray<int32>  Indices;
+        TArray<double> Corners;
+    };
+
+    // The last subdivision surface refined: its options, cage and face-varying layout, with its refiner, so a deforming mesh's next frame
+    // of the same surface refines only its points through it, and only the texture coordinates that changed. CageFaces are the prim's
+    // faces the cage's faces come from, which the kept texture coordinates were refined for
+    struct FRefinedSurface
+    {
+        FSubdivisionOptions             Options;
+        FSubdivisionCage                Cage;
+        TArray<FString>                 ChannelNames;
+        TArray<TArray<int32>>           ChannelValues;
+        TArray<int32>                   ChannelCounts;
+        TArray<FString>                 Channels;
+        TUniquePtr<FSubdivisionRefiner> Refiner;
+        TArray<int32>                   CageFaces;
+        TArray<FRefinedTexCoords>       TexCoords;
+    };
+
+    FRefinedSurface LastRefined;
 
     /** @brief The skeletons met, by path, and the skeleton each skinned prim is bound to */
     TArray<FUSDSkeletonEntry> SkeletonEntries;

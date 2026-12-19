@@ -24,6 +24,16 @@ static constexpr const CHAR_T* GeometryCacheFolder = TEXT("GeometryCaches/");
 
 static constexpr EMaterialFlags ImportedMaterialFlags = EMaterialFlags::EnableHeight | EMaterialFlags::EnableAlpha | EMaterialFlags::EnableNormalMapping | EMaterialFlags::NormalMapPositiveY | EMaterialFlags::DoubleSided | EMaterialFlags::ForceForwardPass;
 
+// How much of a constant-topology cache's frames the weld pass keeps for the write pass, which reads the rest again
+static constexpr int64 KeptCacheFramesBudget = int64(1) << 30;
+
+static int64 GetSourceFrameBytes(const FGeometryCacheSourceFrame& Frame)
+{
+    const int64 Floats = int64(Frame.Positions.Size()) + Frame.Normals.Size() + Frame.UVs.Size() + Frame.Velocities.Size();
+    const int64 Ints   = int64(Frame.FaceCounts.Size()) + Frame.FaceIndices.Size() + Frame.FaceSlots.Size() + Frame.NormalIndices.Size() + Frame.UVIndices.Size();
+    return Floats * int64(sizeof(float)) + Ints * int64(sizeof(int32));
+}
+
 class FAssetNames
 {
 public:
@@ -1117,17 +1127,26 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Asset.DataFile = File::CombinePath(Context.GetDestinationDirectory(), Asset.Name + TEXT(".dxgc.tmp"));
         File::CreateDirectoryTree(File::GetDirectoryOf(Asset.DataFile));
 
-        // A cache that keeps one topology reads its frames twice: first to find the normals and UVs that never differ, which its corners then
-        // share as vertices
-        FGeometryCacheWelder Welder;
-        FString              FrameError;
-        bool                 bWritten = true;
+        // A cache that keeps one topology passes over its frames twice: first to find the normals and UVs that never differ, which its corners
+        // then share as vertices. The frames that fit the budget are kept from the first pass, and the rest read again
+        FGeometryCacheWelder              Welder;
+        TArray<FGeometryCacheSourceFrame> KeptFrames;
+        int64                             KeptBytes = 0;
+        FString                           FrameError;
+        bool                              bWritten = true;
         for (uint32 Frame = 0; Cache.Desc.bConstantTopology && bWritten && Frame < Cache.Desc.NumFrames; ++Frame)
         {
             TRACE_SCOPE(TEXT("Cache: weld pass frame"));
             FGeometryCacheSourceFrame SourceFrame;
             bWritten = Cache.Source->ReadFrame(static_cast<int32>(Frame), SourceFrame, FrameError);
             Welder.AddFrame(SourceFrame);
+
+            const int64 FrameBytes = GetSourceFrameBytes(SourceFrame);
+            if (bWritten && KeptFrames.Size() == static_cast<int32>(Frame) && KeptBytes + FrameBytes <= KeptCacheFramesBudget)
+            {
+                KeptBytes += FrameBytes;
+                KeptFrames.Add(::Move(SourceFrame));
+            }
         }
 
         FGeometryCacheWriter Writer;
@@ -1136,7 +1155,15 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         {
             TRACE_SCOPE(TEXT("Cache: write pass frame"));
             FGeometryCacheSourceFrame SourceFrame;
-            bWritten = Cache.Source->ReadFrame(static_cast<int32>(Frame), SourceFrame, FrameError);
+            if (static_cast<int32>(Frame) < KeptFrames.Size())
+            {
+                SourceFrame = ::Move(KeptFrames[Frame]);
+            }
+            else
+            {
+                bWritten = Cache.Source->ReadFrame(static_cast<int32>(Frame), SourceFrame, FrameError);
+            }
+
             if (bWritten && Cache.Desc.bConstantTopology)
             {
                 Welder.Apply(SourceFrame);
