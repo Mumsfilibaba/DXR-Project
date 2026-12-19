@@ -9,6 +9,7 @@
 #include "Core/Misc/OutputDeviceManager.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Tasks/ParallelFor.h"
+#include "Core/Tasks/Tasks.h"
 #include "SourceFormats/DDS.h"
 #include "SourceFormats/OpenEXR.h"
 #include "SourceFormats/TIFF.h"
@@ -45,6 +46,9 @@ static constexpr int32 MaxImportResolution = 16384;
 
 // The largest value a half float holds, which BC6H_UF16 can't exceed either
 static constexpr float MaxHalfValue = 65504.0f;
+
+// How many uncompressed bytes of textures may be built ahead of the one being compressed, judged by the largest built so far
+static constexpr int64 TextureBuildAheadBudget = int64(1) << 30;
 
 // One level of the mip chain while it is built: RGBA bytes, or RGBA floats for HDR
 struct FImageLevel
@@ -1404,18 +1408,52 @@ bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs, TFuncti
     TArray<bool> Succeeded;
     Succeeded.Reset(Jobs.Size(), false);
 
-    const bool bCanCompress = Compressor.IsValid();
-    Tasks::ParallelFor(Jobs.Size(), [&](int32 Index)
+    // Textures are built on workers ahead of the one being compressed and written, in order, each freed once written: at most a worker's
+    // worth ahead, and as many as fit TextureBuildAheadBudget at the size of the largest built so far
+    const bool          bCanCompress = Compressor.IsValid();
+    const int32         NumWorkers   = FTaskGraph::IsInitialized() ? Math::Max(FTaskGraph::Get().GetNumAnyThreadWorkers(), 1) : 1;
+    TArray<FTaskHandle> Builds;
+    Builds.Resize(Jobs.Size());
+    int32 NextBuild    = 0;
+    int64 LargestBuilt = 0;
+    const auto LaunchBuilds = [&](int32 Consumed)
     {
-        Jobs[Index].Error.Clear();
-        Succeeded[Index] = BuildTexture(Jobs[Index], bCanCompress, Textures[Index], Compress[Index]);
-    });
+        const int32 Ahead = LargestBuilt > 0 ? static_cast<int32>(Math::Clamp<int64>(TextureBuildAheadBudget / LargestBuilt, 1, NumWorkers)) : NumWorkers;
+        while (NextBuild < Jobs.Size() && NextBuild < Consumed + Ahead)
+        {
+            const int32 Index = NextBuild++;
+            const auto  Build = [&Jobs, &Succeeded, &Textures, &Compress, bCanCompress, Index]()
+            {
+                Jobs[Index].Error.Clear();
+                Succeeded[Index] = BuildTexture(Jobs[Index], bCanCompress, Textures[Index], Compress[Index]);
+            };
+
+            if (FTaskGraph::IsInitialized())
+            {
+                Builds[Index] = Tasks::Launch(TEXT("Texture: build"), Build);
+            }
+            else
+            {
+                Build();
+            }
+        }
+    };
 
     bool bAllSucceeded = true;
     for (int32 Index = 0; Index < Jobs.Size(); ++Index)
     {
+        LaunchBuilds(Index);
+        Builds[Index].Wait();
+
         FTextureBuildJob&  Job     = Jobs[Index];
         FTextureAssetData& Texture = Textures[Index];
+        int64              Built   = 0;
+        for (const FTextureMip& Mip : Texture.Mips)
+        {
+            Built += Mip.Data.Size();
+        }
+
+        LargestBuilt = Math::Max(LargestBuilt, Built);
 
         if (Succeeded[Index] && Compress[Index])
         {
