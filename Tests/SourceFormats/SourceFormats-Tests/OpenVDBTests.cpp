@@ -945,6 +945,50 @@ bool OpenVDB_Test()
         }
     }
 
+    TEST_SECTION(TEXT("Read through windows of a few bytes, as a grid larger than a window is, every grid's topology and values still match OpenVDB's and every point grid reads the same"));
+    {
+        TArray<FOpenVDBPoints> WholeWindows;
+        FOpenVDBFile           Points;
+        FOpenVDBTransform      Transform;
+        FOpenVDBTree           Tree;
+        FString                Error;
+        TEST_EXPECT(Points.Open(GetOpenVDBFixturePath(TEXT("points.vdb")), Error));
+        for (int32 Index = 0; Index < Points.GetGrids().Size(); ++Index)
+        {
+            TEST_EXPECT(Points.ReadGrid(Index, Transform, Tree, Error) && Points.ReadPoints(Index, Tree, WholeWindows.Emplace(), Error));
+        }
+
+        OpenVDB::SetReadWindowSize(61);
+        for (const CHAR_T* Fixture : { TEXT("grids"), TEXT("trees"), TEXT("fluid_zip_16"), TEXT("fluid_blosc_32"), TEXT("fluid_none_32") })
+        {
+            FString Difference;
+            TEST_EXPECT(MatchesTrees(Fixture, Difference) && MatchesValues(Fixture, Difference));
+            if (!Difference.IsEmpty())
+            {
+                LOG_ERROR("%s", *Difference);
+            }
+        }
+
+        for (int32 Index = 0; Index < Points.GetGrids().Size() && Index < WholeWindows.Size(); ++Index)
+        {
+            FOpenVDBPoints Small;
+            TEST_EXPECT(Points.ReadGrid(Index, Transform, Tree, Error) && Points.ReadPoints(Index, Tree, Small, Error) && Small.Leaves.Size() == WholeWindows[Index].Leaves.Size());
+            for (int32 Leaf = 0; Leaf < Small.Leaves.Size() && Leaf < WholeWindows[Index].Leaves.Size(); ++Leaf)
+            {
+                const TArray<FOpenVDBPointArray>& Arrays   = Small.Leaves[Leaf].Arrays;
+                const TArray<FOpenVDBPointArray>& Expected = WholeWindows[Index].Leaves[Leaf].Arrays;
+                TEST_EXPECT(Arrays.Size() == Expected.Size());
+                for (int32 Array = 0; Array < Arrays.Size() && Array < Expected.Size(); ++Array)
+                {
+                    TEST_EXPECT(Arrays[Array].Storage == Expected[Array].Storage && Arrays[Array].Size == Expected[Array].Size);
+                }
+            }
+        }
+
+        OpenVDB::SetReadWindowSize(0);
+        TEST_EXPECT(OpenVDB::GetReadWindowSize() == 16ull << 20);
+    }
+
     TEST_SECTION(TEXT("A file written to a stream, without grid offsets: Blender's trees found by walking each grid's topology and buffers, at the same places with the same values"));
     {
         FOpenVDBFile  Seekable;

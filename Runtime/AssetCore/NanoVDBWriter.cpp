@@ -98,57 +98,116 @@ static uint32 GetFixedLeafSize(uint32 GridType)
     }
 }
 
-// A source value's components as doubles: 1 for a scalar or a bool, 3 for a vector
-static int32 GetComponents(const FOpenVDBTree& Tree, const uint8* Value, double (&OutComponents)[3])
+// What each component of a source value is, from the tree's value type
+enum class ESourceComponent : uint8
 {
-    const FString& Type  = Tree.ValueType;
-    const int32    Count = Type.StartsWith(TEXT("vec3")) ? 3 : 1;
-    const int32    Size  = Tree.ValueSize / Count;
-    for (int32 Index = 0; Index < Count; ++Index)
+    Float,
+    Double,
+    Half,
+    Int64,
+    Int32,
+    Bool,
+};
+
+// How a source tree's values read, worked out from its value type once per grid rather than for every value: the components a value has
+// (3 for a vector), the bytes each takes, what they are, and whether the type is half, which a half grid keeps as it is
+struct FSourceValueLayout
+{
+    int32            Count     = 1;
+    int32            Size      = 0;
+    ESourceComponent Kind      = ESourceComponent::Bool;
+    bool             bHalfType = false;
+};
+
+static FSourceValueLayout GetSourceLayout(const FOpenVDBTree& Tree)
+{
+    const FString&     Type = Tree.ValueType;
+    FSourceValueLayout Layout;
+    Layout.Count     = Type.StartsWith(TEXT("vec3")) ? 3 : 1;
+    Layout.Size      = Tree.ValueSize / Layout.Count;
+    Layout.bHalfType = Type == TEXT("half");
+    if (Type == TEXT("float") || Type == TEXT("vec3s"))
     {
-        const uint8* Component = Value + Index * Size;
-        if (Type == TEXT("float") || Type == TEXT("vec3s"))
+        Layout.Kind = ESourceComponent::Float;
+    }
+    else if (Type == TEXT("double") || Type == TEXT("vec3d"))
+    {
+        Layout.Kind = ESourceComponent::Double;
+    }
+    else if (Layout.bHalfType)
+    {
+        Layout.Kind = ESourceComponent::Half;
+    }
+    else
+    {
+        Layout.Kind = Layout.Size == 8 ? ESourceComponent::Int64 : Layout.Size == 4 ? ESourceComponent::Int32 : ESourceComponent::Bool;
+    }
+
+    return Layout;
+}
+
+// A source value's components as doubles: 1 for a scalar or a bool, 3 for a vector
+static int32 GetComponents(const FSourceValueLayout& Layout, const uint8* Value, double (&OutComponents)[3])
+{
+    for (int32 Index = 0; Index < Layout.Count; ++Index)
+    {
+        const uint8* Component = Value + Index * Layout.Size;
+        switch (Layout.Kind)
         {
-            float Single = 0.0f;
-            Memory::Memcpy(&Single, Component, sizeof(Single));
-            OutComponents[Index] = Single;
-        }
-        else if (Type == TEXT("double") || Type == TEXT("vec3d"))
-        {
-            Memory::Memcpy(&OutComponents[Index], Component, sizeof(double));
-        }
-        else if (Type == TEXT("half"))
-        {
-            FFloat16 Half;
-            Memory::Memcpy(&Half.Encoded, Component, sizeof(uint16));
-            OutComponents[Index] = Half.GetFloat();
-        }
-        else if (Size == 8)
-        {
-            int64 Integer = 0;
-            Memory::Memcpy(&Integer, Component, sizeof(Integer));
-            OutComponents[Index] = static_cast<double>(Integer);
-        }
-        else if (Size == 4)
-        {
-            int32 Integer = 0;
-            Memory::Memcpy(&Integer, Component, sizeof(Integer));
-            OutComponents[Index] = Integer;
-        }
-        else
-        {
-            OutComponents[Index] = Component[0] != 0 ? 1.0 : 0.0;
+            case ESourceComponent::Float:
+            {
+                float Single = 0.0f;
+                Memory::Memcpy(&Single, Component, sizeof(Single));
+                OutComponents[Index] = Single;
+                break;
+            }
+
+            case ESourceComponent::Double:
+            {
+                Memory::Memcpy(&OutComponents[Index], Component, sizeof(double));
+                break;
+            }
+
+            case ESourceComponent::Half:
+            {
+                FFloat16 Half;
+                Memory::Memcpy(&Half.Encoded, Component, sizeof(uint16));
+                OutComponents[Index] = Half.GetFloat();
+                break;
+            }
+
+            case ESourceComponent::Int64:
+            {
+                int64 Integer = 0;
+                Memory::Memcpy(&Integer, Component, sizeof(Integer));
+                OutComponents[Index] = static_cast<double>(Integer);
+                break;
+            }
+
+            case ESourceComponent::Int32:
+            {
+                int32 Integer = 0;
+                Memory::Memcpy(&Integer, Component, sizeof(Integer));
+                OutComponents[Index] = Integer;
+                break;
+            }
+
+            default:
+            {
+                OutComponents[Index] = Component[0] != 0 ? 1.0 : 0.0;
+                break;
+            }
         }
     }
 
-    return Count;
+    return Layout.Count;
 }
 
 // A source value as the grid type's value: floats for float, double, half and the quantized types' nodes, halves kept as halves, integers
 // as themselves, vectors as float vectors, and a bool as a byte
-static void ConvertValue(const FOpenVDBTree& Tree, const uint8* Source, uint32 GridType, uint8* Destination)
+static void ConvertValue(const FOpenVDBTree& Tree, const FSourceValueLayout& Layout, const uint8* Source, uint32 GridType, uint8* Destination)
 {
-    if (GridType == NanoVDB::TypeHalf && Tree.ValueType == TEXT("half"))
+    if (GridType == NanoVDB::TypeHalf && Layout.bHalfType)
     {
         Memory::Memcpy(Destination, Source, 2);
         return;
@@ -161,7 +220,7 @@ static void ConvertValue(const FOpenVDBTree& Tree, const uint8* Source, uint32 G
     }
 
     double Components[3] = {};
-    const int32 Count = GetComponents(Tree, Source, Components);
+    const int32 Count = GetComponents(Layout, Source, Components);
     if (GridType == NanoVDB::TypeMask || GridType == NanoVDB::TypeBoolean)
     {
         Destination[0] = Components[0] != 0.0 ? 1 : 0;
@@ -401,6 +460,8 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
         return false;
     }
 
+    const FSourceValueLayout SourceLayout = GetSourceLayout(Tree);
+
     if (Tree.Log2Dims != TArray<int32>({ 5, 4, 3 }))
     {
         OutError = FString::Printf(TEXT("grid '%s''s tree isn't of NanoVDB's node sizes, 32, 16 and 8"), *Name);
@@ -475,7 +536,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
     if (Tolerance < 0.0f)
     {
         double Background[3] = {};
-        GetComponents(Tree, Tree.Background.Data(), Background);
+        GetComponents(SourceLayout, Tree.Background.Data(), Background);
         Tolerance = GridClass == TEXT("level set") ? 0.1f * static_cast<float>(Background[0]) / 3.0f : GridClass == TEXT("fog volume") ? 0.01f : 0.0f;
     }
 
@@ -497,7 +558,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
             for (int32 Index = 0; Index < LeafValues; ++Index)
             {
                 double Components[3] = {};
-                GetComponents(Tree, Tree.Nodes[Leaf].Values.Data() + Index * Tree.ValueSize, Components);
+                GetComponents(SourceLayout, Tree.Nodes[Leaf].Values.Data() + Index * Tree.ValueSize, Components);
                 Values[Index] = static_cast<float>(Components[0]);
                 Minimum = Math::Min(Minimum, Values[Index]);
                 Maximum = Math::Max(Maximum, Values[Index]);
@@ -566,7 +627,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
             for (int32 Value = 0; Value < LeafValues; ++Value)
             {
                 double Components[3] = {};
-                GetComponents(Tree, Node.Values.Data() + Value * Tree.ValueSize, Components);
+                GetComponents(SourceLayout, Node.Values.Data() + Value * Tree.ValueSize, Components);
                 const float  Exact = static_cast<float>(Components[0]);
                 const uint32 Code  = Bits == 16 ? static_cast<uint32>(Encode16 * (Exact - LeafMinimum[Index]) + 0.5) : static_cast<uint32>(Encode * (Exact - LeafMinimum[Index]) + 0.5f);
                 const uint64 Bit   = static_cast<uint64>(Value) * Bits;
@@ -583,7 +644,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
             const uint8* Source = Node.Values.Data() + Value * Tree.ValueSize;
             if (GridType == TypeBoolean || GridType == TypeMask)
             {
-                ConvertValue(Tree, Source, GridType, Converted.Data());
+                ConvertValue(Tree, SourceLayout, Source, GridType, Converted.Data());
                 if (GridType == TypeBoolean && Converted[0] != 0)
                 {
                     OutBuffer[static_cast<int32>(Offset + Layout.LeafTable + (Value >> 3))] |= static_cast<uint8>(1u << (Value & 7));
@@ -601,7 +662,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
             }
             else
             {
-                ConvertValue(Tree, Source, GridType, Converted.Data());
+                ConvertValue(Tree, SourceLayout, Source, GridType, Converted.Data());
                 Memory::Memcpy(OutBuffer.Data() + Offset + Layout.LeafTable + static_cast<uint64>(Value) * ValueBytes, Converted.Data(), static_cast<uint64>(ValueBytes));
             }
 
@@ -673,7 +734,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
                 continue;
             }
 
-            ConvertValue(Tree, Node.Values.Data() + static_cast<int64>(Bit) * Tree.ValueSize, GridType, Converted.Data());
+            ConvertValue(Tree, SourceLayout, Node.Values.Data() + static_cast<int64>(Bit) * Tree.ValueSize, GridType, Converted.Data());
             Memory::Memcpy(OutBuffer.Data() + Slot, Converted.Data(), static_cast<uint64>(ValueBytes));
             if (IsBitOn(Node.ValueMask, Bit))
             {
@@ -738,7 +799,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
         }
 
         const FOpenVDBRootTile& Source = Tree.Tiles[Entry.Tile];
-        ConvertValue(Tree, Source.Value.Data(), GridType, Converted.Data());
+        ConvertValue(Tree, SourceLayout, Source.Value.Data(), GridType, Converted.Data());
         Put(OutBuffer, Tile + 16, static_cast<uint32>(Source.bActive ? 1 : 0));
         Memory::Memcpy(OutBuffer.Data() + Tile + Layout.RootTileValue, Converted.Data(), static_cast<uint64>(ValueBytes));
         if (Source.bActive)
@@ -752,7 +813,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
         }
     }
 
-    ConvertValue(Tree, Tree.Background.Data(), GridType, Converted.Data());
+    ConvertValue(Tree, SourceLayout, Tree.Background.Data(), GridType, Converted.Data());
     Memory::Memcpy(OutBuffer.Data() + RootOffset, RootBox.Min, sizeof(RootBox.Min));
     Memory::Memcpy(OutBuffer.Data() + RootOffset + 12, RootBox.Max, sizeof(RootBox.Max));
     Put(OutBuffer, RootOffset + 24, static_cast<uint32>(Entries.Size()));

@@ -220,6 +220,13 @@ struct SOURCEFORMATS_API OpenVDB
     /** @return Returns whether a value type holds floating-point numbers, which a grid saved as half floats stores at half precision */
     NODISCARD static bool IsRealValueType(const FString& ValueType);
 
+    /**
+     * @brief The bytes of a grid's topology and buffers read from the file at a time, 16 MB unless a test sets fewer to read across many
+     * windows; set it only while no file is being read
+     */
+    static void SetReadWindowSize(uint64 Size);
+    NODISCARD static uint64 GetReadWindowSize();
+
     /** @return Returns the log2 size of what a node at Level covers in voxels along an axis, a leaf's its own */
     NODISCARD static int32 GetTotalLog2Dim(const FOpenVDBTree& Tree, int32 Level);
 

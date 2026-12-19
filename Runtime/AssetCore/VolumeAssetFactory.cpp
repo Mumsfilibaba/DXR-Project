@@ -6,6 +6,8 @@
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Tasks/ParallelFor.h"
+#include "Core/Tasks/TaskGraph.h"
+#include "Core/Threading/Atomic/AtomicInt.h"
 #include "AssetCore/NanoVDBWriter.h"
 #include "AssetCore/PointCloudAsset.h"
 #include "AssetCore/VolumeAsset.h"
@@ -13,6 +15,11 @@
 #include "SourceFormats/OpenVDB.h"
 
 #include <limits>
+
+// How much memory a sequence's frames in flight may take, each counted at four times its file's bytes: the trees it's read into and the
+// NanoVDB buffers written from them
+static constexpr int64 SequenceMemoryBudget  = int64(4) << 30;
+static constexpr int64 FrameBytesPerFileByte = 4;
 
 static constexpr const CHAR_T* PrecisionNames[] = { TEXT("Float"), TEXT("Fp4"), TEXT("Fp8"), TEXT("Fp16"), TEXT("FpN") };
 
@@ -412,7 +419,9 @@ static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloud
         }
     }
 
-    // Each group a bool per point: bit Offset % 8 of the (Offset / 8)th group array, in attribute order
+    // Each group a bool per point: bit Offset % 8 of the (Offset / 8)th group array, in attribute order. A leaf's group array is decoded
+    // once for the eight groups it can hold, by leaf and attribute
+    TMap<uint64, TArray<uint8>> DecodedGroups;
     for (const FString& Group : Groups)
     {
         FPointAttributeDesc Desc;
@@ -437,8 +446,24 @@ static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloud
                 }
             }
 
-            TArray<uint8> Bits;
-            if (Array < 0 || !OpenVDB::DecodePointArray(Descriptor.Attributes[Array], Leaf.Arrays[Array], Bits, OutError))
+            if (Array < 0)
+            {
+                continue;
+            }
+
+            const uint64 Key = (static_cast<uint64>(LeafIndex) << 32) | static_cast<uint32>(Array);
+            TArray<uint8>* Decoded = DecodedGroups.Find(Key);
+            if (!Decoded)
+            {
+                Decoded = &DecodedGroups.Add(Key, TArray<uint8>());
+                if (!OpenVDB::DecodePointArray(Descriptor.Attributes[Array], Leaf.Arrays[Array], *Decoded, OutError))
+                {
+                    Decoded->Clear();
+                }
+            }
+
+            const TArray<uint8>& Bits = *Decoded;
+            if (Bits.IsEmpty())
             {
                 continue;
             }
@@ -797,9 +822,25 @@ bool FVolumeAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedA
     TArray<FString>         Errors;
     Warnings.Resize(Files.Size());
     Errors.Resize(Files.Size());
-    Tasks::ParallelFor(Files.Size(), [&](int32 Index)
+    // Each worker takes the next frame as it finishes one, so a slow frame doesn't hold up a fixed share of the rest; as many work at once
+    // as the budget holds of the largest frame
+    int64 LargestFile = 1;
+    for (const FString& FrameFile : Files)
     {
-        ImportInto(Files[Index], VolumeAssets[Index], PointAssets[Index], Warnings[Index], Errors[Index]);
+        TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(FrameFile);
+        LargestFile = Math::Max<int64>(LargestFile, Handle ? Handle->Size() : 0);
+    }
+
+    const int32 NumThreads  = FTaskGraph::IsInitialized() ? FTaskGraph::Get().GetNumAnyThreadWorkers() + 1 : 1;
+    const int32 NumByMemory = static_cast<int32>(Math::Max<int64>(SequenceMemoryBudget / (LargestFile * FrameBytesPerFileByte), 1));
+    const int32 NumWorkers  = Math::Min(Math::Min(NumThreads, NumByMemory), Files.Size());
+    TAtomicInt<int32> NextFrame(0);
+    Tasks::ParallelFor(NumWorkers, [&](int32)
+    {
+        for (int32 Index = NextFrame.Increment() - 1; Index < Files.Size(); Index = NextFrame.Increment() - 1)
+        {
+            ImportInto(Files[Index], VolumeAssets[Index], PointAssets[Index], Warnings[Index], Errors[Index]);
+        }
     });
 
     for (int32 Index = 0; Index < Files.Size(); ++Index)

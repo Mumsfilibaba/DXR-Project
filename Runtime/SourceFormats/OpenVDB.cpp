@@ -152,7 +152,12 @@ enum class EOpenVDBMaskCompression : int8
 
 static constexpr int32 MaxTreeDepth = 8;
 
-// Reads values in order from a file, each checked against the file's end
+// The bytes a stream reads of a loaded range at a time, which a test may make small
+static constexpr uint64 DefaultReadWindowSize = 16ull << 20;
+static uint64           ReadWindowSize        = DefaultReadWindowSize;
+
+// Reads values in order from a file, each checked against the file's end. Within a range loaded first, such as a grid's buffers, the file
+// is read a window at a time and the values then from memory, rather than with a read of the file for each
 class FOpenVDBStream
 {
 public:
@@ -162,15 +167,41 @@ public:
     {
     }
 
+    // Read [Start, End) through windows of at most WindowSize bytes, each filled from the position it's first needed at
+    void Load(uint64 Start, uint64 End)
+    {
+        Window.Clear();
+        WindowStart = 0;
+        RangeStart  = Start;
+        RangeEnd    = Math::Min(End, Reader.GetSize());
+    }
+
     bool Read(void* Destination, uint64 Count)
     {
-        if (Count > Reader.GetSize() || Position > Reader.GetSize() - Count || (Count > 0 && !Reader.Read(Position, Destination, Count)))
+        if (Count > Reader.GetSize() || Position > Reader.GetSize() - Count)
+        {
+            return false;
+        }
+
+        if (const uint8* Loaded = GetLoaded(Count))
+        {
+            Memory::Memcpy(Destination, Loaded, Count);
+        }
+        else if (Count > 0 && !Reader.Read(Position, Destination, Count))
         {
             return false;
         }
 
         Position += Count;
         return true;
+    }
+
+    // The next Count bytes where they lie in the loaded range, read past, or nullptr outside it
+    const uint8* ReadLoaded(uint64 Count)
+    {
+        const uint8* Loaded = GetLoaded(Count);
+        Position += Loaded ? Count : 0;
+        return Loaded;
     }
 
     template<typename ValueType>
@@ -226,8 +257,40 @@ public:
     }
 
 private:
+    // The next Count bytes in the window, which is filled again from the position when they're in the loaded range but not in it; nullptr
+    // outside the range, or for more than a window holds
+    const uint8* GetLoaded(uint64 Count)
+    {
+        const uint64 Loaded = static_cast<uint64>(Window.Size());
+        if (Loaded > 0 && Position >= WindowStart && Count <= Loaded && Position - WindowStart <= Loaded - Count)
+        {
+            return Window.Data() + (Position - WindowStart);
+        }
+
+        const uint64 WindowSize = OpenVDB::GetReadWindowSize();
+        if (Count > WindowSize || Position < RangeStart || Position >= RangeEnd || Count > RangeEnd - Position)
+        {
+            return nullptr;
+        }
+
+        const uint64 Size = Math::Min(WindowSize, RangeEnd - Position);
+        Window.Resize(static_cast<int32>(Size));
+        if (!Reader.Read(Position, Window.Data(), Size))
+        {
+            Window.Clear();
+            return nullptr;
+        }
+
+        WindowStart = Position;
+        return Window.Data();
+    }
+
     FFileBlockReader& Reader;
     uint64            Position;
+    TArray<uint8>     Window;
+    uint64            WindowStart = 0;
+    uint64            RangeStart  = 0;
+    uint64            RangeEnd    = 0;
 };
 
 // A count of metadata values and the values, each a name, a type name, a size and that many bytes
@@ -663,19 +726,22 @@ static bool ReadDataBlock(FOpenVDBStream& Stream, uint32 Compression, uint64 Siz
         return Output && Written <= 0 ? Stream.Read(Output, Size) : Stream.Skip(static_cast<uint64>(Written > 0 ? Written : -Written));
     }
 
-    TArray<uint8> Chunk;
-    if (!Stream.ReadBytes(static_cast<uint64>(Written), Chunk))
+    // The compressed bytes where they lie in a loaded range, or else read into scratch
+    static thread_local TArray<uint8> Scratch;
+    const uint8* Chunk = Stream.ReadLoaded(static_cast<uint64>(Written));
+    if (!Chunk && !Stream.ReadBytes(static_cast<uint64>(Written), Scratch))
     {
         OutError = FString::Printf(TEXT("a compressed block of %lld bytes is cut short"), Written);
         return false;
     }
 
+    Chunk = Chunk ? Chunk : Scratch.Data();
     if ((Compression & OpenVDB::CompressBlosc) != 0)
     {
-        return Blosc::Decompress(Chunk.Data(), static_cast<uint64>(Chunk.Size()), Output, Size, OutError);
+        return Blosc::Decompress(Chunk, static_cast<uint64>(Written), Output, Size, OutError);
     }
 
-    if (!Inflate::DecompressZlib(Chunk.Data(), static_cast<uint64>(Chunk.Size()), Output, Size))
+    if (!Inflate::DecompressZlib(Chunk, static_cast<uint64>(Written), Output, Size))
     {
         OutError = FString::Printf(TEXT("a zlib block doesn't inflate to its %llu bytes"), Size);
         return false;
@@ -718,7 +784,11 @@ static bool ReadCompressedValues(FOpenVDBStream& Stream, const FOpenVDBTree& Tre
         NegateValue(Tree, Inactive0.Data());
     }
 
-    TArray<uint64> Selection;
+    // Each thread's buffers, kept from one node to the next rather than made for each
+    static thread_local TArray<uint64> Selection;
+    static thread_local TArray<uint8>  Stored;
+    static thread_local TArray<uint8>  Expanded;
+    Selection.Clear();
     bool bRead = (!bOneInactive || Stream.Read(Inactive0.Data(), static_cast<uint64>(Size))) && (!bTwoInactive || Stream.Read(Inactive1.Data(), static_cast<uint64>(Size)));
     bRead = bRead && (!bSelection || ReadMask(Stream, NumValues, Selection));
     if (!bRead)
@@ -727,7 +797,6 @@ static bool ReadCompressedValues(FOpenVDBStream& Stream, const FOpenVDBTree& Tre
         return false;
     }
 
-    TArray<uint8> Stored;
     if (OutValues)
     {
         Stored.Resize(Count * StoredSize);
@@ -744,26 +813,23 @@ static bool ReadCompressedValues(FOpenVDBStream& Stream, const FOpenVDBTree& Tre
         return true;
     }
 
-    TArray<uint8> Written;
+    const uint8* Written = Stored.Data();
     if (bHalf)
     {
-        Written.Resize(Count * Size);
-        ExpandHalves(Tree, Stored.Data(), Count, Written.Data());
-    }
-    else
-    {
-        Written = ::Move(Stored);
+        Expanded.Resize(Count * Size);
+        ExpandHalves(Tree, Stored.Data(), Count, Expanded.Data());
+        Written = Expanded.Data();
     }
 
     if (Count == NumValues)
     {
-        Memory::Memcpy(OutValues, Written.Data(), static_cast<uint64>(NumValues) * Size);
+        Memory::Memcpy(OutValues, Written, static_cast<uint64>(NumValues) * Size);
         return true;
     }
 
     for (int32 Index = 0, Next = 0; Index < NumValues; ++Index)
     {
-        const uint8* Value = IsBitOn(ValueMask, Index) ? Written.Data() + (Next++) * Size : (bSelection && IsBitOn(Selection, Index) ? Inactive1.Data() : Inactive0.Data());
+        const uint8* Value = IsBitOn(ValueMask, Index) ? Written + (Next++) * Size : (bSelection && IsBitOn(Selection, Index) ? Inactive1.Data() : Inactive0.Data());
         Memory::Memcpy(OutValues + static_cast<uint64>(Index) * Size, Value, static_cast<uint64>(Size));
     }
 
@@ -1342,6 +1408,16 @@ int32 OpenVDB::GetValueSize(const FString& ValueType)
     return 0;
 }
 
+void OpenVDB::SetReadWindowSize(uint64 Size)
+{
+    ReadWindowSize = Size > 0 ? Size : DefaultReadWindowSize;
+}
+
+uint64 OpenVDB::GetReadWindowSize()
+{
+    return ReadWindowSize;
+}
+
 bool OpenVDB::IsRealValueType(const FString& ValueType)
 {
     for (const FOpenVDBValueType& Entry : ValueTypes)
@@ -1870,6 +1946,7 @@ bool FOpenVDBFile::ReadGrid(int32 Index, FOpenVDBTransform& OutTransform, FOpenV
     }
 
     const uint64 End = static_cast<uint64>(Owner->BlockOffset);
+    Stream.Load(Stream.GetPosition(), End);
     if (!ReadTopology(Stream, *Owner, End, OutTree, OutError))
     {
         return false;
@@ -1933,6 +2010,7 @@ bool FOpenVDBFile::ReadValues(int32 Index, FOpenVDBTree& InOutTree, FString& Out
     TArray<int32> Leaves;
     GetLeafOrder(InOutTree, Leaves);
     Stream.Seek(static_cast<uint64>(Owner->BlockOffset));
+    Stream.Load(static_cast<uint64>(Owner->BlockOffset), static_cast<uint64>(Owner->EndOffset));
     for (int32 Leaf : Leaves)
     {
         if (!ReadLeafBuffer(Stream, InOutTree, Leaf, *Owner, true, OutError))
@@ -1980,6 +2058,7 @@ bool FOpenVDBFile::ReadPoints(int32 Index, FOpenVDBTree& InOutTree, FOpenVDBPoin
     }
 
     FOpenVDBStream Stream(Reader, static_cast<uint64>(Owner->BlockOffset));
+    Stream.Load(static_cast<uint64>(Owner->BlockOffset), static_cast<uint64>(Owner->EndOffset));
     if (!ReadPointBuffers(Stream, InOutTree, *Owner, true, OutPoints, OutError))
     {
         return false;
