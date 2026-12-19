@@ -190,6 +190,35 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         MeshData.Indices.Reserve(IndexCount);
         UniqueVertices.Clear();
 
+        // A corner without a normal of its own gets one from its face's smoothing group: the face's own in group 0, which is off, and in any
+        // other the faces of that group around the same point, each weighted by its area
+        TArray<FVector3>      FaceNormals;
+        TMap<uint64, FVector3> SmoothNormals;
+        bool bGenerated = false;
+        for (uint32 Corner = 0; Corner < IndexCount && !bGenerated; ++Corner)
+        {
+            bGenerated = Shape.mesh.indices[Corner].normal_index < 0;
+        }
+
+        for (uint32 Face = 0; bGenerated && Face < IndexCount / NumIndiciesPerTriangle; ++Face)
+        {
+            FVector3 Corners[3];
+            for (uint32 Corner = 0; Corner < NumIndiciesPerTriangle; ++Corner)
+            {
+                const uint32 PositionIndex = NumPositionsPerTriangle * Shape.mesh.indices[Face * NumIndiciesPerTriangle + Corner].vertex_index;
+                Corners[Corner] = FVector3(Attributes.vertices[PositionIndex + 0], Attributes.vertices[PositionIndex + 1], Attributes.vertices[PositionIndex + 2]);
+            }
+
+            const FVector3 Normal = (Corners[1] - Corners[0]).CrossProduct(Corners[2] - Corners[0]);
+            FaceNormals.Add(Normal);
+            const uint32 Group = Face < Shape.mesh.smoothing_group_ids.size() ? Shape.mesh.smoothing_group_ids[Face] : 0;
+            for (uint32 Corner = 0; Group != 0 && Corner < NumIndiciesPerTriangle; ++Corner)
+            {
+                const uint64 Key = (static_cast<uint64>(Group) << 32) | static_cast<uint32>(Shape.mesh.indices[Face * NumIndiciesPerTriangle + Corner].vertex_index);
+                SmoothNormals.FindOrAdd(Key) += Normal;
+            }
+        }
+
         uint32 CurrentIndex = 0;
         while (CurrentIndex < IndexCount)
         {
@@ -236,6 +265,13 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
                     const uint32 NormalIndex = NumNormalsPerTriangle * Index.normal_index;
                     Vertex.Normal = FVector3(Attributes.normals[NormalIndex + 0], Attributes.normals[NormalIndex + 1], Attributes.normals[NormalIndex + 2]);
                     Vertex.Normal.Normalize();
+                }
+                else
+                {
+                    const uint32    Group  = Face < static_cast<int32>(Shape.mesh.smoothing_group_ids.size()) ? Shape.mesh.smoothing_group_ids[Face] : 0;
+                    const FVector3* Smooth = Group != 0 ? SmoothNormals.Find((static_cast<uint64>(Group) << 32) | static_cast<uint32>(Index.vertex_index)) : nullptr;
+                    // -0 is made +0, as welding hashes a normal's bits (B15) and a face of the same plane may have either
+                    Vertex.Normal = (Smooth ? *Smooth : FaceNormals[Face]).GetNormalized() + FVector3(0.0f, 0.0f, 0.0f);
                 }
 
                 if (Index.texcoord_index >= 0)

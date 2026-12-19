@@ -4,8 +4,12 @@
 #include <Core/Json/Json.h>
 #include <Core/Math/Math.h>
 #include <Core/Misc/Paths.h>
+#include <Core/Filesystem/File.h>
+#include <Core/Platform/PlatformFile.h>
 
 #include "TestCommon/TestMacros.h"
+
+#include <cmath>
 
 static bool HasFBXWarning(const FImportScene& Scene, const CHAR_T* Text)
 {
@@ -88,6 +92,41 @@ bool FBXImporter_Test()
 
         TEST_EXPECT(First >= 0 && First == Second && Cone >= 0 && Cone != First);
         TEST_EXPECT(First >= 0 && Scene.Meshes[First].Indices.Size() == 36);
+    }
+
+    TEST_SECTION(TEXT("A mesh without a normal layer gets smooth normals from its polygons, of unit length (B5)"));
+    {
+        // A pyramid written here as text, its four sides and base with no normals
+        const FString Root = File::MakeAbsolute(TEXT("FBXImporterTests.Scratch"));
+        const FString Pyramid = Root + TEXT("/pyramid.fbx");
+        File::CreateDirectoryTree(Root);
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Pyramid);
+            TEST_EXPECT(Handle && File::WriteTextFile(Handle.Get(), FString(TEXT("; FBX 7.4.0 project file\nObjects:  {\n\tGeometry: 10, \"Geometry::Pyramid\", \"Mesh\" {\n")
+                TEXT("\t\tVertices: *15 {\n\t\t\ta: -1,0,-1,1,0,-1,1,0,1,-1,0,1,0,2,0\n\t\t}\n")
+                TEXT("\t\tPolygonVertexIndex: *16 {\n\t\t\ta: 0,1,2,-4,0,4,-2,1,4,-3,2,4,-4,3,4,-1\n\t\t}\n\t}\n")
+                TEXT("\tModel: 20, \"Model::Pyramid\", \"Mesh\" {\n\t}\n}\nConnections:  {\n\tC: \"OO\",20,0\n\tC: \"OO\",10,20\n}\n"))));
+        }
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Pyramid), EMeshImportFlags::None, Scene, Error) && Scene.Meshes.Size() == 1);
+        for (int32 Index = 0; Scene.Meshes.Size() == 1 && Index < Scene.Meshes[0].Vertices.Size(); ++Index)
+        {
+            const float Length = Scene.Meshes[0].Vertices[Index].Normal.GetLength();
+            TEST_EXPECT(Length > 0.999f && Length < 1.001f);
+        }
+
+        // The apex is shared by the four sides alone, so its normal points straight along their sum, up from the base
+        bool bApex = false;
+        for (int32 Index = 0; Scene.Meshes.Size() == 1 && Index < Scene.Meshes[0].Vertices.Size(); ++Index)
+        {
+            const FSourceVertex& Vertex = Scene.Meshes[0].Vertices[Index];
+            bApex = bApex || (Vertex.Position.Y > 1.99f && std::fabs(std::fabs(Vertex.Normal.Y) - 1.0f) < 1.0e-4f);
+        }
+
+        TEST_EXPECT(bApex);
+        File::DeleteDirectoryTree(Root);
     }
 
     TEST_SECTION(TEXT("A skinned cylinder imports as a static mesh in its bind pose, and its animation stack as a stub over the stack's span"));

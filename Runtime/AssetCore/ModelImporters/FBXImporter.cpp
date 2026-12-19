@@ -493,6 +493,38 @@ private:
         const FFBXLayerElement* UVElement      = CheckCornerElement(Mesh, FindElement(Mesh, TEXT("LayerElementUV"), 0));
         const bool              bTangents      = TangentElement != nullptr;
 
+        // Without normals, each control point's is smooth over the polygons around it, each weighted by its area
+        TArray<FVector3> PointNormals;
+        if (!NormalElement)
+        {
+            PointNormals.Reset(Mesh.Points.Size() / 3, FVector3(0.0f, 0.0f, 0.0f));
+            for (int32 Polygon = 0; Polygon < NumPolygons; ++Polygon)
+            {
+                const int32 First = Mesh.PolygonStarts[Polygon];
+                const int32 Count = Mesh.PolygonStarts[Polygon + 1] - First;
+                double      Sum[3] = {};
+                for (int32 Corner = 0; Corner < Count; ++Corner)
+                {
+                    const double* Current = &Mesh.Points[Mesh.PolygonVertices[First + Corner] * 3];
+                    const double* Next    = &Mesh.Points[Mesh.PolygonVertices[First + (Corner + 1 < Count ? Corner + 1 : 0)] * 3];
+                    Sum[0] += (Current[1] - Next[1]) * (Current[2] + Next[2]);
+                    Sum[1] += (Current[2] - Next[2]) * (Current[0] + Next[0]);
+                    Sum[2] += (Current[0] - Next[0]) * (Current[1] + Next[1]);
+                }
+
+                for (int32 Corner = 0; Corner < Count; ++Corner)
+                {
+                    PointNormals[Mesh.PolygonVertices[First + Corner]] += FVector3(static_cast<float>(Sum[0]), static_cast<float>(Sum[1]), static_cast<float>(Sum[2]));
+                }
+            }
+
+            // -0 is made +0, as welding hashes a normal's bits (B15)
+            for (FVector3& Normal : PointNormals)
+            {
+                Normal = Normal.GetNormalized() + FVector3(0.0f, 0.0f, 0.0f);
+            }
+        }
+
         // Corners weld into vertices through a map that grows from empty: which near-equal vertices merge depends on its buckets (B22), so it
         // isn't sized ahead
         FMeshData Data;
@@ -525,6 +557,10 @@ private:
                         {
                             const FFBXLayerElement& Element = *NormalElement;
                             Vertex.Normal = Geometric.TransformNormal(FVector3(GetCornerComponent(Mesh, Element, Corner, Polygon, 0), GetCornerComponent(Mesh, Element, Corner, Polygon, 1), GetCornerComponent(Mesh, Element, Corner, Polygon, 2)));
+                        }
+                        else
+                        {
+                            Vertex.Normal = Geometric.TransformNormal(PointNormals[Point]);
                         }
 
                         if (TangentElement)
