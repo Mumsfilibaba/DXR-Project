@@ -75,6 +75,12 @@ static float SRGBToLinear(uint8 Value)
     return Table.Values[Value];
 }
 
+// The sRGB curve for a value in [0, 1], as the table gives it for bytes
+static float SRGBToLinear(float Value)
+{
+    return (Value <= 0.04045f) ? (Value / 12.92f) : Math::Pow((Value + 0.055f) / 1.055f, 2.4f);
+}
+
 static float LinearToSRGB(float Value)
 {
     Value = Math::Clamp(Value, 0.0f, 1.0f);
@@ -140,7 +146,39 @@ static bool DecodeImage(const TArray<uint8>& Bytes, bool bFloat, FImageLevel& Ou
     int32 Height   = 0;
     int32 Channels = 0;
 
-    if (bFloat)
+    // An image of 8 or 16 bits decoded as floats is made linear by the sRGB curve, as TIFF and DDS images are, rather than stb_image's
+    // gamma of 2.2; its alpha is linear already (B9)
+    const bool bLowDynamicRange = bFloat && stbi_is_hdr_from_memory(Bytes.Data(), Bytes.Size()) == 0;
+    if (bLowDynamicRange && stbi_is_16_bit_from_memory(Bytes.Data(), Bytes.Size()) != 0)
+    {
+        stbi_us* Values = stbi_load_16_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels, 4);
+        if (Values)
+        {
+            OutLevel.Colors.ResizeUninitialized(Width * Height * 4);
+            for (int32 Index = 0; Index < Width * Height * 4; ++Index)
+            {
+                const float Value = static_cast<float>(Values[Index]) / 65535.0f;
+                OutLevel.Colors[Index] = (Index % 4) < 3 ? SRGBToLinear(Value) : Value;
+            }
+
+            stbi_image_free(Values);
+        }
+    }
+    else if (bLowDynamicRange)
+    {
+        stbi_uc* Pixels = stbi_load_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels, 4);
+        if (Pixels)
+        {
+            OutLevel.Colors.ResizeUninitialized(Width * Height * 4);
+            for (int32 Index = 0; Index < Width * Height * 4; ++Index)
+            {
+                OutLevel.Colors[Index] = (Index % 4) < 3 ? SRGBToLinear(Pixels[Index]) : static_cast<float>(Pixels[Index]) / 255.0f;
+            }
+
+            stbi_image_free(Pixels);
+        }
+    }
+    else if (bFloat)
     {
         float* Colors = stbi_loadf_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels, 4);
         if (Colors)

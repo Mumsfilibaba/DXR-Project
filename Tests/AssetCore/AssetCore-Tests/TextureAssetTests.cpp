@@ -836,6 +836,30 @@ bool TextureAsset_Test()
         }
     }
 
+    TEST_SECTION(TEXT("An 8-bit image imported as HDR is made linear by the sRGB curve, as TIFF and DDS are, not stb_image's gamma of 2.2 (B9)"));
+    {
+        TEST_EXPECT(WritePng(Sources + TEXT("/Grey128.png"), 2, 2, { 128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255 }));
+        FTextureImportSettings Settings;
+        Settings.Usage = ETextureUsage::HDR;
+        Settings.bSRGB = false;
+        FTextureAssetFactory     Factory;
+        TArray<FTextureBuildJob> Jobs;
+        FTextureBuildJob&        Job = Jobs.Emplace();
+        Job.SourcePath = Sources + TEXT("/Grey128.png");
+        Job.Settings   = FTextureAssetFactory::WriteSettings(Settings);
+        FTextureAssetData Grey;
+        FString           Error;
+        TEST_EXPECT(Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, Grey, Error));
+        TEST_EXPECT(Grey.Format == ETextureFormat::R16G16B16A16_Float && !Grey.Mips.IsEmpty() && Grey.Mips[0].Data.Size() >= 8);
+        if (!Grey.Mips.IsEmpty() && Grey.Mips[0].Data.Size() >= 8)
+        {
+            // 128 is 0.2158 by the sRGB curve and 0.2195 by gamma 2.2; a half holds either to within 0.0002
+            FFloat16 Red;
+            Memory::Memcpy(&Red.Encoded, Grey.Mips[0].Data.Data(), sizeof(uint16));
+            TEST_EXPECT(Math::Abs(Red.GetFloat() - 0.21586f) < 0.0003f);
+        }
+    }
+
     TEST_SECTION(TEXT("An image wider or taller than 16384 imports from its first mip that fits, the largest every RHI loads (B7)"));
     {
         TEST_EXPECT(WritePng(Sources + TEXT("/Wide.png"), 16400, 2, MakeGradient(16400, 2)));
