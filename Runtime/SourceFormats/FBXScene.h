@@ -261,6 +261,148 @@ struct FFBXLayeredTexture
     TArray<double> Alphas;
 };
 
+enum class EFBXLinkMode : uint8
+{
+    /** @brief FbxCluster::ELinkMode: weights normalized to one, added on top, or making up the whole with the rest staying put */
+    Normalize = 0,
+    Additive  = 1,
+    TotalOne  = 2,
+};
+
+// A skin's cluster: the bone model it follows, the control points it moves and how much, and the matrices that bind them
+struct FFBXCluster
+{
+    int32          Model = -1;
+    EFBXLinkMode   Mode  = EFBXLinkMode::Normalize;
+    TArray<int32>  Indices;
+    TArray<double> Weights;
+
+    /** @brief The mesh's and the bone's transforms when bound, and the associate model's for additive clusters, for row vectors */
+    FDoubleMatrix Transform;
+    FDoubleMatrix TransformLink;
+    FDoubleMatrix TransformAssociateModel;
+    bool          bAssociateModel = false;
+};
+
+struct FFBXSkin
+{
+    /** @brief FbxSkin::EType as text: "Linear", "Rigid", "DualQuaternion" or "Blend", with the blend's per point weights between them */
+    FString        SkinningType;
+    double         Accuracy = 50.0;
+    TArray<int32>  Clusters;
+    TArray<int32>  BlendIndices;
+    TArray<double> BlendWeights;
+};
+
+// A blend shape channel: its weight in percent, its shapes from the first in-between to the full target, and the weight each is full at,
+// as written: Blender writes one full weight for each point its shape moves rather than one a shape
+struct FFBXBlendShapeChannel
+{
+    double         DeformPercent = 0.0;
+    TArray<int32>  Shapes;
+    TArray<double> FullWeights;
+};
+
+struct FFBXPoseNode
+{
+    int32         Model  = -1;
+    FDoubleMatrix Matrix;
+    bool          bLocal = false;
+};
+
+// A bind or rest pose: each model's matrix, for row vectors, in the scene's space unless marked local
+struct FFBXPose
+{
+    FString              Type;
+    TArray<FFBXPoseNode> Nodes;
+};
+
+struct FFBXAnimationStack
+{
+    /** @brief Its span in the file's time units, local and reference */
+    int64 LocalStart     = 0;
+    int64 LocalStop      = 0;
+    int64 ReferenceStart = 0;
+    int64 ReferenceStop  = 0;
+
+    /** @brief Its layers, bottom first */
+    TArray<int32> Layers;
+};
+
+struct FFBXAnimationLayer
+{
+    double        Weight    = 100.0;
+    bool          bMute     = false;
+    bool          bSolo     = false;
+    bool          bLock     = false;
+    int32         BlendMode = 0;
+    int32         RotationAccumulation = 0;
+    int32         ScaleAccumulation    = 0;
+    TArray<int32> CurveNodes;
+};
+
+struct FFBXCurveChannel
+{
+    FString Name;
+    double  Default = 0.0;
+    int32   Curve   = -1;
+};
+
+// A curve node: the object property it animates, and its channels, such as "d|X", each with a default and maybe a curve
+struct FFBXCurveNode
+{
+    int32                    Target = -1;
+    FString                  Property;
+    TArray<FFBXCurveChannel> Channels;
+};
+
+struct FFBXCurveKey
+{
+    /** @brief Its time in the file's units, its value, its FbxAnimCurveDef flags, and its right and next left slopes and weights */
+    int64  Time  = 0;
+    double Value = 0.0;
+    uint32 Flags = 0;
+    double RightSlope      = 0.0;
+    double NextLeftSlope   = 0.0;
+    double RightWeight     = 1.0 / 3.0;
+    double NextLeftWeight  = 1.0 / 3.0;
+};
+
+struct FFBXExtrapolation
+{
+    /** @brief 'C' constant, 'R' repetition, 'M' mirror repetition or 'K' keep slope, and how many times it repeats, -1 for always */
+    CHAR_T Type       = 'C';
+    int32  Repetition = -1;
+};
+
+struct FFBXCurve
+{
+    double              Default = 0.0;
+    TArray<FFBXCurveKey> Keys;
+    FFBXExtrapolation   PreExtrapolation;
+    FFBXExtrapolation   PostExtrapolation;
+};
+
+// A constraint: what it constrains, from what, and how much
+struct FFBXConstraint
+{
+    FString       Type;
+    int32         Constrained = -1;
+    TArray<int32> Sources;
+    int32         WorldUpObject = -1;
+    double        Weight  = 100.0;
+    bool          bActive = true;
+};
+
+// A selection set's member: an object, and the vertices, edges and polygons of it that are selected when only some are
+struct FFBXSelectionNode
+{
+    int32         Object = -1;
+    TArray<int32> Vertices;
+    TArray<int32> Edges;
+    TArray<int32> Polygons;
+};
+
 struct FFBXGlobalSettings
 {
     /** @brief The axes as 0 for X, 1 for Y and 2 for Z, each with a sign of 1 or -1, and the axes the file was authored with */
@@ -381,6 +523,39 @@ public:
     /** @brief The image a Video embeds, raw in binary files and in base64 in ASCII ones; false when it embeds none */
     bool ReadVideoContent(int32 Video, TArray<uint8>& OutBytes) const;
 
+    /** @brief The deformers of a sub-class, such as "Skin" or "BlendShape", connected to a geometry */
+    void GetDeformers(int32 Geometry, const CHAR_T* SubClass, TArray<int32>& OutDeformers) const;
+
+    bool ReadSkin(int32 Skin, FFBXSkin& OutSkin, FString& OutError) const;
+    bool ReadCluster(int32 Cluster, FFBXCluster& OutCluster, FString& OutError) const;
+
+    /** @brief A blend shape's channels in connection order */
+    void GetBlendShapeChannels(int32 BlendShape, TArray<int32>& OutChannels) const;
+    bool ReadBlendShapeChannel(int32 Channel, FFBXBlendShapeChannel& OutChannel, FString& OutError) const;
+
+    /** @brief The Pose objects, bind and rest, and one of them */
+    void GetPoses(TArray<int32>& OutPoses) const;
+    bool ReadPose(int32 Pose, FFBXPose& OutPose, FString& OutError) const;
+
+    /** @brief The animation stacks, a version 6 file's takes among them */
+    void GetAnimationStacks(TArray<int32>& OutStacks) const;
+    NODISCARD FFBXAnimationStack ReadAnimationStack(int32 Stack) const;
+    NODISCARD FFBXAnimationLayer ReadAnimationLayer(int32 Layer) const;
+    NODISCARD FFBXCurveNode ReadCurveNode(int32 CurveNode) const;
+    bool ReadCurve(int32 Curve, FFBXCurve& OutCurve, FString& OutError) const;
+
+    /**
+     * @brief A curve's value at Time in the file's units as FbxAnimCurve evaluates it: constant, linear or cubic between keys, the cubic a
+     * Bezier through each key's slopes and weights, and before the first key and after the last as its extrapolation says
+     */
+    NODISCARD static double EvaluateCurve(const FFBXCurve& Curve, int64 Time, int64 TimeUnitsPerSecond);
+
+    NODISCARD FFBXConstraint ReadConstraint(int32 Constraint) const;
+
+    /** @brief The objects in a collection or display layer, and the members of a selection set */
+    void GetCollectionMembers(int32 Collection, TArray<int32>& OutMembers) const;
+    void ReadSelectionSet(int32 SelectionSet, TArray<FFBXSelectionNode>& OutNodes) const;
+
     NODISCARD FORCEINLINE const FFBXDocument& GetDocument() const
     {
         return *Document;
@@ -429,6 +604,8 @@ private:
     void ReadConnections();
     void ReadGlobalSettings();
     void ReadTimeUnits();
+    void ReadTakes();
+    bool ReadMatrix(int32 Node, const CHAR_T* Name, FDoubleMatrix& OutMatrix) const;
     int32 FindTemplate(const FFBXObject& Object) const;
     int32 AddObject(int64 Id, const FString& FullName, const FString& SubClass, const FString& Class, int32 Node);
     int32 FindObjectByName(const FString& FullName) const;
@@ -447,6 +624,9 @@ private:
     TMap<FString, int32>    ObjectNames;
     TArray<FFBXConnection>  Connections;
     TArray<FTemplate>       Templates;
+
+    /** @brief Version 6's takes as animation objects: each synthesized object's take node, and each synthesized curve's channel node */
+    TMap<int32, int32>      TakeNodes;
     FFBXGlobalSettings      GlobalSettings;
     int64                   TimeUnitsPerSecond = 46186158000;
     TArray<FString>         Warnings;

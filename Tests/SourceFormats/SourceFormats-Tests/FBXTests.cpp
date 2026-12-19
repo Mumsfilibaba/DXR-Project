@@ -905,7 +905,7 @@ bool FBX_Test()
         FFBXScene    Scene;
         FString      Error;
         TEST_EXPECT(ReadFixture(TEXT("ascii_6100.fbx"), Document, Error) && Scene.Read(Document, Error));
-        TEST_EXPECT(Scene.GetNumObjects() == 3 && Scene.GetObject(1).Class == TEXT("Model") && Scene.GetObject(1).Name == TEXT("Cube") && Scene.GetObject(1).SubClass == TEXT("Mesh"));
+        TEST_EXPECT(Scene.GetNumObjects() >= 3 && Scene.GetObject(1).Class == TEXT("Model") && Scene.GetObject(1).Name == TEXT("Cube") && Scene.GetObject(1).SubClass == TEXT("Mesh"));
         TArray<int32> Geometries;
         Scene.GetChildren(1, TEXT("Geometry"), nullptr, Geometries);
         TEST_EXPECT(Geometries.Size() == 1 && Scene.GetObject(Geometries[0]).Name == TEXT("Cube") && Scene.GetObject(Geometries[0]).Node == Scene.GetObject(1).Node);
@@ -1302,6 +1302,244 @@ Connections:  {
 
             TArray<uint8> Content;
             TEST_EXPECT(Scene.ReadVideoContent(5, Content) && Content.Size() == 11 && std::memcmp(Content.Data(), "hello world", 11) == 0 && Scene.ReadVideo(5).bHasContent);
+        }
+    }
+
+    TEST_SECTION(TEXT("Skins, blend shapes, bind poses and animation of Blender's rig as Blender's parser and importer read them"));
+    {
+        FJsonValue   Expected;
+        FFBXDocument Document;
+        FFBXScene    Scene;
+        FString      Error;
+        TEST_EXPECT(Json::LoadFromFile(GetFBXFixturePath(TEXT("fbx_animation.json")), Expected));
+        TEST_EXPECT(ReadFixture(TEXT("blender_rig.fbx"), Document, Error) && Scene.Read(Document, Error));
+        const auto IdOf = [&Scene](int32 Object) { return Object >= 0 ? Scene.GetObject(Object).Id : -1; };
+        int32 NumDifferent = 0;
+
+        const FJsonValue& Skins = *Expected.Find(TEXT("skins"));
+        for (int32 Index = 0; Index < Skins.Num(); ++Index)
+        {
+            const FJsonValue& Wanted = Skins[Index];
+            const int32 Skin = Scene.FindObject(Wanted.Find(TEXT("id"))->GetInt64Or(-1));
+            TArray<int32> Deformers;
+            FFBXSkin Read;
+            Scene.GetDeformers(Scene.FindObject(Wanted.Find(TEXT("geometry"))->GetInt64Or(-1)), TEXT("Skin"), Deformers);
+            const FJsonValue& Clusters = *Wanted.Find(TEXT("clusters"));
+            bool bSame = Deformers.Size() == 1 && Deformers[0] == Skin && Scene.ReadSkin(Skin, Read, Error) && Read.Clusters.Size() == Clusters.Num();
+            for (int32 Cluster = 0; bSame && Cluster < Clusters.Num(); ++Cluster)
+            {
+                FFBXCluster Data;
+                TArray<double> Indices;
+                for (int32 Point : (Scene.ReadCluster(Read.Clusters[Cluster], Data, Error), Data.Indices))
+                {
+                    Indices.Add(Point);
+                }
+
+                bSame = IdOf(Read.Clusters[Cluster]) == Clusters[Cluster].Find(TEXT("id"))->GetInt64Or(-1) && IdOf(Data.Model) == Clusters[Cluster].Find(TEXT("model"))->GetInt64Or(-1) &&
+                        CompareNumbers(Indices, *Clusters[Cluster].Find(TEXT("indices")), 0.0) && CompareNumbers(Data.Weights, *Clusters[Cluster].Find(TEXT("weights")), 0.0) &&
+                        MatchesMatrix(Data.Transform, *Clusters[Cluster].Find(TEXT("transform")), 0.0) && MatchesMatrix(Data.TransformLink, *Clusters[Cluster].Find(TEXT("transformLink")), 0.0);
+            }
+
+            NumDifferent += bSame ? 0 : 1;
+        }
+
+        const FJsonValue& BlendShapes = *Expected.Find(TEXT("blendShapes"));
+        for (int32 Index = 0; Index < BlendShapes.Num(); ++Index)
+        {
+            const FJsonValue& Channels = *BlendShapes[Index].Find(TEXT("channels"));
+            TArray<int32> Read;
+            Scene.GetBlendShapeChannels(Scene.FindObject(BlendShapes[Index].Find(TEXT("id"))->GetInt64Or(-1)), Read);
+            bool bSame = Read.Size() == Channels.Num();
+            for (int32 Channel = 0; bSame && Channel < Channels.Num(); ++Channel)
+            {
+                FFBXBlendShapeChannel Data;
+                const FJsonValue& Shapes = *Channels[Channel].Find(TEXT("shapes"));
+                bSame = IdOf(Read[Channel]) == Channels[Channel].Find(TEXT("id"))->GetInt64Or(-1) && Scene.ReadBlendShapeChannel(Read[Channel], Data, Error) &&
+                        Data.DeformPercent == Channels[Channel].Find(TEXT("deformPercent"))->GetDoubleOr(-1.0) && CompareNumbers(Data.FullWeights, *Channels[Channel].Find(TEXT("fullWeights")), 0.0) &&
+                        Data.Shapes.Size() == Shapes.Num();
+                for (int32 Shape = 0; bSame && Shape < Shapes.Num(); ++Shape)
+                {
+                    bSame = IdOf(Data.Shapes[Shape]) == Shapes[Shape].GetInt64Or(-1);
+                }
+            }
+
+            NumDifferent += bSame ? 0 : 1;
+        }
+
+        const FJsonValue& Poses = *Expected.Find(TEXT("poses"));
+        for (int32 Index = 0; Index < Poses.Num(); ++Index)
+        {
+            FFBXPose Read;
+            const FJsonValue& Nodes = *Poses[Index].Find(TEXT("nodes"));
+            bool bSame = Scene.ReadPose(Scene.FindObject(Poses[Index].Find(TEXT("id"))->GetInt64Or(-1)), Read, Error) && Read.Type == Poses[Index].Find(TEXT("type"))->GetStringOr(TEXT("")) &&
+                         Read.Nodes.Size() == Nodes.Num();
+            for (int32 Node = 0; bSame && Node < Nodes.Num(); ++Node)
+            {
+                bSame = IdOf(Read.Nodes[Node].Model) == Nodes[Node].Find(TEXT("model"))->GetInt64Or(-1) && MatchesMatrix(Read.Nodes[Node].Matrix, *Nodes[Node].Find(TEXT("matrix")), 0.0);
+            }
+
+            NumDifferent += bSame ? 0 : 1;
+        }
+
+        const FJsonValue& Stacks = *Expected.Find(TEXT("stacks"));
+        TArray<int32> AllStacks;
+        Scene.GetAnimationStacks(AllStacks);
+        TEST_EXPECT(AllStacks.Size() == Stacks.Num());
+        for (int32 Index = 0; Index < Stacks.Num(); ++Index)
+        {
+            const FJsonValue&        Wanted = Stacks[Index];
+            const FFBXAnimationStack Stack  = Scene.ReadAnimationStack(Scene.FindObject(Wanted.Find(TEXT("id"))->GetInt64Or(-1)));
+            const FJsonValue&        Layers = *Wanted.Find(TEXT("layers"));
+            bool bSame = Stack.LocalStart == Wanted.Find(TEXT("localStart"))->GetInt64Or(-1) && Stack.LocalStop == Wanted.Find(TEXT("localStop"))->GetInt64Or(-1) && Stack.Layers.Size() == Layers.Num();
+            for (int32 Layer = 0; bSame && Layer < Layers.Num(); ++Layer)
+            {
+                const FFBXAnimationLayer Read  = Scene.ReadAnimationLayer(Stack.Layers[Layer]);
+                const FJsonValue&        Nodes = *Layers[Layer].Find(TEXT("nodes"));
+                bSame = IdOf(Stack.Layers[Layer]) == Layers[Layer].Find(TEXT("id"))->GetInt64Or(-1) && Read.CurveNodes.Size() == Nodes.Num();
+                for (int32 Node = 0; bSame && Node < Nodes.Num(); ++Node)
+                {
+                    const FFBXCurveNode CurveNode = Scene.ReadCurveNode(Read.CurveNodes[Node]);
+                    const FJsonValue&   Channels  = *Nodes[Node].Find(TEXT("channels"));
+                    bSame = IdOf(Read.CurveNodes[Node]) == Nodes[Node].Find(TEXT("id"))->GetInt64Or(-1) && IdOf(CurveNode.Target) == Nodes[Node].Find(TEXT("target"))->GetInt64Or(-1) &&
+                            CurveNode.Property == Nodes[Node].Find(TEXT("property"))->GetStringOr(TEXT("-")) && CurveNode.Channels.Size() == Channels.Num();
+                    for (int32 Channel = 0; bSame && Channel < Channels.Num(); ++Channel)
+                    {
+                        const FFBXCurveChannel& Read2 = CurveNode.Channels[Channel];
+                        const FJsonValue&       Want  = Channels[Channel];
+                        bSame = Read2.Name == Want.Find(TEXT("name"))->GetStringOr(TEXT("-")) && Read2.Default == Want.Find(TEXT("default"))->GetDoubleOr(1.0e300) &&
+                                (Read2.Curve >= 0 ? IdOf(Read2.Curve) : 0) == Want.Find(TEXT("curve"))->GetInt64Or(-1);
+                        FFBXCurve Curve;
+                        if (bSame && Read2.Curve >= 0 && Scene.ReadCurve(Read2.Curve, Curve, Error))
+                        {
+                            TArray<double> Times;
+                            TArray<double> Values;
+                            for (const FFBXCurveKey& Key : Curve.Keys)
+                            {
+                                Times.Add(static_cast<double>(Key.Time));
+                                Values.Add(Key.Value);
+                            }
+
+                            bSame = CompareNumbers(Times, *Want.Find(TEXT("times")), 0.0) && CompareNumbers(Values, *Want.Find(TEXT("values")), 0.0);
+                        }
+                    }
+                }
+            }
+
+            NumDifferent += bSame ? 0 : 1;
+        }
+
+        if (NumDifferent > 0)
+        {
+            LOG_ERROR("blender_rig.fbx: %d skins, blend shapes, poses or stacks differ: %s", NumDifferent, *Error);
+        }
+
+        TEST_EXPECT(NumDifferent == 0);
+    }
+
+    TEST_SECTION(TEXT("Curves of every interpolation, weights and extrapolation evaluated as FBX documents them"));
+    {
+        FJsonValue   Expected;
+        FFBXDocument Document;
+        FFBXScene    Scene;
+        FString      Error;
+        TEST_EXPECT(Json::LoadFromFile(GetFBXFixturePath(TEXT("curves.json")), Expected));
+        TEST_EXPECT(ReadFixture(TEXT("curves.fbx"), Document, Error) && Scene.Read(Document, Error));
+        for (int32 Index = 0; Index < Expected.NumMembers(); ++Index)
+        {
+            FFBXCurve Curve;
+            const bool bRead = Scene.FindObject(1000 + Index) > 0 && Scene.ReadCurve(Scene.FindObject(1000 + Index), Curve, Error);
+            const FJsonValue& Samples = Expected.GetMemberValue(Index);
+            int32 NumDifferent = bRead ? 0 : 1;
+            for (int32 Sample = 0; bRead && Sample < Samples.Num(); ++Sample)
+            {
+                const double Value  = FFBXScene::EvaluateCurve(Curve, Samples[Sample][0].GetInt64Or(0), Scene.GetTimeUnitsPerSecond());
+                const double Wanted = Samples[Sample][1].GetDoubleOr(1.0e300);
+                NumDifferent += std::fabs(Value - Wanted) <= 1.0e-9 * std::fmax(1.0, std::fabs(Wanted)) ? 0 : 1;
+            }
+
+            if (NumDifferent > 0)
+            {
+                LOG_ERROR("the %s curve differs at %d of %d times: %s", *Expected.GetMemberName(Index), NumDifferent, Samples.Num(), *Error);
+            }
+
+            TEST_EXPECT(NumDifferent == 0);
+        }
+    }
+
+    TEST_SECTION(TEXT("Version 6's takes as stacks, layers, curve nodes and curves; constraints, display layers and selection sets"));
+    {
+        FFBXDocument Document;
+        FFBXScene    Scene;
+        FString      Error;
+        TEST_EXPECT(ReadFixture(TEXT("ascii_6100.fbx"), Document, Error) && Scene.Read(Document, Error));
+        TArray<int32> Stacks;
+        Scene.GetAnimationStacks(Stacks);
+        TEST_EXPECT(Stacks.Size() == 1 && Scene.GetObject(Stacks[0]).Name == TEXT("Take 001"));
+        if (Stacks.Size() == 1)
+        {
+            const FFBXAnimationStack Stack = Scene.ReadAnimationStack(Stacks[0]);
+            TEST_EXPECT(Stack.LocalStart == 0 && Stack.LocalStop == 46186158000 && Stack.Layers.Size() == 1);
+            const FFBXAnimationLayer Layer = Scene.ReadAnimationLayer(Stack.Layers.IsEmpty() ? 0 : Stack.Layers[0]);
+            const FFBXCurveNode Node = Scene.ReadCurveNode(Layer.CurveNodes.IsEmpty() ? 0 : Layer.CurveNodes[0]);
+            FFBXCurve Curve;
+            TEST_EXPECT(Layer.CurveNodes.Size() == 1 && Node.Target == 1 && Node.Property == TEXT("Lcl Translation") && Node.Channels.Size() == 1 && Node.Channels[0].Name == TEXT("d|X"));
+            TEST_EXPECT(Node.Channels.Size() == 1 && Scene.ReadCurve(Node.Channels[0].Curve, Curve, Error) && Curve.Keys.Size() == 2 && Curve.Keys[1].Value == 1.5 &&
+                        FFBXScene::EvaluateCurve(Curve, 46186158000 / 2, Scene.GetTimeUnitsPerSecond()) == 0.75);
+        }
+
+        static constexpr const char* Text = R"(; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+	FBXVersion: 7400
+}
+Objects:  {
+	Model: 1, "Model::A", "Null" {
+	}
+	Model: 2, "Model::B", "Null" {
+	}
+	Constraint: 3, "Constraint::Follow", "Position From Positions" {
+		Properties70:  {
+			P: "Weight", "Number", "", "A",50
+			P: "Active", "bool", "", "",0
+		}
+	}
+	CollectionExclusive: 4, "DisplayLayer::Layer1", "DisplayLayer" {
+	}
+	SelectionNode: 5, "SelectionNode::", "" {
+		VertexIndexArray: *2 {
+			a: 1,2
+		}
+		PolygonIndexArray: *1 {
+			a: 0
+		}
+	}
+	SelectionSet: 6, "SelectionSet::Set", "" {
+	}
+}
+Connections:  {
+	C: "OP",1,3, "Constrained Object"
+	C: "OP",2,3, "Source"
+	C: "OO",1,4
+	C: "OO",2,4
+	C: "OO",1,5
+	C: "OO",5,6
+}
+)";
+        TArray<uint8> Bytes;
+        Bytes.Append(reinterpret_cast<const uint8*>(Text), static_cast<int32>(std::strlen(Text)));
+        FFBXDocument Inline;
+        FFBXScene    InlineScene;
+        TEST_EXPECT(Inline.Read(::Move(Bytes), Error) && InlineScene.Read(Inline, Error) && InlineScene.GetNumObjects() == 7);
+        if (InlineScene.GetNumObjects() == 7)
+        {
+            const FFBXConstraint Constraint = InlineScene.ReadConstraint(3);
+            TEST_EXPECT(Constraint.Type == TEXT("Position From Positions") && Constraint.Constrained == 1 && Constraint.Sources.Size() == 1 && Constraint.Sources[0] == 2 &&
+                        Constraint.Weight == 50.0 && !Constraint.bActive);
+            TArray<int32> Members;
+            InlineScene.GetCollectionMembers(4, Members);
+            TArray<FFBXSelectionNode> Selection;
+            InlineScene.ReadSelectionSet(6, Selection);
+            TEST_EXPECT(Members.Size() == 2 && Members[1] == 2);
+            TEST_EXPECT(Selection.Size() == 1 && Selection[0].Object == 1 && Selection[0].Vertices.Size() == 2 && Selection[0].Vertices[1] == 2 && Selection[0].Polygons.Size() == 1);
         }
     }
 

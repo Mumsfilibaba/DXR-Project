@@ -223,6 +223,7 @@ bool FFBXScene::Read(const FFBXDocument& InDocument, FString& OutError)
     ObjectNames.Clear();
     Connections.Clear();
     Templates.Clear();
+    TakeNodes.Clear();
     Warnings.Clear();
     GlobalSettings = FFBXGlobalSettings();
 
@@ -244,6 +245,7 @@ bool FFBXScene::Read(const FFBXDocument& InDocument, FString& OutError)
     ReadTemplates();
     ReadObjects();
     ReadConnections();
+    ReadTakes();
     return true;
 }
 
