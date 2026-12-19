@@ -142,18 +142,34 @@ private:
             Data.Routes[EMaterialScalar::Occlusion] = FMaterialSourceRoute(EMaterialTexture::AmbientOcclusion, ETextureChannel::R);
         }
 
-        // The material's own diffuse colour, white without one
-        double Diffuse[3] = { 1.0, 1.0, 1.0 };
+        // The material's own diffuse colour, white without one, and its emission: EmissiveColor times EmissiveFactor, or the older Emissive,
+        // which is their product, where a file has that alone
+        double Diffuse[3]        = { 1.0, 1.0, 1.0 };
+        double Emissive[3]       = { 0.0, 0.0, 0.0 };
+        double LegacyEmissive[3] = { 0.0, 0.0, 0.0 };
+        double EmissiveFactor    = 1.0;
+        bool   bEmissiveColor    = false;
         for (const FFBXPropertyValue& Property : Object.Properties)
         {
-            if (Property.Name == TEXT("DiffuseColor") && Property.NumValues >= 3)
+            double* Target = Property.Name == TEXT("DiffuseColor") ? Diffuse : Property.Name == TEXT("EmissiveColor") ? Emissive : Property.Name == TEXT("Emissive") ? LegacyEmissive : nullptr;
+            if (Target && Property.NumValues >= 3)
             {
                 for (int32 Channel = 0; Channel < 3; ++Channel)
                 {
-                    Diffuse[Channel] = Source.GetValueNumber(Property, Channel);
+                    Target[Channel] = Source.GetValueNumber(Property, Channel);
                 }
+
+                bEmissiveColor = bEmissiveColor || Target == Emissive;
+            }
+            else if (Property.Name == TEXT("EmissiveFactor") && Property.NumValues >= 1)
+            {
+                EmissiveFactor = Source.GetValueNumber(Property, 0);
             }
         }
+
+        const double* Emission = bEmissiveColor ? Emissive : LegacyEmissive;
+        Data.EmissiveColor     = FVector3(static_cast<float>(Emission[0]), static_cast<float>(Emission[1]), static_cast<float>(Emission[2]));
+        Data.EmissiveIntensity = bEmissiveColor ? static_cast<float>(EmissiveFactor) : 1.0f;
 
         // A routed texture is scaled by its factor, so under the specular map both are 1; without it the surface is a rough dielectric
         const bool bSpecularMap = Data.Textures[EMaterialTexture::Specular] >= 0;

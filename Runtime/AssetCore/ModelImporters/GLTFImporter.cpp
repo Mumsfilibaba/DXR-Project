@@ -393,6 +393,8 @@ private:
         Material.Textures[EMaterialTexture::Normal]           = GetSceneTexture(Source.normal_texture.texture);
         Material.Textures[EMaterialTexture::AmbientOcclusion] = GetSceneTexture(Source.occlusion_texture.texture);
         Material.Textures[EMaterialTexture::Emissive]         = GetSceneTexture(Source.emissive_texture.texture);
+        Material.EmissiveColor     = FVector3(Source.emissive_factor[0], Source.emissive_factor[1], Source.emissive_factor[2]);
+        Material.EmissiveIntensity = Source.has_emissive_strength ? Source.emissive_strength.emissive_strength : 1.0f;
         Material.Routes[EMaterialScalar::Occlusion]           = FMaterialSourceRoute(EMaterialTexture::AmbientOcclusion, ETextureChannel::R);
 
         Views[1] = &Source.normal_texture;

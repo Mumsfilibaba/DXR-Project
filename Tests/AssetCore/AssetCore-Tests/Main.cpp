@@ -30,6 +30,7 @@
 #include "ImportSceneTests.h"
 #include "VertexWelderTests.h"
 #include "VertexColorTests.h"
+#include "EmissiveTests.h"
 #include "ModelAssetTests.h"
 #include "GLTFImporterTests.h"
 #include "FBXImporterTests.h"
@@ -80,6 +81,7 @@ static int32 RunAssetCoreTests()
     RUN_TEST(TEXT("ImportScene"), ImportScene_Test());
     RUN_TEST(TEXT("VertexWelder"), VertexWelder_Test());
     RUN_TEST(TEXT("VertexColor"), VertexColor_Test());
+    RUN_TEST(TEXT("Emissive"), Emissive_Test());
     RUN_TEST(TEXT("ModelAsset"), ModelAsset_Test());
     RUN_TEST(TEXT("GLTFImporter"), GLTFImporter_Test());
     RUN_TEST(TEXT("FBXImporter"), FBXImporter_Test());

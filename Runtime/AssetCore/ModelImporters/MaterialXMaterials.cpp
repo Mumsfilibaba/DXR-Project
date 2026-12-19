@@ -1222,7 +1222,8 @@ private:
         }
     }
 
-    // Emission's texture is kept; its colour and strength come with emissive materials in a later step
+    // Emission's colour, or its texture with its scale as the colour, times its weight as the intensity: standard_surface's emission,
+    // OpenPBR's emission_luminance in nits and glTF's emissive_strength, kept as each gives it
     void ConvertEmission(const FMaterialXElement& Shader, const FMaterialXSurfaceInputs& Inputs)
     {
         float Weight = Inputs.EmissionWeightDefault;
@@ -1240,28 +1241,23 @@ private:
         }
 
         const FMaterialXSymbol Color = Broadcast(Reduce(Shader, Inputs.EmissionColor), 3);
-        bool bEmissive = false;
+        Material.EmissiveIntensity = Weight;
         if (Color.Kind == EMaterialXSymbolKind::Texture && IsWholeTexture(Color, 3) && Weight > 0.0f)
         {
             Material.Textures[EMaterialTexture::Emissive] = AddTexture(EMaterialTexture::Emissive, Color, false);
-            bEmissive = true;
+            Material.EmissiveColor = FVector3(Color.Scale[0], Color.Scale[1], Color.Scale[2]);
         }
         else if (Color.Kind == EMaterialXSymbolKind::Constant)
         {
-            bEmissive = Weight > 0.0f && (Color.Bias[0] > 0.0f || Color.Bias[1] > 0.0f || Color.Bias[2] > 0.0f);
+            Material.EmissiveColor = FVector3(Color.Bias[0], Color.Bias[1], Color.Bias[2]);
         }
         else if (Color.Kind == EMaterialXSymbolKind::Unset)
         {
-            bEmissive = Weight > 0.0f && Inputs.EmissionColorDefault > 0.0f;
+            Material.EmissiveColor = FVector3(Inputs.EmissionColorDefault, Inputs.EmissionColorDefault, Inputs.EmissionColorDefault);
         }
         else if (Weight > 0.0f)
         {
             Warn(Color, Inputs.EmissionColor);
-        }
-
-        if (bEmissive)
-        {
-            Textures.AddWarning(FString::Printf(TEXT("'%s' is emissive, which a later step imports"), *Material.Name));
         }
     }
 

@@ -1079,8 +1079,15 @@ def Xform "Rig"
         TEST_EXPECT(IsNear(Warm.Color.Y / Warm.Color.X, 0.476725f) && IsNear(Warm.Color.Z / Warm.Color.X, 0.153601f));
         TEST_EXPECT(IsNear(0.2126f * Warm.Color.X + 0.7152f * Warm.Color.Y + 0.0722f * Warm.Color.Z, 1.0f));
 
-        // Light filters and mesh lights are left out with a warning, the mesh itself imported
-        TEST_EXPECT(HasWarning(Scene, TEXT("'Panel' has light filters")) && HasWarning(Scene, TEXT("2 geometry lights, mesh lights")) && FindNode(Scene, TEXT("Glow")) >= 0);
+        // Light filters are left out with a warning; a mesh light gives off the light's white of intensity 1 through a material of its own
+        TEST_EXPECT(HasWarning(Scene, TEXT("'Panel' has light filters")) && HasWarning(Scene, TEXT("1 plugin lights or light filters")));
+        const int32 Glow = FindNode(Scene, TEXT("Glow"));
+        TEST_EXPECT(Glow >= 0 && Scene.Nodes[Glow].Materials.Size() == 1 && Scene.Nodes[Glow].Materials[0] >= 0);
+        if (Glow >= 0 && Scene.Nodes[Glow].Materials.Size() == 1 && Scene.Nodes[Glow].Materials[0] >= 0)
+        {
+            const FImportMaterial& Emitting = Scene.Materials[Scene.Nodes[Glow].Materials[0]];
+            TEST_EXPECT(Emitting.Name == TEXT("Glow_GlowLight") && IsNear(Emitting.EmissiveColor.X, 1.0f) && IsNear(Emitting.EmissiveIntensity, 1.0f));
+        }
 
         // Imported as assets, the dome's panorama goes to the environment factory, and without one it's a warning
         const FString Content = Root + TEXT("/LitGame/Content");

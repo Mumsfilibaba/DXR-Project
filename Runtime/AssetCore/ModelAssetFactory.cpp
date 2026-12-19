@@ -108,7 +108,7 @@ static bool GetTextureUsage(const FImportMaterial& Material, EMaterialTexture::T
     {
         case EMaterialTexture::Diffuse:  OutUsage = ETextureUsage::Color;  return true;
         case EMaterialTexture::Normal:   OutUsage = ETextureUsage::Normal; return true;
-        case EMaterialTexture::Emissive: return false;
+        case EMaterialTexture::Emissive: OutUsage = ETextureUsage::Color;  return true;
         case EMaterialTexture::Translucency: OutUsage = ETextureUsage::Color; return true;
         default: break;
     }
@@ -853,6 +853,8 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Material.Info.Opacity          = Source.Opacity;
         Material.Info.MaterialFlags    = Source.MaterialFlags & ImportedMaterialFlags;
         Material.bMultiplyVertexColor  = Source.bMultiplyVertexColor;
+        Material.EmissiveColor         = FFloatColor(Source.EmissiveColor.X, Source.EmissiveColor.Y, Source.EmissiveColor.Z, 1.0f);
+        Material.EmissiveIntensity     = Source.EmissiveIntensity;
 
         // The alpha test passes where the opacity times its factor reaches 0.5, so a cutoff c scales the factor by 0.5 / c
         if (Source.bAlphaBlend && Settings.bBlendAsMask)
@@ -873,15 +875,15 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             SourceSlots[SourceTexture] = EMaterialTextureSlot::Count;
 
             const int32 TextureIndex = Source.Textures[SourceTexture];
-            if (TextureIndex < 0 || !TextureRefs[TextureIndex].IsSet() || SourceTexture == EMaterialTexture::Emissive)
+            if (TextureIndex < 0 || !TextureRefs[TextureIndex].IsSet())
             {
                 continue;
             }
 
-            // Translucency has a slot of its own, kept until the renderer takes it
-            if (SourceTexture == EMaterialTexture::Translucency)
+            // Emission and translucency have slots of their own, kept until the renderer takes them
+            if (SourceTexture == EMaterialTexture::Emissive || SourceTexture == EMaterialTexture::Translucency)
             {
-                Material.TranslucencyTexture = TextureRefs[TextureIndex];
+                (SourceTexture == EMaterialTexture::Emissive ? Material.EmissiveTexture : Material.TranslucencyTexture) = TextureRefs[TextureIndex];
                 continue;
             }
 
@@ -924,13 +926,14 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         for (const FImportUDIMTile& Tile : Source.UDIMTiles)
         {
             const bool bTranslucency = Tile.Slot == EMaterialTexture::Translucency;
-            if (Tile.Texture < 0 || !TextureRefs[Tile.Texture].IsSet() || (!bTranslucency && SourceSlots[Tile.Slot] == EMaterialTextureSlot::Count))
+            const bool bEmissive     = Tile.Slot == EMaterialTexture::Emissive;
+            if (Tile.Texture < 0 || !TextureRefs[Tile.Texture].IsSet() || (!bTranslucency && !bEmissive && SourceSlots[Tile.Slot] == EMaterialTextureSlot::Count))
             {
                 continue;
             }
 
             FMaterialUDIMTile Imported;
-            Imported.Slot    = bTranslucency ? FString(TEXT("TranslucencyTexture")) : FString(MaterialAssets::GetTextureSlotName(SourceSlots[Tile.Slot]));
+            Imported.Slot    = bTranslucency ? FString(TEXT("TranslucencyTexture")) : bEmissive ? FString(TEXT("EmissiveTexture")) : FString(MaterialAssets::GetTextureSlotName(SourceSlots[Tile.Slot]));
             Imported.Tile    = Tile.Tile;
             Imported.Texture = TextureRefs[Tile.Texture];
             if (!Material.UDIMTiles.Contains(Imported))

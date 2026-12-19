@@ -1858,11 +1858,6 @@ private:
             {
                 return false;
             }
-
-            if (HasAppliedSchema(Path, TEXT("MeshLightAPI")))
-            {
-                ++NumOtherLights;
-            }
         }
         else if (TypeName == TEXT("Camera"))
         {
@@ -1876,6 +1871,21 @@ private:
         else if (TypeName == TEXT("DomeLight") || TypeName == TEXT("DomeLight_1"))
         {
             ConvertDomeLight(Path, TypeName, World);
+        }
+        else if (TypeName == TEXT("GeometryLight"))
+        {
+            // Its geometry gives off its light, now if converted already or else when it is
+            for (const FString& Target : GetForwardedTargets(Path + TEXT(".geometry")))
+            {
+                if (const int32* Gprim = GprimNodes.Find(Target))
+                {
+                    MakeEmissive(*Gprim, Path);
+                }
+                else
+                {
+                    PendingGeometryLights.Add(Target, Path);
+                }
+            }
         }
         else if (TypeName == TEXT("PortalLight"))
         {
@@ -1921,6 +1931,16 @@ private:
 
         const int32 NodeIndex = Scene.Nodes.Size();
         Scene.Nodes.Add(::Move(Node));
+        if (Scene.Nodes[NodeIndex].Mesh >= 0)
+        {
+            GprimNodes.Add(Path, NodeIndex);
+            const FString* GeometryLight = PendingGeometryLights.Find(Path);
+            if (HasAppliedSchema(Path, TEXT("MeshLightAPI")) || GeometryLight)
+            {
+                MakeEmissive(NodeIndex, GeometryLight ? *GeometryLight : Path);
+            }
+        }
+
         if (const int32* Skeleton = SkinnedPrims.Find(Path))
         {
             SkeletonEntries[*Skeleton].SkinnedNodes.Add(NodeIndex);
@@ -2004,6 +2024,51 @@ private:
     {
         const FString Input = Path + TEXT(".inputs:") + Name;
         return USD::FindSpec(Stage, Input) ? GetNumber(Input, Fallback) : GetNumber(Path + TEXT(".") + Name, Fallback);
+    }
+
+    // A gprim that gives off light, through MeshLightAPI or a GeometryLight naming it: each of its slots an emissive copy of its material, the
+    // light's colour its emission's colour and its intensity times two to its exposure, the luminance in nits, its emission's intensity
+    void MakeEmissive(int32 NodeIndex, const FString& LightPath)
+    {
+        double Color[4] = { 1.0, 1.0, 1.0, 1.0 };
+        ReadVector4(LightPath + (USD::FindSpec(Stage, LightPath + TEXT(".inputs:color")) ? FString(TEXT(".inputs:color")) : FString(TEXT(".color"))), Color);
+        FVector3 Emission(static_cast<float>(Color[0]), static_cast<float>(Color[1]), static_cast<float>(Color[2]));
+        if (GetLightNumber(LightPath, TEXT("enableColorTemperature"), 0.0) != 0.0)
+        {
+            const FVector3 Tint = GetBlackbodyColor(static_cast<float>(GetLightNumber(LightPath, TEXT("colorTemperature"), 6500.0)));
+            Emission = FVector3(Emission.X * Tint.X, Emission.Y * Tint.Y, Emission.Z * Tint.Z);
+        }
+
+        if (GetLightNumber(LightPath, TEXT("normalize"), 0.0) != 0.0)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' normalizes its light by its area, which the import leaves out, so it gives off its intensity unnormalized"), *LightPath));
+        }
+
+        const float Intensity = static_cast<float>(GetLightNumber(LightPath, TEXT("intensity"), 1.0) * std::pow(2.0, GetLightNumber(LightPath, TEXT("exposure"), 0.0)));
+        FImportNode& Node     = Scene.Nodes[NodeIndex];
+        if (Node.Materials.IsEmpty())
+        {
+            Node.Materials.Add(-1);
+        }
+
+        for (int32& Slot : Node.Materials)
+        {
+            FImportMaterial Material = Slot >= 0 ? Scene.Materials[Slot] : FImportMaterial();
+            if (Slot < 0)
+            {
+                Material.Diffuse       = FVector3(0.18f, 0.18f, 0.18f);
+                Material.Roughness     = 0.5f;
+                Material.Metallic      = 0.0f;
+                Material.MaterialFlags = EMaterialFlags::NormalMapPositiveY;
+                Material.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute();
+            }
+
+            Material.Name              = (Slot >= 0 ? Material.Name : Node.Name) + TEXT("_") + GetName(LightPath) + TEXT("Light");
+            Material.EmissiveColor     = Emission;
+            Material.EmissiveIntensity = Intensity;
+            Slot = Scene.Materials.Size();
+            Scene.Materials.Add(::Move(Material));
+        }
     }
 
     // A camera as UsdGeomCamera defines one: its field of view from its focal length and apertures, which share their unit, and its clipping
@@ -5280,20 +5345,19 @@ private:
             AddWarningOnce(Scene, FString::Printf(TEXT("'%s' uses the specular workflow, which the import reads as metallic 0"), *Material.Name));
         }
 
+        // A texture's scale is its emission's colour, as a routed texture's is its factor
         double Emissive[4] = {};
         FUSDTextureInput EmissiveTexture;
         if (GetTextureInput(Input(TEXT("emissiveColor")), EmissiveTexture, OutCoordinates, Material.Name))
         {
             Material.Textures[EMaterialTexture::Emissive] = AddMaterialTexture(Material, EMaterialTexture::Emissive, EmissiveTexture.File, EmissiveTexture.ColorSpace == TEXT("raw"));
+            Material.EmissiveColor = FVector3(static_cast<float>(EmissiveTexture.Scale[0]), static_cast<float>(EmissiveTexture.Scale[1]), static_cast<float>(EmissiveTexture.Scale[2]));
+            WarnBias(EmissiveTexture, Material.Name, TEXT("emissive"));
         }
         else
         {
             ReadVector4(Input(TEXT("emissiveColor")), Emissive);
-        }
-
-        if (Material.Textures[EMaterialTexture::Emissive] >= 0 || Emissive[0] > 0.0 || Emissive[1] > 0.0 || Emissive[2] > 0.0)
-        {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is emissive, which a later step imports"), *Material.Name));
+            Material.EmissiveColor = FVector3(static_cast<float>(Emissive[0]), static_cast<float>(Emissive[1]), static_cast<float>(Emissive[2]));
         }
     }
 
@@ -5424,6 +5488,10 @@ private:
     /** @brief The material a gprim without one shows its displayColor with, single- and double-sided, or -1 before one needs it */
     int32 DisplayColorSingle = -1;
     int32 DisplayColorDouble = -1;
+
+    /** @brief The nodes placing each gprim's mesh, and the geometry lights naming a gprim not converted yet, which it gives off once it is */
+    TMap<FString, int32>   GprimNodes;
+    TMap<FString, FString> PendingGeometryLights;
     mutable TMap<FString, FUSDBindingsAtPrim>     BindingsCache;
     mutable TMap<FString, FUSDCollection>         CollectionQueries;
     TMap<FString, TSharedPtr<FUSDZPackage>> Packages;
@@ -5589,7 +5657,7 @@ bool FUSDConverter::Convert(FString& OutError)
 
     if (NumOtherLights > 0)
     {
-        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d geometry lights, mesh lights, plugin lights or light filters, which a later step imports, so their light is left out"), *Filename, NumOtherLights));
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d plugin lights or light filters, which the import leaves out"), *Filename, NumOtherLights));
     }
 
     if (NumProxiesAndGuides > 0)

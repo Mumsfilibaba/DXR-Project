@@ -86,6 +86,9 @@ struct FImportMaterial
     bool                 bAlphaBlend;
     /** @brief The source multiplies the base colour by the vertices' colours, as glTF does with COLOR_0 */
     bool                 bMultiplyVertexColor;
+    /** @brief Light the surface gives off: the colour, linear, times the intensity, times the emissive texture where it has one */
+    FVector3             EmissiveColor;
+    float                EmissiveIntensity;
 
     EMaterialFlags       MaterialFlags;
 

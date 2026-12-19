@@ -214,8 +214,9 @@ bool MaterialXMaterials_Test()
         TEST_EXPECT(IsRoute(Material, EMaterialScalar::Roughness, EMaterialTexture::Roughness, ETextureChannel::G) && IsNear(Material.Roughness, 1.0f));
         TEST_EXPECT(IsRoute(Material, EMaterialScalar::Metallic, EMaterialTexture::Metallic, ETextureChannel::B) && IsNear(Material.Metallic, 1.0f));
         TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Normal, TEXT("textures/gl_normal.png"), true));
-        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Emissive, TEXT("textures/gl_emissive.png"), false) && Textures.HasWarning(TEXT("is emissive")));
-        TEST_EXPECT(!Coordinates.IsTransformed() && Textures.Warnings.Size() == 1);
+        TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Emissive, TEXT("textures/gl_emissive.png"), false));
+        TEST_EXPECT(IsNear(Material.EmissiveColor.X, 1.0f) && IsNear(Material.EmissiveColor.Z, 1.0f) && IsNear(Material.EmissiveIntensity, 1.0f));
+        TEST_EXPECT(!Coordinates.IsTransformed() && Textures.Warnings.IsEmpty());
     }
 
     TEST_SECTION(TEXT("UsdPreviewSurface: UsdUVTexture outputs, the st primvar, a normal scaled by 2 less 1, opacity cut out at its threshold"));
@@ -242,7 +243,10 @@ bool MaterialXMaterials_Test()
         TEST_EXPECT(IsTexture(Textures, Material, EMaterialTexture::Diffuse, TEXT("textures/placed.png"), true) && IsNear(Material.Diffuse.X, 0.5f));
         TEST_EXPECT(Coordinates.Index == 1 && IsTransform(Coordinates, 0.5f, 0.0f, -0.25f, 0.0f, 0.5f, 0.0f));
         TEST_EXPECT(IsNear(Material.Roughness, 0.2f) && IsNear(Material.Metallic, 0.0f));
-        TEST_EXPECT(Textures.HasWarning(TEXT("clamp address mode")) && Textures.HasWarning(TEXT("is emissive")) && Textures.Warnings.Size() == 2);
+        TEST_EXPECT(Textures.HasWarning(TEXT("clamp address mode")) && Textures.Warnings.Size() == 1);
+
+        // standard_surface's emission of 1 with its emission_color's default of white
+        TEST_EXPECT(IsNear(Material.EmissiveColor.Y, 1.0f) && IsNear(Material.EmissiveIntensity, 1.0f) && Material.Textures[EMaterialTexture::Emissive] < 0);
     }
 
     TEST_SECTION(TEXT("Inputs that don't come down to a texture or a constant keep their defaults, with a warning naming the node"));
