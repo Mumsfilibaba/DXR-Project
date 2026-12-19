@@ -1,7 +1,13 @@
 #include "CorpusTests.h"
 
+#include <AssetCore/AssetImporter.h>
+#include <AssetCore/ImportScene.h>
+#include <AssetCore/ModelAssetFactory.h>
+#include <AssetCore/ModelImporters/GLTFImporter.h>
+#include <AssetCore/ModelImporters/OBJImporter.h>
 #include <AssetCore/TextureAsset.h>
 #include <AssetCore/TextureAssetFactory.h>
+#include <Core/Filesystem/File.h>
 #include <Core/Json/Json.h>
 #include <Core/Math/Float.h>
 #include <Core/Memory/Memory.h>
@@ -143,6 +149,132 @@ static bool MatchesImage(const FTextureAssetFactory& Factory, const FJsonValue& 
     return true;
 }
 
+// A model of models.json read by its importer against Blender's reading of the same file: the nodes placing meshes, their triangles, the
+// bounds of the vertices those use in the file's own space (the engine mirrors glTF's z; OBJ isn't mirrored until 3.18's B4), skinned
+// meshes' bounds left out as Blender doesn't keep the bind pose; the materials the meshes use by name with their base colour, and for glTF
+// their metallic and roughness where no texture drives them; and the cameras and lights
+static bool MatchesModel(const FJsonValue& Model, FString& OutDifference)
+{
+    const FString  File   = Model.Find(TEXT("file"))->GetStringOr(TEXT(""));
+    const bool     bOBJ   = File.EndsWith(TEXT(".obj"));
+    FOBJImporter   OBJ;
+    FGLTFImporter  GLTF;
+    IModelImporter& Importer = bOBJ ? static_cast<IModelImporter&>(OBJ) : static_cast<IModelImporter&>(GLTF);
+    FImportScene   Scene;
+    FString        Error;
+    const bool     bImported = Importer.ImportFromFile(FStringView(GetCorpusPath(TEXT("Models/") + File)), EMeshImportFlags::Default, Scene, Error);
+    if (const FJsonValue* Refused = Model.Find(TEXT("refused")))
+    {
+        // A file refused until a later step, naming what it needs
+        if (bImported || !Error.Contains(Refused->GetStringOr(TEXT("?"))))
+        {
+            OutDifference = FString::Printf(TEXT("%s isn't refused for needing %s: %s"), *File, *Refused->GetStringOr(TEXT("?")), *Error);
+            return false;
+        }
+
+        return true;
+    }
+
+    if (!bImported)
+    {
+        OutDifference = FString::Printf(TEXT("%s doesn't import: %s"), *File, *Error);
+        return false;
+    }
+
+    int32         MeshNodes = 0;
+    int64         Triangles = 0;
+    double        Low[3]    = { 1.0e300, 1.0e300, 1.0e300 };
+    double        High[3]   = { -1.0e300, -1.0e300, -1.0e300 };
+    TArray<int32> Used;
+    for (int32 Index = 0; Index < Scene.Nodes.Size(); ++Index)
+    {
+        const FImportNode& Node = Scene.Nodes[Index];
+        if (Node.Mesh < 0 || Node.bPrototype)
+        {
+            continue;
+        }
+
+        ++MeshNodes;
+        const FMeshData Mesh = ImportScenes::BakeNodeMesh(Scene, Index);
+        for (const FSubMesh& SubMesh : Mesh.SubMeshes)
+        {
+            Triangles += SubMesh.IndexCount / 3;
+            for (uint32 Corner = 0; Corner < SubMesh.IndexCount; ++Corner)
+            {
+                const FVector3& Position = Mesh.Vertices[Mesh.Indices[SubMesh.StartIndex + Corner]].Position;
+                const double    Source[3] = { Position.X, Position.Y, bOBJ ? Position.Z : -Position.Z };
+                for (int32 Axis = 0; Axis < 3; ++Axis)
+                {
+                    Low[Axis]  = Source[Axis] < Low[Axis] ? Source[Axis] : Low[Axis];
+                    High[Axis] = Source[Axis] > High[Axis] ? Source[Axis] : High[Axis];
+                }
+            }
+
+            // A baked mesh's submeshes name scene materials rather than the node's slots
+            if (SubMesh.MaterialIndex >= 0 && SubMesh.MaterialIndex < Scene.Materials.Size())
+            {
+                Used.AddUnique(SubMesh.MaterialIndex);
+            }
+        }
+    }
+
+    int32 Cameras = 0;
+    int32 Lights  = 0;
+    for (const FImportNode& Node : Scene.Nodes)
+    {
+        Cameras += Node.Camera >= 0 ? 1 : 0;
+        Lights  += Node.Light >= 0 ? 1 : 0;
+    }
+
+    const FJsonValue& Materials = *Model.Find(TEXT("materials"));
+    if (MeshNodes != Model.Find(TEXT("mesh_objects"))->GetInt64Or(-1) || Triangles != Model.Find(TEXT("triangles"))->GetInt64Or(-1) ||
+        Cameras != Model.Find(TEXT("cameras"))->GetInt64Or(-1) || Lights != Model.Find(TEXT("lights"))->GetInt64Or(-1) || Used.Size() != Materials.Num())
+    {
+        OutDifference = FString::Printf(TEXT("%s has %d mesh nodes, %lld triangles, %d cameras, %d lights and %d materials"), *File, MeshNodes, Triangles, Cameras, Lights, Used.Size());
+        return false;
+    }
+
+    const FJsonValue* Bounds = Model.Find(TEXT("bounds"));
+    for (int32 Axis = 0; Bounds && Bounds->IsArray() && !Model.Find(TEXT("skinned"))->GetBoolOr(false) && Axis < 3; ++Axis)
+    {
+        const double Size = (*Bounds)[1][Axis].GetDoubleOr(0.0) - (*Bounds)[0][Axis].GetDoubleOr(0.0);
+        const double Slack = 1.0e-4 * (Size > 1.0 ? Size : 1.0);
+        if (std::fabs(Low[Axis] - (*Bounds)[0][Axis].GetDoubleOr(1.0e300)) > Slack || std::fabs(High[Axis] - (*Bounds)[1][Axis].GetDoubleOr(1.0e300)) > Slack)
+        {
+            OutDifference = FString::Printf(TEXT("%s's bounds on axis %d are %f to %f"), *File, Axis, Low[Axis], High[Axis]);
+            return false;
+        }
+    }
+
+    for (int32 Index = 0; Index < Materials.Num(); ++Index)
+    {
+        const FJsonValue& Want  = Materials[Index];
+        const FString     Name  = Want.Find(TEXT("name"))->GetStringOr(TEXT(""));
+        const int32       Found = Used.FindWithPredicate([&Scene, &Name](int32 Material) { return Scene.Materials[Material].Name == Name; });
+        if (Found < 0)
+        {
+            OutDifference = FString::Printf(TEXT("%s has no material '%s'"), *File, *Name);
+            return false;
+        }
+
+        const FImportMaterial& Material = Scene.Materials[Used[Found]];
+        const FJsonValue*      Base     = Want.Find(TEXT("base"));
+        const FJsonValue*      Metallic = bOBJ ? nullptr : Want.Find(TEXT("metallic"));
+        const FJsonValue*      Rough    = bOBJ ? nullptr : Want.Find(TEXT("roughness"));
+        const bool bSame = (!Base || (std::fabs(Material.Diffuse.X - (*Base)[0].GetDoubleOr(9.0)) < 1.0e-4 && std::fabs(Material.Diffuse.Y - (*Base)[1].GetDoubleOr(9.0)) < 1.0e-4 &&
+                                      std::fabs(Material.Diffuse.Z - (*Base)[2].GetDoubleOr(9.0)) < 1.0e-4)) &&
+                           (!Metallic || std::fabs(Material.Metallic - Metallic->GetDoubleOr(9.0)) < 1.0e-4) && (!Rough || std::fabs(Material.Roughness - Rough->GetDoubleOr(9.0)) < 1.0e-4);
+        if (!bSame)
+        {
+            OutDifference = FString::Printf(TEXT("%s's material '%s' has base colour (%f, %f, %f), metallic %f and roughness %f"), *File, *Name, Material.Diffuse.X, Material.Diffuse.Y, Material.Diffuse.Z,
+                                            Material.Metallic, Material.Roughness);
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool Corpus_Test()
 {
     TEST_BEGIN();
@@ -167,6 +299,68 @@ bool Corpus_Test()
         }
 
         TEST_EXPECT(Checked == 190);
+    }
+
+    TEST_SECTION(TEXT("Models (write_model_corpus.py): a Blender scene as OBJ, glTF and GLB, and Khronos samples, each read as Blender's importers read it: mesh nodes, triangles, bounds, the materials used with their factors, cameras and lights; UnlitTest refused for requiring KHR_materials_unlit until 3.18"));
+    {
+        FJsonValue Manifest;
+        TEST_EXPECT(Json::LoadFromFile(GetCorpusPath(TEXT("Models/models.json")), Manifest) && Manifest.Find(TEXT("models")));
+        const FJsonValue* Models = Manifest.Find(TEXT("models"));
+        for (int32 Index = 0; Models && Index < Models->Num(); ++Index)
+        {
+            FString Difference;
+            TEST_EXPECT(MatchesModel((*Models)[Index], Difference));
+            if (!Difference.IsEmpty())
+            {
+                LOG_ERROR("%s", *Difference);
+            }
+        }
+
+        TEST_EXPECT(Models && Models->Num() == 17);
+
+        // Through the model factory as assets: each file that imports writes a material asset for each material its meshes use; a file of a
+        // mesh of points alone is refused until 3.18
+        const FString Content = File::MakeAbsolute(TEXT("CorpusTests.Scratch/Content"));
+        File::DeleteDirectoryTree(File::MakeAbsolute(TEXT("CorpusTests.Scratch")));
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+        TSharedPtr<FTextureAssetFactory> Textures = MakeSharedPtr<FTextureAssetFactory>();
+        FAssetImporter                   AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(Textures);
+        AssetImporter.RegisterFactory(MakeSharedPtr<FModelAssetFactory>(Textures));
+        for (int32 Index = 0; Models && Index < Models->Num(); ++Index)
+        {
+            const FJsonValue& Model = (*Models)[Index];
+            const FString     File  = Model.Find(TEXT("file"))->GetStringOr(TEXT(""));
+            if (Model.Find(TEXT("refused")))
+            {
+                continue;
+            }
+
+            const FAssetImportResult Result = AssetImporter.ImportFile(GetCorpusPath(TEXT("Models/") + File), FString::Printf(TEXT("/Project/Model%d"), Index));
+            int32 MaterialAssets = 0;
+            int32 Written        = 0;
+            for (const FString& Path : Result.WrittenAssets)
+            {
+                MaterialAssets += Path.EndsWith(TEXT(".dxrmaterial")) ? 1 : 0;
+                ++Written;
+            }
+
+            if (const FJsonValue* Refused = Model.Find(TEXT("factory_refused")))
+            {
+                TEST_EXPECT(Result.Error != EAssetImportError::None && Result.Message.Contains(Refused->GetStringOr(TEXT("?"))));
+                continue;
+            }
+
+            TEST_EXPECT(Result.Error == EAssetImportError::None && MaterialAssets == Model.Find(TEXT("materials"))->Num());
+            if (Result.Error != EAssetImportError::None || MaterialAssets != Model.Find(TEXT("materials"))->Num())
+            {
+                LOG_ERROR("%s imports as %d assets, %d of them materials: %s", *File, Written, MaterialAssets, *Result.Message);
+            }
+        }
+
+        File::DeleteDirectoryTree(File::MakeAbsolute(TEXT("CorpusTests.Scratch")));
     }
 
     TEST_END();
