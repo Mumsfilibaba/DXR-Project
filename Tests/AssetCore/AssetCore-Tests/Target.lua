@@ -10,3 +10,8 @@ AssetCoreTests.AddModules({
     "AssetCore",
     "TestCommon",
 })
+
+-- PNanoVDB, NanoVDB's own reader, reads the volume assets' NanoVDB grids back
+AssetCoreTests.AddExternalIncludeDirs({
+    CreateExternalThirdpartyPath("nanovdb"),
+})
