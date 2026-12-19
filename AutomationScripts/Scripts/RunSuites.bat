@@ -95,6 +95,7 @@ if /i "%MODE%"=="tests" (
     if /i "%MODULE%"=="ShaderCore" set "TARGETS=ShaderCore-Tests"
     if /i "%MODULE%"=="ShaderCompiler" set "TARGETS=ShaderCompiler-Tests"
     if /i "%MODULE%"=="Application" set "TARGETS=Application-Tests"
+    if /i "%MODULE%"=="SourceFormats" set "TARGETS=SourceFormats-Tests"
 ) else if /i "%MODE%"=="benchmarks" (
     set "KIND=benchmark"
     set "CONFIGS=Development Release"

@@ -52,6 +52,22 @@ private:
     uint32 Offset;
 };
 
+// Equal or one ulp apart: in Release a division by a constant chosen at run time may become a multiplication by its reciprocal, one ulp
+// from the constant a test works out (B12)
+static bool IsWithinUlp(float Value, float Expected)
+{
+    if (Value == Expected)
+    {
+        return true;
+    }
+
+    int32 ValueBits    = 0;
+    int32 ExpectedBits = 0;
+    Memory::Memcpy(&ValueBits, &Value, sizeof(Value));
+    Memory::Memcpy(&ExpectedBits, &Expected, sizeof(Expected));
+    return (ValueBits < 0) == (ExpectedBits < 0) && (ValueBits - ExpectedBits == 1 || ExpectedBits - ValueBits == 1);
+}
+
 static uint32 Interpolate(uint32 Endpoint0, uint32 Endpoint1, uint32 Weight)
 {
     return ((64 - Weight) * Endpoint0 + Weight * Endpoint1 + 32) >> 6;
@@ -83,8 +99,8 @@ bool BlockDecoding_Test()
         const float Red1 = 50.0f / 255.0f;
         TEST_EXPECT(Texels[0] == Red0);
         TEST_EXPECT(Texels[1] == Red1);
-        TEST_EXPECT(Texels[2] == (6.0f * Red0 + 1.0f * Red1) / 7.0f);
-        TEST_EXPECT(Texels[7] == (1.0f * Red0 + 6.0f * Red1) / 7.0f);
+        TEST_EXPECT(IsWithinUlp(Texels[2], (6.0f * Red0 + 1.0f * Red1) / 7.0f));
+        TEST_EXPECT(IsWithinUlp(Texels[7], (1.0f * Red0 + 6.0f * Red1) / 7.0f));
         TEST_EXPECT(Texels[15] == Texels[7]);
     }
 
@@ -97,7 +113,7 @@ bool BlockDecoding_Test()
         float Texels[16];
         BlockDecoding::DecodeBC4Block(Block, false, Texels);
 
-        TEST_EXPECT(Texels[0] == (4.0f * (50.0f / 255.0f) + 1.0f * (200.0f / 255.0f)) / 5.0f);
+        TEST_EXPECT(IsWithinUlp(Texels[0], (4.0f * (50.0f / 255.0f) + 1.0f * (200.0f / 255.0f)) / 5.0f));
         TEST_EXPECT(Texels[1] == 0.0f);
         TEST_EXPECT(Texels[2] == 1.0f);
     }
@@ -341,7 +357,7 @@ bool BlockDecoding_Test()
 
         uint8 Alpha[16] = { 255, 0, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x00, 0xF8, 0x1F, 0x00, 0, 0, 0, 0 };
         BlockDecoding::DecodeBC3Block(Alpha, Texels);
-        TEST_EXPECT(Texels[0][3] == 1.0f && Texels[1][3] == 0.0f && Texels[2][3] == 6.0f / 7.0f);
+        TEST_EXPECT(Texels[0][3] == 1.0f && Texels[1][3] == 0.0f && IsWithinUlp(Texels[2][3], 6.0f / 7.0f));
         TEST_EXPECT(Texels[0][0] == 1.0f && Texels[0][2] == 0.0f);
     }
 
@@ -351,21 +367,21 @@ bool BlockDecoding_Test()
         uint8 Block[8] = { 127, 0x80, 0xC8, 0, 0, 0, 0, 0 };
         float Texels[16];
         BlockDecoding::DecodeBC4Block(Block, true, Texels);
-        TEST_EXPECT(Texels[0] == 1.0f && Texels[1] == -1.0f && Texels[2] == (5.0f * 1.0f + 2.0f * -1.0f) / 7.0f && Texels[3] == 1.0f);
+        TEST_EXPECT(Texels[0] == 1.0f && Texels[1] == -1.0f && IsWithinUlp(Texels[2], (5.0f * 1.0f + 2.0f * -1.0f) / 7.0f) && Texels[3] == 1.0f);
 
         // -64 not above 64 as stored: four values between them, then -1 and 1; texels 0 to 5 take indices 0, 1, 2, 7, 6 and 7
         uint8 Six[8] = { 0xC0, 64, 0x88, 0xEE, 0x03, 0, 0, 0 };
         BlockDecoding::DecodeBC4Block(Six, true, Texels);
-        TEST_EXPECT(Texels[0] == -64.0f / 127.0f && Texels[1] == 64.0f / 127.0f);
-        TEST_EXPECT(Texels[2] == (4.0f * (-64.0f / 127.0f) + 64.0f / 127.0f) / 5.0f);
+        TEST_EXPECT(IsWithinUlp(Texels[0], -64.0f / 127.0f) && IsWithinUlp(Texels[1], 64.0f / 127.0f));
+        TEST_EXPECT(IsWithinUlp(Texels[2], (4.0f * (-64.0f / 127.0f) + 64.0f / 127.0f) / 5.0f));
         TEST_EXPECT(Texels[3] == 1.0f && Texels[4] == -1.0f && Texels[5] == 1.0f);
 
         uint8 Pair[16] = { 0xC0, 64, 0, 0, 0, 0, 0, 0, 200, 50, 1, 0, 0, 0, 0, 0 };
         float RedGreen[16][2];
         BlockDecoding::DecodeBC5Block(Pair, true, RedGreen);
-        TEST_EXPECT(RedGreen[0][0] == -64.0f / 127.0f && RedGreen[0][1] == 50.0f / 127.0f && RedGreen[1][1] == -56.0f / 127.0f);
+        TEST_EXPECT(IsWithinUlp(RedGreen[0][0], -64.0f / 127.0f) && IsWithinUlp(RedGreen[0][1], 50.0f / 127.0f) && IsWithinUlp(RedGreen[1][1], -56.0f / 127.0f));
         BlockDecoding::DecodeBC5Block(Pair, false, RedGreen);
-        TEST_EXPECT(RedGreen[0][0] == 192.0f / 255.0f && RedGreen[0][1] == 50.0f / 255.0f && RedGreen[1][1] == 200.0f / 255.0f);
+        TEST_EXPECT(IsWithinUlp(RedGreen[0][0], 192.0f / 255.0f) && IsWithinUlp(RedGreen[0][1], 50.0f / 255.0f) && IsWithinUlp(RedGreen[1][1], 200.0f / 255.0f));
     }
 
     TEST_SECTION(TEXT("DecodeBC6HBlock signed (mode 3: endpoints sign-extended, widened with the sign apart and scaled by 31/32)"));

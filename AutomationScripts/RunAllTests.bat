@@ -31,6 +31,7 @@ call :RunModule RHI
 call :RunModule ShaderCore
 call :RunModule ShaderCompiler
 call :RunModule Application
+call :RunModule SourceFormats
 
 echo.
 echo ============================================================

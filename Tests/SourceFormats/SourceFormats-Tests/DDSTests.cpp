@@ -7,6 +7,22 @@
 
 #include "TestCommon/TestMacros.h"
 
+// Equal or one ulp apart: in Release a division by a constant chosen at run time may become a multiplication by its reciprocal, one ulp
+// from the constant a test works out (B12)
+static bool IsWithinUlp(float Value, float Expected)
+{
+    if (Value == Expected)
+    {
+        return true;
+    }
+
+    int32 ValueBits    = 0;
+    int32 ExpectedBits = 0;
+    Memory::Memcpy(&ValueBits, &Value, sizeof(Value));
+    Memory::Memcpy(&ExpectedBits, &Expected, sizeof(Expected));
+    return (ValueBits < 0) == (ExpectedBits < 0) && (ValueBits - ExpectedBits == 1 || ExpectedBits - ValueBits == 1);
+}
+
 static constexpr uint32 FlagRGB       = 0x40;
 static constexpr uint32 FlagRGBA      = 0x41;
 static constexpr uint32 FlagFourCC    = 0x4;
@@ -131,7 +147,8 @@ static FDDSTestHeader MakeDX10(uint32 Format, uint32 Width, uint32 Height = 1)
 
 static bool IsColor(const TArray<float>& Colors, int32 Pixel, float Red, float Green, float Blue, float Alpha)
 {
-    return Colors.Size() >= (Pixel + 1) * 4 && Colors[Pixel * 4] == Red && Colors[Pixel * 4 + 1] == Green && Colors[Pixel * 4 + 2] == Blue && Colors[Pixel * 4 + 3] == Alpha;
+    return Colors.Size() >= (Pixel + 1) * 4 && IsWithinUlp(Colors[Pixel * 4], Red) && IsWithinUlp(Colors[Pixel * 4 + 1], Green) && IsWithinUlp(Colors[Pixel * 4 + 2], Blue) &&
+           IsWithinUlp(Colors[Pixel * 4 + 3], Alpha);
 }
 
 static bool ReadError(const TArray<uint8>& Bytes, FString& OutError)
