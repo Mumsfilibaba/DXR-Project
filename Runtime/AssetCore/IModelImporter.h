@@ -24,7 +24,7 @@ enum class EMeshImportFlags : uint8
     /** Keep what the source marks invisible, which is otherwise left out */
     KeepInvisible       = BIT(7),
 
-    Default = ForceLeftHanded | FindCompanionMaps
+    Default = ApplyScaleFactor | ForceLeftHanded | FindCompanionMaps
 };
 
 ENUM_CLASS_OPERATORS(EMeshImportFlags);

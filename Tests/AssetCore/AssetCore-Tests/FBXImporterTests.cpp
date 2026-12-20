@@ -1,5 +1,6 @@
 #include "FBXImporterTests.h"
 
+#include <AssetCore/ImportScene.h>
 #include <AssetCore/ModelImporters/FBXImporter.h>
 #include <Core/Json/Json.h>
 #include <Core/Math/Math.h>
@@ -19,6 +20,44 @@ static bool HasFBXWarning(const FImportScene& Scene, const CHAR_T* Text)
         {
             return true;
         }
+    }
+
+    return false;
+}
+
+// Whether a node's mesh, placed in the world, has exactly the vertices Expected lists as [x, y, z] arrays, in any order
+static bool HasWorldVertices(const FImportScene& Scene, const FString& NodeName, const FJsonValue& Expected)
+{
+    for (int32 Node = 0; Node < Scene.Nodes.Size(); ++Node)
+    {
+        if (Scene.Nodes[Node].Name != NodeName || Scene.Nodes[Node].Mesh < 0)
+        {
+            continue;
+        }
+
+        const FMeshData Mesh = ImportScenes::BakeNodeMesh(Scene, Node);
+        if (Mesh.Vertices.Size() < Expected.Num())
+        {
+            return false;
+        }
+
+        for (int32 Point = 0; Point < Expected.Num(); ++Point)
+        {
+            const FVector3 Want(static_cast<float>(Expected[Point][0].GetDoubleOr(0.0)), static_cast<float>(Expected[Point][1].GetDoubleOr(0.0)),
+                                static_cast<float>(Expected[Point][2].GetDoubleOr(0.0)));
+            bool bFound = false;
+            for (const FSourceVertex& Vertex : Mesh.Vertices)
+            {
+                bFound = bFound || (Vertex.Position - Want).GetLength() < 1.0e-3f;
+            }
+
+            if (!bFound)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     return false;
@@ -71,6 +110,88 @@ bool FBXImporter_Test()
         }
 
         TEST_EXPECT(Farthest > 2.99f && Farthest < 3.01f);
+    }
+
+    TEST_SECTION(TEXT("Every file of one scene Blender exported up Y, Z, X and -Z, in centimetres or with metres in its FBX scale, places its vertices where Blender has them, Y-up in metres (3.23a)"));
+    {
+        FJsonValue Axes;
+        TEST_EXPECT(Json::LoadFromFile(Folder + TEXT("fbx_axes.json"), Axes) && Axes.Find(TEXT("Files")) && Axes.Find(TEXT("Nodes")));
+        const FJsonValue& Files = *Axes.Find(TEXT("Files"));
+        const FJsonValue& Nodes = *Axes.Find(TEXT("Nodes"));
+        TEST_EXPECT(Files.Num() == 6 && Nodes.NumMembers() == 2);
+        for (int32 Index = 0; Index < Files.Num(); ++Index)
+        {
+            const FString Name = Files[Index].GetStringOr(TEXT(""));
+            FImportScene  Scene;
+            FString       Error;
+            TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + Name), EMeshImportFlags::ApplyScaleFactor, Scene, Error));
+            for (int32 Node = 0; Node < Nodes.NumMembers(); ++Node)
+            {
+                const bool bPlaced = HasWorldVertices(Scene, Nodes.GetMemberName(Node), Nodes.GetMemberValue(Node));
+                TEST_EXPECT(bPlaced);
+                if (!bPlaced)
+                {
+                    LOG_ERROR("[FBXImporterTests]: '%s' doesn't place '%s' where Blender has it", *Name, *Nodes.GetMemberName(Node));
+                }
+            }
+        }
+
+        // Without the scale factor a file stays in its own units, here centimetres, but still turned upright
+        FImportScene Centimetres;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("axes_zup.fbx")), EMeshImportFlags::None, Centimetres, Error));
+        TEST_EXPECT(Centimetres.Nodes.Size() == 2 && Centimetres.Nodes[0].Name == TEXT("Marker") && Math::Abs(Centimetres.Nodes[0].LocalTransform.M[3][1] - 300.0f) < 0.01f);
+
+        // Axes naming X twice warn, naming the file, and are taken as Y-up: the model's translation stays as it is
+        const FString Root = File::MakeAbsolute(TEXT("FBXImporterTests.Scratch"));
+        const FString Path = Root + TEXT("/twice.fbx");
+        File::CreateDirectoryTree(Root);
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Path);
+            TEST_EXPECT(Handle && File::WriteTextFile(Handle.Get(), FString(TEXT("; FBX 7.4.0 project file\nGlobalSettings:  {\n\tVersion: 1000\n\tProperties70:  {\n")
+                TEXT("\t\tP: \"UpAxis\", \"int\", \"Integer\", \"\",0\n\t\tP: \"UpAxisSign\", \"int\", \"Integer\", \"\",1\n")
+                TEXT("\t\tP: \"FrontAxis\", \"int\", \"Integer\", \"\",2\n\t\tP: \"FrontAxisSign\", \"int\", \"Integer\", \"\",1\n")
+                TEXT("\t\tP: \"CoordAxis\", \"int\", \"Integer\", \"\",0\n\t\tP: \"CoordAxisSign\", \"int\", \"Integer\", \"\",1\n\t}\n}\n")
+                TEXT("Objects:  {\n\tGeometry: 10, \"Geometry::Tri\", \"Mesh\" {\n\t\tVertices: *9 {\n\t\t\ta: 0,0,0,1,0,0,0,1,0\n\t\t}\n")
+                TEXT("\t\tPolygonVertexIndex: *3 {\n\t\t\ta: 0,1,-3\n\t\t}\n\t}\n")
+                TEXT("\tModel: 20, \"Model::Tri\", \"Mesh\" {\n\t\tProperties70:  {\n\t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",1,2,3\n\t\t}\n\t}\n}\n")
+                TEXT("Connections:  {\n\tC: \"OO\",20,0\n\tC: \"OO\",10,20\n}\n"))));
+        }
+
+        FImportScene Twice;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Path), EMeshImportFlags::None, Twice, Error) && Twice.Nodes.Size() == 1);
+        TEST_EXPECT(HasFBXWarning(Twice, TEXT("twice.fbx")) && HasFBXWarning(Twice, TEXT("aren't three different ones")));
+        TEST_EXPECT(!Twice.Nodes.IsEmpty() && Twice.Nodes[0].LocalTransform.M[3][0] == 1.0f && Twice.Nodes[0].LocalTransform.M[3][1] == 2.0f && Twice.Nodes[0].LocalTransform.M[3][2] == 3.0f);
+
+        // In centimetres, the mesh in its own space and the node's translation are both in metres once applied, as a USD's are, so a mesh
+        // imported on its own is in metres too
+        const FString Units = Root + TEXT("/centimetres.fbx");
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Units);
+            TEST_EXPECT(Handle && File::WriteTextFile(Handle.Get(), FString(TEXT("; FBX 7.4.0 project file\nGlobalSettings:  {\n\tVersion: 1000\n\tProperties70:  {\n")
+                TEXT("\t\tP: \"UnitScaleFactor\", \"double\", \"Number\", \"\",1\n\t}\n}\n")
+                TEXT("Objects:  {\n\tGeometry: 10, \"Geometry::Tri\", \"Mesh\" {\n\t\tVertices: *9 {\n\t\t\ta: 0,0,0,100,0,0,0,100,0\n\t\t}\n")
+                TEXT("\t\tPolygonVertexIndex: *3 {\n\t\t\ta: 0,1,-3\n\t\t}\n\t}\n")
+                TEXT("\tModel: 20, \"Model::Tri\", \"Mesh\" {\n\t\tProperties70:  {\n\t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",200,0,0\n\t\t}\n\t}\n}\n")
+                TEXT("Connections:  {\n\tC: \"OO\",20,0\n\tC: \"OO\",10,20\n}\n"))));
+        }
+
+        for (const bool bMetres : { true, false })
+        {
+            FImportScene Triangle;
+            const float  Unit = bMetres ? 0.01f : 1.0f;
+            TEST_EXPECT(Importer.ImportFromFile(FStringView(Units), bMetres ? EMeshImportFlags::ApplyScaleFactor : EMeshImportFlags::None, Triangle, Error));
+            TEST_EXPECT(Triangle.Meshes.Size() == 1 && Triangle.Nodes.Size() == 1 && Math::Abs(Triangle.Nodes[0].LocalTransform.M[3][0] - 200.0f * Unit) < 1.0e-4f);
+            float Farthest = 0.0f;
+            for (const FSourceVertex& Vertex : Triangle.Meshes.IsEmpty() ? TArray<FSourceVertex>() : Triangle.Meshes[0].Vertices)
+            {
+                Farthest = Math::Max(Farthest, Vertex.Position.GetLength());
+            }
+
+            TEST_EXPECT(Math::Abs(Farthest - 100.0f * Unit) < 1.0e-4f);
+        }
+
+        File::DeleteDirectoryTree(Root);
     }
 
     TEST_SECTION(TEXT("A geometry two models share imports once, as one mesh both nodes place"));

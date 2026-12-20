@@ -46,7 +46,7 @@ struct FModelImportSettings
 
     bool bForceLeftHanded     = true;
     bool bInvertAxisX         = false;
-    bool bApplyScaleFactor    = false;
+    bool bApplyScaleFactor    = true;
     bool bRecalculateTangents = false;
 
     /** @brief Look beside each material's base colour for maps the source doesn't name, such as a _Translucency map */

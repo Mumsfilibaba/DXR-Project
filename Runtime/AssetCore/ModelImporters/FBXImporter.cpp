@@ -67,10 +67,35 @@ public:
         bApplyScaleFactor    = (InFlags & EMeshImportFlags::ApplyScaleFactor) != EMeshImportFlags::None;
         bInvertAxisX         = (InFlags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None;
         bRecalculateTangents = (InFlags & EMeshImportFlags::RecalculateTangents) != EMeshImportFlags::None;
-        UnitScaleFactor      = static_cast<float>(Settings.UnitScaleFactor);
+        MetresPerUnit        = bApplyScaleFactor ? static_cast<float>(Settings.UnitScaleFactor) / CentimetresPerMetre : 1.0f;
+        bReverseHandedness   = (InFlags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None;
 
-        // As the import has done since OpenFBX: a file whose CoordAxis is 0 is taken as right-handed
-        bReverseHandedness = (InFlags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None && Settings.CoordAxis == 0;
+        // The file's axes as the engine's Y-up: its side axis becomes X, its up axis Y and its front axis Z, each with its sign, so a Z-up
+        // file stands up and every file faces as its Y-up twin does. Axes that aren't three different ones are taken as Y-up
+        const int32 Axes[3]  = { Settings.CoordAxis, Settings.UpAxis, Settings.FrontAxis };
+        const int32 Signs[3] = { Settings.CoordAxisSign, Settings.UpAxisSign, Settings.FrontAxisSign };
+        bool        bValid   = true;
+        for (int32 Index = 0; Index < 3; ++Index)
+        {
+            bValid = bValid && Axes[Index] >= 0 && Axes[Index] < 3 && Axes[Index] != Axes[(Index + 1) % 3] && (Signs[Index] == 1 || Signs[Index] == -1);
+        }
+
+        AxisConversion = FMatrix4::Identity();
+        if (bValid)
+        {
+            for (int32 Index = 0; Index < 3; ++Index)
+            {
+                for (int32 Column = 0; Column < 3; ++Column)
+                {
+                    AxisConversion.M[Axes[Index]][Column] = Column == Index ? static_cast<float>(Signs[Index]) : 0.0f;
+                }
+            }
+        }
+        else
+        {
+            Scene.Warnings.Add(FString::Printf(TEXT("'%s' names axes that aren't three different ones (up %d, front %d, side %d), so it's taken as Y-up"), *InFilename,
+                Settings.UpAxis, Settings.FrontAxis, Settings.CoordAxis));
+        }
     }
 
     bool Convert(const FString& Filename, FString& OutError)
@@ -223,14 +248,20 @@ private:
         return Index;
     }
 
-    // A node's transform from its parent as the import places it: scaled from the file's units to metres at the roots, UnitScaleFactor
-    // being the file's centimetres per unit, and mirrored with the meshes, which are mirrored in their own space
+    // A node's transform from its parent as the import places it: its translation in metres, as the meshes' points are, so a mesh in its
+    // own space is in metres too; at the roots turned from the file's axes to the engine's; and mirrored with the meshes, which are mirrored
+    // in their own space
     FMatrix4 ToEngineLocal(const FDoubleMatrix& Transform, bool bRoot) const
     {
         FMatrix4 Local = ToMatrix4(Transform);
-        if (bRoot && bApplyScaleFactor)
+        for (int32 Axis = 0; Axis < 3; ++Axis)
         {
-            Local = Local * FMatrix4::Scale(UnitScaleFactor / CentimetresPerMetre);
+            Local.M[3][Axis] *= MetresPerUnit;
+        }
+
+        if (bRoot)
+        {
+            Local = Local * AxisConversion;
         }
 
         if (bReverseHandedness)
@@ -608,7 +639,7 @@ private:
                         const int32 Point = Mesh.PolygonVertices[Corner];
                         FSourceVertex Vertex;
                         const FVector3 Position(static_cast<float>(Mesh.Points[Point * 3]), static_cast<float>(Mesh.Points[Point * 3 + 1]), static_cast<float>(Mesh.Points[Point * 3 + 2]));
-                        Vertex.Position = Geometric.Transform(Position);
+                        Vertex.Position = Geometric.Transform(Position) * MetresPerUnit;
                         if (NormalElement)
                         {
                             const FFBXLayerElement& Element = *NormalElement;
@@ -703,8 +734,11 @@ private:
     bool             bReverseHandedness   = false;
     bool             bInvertAxisX         = false;
     bool             bRecalculateTangents = false;
-    float            UnitScaleFactor      = 1.0f;
     int32            NumSkinned           = 0;
+
+    // Metres in one of the file's units, from its UnitScaleFactor in centimetres, or 1 to keep its own units; and its axes as the engine's
+    float    MetresPerUnit = 1.0f;
+    FMatrix4 AxisConversion;
 
     TMap<int32, int32>   UniqueMaterials;
     TMap<FString, int32> UniqueTextures;
