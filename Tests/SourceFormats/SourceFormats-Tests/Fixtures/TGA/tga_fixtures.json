@@ -1,0 +1,182 @@
+{
+ "grey8.tga": {
+  "channels": 1,
+  "crc": 3645042972,
+  "height": 13,
+  "width": 23
+ },
+ "grey8_rle_bl.tga": {
+  "channels": 1,
+  "crc": 3645042972,
+  "height": 13,
+  "width": 23
+ },
+ "greyalpha16.tga": {
+  "channels": 2,
+  "crc": 3126619661,
+  "height": 13,
+  "width": 23
+ },
+ "map16_bgr24.tga": {
+  "channels": 3,
+  "crc": 410615483,
+  "height": 13,
+  "width": 23
+ },
+ "map8_bgr24.tga": {
+  "channels": 3,
+  "crc": 2356386682,
+  "height": 13,
+  "width": 23
+ },
+ "map8_bgra32_rle.tga": {
+  "channels": 4,
+  "crc": 542020141,
+  "height": 13,
+  "width": 23
+ },
+ "map8_rgb15_first3.tga": {
+  "channels": 3,
+  "crc": 959923351,
+  "height": 13,
+  "width": 23
+ },
+ "map8_rgb16.tga": {
+  "channels": 3,
+  "crc": 959923351,
+  "height": 13,
+  "width": 23
+ },
+ "rgb15.tga": {
+  "channels": 3,
+  "crc": 3955675099,
+  "height": 13,
+  "width": 23
+ },
+ "rgb16.tga": {
+  "channels": 3,
+  "crc": 3955675099,
+  "height": 13,
+  "width": 23
+ },
+ "rgb16_alphabit_clear.tga": {
+  "channels": 3,
+  "crc": 3955675099,
+  "height": 13,
+  "width": 23
+ },
+ "rgb24_bl.tga": {
+  "channels": 3,
+  "crc": 4011404986,
+  "height": 13,
+  "width": 23
+ },
+ "rgb24_br.tga": {
+  "channels": 3,
+  "crc": 4011404986,
+  "height": 13,
+  "width": 23
+ },
+ "rgb24_rle_crossing.tga": {
+  "channels": 3,
+  "crc": 4011404986,
+  "height": 13,
+  "width": 23
+ },
+ "rgb24_tl.tga": {
+  "channels": 3,
+  "crc": 4011404986,
+  "height": 13,
+  "width": 23
+ },
+ "rgb24_tr.tga": {
+  "channels": 3,
+  "crc": 4011404986,
+  "height": 13,
+  "width": 23
+ },
+ "rgba16_alphabit.tga": {
+  "channels": 4,
+  "crc": 1704527550,
+  "height": 13,
+  "width": 23
+ },
+ "rgba16_alphabit_rle_bl.tga": {
+  "channels": 4,
+  "crc": 1704527550,
+  "height": 13,
+  "width": 23
+ },
+ "rgba32_alpha_zero.tga": {
+  "channels": 3,
+  "crc": 4011404986,
+  "height": 13,
+  "width": 23
+ },
+ "rgba32_alphabits0.tga": {
+  "channels": 4,
+  "crc": 2349314475,
+  "height": 13,
+  "width": 23
+ },
+ "rgba32_attribute0.tga": {
+  "channels": 3,
+  "crc": 4011404986,
+  "height": 13,
+  "width": 23
+ },
+ "rgba32_attribute1.tga": {
+  "channels": 3,
+  "crc": 4011404986,
+  "height": 13,
+  "width": 23
+ },
+ "rgba32_attribute2.tga": {
+  "channels": 3,
+  "crc": 4011404986,
+  "height": 13,
+  "width": 23
+ },
+ "rgba32_attribute3.tga": {
+  "channels": 4,
+  "crc": 2349314475,
+  "height": 13,
+  "width": 23
+ },
+ "rgba32_attribute4.tga": {
+  "channels": 4,
+  "crc": 2202055641,
+  "height": 13,
+  "width": 23
+ },
+ "rgba32_bl_rle.tga": {
+  "channels": 4,
+  "crc": 2349314475,
+  "height": 13,
+  "width": 23
+ },
+ "rgba32_br_rle.tga": {
+  "channels": 4,
+  "crc": 2349314475,
+  "height": 13,
+  "width": 23
+ },
+ "rgba32_raw.tga": {
+  "channels": 4,
+  "crc": 2349314475,
+  "height": 13,
+  "width": 23
+ },
+ "rgba32_tl_rle.tga": {
+  "channels": 4,
+  "crc": 2349314475,
+  "height": 13,
+  "width": 23
+ },
+ "rgba32_tr_rle.tga": {
+  "channels": 4,
+  "crc": 2349314475,
+  "height": 13,
+  "width": 23
+ }
+}
