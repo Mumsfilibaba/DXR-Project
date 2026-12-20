@@ -740,6 +740,53 @@ bool TextureAsset_Test()
         TEST_EXPECT(FTextureAssetFactory::GuessUsage(TEXT("C:/Art/Brick_normal.hdr"), 3, true) == ETextureUsage::HDR);
     }
 
+    TEST_SECTION(TEXT("The usage is read from the naming conventions of Poly Haven, ambientCG, Substance and Megascans, past resolutions, handedness, file types and numbers (3.22d)"));
+    {
+        struct FNameCase
+        {
+            const CHAR_T* Name;
+            int32         Channels;
+            ETextureUsage Usage;
+        };
+
+        static constexpr FNameCase Cases[] =
+        {
+            // Poly Haven
+            { TEXT("palm_bark_nor_gl_4k.exr"), 3, ETextureUsage::Normal }, { TEXT("aerial_rocks_02_nor_dx_4k.jpg"), 3, ETextureUsage::Normal },
+            { TEXT("aerial_rocks_02_diff_4k.jpg"), 3, ETextureUsage::Color }, { TEXT("aerial_rocks_02_arm_4k.jpg"), 3, ETextureUsage::Mask },
+            { TEXT("aerial_rocks_02_rough_4k.jpg"), 3, ETextureUsage::Single }, { TEXT("aerial_rocks_02_disp_4k.png"), 3, ETextureUsage::Single },
+            { TEXT("aerial_rocks_02_ao_4k.jpg"), 3, ETextureUsage::Single },
+            // ambientCG
+            { TEXT("Rock023_2K-JPG_Color.jpg"), 3, ETextureUsage::Color }, { TEXT("Rock023_2K-JPG_NormalGL.jpg"), 3, ETextureUsage::Normal },
+            { TEXT("Rock023_2K-PNG_NormalDX.png"), 3, ETextureUsage::Normal }, { TEXT("Rock023_2K-JPG_AmbientOcclusion.jpg"), 3, ETextureUsage::Single },
+            { TEXT("Rock023_2K-JPG_Displacement.jpg"), 3, ETextureUsage::Single }, { TEXT("Metal032_2K-JPG_Metalness.jpg"), 3, ETextureUsage::Single },
+            { TEXT("Fabric_2K-PNG_Opacity.png"), 3, ETextureUsage::Single }, { TEXT("Lamp_2K-JPG_Emission.jpg"), 3, ETextureUsage::Color },
+            // Substance
+            { TEXT("Wall_BaseColor.png"), 1, ETextureUsage::Color }, { TEXT("Wall_Base_Color.png"), 3, ETextureUsage::Color },
+            { TEXT("Wall_Normal_OpenGL.png"), 3, ETextureUsage::Normal }, { TEXT("Wall_Normal_DirectX.png"), 3, ETextureUsage::Normal }, { TEXT("Wall_Mixed_AO.png"), 3, ETextureUsage::Single },
+            { TEXT("Wall_OcclusionRoughnessMetallic.png"), 3, ETextureUsage::Mask }, { TEXT("Wall_Height.png"), 3, ETextureUsage::Single },
+            { TEXT("Wall_Metallic.png"), 3, ETextureUsage::Single },
+            // Megascans
+            { TEXT("vgvmcfk_4K_Albedo.jpg"), 3, ETextureUsage::Color }, { TEXT("vgvmcfk_4K_Normal_LOD0.jpg"), 3, ETextureUsage::Normal },
+            { TEXT("vgvmcfk_4K_Cavity.jpg"), 3, ETextureUsage::Single }, { TEXT("vgvmcfk_4K_Gloss.jpg"), 3, ETextureUsage::Single },
+            { TEXT("vgvmcfk_4K_Translucency.jpg"), 3, ETextureUsage::Color },
+            // Numbers after the word, a word for metal that's colour, and a name with no word at all
+            { TEXT("Terrain_Normal_3_3.jpg"), 3, ETextureUsage::Normal }, { TEXT("T_Rock_ORM.png"), 3, ETextureUsage::Mask },
+            { TEXT("Metal_Plate.png"), 3, ETextureUsage::Color }, { TEXT("Wood_4096.png"), 1, ETextureUsage::Single },
+            { TEXT("Brick_Normal_Map.png"), 3, ETextureUsage::Normal }, { TEXT("Rock_AOMap.png"), 3, ETextureUsage::Single },
+        };
+
+        for (const FNameCase& Case : Cases)
+        {
+            const ETextureUsage Usage = FTextureAssetFactory::GuessUsage(FString(TEXT("C:/Art/")) + Case.Name, Case.Channels, false);
+            TEST_EXPECT(Usage == Case.Usage);
+            if (Usage != Case.Usage)
+            {
+                LOG_ERROR("[TextureAssetTests]: '%s' guessed as %s, expected %s", Case.Name, TextureAssets::GetUsageName(Usage), TextureAssets::GetUsageName(Case.Usage));
+            }
+        }
+    }
+
     TEST_SECTION(TEXT("An image imports with mips, its format, sRGB, a thumbnail and the settings it used"));
     {
         FAssetImporter Importer(Mounts);

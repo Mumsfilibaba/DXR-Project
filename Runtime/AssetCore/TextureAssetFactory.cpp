@@ -10,6 +10,7 @@
 #include "Core/Misc/OutputDeviceManager.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Tasks/ParallelFor.h"
+#include "Core/Templates/CString.h"
 #include "Core/Tasks/Tasks.h"
 #include "Core/Templates/Utility/BitCast.h"
 #include "SourceFormats/DDS.h"
@@ -27,20 +28,47 @@
 #include "SourceFormats/Radiance.h"
 #include "SourceFormats/TIFF.h"
 
-static constexpr const CHAR_T* NormalSuffixes[] =
+// The words texture names use for what a texture holds, after Poly Haven (diff, nor_gl, arm), ambientCG (Color, NormalGL, AmbientOcclusion),
+// Substance (BaseColor, Mixed_AO, OcclusionRoughnessMetallic), Quixel Megascans (Albedo, Cavity, Gloss) and the plain words. Several
+// words run together, as camelCase and separators both split them
+struct FUsageName
 {
-    TEXT("normal"), TEXT("normals"), TEXT("norm"), TEXT("nrm"), TEXT("nor"), TEXT("ddn"), TEXT("n"),
+    const CHAR_T* Name;
+    ETextureUsage Usage;
 };
 
-static constexpr const CHAR_T* MaskSuffixes[] =
+static constexpr FUsageName UsageNames[] =
 {
-    TEXT("orm"), TEXT("arm"), TEXT("rma"), TEXT("mra"), TEXT("masks"), TEXT("packed"),
+    { TEXT("normal"), ETextureUsage::Normal }, { TEXT("normals"), ETextureUsage::Normal }, { TEXT("normalmap"), ETextureUsage::Normal },
+    { TEXT("norm"), ETextureUsage::Normal }, { TEXT("nrm"), ETextureUsage::Normal }, { TEXT("nor"), ETextureUsage::Normal },
+    { TEXT("nml"), ETextureUsage::Normal }, { TEXT("nrml"), ETextureUsage::Normal }, { TEXT("ddn"), ETextureUsage::Normal },
+    { TEXT("n"), ETextureUsage::Normal },
+
+    { TEXT("orm"), ETextureUsage::Mask }, { TEXT("arm"), ETextureUsage::Mask }, { TEXT("rma"), ETextureUsage::Mask },
+    { TEXT("mra"), ETextureUsage::Mask }, { TEXT("rmo"), ETextureUsage::Mask }, { TEXT("aorm"), ETextureUsage::Mask },
+    { TEXT("masks"), ETextureUsage::Mask }, { TEXT("packed"), ETextureUsage::Mask }, { TEXT("occlusionroughnessmetallic"), ETextureUsage::Mask },
+    { TEXT("occlusionroughnessmetalness"), ETextureUsage::Mask },
+
+    { TEXT("roughness"), ETextureUsage::Single }, { TEXT("rough"), ETextureUsage::Single }, { TEXT("rgh"), ETextureUsage::Single },
+    { TEXT("metallic"), ETextureUsage::Single }, { TEXT("metalness"), ETextureUsage::Single }, { TEXT("metal"), ETextureUsage::Single },
+    { TEXT("ao"), ETextureUsage::Single }, { TEXT("occlusion"), ETextureUsage::Single }, { TEXT("ambientocclusion"), ETextureUsage::Single },
+    { TEXT("mixedao"), ETextureUsage::Single }, { TEXT("cavity"), ETextureUsage::Single }, { TEXT("height"), ETextureUsage::Single },
+    { TEXT("displacement"), ETextureUsage::Single }, { TEXT("disp"), ETextureUsage::Single }, { TEXT("bump"), ETextureUsage::Single },
+    { TEXT("gloss"), ETextureUsage::Single }, { TEXT("glossiness"), ETextureUsage::Single }, { TEXT("opacity"), ETextureUsage::Single },
+    { TEXT("alpha"), ETextureUsage::Single }, { TEXT("transparency"), ETextureUsage::Single },
+
+    { TEXT("albedo"), ETextureUsage::Color }, { TEXT("basecolor"), ETextureUsage::Color }, { TEXT("basecolour"), ETextureUsage::Color },
+    { TEXT("diffuse"), ETextureUsage::Color }, { TEXT("diff"), ETextureUsage::Color }, { TEXT("color"), ETextureUsage::Color },
+    { TEXT("colour"), ETextureUsage::Color }, { TEXT("col"), ETextureUsage::Color }, { TEXT("emissive"), ETextureUsage::Color },
+    { TEXT("emission"), ETextureUsage::Color }, { TEXT("translucency"), ETextureUsage::Color }, { TEXT("subsurface"), ETextureUsage::Color },
 };
 
-static constexpr const CHAR_T* SingleSuffixes[] =
+// Words that say nothing of what a texture holds: a normal map's handedness, the file type ambientCG names, Megascans' LOD, and map
+// or texture itself
+static constexpr const CHAR_T* IgnoredNameWords[] =
 {
-    TEXT("roughness"), TEXT("rough"), TEXT("metallic"), TEXT("metalness"), TEXT("metal"), TEXT("ao"), TEXT("occlusion"),
-    TEXT("height"), TEXT("displacement"), TEXT("disp"), TEXT("bump"), TEXT("gloss"), TEXT("glossiness"), TEXT("opacity"),
+    TEXT("gl"), TEXT("dx"), TEXT("ogl"), TEXT("opengl"), TEXT("directx"), TEXT("jpg"), TEXT("jpeg"), TEXT("png"), TEXT("exr"), TEXT("tif"), TEXT("tiff"),
+    TEXT("lod"), TEXT("map"), TEXT("tex"), TEXT("texture"),
 };
 
 static constexpr int32 MaxTextureSize = 32768;
@@ -159,20 +187,6 @@ static void ColorsToPixels(const TArray64<float>& Colors, bool bSRGB, TArray64<u
         const bool bColor = bSRGB && Index % 4 != 3;
         OutPixels[Index] = ToByte(bColor ? LinearToSRGB(Math::Max(Colors[Index], 0.0f)) : Colors[Index]);
     }
-}
-
-template<int32 NumSuffixes>
-static bool HasSuffix(const FString& Suffix, const CHAR_T* const (&Suffixes)[NumSuffixes])
-{
-    for (const CHAR_T* Candidate : Suffixes)
-    {
-        if (Suffix.Equals(Candidate))
-        {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 static ETextureFormat GetUncompressedFormat(ETextureUsage Usage)
@@ -2180,6 +2194,91 @@ static void WritePayload(FTextureBuildJob& Job, FTextureAssetData& Texture)
     Texture.Mips.Clear(true);
 }
 
+// A file name's words in lower case, split at separators, where a lower case letter meets a capital, before the last of several
+// capitals followed by a lower case letter (AORoughness), and where letters meet digits (Rock023), so 4K stays one word
+static TArray<FString> SplitNameWords(const FString& Name)
+{
+    using CharTraits = TCharTraits<CHAR_T>;
+
+    TArray<FString> Words;
+    FString         Word;
+    for (int32 Index = 0; Index < Name.Length(); ++Index)
+    {
+        const CHAR_T Char = Name[Index];
+        if (Char == '_' || Char == '-' || Char == ' ' || Char == '.')
+        {
+            if (!Word.IsEmpty())
+            {
+                Words.Add(Word.ToLower());
+                Word.Clear();
+            }
+
+            continue;
+        }
+
+        const CHAR_T Previous = Index > 0 ? Name[Index - 1] : CHAR_T(0);
+        const CHAR_T Next     = Index + 1 < Name.Length() ? Name[Index + 1] : CHAR_T(0);
+        const bool   bCamel   = CharTraits::IsLower(Previous) && CharTraits::IsUpper(Char);
+        const bool   bAcronym = CharTraits::IsUpper(Previous) && CharTraits::IsUpper(Char) && CharTraits::IsLower(Next);
+        const bool   bDigits  = CharTraits::IsAlpha(Previous) && CharTraits::IsDigit(Char);
+        if (!Word.IsEmpty() && (bCamel || bAcronym || bDigits))
+        {
+            Words.Add(Word.ToLower());
+            Word.Clear();
+        }
+
+        Word += Char;
+    }
+
+    if (!Word.IsEmpty())
+    {
+        Words.Add(Word.ToLower());
+    }
+
+    return Words;
+}
+
+// A word that says nothing of what a texture holds: a number, a resolution such as 4k or 2048, a normal map's handedness, a file type
+static bool IsIgnoredNameWord(const FString& Word)
+{
+    using CharTraits = TCharTraits<CHAR_T>;
+
+    int32 Digits = 0;
+    while (Digits < Word.Length() && CharTraits::IsDigit(Word[Digits]))
+    {
+        ++Digits;
+    }
+
+    if (Digits == Word.Length() || (Digits > 0 && Digits + 1 == Word.Length() && Word[Digits] == 'k'))
+    {
+        return true;
+    }
+
+    for (const CHAR_T* Ignored : IgnoredNameWords)
+    {
+        if (Word.Equals(Ignored))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool FindUsageName(const FString& Name, ETextureUsage& OutUsage)
+{
+    for (const FUsageName& Entry : UsageNames)
+    {
+        if (Name.Equals(Entry.Name))
+        {
+            OutUsage = Entry.Usage;
+            return true;
+        }
+    }
+
+    return false;
+}
+
 ETextureUsage FTextureAssetFactory::GuessUsage(const FString& SourcePath, int32 NumChannels, bool bHDR)
 {
     if (bHDR)
@@ -2187,26 +2286,43 @@ ETextureUsage FTextureAssetFactory::GuessUsage(const FString& SourcePath, int32 
         return ETextureUsage::HDR;
     }
 
-    const FString Name      = File::ExtractFilenameWithoutExtension(SourcePath);
-    const int32   Separator = Name.FindLastCharWithPredicate([](CHAR_T Char) { return Char == '_' || Char == '-' || Char == ' ' || Char == '.'; });
-    const FString Suffix    = ((Separator == FString::InvalidIndex) ? Name : Name.SubString(Separator + 1, Name.Length() - Separator - 1)).ToLower();
-
-    if (HasSuffix(Suffix, NormalSuffixes))
+    // The last word that says something, run together with up to two before it, the longest name first, so that Base_Color is colour and
+    // OcclusionRoughnessMetallic a packed mask rather than metallic alone; earlier words aren't looked at, so Metal_Plate stays colour
+    const TArray<FString> Words = SplitNameWords(File::ExtractFilenameWithoutExtension(SourcePath));
+    // Two words are tried together first, as camelCase splits OpenGL and DirectX
+    int32 Last = Words.Size() - 1;
+    while (Last >= 0)
     {
-        return ETextureUsage::Normal;
+        if (Last >= 1 && IsIgnoredNameWord(Words[Last - 1] + Words[Last]))
+        {
+            Last -= 2;
+        }
+        else if (IsIgnoredNameWord(Words[Last]))
+        {
+            --Last;
+        }
+        else
+        {
+            break;
+        }
     }
 
-    if (HasSuffix(Suffix, MaskSuffixes))
+    for (int32 Count = Math::Min(3, Last + 1); Count >= 1; --Count)
     {
-        return ETextureUsage::Mask;
+        FString Name;
+        for (int32 Index = Last - Count + 1; Index <= Last; ++Index)
+        {
+            Name += Words[Index];
+        }
+
+        ETextureUsage Usage = ETextureUsage::Color;
+        if (FindUsageName(Name, Usage))
+        {
+            return Usage;
+        }
     }
 
-    if (HasSuffix(Suffix, SingleSuffixes) || NumChannels == 1)
-    {
-        return ETextureUsage::Single;
-    }
-
-    return ETextureUsage::Color;
+    return NumChannels == 1 ? ETextureUsage::Single : ETextureUsage::Color;
 }
 
 bool FTextureAssetFactory::ReadSettings(const FJsonValue& Value, ETextureUsage DefaultUsage, bool bDefaultUseSourceMips, FTextureImportSettings& OutSettings, FString& OutError)
