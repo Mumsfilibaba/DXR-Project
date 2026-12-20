@@ -14,6 +14,7 @@
 #include "Core/Templates/Utility/BitCast.h"
 #include "SourceFormats/DDS.h"
 #include "SourceFormats/OpenEXR.h"
+#include "SourceFormats/PNG.h"
 #include "SourceFormats/Radiance.h"
 #include "SourceFormats/TIFF.h"
 
@@ -622,6 +623,49 @@ static void ConvertDDSColors(TArray64<float>&& Colors, int32 Width, int32 Height
     {
         OutLevel.Pixels[Index] = ToByte(bSigned ? Colors[Index] * 0.5f + 0.5f : Colors[Index]);
     }
+}
+
+// A PNG's pixels as a level, as stb_image gave them so imports stay as they were: bytes as stored and 16-bit samples to their top 8 bits, or floats made
+// linear by the sRGB curve for HDR use, 16-bit samples at their full precision
+static void ConvertPNGImage(FPNGImage&& Image, bool bFloat, FImageLevel& OutLevel)
+{
+    OutLevel.Width  = Image.Width;
+    OutLevel.Height = Image.Height;
+    if (!Image.Samples.IsEmpty())
+    {
+        if (bFloat)
+        {
+            OutLevel.Colors.ResizeUninitialized(Image.Samples.Size());
+            for (int64 Index = 0; Index < Image.Samples.Size(); ++Index)
+            {
+                const float Value = static_cast<float>(Image.Samples[Index]) / 65535.0f;
+                OutLevel.Colors[Index] = (Index % 4) < 3 ? SRGBToLinear(Value) : Value;
+            }
+        }
+        else
+        {
+            OutLevel.Pixels.ResizeUninitialized(Image.Samples.Size());
+            for (int64 Index = 0; Index < Image.Samples.Size(); ++Index)
+            {
+                OutLevel.Pixels[Index] = static_cast<uint8>(Image.Samples[Index] >> 8);
+            }
+        }
+
+        return;
+    }
+
+    if (bFloat)
+    {
+        OutLevel.Colors.ResizeUninitialized(Image.Pixels.Size());
+        for (int64 Index = 0; Index < Image.Pixels.Size(); ++Index)
+        {
+            OutLevel.Colors[Index] = (Index % 4) < 3 ? SRGBToLinear(Image.Pixels[Index]) : static_cast<float>(Image.Pixels[Index]) / 255.0f;
+        }
+
+        return;
+    }
+
+    OutLevel.Pixels = ::Move(Image.Pixels);
 }
 
 // A TIFF's pixels as a level: bytes as stored, or made linear floats for HDR; deeper samples as floats, or bytes for anything but HDR
@@ -1235,6 +1279,9 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     // A Radiance picture is read by its own reader rather than stb_image's, which can't hold one of more than 2 GB of floats
     FRadianceImage RadianceImage;
     const bool     bRadiance = !bEXR && !bDDS && !bTIFF && Radiance::IsRadiance(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+
+    FPNGImage  PNGImage;
+    const bool bPNG = !bEXR && !bDDS && !bTIFF && !bRadiance && PNG::IsPNG(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
     if (bEXR)
     {
         const bool bRead = OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), EXR, Job.Error);
@@ -1297,6 +1344,18 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         Height   = RadianceImage.Height;
         Channels = 3;
     }
+    else if (bPNG)
+    {
+        if (!PNG::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, PNGImage, Job.Error))
+        {
+            Job.Error = FString::Printf(TEXT("'%s' isn't a PNG image that can be read: %s"), *Job.SourcePath, *Job.Error);
+            return false;
+        }
+
+        Width    = PNGImage.Width;
+        Height   = PNGImage.Height;
+        Channels = PNGImage.NumChannels;
+    }
     else if (!stbi_info_from_memory(Bytes.Data(), static_cast<int32>(Math::Min<int64>(Bytes.Size(), TNumericLimits<int32>::Max())), &Width, &Height, &Channels))
     {
         Job.Error = FString::Printf(TEXT("'%s' isn't an image that can be read: %s"), *Job.SourcePath, *StringCast<CHAR_T>(stbi_failure_reason()).ToString());
@@ -1312,7 +1371,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     // An EXR is a float image unless its name says it holds normals, masks or one channel, like a .hdr otherwise
-    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (bTIFF ? TIFFImage.bHDR : (bRadiance || (!bEXR && stbi_is_hdr_from_memory(Bytes.Data(), static_cast<int32>(Math::Min<int64>(Bytes.Size(), TNumericLimits<int32>::Max()))) != 0)));
+    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (bTIFF ? TIFFImage.bHDR : (bRadiance || (!bEXR && !bPNG && stbi_is_hdr_from_memory(Bytes.Data(), static_cast<int32>(Math::Min<int64>(Bytes.Size(), TNumericLimits<int32>::Max()))) != 0)));
     ETextureUsage DefaultUsage = FTextureAssetFactory::GuessUsage(Job.SourcePath, Channels, bHDR);
     if (bEXR && DefaultUsage == ETextureUsage::Color)
     {
@@ -1455,6 +1514,16 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         }
 
         RadianceImage = FRadianceImage();
+    }
+    else if (bPNG)
+    {
+        bDecoded = PNG::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, PNGImage, Job.Error);
+        FileBytes.Clear(true);
+        Job.SourceBytes.Clear(true);
+        if (bDecoded)
+        {
+            ConvertPNGImage(::Move(PNGImage), bFloat, Levels.Emplace());
+        }
     }
     else
     {

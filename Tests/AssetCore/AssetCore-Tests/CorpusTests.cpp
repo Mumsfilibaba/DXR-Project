@@ -298,7 +298,7 @@ bool Corpus_Test()
             ++Checked;
         }
 
-        TEST_EXPECT(Checked == 190);
+        TEST_EXPECT(Checked == 192);
     }
 
     TEST_SECTION(TEXT("Models (write_model_corpus.py): a Blender scene as OBJ, glTF and GLB, and Khronos samples, each read as Blender's importers read it: mesh nodes, triangles, bounds, the materials used with their factors, cameras and lights"));

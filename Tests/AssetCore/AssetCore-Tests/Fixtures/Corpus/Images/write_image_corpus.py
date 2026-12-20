@@ -1,6 +1,6 @@
 # The image corpus the AssetCore Corpus test imports, and what each image should decode to, read by Blender's own decoders (libpng,
 # libjpeg-turbo, its TGA, BMP and Radiance code, and OpenImageIO for PSD and GIF), none of them stb_image, which the texture factory uses:
-#   PngSuite/  Willem van Schaik's PngSuite (PngSuite.LICENSE): every image but the two whose only fault is a chunk's CRC, which stb_image
+#   PngSuite/  Willem van Schaik's PngSuite (PngSuite.LICENSE): every image, the damaged ones refused; before 3.21a the two whose only fault is a chunk's CRC, which stb_image
 #              doesn't check; the other damaged ones (x*) are to be refused
 #   blender_*  a 61x37 image with alpha written by Blender: JPEG in colour and grey, TGA in RLE, raw and grey, BMP in colour and with a
 #              palette, PNG at 16 bits and in grey, and a Radiance HDR of values up to 8
@@ -26,8 +26,8 @@ import bpy
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import image_builders as builders
 
-# The damaged PngSuite images stb_image reads anyway, their only fault a CRC
-SKIPPED = {'xcsn0g01.png', 'xhdn0g08.png'}
+# Every PngSuite image is kept: since 3.21a the PNG reader checks chunk CRCs, so the two whose only fault is a CRC are refused too
+SKIPPED = set()
 # How far a JPEG decode may differ from libjpeg-turbo's, per channel out of 255: the decoders' IDCTs and chroma upsampling differ, by 3 on the
 # colour JPEG and 1 on the grey one as measured
 JPEG_TOLERANCE = 4

@@ -1272,6 +1272,11 @@
    "check": "refused"
   },
   {
+   "file": "PngSuite/xcsn0g01.png",
+   "bits": 1,
+   "check": "refused"
+  },
+  {
    "file": "PngSuite/xd0n2c08.png",
    "bits": 8,
    "check": "refused"
@@ -1289,6 +1294,11 @@
   {
    "file": "PngSuite/xdtn0g01.png",
    "bits": 1,
+   "check": "refused"
+  },
+  {
+   "file": "PngSuite/xhdn0g08.png",
+   "bits": 8,
    "check": "refused"
   },
   {

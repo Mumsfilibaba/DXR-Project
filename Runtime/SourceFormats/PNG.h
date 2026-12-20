@@ -1,0 +1,84 @@
+#pragma once
+#include "Core/Containers/Array.h"
+#include "Core/Containers/Optional.h"
+#include "Core/Containers/String.h"
+
+enum class EPNGColorType : uint8
+{
+    Grey      = 0,
+    RGB       = 2,
+    Palette   = 3,
+    GreyAlpha = 4,
+    RGBA      = 6,
+};
+
+// cHRM: the white point's and the primaries' x and y
+struct FPNGChromaticities
+{
+    float WhiteX = 0.0f;
+    float WhiteY = 0.0f;
+    float RedX   = 0.0f;
+    float RedY   = 0.0f;
+    float GreenX = 0.0f;
+    float GreenY = 0.0f;
+    float BlueX  = 0.0f;
+    float BlueY  = 0.0f;
+};
+
+struct FPNGImage
+{
+    int32         Width     = 0;
+    int32         Height    = 0;
+    EPNGColorType ColorType = EPNGColorType::Grey;
+
+    /** @brief The bits a sample holds as stored: 1, 2, 4, 8 or 16 */
+    int32 BitDepth = 0;
+
+    /** @brief Stored in Adam7's seven passes rather than row by row */
+    bool bInterlaced = false;
+
+    /**
+     * @brief The channels the file stores, counted as stb_image counts them: 1 grey, 2 grey and alpha, 3 RGB, 4 RGBA, and a palette 3, or
+     * 4 when tRNS gives it transparency; a grey or RGB key colour in tRNS doesn't count, though the pixels have its alpha
+     */
+    int32 NumChannels = 0;
+
+    /** @brief RGBA bytes, row by row from the top, for samples of 8 bits or fewer: palettes looked up, grey of fewer bits scaled to 8 */
+    TArray64<uint8> Pixels;
+
+    /** @brief RGBA 16-bit samples instead, for 16-bit images */
+    TArray64<uint16> Samples;
+
+    /** @brief gAMA: the gamma the samples were encoded with, 1/2.2 as 0.45455 for sRGB-like images */
+    TOptional<float> Gamma;
+
+    /** @brief cHRM */
+    TOptional<FPNGChromaticities> Chromaticities;
+
+    /** @brief sRGB: its rendering intent, 0 to 3 */
+    TOptional<uint8> SRGBIntent;
+
+    /** @brief iCCP: the embedded ICC profile's name, and the profile inflated; empty without one */
+    FString       ICCProfileName;
+    TArray<uint8> ICCProfile;
+
+    /** @brief eXIf: the Exif block as stored, for its orientation; empty without one */
+    TArray<uint8> Exif;
+
+    /** @brief An APNG: acTL says it's animated. Its default image, the IDAT one, is what's decoded */
+    bool bAnimated = false;
+};
+
+struct SOURCEFORMATS_API PNG
+{
+    /** @return Returns true when the bytes start with the PNG signature */
+    NODISCARD static bool IsPNG(const uint8* Data, uint64 Size);
+
+    /**
+     * @brief Read a PNG: every colour type and bit depth, palettes and tRNS, Adam7 and every filter, each chunk's CRC checked, the colour
+     * and metadata chunks kept. What isn't a PNG that can be read, such as an unknown critical chunk or Apple's CgBI, is refused with the
+     * reason in OutError
+     * @param bDecode Decode the pixels; without it only the header and the chunks before the image data are read
+     */
+    static bool Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage, FString& OutError);
+};
