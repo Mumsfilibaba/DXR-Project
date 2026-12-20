@@ -66,6 +66,38 @@ static bool HasWorldVertices(const FImportScene& Scene, const FString& NodeName,
     return false;
 }
 
+static FVector3 ReadVector3(const FJsonValue& Value)
+{
+    return FVector3(static_cast<float>(Value[0].GetDoubleOr(0.0)), static_cast<float>(Value[1].GetDoubleOr(0.0)), static_cast<float>(Value[2].GetDoubleOr(0.0)));
+}
+
+static int32 FindFBXNode(const FImportScene& Scene, const CHAR_T* Name)
+{
+    for (int32 Node = 0; Node < Scene.Nodes.Size(); ++Node)
+    {
+        if (Scene.Nodes[Node].Name == Name)
+        {
+            return Node;
+        }
+    }
+
+    return -1;
+}
+
+// Whether a node stands at Position in the world and aims its -Z axis down Forward with its +Y axis up Up
+static bool IsAimed(const FImportScene& Scene, int32 Node, const FVector3& Position, const FVector3& Forward, const FVector3& Up)
+{
+    const FMatrix4 World = ImportScenes::GetWorldTransform(Scene, Node);
+    return (World.GetTranslation() - Position).GetLength() < 1.0e-3f * Math::Max(1.0f, Position.GetLength()) &&
+           (World.TransformNormal(FVector3(0.0f, 0.0f, -1.0f)).GetNormalized() - Forward.GetNormalized()).GetLength() < 1.0e-3f &&
+           (World.TransformNormal(FVector3(0.0f, 1.0f, 0.0f)).GetNormalized() - Up.GetNormalized()).GetLength() < 1.0e-3f;
+}
+
+static bool IsNearValue(double Value, const FJsonValue* Expected)
+{
+    return Expected && Math::Abs(Value - Expected->GetDoubleOr(0.0)) <= 1.0e-4 * Math::Max(1.0, Math::Abs(Expected->GetDoubleOr(0.0)));
+}
+
 // The file name, without its extension, of the scene texture a material slot holds, or empty without one
 static FString GetSlotImage(const FImportScene& Scene, const FImportMaterial& Material, EMaterialTexture::Type Slot)
 {
@@ -537,6 +569,139 @@ bool FBXImporter_Test()
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Path), EMeshImportFlags::None, Scene, Error) && Scene.Textures.Size() == 1);
         TEST_EXPECT(Scene.Textures.Size() == 1 && Scene.Textures[0].SourcePath.EndsWith(LongName));
         File::DeleteDirectoryTree(Root);
+    }
+
+    TEST_SECTION(TEXT("Blender's lights and cameras, up Y, up Z and in centimetres, are placed, aimed down -Z, coloured, shaped and framed as Blender reads them back"));
+    {
+        FJsonValue Expected;
+        TEST_EXPECT(Json::LoadFromFile(Folder + TEXT("fbx_lights.json"), Expected) && Expected.NumMembers() == 3);
+        for (int32 File = 0; File < Expected.NumMembers(); ++File)
+        {
+            FImportScene Scene;
+            FString      Error;
+            const FJsonValue& Lights  = *Expected.GetMemberValue(File).Find(TEXT("Lights"));
+            const FJsonValue& Cameras = *Expected.GetMemberValue(File).Find(TEXT("Cameras"));
+            TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + Expected.GetMemberName(File)), EMeshImportFlags::ApplyScaleFactor, Scene, Error));
+            TEST_EXPECT(Scene.Lights.Size() == Lights.NumMembers() && Scene.Cameras.Size() == Cameras.NumMembers() && Scene.Warnings.IsEmpty());
+            for (int32 Node = 0; Node < Scene.Nodes.Size(); ++Node)
+            {
+                const FImportNode& Placed = Scene.Nodes[Node];
+                const FJsonValue*  Want   = Placed.Light >= 0 ? Lights.Find(*Placed.Name) : Placed.Camera >= 0 ? Cameras.Find(*Placed.Name) : nullptr;
+                if (!Want)
+                {
+                    TEST_EXPECT(Placed.Light < 0 && Placed.Camera < 0);
+                    continue;
+                }
+
+                const bool bAimed = IsAimed(Scene, Node, ReadVector3(*Want->Find(TEXT("Position"))), ReadVector3(*Want->Find(TEXT("Forward"))), ReadVector3(*Want->Find(TEXT("Up"))));
+                TEST_EXPECT(bAimed);
+                if (!bAimed)
+                {
+                    LOG_ERROR("[FBXImporterTests]: '%s' doesn't place or aim '%s' as Blender reads it", *Expected.GetMemberName(File), *Placed.Name);
+                }
+
+                if (Placed.Light >= 0)
+                {
+                    const FImportLight& Light = Scene.Lights[Placed.Light];
+                    const FString       Type  = Want->Find(TEXT("Type"))->GetStringOr(TEXT(""));
+                    TEST_EXPECT((Light.Color - ReadVector3(*Want->Find(TEXT("Color")))).GetLength() < 1.0e-4f && IsNearValue(Light.Intensity, Want->Find(TEXT("Energy"))));
+                    TEST_EXPECT(Type != TEXT("SUN") || (Light.Type == EImportLightType::Directional && Light.Shape == EImportLightShape::Distant));
+                    TEST_EXPECT(Type != TEXT("SPOT") || (Light.Type == EImportLightType::Spot && IsNearValue(Light.OuterConeAngle, Want->Find(TEXT("OuterConeAngle"))) &&
+                                                         IsNearValue(Light.InnerConeAngle, Want->Find(TEXT("InnerConeAngle")))));
+
+                    // Blender reads an area light as a point light; FBX gives it no size, so it's Maya's 2 x 2 of the file's units, here
+                    // centimetres, in the light's own space
+                    TEST_EXPECT(Placed.Name != TEXT("Panel") || (Light.Type == EImportLightType::Spot && Light.Shape == EImportLightShape::Rect &&
+                                                                Math::Abs(Light.Width - 0.02f) < 1.0e-6f && Math::Abs(Light.Height - 0.02f) < 1.0e-6f));
+                    TEST_EXPECT(Type != TEXT("POINT") || Placed.Name == TEXT("Panel") || (Light.Type == EImportLightType::Point && Light.Shape == EImportLightShape::Point));
+                }
+                else
+                {
+                    const FImportCamera& Camera = Scene.Cameras[Placed.Camera];
+                    const bool bOrthographic = Want->Find(TEXT("Orthographic"))->GetBoolOr(false);
+                    TEST_EXPECT(Camera.bOrthographic == bOrthographic && IsNearValue(Camera.AspectRatio, Want->Find(TEXT("AspectRatio"))));
+                    TEST_EXPECT(IsNearValue(Camera.NearPlane, Want->Find(TEXT("NearPlane"))) && IsNearValue(Camera.FarPlane, Want->Find(TEXT("FarPlane"))));
+                    TEST_EXPECT(bOrthographic ? IsNearValue(Camera.OrthographicWidth, Want->Find(TEXT("OrthographicWidth"))) && IsNearValue(Camera.OrthographicHeight, Want->Find(TEXT("OrthographicHeight")))
+                                              : IsNearValue(Camera.VerticalFov, Want->Find(TEXT("VerticalFov"))));
+                }
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("A light's and a camera's children stay where the file puts them, and every light type, aperture mode and gate fit reads as FbxCamera and FbxLight have them"));
+    {
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("lights_hand.fbx")), EMeshImportFlags::None, Scene, Error));
+
+        // Lamp aims its -Y down +X with -Z up, Eye its +X down -Z with +Y up; their meshes stand as plain FBX transforms put them
+        const int32 Lamp = FindFBXNode(Scene, TEXT("Lamp"));
+        const int32 Eye  = FindFBXNode(Scene, TEXT("Eye"));
+        TEST_EXPECT(Lamp >= 0 && IsAimed(Scene, Lamp, FVector3(0.0f, 5.0f, 0.0f), FVector3(1.0f, 0.0f, 0.0f), FVector3(0.0f, 0.0f, -1.0f)));
+        TEST_EXPECT(Eye >= 0 && IsAimed(Scene, Eye, FVector3(0.0f, 0.0f, 10.0f), FVector3(0.0f, 0.0f, -1.0f), FVector3(0.0f, 1.0f, 0.0f)));
+        FJsonValue Shade;
+        FJsonValue Strap;
+        TEST_EXPECT(Json::Parse(TEXT("[[0,7,0],[0,8,0],[-1,7,0]]"), Shade) && HasWorldVertices(Scene, TEXT("Shade"), Shade));
+        TEST_EXPECT(Json::Parse(TEXT("[[0,1,10],[0,1,9],[0,2,10]]"), Strap) && HasWorldVertices(Scene, TEXT("Strap"), Strap));
+
+        // The spot reads its cone from the older names, and its intensity is a percentage
+        const FImportLight& Spot = Scene.Lights[Scene.Nodes[Lamp].Light];
+        TEST_EXPECT(Spot.Type == EImportLightType::Spot && Math::Abs(Spot.Intensity - 2.5f) < 1.0e-5f && Spot.Color == FVector3(1.0f, 0.0f, 0.0f));
+        TEST_EXPECT(Math::Abs(Spot.OuterConeAngle - 0.25f * 3.14159265f) < 1.0e-5f && Math::Abs(Spot.InnerConeAngle - 3.14159265f / 12.0f) < 1.0e-5f);
+
+        // A horizontal field of view of 90 degrees over a 2:1 image is 2 atan(1/2) high
+        const FImportCamera& Lens = Scene.Cameras[Scene.Nodes[Eye].Camera];
+        TEST_EXPECT(!Lens.bOrthographic && Math::Abs(Lens.VerticalFov - 2.0f * std::atan(0.5f)) < 1.0e-5f && Math::Abs(Lens.AspectRatio - 2.0f) < 1.0e-5f);
+        TEST_EXPECT(Lens.NearPlane == 5.0f && Lens.FarPlane == 500.0f && HasFBXWarning(Scene, TEXT("aims 1 lights and cameras at targets")));
+
+        // A spherical area light is a sphere of radius 1, a rectangular one 2 x 2 lighting its half space, its exposure doubling it; a light
+        // that casts none is left out, a volume light is a point light, and far attenuation is the light's range
+        const int32 Plate = FindFBXNode(Scene, TEXT("Plate"));
+        const int32 Panel = FindFBXNode(Scene, TEXT("Panel"));
+        const int32 Off   = FindFBXNode(Scene, TEXT("Off"));
+        const int32 Fog   = FindFBXNode(Scene, TEXT("Fog"));
+        const int32 Far   = FindFBXNode(Scene, TEXT("Far"));
+        TEST_EXPECT(Plate >= 0 && Scene.Lights[Scene.Nodes[Plate].Light].Shape == EImportLightShape::Sphere && Scene.Lights[Scene.Nodes[Plate].Light].Radius == 1.0f);
+        TEST_EXPECT(Panel >= 0 && Scene.Lights[Scene.Nodes[Panel].Light].Shape == EImportLightShape::Rect && Scene.Lights[Scene.Nodes[Panel].Light].Width == 2.0f &&
+                    Scene.Lights[Scene.Nodes[Panel].Light].Type == EImportLightType::Spot && Scene.Lights[Scene.Nodes[Panel].Light].Intensity == 2.0f);
+        TEST_EXPECT(Off >= 0 && Scene.Nodes[Off].Light < 0 && HasFBXWarning(Scene, TEXT("'Off' is a light that casts no light")));
+        TEST_EXPECT(Fog >= 0 && Scene.Lights[Scene.Nodes[Fog].Light].Type == EImportLightType::Point && HasFBXWarning(Scene, TEXT("'Fog' is a light of type 4")));
+        TEST_EXPECT(Far >= 0 && Scene.Lights[Scene.Nodes[Far].Light].Range == 30.0f && Scene.Lights[Scene.Nodes[Far].Light].Shape == EImportLightShape::Point);
+        TEST_EXPECT(Scene.Lights.Size() == 5 && Scene.Cameras.Size() == 7);
+
+        // An orthographic camera is 30 units wide a zoom, fitted here to its height on a 3:1 image
+        const int32 Side = FindFBXNode(Scene, TEXT("Side"));
+        TEST_EXPECT(Side >= 0 && Scene.Cameras[Scene.Nodes[Side].Camera].bOrthographic && Scene.Cameras[Scene.Nodes[Side].Camera].OrthographicWidth == 90.0f &&
+                    Scene.Cameras[Scene.Nodes[Side].Camera].OrthographicHeight == 30.0f);
+
+        // A 2:1 film filling a square image is fitted to its height; an anamorphic format's film is squeezed to twice its width
+        const int32 Wide     = FindFBXNode(Scene, TEXT("Wide"));
+        const int32 Squeezed = FindFBXNode(Scene, TEXT("Squeezed"));
+        TEST_EXPECT(Wide >= 0 && Math::Abs(Scene.Cameras[Scene.Nodes[Wide].Camera].VerticalFov - 2.0f * std::atan(0.127f)) < 1.0e-5f &&
+                    Math::Abs(Scene.Cameras[Scene.Nodes[Wide].Camera].AspectRatio - 1.0f) < 1.0e-5f);
+        TEST_EXPECT(Squeezed >= 0 && Math::Abs(Scene.Cameras[Scene.Nodes[Squeezed].Camera].VerticalFov - 2.0f * std::atan(0.732f * 25.4f / 70.0f)) < 1.0e-5f &&
+                    Math::Abs(Scene.Cameras[Scene.Nodes[Squeezed].Camera].AspectRatio - 1.728f / 0.732f) < 1.0e-4f);
+
+        // A vertical field of view, by default, over an image of no size, or of a height or width alone, takes the film's 2:1 shape
+        for (const CHAR_T* Name : { TEXT("Bare"), TEXT("Tall"), TEXT("Broad") })
+        {
+            const int32 Node = FindFBXNode(Scene, Name);
+            TEST_EXPECT(Node >= 0 && Math::Abs(Scene.Cameras[Scene.Nodes[Node].Camera].VerticalFov - 50.0f * 3.14159265f / 180.0f) < 1.0e-5f &&
+                        Math::Abs(Scene.Cameras[Scene.Nodes[Node].Camera].AspectRatio - 2.0f) < 1.0e-5f);
+        }
+    }
+
+    TEST_SECTION(TEXT("Version 6 keeps a light's and a camera's properties on the model, and its producer cameras aren't the scene's"));
+    {
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("lights_6100.fbx")), EMeshImportFlags::None, Scene, Error));
+        TEST_EXPECT(Scene.Lights.Size() == 1 && Scene.Cameras.Size() == 1 && FindFBXNode(Scene, TEXT("Producer Perspective")) < 0);
+        TEST_EXPECT(Scene.Lights.Size() == 1 && Scene.Lights[0].Color == FVector3(0.0f, 1.0f, 0.0f) && Math::Abs(Scene.Lights[0].Intensity - 0.5f) < 1.0e-6f);
+        TEST_EXPECT(Scene.Cameras.Size() == 1 && Math::Abs(Scene.Cameras[0].VerticalFov - 60.0f * 3.14159265f / 180.0f) < 1.0e-5f &&
+                    Math::Abs(Scene.Cameras[0].AspectRatio - 4.0f / 3.0f) < 1.0e-5f);
+        const int32 Lantern = FindFBXNode(Scene, TEXT("Lantern"));
+        TEST_EXPECT(Lantern >= 0 && IsAimed(Scene, Lantern, FVector3(0.0f, 3.0f, 0.0f), FVector3(0.0f, -1.0f, 0.0f), FVector3(0.0f, 0.0f, -1.0f)));
     }
 
     TEST_SECTION(TEXT("A skinned cylinder imports as a static mesh in its bind pose, and its animation stack as a stub over the stack's span"));

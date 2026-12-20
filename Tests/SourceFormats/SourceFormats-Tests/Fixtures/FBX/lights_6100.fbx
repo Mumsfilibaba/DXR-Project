@@ -1,0 +1,49 @@
+; FBX 6.1.0 project file
+; A hand-made file: version 6 keeps a light's and a camera's properties on the model, and lists the viewport's producer cameras as models
+; ----------------------------------------------------
+
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 6100
+}
+
+Objects:  {
+	Model: "Model::Producer Perspective", "Camera" {
+		Version: 232
+		Properties60:  {
+			Property: "Lcl Translation", "Lcl Translation", "A+",0,71.3,287.5
+			Property: "FieldOfView", "FieldOfView", "A+",40
+		}
+	}
+	Model: "Model::Producer Top", "Camera" {
+		Version: 232
+		Properties60:  {
+			Property: "CameraProjectionType", "enum", "",1
+		}
+	}
+	Model: "Model::Lantern", "Light" {
+		Version: 232
+		Properties60:  {
+			Property: "Lcl Translation", "Lcl Translation", "A+",0,3,0
+			Property: "LightType", "enum", "",0
+			Property: "Color", "Color", "A+",0,1,0
+			Property: "Intensity", "Intensity", "A+",50
+		}
+	}
+	Model: "Model::Shot", "Camera" {
+		Version: 232
+		Properties60:  {
+			Property: "ApertureMode", "enum", "",2
+			Property: "FieldOfView", "FieldOfView", "A+",60
+			Property: "AspectWidth", "double", "",400
+			Property: "AspectHeight", "double", "",300
+		}
+	}
+}
+
+Connections:  {
+	Connect: "OO", "Model::Producer Perspective", "Model::Scene"
+	Connect: "OO", "Model::Producer Top", "Model::Scene"
+	Connect: "OO", "Model::Lantern", "Model::Scene"
+	Connect: "OO", "Model::Shot", "Model::Scene"
+}

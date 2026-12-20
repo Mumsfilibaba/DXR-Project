@@ -56,6 +56,58 @@ static constexpr FFBXTextureSlot TextureSlots[] =
     { TEXT("TransparencyFactor"), EMaterialTexture::AlphaMask },
 };
 
+// A film format's gate in inches, a camera's film when it names a format and no size
+struct FFBXApertureFormat
+{
+    double Width;
+    double Height;
+};
+
+// FbxCamera::EApertureFormat's gates, custom first; the anamorphic one squeezes its width by 2
+static constexpr FFBXApertureFormat ApertureFormats[] =
+{
+    { 0.816, 0.612 },
+    { 0.404, 0.295 },
+    { 0.493, 0.292 },
+    { 0.864, 0.630 },
+    { 0.816, 0.612 },
+    { 0.980, 0.735 },
+    { 0.825, 0.446 },
+    { 0.864, 0.732 },
+    { 2.066, 0.906 },
+    { 1.485, 0.991 },
+    { 2.080, 1.480 },
+    { 2.772, 2.072 },
+};
+
+static constexpr int64  AnamorphicApertureFormat = 7;
+static constexpr double MillimetresPerInch       = 25.4;
+static constexpr double DegreesToRadians         = 3.14159265358979323846 / 180.0;
+
+// Maya's orthographic camera is 30 units wide at a zoom of 1; Blender writes its orthographic scale, the width in metres, as the zoom
+static constexpr double OrthographicUnitsPerZoom = 30.0;
+
+// FBX aims a camera down its node's +X axis with +Y up and a light down -Y with -Z up, where the import's nodes aim both down -Z with +Y
+// up, as Blender turns them. Each row is where a node axis of the import's points in the FBX node's space
+static constexpr double CameraAim[3][3] = { { 0.0, 0.0, 1.0 }, { 0.0, 1.0, 0.0 }, { -1.0, 0.0, 0.0 } };
+static constexpr double LightAim[3][3]  = { { 1.0, 0.0, 0.0 }, { 0.0, 0.0, -1.0 }, { 0.0, 1.0, 0.0 } };
+
+// The turn a model's node takes to aim its light or camera as the import does, or its inverse, the identity for other models
+static FDoubleMatrix GetAimCorrection(const FFBXObject& Model, bool bInverse)
+{
+    const double (*Aim)[3] = Model.SubClass == TEXT("Camera") ? CameraAim : Model.SubClass == TEXT("Light") ? LightAim : nullptr;
+    FDoubleMatrix Correction = DoubleMatrix::MakeIdentity();
+    for (int32 Row = 0; Aim && Row < 3; ++Row)
+    {
+        for (int32 Column = 0; Column < 3; ++Column)
+        {
+            Correction.M[Row][Column] = bInverse ? Aim[Column][Row] : Aim[Row][Column];
+        }
+    }
+
+    return Correction;
+}
+
 static FString ExtractPath(const FString& FullFilePath)
 {
     const int32 Slash = FullFilePath.FindLastChar('/');
@@ -126,6 +178,7 @@ public:
 
     bool Convert(const FString& Filename, FString& OutError)
     {
+        const bool bVersion6 = Source.GetDocument().GetVersion() < 7000;
         for (int32 Object = 1; Object < Source.GetNumObjects(); ++Object)
         {
             const FFBXObject& Model = Source.GetObjectAt(Object);
@@ -133,6 +186,23 @@ public:
             {
                 return false;
             }
+        }
+
+        for (int32 Object = 1; Object < Source.GetNumObjects(); ++Object)
+        {
+            // Version 6 lists the viewport's producer cameras among the models, which aren't the scene's
+            const FFBXObject& Model     = Source.GetObjectAt(Object);
+            const bool        bProducer = bVersion6 && Model.SubClass == TEXT("Camera") && Model.Name.StartsWith(TEXT("Producer "));
+            if (Model.Class == TEXT("Model") && (Model.SubClass == TEXT("Light") || Model.SubClass == TEXT("Camera")) && !bProducer)
+            {
+                ConvertLightOrCamera(Object);
+            }
+        }
+
+        if (NumTargeted > 0)
+        {
+            Scene.Warnings.Add(FString::Printf(TEXT("'%s' aims %d lights and cameras at targets, which aren't followed; they keep the rotations the file gives them"), *Filename,
+                                               NumTargeted));
         }
 
         if (NumSkinned > 0)
@@ -615,7 +685,7 @@ private:
         {
             const int32 Parent = Source.GetParentModel(Model);
             const FDoubleMatrix ParentWorld = Parent > 0 ? Source.ComputeWorldTransform(Parent) : DoubleMatrix::MakeIdentity();
-            Scene.Nodes[NodeIndex].LocalTransform = ToEngineLocal(DoubleMatrix::Multiply(World, DoubleMatrix::Invert(ParentWorld)), Scene.Nodes[NodeIndex].Parent < 0);
+            Scene.Nodes[NodeIndex].LocalTransform = ToEngineLocal(AimLocal(Model, DoubleMatrix::Multiply(World, DoubleMatrix::Invert(ParentWorld))), Scene.Nodes[NodeIndex].Parent < 0);
         }
     }
 
@@ -688,7 +758,7 @@ private:
         }
 
         const int32    Parent = AddNode(Source.GetParentModel(Model));
-        const FMatrix4 Local  = ToEngineLocal(FFBXScene::ComputeLocalTransform(Source.GetTransform(Source.GetObjectAt(Model))), Parent < 0);
+        const FMatrix4 Local  = ToEngineLocal(AimLocal(Model, FFBXScene::ComputeLocalTransform(Source.GetTransform(Source.GetObjectAt(Model)))), Parent < 0);
         const int32    Index  = Scene.Nodes.Size();
         FImportNode& Node = Scene.Nodes.Emplace();
         Node.Name           = Source.GetObjectAt(Model).Name;
@@ -696,6 +766,218 @@ private:
         Node.LocalTransform = Local;
         UniqueNodes.Add(Model, Index);
         return Index;
+    }
+
+    // A model's transform from its parent's, turned to aim the light or camera it places as the import does and turned back from its
+    // parent's turn, so the model's children stay where the file puts them
+    FDoubleMatrix AimLocal(int32 Model, const FDoubleMatrix& Local) const
+    {
+        const int32         Parent = Source.GetParentModel(Model);
+        const FDoubleMatrix Turned = DoubleMatrix::Multiply(GetAimCorrection(Source.GetObjectAt(Model), false), Local);
+        return Parent > 0 ? DoubleMatrix::Multiply(Turned, GetAimCorrection(Source.GetObjectAt(Parent), true)) : Turned;
+    }
+
+    // The light or camera a model places, from its node attribute or, in version 6, the model's own properties
+    void ConvertLightOrCamera(int32 Model)
+    {
+        TArray<int32> Attributes;
+        Source.GetChildren(Model, TEXT("NodeAttribute"), nullptr, Attributes);
+        const FFBXObject& Object    = Source.GetObjectAt(Model);
+        const FFBXObject& Attribute = Attributes.IsEmpty() ? Object : Source.GetObjectAt(Attributes[0]);
+
+        TArray<int32> Targets;
+        Source.GetChildren(Model, TEXT("Model"), TEXT("LookAtProperty"), Targets);
+        NumTargeted += Targets.IsEmpty() ? 0 : 1;
+
+        const int32 NodeIndex = AddNode(Model);
+        if (Object.SubClass == TEXT("Light"))
+        {
+            ConvertLight(Attribute, Object.Name, NodeIndex);
+        }
+        else
+        {
+            ConvertCamera(Attribute, Object.Name, NodeIndex);
+        }
+    }
+
+    // FBX writes a light's intensity as a percentage, 100 for Maya's and Blender's 1, which becomes the engine's candela, or lux for a
+    // directional light. Its angles are a spot's whole cone in degrees; an area light is a 2 x 2 rectangle, or a sphere of radius 1, in
+    // its node's units, as Maya's are. How a light falls off isn't read: the engine's lights fall off with the square of the distance
+    void ConvertLight(const FFBXObject& Attribute, const FString& Name, int32 NodeIndex)
+    {
+        if (Source.GetInteger(Attribute, TEXT("CastLight"), 1) == 0)
+        {
+            Scene.Warnings.Add(FString::Printf(TEXT("'%s' is a light that casts no light, so it's left out"), *Name));
+            return;
+        }
+
+        FImportLight& Light = Scene.Lights.Emplace();
+        Light.Name = Name;
+
+        double Color[3] = { 1.0, 1.0, 1.0 };
+        Source.GetVector(Attribute, TEXT("Color"), Color);
+        Light.Color     = FVector3(static_cast<float>(Color[0]), static_cast<float>(Color[1]), static_cast<float>(Color[2]));
+        Light.Intensity = static_cast<float>(Source.GetNumber(Attribute, TEXT("Intensity"), 100.0) / 100.0 * std::pow(2.0, Source.GetNumber(Attribute, TEXT("Exposure"), 0.0)));
+        if (Source.GetInteger(Attribute, TEXT("EnableFarAttenuation"), 0) != 0)
+        {
+            Light.Range = static_cast<float>(Math::Max(Source.GetNumber(Attribute, TEXT("FarAttenuationEnd"), 0.0), 0.0) * MetresPerUnit);
+        }
+
+        const int64 Type = Source.GetInteger(Attribute, TEXT("LightType"), 0);
+        if (Type == 1)
+        {
+            Light.Type  = EImportLightType::Directional;
+            Light.Shape = EImportLightShape::Distant;
+        }
+        else if (Type == 2)
+        {
+            // Older files name the cone's angles HotSpot and Cone angle
+            const double Outer = Source.GetNumber(Attribute, TEXT("OuterAngle"), Source.GetNumber(Attribute, TEXT("ConeAngle"), Source.GetNumber(Attribute, TEXT("Cone angle"), 45.0)));
+            const double Inner = Source.GetNumber(Attribute, TEXT("InnerAngle"), Source.GetNumber(Attribute, TEXT("HotSpot"), 0.0));
+            Light.Type           = EImportLightType::Spot;
+            Light.OuterConeAngle = static_cast<float>(Math::Clamp(Outer, 0.0, 180.0) * 0.5 * DegreesToRadians);
+            Light.InnerConeAngle = Math::Min(static_cast<float>(Math::Clamp(Inner, 0.0, 180.0) * 0.5 * DegreesToRadians), Light.OuterConeAngle);
+        }
+        else if (Type == 3 && Source.GetInteger(Attribute, TEXT("AreaLightShape"), 0) == 1)
+        {
+            Light.Type   = EImportLightType::Point;
+            Light.Shape  = EImportLightShape::Sphere;
+            Light.Radius = MetresPerUnit;
+        }
+        else if (Type == 3)
+        {
+            // A rectangle lights the half space it faces, as a spot of a half-space cone
+            Light.Type           = EImportLightType::Spot;
+            Light.Shape          = EImportLightShape::Rect;
+            Light.Width          = 2.0f * MetresPerUnit;
+            Light.Height         = 2.0f * MetresPerUnit;
+            Light.OuterConeAngle = static_cast<float>(90.0 * DegreesToRadians);
+            Light.InnerConeAngle = Light.OuterConeAngle;
+        }
+        else
+        {
+            if (Type != 0)
+            {
+                Scene.Warnings.Add(FString::Printf(TEXT("'%s' is a light of type %lld, a volume light or one FBX doesn't define, imported as a point light"), *Name, Type));
+            }
+
+            Light.Type = EImportLightType::Point;
+        }
+
+        Scene.Nodes[NodeIndex].Light = Scene.Lights.Size() - 1;
+    }
+
+    // As FbxCamera has a camera: the film gate in inches, squeezed, fitted to the image's aspect ratio by the gate fit, and the field of
+    // view from the focal length over that gate or from the angles the aperture mode names
+    void ConvertCamera(const FFBXObject& Attribute, const FString& Name, int32 NodeIndex)
+    {
+        FImportCamera& Camera = Scene.Cameras.Emplace();
+        Camera.Name      = Name;
+        Camera.NearPlane = static_cast<float>(Source.GetNumber(Attribute, TEXT("NearPlane"), 10.0) * MetresPerUnit);
+        Camera.FarPlane  = static_cast<float>(Source.GetNumber(Attribute, TEXT("FarPlane"), 4000.0) * MetresPerUnit);
+
+        // A film without a size takes its format's, or FbxCamera's default of a 35mm TV projection's
+        const int64  Format       = Source.GetInteger(Attribute, TEXT("ApertureFormat"), 0);
+        const bool   bKnownFormat = Format > 0 && Format < static_cast<int64>(sizeof(ApertureFormats) / sizeof(ApertureFormats[0]));
+        const double FilmWidth    = Source.GetNumber(Attribute, TEXT("FilmWidth"), ApertureFormats[bKnownFormat ? Format : 0].Width);
+        const double FilmHeight   = Source.GetNumber(Attribute, TEXT("FilmHeight"), ApertureFormats[bKnownFormat ? Format : 0].Height);
+        const double Squeeze      = Source.GetNumber(Attribute, TEXT("FilmSqueezeRatio"), Format == AnamorphicApertureFormat ? 2.0 : 1.0);
+        const double FilmX        = FilmWidth > 0.0 ? FilmWidth * (Squeeze > 0.0 ? Squeeze : 1.0) : 1.0;
+        const double FilmY        = FilmHeight > 0.0 ? FilmHeight : 1.0;
+
+        // The image's aspect ratio, from its width and height as the aspect ratio mode reads them; a side that's missing follows the film
+        double AspectX = Source.GetNumber(Attribute, TEXT("AspectWidth"), Source.GetNumber(Attribute, TEXT("AspectW"), 0.0));
+        double AspectY = Source.GetNumber(Attribute, TEXT("AspectHeight"), Source.GetNumber(Attribute, TEXT("AspectH"), 0.0));
+        if (AspectX <= 0.0 && AspectY <= 0.0)
+        {
+            AspectX = FilmX;
+            AspectY = FilmY;
+        }
+        else if (AspectX <= 0.0)
+        {
+            AspectX = AspectY * FilmX / FilmY;
+        }
+        else if (AspectY <= 0.0)
+        {
+            AspectY = AspectX * FilmY / FilmX;
+        }
+
+        const int64  AspectMode = Source.GetInteger(Attribute, TEXT("AspectRatioMode"), 0);
+        const double Aspect     = AspectMode == 3 ? 1.0 / AspectY : AspectMode == 4 ? AspectX : AspectX / AspectY;
+        const double FilmAspect = FilmX / FilmY;
+
+        // Fill and overscan fit the side that keeps the gate over the image or the image over the gate
+        int64 GateFit = Source.GetInteger(Attribute, TEXT("GateFit"), 0);
+        if (GateFit == 3)
+        {
+            GateFit = Aspect > FilmAspect ? 2 : 1;
+        }
+        else if (GateFit == 4)
+        {
+            GateFit = Aspect < FilmAspect ? 2 : 1;
+        }
+
+        double GateX = FilmX;
+        double GateY = FilmY;
+        if (GateFit == 1)
+        {
+            GateX = FilmY * Aspect;
+        }
+        else if (GateFit == 2)
+        {
+            GateY = FilmX / Aspect;
+        }
+
+        if (Source.GetInteger(Attribute, TEXT("CameraProjectionType"), 0) == 1)
+        {
+            const double Zoom = Source.GetNumber(Attribute, TEXT("OrthoZoom"), 1.0);
+            const double FileMetresPerUnit = Source.GetGlobalSettings().UnitScaleFactor / CentimetresPerMetre;
+            const double Size = bBlenderFile ? Zoom * MetresPerUnit / FileMetresPerUnit : OrthographicUnitsPerZoom * Zoom * MetresPerUnit;
+            Camera.bOrthographic      = true;
+            Camera.OrthographicWidth  = static_cast<float>(0.5 * (GateFit == 1 ? Size * Aspect : Size));
+            Camera.OrthographicHeight = static_cast<float>(0.5 * (GateFit == 2 ? Size / Aspect : Size));
+            Camera.AspectRatio        = Camera.OrthographicWidth / Camera.OrthographicHeight;
+        }
+        else
+        {
+            // Half the field of view's tangent across and up; the aperture mode, vertical by default, says which the file gives
+            const int64 ApertureMode = Source.GetInteger(Attribute, TEXT("ApertureMode"), 2);
+            double TangentX = 0.0;
+            double TangentY = 0.0;
+            if (ApertureMode == 0)
+            {
+                TangentX = std::tan(Source.GetNumber(Attribute, TEXT("FieldOfViewX"), 40.0) * 0.5 * DegreesToRadians);
+                TangentY = std::tan(Source.GetNumber(Attribute, TEXT("FieldOfViewY"), 40.0) * 0.5 * DegreesToRadians);
+            }
+            else if (ApertureMode == 1)
+            {
+                TangentX = std::tan(Source.GetNumber(Attribute, TEXT("FieldOfView"), 25.115) * 0.5 * DegreesToRadians);
+                TangentY = TangentX / Aspect;
+            }
+            else if (ApertureMode == 2)
+            {
+                TangentY = std::tan(Source.GetNumber(Attribute, TEXT("FieldOfView"), 25.115) * 0.5 * DegreesToRadians);
+                TangentX = TangentY * Aspect;
+            }
+            else
+            {
+                const double FocalLength = Math::Max(Source.GetNumber(Attribute, TEXT("FocalLength"), 34.893), 1.0e-6);
+                TangentX = GateX * MillimetresPerInch * 0.5 / FocalLength;
+                TangentY = GateY * MillimetresPerInch * 0.5 / FocalLength;
+            }
+
+            if (TangentX > 0.0 && TangentY > 0.0)
+            {
+                Camera.VerticalFov = static_cast<float>(2.0 * std::atan(TangentY));
+                Camera.AspectRatio = static_cast<float>(TangentX / TangentY);
+            }
+            else
+            {
+                Scene.Warnings.Add(FString::Printf(TEXT("'%s' is a camera with no field of view, given the import's default"), *Name));
+            }
+        }
+
+        Scene.Nodes[NodeIndex].Camera = Scene.Cameras.Size() - 1;
     }
 
     static const FFBXLayerElement* FindElement(const FFBXMesh& Mesh, const CHAR_T* Type, int32 TypedIndex)
@@ -1031,6 +1313,7 @@ private:
     bool             bSpecularMapIsORM    = false;
     bool             bBlenderFile         = false;
     int32            NumSkinned           = 0;
+    int32            NumTargeted          = 0;
 
     // Metres in one of the file's units, from its UnitScaleFactor in centimetres, or 1 to keep its own units; and its axes as the engine's
     float    MetresPerUnit = 1.0f;
