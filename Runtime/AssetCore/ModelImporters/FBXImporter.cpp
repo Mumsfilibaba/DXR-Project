@@ -176,15 +176,16 @@ public:
         }
     }
 
-    bool Convert(const FString& Filename, FString& OutError)
+    // Every mesh, light and camera; what can't be read is left out with a warning rather than failing the import
+    void Convert(const FString& Filename)
     {
         const bool bVersion6 = Source.GetDocument().GetVersion() < 7000;
         for (int32 Object = 1; Object < Source.GetNumObjects(); ++Object)
         {
             const FFBXObject& Model = Source.GetObjectAt(Object);
-            if (Model.Class == TEXT("Model") && Model.SubClass == TEXT("Mesh") && !ConvertMesh(Object, OutError))
+            if (Model.Class == TEXT("Model") && Model.SubClass == TEXT("Mesh"))
             {
-                return false;
+                ConvertMesh(Object);
             }
         }
 
@@ -205,16 +206,45 @@ public:
                                                NumTargeted));
         }
 
+        AddListWarning(MeshesWithoutMaterial, TEXT("meshes with polygons that name no material, which import without one"));
+        AddListWarning(EmptyMeshes, TEXT("meshes with no polygon of three or more corners, which are left out"));
+        AddListWarning(UnreadableLayers, TEXT("layers that can't be read, which the meshes go without"));
+        if (NumShortPolygons > 0)
+        {
+            Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d polygons of fewer than three corners, lines and points, which are left out"), *Filename, NumShortPolygons));
+        }
+
         if (NumSkinned > 0)
         {
             Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d skinned meshes, imported as static meshes in their bind pose; their bones and weights come with skinning"), *Filename, NumSkinned));
         }
 
         ConvertAnimationStacks(Filename);
-        return true;
     }
 
 private:
+    // One warning for a list of what the import loses, naming the first five
+    void AddListWarning(const TArray<FString>& Items, const CHAR_T* What)
+    {
+        if (Items.IsEmpty())
+        {
+            return;
+        }
+
+        FString List;
+        for (int32 Index = 0; Index < Items.Size() && Index < 5; ++Index)
+        {
+            List += FString::Printf(TEXT("%s%s"), Index > 0 ? TEXT(", ") : TEXT(""), *Items[Index]);
+        }
+
+        if (Items.Size() > 5)
+        {
+            List += FString::Printf(TEXT(" and %d more"), Items.Size() - 5);
+        }
+
+        Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d %s: %s"), *SourceFilename, Items.Size(), What, *List));
+    }
+
     // A texture's image: the file its relative name gives beside the FBX, or its absolute name; else the image its Video embeds, named by
     // the path beside the FBX; else a file of its name in the FBX's folder or a folder under it, with a warning naming both. Found nowhere,
     // the path beside the FBX stays, and the import leaves the texture out naming it
@@ -1027,6 +1057,18 @@ private:
         return NumCorners > 0 && MaxSource < NumSources ? Element : nullptr;
     }
 
+    // A layer element checked as CheckCornerElement does, one the mesh has but that can't be read named for the import's warnings
+    const FFBXLayerElement* CheckLayer(const FFBXMesh& Mesh, const FFBXLayerElement* Element, const CHAR_T* Kind, const FString& Name)
+    {
+        const FFBXLayerElement* Checked = CheckCornerElement(Mesh, Element);
+        if (Element && !Checked)
+        {
+            UnreadableLayers.Add(FString::Printf(TEXT("the %s of '%s'"), Kind, *Name));
+        }
+
+        return Checked;
+    }
+
     // A component of the value a corner of Polygon reads from a checked element, zero where its index is -1
     static float GetCornerComponent(const FFBXMesh& Mesh, const FFBXLayerElement& Element, int32 Corner, int32 Polygon, int32 Component)
     {
@@ -1048,7 +1090,7 @@ private:
         return Value >= 0 ? static_cast<float>(Element.Values[Value * Element.NumComponents + Component]) : 0.0f;
     }
 
-    bool ConvertMesh(int32 Model, FString& OutError)
+    void ConvertMesh(int32 Model)
     {
         TRACE_SCOPE(TEXT("FBX: mesh"));
         TArray<int32> Materials;
@@ -1063,7 +1105,7 @@ private:
         const int32 Geometry = Geometries.IsEmpty() ? -1 : Geometries[0];
         if (Geometry < 0 || Source.GetObjectAt(Geometry).SubClass != TEXT("Mesh"))
         {
-            return true;
+            return;
         }
 
         // The geometric transform places the geometry alone, not child nodes, so it's part of the mesh; geometry shared by several nodes
@@ -1075,59 +1117,86 @@ private:
 
         // Only the layer elements the mesh is made from are read
         static const TArray<FString> MeshElements = { TEXT("LayerElementNormal"), TEXT("LayerElementTangent"), TEXT("LayerElementUV"), TEXT("LayerElementColor"), TEXT("LayerElementMaterial") };
-        FFBXMesh Mesh;
-        if (!Shared && !Source.ReadMesh(Geometry, Mesh, OutError, &MeshElements))
+        const FString& Name = Source.GetObjectAt(Model).Name;
+        FFBXMesh       Mesh;
+        FString        Error;
+        if (!Shared && !Source.ReadMesh(Geometry, Mesh, Error, &MeshElements))
         {
-            return false;
+            Scene.Warnings.Add(FString::Printf(TEXT("'%s': the mesh '%s' can't be read, so it's left out: %s"), *SourceFilename, *Name, *Error));
+            return;
         }
 
         const int32 NodeIndex = AddNode(Model);
         PlaceInBindPose(Model, Geometry, NodeIndex);
 
-        // Polygons go to the partition of the material they name; without names, every polygon of three or more corners to one
+        // Polygons go to the partition of the material they name, by polygon or one for all; those that name none, or a material past the
+        // model's, to a partition of no material after the others; without names, every polygon to the first
         TArray<double> PolygonMaterials;
         const FFBXLayerElement* MaterialElement = Shared ? nullptr : FindElement(Mesh, TEXT("LayerElementMaterial"), -1);
-        FString Error;
-        const bool bPartitioned = MaterialElement && MaterialElement->Mapping == EFBXMapping::ByPolygon &&
-                                  FFBXScene::ResolveElement(Mesh, *MaterialElement, EFBXMapping::ByPolygon, PolygonMaterials, Error);
-        int32 NumPartitions = Shared ? Shared->NumPartitions : 1;
-        for (int32 Polygon = 0; bPartitioned && Polygon < PolygonMaterials.Size(); ++Polygon)
+        const bool bPartitioned = MaterialElement && FFBXScene::ResolveElement(Mesh, *MaterialElement, EFBXMapping::ByPolygon, PolygonMaterials, Error);
+        if (MaterialElement && !bPartitioned)
         {
-            NumPartitions = Math::Max(NumPartitions, static_cast<int32>(PolygonMaterials[Polygon]) + 1);
+            UnreadableLayers.Add(FString::Printf(TEXT("the materials of '%s'"), *Name));
         }
 
+        int32 NumPartitions    = Shared ? Shared->NumPartitions : bPartitioned ? 0 : 1;
+        int32 UnnamedPartition = Shared ? Shared->UnnamedPartition : -1;
+        bool  bUnnamed         = false;
+        for (int32 Polygon = 0; bPartitioned && Polygon < PolygonMaterials.Size(); ++Polygon)
+        {
+            const double Value = PolygonMaterials[Polygon];
+            const bool   bNamed = Value >= 0.0 && Value < static_cast<double>(Materials.Size());
+            NumPartitions = bNamed ? Math::Max(NumPartitions, static_cast<int32>(Value) + 1) : NumPartitions;
+            bUnnamed      = bUnnamed || !bNamed;
+        }
+
+        if (bUnnamed)
+        {
+            UnnamedPartition = NumPartitions++;
+        }
+
+        NumPartitions = Math::Max(NumPartitions, 1);
         TArray<int32> NodeMaterials;
+        bool          bMissingMaterial = false;
         for (int32 Partition = 0; Partition < NumPartitions; ++Partition)
         {
-            const int32* Material = Partition < Materials.Size() ? UniqueMaterials.Find(Materials[Partition]) : nullptr;
-            if (!Material)
-            {
-                LOG_WARNING("[FFBXImporter] Partition in Mesh '%s' has no material", *Source.GetObjectAt(Model).Name);
-            }
-
+            const int32* Material = Partition < Materials.Size() && Partition != UnnamedPartition ? UniqueMaterials.Find(Materials[Partition]) : nullptr;
+            bMissingMaterial = bMissingMaterial || !Material;
             NodeMaterials.Add(Material ? *Material : -1);
+        }
+
+        if (bMissingMaterial)
+        {
+            MeshesWithoutMaterial.Add(FString::Printf(TEXT("'%s'"), *Name));
         }
 
         Scene.Nodes[NodeIndex].Materials = ::Move(NodeMaterials);
         if (Shared)
         {
             Scene.Nodes[NodeIndex].Mesh = Shared->Mesh;
-            return true;
+            return;
         }
 
-        // Each partition's polygons of three or more corners, in order, grouped in one pass
+        // Each partition's polygons of three or more corners, in order, grouped in one pass; lines and points are left out
         const int32   NumPolygons = Mesh.PolygonStarts.Size() - 1;
+        TArray<int32> PolygonPartitions;
         TArray<int32> PartitionStarts;
         int32         NumIndices = 0;
+        PolygonPartitions.Reset(NumPolygons, 0);
         PartitionStarts.Reset(NumPartitions + 1, 0);
         for (int32 Polygon = 0; Polygon < NumPolygons; ++Polygon)
         {
-            const int32 Count     = Mesh.PolygonStarts[Polygon + 1] - Mesh.PolygonStarts[Polygon];
-            const int32 Partition = bPartitioned ? static_cast<int32>(PolygonMaterials[Polygon]) : 0;
-            if (Count >= 3 && Partition >= 0 && Partition < NumPartitions)
+            const double Value = bPartitioned ? PolygonMaterials[Polygon] : 0.0;
+            const int32  Count = Mesh.PolygonStarts[Polygon + 1] - Mesh.PolygonStarts[Polygon];
+            PolygonPartitions[Polygon] = !bPartitioned ? 0 : Value >= 0.0 && Value < static_cast<double>(Materials.Size()) ? static_cast<int32>(Value) : UnnamedPartition;
+            if (Count >= 3)
             {
-                ++PartitionStarts[Partition + 1];
+                ++PartitionStarts[PolygonPartitions[Polygon] + 1];
                 NumIndices += (Count - 2) * 3;
+            }
+            else
+            {
+                ++NumShortPolygons;
             }
         }
 
@@ -1141,18 +1210,16 @@ private:
         PartitionPolygons.Resize(PartitionStarts[NumPartitions]);
         for (int32 Polygon = 0; Polygon < NumPolygons; ++Polygon)
         {
-            const int32 Count     = Mesh.PolygonStarts[Polygon + 1] - Mesh.PolygonStarts[Polygon];
-            const int32 Partition = bPartitioned ? static_cast<int32>(PolygonMaterials[Polygon]) : 0;
-            if (Count >= 3 && Partition >= 0 && Partition < NumPartitions)
+            if (Mesh.PolygonStarts[Polygon + 1] - Mesh.PolygonStarts[Polygon] >= 3)
             {
-                PartitionPolygons[PartitionEnds[Partition]++] = Polygon;
+                PartitionPolygons[PartitionEnds[PolygonPartitions[Polygon]]++] = Polygon;
             }
         }
 
-        const FFBXLayerElement* NormalElement  = CheckCornerElement(Mesh, FindElement(Mesh, TEXT("LayerElementNormal"), -1));
-        const FFBXLayerElement* TangentElement = CheckCornerElement(Mesh, FindElement(Mesh, TEXT("LayerElementTangent"), -1));
-        const FFBXLayerElement* UVElement      = CheckCornerElement(Mesh, FindElement(Mesh, TEXT("LayerElementUV"), 0));
-        const FFBXLayerElement* ColorElement   = CheckCornerElement(Mesh, FindElement(Mesh, TEXT("LayerElementColor"), 0));
+        const FFBXLayerElement* NormalElement  = CheckLayer(Mesh, FindElement(Mesh, TEXT("LayerElementNormal"), -1), TEXT("normals"), Name);
+        const FFBXLayerElement* TangentElement = CheckLayer(Mesh, FindElement(Mesh, TEXT("LayerElementTangent"), -1), TEXT("tangents"), Name);
+        const FFBXLayerElement* UVElement      = CheckLayer(Mesh, FindElement(Mesh, TEXT("LayerElementUV"), 0), TEXT("UVs"), Name);
+        const FFBXLayerElement* ColorElement   = CheckLayer(Mesh, FindElement(Mesh, TEXT("LayerElementColor"), 0), TEXT("colours"), Name);
         const bool              bTangents      = TangentElement != nullptr;
 
         // Without normals, each control point's is smooth over the polygons around it, each weighted by its area
@@ -1287,19 +1354,19 @@ private:
         }
         else
         {
-            LOG_WARNING("[FFBXImporter] Tried to load mesh without any data");
+            EmptyMeshes.Add(FString::Printf(TEXT("'%s'"), *Name));
         }
 
         Scene.Nodes[NodeIndex].Mesh = MeshIndex;
-        UniqueGeometries.Add(SharedKey, FSharedGeometry{ MeshIndex, NumPartitions });
-        return true;
+        UniqueGeometries.Add(SharedKey, FSharedGeometry{ MeshIndex, NumPartitions, UnnamedPartition });
     }
 
-    // A geometry imported once: its mesh, and the partitions a node using it gives materials to
+    // A geometry imported once: its mesh, the partitions a node using it gives materials to, and the one of no material, or -1
     struct FSharedGeometry
     {
-        int32 Mesh          = -1;
-        int32 NumPartitions = 1;
+        int32 Mesh             = -1;
+        int32 NumPartitions    = 1;
+        int32 UnnamedPartition = -1;
     };
 
     const FFBXScene& Source;
@@ -1314,6 +1381,12 @@ private:
     bool             bBlenderFile         = false;
     int32            NumSkinned           = 0;
     int32            NumTargeted          = 0;
+    int32            NumShortPolygons     = 0;
+
+    // What the meshes lose, each named, for the warnings the import ends with
+    TArray<FString> MeshesWithoutMaterial;
+    TArray<FString> EmptyMeshes;
+    TArray<FString> UnreadableLayers;
 
     // Metres in one of the file's units, from its UnitScaleFactor in centimetres, or 1 to keep its own units; and its axes as the engine's
     float    MetresPerUnit = 1.0f;
@@ -1380,11 +1453,7 @@ bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
 
     FImportScene       Scene;
     FFBXSceneConverter Converter(Source, Filename, InFlags, bBlender, Scene);
-    if (!Converter.Convert(Filename, Error))
-    {
-        OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Filename, *Error);
-        return false;
-    }
+    Converter.Convert(Filename);
 
     // Normal maps are green-down unless Blender wrote the file, as it renders them green-up alone; the application saving a file doesn't
     // tell otherwise, as Maya saved the samples' Bistro and Sun Temple with green-down maps made for Lumberyard and Unreal

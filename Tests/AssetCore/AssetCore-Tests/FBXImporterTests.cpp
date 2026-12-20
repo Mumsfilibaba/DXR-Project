@@ -704,6 +704,68 @@ bool FBXImporter_Test()
         TEST_EXPECT(Lantern >= 0 && IsAimed(Scene, Lantern, FVector3(0.0f, 3.0f, 0.0f), FVector3(0.0f, -1.0f, 0.0f), FVector3(0.0f, 0.0f, -1.0f)));
     }
 
+    TEST_SECTION(TEXT("What a mesh loses on import reaches the import's warnings, naming the file and the meshes, and polygons naming no material keep their geometry"));
+    {
+        FImportScene  Scene;
+        FString       Error;
+        const FString Path = Folder + TEXT("warnings.fbx");
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Path), EMeshImportFlags::None, Scene, Error));
+        TEST_EXPECT(HasFBXWarning(Scene, *FString::Printf(TEXT("'%s' has 4 meshes with polygons that name no material, which import without one: 'Bare', 'Mixed', 'Gap', 'GapCopy'"), *Path)));
+        TEST_EXPECT(HasFBXWarning(Scene, *FString::Printf(TEXT("'%s' has 1 meshes with no polygon of three or more corners, which are left out: 'Lines'"), *Path)));
+        TEST_EXPECT(HasFBXWarning(Scene, *FString::Printf(TEXT("'%s' has 3 layers that can't be read, which the meshes go without: the normals of 'Smooth', the UVs of 'Smooth', the materials of 'Odd'"), *Path)));
+        TEST_EXPECT(HasFBXWarning(Scene, *FString::Printf(TEXT("'%s' has 2 polygons of fewer than three corners, lines and points, which are left out"), *Path)));
+        TEST_EXPECT(HasFBXWarning(Scene, *FString::Printf(TEXT("'%s': the mesh 'Broken' can't be read, so it's left out: "), *Path)) && HasFBXWarning(Scene, TEXT("past its 1 values")));
+        TEST_EXPECT(FindFBXNode(Scene, TEXT("Broken")) < 0 && Scene.Nodes[FindFBXNode(Scene, TEXT("Lines"))].Mesh < 0 && Scene.Nodes.Size() == 8);
+
+        // Mixed's triangles naming -1 and 7 go to a third submesh of no material, after A's and B's; Single's all name B
+        const FImportMaterial* MaterialA = FindMaterial(Scene, TEXT("A"));
+        const FImportMaterial* MaterialB = FindMaterial(Scene, TEXT("B"));
+        const int32 IndexA = MaterialA ? static_cast<int32>(MaterialA - Scene.Materials.Data()) : -2;
+        const int32 IndexB = MaterialB ? static_cast<int32>(MaterialB - Scene.Materials.Data()) : -2;
+        const FImportNode& Mixed = Scene.Nodes[FindFBXNode(Scene, TEXT("Mixed"))];
+        TEST_EXPECT(Mixed.Materials.Size() == 3 && Mixed.Materials[0] == IndexA && Mixed.Materials[1] == IndexB && Mixed.Materials[2] == -1);
+        TEST_EXPECT(Mixed.Mesh >= 0 && Scene.Meshes[Mixed.Mesh].Indices.Size() == 12 && Scene.Meshes[Mixed.Mesh].SubMeshes.Size() == 3);
+        TEST_EXPECT(Mixed.Mesh >= 0 && Scene.Meshes[Mixed.Mesh].SubMeshes.Size() == 3 && Scene.Meshes[Mixed.Mesh].SubMeshes[0].IndexCount == 3 &&
+                    Scene.Meshes[Mixed.Mesh].SubMeshes[1].IndexCount == 3 && Scene.Meshes[Mixed.Mesh].SubMeshes[2].IndexCount == 6);
+        const FImportNode& Single = Scene.Nodes[FindFBXNode(Scene, TEXT("Single"))];
+        TEST_EXPECT(Single.Materials.Size() == 2 && Single.Materials[1] == IndexB && Single.Mesh >= 0 && Scene.Meshes[Single.Mesh].SubMeshes.Size() == 2 &&
+                    Scene.Meshes[Single.Mesh].SubMeshes[0].IndexCount == 0 && Scene.Meshes[Single.Mesh].SubMeshes[1].IndexCount == 3);
+
+        // Gap's partition of no material follows its first, though a second material is there to take, for GapCopy sharing its mesh too
+        for (const CHAR_T* Name : { TEXT("Gap"), TEXT("GapCopy") })
+        {
+            const FImportNode& Gap = Scene.Nodes[FindFBXNode(Scene, Name)];
+            TEST_EXPECT(Gap.Materials.Size() == 2 && Gap.Materials[0] == IndexA && Gap.Materials[1] == -1 && Gap.Mesh >= 0 && Scene.Meshes[Gap.Mesh].SubMeshes.Size() == 2);
+        }
+
+        TEST_EXPECT(Scene.Nodes[FindFBXNode(Scene, TEXT("Gap"))].Mesh == Scene.Nodes[FindFBXNode(Scene, TEXT("GapCopy"))].Mesh);
+
+        // A mesh whose layers can't be read still imports, its normals made from its faces
+        const FImportNode& Smooth = Scene.Nodes[FindFBXNode(Scene, TEXT("Smooth"))];
+        TEST_EXPECT(Smooth.Mesh >= 0 && Scene.Meshes[Smooth.Mesh].Indices.Size() == 3 && Scene.Meshes[Smooth.Mesh].Vertices[0].Normal == FVector3(0.0f, 0.0f, 1.0f));
+
+        // A list of more than five names names the first five and counts the rest
+        FString Text = TEXT("; FBX 7.4.0 project file\nObjects:  {\n");
+        FString Links = TEXT("Connections:  {\n");
+        for (int32 Index = 0; Index < 7; ++Index)
+        {
+            Text += FString::Printf(TEXT("\tGeometry: %d, \"Geometry::M%d\", \"Mesh\" {\n\t\tVertices: *9 {\n\t\t\ta: 0,0,0,1,0,0,0,1,0\n\t\t}\n\t\tPolygonVertexIndex: *3 {\n\t\t\ta: 0,1,-3\n\t\t}\n\t}\n"), 100 + Index, Index);
+            Text += FString::Printf(TEXT("\tModel: %d, \"Model::M%d\", \"Mesh\" {\n\t}\n"), 200 + Index, Index);
+            Links += FString::Printf(TEXT("\tC: \"OO\",%d,0\n\tC: \"OO\",%d,%d\n"), 200 + Index, 100 + Index, 200 + Index);
+        }
+
+        const FString Many = File::MakeAbsolute(TEXT("FBXImporterTests.Many.fbx"));
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Many);
+            TEST_EXPECT(Handle && File::WriteTextFile(Handle.Get(), Text + TEXT("}\n") + Links + TEXT("}\n")));
+        }
+
+        FImportScene Seven;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Many), EMeshImportFlags::None, Seven, Error) && Seven.Meshes.Size() == 7);
+        TEST_EXPECT(HasFBXWarning(Seven, TEXT("has 7 meshes with polygons that name no material, which import without one: 'M0', 'M1', 'M2', 'M3', 'M4' and 2 more")));
+        FPlatformFile::DeleteFile(*Many);
+    }
+
     TEST_SECTION(TEXT("A skinned cylinder imports as a static mesh in its bind pose, and its animation stack as a stub over the stack's span"));
     {
         FImportScene Scene;

@@ -1,0 +1,186 @@
+; FBX 7.4.0 project file
+; A hand-made file: meshes that lose something on import. Bare has no material; Lines has only a line and a point; Smooth has normals and
+; UVs too few for its corners; Broken has a UV index past its UVs; Mixed has four triangles naming materials 0, -1, 1 and 7 of its two;
+; Single names its second material for all its polygons; Odd gives its materials by polygon vertex; Gap names its first material and
+; -1 with a second connected, and GapCopy shares its geometry
+; ----------------------------------------------------
+
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7400
+	Creator: "Hand-made"
+}
+
+Objects:  {
+	Material: 1, "Material::A", "" {
+	}
+	Material: 2, "Material::B", "" {
+	}
+	Geometry: 11, "Geometry::Bare", "Mesh" {
+		Vertices: *9 {
+			a: 0,0,0,1,0,0,0,1,0
+		}
+		PolygonVertexIndex: *3 {
+			a: 0,1,-3
+		}
+	}
+	Model: 10, "Model::Bare", "Mesh" {
+	}
+	Geometry: 21, "Geometry::Lines", "Mesh" {
+		Vertices: *9 {
+			a: 0,0,0,1,0,0,0,1,0
+		}
+		PolygonVertexIndex: *3 {
+			a: 0,-2,-3
+		}
+	}
+	Model: 20, "Model::Lines", "Mesh" {
+	}
+	Geometry: 31, "Geometry::Smooth", "Mesh" {
+		Vertices: *9 {
+			a: 0,0,0,1,0,0,0,1,0
+		}
+		PolygonVertexIndex: *3 {
+			a: 0,1,-3
+		}
+		LayerElementNormal: 0 {
+			MappingInformationType: "ByPolygonVertex"
+			ReferenceInformationType: "Direct"
+			Normals: *6 {
+				a: 0,0,1,0,0,1
+			}
+		}
+		LayerElementUV: 0 {
+			MappingInformationType: "ByPolygonVertex"
+			ReferenceInformationType: "Direct"
+			UV: *2 {
+				a: 0,0
+			}
+		}
+	}
+	Model: 30, "Model::Smooth", "Mesh" {
+	}
+	Geometry: 41, "Geometry::Broken", "Mesh" {
+		Vertices: *9 {
+			a: 0,0,0,1,0,0,0,1,0
+		}
+		PolygonVertexIndex: *3 {
+			a: 0,1,-3
+		}
+		LayerElementUV: 0 {
+			MappingInformationType: "ByPolygonVertex"
+			ReferenceInformationType: "IndexToDirect"
+			UV: *2 {
+				a: 0,0
+			}
+			UVIndex: *3 {
+				a: 0,0,5
+			}
+		}
+	}
+	Model: 40, "Model::Broken", "Mesh" {
+	}
+	Geometry: 51, "Geometry::Mixed", "Mesh" {
+		Vertices: *15 {
+			a: 0,0,0,1,0,0,0,1,0,1,1,0,2,0,0
+		}
+		PolygonVertexIndex: *12 {
+			a: 0,1,-3,1,3,-3,1,4,-4,0,2,-4
+		}
+		LayerElementMaterial: 0 {
+			MappingInformationType: "ByPolygon"
+			ReferenceInformationType: "IndexToDirect"
+			Materials: *4 {
+				a: 0,-1,1,7
+			}
+		}
+	}
+	Model: 50, "Model::Mixed", "Mesh" {
+	}
+	Geometry: 61, "Geometry::Single", "Mesh" {
+		Vertices: *9 {
+			a: 0,0,0,1,0,0,0,1,0
+		}
+		PolygonVertexIndex: *3 {
+			a: 0,1,-3
+		}
+		LayerElementMaterial: 0 {
+			MappingInformationType: "AllSame"
+			ReferenceInformationType: "IndexToDirect"
+			Materials: *1 {
+				a: 1
+			}
+		}
+	}
+	Model: 60, "Model::Single", "Mesh" {
+	}
+	Geometry: 71, "Geometry::Odd", "Mesh" {
+		Vertices: *9 {
+			a: 0,0,0,1,0,0,0,1,0
+		}
+		PolygonVertexIndex: *3 {
+			a: 0,1,-3
+		}
+		LayerElementMaterial: 0 {
+			MappingInformationType: "ByPolygonVertex"
+			ReferenceInformationType: "IndexToDirect"
+			Materials: *3 {
+				a: 0,0,0
+			}
+		}
+	}
+	Model: 70, "Model::Odd", "Mesh" {
+	}
+	Geometry: 81, "Geometry::Gap", "Mesh" {
+		Vertices: *12 {
+			a: 0,0,0,1,0,0,0,1,0,1,1,0
+		}
+		PolygonVertexIndex: *6 {
+			a: 0,1,-3,1,3,-3
+		}
+		LayerElementMaterial: 0 {
+			MappingInformationType: "ByPolygon"
+			ReferenceInformationType: "IndexToDirect"
+			Materials: *2 {
+				a: 0,-1
+			}
+		}
+	}
+	Model: 80, "Model::Gap", "Mesh" {
+	}
+	Model: 90, "Model::GapCopy", "Mesh" {
+	}
+}
+
+Connections:  {
+	C: "OO",10,0
+	C: "OO",11,10
+	C: "OO",20,0
+	C: "OO",21,20
+	C: "OO",1,20
+	C: "OO",30,0
+	C: "OO",31,30
+	C: "OO",1,30
+	C: "OO",40,0
+	C: "OO",41,40
+	C: "OO",1,40
+	C: "OO",50,0
+	C: "OO",51,50
+	C: "OO",1,50
+	C: "OO",2,50
+	C: "OO",60,0
+	C: "OO",61,60
+	C: "OO",1,60
+	C: "OO",2,60
+	C: "OO",70,0
+	C: "OO",71,70
+	C: "OO",1,70
+	C: "OO",80,0
+	C: "OO",81,80
+	C: "OO",1,80
+	C: "OO",2,80
+	C: "OO",90,0
+	C: "OO",81,90
+	C: "OO",1,90
+	C: "OO",2,90
+}
