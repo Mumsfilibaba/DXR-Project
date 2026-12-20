@@ -15,6 +15,7 @@
 #include <Core/Platform/CriticalSection.h>
 #include <Core/Platform/PlatformFile.h>
 #include <Core/Threading/ScopedLock.h>
+#include <SourceFormats/GIF.h>
 #include <SourceFormats/JPEG.h>
 
 #include "TestCommon/TestMacros.h"
@@ -968,6 +969,32 @@ bool TextureAsset_Test()
         // Cut short: its data ends early and it has no EOI, each a warning naming the file
         TEST_EXPECT(Factory.BuildTextures(Jobs) && Jobs[0].Warnings.Size() == 2 && Jobs[0].Warnings[0].Contains(TEXT("truncated.jpg")) && Jobs[0].Warnings[0].Contains(TEXT("ends early"))
             && Jobs[0].Warnings[1].Contains(TEXT("EOI")));
+    }
+
+    TEST_SECTION(TEXT("A GIF imports the frame its Frame setting picks, composed as the GIF reader composes it, and a frame past the last fails the import"));
+    {
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        const FString        Source = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/GIF/animated_disposal.gif");
+
+        TArray64<uint8>         Bytes;
+        FGIFImage               Image;
+        FString                 Error;
+        TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Source);
+        TEST_EXPECT(Handle && File::ReadFile(Handle.Get(), Bytes) && GIF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, 3, Image, Error));
+
+        FJsonValue Settings = MakeSettings(TEXT("GenerateMips"), FJsonValue(false));
+        Settings.AddMember(TEXT("Compress"), FJsonValue(false));
+        Settings.AddMember(TEXT("Frame"), FJsonValue(3));
+        TEST_EXPECT(BuildOne(Factory, Source, Settings, Texture) && Texture.Mips.Size() == 1 && Texture.Mips[0].Data.Size() == Image.Pixels.Size()
+            && Memory::Memcmp(Texture.Mips[0].Data.Data(), Image.Pixels.Data(), Image.Pixels.Size()) == 0);
+
+        FTextureImportSettings Read;
+        TEST_EXPECT(FTextureAssetFactory::ReadSettings(Settings, ETextureUsage::Color, false, Read, Error) && Read.Frame == 3);
+        TEST_EXPECT(FTextureAssetFactory::WriteSettings(Read).Find(TEXT("Frame"))->GetInt64Or(-1) == 3 && !FTextureAssetFactory::WriteSettings(FTextureImportSettings()).Find(TEXT("Frame")));
+
+        Settings.AddMember(TEXT("Frame"), FJsonValue(9));
+        TEST_EXPECT(!BuildOne(Factory, Source, Settings, Texture, &Error) && Error.Contains(TEXT("animated_disposal.gif")) && Error.Contains(TEXT("frame 9")));
     }
 
     TEST_SECTION(TEXT("Settings that aren't valid fail the import, naming the source"));

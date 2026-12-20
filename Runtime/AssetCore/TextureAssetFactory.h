@@ -46,6 +46,9 @@ struct FTextureImportSettings
      * dot. Empty takes the default view's unnamed R, G, B channels, or else its first picture
      */
     FString Layer;
+
+    /** @brief The frame to take from an animated GIF, its canvas composed up to it as browsers compose it; 0 takes the first */
+    int32 Frame = 0;
 };
 
 struct FTextureBuildJob

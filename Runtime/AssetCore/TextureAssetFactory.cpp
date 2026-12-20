@@ -15,6 +15,7 @@
 #include "SourceFormats/DDS.h"
 #include "SourceFormats/OpenEXR.h"
 #include "SourceFormats/BMP.h"
+#include "SourceFormats/GIF.h"
 #include "SourceFormats/JPEG.h"
 #include "SourceFormats/PNG.h"
 #include "SourceFormats/TGA.h"
@@ -1332,10 +1333,12 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     FBMPImage  BMPImage;
     const bool bBMP = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && BMP::IsBMP(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
 
+    FGIFImage  GIFImage;
+    const bool bGIF = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && !bBMP && GIF::IsGIF(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
 
     // TGA has no signature, so it's tried once every format that has one has turned the file down
     FTGAImage  TGAImage;
-    const bool bTGA = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && !bBMP && TGA::IsTGA(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+    const bool bTGA = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && !bBMP && !bGIF && TGA::IsTGA(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
     if (bEXR)
     {
         const bool bRead = OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), EXR, Job.Error);
@@ -1434,6 +1437,19 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         Height   = BMPImage.Height;
         Channels = BMPImage.NumChannels;
     }
+    else if (bGIF)
+    {
+        // Which frame is read once the settings are; until then the first says how large it is
+        if (!GIF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, 0, GIFImage, Job.Error))
+        {
+            Job.Error = FString::Printf(TEXT("'%s' isn't a GIF image that can be read: %s"), *Job.SourcePath, *Job.Error);
+            return false;
+        }
+
+        Width    = GIFImage.Width;
+        Height   = GIFImage.Height;
+        Channels = GIFImage.NumChannels;
+    }
     else if (bTGA)
     {
         if (!TGA::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, TGAImage, Job.Error))
@@ -1461,7 +1477,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     // An EXR is a float image unless its name says it holds normals, masks or one channel, like a .hdr otherwise
-    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (bTIFF ? TIFFImage.bHDR : (bRadiance || (!bEXR && !bPNG && !bJPEG && !bBMP && !bTGA && stbi_is_hdr_from_memory(Bytes.Data(), static_cast<int32>(Math::Min<int64>(Bytes.Size(), TNumericLimits<int32>::Max()))) != 0)));
+    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (bTIFF ? TIFFImage.bHDR : (bRadiance || (!bEXR && !bPNG && !bJPEG && !bBMP && !bGIF && !bTGA && stbi_is_hdr_from_memory(Bytes.Data(), static_cast<int32>(Math::Min<int64>(Bytes.Size(), TNumericLimits<int32>::Max()))) != 0)));
     ETextureUsage DefaultUsage = FTextureAssetFactory::GuessUsage(Job.SourcePath, Channels, bHDR);
     if (bEXR && DefaultUsage == ETextureUsage::Color)
     {
@@ -1643,6 +1659,21 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
             }
 
             ConvertRGBA8(::Move(BMPImage.Pixels), BMPImage.Width, BMPImage.Height, bFloat, Levels.Emplace());
+        }
+    }
+    else if (bGIF)
+    {
+        bDecoded = GIF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, Settings.Frame, GIFImage, Job.Error);
+        FileBytes.Clear(true);
+        Job.SourceBytes.Clear(true);
+        if (bDecoded)
+        {
+            for (const FString& Warning : GIFImage.Warnings)
+            {
+                Job.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Job.SourcePath, *Warning));
+            }
+
+            ConvertRGBA8(::Move(GIFImage.Pixels), GIFImage.Width, GIFImage.Height, bFloat, Levels.Emplace());
         }
     }
     else if (bTGA)
@@ -1912,6 +1943,18 @@ bool FTextureAssetFactory::ReadSettings(const FJsonValue& Value, ETextureUsage D
         }
     }
 
+    if (const FJsonValue* Frame = Value.IsObject() ? Value.Find(TEXT("Frame")) : nullptr)
+    {
+        int64 Number = 0;
+        if (!Frame->TryGetInt64(Number) || Number < 0 || Number > TNumericLimits<int32>::Max())
+        {
+            OutError = FString(TEXT("Frame isn't a frame number, 0 for the first"));
+            return false;
+        }
+
+        Settings.Frame = static_cast<int32>(Number);
+    }
+
     if (Settings.Usage != ETextureUsage::Color && Settings.Usage != ETextureUsage::Mask)
     {
         Settings.bSRGB = false;
@@ -1944,6 +1987,13 @@ FJsonValue FTextureAssetFactory::WriteSettings(const FTextureImportSettings& Set
     Value.AddMember(TEXT("GenerateMips"), FJsonValue(Settings.bGenerateMips));
     Value.AddMember(TEXT("UseSourceMips"), FJsonValue(Settings.bUseSourceMips));
     Value.AddMember(TEXT("Layer"), FJsonValue(Settings.Layer));
+
+    // Written only when it picks a later frame, so a texture from any other source keeps the settings it had
+    if (Settings.Frame != 0)
+    {
+        Value.AddMember(TEXT("Frame"), FJsonValue(Settings.Frame));
+    }
+
     return Value;
 }
 

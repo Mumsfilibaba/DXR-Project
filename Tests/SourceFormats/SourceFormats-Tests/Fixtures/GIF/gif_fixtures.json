@@ -1,0 +1,104 @@
+{
+ "animated_disposal.gif": {
+  "frames": [
+   {
+    "channels": 4,
+    "crc": 333370852
+   },
+   {
+    "channels": 4,
+    "crc": 3846432710
+   },
+   {
+    "channels": 4,
+    "crc": 284388902
+   },
+   {
+    "channels": 4,
+    "crc": 2546767295
+   }
+  ],
+  "height": 27,
+  "width": 41
+ },
+ "gif87a.gif": {
+  "frames": [
+   {
+    "channels": 3,
+    "crc": 3587811787
+   }
+  ],
+  "height": 27,
+  "width": 41
+ },
+ "global256.gif": {
+  "frames": [
+   {
+    "channels": 3,
+    "crc": 3587811787
+   }
+  ],
+  "height": 27,
+  "width": 41
+ },
+ "interlaced.gif": {
+  "frames": [
+   {
+    "channels": 3,
+    "crc": 3587811787
+   }
+  ],
+  "height": 27,
+  "width": 41
+ },
+ "min_code_2_bits.gif": {
+  "frames": [
+   {
+    "channels": 3,
+    "crc": 2944103840
+   }
+  ],
+  "height": 27,
+  "width": 41
+ },
+ "palette5_local.gif": {
+  "frames": [
+   {
+    "channels": 3,
+    "crc": 2380375855
+   }
+  ],
+  "height": 27,
+  "width": 41
+ },
+ "table_cleared_often.gif": {
+  "frames": [
+   {
+    "channels": 3,
+    "crc": 2508137473
+   }
+  ],
+  "height": 90,
+  "width": 120
+ },
+ "table_full_deferred.gif": {
+  "frames": [
+   {
+    "channels": 3,
+    "crc": 1663233558
+   }
+  ],
+  "height": 90,
+  "width": 120
+ },
+ "transparent.gif": {
+  "frames": [
+   {
+    "channels": 4,
+    "crc": 1974731437
+   }
+  ],
+  "height": 27,
+  "width": 41
+ }
+}
