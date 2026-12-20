@@ -81,6 +81,12 @@ struct FDDSFile
     /** @brief The colour is stored as sRGB: an _SRGB format, or NVIDIA's sRGB flag on a legacy one */
     bool bSRGB = false;
 
+    /** @brief NVIDIA's tools marked it a normal map, X and Y in red and green */
+    bool bNormalMap = false;
+
+    /** @brief A legacy header's FourCC as stored, such as 'DXT5' or a swizzled DXT5's 'xGxR', its first character in the low byte; 0 otherwise */
+    uint32 FourCC = 0;
+
     EDDSAlphaMode AlphaMode = EDDSAlphaMode::Unknown;
 
     /** @brief A legacy palette's 256 entries, red, green, blue and alpha bytes */

@@ -30,6 +30,7 @@ static constexpr uint32 PixelBumpLuminance = 0x00040000;
 static constexpr uint32 PixelBumpDuDv      = 0x00080000;
 static constexpr uint32 PixelNVTTFlags     = 0xC0000000;
 static constexpr uint32 PixelNVTTSRGB      = 0x40000000;
+static constexpr uint32 PixelNVTTNormal    = 0x80000000;
 static constexpr uint32 Caps2Cube          = 0x00000200;
 static constexpr uint32 Caps2AllFaces      = 0x0000FC00;
 static constexpr uint32 MiscTextureCube    = 0x4;
@@ -364,7 +365,8 @@ static bool ReadLegacyFormat(FBinaryReader& Reader, bool bNVTT, FDDSFile& OutFil
     // NVIDIA's tools mark sRGB and normal maps in the top bits
     if (bNVTT)
     {
-        OutFile.bSRGB = (Flags & PixelNVTTSRGB) != 0;
+        OutFile.bSRGB      = (Flags & PixelNVTTSRGB) != 0;
+        OutFile.bNormalMap = (Flags & PixelNVTTNormal) != 0;
         Flags &= ~PixelNVTTFlags;
     }
 
@@ -375,6 +377,7 @@ static bool ReadLegacyFormat(FBinaryReader& Reader, bool bNVTT, FDDSFile& OutFil
             if (Entry.FourCC == FourCC)
             {
                 OutFile.Format    = Entry.Format;
+                OutFile.FourCC    = FourCC;
                 OutFile.AlphaMode = Entry.bPremultiplied ? EDDSAlphaMode::Premultiplied : OutFile.AlphaMode;
                 return true;
             }

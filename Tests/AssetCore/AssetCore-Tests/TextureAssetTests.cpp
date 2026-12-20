@@ -460,6 +460,109 @@ static bool HasWarning(const TArray<FString>& Warnings, const CHAR_T* First, con
     return Warnings.ContainsWithPredicate([First, Second](const FString& Warning) { return Warning.Contains(First) && Warning.Contains(Second); });
 }
 
+// One BC3 block's stored values: 5-bit red, 6-bit green, 5-bit blue and 8-bit alpha, the whole block that colour
+struct FBC3Block
+{
+    uint8 Red5   = 0;
+    uint8 Green6 = 0;
+    uint8 Blue5  = 0;
+    uint8 Alpha  = 0;
+};
+
+// A legacy DDS of BC3 blocks in a row under FourCC, written field by field, optionally marked a normal map by NVIDIA's flag, and
+// optionally with its whole mip chain, each smaller mip one block of the first block's colour
+static TArray<uint8> MakeLegacyBC3DDS(const char* FourCC, const TArray<FBC3Block>& Blocks, bool bNVTTNormal = false, bool bMips = false)
+{
+    TArray<uint8> Bytes;
+    Bytes.Resize(128);
+    Memory::Memzero(Bytes.Data(), 128);
+    const auto Write = [&Bytes](int32 Offset, uint32 Value)
+    {
+        for (int32 Index = 0; Index < 4; ++Index)
+        {
+            Bytes[Offset + Index] = static_cast<uint8>(Value >> (Index * 8));
+        }
+    };
+
+    Memory::Memcpy(Bytes.Data(), "DDS ", 4);
+    Write(4, 124);
+    int32 NumMips = 1;
+    while (bMips && (4 * Blocks.Size()) >> NumMips > 0)
+    {
+        ++NumMips;
+    }
+
+    Write(8, 0x1 | 0x2 | 0x4 | 0x1000 | (bMips ? 0x20000 : 0));
+    Write(12, 4);
+    Write(16, 4 * Blocks.Size());
+    Write(28, NumMips);
+    Write(76, 32);
+    Write(80, 0x4 | (bNVTTNormal ? 0x80000000u : 0u));
+    Memory::Memcpy(&Bytes[84], FourCC, 4);
+    Write(108, 0x1000 | (bMips ? 0x400008 : 0));
+    if (bNVTTNormal)
+    {
+        Memory::Memcpy(&Bytes[68], "NVTT", 4);
+    }
+
+    for (const FBC3Block& Block : Blocks)
+    {
+        const uint16 Color = static_cast<uint16>((uint32(Block.Red5) << 11) | (uint32(Block.Green6) << 5) | uint32(Block.Blue5));
+        const uint8  Data[16] = { Block.Alpha, Block.Alpha, 0, 0, 0, 0, 0, 0, static_cast<uint8>(Color), static_cast<uint8>(Color >> 8),
+                                  static_cast<uint8>(Color), static_cast<uint8>(Color >> 8), 0, 0, 0, 0 };
+        Bytes.Append(Data, 16);
+    }
+
+    for (int32 Mip = 1; Mip < NumMips; ++Mip)
+    {
+        Bytes.Append(Bytes.Data() + 128, 16);
+    }
+
+    return Bytes;
+}
+
+static uint8 Expand5(uint8 Value)
+{
+    return static_cast<uint8>((Value << 3) | (Value >> 2));
+}
+
+static uint8 Expand6(uint8 Value)
+{
+    return static_cast<uint8>((Value << 2) | (Value >> 4));
+}
+
+// The blue a normal map's rebuilt z gives for its x and y bytes
+static uint8 GetRebuiltZ(uint8 X, uint8 Y)
+{
+    const float NormalX = X / 127.5f - 1.0f;
+    const float NormalY = Y / 127.5f - 1.0f;
+    const float Z       = Math::Sqrt(Math::Max(1.0f - NormalX * NormalX - NormalY * NormalY, 0.0f));
+    return static_cast<uint8>(Math::Clamp(Z * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f + 0.5f);
+}
+
+// Each block's first texel in the top mip, which is the block's colour throughout; Expected holds four bytes a block
+static bool HasBlockTexels(const FTextureAssetData& Texture, const TArray<uint8>& Expected)
+{
+    const int32 NumBlocks = Expected.Size() / 4;
+    if (Texture.Format != ETextureFormat::R8G8B8A8_UNorm || Texture.Mips.IsEmpty() || Texture.Mips[0].Width != 4 * NumBlocks)
+    {
+        return false;
+    }
+
+    for (int32 Block = 0; Block < NumBlocks; ++Block)
+    {
+        for (int32 Channel = 0; Channel < 4; ++Channel)
+        {
+            if (Texture.Mips[0].Data[Block * 16 + Channel] != Expected[Block * 4 + Channel])
+            {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 static bool ReadTextureAsset(const FString& DiskPath, FTextureAssetData& OutTexture, FAssetMetadata& OutMetadata, TArray<uint8>& OutThumbnail)
 {
     FAssetFileReader Reader;
@@ -1159,6 +1262,49 @@ bool TextureAsset_Test()
         TEST_EXPECT(BuildWarnings(Factory, Height, FJsonValue::MakeObject()).IsEmpty());
         Warnings = BuildWarnings(Factory, Height, Color);
         TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("RockySoil_Height.tif"), TEXT("'Dot Gain 15%'")));
+    }
+
+    TEST_SECTION(TEXT("A swizzled DXT5 is put back as its FourCC says (Compressonator's letters, Doom 3's RXGB as red and alpha swapped), DXT5nm unmarked is found by its flat red, blue is rebuilt where a layout left it out, swizzled blocks aren't kept, and NVIDIA's flag makes a normal map (3.22b)"));
+    {
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        FJsonValue           Normal = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Normal")));
+        Normal.AddMember(TEXT("Compress"), FJsonValue(false));
+        FJsonValue Color = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color")));
+        Color.AddMember(TEXT("Compress"), FJsonValue(false));
+
+        // X in alpha, Y in green, red and blue unused
+        const TArray<FBC3Block> NormalBlocks = { { 31, 32, 0, 200 }, { 31, 10, 0, 60 } };
+        const uint8 Y[2] = { Expand6(32), Expand6(10) };
+        const TArray<uint8> Rebuilt = { 200, Y[0], GetRebuiltZ(200, Y[0]), 255, 60, Y[1], GetRebuiltZ(60, Y[1]), 255 };
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/xGxR.dds"), MakeLegacyBC3DDS("xGxR", NormalBlocks)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/xGxR.dds"), Normal, Texture) && HasBlockTexels(Texture, Rebuilt));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/DXT5nm.dds"), MakeLegacyBC3DDS("DXT5", NormalBlocks)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/DXT5nm.dds"), Normal, Texture) && HasBlockTexels(Texture, Rebuilt));
+
+        // Doom 3: red in alpha, z kept in blue
+        const TArray<FBC3Block> DoomBlocks = { { 31, 32, 16, 200 }, { 31, 10, 16, 60 } };
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/RXGB.dds"), MakeLegacyBC3DDS("RXGB", DoomBlocks)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/RXGB.dds"), Normal, Texture) && HasBlockTexels(Texture, { 200, Y[0], Expand5(16), 255, 60, Y[1], Expand5(16), 255 }));
+
+        // A DXT5 normal map with x in red stays as it is
+        const TArray<FBC3Block> PlainBlocks = { { 31, 32, 16, 200 }, { 8, 10, 16, 60 } };
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Plain.dds"), MakeLegacyBC3DDS("DXT5", PlainBlocks)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Plain.dds"), Normal, Texture) &&
+            HasBlockTexels(Texture, { 255, Y[0], Expand5(16), 200, Expand5(8), Y[1], Expand5(16), 60 }));
+
+        // BRGX holds blue in red, red in green and green in blue; its blocks aren't kept as a plain DXT5's are
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/BRGX.dds"), MakeLegacyBC3DDS("BRGX", PlainBlocks)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/BRGX.dds"), Color, Texture) &&
+            HasBlockTexels(Texture, { Y[0], Expand5(16), 255, 255, Y[1], Expand5(16), Expand5(8), 255 }));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/PlainChain.dds"), MakeLegacyBC3DDS("DXT5", PlainBlocks, false, true)));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/BRGXChain.dds"), MakeLegacyBC3DDS("BRGX", PlainBlocks, false, true)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/PlainChain.dds"), FJsonValue::MakeObject(), Texture) && Texture.Format == ETextureFormat::BC3_UNorm);
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/BRGXChain.dds"), FJsonValue::MakeObject(), Texture) && Texture.Format != ETextureFormat::BC3_UNorm);
+
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Flagged.dds"), MakeLegacyBC3DDS("DXT5", PlainBlocks, true)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Flagged.dds"), FJsonValue::MakeObject(), Texture) && Texture.Usage == ETextureUsage::Normal);
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Plain.dds"), FJsonValue::MakeObject(), Texture) && Texture.Usage == ETextureUsage::Color);
     }
 
     TEST_SECTION(TEXT("Settings that aren't valid fail the import, naming the source"));

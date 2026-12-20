@@ -720,12 +720,117 @@ static void ConvertTIFFImage(FTIFFImage&& Image, bool bFloat, FImageLevel& OutLe
     }
 }
 
+// A legacy FourCC as a DDS stores it, its first character in the low byte
+static constexpr uint32 MakeDDSFourCC(char A, char B, char C, char D)
+{
+    return uint32(uint8(A)) | (uint32(uint8(B)) << 8) | (uint32(uint8(C)) << 16) | (uint32(uint8(D)) << 24);
+}
+
+// The swizzled DXT5 layouts a legacy FourCC names, as AMD's Compressonator writes them: each character says what the stored red, green,
+// blue and alpha hold, x nothing, so xGxR is DXT5nm's X in alpha and Y in green. Doom 3's RXGB is read as NVIDIA's tools read it, red
+// and alpha swapped
+static constexpr uint32 SwizzledFourCCs[] =
+{
+    MakeDDSFourCC('x', 'G', 'B', 'R'), MakeDDSFourCC('R', 'x', 'B', 'G'), MakeDDSFourCC('R', 'B', 'x', 'G'), MakeDDSFourCC('x', 'R', 'B', 'G'),
+    MakeDDSFourCC('R', 'G', 'x', 'B'), MakeDDSFourCC('x', 'G', 'x', 'R'), MakeDDSFourCC('G', 'X', 'R', 'B'), MakeDDSFourCC('G', 'R', 'X', 'B'),
+    MakeDDSFourCC('B', 'R', 'G', 'X'),
+};
+
+static constexpr uint32 RXGBFourCC = MakeDDSFourCC('R', 'X', 'G', 'B');
+
+// For each channel out, red, green, blue and alpha, the stored channel it comes from, or -1 for none
+struct FChannelSwizzle
+{
+    int32 Source[4]  = { 0, 1, 2, 3 };
+    bool  bSwizzled  = false;
+};
+
+static FChannelSwizzle GetDDSSwizzle(const FDDSFile& File)
+{
+    FChannelSwizzle Swizzle;
+    if (File.FourCC == RXGBFourCC)
+    {
+        Swizzle.Source[0] = 3;
+        Swizzle.Source[3] = 0;
+        Swizzle.bSwizzled = true;
+        return Swizzle;
+    }
+
+    for (uint32 FourCC : SwizzledFourCCs)
+    {
+        if (File.FourCC != FourCC)
+        {
+            continue;
+        }
+
+        for (int32& Source : Swizzle.Source)
+        {
+            Source = -1;
+        }
+
+        for (int32 Slot = 0; Slot < 4; ++Slot)
+        {
+            const char  Character = static_cast<char>((FourCC >> (Slot * 8)) & 0xFFu);
+            const int32 Channel   = Character == 'R' ? 0 : (Character == 'G' ? 1 : (Character == 'B' ? 2 : (Character == 'A' ? 3 : -1)));
+            if (Channel >= 0)
+            {
+                Swizzle.Source[Channel] = Slot;
+            }
+        }
+
+        Swizzle.bSwizzled = true;
+    }
+
+    return Swizzle;
+}
+
+// Decoded RGBA floats put back in their channels; a channel the layout leaves out is 0, or 1 for alpha
+static void UnswizzleColors(TArray64<float>& InOutColors, const FChannelSwizzle& Swizzle)
+{
+    if (!Swizzle.bSwizzled)
+    {
+        return;
+    }
+
+    for (int64 Texel = 0; Texel + 3 < InOutColors.Size(); Texel += 4)
+    {
+        const float Stored[4] = { InOutColors[Texel], InOutColors[Texel + 1], InOutColors[Texel + 2], InOutColors[Texel + 3] };
+        for (int32 Channel = 0; Channel < 4; ++Channel)
+        {
+            const int32 Source = Swizzle.Source[Channel];
+            InOutColors[Texel + Channel] = Source >= 0 ? Stored[Source] : (Channel == 3 ? 1.0f : 0.0f);
+        }
+    }
+}
+
+// A DXT5 normal map stored as DXT5nm without a FourCC saying so, X in alpha and Y in green: its red is the same everywhere while its
+// alpha isn't, which no normal map with X in red is
+static bool IsDXT5nm(const FImageLevel& Level)
+{
+    static constexpr int32 FlatRange = 8;
+
+    int32 Low[2]  = { 255, 255 };
+    int32 High[2] = { 0, 0 };
+    for (int64 Texel = 0; Texel + 3 < Level.Pixels.Size(); Texel += 4)
+    {
+        const int32 Values[2] = { Level.Pixels[Texel], Level.Pixels[Texel + 3] };
+        for (int32 Index = 0; Index < 2; ++Index)
+        {
+            Low[Index]  = Math::Min(Low[Index], Values[Index]);
+            High[Index] = Math::Max(High[Index], Values[Index]);
+        }
+    }
+
+    return !Level.Pixels.IsEmpty() && High[0] - Low[0] <= FlatRange && High[1] - Low[1] > FlatRange;
+}
+
 static void DecodeDDSLevel(const FDDSFile& File, int32 Layer, int32 Mip, bool bFloat, FImageLevel& OutLevel)
 {
     const int32        SurfaceIndex = DDS::GetSurfaceIndex(File, Layer, Mip);
     const FDDSSurface& Surface      = File.Surfaces[SurfaceIndex];
     TArray64<float>    Colors;
     DDS::DecodeSurface(File, SurfaceIndex, Colors);
+    UnswizzleColors(Colors, GetDDSSwizzle(File));
     ConvertDDSColors(::Move(Colors), Surface.Width, Surface.Height, bFloat, File.bSRGB, DDS::IsSigned(File), OutLevel);
 }
 
@@ -739,6 +844,7 @@ static void UnwrapDDSCube(const FDDSFile& File, FImageLevel& OutPanorama)
     for (int32 Face = 0; Face < 6; ++Face)
     {
         DDS::DecodeSurface(File, DDS::GetSurfaceIndex(File, Face, 0), Faces[Face]);
+        UnswizzleColors(Faces[Face], GetDDSSwizzle(File));
         for (int64 Index = 0; File.bSRGB && Index < Faces[Face].Size(); ++Index)
         {
             Faces[Face][Index] = (Index % 4) == 3 ? Faces[Face][Index] : LinearizeSRGB(Faces[Face][Index]);
@@ -1573,6 +1679,12 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         DefaultUsage = ETextureUsage::HDR;
     }
 
+    // NVIDIA's tools mark a normal map in a DDS, whatever it's called
+    if (bDDS && DDSFile.bNormalMap)
+    {
+        DefaultUsage = ETextureUsage::Normal;
+    }
+
     FTextureImportSettings Settings;
     if (!FTextureAssetFactory::ReadSettings(Job.Settings, DefaultUsage, bDDS, Settings, Job.Error))
     {
@@ -1638,7 +1750,9 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     const bool bWholeChain = bDDS && DDSFile.NumMips == NumChainMips;
-    const bool bKeepBlocks = DDSBlockFormat != ETextureFormat::Unknown && CanKeepDDSBlocks(DDSBlockFormat, Settings.Usage) && Settings.bCompress && Settings.bUseSourceMips &&
+    const FChannelSwizzle DDSSwizzle = bDDS ? GetDDSSwizzle(DDSFile) : FChannelSwizzle();
+    const bool            bDDSBC3    = bDDS && (DDSFile.Format == 77 || DDSFile.Format == 78);
+    const bool bKeepBlocks = DDSBlockFormat != ETextureFormat::Unknown && !DDSSwizzle.bSwizzled && CanKeepDDSBlocks(DDSBlockFormat, Settings.Usage) && Settings.bCompress && Settings.bUseSourceMips &&
         bWholeChain && FirstMip < DDSFile.NumMips && ((DDSFile.Width >> FirstMip) % TextureAssets::BlockSize) == 0 && ((DDSFile.Height >> FirstMip) % TextureAssets::BlockSize) == 0;
 
     // Two channels are red and green in a DDS or an OpenEXR, but grey and alpha in a DDS of luminance and in the other formats
@@ -1888,8 +2002,24 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         Job.PartialAlpha = Texels > 0 ? static_cast<float>(double(Partial) / double(Texels)) : -1.0f;
     }
 
-    // A normal map whose two channels are red and green gets its z before its mips are made
-    if (Settings.Usage == ETextureUsage::Normal && !bKeepBlocks && Channels == 2 && bRedGreen)
+    // DXT5nm without a FourCC saying so has X moved from alpha into red, as a swizzled FourCC's layout has already been undone
+    const bool bDXT5nm = Settings.Usage == ETextureUsage::Normal && bDDS && !bKeepBlocks && !DDSSwizzle.bSwizzled && bDDSBC3 &&
+        !Levels.IsEmpty() && IsDXT5nm(Levels[0]);
+    if (bDXT5nm)
+    {
+        for (FImageLevel& Level : Levels)
+        {
+            for (int64 Texel = 0; Texel + 3 < Level.Pixels.Size(); Texel += 4)
+            {
+                Level.Pixels[Texel]     = Level.Pixels[Texel + 3];
+                Level.Pixels[Texel + 3] = 255;
+            }
+        }
+    }
+
+    // A normal map whose two channels are red and green gets its z before its mips are made, as does one whose layout left blue out
+    const bool bNoBlue = bDXT5nm || (DDSSwizzle.bSwizzled && DDSSwizzle.Source[2] < 0);
+    if (Settings.Usage == ETextureUsage::Normal && !bKeepBlocks && ((Channels == 2 && bRedGreen) || bNoBlue))
     {
         for (FImageLevel& Level : Levels)
         {
