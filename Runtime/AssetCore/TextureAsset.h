@@ -86,7 +86,7 @@ struct ASSETCORE_API TextureAssets
     NODISCARD static int32 GetNumRows(ETextureFormat Format, int32 Height);
 
     /** @brief Write Texture as the DATA payload of a texture asset */
-    NODISCARD static bool Write(const FTextureAssetData& Texture, TArray64<uint8>& OutPayload, FString& OutError);
+    static void Write(const FTextureAssetData& Texture, TArray64<uint8>& OutPayload);
 
     /** @brief Read a texture asset's DATA payload, checking that each mip has the size its format and dimensions give */
     static bool Read(const TArray64<uint8>& Payload, FTextureAssetData& OutTexture, FString& OutError);

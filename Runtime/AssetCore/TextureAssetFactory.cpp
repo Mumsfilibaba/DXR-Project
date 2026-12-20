@@ -1700,17 +1700,11 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     return true;
 }
 
-// A built texture written into its job's payload and freed; false, naming the source, when it can't be
-static bool WritePayload(FTextureBuildJob& Job, FTextureAssetData& Texture)
+// A built texture written into its job's payload and freed
+static void WritePayload(FTextureBuildJob& Job, FTextureAssetData& Texture)
 {
-    const bool bWritten = TextureAssets::Write(Texture, Job.Data, Job.Error);
-    if (!bWritten)
-    {
-        Job.Error = FString::Printf(TEXT("'%s' can't be written: %s"), *Job.SourcePath, *Job.Error);
-    }
-
+    TextureAssets::Write(Texture, Job.Data);
     Texture.Mips.Clear(true);
-    return bWritten;
 }
 
 ETextureUsage FTextureAssetFactory::GuessUsage(const FString& SourcePath, int32 NumChannels, bool bHDR)
@@ -1932,7 +1926,7 @@ bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs, TFuncti
                 // One that won't be compressed is written into its payload here rather than in turn on the importing thread
                 if (Succeeded[Index] && !Compress[Index])
                 {
-                    Succeeded[Index] = WritePayload(Jobs[Index], Textures[Index]);
+                    WritePayload(Jobs[Index], Textures[Index]);
                 }
             };
 
@@ -1975,9 +1969,9 @@ bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs, TFuncti
             }
             else
             {
-                Texture.Format   = Format;
-                Texture.Mips     = ::Move(Blocks);
-                Succeeded[Index] = WritePayload(Job, Texture);
+                Texture.Format = Format;
+                Texture.Mips   = ::Move(Blocks);
+                WritePayload(Job, Texture);
             }
         }
 

@@ -1048,9 +1048,9 @@ bool TextureAsset_Test()
         Bottom.Data.Reset(4, uint8(9));
 
         TArray64<uint8> Payload;
-        FString       Error;
-        bool          bZero = TextureAssets::Write(Odd, Payload, Error);
-        uint64        End   = 16 + 2 * 24;
+        TextureAssets::Write(Odd, Payload);
+        bool   bZero = true;
+        uint64 End   = 16 + 2 * 24;
         for (int32 Mip = 0; bZero && Mip < 2; ++Mip)
         {
             uint64 Offset = 0;
@@ -1094,10 +1094,9 @@ bool TextureAsset_Test()
         TArray64<uint8>   Payload;
         FTextureAssetData Read;
         FString           Error;
-        TEST_EXPECT(TextureAssets::Write(Texture, Payload, Error));
+        TextureAssets::Write(Texture, Payload);
         TEST_EXPECT(TextureAssets::Read(Payload, Read, Error));
 
-        // A payload past 2 GB is refused by name rather than overflowing its array; the mip is reserved, not touched
         TEST_EXPECT(Read.Format == Texture.Format && Read.Usage == Texture.Usage && Read.bSRGB && Read.Mips.Size() == 4);
         TEST_EXPECT(Read.Mips.Size() == 4 && Read.Mips[1].Width == 4 && Read.Mips[1].Height == 2 && Read.Mips[1].Data == Texture.Mips[1].Data);
 

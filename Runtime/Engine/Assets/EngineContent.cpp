@@ -80,11 +80,7 @@ static bool WriteTexture(const FString& ContentDirectory, const FGuid& Guid, con
     Mip.Data   = TArray64<uint8>(Pixel, 4);
 
     TArray64<uint8> Payload;
-    if (!TextureAssets::Write(Texture, Payload, OutError))
-    {
-        return false;
-    }
-
+    TextureAssets::Write(Texture, Payload);
     return WriteBinaryAsset(GetDiskPath(ContentDirectory, TexturesFolder, Name, FAssetFile::FileExtension), Guid, EAssetType::Texture, Name, ::Move(Payload), TArray<FGuid>(), OutError);
 }
 

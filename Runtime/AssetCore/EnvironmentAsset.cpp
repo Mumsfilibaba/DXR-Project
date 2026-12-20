@@ -46,7 +46,7 @@ static uint64 GetCubeMipSize(ETextureFormat Format, int32 Size)
     return static_cast<uint64>(TextureAssets::GetMipSize(Format, Size, Size)) * EnvironmentAssets::NumCubeFaces;
 }
 
-bool EnvironmentAssets::Write(const FEnvironmentAssetData& Environment, TArray64<uint8>& OutPayload, FString& OutError)
+void EnvironmentAssets::Write(const FEnvironmentAssetData& Environment, TArray64<uint8>& OutPayload)
 {
     const FEnvironmentCube* Cubes[NumEnvironmentCubes] = { &Environment.Sky, &Environment.Specular, &Environment.Diffuse };
 
@@ -108,8 +108,6 @@ bool EnvironmentAssets::Write(const FEnvironmentAssetData& Environment, TArray64
             ++EntryIndex;
         }
     }
-
-    return true;
 }
 
 bool EnvironmentAssets::Read(const TArray64<uint8>& Payload, FEnvironmentAssetData& OutEnvironment, FString& OutError)

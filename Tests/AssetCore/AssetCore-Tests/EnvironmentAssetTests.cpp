@@ -33,8 +33,7 @@ bool EnvironmentAsset_Test()
     Environment.Diffuse       = MakeCube(ETextureFormat::R16G16B16A16_Float, 8, 1, 30);
 
     TArray64<uint8> Payload;
-    FString       WriteError;
-    TEST_EXPECT(EnvironmentAssets::Write(Environment, Payload, WriteError));
+    EnvironmentAssets::Write(Environment, Payload);
 
     TEST_SECTION(TEXT("An environment's three cubes and its filter version survive a round trip"));
     {

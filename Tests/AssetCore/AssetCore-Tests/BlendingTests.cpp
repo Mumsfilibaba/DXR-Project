@@ -37,7 +37,7 @@ static const FImportMaterial* FindMaterial(const FImportScene& Scene, const FStr
 }
 
 // Blender's alpha, transmission and index of refraction against the material's, and whether a texture drives its opacity
-static bool MatchesBlender(const FImportScene& Scene, const FImportMaterial& Material, const FJsonValue& Want, FString& OutDifference)
+static bool MatchesBlender(const FImportMaterial& Material, const FJsonValue& Want, FString& OutDifference)
 {
     const FMaterialSourceRoute& Route     = Material.Routes[EMaterialScalar::Opacity];
     const bool                  bTextured = Material.bAlphaBlend && Route.IsRouted() && Material.Textures[Route.Texture] >= 0 && Route.Texture != EMaterialTexture::Transmission;
@@ -94,7 +94,7 @@ bool Blending_Test()
             {
                 const FImportMaterial* Material = FindMaterial(Scene, Name);
                 FString                Difference;
-                const bool bMatches = Material && Materials.Find(Name) && MatchesBlender(Scene, *Material, *Materials.Find(Name), Difference);
+                const bool bMatches = Material && Materials.Find(Name) && MatchesBlender(*Material, *Materials.Find(Name), Difference);
                 TEST_EXPECT(bMatches);
                 if (!bMatches)
                 {

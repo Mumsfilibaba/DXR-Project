@@ -130,7 +130,7 @@ int32 TextureAssets::GetNumRows(ETextureFormat Format, int32 Height)
     return IsBlockCompressed(Format) ? (Height + BlockSize - 1) / BlockSize : Height;
 }
 
-bool TextureAssets::Write(const FTextureAssetData& Texture, TArray64<uint8>& OutPayload, FString& OutError)
+void TextureAssets::Write(const FTextureAssetData& Texture, TArray64<uint8>& OutPayload)
 {
     const int32 NumMips = Texture.Mips.Size();
     CHECK(NumMips > 0 && NumMips <= MaxMips);
@@ -172,7 +172,6 @@ bool TextureAssets::Write(const FTextureAssetData& Texture, TArray64<uint8>& Out
     }
 
     Memory::Memzero(Payload + Written, Offset - Written);
-    return true;
 }
 
 bool TextureAssets::Read(const TArray64<uint8>& Payload, FTextureAssetData& OutTexture, FString& OutError)
