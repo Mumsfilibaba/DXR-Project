@@ -572,6 +572,54 @@ static bool HasBlockTexels(const FTextureAssetData& Texture, const TArray<uint8>
     return true;
 }
 
+// The share of an RGBA8 mip's texels whose Channel reaches Cutoff
+static double GetMipCoverage(const FTextureMip& Mip, int32 Channel, int32 Cutoff)
+{
+    const int64 Texels  = int64(Mip.Width) * Mip.Height;
+    int64       Passing = 0;
+    for (int64 Texel = 0; Texel < Texels; ++Texel)
+    {
+        Passing += Mip.Data[Texel * 4 + Channel] >= Cutoff ? 1 : 0;
+    }
+
+    return Texels > 0 ? double(Passing) / double(Texels) : 0.0;
+}
+
+// The largest difference between a texture's top coverage and its mips', over the mips of at least MinTexels
+static double GetCoverageDrift(const FTextureAssetData& Texture, int32 Cutoff, int64 MinTexels)
+{
+    const double Top   = GetMipCoverage(Texture.Mips[0], 3, Cutoff);
+    double       Drift = 0.0;
+    for (const FTextureMip& Mip : Texture.Mips)
+    {
+        if (int64(Mip.Width) * Mip.Height >= MinTexels)
+        {
+            Drift = Math::Max(Drift, Math::Abs(GetMipCoverage(Mip, 3, Cutoff) - Top));
+        }
+    }
+
+    return Drift;
+}
+
+static bool HaveSameMips(const FTextureAssetData& A, const FTextureAssetData& B)
+{
+    if (A.Format != B.Format || A.Mips.Size() != B.Mips.Size())
+    {
+        return false;
+    }
+
+    for (int32 Index = 0; Index < A.Mips.Size(); ++Index)
+    {
+        if (A.Mips[Index].Width != B.Mips[Index].Width || A.Mips[Index].Height != B.Mips[Index].Height || A.Mips[Index].Data.Size() != B.Mips[Index].Data.Size() ||
+            Memory::Memcmp(A.Mips[Index].Data.Data(), B.Mips[Index].Data.Data(), A.Mips[Index].Data.Size()) != 0)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 static bool ReadTextureAsset(const FString& DiskPath, FTextureAssetData& OutTexture, FAssetMetadata& OutMetadata, TArray<uint8>& OutThumbnail)
 {
     FAssetFileReader Reader;
@@ -1422,6 +1470,114 @@ bool TextureAsset_Test()
         TEST_EXPECT(WriteBytes(Sources + TEXT("/DXT3Chain.dds"), MakeLegacyBlockDDS("DXT3", Block, false, true)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/DXT3Chain.dds"), FJsonValue::MakeObject(), Texture) && Texture.Format == ETextureFormat::BC2_UNorm);
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/DXT2Chain.dds"), FJsonValue::MakeObject(), Texture) && Texture.Format != ETextureFormat::BC2_UNorm);
+    }
+
+    TEST_SECTION(TEXT("An alpha-tested texture keeps its top level's coverage at the cutoff in every mip, within 2% for Sponza's thorn and vase plant, and fills its hidden colour from what passes; asked only when clean, a soft alpha is left as it is (3.22e)"));
+    {
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Tested;
+        FTextureAssetData    Plain;
+        FJsonValue           Settings = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color")));
+        Settings.AddMember(TEXT("Compress"), FJsonValue(false));
+        FJsonValue Cutoff = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color")));
+        Cutoff.AddMember(TEXT("Compress"), FJsonValue(false));
+        Cutoff.AddMember(TEXT("AlphaCutoff"), FJsonValue(0.5f));
+
+        // Branches a texel or two wide, green and solid, over clear magenta, which averaging thins and tints mip by mip
+        static constexpr int32 Size = 128;
+        TArray<uint8> Pixels;
+        Pixels.Resize(Size * Size * 4);
+        for (int32 Y = 0; Y < Size; ++Y)
+        {
+            for (int32 X = 0; X < Size; ++X)
+            {
+                const bool bLeaf  = ((X + Y) % 23) < 2 || (X % 17) == 0 || ((X * 3 + Y) % 41) == 0;
+                uint8*     Texel  = &Pixels[(Y * Size + X) * 4];
+                Texel[0] = bLeaf ? 40 : 255;
+                Texel[1] = bLeaf ? 160 : 0;
+                Texel[2] = bLeaf ? 40 : 255;
+                Texel[3] = bLeaf ? 255 : 0;
+            }
+        }
+
+        TEST_EXPECT(WritePng(Sources + TEXT("/Branches.png"), Size, Size, Pixels));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Branches.png"), Cutoff, Tested) && BuildOne(Factory, Sources + TEXT("/Branches.png"), Settings, Plain));
+        // Its half-covered texels all average to exactly the cutoff, a group no scale splits, so it gets within 5% where leaves get within 2%
+        TEST_EXPECT(GetCoverageDrift(Tested, 128, 64) <= 0.05 && GetCoverageDrift(Plain, 128, 64) > 0.1);
+
+        // Every hidden texel takes the leaves' green, as everything passing is green, and no mip brings in magenta
+        bool bFilled = Tested.Mips[0].Data.Size() == Pixels.Size();
+        for (int32 Texel = 0; bFilled && Texel < Size * Size; ++Texel)
+        {
+            const uint8* Result = &Tested.Mips[0].Data[Texel * 4];
+            bFilled = Result[3] == Pixels[Texel * 4 + 3] && Result[0] == 40 && Result[1] == 160 && Result[2] == 40;
+        }
+
+        bool bNoMagenta = true;
+        for (const FTextureMip& Mip : Tested.Mips)
+        {
+            for (int64 Texel = 0; bNoMagenta && Texel < int64(Mip.Width) * Mip.Height; ++Texel)
+            {
+                bNoMagenta = Mip.Data[Texel * 4] == 40 && Mip.Data[Texel * 4 + 2] == 40;
+            }
+        }
+
+        TEST_EXPECT(bFilled && bNoMagenta);
+
+        // Sponza's thorn and vase plant, as their material alpha-tests them
+        for (const CHAR_T* Leaf : { TEXT("Sponza_Thorn_diffuse.tga"), TEXT("VasePlant_diffuse.tga") })
+        {
+            const FString Path = Paths::GetEngineDir() + TEXT("/Assets/Scenes/Sponza/textures_pbr/") + Leaf;
+            TEST_EXPECT(BuildOne(Factory, Path, Cutoff, Tested) && BuildOne(Factory, Path, Settings, Plain));
+            TEST_EXPECT(GetMipCoverage(Tested.Mips[0], 3, 128) > 0.05 && GetMipCoverage(Tested.Mips[0], 3, 128) < 0.95);
+            TEST_EXPECT(GetCoverageDrift(Tested, 128, 64) <= 0.02 && GetCoverageDrift(Plain, 128, 64) > GetCoverageDrift(Tested, 128, 64));
+        }
+
+        // Asked only when clean: a soft gradient of alpha isn't touched, the branches are
+        FJsonValue WhenClean = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color")));
+        WhenClean.AddMember(TEXT("Compress"), FJsonValue(false));
+        WhenClean.AddMember(TEXT("AlphaCutoff"), FJsonValue(0.5f));
+        WhenClean.AddMember(TEXT("AlphaCutoffWhenClean"), FJsonValue(true));
+        TArray<uint8> Soft = Pixels;
+        for (int32 Texel = 0; Texel < Size * Size; ++Texel)
+        {
+            Soft[Texel * 4 + 3] = static_cast<uint8>((Texel % Size) * 2);
+        }
+
+        TEST_EXPECT(WritePng(Sources + TEXT("/Soft.png"), Size, Size, Soft));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Soft.png"), WhenClean, Tested) && BuildOne(Factory, Sources + TEXT("/Soft.png"), Settings, Plain) && HaveSameMips(Tested, Plain));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Branches.png"), WhenClean, Tested) && BuildOne(Factory, Sources + TEXT("/Branches.png"), Settings, Plain) && !HaveSameMips(Tested, Plain));
+
+        // A cutoff on another channel scales that channel and leaves the colour
+        FJsonValue Red = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color")));
+        Red.AddMember(TEXT("Compress"), FJsonValue(false));
+        Red.AddMember(TEXT("AlphaCutoff"), FJsonValue(0.5f));
+        Red.AddMember(TEXT("AlphaCutoffChannel"), FJsonValue(0));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Branches.png"), Red, Tested) && BuildOne(Factory, Sources + TEXT("/Branches.png"), Settings, Plain));
+        TEST_EXPECT(Memory::Memcmp(Tested.Mips[0].Data.Data(), Plain.Mips[0].Data.Data(), Plain.Mips[0].Data.Size()) == 0 && !HaveSameMips(Tested, Plain));
+        bool bAlphaKept = Tested.Mips.Size() == Plain.Mips.Size();
+        for (int32 Index = 0; bAlphaKept && Index < Tested.Mips.Size(); ++Index)
+        {
+            for (int64 Texel = 3; bAlphaKept && Texel < Tested.Mips[Index].Data.Size(); Texel += 4)
+            {
+                bAlphaKept = Tested.Mips[Index].Data[Texel] == Plain.Mips[Index].Data[Texel];
+            }
+        }
+
+        TEST_EXPECT(bAlphaKept);
+
+        // The settings: written only for an alpha-tested texture, and read back; a cutoff or channel out of range fails
+        FTextureImportSettings Read;
+        FString                Error;
+        TEST_EXPECT(FTextureAssetFactory::WriteSettings(FTextureImportSettings()).Find(TEXT("AlphaCutoff")) == nullptr);
+        FTextureImportSettings Written;
+        Written.AlphaCutoff           = 0.3125f;
+        Written.AlphaCutoffChannel    = 1;
+        Written.bAlphaCutoffWhenClean = true;
+        TEST_EXPECT(FTextureAssetFactory::ReadSettings(FTextureAssetFactory::WriteSettings(Written), ETextureUsage::Color, false, Read, Error));
+        TEST_EXPECT(Read.AlphaCutoff == 0.3125f && Read.AlphaCutoffChannel == 1 && Read.bAlphaCutoffWhenClean);
+        TEST_EXPECT(!FTextureAssetFactory::ReadSettings(MakeSettings(TEXT("AlphaCutoff"), FJsonValue(1.5f)), ETextureUsage::Color, false, Read, Error) && Error.Contains(TEXT("AlphaCutoff")));
+        TEST_EXPECT(!FTextureAssetFactory::ReadSettings(MakeSettings(TEXT("AlphaCutoffChannel"), FJsonValue(4)), ETextureUsage::Color, false, Read, Error) && Error.Contains(TEXT("AlphaCutoffChannel")));
     }
 
     TEST_SECTION(TEXT("Settings that aren't valid fail the import, naming the source"));

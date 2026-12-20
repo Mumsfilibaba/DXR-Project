@@ -49,6 +49,19 @@ struct FTextureImportSettings
 
     /** @brief The frame to take from an animated GIF, its canvas composed up to it as browsers compose it; 0 takes the first */
     int32 Frame = 0;
+
+    /**
+     * @brief The value at which a masked material alpha-tests AlphaCutoffChannel, from 0 to 1, or 0 when it isn't alpha-tested. Each mip
+     * keeps the share of texels at or above it that the top one has, and when the channel is alpha the colour of texels below it is filled
+     * from the ones around that pass, so neither mips nor filtering bring in colour the test hides
+     */
+    float AlphaCutoff = 0.0f;
+
+    /** @brief The channel AlphaCutoff tests, 0 to 3 for red to alpha */
+    int32 AlphaCutoffChannel = 3;
+
+    /** @brief Alpha-test only when the channel is mostly clear or solid, as the model factory's Auto blend mode masks such a texture's material */
+    bool bAlphaCutoffWhenClean = false;
 };
 
 struct FTextureBuildJob
@@ -101,9 +114,13 @@ class ASSETCORE_API FTextureAssetFactory final : public IAssetFactory
 public:
     static constexpr int32 ThumbnailSize = 256;
 
+    /** @brief The largest share of an opacity's texels between nearly clear and nearly solid that still makes it a mask rather than a blend */
+    static constexpr float CleanAlphaShare = 0.25f;
+
     /**
-     * @return Returns the usage to default to: HDR for a float image, Normal, Mask or Single for a name ending in a suffix
-     * such as "_normal", "_orm" or "_roughness", Single for one channel, and Color otherwise
+     * @return Returns the usage to default to: HDR for a float image, else what the name's last telling word says under the naming
+     * conventions of Poly Haven, ambientCG, Substance and Megascans (Normal for "_nor_gl_4k", Mask for "_ORM", Single for "_Roughness",
+     * Color for "_BaseColor"), and without one Single for one channel and Color otherwise
      */
     NODISCARD static ETextureUsage GuessUsage(const FString& SourcePath, int32 NumChannels, bool bHDR);
 

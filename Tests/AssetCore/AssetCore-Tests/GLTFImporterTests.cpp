@@ -1,8 +1,10 @@
 #include "GLTFImporterTests.h"
 
+#include <AssetCore/AssetFile.h>
 #include <AssetCore/AssetImporter.h>
 #include <AssetCore/MaterialAsset.h>
 #include <AssetCore/ModelAssetFactory.h>
+#include <AssetCore/TextureAsset.h>
 #include <AssetCore/TextureAssetFactory.h>
 #include <AssetCore/ModelImporters/GLTFImporter.h>
 #include <Core/Containers/StringConversion.h>
@@ -46,6 +48,62 @@ static bool ReadBytes(const FString& Filename, TArray<uint8>& OutBytes)
 {
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
     return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
+}
+
+static bool ReadText(const FString& Filename, FString& OutText)
+{
+    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
+    TArray<CHAR_T>          Text;
+    if (!FileHandle || !File::ReadTextFile(FileHandle.Get(), Text))
+    {
+        return false;
+    }
+
+    OutText = FString(Text.Data(), static_cast<int32>(Text.Size()) - 1);
+    return true;
+}
+
+// The text with its first From put back as To; false when From isn't in it
+static bool ReplaceFirst(FString& InOutText, const CHAR_T* From, const CHAR_T* To)
+{
+    const int32 At = InOutText.Find(From);
+    if (At == FString::InvalidIndex)
+    {
+        return false;
+    }
+
+    InOutText.Remove(At, FString(From).Length());
+    InOutText.Insert(To, At);
+    return true;
+}
+
+static bool ReadTextureData(const FString& DiskPath, FTextureAssetData& OutTexture)
+{
+    FAssetFileReader Reader;
+    TArray64<uint8>  Data;
+    FString          Error;
+    return Reader.Open(DiskPath, Error) && Reader.ReadChunk(AssetChunk::Data, Data, Error) && TextureAssets::Read(Data, OutTexture, Error);
+}
+
+static bool BuildTextureData(const FString& SourcePath, const FJsonValue& Settings, FTextureAssetData& OutTexture)
+{
+    FTextureAssetFactory     Factory;
+    TArray<FTextureBuildJob> Jobs;
+    FString                  Error;
+    Jobs.Emplace().SourcePath = SourcePath;
+    Jobs[0].Settings = Settings;
+    return Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, OutTexture, Error);
+}
+
+static bool HaveSameMips(const FTextureAssetData& A, const FTextureAssetData& B)
+{
+    bool bSame = A.Format == B.Format && A.Mips.Size() == B.Mips.Size();
+    for (int32 Index = 0; bSame && Index < A.Mips.Size(); ++Index)
+    {
+        bSame = A.Mips[Index].Data.Size() == B.Mips[Index].Data.Size() && Memory::Memcmp(A.Mips[Index].Data.Data(), B.Mips[Index].Data.Data(), A.Mips[Index].Data.Size()) == 0;
+    }
+
+    return bSame;
 }
 
 static bool WritePng(const FString& Filename)
@@ -456,6 +514,31 @@ bool GLTFImporter_Test()
             TEST_EXPECT(MaterialAssets::LoadFromFile(Content + FString(TEXT("/Lamp")) + Setting + TEXT("/Materials/Glass.dxrmaterial"), Glass, Error));
             TEST_EXPECT(IsEnumFlagSet(Glass.Info.MaterialFlags, EMaterialFlags::EnableAlpha) && !IsEnumFlagSet(Glass.Info.MaterialFlags, EMaterialFlags::Translucent) && IsNear(Glass.Info.Opacity, 0.5f));
         }
+
+        // The leaf's MASK at 0.25 under a base alpha of 0.8 tests its texture at 0.25 / 0.8, which the texture is built for: its mips and hidden
+        // colour are a standalone build's at that cutoff, not one's without (3.22e)
+        TEST_EXPECT(AssetImporter.ImportFile(Root + TEXT("/Plant/plant.gltf"), TEXT("/Project/Plant")).Error == EAssetImportError::None);
+        FTextureAssetData Imported;
+        FTextureAssetData Tested;
+        FTextureAssetData Plain;
+        FJsonValue        Settings = FJsonValue::MakeObject();
+        Settings.AddMember(TEXT("Usage"), FJsonValue(TEXT("Color")));
+        TEST_EXPECT(ReadTextureData(Content + TEXT("/Plant/Textures/leaf mask.dxrasset"), Imported) && BuildTextureData(Root + TEXT("/Plant/leaf mask.png"), Settings, Plain));
+        Settings.AddMember(TEXT("AlphaCutoff"), FJsonValue(0.25f / 0.8f));
+        TEST_EXPECT(BuildTextureData(Root + TEXT("/Plant/leaf mask.png"), Settings, Tested));
+        TEST_EXPECT(HaveSameMips(Imported, Tested) && !HaveSameMips(Imported, Plain));
+
+        // Shared with an opaque material, which shows the texels the test would hide, the texture is built as it is
+        FString Shared;
+        TEST_EXPECT(ReadText(Root + TEXT("/Plant/plant.gltf"), Shared));
+        TEST_EXPECT(ReplaceFirst(Shared, TEXT(R"("primitives": [ { "attributes": { "POSITION": 0, "NORMAL": 1, "TANGENT": 2, "TEXCOORD_0": 3 }, "indices": 4, "material": 0 } ])"),
+            TEXT(R"("primitives": [ { "attributes": { "POSITION": 0, "NORMAL": 1, "TANGENT": 2, "TEXCOORD_0": 3 }, "indices": 4, "material": 0 }, { "attributes": { "POSITION": 0, "NORMAL": 1, "TANGENT": 2, "TEXCOORD_0": 3 }, "indices": 4, "material": 1 } ])")));
+        TEST_EXPECT(ReplaceFirst(Shared, TEXT(R"("alphaMode": "MASK", "alphaCutoff": 0.25, "doubleSided": true
+            } ],)"), TEXT(R"("alphaMode": "MASK", "alphaCutoff": 0.25, "doubleSided": true
+            }, { "name": "Bark", "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } } } ],)")));
+        TEST_EXPECT(WriteText(Root + TEXT("/Plant/shared.gltf"), Shared));
+        TEST_EXPECT(AssetImporter.ImportFile(Root + TEXT("/Plant/shared.gltf"), TEXT("/Project/Shared")).Error == EAssetImportError::None);
+        TEST_EXPECT(ReadTextureData(Content + TEXT("/Shared/Textures/leaf mask.dxrasset"), Imported) && HaveSameMips(Imported, Plain));
 
         TArray<FString> Companions;
         ModelFactory->GetCompanionFiles(Root + TEXT("/Plant/plant.gltf"), Companions);

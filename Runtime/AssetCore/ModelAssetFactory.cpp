@@ -27,9 +27,6 @@ static constexpr const CHAR_T* GeometryCacheFolder = TEXT("GeometryCaches/");
 
 static constexpr EMaterialFlags ImportedMaterialFlags = EMaterialFlags::EnableHeight | EMaterialFlags::EnableAlpha | EMaterialFlags::EnableNormalMapping | EMaterialFlags::NormalMapPositiveY | EMaterialFlags::DoubleSided | EMaterialFlags::ForceForwardPass | EMaterialFlags::Translucent | EMaterialFlags::EnableRefraction;
 
-// The most of an opacity texture that may be partly transparent for the Auto blend mode to make its material a mask
-static constexpr float MaskPartialAlpha = 0.25f;
-
 // How much of a constant-topology cache's frames the weld pass keeps for the write pass, which reads the rest again
 static constexpr int64 KeptCacheFramesBudget = int64(1) << 30;
 
@@ -131,6 +128,48 @@ static bool GetTextureUsage(const FImportMaterial& Material, EMaterialTexture::T
 
     OutUsage = bOnlyRed ? ETextureUsage::Single : ETextureUsage::Mask;
     return bRouted;
+}
+
+// The alpha test a texture's opacity takes for the materials reading it: the value its channel is tested at, from 0 to 1, and whether only
+// when it comes out clean, as the Auto blend mode masks a material then
+struct FTextureAlphaTest
+{
+    float Cutoff     = 0.0f;
+    int32 Channel    = -1;
+    bool  bWhenClean = false;
+    bool  bConflict  = false;
+};
+
+// Where a material alpha-tests its opacity, as the material built below will: masked by its source, or blended by its source and masked by
+// the blend mode, always or (Auto, at an opacity factor of 1) when the texture is clean, or reading opacity from a texture of its own. The
+// test passes where the texture times the opacity factor reaches 0.5, and the factor a mask gets is scaled by 0.5 over its cutoff
+static float GetAlphaTestCutoff(const FImportMaterial& Material, const FModelImportSettings& Settings, bool& bOutWhenClean)
+{
+    const FMaterialSourceRoute& Route  = Material.Routes[EMaterialScalar::Opacity];
+    const float                 Factor = Math::Max(Material.Opacity, 1.0e-3f);
+    bOutWhenClean = false;
+    if (Material.Transmission > 0.0f || !Route.IsRouted() || Route.bInvert)
+    {
+        return 0.0f;
+    }
+
+    if (IsEnumFlagSet(Material.MaterialFlags, EMaterialFlags::EnableAlpha))
+    {
+        return Math::Min(0.5f / Factor, 1.0f);
+    }
+
+    if (Material.bAlphaBlend)
+    {
+        if (Settings.bBlendAsMask || Settings.BlendMode == EModelBlendMode::Mask)
+        {
+            return Math::Min(Settings.BlendMaskCutoff / Factor, 1.0f);
+        }
+
+        bOutWhenClean = Settings.BlendMode == EModelBlendMode::Auto && Material.Opacity >= 1.0f;
+        return bOutWhenClean ? Math::Min(Settings.BlendMaskCutoff / Factor, 1.0f) : 0.0f;
+    }
+
+    return Route.Texture != EMaterialTexture::Diffuse ? Math::Min(0.5f / Factor, 1.0f) : 0.0f;
 }
 
 // A node's mesh baked with Transform and appended to a combined mesh, its materials becoming the combined mesh's slots once each
@@ -886,6 +925,53 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         }
     }
 
+    // Each texture's alpha test, kept only when every used material reading the texture tests the same channel alike, so a texture an opaque
+    // material shows keeps its colour and mips as they are. Any slot of a material testing its opacity texture reads it alike, as the texels
+    // the test hides are hidden from the whole material
+    TArray<FTextureAlphaTest> AlphaTests;
+    AlphaTests.Resize(Scene.Textures.Size());
+    for (int32 MaterialIndex = 0; MaterialIndex < Scene.Materials.Size(); ++MaterialIndex)
+    {
+        if (!UsedMaterials[MaterialIndex])
+        {
+            continue;
+        }
+
+        const FImportMaterial&      Source     = Scene.Materials[MaterialIndex];
+        const FMaterialSourceRoute& Route      = Source.Routes[EMaterialScalar::Opacity];
+        bool                        bWhenClean = false;
+        const float                 Cutoff     = GetAlphaTestCutoff(Source, Settings, bWhenClean);
+        const int32                 Opacity    = Route.IsRouted() ? Source.Textures[Route.Texture] : -1;
+        for (int32 Slot = 0; Slot < EMaterialTexture::Count; ++Slot)
+        {
+            for (int32 Tile = -1; Tile < Source.UDIMTiles.Size(); ++Tile)
+            {
+                const int32 Index = Tile < 0 ? Source.Textures[Slot] : Source.UDIMTiles[Tile].Texture;
+                if (Index < 0 || (Tile >= 0 && Source.UDIMTiles[Tile].Slot != Slot))
+                {
+                    continue;
+                }
+
+                FTextureAlphaTest& Test    = AlphaTests[Index];
+                const bool         bTested = Cutoff > 0.0f && (Index == Opacity || (Tile >= 0 && Slot == Route.Texture));
+                if (!bTested)
+                {
+                    Test.bConflict = true;
+                }
+                else if (Test.Channel < 0)
+                {
+                    Test.Cutoff     = Cutoff;
+                    Test.Channel    = static_cast<int32>(Route.Channel);
+                    Test.bWhenClean = bWhenClean;
+                }
+                else if (Test.Channel != static_cast<int32>(Route.Channel) || Math::Abs(Test.Cutoff - Cutoff) > 1.0e-3f || Test.bWhenClean != bWhenClean)
+                {
+                    Test.bConflict = true;
+                }
+            }
+        }
+    }
+
     TArray<int32>            JobTextures;
     TArray<FTextureBuildJob> Jobs;
 
@@ -901,6 +987,14 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         TextureSettings.bSRGB         = TextureSettings.Usage == ETextureUsage::Color && !Scene.Textures[TextureIndex].bLinear;
         TextureSettings.bCompress     = Settings.bCompressTextures;
         TextureSettings.MaxResolution = Settings.MaxTextureResolution;
+
+        const FTextureAlphaTest& Test = AlphaTests[TextureIndex];
+        if (Test.Channel >= 0 && !Test.bConflict)
+        {
+            TextureSettings.AlphaCutoff           = Test.Cutoff;
+            TextureSettings.AlphaCutoffChannel    = Test.Channel;
+            TextureSettings.bAlphaCutoffWhenClean = Test.bWhenClean;
+        }
 
         FTextureBuildJob& Job = Jobs.Emplace();
         Job.SourcePath  = Scene.Textures[TextureIndex].SourcePath;
@@ -982,7 +1076,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             const FMaterialSourceRoute& Route   = Source.Routes[EMaterialScalar::Opacity];
             const int32                 Texture = Route.IsRouted() ? Source.Textures[Route.Texture] : -1;
             const float                 Partial = Texture >= 0 ? PartialAlphas[Texture] : 1.0f;
-            const bool bClean = Partial <= MaskPartialAlpha && Source.Opacity >= 1.0f;
+            const bool bClean = Partial <= FTextureAssetFactory::CleanAlphaShare && Source.Opacity >= 1.0f;
             const bool bMask  = Settings.bBlendAsMask || Settings.BlendMode == EModelBlendMode::Mask || (Settings.BlendMode == EModelBlendMode::Auto && bClean);
 
             // The alpha test passes where the opacity times its factor reaches 0.5, so a cutoff c scales the factor by 0.5 / c

@@ -1057,6 +1057,195 @@ static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, boo
     }
 }
 
+// The share of a level's texels whose Channel is neither nearly clear nor nearly solid, which tells a mask from a blend
+static float GetPartialShare(const FImageLevel& Level, int32 Channel)
+{
+    const int64 Texels  = int64(Level.Width) * Level.Height;
+    int64       Partial = 0;
+    for (int64 Texel = 0; Texel < Texels; ++Texel)
+    {
+        const float Value = Level.Colors.IsEmpty() ? Level.Pixels[Texel * 4 + Channel] / 255.0f : Level.Colors[Texel * 4 + Channel];
+        Partial += Value > 0.1f && Value < 0.9f ? 1 : 0;
+    }
+
+    return Texels > 0 ? static_cast<float>(double(Partial) / double(Texels)) : -1.0f;
+}
+
+// The share of a level's texels whose Channel, scaled by Scale and rounded as a byte, reaches Cutoff, from the channel's histogram
+static double GetCoverage(const uint64 (&Histogram)[256], uint64 Texels, int32 Cutoff, double Scale)
+{
+    uint64 Passing = 0;
+    for (int32 Value = 0; Value < 256; ++Value)
+    {
+        Passing += Math::Min(Value * Scale + 0.5, 255.0) >= Cutoff ? Histogram[Value] : 0;
+    }
+
+    return Texels > 0 ? double(Passing) / double(Texels) : 0.0;
+}
+
+static void BuildHistogram(const FImageLevel& Level, int32 Channel, uint64 (&OutHistogram)[256])
+{
+    for (uint64& Count : OutHistogram)
+    {
+        Count = 0;
+    }
+
+    for (int64 Texel = Channel; Texel < Level.Pixels.Size(); Texel += 4)
+    {
+        ++OutHistogram[Level.Pixels[Texel]];
+    }
+}
+
+// Each mip's channel scaled so the share of texels reaching the cutoff matches the top level's, after Castano's coverage-preserving mips:
+// averaging thins an alpha-tested leaf mip by mip, as more of each texel is a mix of leaf and gap
+static void KeepAlphaCoverage(TArray<FImageLevel>& InOutLevels, int32 TopLevel, int32 Channel, int32 Cutoff)
+{
+    static constexpr int32  SearchSteps = 24;
+    static constexpr double MaxScale    = 64.0;
+
+    uint64 Histogram[256];
+    BuildHistogram(InOutLevels[TopLevel], Channel, Histogram);
+    const double Target = GetCoverage(Histogram, uint64(InOutLevels[TopLevel].Pixels.Size() / 4), Cutoff, 1.0);
+    for (int32 Index = TopLevel + 1; Index < InOutLevels.Size(); ++Index)
+    {
+        FImageLevel& Level  = InOutLevels[Index];
+        const uint64 Texels = uint64(Level.Pixels.Size() / 4);
+        BuildHistogram(Level, Channel, Histogram);
+
+        // The coverage only grows with the scale, so the scale closest to the target is found by halving
+        double Low = 0.0, High = MaxScale;
+        for (int32 Step = 0; Step < SearchSteps; ++Step)
+        {
+            const double Middle = (Low + High) * 0.5;
+            (GetCoverage(Histogram, Texels, Cutoff, Middle) < Target ? Low : High) = Middle;
+        }
+
+        const double Scale = Math::Abs(GetCoverage(Histogram, Texels, Cutoff, Low) - Target) < Math::Abs(GetCoverage(Histogram, Texels, Cutoff, High) - Target) ? Low : High;
+        for (int64 Texel = Channel; Texel < Level.Pixels.Size(); Texel += 4)
+        {
+            Level.Pixels[Texel] = static_cast<uint8>(Math::Min(Level.Pixels[Texel] * Scale + 0.5, 255.0));
+        }
+    }
+}
+
+// The colour of texels whose alpha is below the cutoff filled from those that pass, by pushing their average down a pyramid of halved
+// levels and pulling it back up into the gaps, so the nearest passing colours fill each one; alpha is left as it is
+static void FillHiddenColor(FImageLevel& InOutLevel, int32 Cutoff)
+{
+    struct FPyramidLevel
+    {
+        int32           Width  = 0;
+        int32           Height = 0;
+        TArray64<float> Sums;
+        TArray64<float> Weights;
+    };
+
+    TArray<FPyramidLevel> Pyramid;
+    FPyramidLevel&        Base   = Pyramid.Emplace();
+    const int64           Texels = int64(InOutLevel.Width) * InOutLevel.Height;
+    Base.Width  = InOutLevel.Width;
+    Base.Height = InOutLevel.Height;
+    Base.Sums.Resize(Texels * 3);
+    Base.Weights.Resize(Texels);
+
+    int64 Passing = 0;
+    for (int64 Texel = 0; Texel < Texels; ++Texel)
+    {
+        const bool bPasses = InOutLevel.Pixels[Texel * 4 + 3] >= Cutoff;
+        Base.Weights[Texel] = bPasses ? 1.0f : 0.0f;
+        for (int32 Channel = 0; Channel < 3; ++Channel)
+        {
+            Base.Sums[Texel * 3 + Channel] = bPasses ? static_cast<float>(InOutLevel.Pixels[Texel * 4 + Channel]) : 0.0f;
+        }
+
+        Passing += bPasses ? 1 : 0;
+    }
+
+    if (Passing == 0 || Passing == Texels)
+    {
+        return;
+    }
+
+    // Push: each level's texel sums the four below it, a level of odd size taking its last row and column into its last texels
+    while (Pyramid.Last().Width > 1 || Pyramid.Last().Height > 1)
+    {
+        const FPyramidLevel& Below = Pyramid.Last();
+        FPyramidLevel        Above;
+        Above.Width  = (Below.Width + 1) / 2;
+        Above.Height = (Below.Height + 1) / 2;
+        Above.Sums.Resize(int64(Above.Width) * Above.Height * 3);
+        Above.Weights.Resize(int64(Above.Width) * Above.Height);
+        for (int32 Y = 0; Y < Above.Height; ++Y)
+        {
+            for (int32 X = 0; X < Above.Width; ++X)
+            {
+                const int64 At = int64(Y) * Above.Width + X;
+                float Sums[3] = { 0.0f, 0.0f, 0.0f };
+                float Weight  = 0.0f;
+                for (int32 Row = Y * 2; Row < Math::Min(Y * 2 + 2, Below.Height); ++Row)
+                {
+                    for (int32 Column = X * 2; Column < Math::Min(X * 2 + 2, Below.Width); ++Column)
+                    {
+                        const int64 From = int64(Row) * Below.Width + Column;
+                        Weight += Below.Weights[From];
+                        for (int32 Channel = 0; Channel < 3; ++Channel)
+                        {
+                            Sums[Channel] += Below.Sums[From * 3 + Channel];
+                        }
+                    }
+                }
+
+                Above.Weights[At] = Weight;
+                for (int32 Channel = 0; Channel < 3; ++Channel)
+                {
+                    Above.Sums[At * 3 + Channel] = Sums[Channel];
+                }
+            }
+        }
+
+        Pyramid.Add(::Move(Above));
+    }
+
+    // Pull: a texel with nothing passing under it takes its parent's average, which by then is filled
+    for (int32 Index = Pyramid.Size() - 2; Index >= 0; --Index)
+    {
+        FPyramidLevel&       Level  = Pyramid[Index];
+        const FPyramidLevel& Parent = Pyramid[Index + 1];
+        for (int32 Y = 0; Y < Level.Height; ++Y)
+        {
+            for (int32 X = 0; X < Level.Width; ++X)
+            {
+                const int64 At = int64(Y) * Level.Width + X;
+                if (Level.Weights[At] > 0.0f)
+                {
+                    continue;
+                }
+
+                const int64 From = int64(Y / 2) * Parent.Width + X / 2;
+                for (int32 Channel = 0; Channel < 3; ++Channel)
+                {
+                    Level.Sums[At * 3 + Channel] = Parent.Sums[From * 3 + Channel] / Parent.Weights[From];
+                }
+
+                Level.Weights[At] = 1.0f;
+            }
+        }
+    }
+
+    // The base level, which growing the pyramid moved
+    const FPyramidLevel& Filled = Pyramid[0];
+    for (int64 Texel = 0; Texel < Texels; ++Texel)
+    {
+        if (InOutLevel.Pixels[Texel * 4 + 3] < Cutoff)
+        {
+            for (int32 Channel = 0; Channel < 3; ++Channel)
+            {
+                InOutLevel.Pixels[Texel * 4 + Channel] = static_cast<uint8>(Math::Min(Filled.Sums[Texel * 3 + Channel] + 0.5f, 255.0f));
+            }
+        }
+    }
+}
+
 // A colour or mask mip from the level above, as DownsamplePixels makes it but with lookups rather than a division and powf per channel
 static void DownsampleColorPixels(const FImageLevel& Source, bool bSRGB, FImageLevel& OutLevel)
 {
@@ -2037,16 +2226,15 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     // How much of the channel an opacity reads is neither nearly clear nor nearly solid, for a model telling a mask from a blend
     if (Job.AlphaChannel >= 0 && Job.AlphaChannel < 4 && !bKeepBlocks && !Levels.IsEmpty())
     {
-        const FImageLevel& Level   = Levels[0];
-        const int64        Texels  = int64(Level.Width) * Level.Height;
-        int64              Partial = 0;
-        for (int64 Texel = 0; Texel < Texels; ++Texel)
-        {
-            const float Value = Level.Colors.IsEmpty() ? Level.Pixels[Texel * 4 + Job.AlphaChannel] / 255.0f : Level.Colors[Texel * 4 + Job.AlphaChannel];
-            Partial += Value > 0.1f && Value < 0.9f ? 1 : 0;
-        }
+        Job.PartialAlpha = GetPartialShare(Levels[0], Job.AlphaChannel);
+    }
 
-        Job.PartialAlpha = Texels > 0 ? static_cast<float>(double(Partial) / double(Texels)) : -1.0f;
+    // An alpha-tested texture, when asked only for a clean channel only if it is one, as the material it's built for is then masked
+    const int32 CutoffByte = Math::Clamp(static_cast<int32>(Math::Ceil(Settings.AlphaCutoff * 255.0f - 1.0e-3f)), 1, 255);
+    bool        bAlphaTest = Settings.AlphaCutoff > 0.0f && !bKeepBlocks && !Levels.IsEmpty() && !Levels[0].Pixels.IsEmpty();
+    if (bAlphaTest && Settings.bAlphaCutoffWhenClean)
+    {
+        bAlphaTest = GetPartialShare(Levels[0], Settings.AlphaCutoffChannel) <= FTextureAssetFactory::CleanAlphaShare;
     }
 
     // DXT5nm without a FourCC saying so has X moved from alpha into red, as a swizzled FourCC's layout has already been undone
@@ -2072,6 +2260,12 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         {
             RebuildNormalZ(Level);
         }
+    }
+
+    // Its hidden colour filled before the mips average it in, when what's tested is its own alpha
+    if (bAlphaTest && Settings.AlphaCutoffChannel == 3)
+    {
+        FillHiddenColor(Levels[0], CutoffByte);
     }
 
     FileBytes.Clear(true);
@@ -2123,6 +2317,11 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         Levels.Pop(Levels.Size() - FirstLevel);
         Levels.Add(::Move(Resized));
         MakeMips();
+    }
+
+    if (bAlphaTest)
+    {
+        KeepAlphaCoverage(Levels, FirstLevel, Settings.AlphaCutoffChannel, CutoffByte);
     }
 
     int32 ThumbnailLevel = FirstLevel;
@@ -2378,6 +2577,35 @@ bool FTextureAssetFactory::ReadSettings(const FJsonValue& Value, ETextureUsage D
         Settings.Frame = static_cast<int32>(Number);
     }
 
+    if (const FJsonValue* AlphaCutoff = Value.IsObject() ? Value.Find(TEXT("AlphaCutoff")) : nullptr)
+    {
+        double Cutoff = 0.0;
+        if (!AlphaCutoff->TryGetDouble(Cutoff) || Cutoff < 0.0 || Cutoff > 1.0)
+        {
+            OutError = FString(TEXT("AlphaCutoff isn't a value from 0 to 1, 0 when it isn't alpha-tested"));
+            return false;
+        }
+
+        Settings.AlphaCutoff = static_cast<float>(Cutoff);
+    }
+
+    if (const FJsonValue* Channel = Value.IsObject() ? Value.Find(TEXT("AlphaCutoffChannel")) : nullptr)
+    {
+        int64 Number = 0;
+        if (!Channel->TryGetInt64(Number) || Number < 0 || Number > 3)
+        {
+            OutError = FString(TEXT("AlphaCutoffChannel isn't a channel from 0 to 3"));
+            return false;
+        }
+
+        Settings.AlphaCutoffChannel = static_cast<int32>(Number);
+    }
+
+    if (!ReadBool(Value, TEXT("AlphaCutoffWhenClean"), Settings.bAlphaCutoffWhenClean, OutError))
+    {
+        return false;
+    }
+
     if (Settings.Usage != ETextureUsage::Color && Settings.Usage != ETextureUsage::Mask)
     {
         Settings.bSRGB = false;
@@ -2415,6 +2643,14 @@ FJsonValue FTextureAssetFactory::WriteSettings(const FTextureImportSettings& Set
     if (Settings.Frame != 0)
     {
         Value.AddMember(TEXT("Frame"), FJsonValue(Settings.Frame));
+    }
+
+    // Written only for an alpha-tested texture, likewise
+    if (Settings.AlphaCutoff > 0.0f)
+    {
+        Value.AddMember(TEXT("AlphaCutoff"), FJsonValue(Settings.AlphaCutoff));
+        Value.AddMember(TEXT("AlphaCutoffChannel"), FJsonValue(Settings.AlphaCutoffChannel));
+        Value.AddMember(TEXT("AlphaCutoffWhenClean"), FJsonValue(Settings.bAlphaCutoffWhenClean));
     }
 
     return Value;
