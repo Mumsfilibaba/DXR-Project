@@ -3,6 +3,7 @@
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Templates/NumericLimits.h"
+#include "SourceFormats/Exif.h"
 #include "SourceFormats/JPEG.h"
 
 #if PLATFORM_SUPPORT_AVX2_INTRIN
@@ -129,56 +130,6 @@ static constexpr FQeState QeStates[114] =
 static uint16 ReadBigEndian16(const uint8* Bytes)
 {
     return static_cast<uint16>((uint32(Bytes[0]) << 8) | uint32(Bytes[1]));
-}
-
-static uint32 ReadExifInteger(const uint8* Bytes, int32 Size, bool bBigEndian)
-{
-    uint32 Value = 0;
-    for (int32 Index = 0; Index < Size; ++Index)
-    {
-        Value |= uint32(Bytes[bBigEndian ? Index : Size - 1 - Index]) << ((Size - 1 - Index) * 8);
-    }
-
-    return Value;
-}
-
-// The orientation tag in an Exif block's first IFD, 1 to 8, or 0 without a valid one
-static uint16 ReadExifOrientation(const TArray<uint8>& Exif)
-{
-    static constexpr uint16 TagOrientation = 0x0112;
-    static constexpr uint16 TypeShort      = 3;
-
-    const int64 Size = Exif.Size();
-    if (Size < 8 || !((Exif[0] == 'I' && Exif[1] == 'I') || (Exif[0] == 'M' && Exif[1] == 'M')))
-    {
-        return 0;
-    }
-
-    const bool   bBigEndian = Exif[0] == 'M';
-    const uint32 IFDOffset  = ReadExifInteger(Exif.Data() + 4, 4, bBigEndian);
-    if (uint64(IFDOffset) + 2 > uint64(Size))
-    {
-        return 0;
-    }
-
-    const uint32 NumEntries = ReadExifInteger(Exif.Data() + IFDOffset, 2, bBigEndian);
-    for (uint32 Entry = 0; Entry < NumEntries; ++Entry)
-    {
-        const uint64 At = uint64(IFDOffset) + 2 + uint64(Entry) * 12;
-        if (At + 12 > uint64(Size))
-        {
-            break;
-        }
-
-        const uint8* Field = Exif.Data() + At;
-        if (ReadExifInteger(Field, 2, bBigEndian) == TagOrientation && ReadExifInteger(Field + 2, 2, bBigEndian) == TypeShort)
-        {
-            const uint32 Orientation = ReadExifInteger(Field + 8, 2, bBigEndian);
-            return Orientation >= 1 && Orientation <= 8 ? static_cast<uint16>(Orientation) : 0;
-        }
-    }
-
-    return 0;
 }
 
 // A Huffman table: a lookup of the codes up to HuffmanLookupBits long by the bits that start them, and the largest code of each length
@@ -1150,7 +1101,7 @@ void FJPEGDecoder::ReadApplication(uint8 Marker, const uint8* Segment, int32 Len
     else if (Marker == MarkerAPP1 && Length >= 6 && Memory::Memcmp(Segment, "Exif\0", 5) == 0 && Image.Exif.IsEmpty())
     {
         Image.Exif.Reset(Segment + 6, Length - 6);
-        Image.Orientation = ReadExifOrientation(Image.Exif);
+        Image.Orientation = Exif::ReadOrientation(Image.Exif.Data(), static_cast<uint64>(Image.Exif.Size()));
     }
     else if (Marker == MarkerAPP2 && Length >= 14 && Memory::Memcmp(Segment, "ICC_PROFILE\0", 12) == 0)
     {

@@ -5,6 +5,7 @@
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Templates/NumericLimits.h"
 #include "SourceFormats/Compression.h"
+#include "SourceFormats/Exif.h"
 #include "SourceFormats/PNG.h"
 
 static constexpr uint8 Signature[8] = { 137, 80, 78, 71, 13, 10, 26, 10 };
@@ -678,6 +679,7 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
             case ChunkEXIF:
             {
                 OutImage.Exif.Reset(Chunk, static_cast<int32>(Length));
+                OutImage.Orientation = Exif::ReadOrientation(Chunk, Length);
                 break;
             }
 

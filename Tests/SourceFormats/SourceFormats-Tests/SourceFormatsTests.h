@@ -30,3 +30,4 @@ bool AlembicSchemas_Test();
 bool AlembicSurfaces_Test();
 bool AlembicMaterials_Test();
 bool OpenVDB_Test();
+bool ColorMetadata_Test();

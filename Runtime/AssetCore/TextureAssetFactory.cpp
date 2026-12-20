@@ -15,7 +15,9 @@
 #include "SourceFormats/DDS.h"
 #include "SourceFormats/OpenEXR.h"
 #include "SourceFormats/BMP.h"
+#include "SourceFormats/Exif.h"
 #include "SourceFormats/GIF.h"
+#include "SourceFormats/ICC.h"
 #include "SourceFormats/JPEG.h"
 #include "SourceFormats/PIC.h"
 #include "SourceFormats/PNG.h"
@@ -1262,6 +1264,85 @@ static bool HasMipSizes(const TArray<FTextureMip>& Mips, const TArray<FTextureMi
     return true;
 }
 
+// What a file says about its colours that the import doesn't apply: an ICC profile other than sRGB, for colour samples only, as a normal
+// map's or a mask's bytes are data whatever profile an editor embedded
+static void AddICCWarning(const TArray<uint8>& Profile, bool bColorSamples, FTextureBuildJob& Job)
+{
+    if (Profile.IsEmpty() || !bColorSamples)
+    {
+        return;
+    }
+
+    FICCProfile Info;
+    FString     Error;
+    if (!ICC::Read(Profile.Data(), static_cast<uint64>(Profile.Size()), Info, Error))
+    {
+        Job.Warnings.Add(FString::Printf(TEXT("'%s' has an ICC profile that can't be read (%s), so its colours are taken as sRGB"), *Job.SourcePath, *Error));
+    }
+    else if (!ICC::IsSRGB(Info))
+    {
+        const FString Name = Info.Description.IsEmpty() ? FString(TEXT("without a description")) : FString::Printf(TEXT("'%s'"), *Info.Description);
+        Job.Warnings.Add(FString::Printf(TEXT("'%s' has an ICC profile, %s, that isn't applied, so its colours are taken as sRGB"), *Job.SourcePath, *Name));
+    }
+}
+
+// An Exif orientation other than as stored isn't applied: a model's UVs are laid out on the stored image, as DCC tools show it
+static void AddOrientationWarning(uint16 Orientation, FTextureBuildJob& Job)
+{
+    if (Orientation > 1)
+    {
+        Job.Warnings.Add(FString::Printf(TEXT("'%s' says in its Exif to be shown %s, which isn't applied: it's imported as stored"), *Job.SourcePath,
+            Exif::DescribeOrientation(Orientation)));
+    }
+}
+
+// A PNG's sRGB chunk says all there is; without it an ICC profile overrides gAMA and cHRM, as the PNG specification orders them, and
+// gAMA is checked against the curve the texture is read with
+static void AddPNGColorWarnings(const FPNGImage& Image, bool bColorSamples, bool bReadAsSRGB, FTextureBuildJob& Job)
+{
+    static constexpr float SRGBGamma          = 1.0f / 2.2f;
+    static constexpr float GammaTolerance     = 0.01f;
+    static constexpr float PrimariesTolerance = 0.01f;
+
+    AddOrientationWarning(Image.Orientation, Job);
+    if (!bColorSamples || Image.SRGBIntent.HasValue())
+    {
+        return;
+    }
+
+    if (!Image.ICCProfile.IsEmpty())
+    {
+        AddICCWarning(Image.ICCProfile, bColorSamples, Job);
+        return;
+    }
+
+    if (Image.Gamma.HasValue())
+    {
+        const float Gamma    = Image.Gamma.GetValue();
+        const float Expected = bReadAsSRGB ? SRGBGamma : 1.0f;
+        if (Math::Abs(Gamma - Expected) > GammaTolerance)
+        {
+            Job.Warnings.Add(FString::Printf(TEXT("'%s' says in its gAMA chunk it was encoded with gamma %.5f, which isn't applied: it's read as %s"), *Job.SourcePath,
+                Gamma, bReadAsSRGB ? TEXT("sRGB") : TEXT("linear")));
+        }
+    }
+
+    if (Image.Chromaticities.HasValue())
+    {
+        const FPNGChromaticities& Chromaticities = Image.Chromaticities.GetValue();
+        const float Found[8]    = { Chromaticities.RedX, Chromaticities.RedY, Chromaticities.GreenX, Chromaticities.GreenY, Chromaticities.BlueX, Chromaticities.BlueY, Chromaticities.WhiteX, Chromaticities.WhiteY };
+        const float Expected[8] = { 0.64f, 0.33f, 0.30f, 0.60f, 0.15f, 0.06f, 0.3127f, 0.3290f };
+        for (int32 Index = 0; Index < 8; ++Index)
+        {
+            if (Math::Abs(Found[Index] - Expected[Index]) > PrimariesTolerance)
+            {
+                Job.Warnings.Add(FString::Printf(TEXT("'%s' names primaries or a white point other than sRGB's in its cHRM chunk, which aren't converted"), *Job.SourcePath));
+                break;
+            }
+        }
+    }
+}
+
 static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAssetData& OutTexture, bool& bOutCompress)
 {
     TRACE_SCOPE(TEXT("Texture: build"));
@@ -1564,6 +1645,10 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     const bool          bRedGreen = bEXR || (bDDS && !(DDSFile.Format == 0 && DDSFile.Masks.Kind == EDDSMaskKind::Luminance));
     const bool          bFloat    = Settings.Usage == ETextureUsage::HDR;
     TArray<FImageLevel> Levels;
+
+    // What a file says of its colours concerns textures of colour, read through the sRGB curve when an LDR image becomes HDR
+    const bool bColorSamples = Settings.Usage == ETextureUsage::Color || Settings.Usage == ETextureUsage::HDR;
+    const bool bReadAsSRGB   = Settings.Usage == ETextureUsage::HDR || Settings.bSRGB;
     bool                bDecoded = true;
     if (bKeepBlocks)
     {
@@ -1593,9 +1678,14 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     else if (bTIFF)
     {
         bDecoded = TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, TIFFImage, Job.Error);
-        if (bDecoded && !TIFFImage.Warning.IsEmpty())
+        if (bDecoded)
         {
-            LOG_WARNING("[FTextureAssetFactory]: '%s': %s", *Job.SourcePath, *TIFFImage.Warning);
+            if (!TIFFImage.Warning.IsEmpty())
+            {
+                Job.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Job.SourcePath, *TIFFImage.Warning));
+            }
+
+            AddICCWarning(TIFFImage.ICCProfile, bColorSamples, Job);
         }
 
         ConvertTIFFImage(::Move(TIFFImage), bFloat, Levels.Emplace());
@@ -1636,6 +1726,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         Job.SourceBytes.Clear(true);
         if (bDecoded)
         {
+            AddPNGColorWarnings(PNGImage, bColorSamples, bReadAsSRGB, Job);
             ConvertPNGImage(::Move(PNGImage), bFloat, Levels.Emplace());
         }
     }
@@ -1651,6 +1742,8 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
                 Job.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Job.SourcePath, *Warning));
             }
 
+            AddOrientationWarning(JPEGImage.Orientation, Job);
+            AddICCWarning(JPEGImage.ICCProfile, bColorSamples, Job);
             ConvertJPEGImage(::Move(JPEGImage), bFloat, Levels.Emplace());
         }
     }
@@ -1666,6 +1759,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
                 Job.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Job.SourcePath, *Warning));
             }
 
+            AddICCWarning(BMPImage.ICCProfile, bColorSamples, Job);
             ConvertRGBA8(::Move(BMPImage.Pixels), BMPImage.Width, BMPImage.Height, bFloat, Levels.Emplace());
         }
     }
@@ -1681,6 +1775,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
                 Job.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Job.SourcePath, *Warning));
             }
 
+            AddICCWarning(PSDImage.ICCProfile, bColorSamples, Job);
             ConvertDecodedImage(::Move(PSDImage.Pixels), ::Move(PSDImage.Samples), ::Move(PSDImage.Colors), PSDImage.Width, PSDImage.Height, bFloat, Levels.Emplace());
         }
     }

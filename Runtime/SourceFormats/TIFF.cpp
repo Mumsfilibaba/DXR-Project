@@ -39,6 +39,7 @@ static constexpr uint16 TagInkSet              = 332;
 static constexpr uint16 TagExtraSamples        = 338;
 static constexpr uint16 TagSampleFormat        = 339;
 static constexpr uint16 TagJPEGTables          = 347;
+static constexpr uint16 TagICCProfile          = 34675;
 
 static constexpr uint32 CompressionNone        = 1;
 static constexpr uint32 CompressionLZW         = 5;
@@ -124,6 +125,8 @@ struct FTIFFPage
     TArray<uint64> ColorMap;
     uint64         TablesOffset    = 0;
     uint64         TablesSize      = 0;
+    uint64         ICCOffset       = 0;
+    uint64         ICCSize         = 0;
     TArray<uint64> Offsets;
     TArray<uint64> ByteCounts;
 
@@ -374,6 +377,12 @@ static bool ReadPage(const FTIFFFile& File, const TArray<FTIFFField>& Fields, FT
     {
         OutPage.TablesOffset = Tables->Offset;
         OutPage.TablesSize   = Tables->Count;
+    }
+
+    if (const FTIFFField* Profile = FindField(Fields, TagICCProfile); Profile && GetTypeSize(Profile->Type) == 1 && Profile->Count <= uint64(TNumericLimits<int32>::Max()))
+    {
+        OutPage.ICCOffset = Profile->Offset;
+        OutPage.ICCSize   = Profile->Count;
     }
 
     if (const FTIFFField* Extra = FindField(Fields, TagExtraSamples))
@@ -1119,6 +1128,7 @@ bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutIma
     OutImage.bDeep       = !IsByteSamples(Page);
     OutImage.bHDR        = Page.SampleFormat == SampleFormatFloat;
     OutImage.Warning     = Page.Color == ETIFFColor::CMYK ? FString(TEXT("its CMYK was converted to RGB without colour management")) : FString();
+    OutImage.ICCProfile.Reset(File.Data + Page.ICCOffset, static_cast<int32>(Page.ICCSize));
     if (!bDecode)
     {
         return true;

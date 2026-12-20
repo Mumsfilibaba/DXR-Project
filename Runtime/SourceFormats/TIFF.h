@@ -24,6 +24,9 @@ struct FTIFFImage
 
     /** @brief What was converted in a way the file may not mean, such as CMYK without colour management; empty when nothing was */
     FString Warning;
+
+    /** @brief The ICC profile its InterColorProfile tag holds, empty without one */
+    TArray<uint8> ICCProfile;
 };
 
 struct SOURCEFORMATS_API TIFF

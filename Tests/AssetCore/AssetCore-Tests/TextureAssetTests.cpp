@@ -366,6 +366,100 @@ static TArray<uint8> MakeGradient(int32 Width, int32 Height)
     return Pixels;
 }
 
+// A version 2 ICC profile of a header and one desc tag, as the colour warnings read it
+static TArray<uint8> MakeICCProfile(const char* ColorSpace, const char* Description)
+{
+    const uint32  Length = static_cast<uint32>(std::strlen(Description)) + 1;
+    TArray<uint8> Profile;
+    Profile.Resize(144);
+    Memory::Memzero(Profile.Data(), 144);
+    const auto WriteBig = [&Profile](int32 Offset, uint32 Value)
+    {
+        for (int32 Index = 0; Index < 4; ++Index)
+        {
+            Profile[Offset + Index] = static_cast<uint8>(Value >> (24 - Index * 8));
+        }
+    };
+
+    Profile[8] = 2;
+    Memory::Memcpy(&Profile[16], ColorSpace, 4);
+    Memory::Memcpy(&Profile[36], "acsp", 4);
+    WriteBig(128, 1);
+    Memory::Memcpy(&Profile[132], "desc", 4);
+    WriteBig(136, 144);
+    WriteBig(140, 12 + Length);
+    Profile.Resize(144 + 12 + Length);
+    Memory::Memzero(&Profile[144], 12 + Length);
+    Memory::Memcpy(&Profile[144], "desc", 4);
+    WriteBig(152, Length);
+    Memory::Memcpy(&Profile[156], Description, Length - 1);
+    WriteBig(0, static_cast<uint32>(Profile.Size()));
+    return Profile;
+}
+
+// A little-endian Exif block whose first IFD holds the orientation alone
+static TArray<uint8> MakeExifOrientation(uint16 Orientation)
+{
+    const uint8 Bytes[26] = { 'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, static_cast<uint8>(Orientation), 0, 0, 0, 0, 0, 0, 0 };
+    TArray<uint8> Block;
+    Block.Append(Bytes, 26);
+    return Block;
+}
+
+// A JPEG's bytes with a marker segment, its header and payload, put straight after SOI
+static TArray<uint8> InsertJPEGSegment(const TArray<uint8>& JPEG, uint8 Marker, const char* Header, int32 HeaderSize, const TArray<uint8>& Payload)
+{
+    const int32   Length = 2 + HeaderSize + Payload.Size();
+    TArray<uint8> Bytes;
+    Bytes.Append(JPEG.Data(), 2);
+    Bytes.Add(0xFF);
+    Bytes.Add(Marker);
+    Bytes.Add(static_cast<uint8>(Length >> 8));
+    Bytes.Add(static_cast<uint8>(Length));
+    Bytes.Append(reinterpret_cast<const uint8*>(Header), HeaderSize);
+    Bytes.Append(Payload);
+    Bytes.Append(JPEG.Data() + 2, JPEG.Size() - 2);
+    return Bytes;
+}
+
+// A PNG's bytes with a chunk put straight after IHDR, which ends 33 bytes in
+static TArray<uint8> InsertPNGChunk(const TArray<uint8>& PNG, const char* Type, const TArray<uint8>& Data)
+{
+    TArray<uint8> Chunk;
+    for (int32 Shift = 24; Shift >= 0; Shift -= 8)
+    {
+        Chunk.Add(static_cast<uint8>(uint32(Data.Size()) >> Shift));
+    }
+
+    Chunk.Append(reinterpret_cast<const uint8*>(Type), 4);
+    Chunk.Append(Data);
+    const uint32 Sum = CRC32::Generate(Chunk.Data() + 4, static_cast<uint64>(Chunk.Size() - 4));
+    for (int32 Shift = 24; Shift >= 0; Shift -= 8)
+    {
+        Chunk.Add(static_cast<uint8>(Sum >> Shift));
+    }
+
+    TArray<uint8> Bytes;
+    Bytes.Append(PNG.Data(), 33);
+    Bytes.Append(Chunk);
+    Bytes.Append(PNG.Data() + 33, PNG.Size() - 33);
+    return Bytes;
+}
+
+static TArray<FString> BuildWarnings(const FTextureAssetFactory& Factory, const FString& SourcePath, const FJsonValue& Settings)
+{
+    TArray<FTextureBuildJob> Jobs;
+    Jobs.Emplace().SourcePath = SourcePath;
+    Jobs[0].Settings = Settings;
+    Factory.BuildTextures(Jobs);
+    return Jobs[0].Error.IsEmpty() ? Jobs[0].Warnings : TArray<FString>({ FString(TEXT("ERROR ")) + Jobs[0].Error });
+}
+
+static bool HasWarning(const TArray<FString>& Warnings, const CHAR_T* First, const CHAR_T* Second)
+{
+    return Warnings.ContainsWithPredicate([First, Second](const FString& Warning) { return Warning.Contains(First) && Warning.Contains(Second); });
+}
+
 static bool ReadTextureAsset(const FString& DiskPath, FTextureAssetData& OutTexture, FAssetMetadata& OutMetadata, TArray<uint8>& OutThumbnail)
 {
     FAssetFileReader Reader;
@@ -995,6 +1089,76 @@ bool TextureAsset_Test()
 
         Settings.AddMember(TEXT("Frame"), FJsonValue(9));
         TEST_EXPECT(!BuildOne(Factory, Source, Settings, Texture, &Error) && Error.Contains(TEXT("animated_disposal.gif")) && Error.Contains(TEXT("frame 9")));
+    }
+
+    TEST_SECTION(TEXT("A colour texture warns of an ICC profile other than sRGB, a PNG's gAMA against the curve it's read with and its cHRM, and any texture of an Exif orientation; none is applied (3.22a)"));
+    {
+        FTextureAssetFactory Factory;
+        const FString        Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/JPEG/");
+        TArray64<uint8> Original;
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Fixtures + TEXT("baseline_4x2.jpg"));
+            TEST_EXPECT(Handle && File::ReadFile(Handle.Get(), Original));
+        }
+
+        TArray<uint8> JPEG;
+        JPEG.Append(Original.Data(), static_cast<int32>(Original.Size()));
+        const TArray<uint8> Turned  = InsertJPEGSegment(JPEG, 0xE1, "Exif\0\0", 6, MakeExifOrientation(6));
+        const TArray<uint8> Adobe   = InsertJPEGSegment(Turned, 0xE2, "ICC_PROFILE\0\1\1", 14, MakeICCProfile("RGB ", "Adobe RGB (1998)"));
+        const TArray<uint8> SRGB    = InsertJPEGSegment(JPEG, 0xE2, "ICC_PROFILE\0\1\1", 14, MakeICCProfile("RGB ", "sRGB IEC61966-2.1"));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Adobe.jpg"), Adobe) && WriteBytes(Sources + TEXT("/SRGB.jpg"), SRGB));
+
+        const FJsonValue Color  = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color")));
+        const FJsonValue Normal = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Normal")));
+        TArray<FString>  Warnings = BuildWarnings(Factory, Sources + TEXT("/Adobe.jpg"), Color);
+        TEST_EXPECT(Warnings.Size() == 2 && HasWarning(Warnings, TEXT("Adobe.jpg"), TEXT("'Adobe RGB (1998)'")) && HasWarning(Warnings, TEXT("Exif"), TEXT("turned 90 degrees clockwise")));
+        Warnings = BuildWarnings(Factory, Sources + TEXT("/Adobe.jpg"), Normal);
+        TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("Adobe.jpg"), TEXT("turned 90 degrees clockwise")));
+        TEST_EXPECT(BuildWarnings(Factory, Sources + TEXT("/SRGB.jpg"), Color).IsEmpty());
+
+        // PngSuite's gamma 2.5 and 1.0 images: 1.0 is what a linear read expects, 0.45455 what an sRGB one does
+        const FString Suite = Paths::GetEngineDir() + TEXT("/Tests/AssetCore/AssetCore-Tests/Fixtures/Corpus/Images/PngSuite/");
+        Warnings = BuildWarnings(Factory, Suite + TEXT("g25n2c08.png"), Color);
+        TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("gAMA"), TEXT("2.50000")) && HasWarning(Warnings, TEXT("g25n2c08.png"), TEXT("read as sRGB")));
+        Warnings = BuildWarnings(Factory, Suite + TEXT("tp0n2c08.png"), Color);
+        TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("gAMA"), TEXT("1.00000")));
+        FJsonValue Linear = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color")));
+        Linear.AddMember(TEXT("SRGB"), FJsonValue(false));
+        TEST_EXPECT(BuildWarnings(Factory, Suite + TEXT("tp0n2c08.png"), Linear).IsEmpty());
+        TEST_EXPECT(BuildWarnings(Factory, Suite + TEXT("g25n2c08.png"), Normal).IsEmpty());
+
+        // A PNG of our own with chunks put in: cHRM of Adobe RGB's primaries warns, an sRGB chunk silences gAMA, eXIf's orientation warns
+        TArray<uint8> Pixels;
+        Pixels.Resize(4 * 4 * 4);
+        Memory::Memset(Pixels.Data(), 0x80, Pixels.Size());
+        FPngWriter    Writer;
+        TArray<uint8> PNG;
+        TEST_EXPECT(Writer.Encode(FImageView(Pixels.Data(), 4, 4), PNG));
+        const uint32  AdobePrimaries[8] = { 31270, 32900, 64000, 33000, 21000, 71000, 15000, 6000 };
+        TArray<uint8> Chromaticities;
+        for (uint32 Value : AdobePrimaries)
+        {
+            for (int32 Shift = 24; Shift >= 0; Shift -= 8)
+            {
+                Chromaticities.Add(static_cast<uint8>(Value >> Shift));
+            }
+        }
+
+        const TArray<uint8> LinearGamma = { 0, 1, 0x86, 0xA0 };
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Primaries.png"), InsertPNGChunk(PNG, "cHRM", Chromaticities)));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Intent.png"), InsertPNGChunk(InsertPNGChunk(PNG, "gAMA", LinearGamma), "sRGB", { 0 })));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Mirrored.png"), InsertPNGChunk(PNG, "eXIf", MakeExifOrientation(2))));
+        Warnings = BuildWarnings(Factory, Sources + TEXT("/Primaries.png"), Color);
+        TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("Primaries.png"), TEXT("cHRM")));
+        TEST_EXPECT(BuildWarnings(Factory, Sources + TEXT("/Intent.png"), Color).IsEmpty());
+        Warnings = BuildWarnings(Factory, Sources + TEXT("/Mirrored.png"), Normal);
+        TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("Mirrored.png"), TEXT("mirrored left to right")));
+
+        // RockySoil's height map embeds Photoshop's grey "Dot Gain 15%": data as a height map, a warning as colour
+        const FString Height = Paths::GetEngineDir() + TEXT("/Assets/Textures/RockySoil_Height.tif");
+        TEST_EXPECT(BuildWarnings(Factory, Height, FJsonValue::MakeObject()).IsEmpty());
+        Warnings = BuildWarnings(Factory, Height, Color);
+        TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("RockySoil_Height.tif"), TEXT("'Dot Gain 15%'")));
     }
 
     TEST_SECTION(TEXT("Settings that aren't valid fail the import, naming the source"));

@@ -62,8 +62,11 @@ struct FPNGImage
     FString       ICCProfileName;
     TArray<uint8> ICCProfile;
 
-    /** @brief eXIf: the Exif block as stored, for its orientation; empty without one */
+    /** @brief eXIf: the Exif block as stored; empty without one */
     TArray<uint8> Exif;
+
+    /** @brief The Exif block's orientation, 1 to 8, or 0 without one; read for the importer to warn of, not applied */
+    uint16 Orientation = 0;
 
     /** @brief An APNG: acTL says it's animated. Its default image, the IDAT one, is what's decoded */
     bool bAnimated = false;
