@@ -79,7 +79,7 @@ static void AppendUInt32(TArray<uint8>& Bytes, uint32 Value)
 }
 
 // A DDS with the DX10 header: a DXGI format, its size and mips, six faces a layer for a cube map, and the surfaces after
-static TArray<uint8> MakeDDS(uint32 Format, uint32 Width, uint32 Height, uint32 NumMips, bool bCube, uint32 ArraySize, const TArray<uint8>& Payload)
+static TArray<uint8> MakeDDS(uint32 Format, uint32 Width, uint32 Height, uint32 NumMips, bool bCube, uint32 ArraySize, const TArray<uint8>& Payload, uint32 AlphaMode = 0)
 {
     TArray<uint8> Bytes;
     AppendUInt32(Bytes, 0x20534444);
@@ -113,7 +113,7 @@ static TArray<uint8> MakeDDS(uint32 Format, uint32 Width, uint32 Height, uint32 
     AppendUInt32(Bytes, 3);
     AppendUInt32(Bytes, bCube ? 0x4 : 0);
     AppendUInt32(Bytes, ArraySize);
-    AppendUInt32(Bytes, 0);
+    AppendUInt32(Bytes, AlphaMode);
     Bytes.Append(Payload);
     return Bytes;
 }
@@ -469,10 +469,11 @@ struct FBC3Block
     uint8 Alpha  = 0;
 };
 
-// A legacy DDS of BC3 blocks in a row under FourCC, written field by field, optionally marked a normal map by NVIDIA's flag, and
-// optionally with its whole mip chain, each smaller mip one block of the first block's colour
-static TArray<uint8> MakeLegacyBC3DDS(const char* FourCC, const TArray<FBC3Block>& Blocks, bool bNVTTNormal = false, bool bMips = false)
+// A legacy DDS of 16-byte blocks in a row under FourCC, written field by field, optionally marked a normal map by NVIDIA's flag, and
+// optionally with its whole mip chain, each smaller mip one more of the first block
+static TArray<uint8> MakeLegacyBlockDDS(const char* FourCC, const TArray<uint8>& BlockBytes, bool bNVTTNormal = false, bool bMips = false)
 {
+    const int32   NumBlocks = BlockBytes.Size() / 16;
     TArray<uint8> Bytes;
     Bytes.Resize(128);
     Memory::Memzero(Bytes.Data(), 128);
@@ -487,14 +488,14 @@ static TArray<uint8> MakeLegacyBC3DDS(const char* FourCC, const TArray<FBC3Block
     Memory::Memcpy(Bytes.Data(), "DDS ", 4);
     Write(4, 124);
     int32 NumMips = 1;
-    while (bMips && (4 * Blocks.Size()) >> NumMips > 0)
+    while (bMips && (4 * NumBlocks) >> NumMips > 0)
     {
         ++NumMips;
     }
 
     Write(8, 0x1 | 0x2 | 0x4 | 0x1000 | (bMips ? 0x20000 : 0));
     Write(12, 4);
-    Write(16, 4 * Blocks.Size());
+    Write(16, 4 * NumBlocks);
     Write(28, NumMips);
     Write(76, 32);
     Write(80, 0x4 | (bNVTTNormal ? 0x80000000u : 0u));
@@ -505,20 +506,28 @@ static TArray<uint8> MakeLegacyBC3DDS(const char* FourCC, const TArray<FBC3Block
         Memory::Memcpy(&Bytes[68], "NVTT", 4);
     }
 
-    for (const FBC3Block& Block : Blocks)
-    {
-        const uint16 Color = static_cast<uint16>((uint32(Block.Red5) << 11) | (uint32(Block.Green6) << 5) | uint32(Block.Blue5));
-        const uint8  Data[16] = { Block.Alpha, Block.Alpha, 0, 0, 0, 0, 0, 0, static_cast<uint8>(Color), static_cast<uint8>(Color >> 8),
-                                  static_cast<uint8>(Color), static_cast<uint8>(Color >> 8), 0, 0, 0, 0 };
-        Bytes.Append(Data, 16);
-    }
-
+    Bytes.Append(BlockBytes);
     for (int32 Mip = 1; Mip < NumMips; ++Mip)
     {
         Bytes.Append(Bytes.Data() + 128, 16);
     }
 
     return Bytes;
+}
+
+// The same with BC3 blocks, each 4x4 block one colour: alpha from its first endpoint, colour from a 5:6:5 endpoint
+static TArray<uint8> MakeLegacyBC3DDS(const char* FourCC, const TArray<FBC3Block>& Blocks, bool bNVTTNormal = false, bool bMips = false)
+{
+    TArray<uint8> BlockBytes;
+    for (const FBC3Block& Block : Blocks)
+    {
+        const uint16 Color = static_cast<uint16>((uint32(Block.Red5) << 11) | (uint32(Block.Green6) << 5) | uint32(Block.Blue5));
+        const uint8  Data[16] = { Block.Alpha, Block.Alpha, 0, 0, 0, 0, 0, 0, static_cast<uint8>(Color), static_cast<uint8>(Color >> 8),
+                                  static_cast<uint8>(Color), static_cast<uint8>(Color >> 8), 0, 0, 0, 0 };
+        BlockBytes.Append(Data, 16);
+    }
+
+    return MakeLegacyBlockDDS(FourCC, BlockBytes, bNVTTNormal, bMips);
 }
 
 static uint8 Expand5(uint8 Value)
@@ -1305,6 +1314,67 @@ bool TextureAsset_Test()
         TEST_EXPECT(WriteBytes(Sources + TEXT("/Flagged.dds"), MakeLegacyBC3DDS("DXT5", PlainBlocks, true)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Flagged.dds"), FJsonValue::MakeObject(), Texture) && Texture.Usage == ETextureUsage::Normal);
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Plain.dds"), FJsonValue::MakeObject(), Texture) && Texture.Usage == ETextureUsage::Color);
+    }
+
+    TEST_SECTION(TEXT("Premultiplied DDS alpha, DXT2's and a DX10 header's, is divided out so the asset holds straight alpha: an sRGB format's in linear light; such blocks aren't kept (3.22c)"));
+    {
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        FJsonValue           Color = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color")));
+        Color.AddMember(TEXT("Compress"), FJsonValue(false));
+        const auto Straight = [](int32 Value, int32 Alpha, bool bSRGB)
+        {
+            if (Alpha == 0)
+            {
+                return Value;
+            }
+
+            const double Stored = Value / 255.0;
+            const double Linear = Math::Min((bSRGB ? DecodeSRGB(Stored) : Stored) / (Alpha / 255.0), 1.0);
+            return static_cast<int32>((bSRGB ? EncodeSRGB(Linear) : Linear) * 255.0 + 0.5);
+        };
+
+        const auto Matches = [&Straight](const FTextureAssetData& Result, const TArray<uint8>& Stored, bool bSRGB)
+        {
+            if (Result.Format != ETextureFormat::R8G8B8A8_UNorm || Result.Mips.IsEmpty() || Result.Mips[0].Data.Size() < Stored.Size())
+            {
+                return false;
+            }
+
+            for (int32 Index = 0; Index < Stored.Size(); ++Index)
+            {
+                const int32 Expected = (Index % 4) == 3 ? Stored[Index] : Straight(Stored[Index], Stored[Index - Index % 4 + 3], bSRGB);
+                if (Math::Abs(int32(Result.Mips[0].Data[Index]) - Expected) > 1)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        };
+
+        const TArray<uint8> Stored = { 128, 64, 0, 128, 0, 0, 0, 0, 255, 255, 255, 255, 10, 20, 30, 40 };
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Premultiplied.dds"), MakeDDS(28, 2, 2, 1, false, 1, Stored, 2)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Premultiplied.dds"), Color, Texture) && Matches(Texture, Stored, false));
+        TEST_EXPECT(Texture.Mips[0].Data[0] == 255 && Texture.Mips[0].Data[1] == 128 && Texture.Mips[0].Data[12] == 64 && Texture.Mips[0].Data[15] == 40);
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Straight.dds"), MakeDDS(28, 2, 2, 1, false, 1, Stored, 1)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Straight.dds"), Color, Texture) && Memory::Memcmp(Texture.Mips[0].Data.Data(), Stored.Data(), Stored.Size()) == 0);
+
+        const TArray<uint8> StoredSRGB = { 188, 100, 20, 128, 90, 160, 200, 230, 0, 0, 0, 0, 255, 0, 255, 255 };
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/PremultipliedSRGB.dds"), MakeDDS(29, 2, 2, 1, false, 1, StoredSRGB, 2)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/PremultipliedSRGB.dds"), Color, Texture) && Matches(Texture, StoredSRGB, true));
+
+        // DXT2: BC2's explicit alpha, 8 of 15 everywhere, over one 5:6:5 colour
+        const uint16  Packed = static_cast<uint16>((8u << 11) | (16u << 5) | 4u);
+        TArray<uint8> Block  = { 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, static_cast<uint8>(Packed), static_cast<uint8>(Packed >> 8),
+                                 static_cast<uint8>(Packed), static_cast<uint8>(Packed >> 8), 0, 0, 0, 0 };
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/DXT2.dds"), MakeLegacyBlockDDS("DXT2", Block)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/DXT2.dds"), Color, Texture) && Matches(Texture, { Expand5(8), Expand6(16), Expand5(4), 136 }, false));
+
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/DXT2Chain.dds"), MakeLegacyBlockDDS("DXT2", Block, false, true)));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/DXT3Chain.dds"), MakeLegacyBlockDDS("DXT3", Block, false, true)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/DXT3Chain.dds"), FJsonValue::MakeObject(), Texture) && Texture.Format == ETextureFormat::BC2_UNorm);
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/DXT2Chain.dds"), FJsonValue::MakeObject(), Texture) && Texture.Format != ETextureFormat::BC2_UNorm);
     }
 
     TEST_SECTION(TEXT("Settings that aren't valid fail the import, naming the source"));

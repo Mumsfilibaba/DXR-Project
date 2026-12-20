@@ -824,13 +824,46 @@ static bool IsDXT5nm(const FImageLevel& Level)
     return !Level.Pixels.IsEmpty() && High[0] - Low[0] <= FlatRange && High[1] - Low[1] > FlatRange;
 }
 
+// Premultiplied colour divided by its alpha, so the asset holds straight alpha as every other texture does: an sRGB format's in linear
+// light, as DirectXTex premultiplies it, others as stored, as DXT2 and DXT4 were written. Colour without alpha stays 0, and only an HDR
+// format's may come out above 1
+static void UnpremultiplyColors(TArray64<float>& InOutColors, bool bSRGB, bool bHDR)
+{
+    for (int64 Texel = 0; Texel + 3 < InOutColors.Size(); Texel += 4)
+    {
+        const float Alpha = InOutColors[Texel + 3];
+        if (Alpha <= 0.0f)
+        {
+            continue;
+        }
+
+        for (int32 Channel = 0; Channel < 3; ++Channel)
+        {
+            float Value = InOutColors[Texel + Channel];
+            Value = (bSRGB ? LinearizeSRGB(Value) : Value) / Alpha;
+            Value = bHDR ? Value : Math::Min(Value, 1.0f);
+            InOutColors[Texel + Channel] = bSRGB ? LinearToSRGB(Value) : Value;
+        }
+    }
+}
+
+// A DDS surface's colours as decoded and then put right: a swizzled layout undone, premultiplied alpha divided out
+static void DecodeDDSColors(const FDDSFile& File, int32 SurfaceIndex, TArray64<float>& OutColors)
+{
+    DDS::DecodeSurface(File, SurfaceIndex, OutColors);
+    UnswizzleColors(OutColors, GetDDSSwizzle(File));
+    if (File.AlphaMode == EDDSAlphaMode::Premultiplied)
+    {
+        UnpremultiplyColors(OutColors, File.bSRGB, DDS::IsHDR(File));
+    }
+}
+
 static void DecodeDDSLevel(const FDDSFile& File, int32 Layer, int32 Mip, bool bFloat, FImageLevel& OutLevel)
 {
     const int32        SurfaceIndex = DDS::GetSurfaceIndex(File, Layer, Mip);
     const FDDSSurface& Surface      = File.Surfaces[SurfaceIndex];
     TArray64<float>    Colors;
-    DDS::DecodeSurface(File, SurfaceIndex, Colors);
-    UnswizzleColors(Colors, GetDDSSwizzle(File));
+    DecodeDDSColors(File, SurfaceIndex, Colors);
     ConvertDDSColors(::Move(Colors), Surface.Width, Surface.Height, bFloat, File.bSRGB, DDS::IsSigned(File), OutLevel);
 }
 
@@ -843,8 +876,7 @@ static void UnwrapDDSCube(const FDDSFile& File, FImageLevel& OutPanorama)
     TArray64<float> Faces[6];
     for (int32 Face = 0; Face < 6; ++Face)
     {
-        DDS::DecodeSurface(File, DDS::GetSurfaceIndex(File, Face, 0), Faces[Face]);
-        UnswizzleColors(Faces[Face], GetDDSSwizzle(File));
+        DecodeDDSColors(File, DDS::GetSurfaceIndex(File, Face, 0), Faces[Face]);
         for (int64 Index = 0; File.bSRGB && Index < Faces[Face].Size(); ++Index)
         {
             Faces[Face][Index] = (Index % 4) == 3 ? Faces[Face][Index] : LinearizeSRGB(Faces[Face][Index]);
@@ -1750,9 +1782,10 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     const bool bWholeChain = bDDS && DDSFile.NumMips == NumChainMips;
-    const FChannelSwizzle DDSSwizzle = bDDS ? GetDDSSwizzle(DDSFile) : FChannelSwizzle();
-    const bool            bDDSBC3    = bDDS && (DDSFile.Format == 77 || DDSFile.Format == 78);
-    const bool bKeepBlocks = DDSBlockFormat != ETextureFormat::Unknown && !DDSSwizzle.bSwizzled && CanKeepDDSBlocks(DDSBlockFormat, Settings.Usage) && Settings.bCompress && Settings.bUseSourceMips &&
+    const FChannelSwizzle DDSSwizzle     = bDDS ? GetDDSSwizzle(DDSFile) : FChannelSwizzle();
+    const bool            bDDSBC3        = bDDS && (DDSFile.Format == 77 || DDSFile.Format == 78);
+    const bool            bPremultiplied = bDDS && DDSFile.AlphaMode == EDDSAlphaMode::Premultiplied;
+    const bool bKeepBlocks = DDSBlockFormat != ETextureFormat::Unknown && !DDSSwizzle.bSwizzled && !bPremultiplied && CanKeepDDSBlocks(DDSBlockFormat, Settings.Usage) && Settings.bCompress && Settings.bUseSourceMips &&
         bWholeChain && FirstMip < DDSFile.NumMips && ((DDSFile.Width >> FirstMip) % TextureAssets::BlockSize) == 0 && ((DDSFile.Height >> FirstMip) % TextureAssets::BlockSize) == 0;
 
     // Two channels are red and green in a DDS or an OpenEXR, but grey and alpha in a DDS of luminance and in the other formats
