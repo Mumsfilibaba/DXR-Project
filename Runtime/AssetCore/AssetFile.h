@@ -61,9 +61,6 @@ struct ASSETCORE_API FAssetFile
     static constexpr uint32          ChunkAlignment = 16;
     static constexpr uint32          MaxChunks      = 64;
 
-    // The most a payload may hold, as it's read whole into an array
-    static constexpr uint64 MaxPayloadSize = 0x7FFFFFFF;
-
     static constexpr const CHAR_T* FileExtension = TEXT(".dxrasset");
 
     /** @return Returns a hash standing for a chunk's bytes, from its CRC and size, which caches key what was built from the chunk by */
@@ -71,9 +68,6 @@ struct ASSETCORE_API FAssetFile
 
     /** @return Returns the chunk id as its four characters, for messages */
     NODISCARD static FString ChunkIdToString(uint32 Id);
-
-    /** @return Returns false, with why naming What and Size, for a payload of more than MaxPayloadSize */
-    NODISCARD static bool CheckPayloadSize(uint64 Size, const FString& What, FString& OutError);
 
     /** @brief Append text to a payload's table as a payload writes names: a 32-bit length and its UTF-8 bytes */
     static void AppendText(TArray<uint8>& Bytes, const FString& Text);
@@ -89,7 +83,10 @@ public:
     ~FAssetFileWriter();
 
     /** @brief Add a chunk, or replace the one with the same id. META is always written first, the rest in the order added. */
-    void SetChunk(uint32 Id, TArray<uint8>&& Data);
+    void SetChunk(uint32 Id, TArray64<uint8>&& Data);
+
+    /** @brief Add a small chunk, such as a thumbnail, copied, or replace the one with the same id */
+    void SetChunk(uint32 Id, const TArray<uint8>& Data);
 
     /**
      * @brief Add a chunk that refers to Data instead of copying it, or replace the one with the same id. Data has to stay
@@ -127,7 +124,7 @@ private:
     struct FChunk
     {
         uint32        Id;
-        TArray<uint8> OwnedData;
+        TArray64<uint8> OwnedData;
         const uint8*  ViewData = nullptr;
         uint64        ViewSize = 0;
         bool          bIsView  = false;
@@ -164,6 +161,12 @@ public:
      * fails its checksum
      */
     bool ReadChunk(uint32 Id, TArray<uint8>& OutData, FString& OutError);
+
+    /**
+     * @brief Read a whole chunk of any size into an array
+     * @return Returns false and says why in OutError if there is no such chunk, it can't be read, or it fails its checksum
+     */
+    bool ReadChunk(uint32 Id, TArray64<uint8>& OutData, FString& OutError);
 
     /**
      * @brief Read a whole chunk of any size into Destination, which DestinationSize says holds at least the chunk's size

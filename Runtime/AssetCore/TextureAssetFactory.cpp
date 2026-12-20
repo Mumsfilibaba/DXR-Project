@@ -1,4 +1,5 @@
 #include "AssetCore/TextureAssetFactory.h"
+#include "Core/Containers/ArrayView.h"
 #include "Core/Containers/StringConversion.h"
 #include "Core/Filesystem/File.h"
 #include "Core/Image/PngWriter.h"
@@ -58,10 +59,10 @@ static constexpr int32 MaxBuildsAheadPerWorker = 3;
 // One level of the mip chain while it is built: RGBA bytes, or RGBA floats for HDR
 struct FImageLevel
 {
-    int32         Width  = 0;
-    int32         Height = 0;
-    TArray<uint8> Pixels;
-    TArray<float> Colors;
+    int32           Width  = 0;
+    int32           Height = 0;
+    TArray64<uint8> Pixels;
+    TArray64<float> Colors;
 };
 
 struct FSRGBToLinearTable
@@ -149,10 +150,10 @@ private:
 };
 
 // Float RGBA from an HDR source as bytes: colour through the sRGB curve when the texture is sRGB, alpha and linear colour as they are
-static void ColorsToPixels(const TArray<float>& Colors, bool bSRGB, TArray<uint8>& OutPixels)
+static void ColorsToPixels(const TArray64<float>& Colors, bool bSRGB, TArray64<uint8>& OutPixels)
 {
     OutPixels.ResizeUninitialized(Colors.Size());
-    for (int32 Index = 0; Index < Colors.Size(); ++Index)
+    for (int64 Index = 0; Index < Colors.Size(); ++Index)
     {
         const bool bColor = bSRGB && Index % 4 != 3;
         OutPixels[Index] = ToByte(bColor ? LinearToSRGB(Math::Max(Colors[Index], 0.0f)) : Colors[Index]);
@@ -206,8 +207,10 @@ static bool ReadBool(const FJsonValue& Object, const CHAR_T* Name, bool& OutValu
     return true;
 }
 
-static bool DecodeImage(const TArray<uint8>& Bytes, bool bFloat, FImageLevel& OutLevel, FString& OutError)
+static bool DecodeImage(const TArray64<uint8>& Source, bool bFloat, FImageLevel& OutLevel, FString& OutError)
 {
+    // stb_image counts in an int, so a source past 2 GB is only ever refused by it
+    const TArrayView<const uint8> Bytes(Source.Data(), static_cast<int32>(Math::Min<int64>(Source.Size(), TNumericLimits<int32>::Max())));
     TRACE_SCOPE(TEXT("Texture: decode"));
     int32 Width    = 0;
     int32 Height   = 0;
@@ -221,8 +224,8 @@ static bool DecodeImage(const TArray<uint8>& Bytes, bool bFloat, FImageLevel& Ou
         stbi_us* Values = stbi_load_16_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels, 4);
         if (Values)
         {
-            OutLevel.Colors.ResizeUninitialized(Width * Height * 4);
-            for (int32 Index = 0; Index < Width * Height * 4; ++Index)
+            OutLevel.Colors.ResizeUninitialized(int64(Width) * Height * 4);
+            for (int64 Index = 0; Index < int64(Width) * Height * 4; ++Index)
             {
                 const float Value = static_cast<float>(Values[Index]) / 65535.0f;
                 OutLevel.Colors[Index] = (Index % 4) < 3 ? SRGBToLinear(Value) : Value;
@@ -236,8 +239,8 @@ static bool DecodeImage(const TArray<uint8>& Bytes, bool bFloat, FImageLevel& Ou
         stbi_uc* Pixels = stbi_load_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels, 4);
         if (Pixels)
         {
-            OutLevel.Colors.ResizeUninitialized(Width * Height * 4);
-            for (int32 Index = 0; Index < Width * Height * 4; ++Index)
+            OutLevel.Colors.ResizeUninitialized(int64(Width) * Height * 4);
+            for (int64 Index = 0; Index < int64(Width) * Height * 4; ++Index)
             {
                 OutLevel.Colors[Index] = (Index % 4) < 3 ? SRGBToLinear(Pixels[Index]) : static_cast<float>(Pixels[Index]) / 255.0f;
             }
@@ -250,7 +253,7 @@ static bool DecodeImage(const TArray<uint8>& Bytes, bool bFloat, FImageLevel& Ou
         float* Colors = stbi_loadf_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels, 4);
         if (Colors)
         {
-            OutLevel.Colors.Reset(Colors, Width * Height * 4);
+            OutLevel.Colors.Reset(Colors, int64(Width) * Height * 4);
             stbi_image_free(Colors);
         }
     }
@@ -259,7 +262,7 @@ static bool DecodeImage(const TArray<uint8>& Bytes, bool bFloat, FImageLevel& Ou
         stbi_uc* Pixels = stbi_load_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels, 4);
         if (Pixels)
         {
-            OutLevel.Pixels.Reset(Pixels, Width * Height * 4);
+            OutLevel.Pixels.Reset(Pixels, int64(Width) * Height * 4);
             stbi_image_free(Pixels);
         }
     }
@@ -354,12 +357,12 @@ static void GetEXRDisplaySize(const FEXRHeader& Header, int32& OutWidth, int32& 
 
 // An EXR layer's colour in one level, in Rec. 709's primaries and divided by its alpha, since OpenEXR premultiplies and textures don't. The
 // full-size level is framed by the display window, transparent black where the data window doesn't reach
-static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, int32& OutWidth, int32& OutHeight, TArray<float>& OutColors)
+static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, int32& OutWidth, int32& OutHeight, TArray64<float>& OutColors)
 {
     const FEXRImage& Part  = File.Parts[Layer.PartIndex];
     const FEXRLevel& Level = Part.Levels[LevelIndex];
 
-    TArray<float> Colors;
+    TArray64<float> Colors;
     OpenEXR::GetLayerColors(File, Layer, LevelIndex, Colors);
 
     // Level 0 is cut to the display window, unless the data window is the same
@@ -376,7 +379,7 @@ static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 
         const FEXRBox& Display = Part.Header.DisplayWindow;
         GetEXRDisplaySize(Part.Header, OutWidth, OutHeight);
 
-        OutColors.Reset(OutWidth * OutHeight * 4, 0.0f);
+        OutColors.Reset(int64(OutWidth) * OutHeight * 4, 0.0f);
         for (int32 Y = Math::Max(Data.MinY, Display.MinY); Y <= Math::Min(Data.MaxY, Display.MaxY); ++Y)
         {
             for (int32 X = Math::Max(Data.MinX, Display.MinX); X <= Math::Min(Data.MaxX, Display.MaxX); ++X)
@@ -394,7 +397,7 @@ static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 
 
     const FMatrix3 ToRec709 = OpenEXR::GetRec709Matrix(Part.Header);
     const bool     bConvert = ToRec709 != FMatrix3::Identity();
-    for (int32 Pixel = 0; Pixel < OutWidth * OutHeight; ++Pixel)
+    for (int64 Pixel = 0; Pixel < int64(OutWidth) * OutHeight; ++Pixel)
     {
         float* Color = &OutColors[Pixel * 4];
         if (bConvert)
@@ -416,7 +419,7 @@ static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 
 // stored as sRGB
 static void DecodeEXR(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, bool bFloat, bool bSRGB, FImageLevel& OutLevel)
 {
-    TArray<float> Colors;
+    TArray64<float> Colors;
     DecodeEXRColors(File, Layer, LevelIndex, OutLevel.Width, OutLevel.Height, Colors);
 
     if (bFloat)
@@ -474,7 +477,7 @@ static void UnwrapEXRCube(const FImageLevel& Strip, FImageLevel& OutPanorama)
 
     OutPanorama.Width  = FaceSize * 4;
     OutPanorama.Height = FaceSize * 2;
-    OutPanorama.Colors.Resize(OutPanorama.Width * OutPanorama.Height * 4);
+    OutPanorama.Colors.Resize(int64(OutPanorama.Width) * OutPanorama.Height * 4);
 
     for (int32 Row = 0; Row < OutPanorama.Height; ++Row)
     {
@@ -529,14 +532,14 @@ static void UnwrapEXRCube(const FImageLevel& Strip, FImageLevel& OutPanorama)
 
             const auto Texel = [&](int32 TexelX, int32 TexelY, int32 Channel)
             {
-                return Strip.Colors[((Face * FaceSize + TexelY) * Strip.Width + TexelX) * 4 + Channel];
+                return Strip.Colors[((int64(Face) * FaceSize + TexelY) * Strip.Width + TexelX) * 4 + Channel];
             };
 
             for (int32 Channel = 0; Channel < 4; ++Channel)
             {
                 const float Top    = Texel(X0, Y0, Channel) + (Texel(X1, Y0, Channel) - Texel(X0, Y0, Channel)) * FractionX;
                 const float Bottom = Texel(X0, Y1, Channel) + (Texel(X1, Y1, Channel) - Texel(X0, Y1, Channel)) * FractionX;
-                OutPanorama.Colors[(Row * OutPanorama.Width + Column) * 4 + Channel] = Top + (Bottom - Top) * FractionY;
+                OutPanorama.Colors[(int64(Row) * OutPanorama.Width + Column) * 4 + Channel] = Top + (Bottom - Top) * FractionY;
             }
         }
     }
@@ -599,13 +602,13 @@ static float LinearizeSRGB(float Value)
 
 // A DDS surface's RGBA floats as a level: floats for HDR, with sRGB colour made linear; bytes otherwise, as stored, signed values moved
 // from [-1, 1] to [0, 1] as unsigned normal maps hold them
-static void ConvertDDSColors(TArray<float>&& Colors, int32 Width, int32 Height, bool bFloat, bool bSRGB, bool bSigned, FImageLevel& OutLevel)
+static void ConvertDDSColors(TArray64<float>&& Colors, int32 Width, int32 Height, bool bFloat, bool bSRGB, bool bSigned, FImageLevel& OutLevel)
 {
     OutLevel.Width  = Width;
     OutLevel.Height = Height;
     if (bFloat)
     {
-        for (int32 Index = 0; bSRGB && Index < Colors.Size(); ++Index)
+        for (int64 Index = 0; bSRGB && Index < Colors.Size(); ++Index)
         {
             Colors[Index] = (Index % 4) == 3 ? Colors[Index] : LinearizeSRGB(Colors[Index]);
         }
@@ -615,7 +618,7 @@ static void ConvertDDSColors(TArray<float>&& Colors, int32 Width, int32 Height, 
     }
 
     OutLevel.Pixels.Resize(Colors.Size());
-    for (int32 Index = 0; Index < Colors.Size(); ++Index)
+    for (int64 Index = 0; Index < Colors.Size(); ++Index)
     {
         OutLevel.Pixels[Index] = ToByte(bSigned ? Colors[Index] * 0.5f + 0.5f : Colors[Index]);
     }
@@ -629,7 +632,7 @@ static void ConvertTIFFImage(FTIFFImage&& Image, bool bFloat, FImageLevel& OutLe
     if (bFloat && !Image.bDeep)
     {
         OutLevel.Colors.Resize(Image.Pixels.Size());
-        for (int32 Index = 0; Index < Image.Pixels.Size(); ++Index)
+        for (int64 Index = 0; Index < Image.Pixels.Size(); ++Index)
         {
             const float Value = static_cast<float>(Image.Pixels[Index]) / 255.0f;
             OutLevel.Colors[Index] = (Index % 4) == 3 ? Value : LinearizeSRGB(Value);
@@ -642,7 +645,7 @@ static void ConvertTIFFImage(FTIFFImage&& Image, bool bFloat, FImageLevel& OutLe
     else if (Image.bDeep)
     {
         OutLevel.Pixels.Resize(Image.Colors.Size());
-        for (int32 Index = 0; Index < Image.Colors.Size(); ++Index)
+        for (int64 Index = 0; Index < Image.Colors.Size(); ++Index)
         {
             OutLevel.Pixels[Index] = ToByte(Image.Colors[Index]);
         }
@@ -657,7 +660,7 @@ static void DecodeDDSLevel(const FDDSFile& File, int32 Layer, int32 Mip, bool bF
 {
     const int32        SurfaceIndex = DDS::GetSurfaceIndex(File, Layer, Mip);
     const FDDSSurface& Surface      = File.Surfaces[SurfaceIndex];
-    TArray<float>      Colors;
+    TArray64<float>    Colors;
     DDS::DecodeSurface(File, SurfaceIndex, Colors);
     ConvertDDSColors(::Move(Colors), Surface.Width, Surface.Height, bFloat, File.bSRGB, DDS::IsSigned(File), OutLevel);
 }
@@ -668,11 +671,11 @@ static void DecodeDDSLevel(const FDDSFile& File, int32 Layer, int32 Mip, bool bF
 static void UnwrapDDSCube(const FDDSFile& File, FImageLevel& OutPanorama)
 {
     const int32 FaceSize = File.Width;
-    TArray<float> Faces[6];
+    TArray64<float> Faces[6];
     for (int32 Face = 0; Face < 6; ++Face)
     {
         DDS::DecodeSurface(File, DDS::GetSurfaceIndex(File, Face, 0), Faces[Face]);
-        for (int32 Index = 0; File.bSRGB && Index < Faces[Face].Size(); ++Index)
+        for (int64 Index = 0; File.bSRGB && Index < Faces[Face].Size(); ++Index)
         {
             Faces[Face][Index] = (Index % 4) == 3 ? Faces[Face][Index] : LinearizeSRGB(Faces[Face][Index]);
         }
@@ -680,7 +683,7 @@ static void UnwrapDDSCube(const FDDSFile& File, FImageLevel& OutPanorama)
 
     OutPanorama.Width  = FaceSize * 4;
     OutPanorama.Height = FaceSize * 2;
-    OutPanorama.Colors.Resize(OutPanorama.Width * OutPanorama.Height * 4);
+    OutPanorama.Colors.Resize(int64(OutPanorama.Width) * OutPanorama.Height * 4);
 
     for (int32 Row = 0; Row < OutPanorama.Height; ++Row)
     {
@@ -733,12 +736,12 @@ static void UnwrapDDSCube(const FDDSFile& File, FImageLevel& OutPanorama)
             const float FractionX = FaceX - float(X0);
             const float FractionY = FaceY - float(Y0);
 
-            const TArray<float>& Texels = Faces[Face];
+            const TArray64<float>& Texels = Faces[Face];
             for (int32 Channel = 0; Channel < 4; ++Channel)
             {
-                const float Top    = Texels[(Y0 * FaceSize + X0) * 4 + Channel] + (Texels[(Y0 * FaceSize + X1) * 4 + Channel] - Texels[(Y0 * FaceSize + X0) * 4 + Channel]) * FractionX;
-                const float Bottom = Texels[(Y1 * FaceSize + X0) * 4 + Channel] + (Texels[(Y1 * FaceSize + X1) * 4 + Channel] - Texels[(Y1 * FaceSize + X0) * 4 + Channel]) * FractionX;
-                OutPanorama.Colors[(Row * OutPanorama.Width + Column) * 4 + Channel] = Top + (Bottom - Top) * FractionY;
+                const float Top    = Texels[(int64(Y0) * FaceSize + X0) * 4 + Channel] + (Texels[(int64(Y0) * FaceSize + X1) * 4 + Channel] - Texels[(int64(Y0) * FaceSize + X0) * 4 + Channel]) * FractionX;
+                const float Bottom = Texels[(int64(Y1) * FaceSize + X0) * 4 + Channel] + (Texels[(int64(Y1) * FaceSize + X1) * 4 + Channel] - Texels[(int64(Y1) * FaceSize + X0) * 4 + Channel]) * FractionX;
+                OutPanorama.Colors[(int64(Row) * OutPanorama.Width + Column) * 4 + Channel] = Top + (Bottom - Top) * FractionY;
             }
         }
     }
@@ -748,7 +751,7 @@ static void UnwrapDDSCube(const FDDSFile& File, FImageLevel& OutPanorama)
 // the normal it holds rather than one tipped to -z (B8)
 static void RebuildNormalZ(FImageLevel& InOutLevel)
 {
-    for (int32 Texel = 0; Texel + 3 < InOutLevel.Pixels.Size(); Texel += 4)
+    for (int64 Texel = 0; Texel + 3 < InOutLevel.Pixels.Size(); Texel += 4)
     {
         const float X = static_cast<float>(InOutLevel.Pixels[Texel]) / 127.5f - 1.0f;
         const float Y = static_cast<float>(InOutLevel.Pixels[Texel + 1]) / 127.5f - 1.0f;
@@ -778,7 +781,7 @@ static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, boo
     TRACE_SCOPE(TEXT("Texture: mip"));
     OutLevel.Width  = Math::Max(Source.Width / 2, 1);
     OutLevel.Height = Math::Max(Source.Height / 2, 1);
-    OutLevel.Pixels.ResizeUninitialized(OutLevel.Width * OutLevel.Height * 4);
+    OutLevel.Pixels.ResizeUninitialized(int64(OutLevel.Width) * OutLevel.Height * 4);
 
     for (int32 Y = 0; Y < OutLevel.Height; ++Y)
     {
@@ -793,7 +796,7 @@ static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, boo
             {
                 for (int32 Column : SourceColumns)
                 {
-                    const uint8* Texel = &Source.Pixels[(Row * Source.Width + Column) * 4];
+                    const uint8* Texel = &Source.Pixels[(int64(Row) * Source.Width + Column) * 4];
                     for (int32 Channel = 0; Channel < 3; ++Channel)
                     {
                         if (Usage == ETextureUsage::Normal)
@@ -814,7 +817,7 @@ static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, boo
                 }
             }
 
-            uint8* Destination = &OutLevel.Pixels[(Y * OutLevel.Width + X) * 4];
+            uint8* Destination = &OutLevel.Pixels[(int64(Y) * OutLevel.Width + X) * 4];
             if (Usage == ETextureUsage::Normal)
             {
                 const float Length = Math::Sqrt(Sum[0] * Sum[0] + Sum[1] * Sum[1] + Sum[2] * Sum[2]);
@@ -847,7 +850,7 @@ static void DownsampleColorPixels(const FImageLevel& Source, bool bSRGB, FImageL
 
     OutLevel.Width  = Math::Max(Source.Width / 2, 1);
     OutLevel.Height = Math::Max(Source.Height / 2, 1);
-    OutLevel.Pixels.ResizeUninitialized(OutLevel.Width * OutLevel.Height * 4);
+    OutLevel.Pixels.ResizeUninitialized(int64(OutLevel.Width) * OutLevel.Height * 4);
 
     const float* Colors = bSRGB ? Tables.SRGB : Tables.Linear;
     for (int32 Y = 0; Y < OutLevel.Height; ++Y)
@@ -889,7 +892,7 @@ static void DownsampleColors(const FImageLevel& Source, FImageLevel& OutLevel)
     TRACE_SCOPE(TEXT("Texture: mip"));
     OutLevel.Width  = Math::Max(Source.Width / 2, 1);
     OutLevel.Height = Math::Max(Source.Height / 2, 1);
-    OutLevel.Colors.ResizeUninitialized(OutLevel.Width * OutLevel.Height * 4);
+    OutLevel.Colors.ResizeUninitialized(int64(OutLevel.Width) * OutLevel.Height * 4);
 
     for (int32 Y = 0; Y < OutLevel.Height; ++Y)
     {
@@ -899,7 +902,7 @@ static void DownsampleColors(const FImageLevel& Source, FImageLevel& OutLevel)
         {
             const int32 SourceColumns[2] = { Math::Min(X * 2, Source.Width - 1), Math::Min(X * 2 + 1, Source.Width - 1) };
 
-            float* Destination = &OutLevel.Colors[(Y * OutLevel.Width + X) * 4];
+            float* Destination = &OutLevel.Colors[(int64(Y) * OutLevel.Width + X) * 4];
             for (int32 Channel = 0; Channel < 4; ++Channel)
             {
                 float Sum = 0.0f;
@@ -907,7 +910,7 @@ static void DownsampleColors(const FImageLevel& Source, FImageLevel& OutLevel)
                 {
                     for (int32 Column : SourceColumns)
                     {
-                        Sum += Source.Colors[(Row * Source.Width + Column) * 4 + Channel];
+                        Sum += Source.Colors[(int64(Row) * Source.Width + Column) * 4 + Channel];
                     }
                 }
 
@@ -967,7 +970,7 @@ static void ResampleRows(int32 SourceWidth, int32 SourceHeight, int32 Width, int
     OutLevel.Width  = Width;
     OutLevel.Height = Height;
     OutLevel.Pixels.Clear();
-    OutLevel.Colors.Reset(Width * Height * 4, 0.0f);
+    OutLevel.Colors.Reset(int64(Width) * Height * 4, 0.0f);
 
     TArray<float> Narrowed;
     for (int32 Row = 0; Row < SourceHeight; ++Row)
@@ -1043,7 +1046,7 @@ static void ResizeLevel(const FImageLevel& Source, int32 Width, int32 Height, ET
     OutLevel.Width  = Width;
     OutLevel.Height = Height;
     OutLevel.Colors.Clear();
-    OutLevel.Pixels.ResizeUninitialized(Width * Height * 4);
+    OutLevel.Pixels.ResizeUninitialized(int64(Width) * Height * 4);
     for (int64 Texel = 0; Texel < int64(Width) * Height; ++Texel)
     {
         const float* Color       = Linear.Colors.Data() + Texel * 4;
@@ -1095,7 +1098,7 @@ static void DecodeRadiance(const FRadianceImage& Image, bool bFloat, bool bSRGB,
     {
         OutLevel.Width  = Image.Width;
         OutLevel.Height = Image.Height;
-        OutLevel.Colors.ResizeUninitialized(Image.Width * Image.Height * 4);
+        OutLevel.Colors.ResizeUninitialized(int64(Image.Width) * Image.Height * 4);
         for (int32 Y = 0; Y < Image.Height; ++Y)
         {
             Radiance::GetRowColors(Image, Y, OutLevel.Colors.Data() + int64(Y) * Image.Width * 4);
@@ -1113,7 +1116,7 @@ static void DecodeRadiance(const FRadianceImage& Image, bool bFloat, bool bSRGB,
 static void ConvertLevel(FImageLevel& Level, ETextureFormat Format, FTextureMip& OutMip)
 {
     TRACE_SCOPE(TEXT("Texture: convert level"));
-    const int32 NumTexels = Level.Width * Level.Height;
+    const int64 NumTexels = int64(Level.Width) * Level.Height;
 
     OutMip.Width  = Level.Width;
     OutMip.Height = Level.Height;
@@ -1123,11 +1126,11 @@ static void ConvertLevel(FImageLevel& Level, ETextureFormat Format, FTextureMip&
         return;
     }
 
-    OutMip.Data.ResizeUninitialized(static_cast<int32>(TextureAssets::GetMipSize(Format, Level.Width, Level.Height)));
+    OutMip.Data.ResizeUninitialized(static_cast<int64>(TextureAssets::GetMipSize(Format, Level.Width, Level.Height)));
 
     if (Format == ETextureFormat::R8_UNorm)
     {
-        for (int32 Index = 0; Index < NumTexels; ++Index)
+        for (int64 Index = 0; Index < NumTexels; ++Index)
         {
             OutMip.Data[Index] = Level.Pixels[Index * 4];
         }
@@ -1135,7 +1138,7 @@ static void ConvertLevel(FImageLevel& Level, ETextureFormat Format, FTextureMip&
     else
     {
         uint16* Halves = reinterpret_cast<uint16*>(OutMip.Data.Data());
-        for (int32 Index = 0; Index < NumTexels * 4; ++Index)
+        for (int64 Index = 0; Index < NumTexels * 4; ++Index)
         {
             Halves[Index] = FFloat16(Math::Clamp(Level.Colors[Index], 0.0f, MaxHalfValue)).Encoded;
         }
@@ -1200,16 +1203,10 @@ static bool HasMipSizes(const TArray<FTextureMip>& Mips, const TArray<FTextureMi
 static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAssetData& OutTexture, bool& bOutCompress)
 {
     TRACE_SCOPE(TEXT("Texture: build"));
-    TArray<uint8> FileBytes;
+    TArray64<uint8> FileBytes;
     if (Job.SourceBytes.IsEmpty())
     {
         TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Job.SourcePath);
-        Job.Error = File::GetTooLargeReason(FileHandle.Get(), Job.SourcePath);
-        if (!Job.Error.IsEmpty())
-        {
-            return false;
-        }
-
         if (!FileHandle || !File::ReadFile(FileHandle.Get(), FileBytes) || FileBytes.IsEmpty())
         {
             Job.Error = FString::Printf(TEXT("Couldn't read '%s'"), *Job.SourcePath);
@@ -1217,7 +1214,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         }
     }
 
-    const TArray<uint8>& Bytes = Job.SourceBytes.IsEmpty() ? FileBytes : Job.SourceBytes;
+    const TArray64<uint8>& Bytes = Job.SourceBytes.IsEmpty() ? FileBytes : Job.SourceBytes;
 
     int32 Width    = 0;
     int32 Height   = 0;
@@ -1300,20 +1297,22 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         Height   = RadianceImage.Height;
         Channels = 3;
     }
-    else if (!stbi_info_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels))
+    else if (!stbi_info_from_memory(Bytes.Data(), static_cast<int32>(Math::Min<int64>(Bytes.Size(), TNumericLimits<int32>::Max())), &Width, &Height, &Channels))
     {
         Job.Error = FString::Printf(TEXT("'%s' isn't an image that can be read: %s"), *Job.SourcePath, *StringCast<CHAR_T>(stbi_failure_reason()).ToString());
         return false;
     }
 
-    if (Width > MaxTextureSize || Height > MaxTextureSize)
+    // A panorama is shrunk to PanoramaWidth as it's decoded, so only a texture is held to the largest size one can be
+    const bool bShrinksToFit = Job.bPanorama && Job.PanoramaWidth > 0;
+    if (!bShrinksToFit && (Width > MaxTextureSize || Height > MaxTextureSize))
     {
         Job.Error = FString::Printf(TEXT("'%s' is %dx%d, larger than the %d pixels a texture can be"), *Job.SourcePath, Width, Height, MaxTextureSize);
         return false;
     }
 
     // An EXR is a float image unless its name says it holds normals, masks or one channel, like a .hdr otherwise
-    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (bTIFF ? TIFFImage.bHDR : (bRadiance || (!bEXR && stbi_is_hdr_from_memory(Bytes.Data(), Bytes.Size()) != 0)));
+    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (bTIFF ? TIFFImage.bHDR : (bRadiance || (!bEXR && stbi_is_hdr_from_memory(Bytes.Data(), static_cast<int32>(Math::Min<int64>(Bytes.Size(), TNumericLimits<int32>::Max()))) != 0)));
     ETextureUsage DefaultUsage = FTextureAssetFactory::GuessUsage(Job.SourcePath, Channels, bHDR);
     if (bEXR && DefaultUsage == ETextureUsage::Color)
     {
@@ -1357,19 +1356,8 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         }
     }
 
-    // A level is held as RGBA bytes, or as floats for HDR, in an array whose size is an int32, so a larger one is refused rather than
-    // overflowing it (B6). A panorama to be shrunk is held whole only once, as floats whose count is then the limit, and a Radiance one only
-    // as the texels its reader holds, since it's shrunk as they're converted
-    const bool  bShrinkPanorama = Job.bPanorama && Job.PanoramaWidth > 0 && Job.SourceWidth > Job.PanoramaWidth;
-    const int64 BytesPerTexel   = (bHDR || Settings.Usage == ETextureUsage::HDR) ? 16 : 4;
-    const int64 MaxBytes        = int64(TNumericLimits<int32>::Max()) * (bShrinkPanorama ? 4 : 1);
-    const int64 SourceBytes     = int64(Job.SourceWidth) * int64(Job.SourceHeight) * BytesPerTexel;
-    if (!(bShrinkPanorama && bRadiance) && SourceBytes > MaxBytes)
-    {
-        Job.Error = FString::Printf(TEXT("'%s' is %dx%d, whose %lld MB of texels are more than the %lld GB an image is held in"), *Job.SourcePath, Job.SourceWidth,
-                                    Job.SourceHeight, SourceBytes / (1024 * 1024), (MaxBytes + 1) >> 30);
-        return false;
-    }
+    // A panorama wider than the environment bakes from is shrunk as it's decoded, a Radiance one a row at a time from its texels
+    const bool bShrinkPanorama = Job.bPanorama && Job.PanoramaWidth > 0 && Job.SourceWidth > Job.PanoramaWidth;
 
     // An EXR's own mips replace the generated ones when asked for and it stores the whole chain
     TArray<int32> EXRLevels = { 0 };

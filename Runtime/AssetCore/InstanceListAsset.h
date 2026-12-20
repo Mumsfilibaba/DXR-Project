@@ -18,10 +18,10 @@ struct FInstanceListAssetData
 struct ASSETCORE_API InstanceListAssets
 {
     /** @brief Write an instance list's DATA payload: its prototypes' references, then each instance's prototype, position, rotation and scale */
-    static bool Write(const FInstanceListAssetData& List, TArray<uint8>& OutPayload, FString& OutError);
+    static bool Write(const FInstanceListAssetData& List, TArray64<uint8>& OutPayload, FString& OutError);
 
     /** @brief Read an instance list's DATA payload, checking every size and every instance's prototype */
-    static bool Read(const TArray<uint8>& Payload, FInstanceListAssetData& OutList, FString& OutError);
+    static bool Read(const TArray64<uint8>& Payload, FInstanceListAssetData& OutList, FString& OutError);
 
     /** @return Returns the prototype meshes, once each, as the asset's dependencies */
     NODISCARD static TArray<FGuid> GetDependencies(const FInstanceListAssetData& List);

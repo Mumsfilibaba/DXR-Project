@@ -24,7 +24,7 @@ struct FRadianceImage
     float PixelAspect = 1.0f;
 
     /** @brief Each texel's four bytes, three mantissas and the exponent they share, row by row from the top and left to right whatever order the file stores them in */
-    TArray<uint32> Texels;
+    TArray64<uint32> Texels;
 };
 
 struct SOURCEFORMATS_API Radiance

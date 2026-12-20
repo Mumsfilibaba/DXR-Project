@@ -130,7 +130,7 @@ int32 TextureAssets::GetNumRows(ETextureFormat Format, int32 Height)
     return IsBlockCompressed(Format) ? (Height + BlockSize - 1) / BlockSize : Height;
 }
 
-bool TextureAssets::Write(const FTextureAssetData& Texture, TArray<uint8>& OutPayload, FString& OutError)
+bool TextureAssets::Write(const FTextureAssetData& Texture, TArray64<uint8>& OutPayload, FString& OutError)
 {
     const int32 NumMips = Texture.Mips.Size();
     CHECK(NumMips > 0 && NumMips <= MaxMips);
@@ -157,13 +157,7 @@ bool TextureAssets::Write(const FTextureAssetData& Texture, TArray<uint8>& OutPa
         Offset = AlignMipOffset(Offset + Entry.Size);
     }
 
-    if (!FAssetFile::CheckPayloadSize(Offset, FString(TEXT("its payload")), OutError))
-    {
-        OutPayload.Clear();
-        return false;
-    }
-
-    OutPayload.ResizeUninitialized(static_cast<int32>(Offset));
+    OutPayload.ResizeUninitialized(static_cast<int64>(Offset));
     uint8* Payload = OutPayload.Data();
     Memory::Memcpy(Payload, &Header, sizeof(Header));
     Memory::Memcpy(Payload + sizeof(Header), Entries.Data(), NumMips * sizeof(FTexturePayloadMip));
@@ -181,7 +175,7 @@ bool TextureAssets::Write(const FTextureAssetData& Texture, TArray<uint8>& OutPa
     return true;
 }
 
-bool TextureAssets::Read(const TArray<uint8>& Payload, FTextureAssetData& OutTexture, FString& OutError)
+bool TextureAssets::Read(const TArray64<uint8>& Payload, FTextureAssetData& OutTexture, FString& OutError)
 {
     const uint64 PayloadSize = static_cast<uint64>(Payload.Size());
 
@@ -251,7 +245,7 @@ bool TextureAssets::Read(const TArray<uint8>& Payload, FTextureAssetData& OutTex
         FTextureMip& Mip = Texture.Mips.Emplace();
         Mip.Width  = static_cast<int32>(Entry.Width);
         Mip.Height = static_cast<int32>(Entry.Height);
-        Mip.Data.ResizeUninitialized(static_cast<int32>(Entry.Size));
+        Mip.Data.ResizeUninitialized(static_cast<int64>(Entry.Size));
         Memory::Memcpy(Mip.Data.Data(), Payload.Data() + Entry.Offset, Entry.Size);
     }
 

@@ -45,7 +45,7 @@ struct ASSETCORE_API FMeshData
     void ReverseHandedness();
     void InvertAxisX();
 
-    bool PackVertexStreams(TArray<uint8> (&OutStreams)[MESH_MAX_STREAMS]) const;
+    bool PackVertexStreams(TArray64<uint8> (&OutStreams)[MESH_MAX_STREAMS]) const;
 
     TArray<uint16> GetSmallIndices() const;
 
@@ -65,6 +65,6 @@ struct ASSETCORE_API FMeshData
     TArray<uint32>        Indices;
     TArray<FSourceVertex> Vertices;
     EMeshVertexAttributes VertexAttributes;
-    TArray<uint8>         PackedStreams[MESH_MAX_STREAMS];
+    TArray64<uint8>       PackedStreams[MESH_MAX_STREAMS];
     int32                 PackedVertexCount;
 };

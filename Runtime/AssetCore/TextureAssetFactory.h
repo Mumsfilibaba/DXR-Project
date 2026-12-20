@@ -53,7 +53,7 @@ struct FTextureBuildJob
     FString SourcePath;
 
     /** @brief The encoded image, read instead of SourcePath when set, for one embedded in another file; SourcePath then only names it. Freed once decoded */
-    TArray<uint8> SourceBytes;
+    TArray64<uint8> SourceBytes;
 
     /** @brief The settings asked for, a JSON object; empty for the defaults, which depend on the source */
     FJsonValue Settings;
@@ -84,7 +84,7 @@ struct FTextureBuildJob
     FString Uncompressed;
 
     /** @brief The DATA payload */
-    TArray<uint8> Data;
+    TArray64<uint8> Data;
 
     /** @brief The PNG thumbnail, at most ThumbnailSize on its longest side */
     TArray<uint8> Thumbnail;

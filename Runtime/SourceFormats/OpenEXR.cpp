@@ -1186,7 +1186,7 @@ void OpenEXR::Flatten(const FEXRImage& Deep, FEXRImage& OutFlat)
     const int32 DepthBack   = FindChannel(Deep, FString(TEXT("ZBack")));
     const int32 Alpha       = FindChannel(Deep, FString(TEXT("A")));
 
-    TArray<TArray<float>> Values;
+    TArray<TArray64<float>> Values;
     TArray<float>         Outputs;
     TArray<uint32>        Order;
     Values.Resize(NumChannels);
@@ -1224,7 +1224,7 @@ void OpenEXR::Flatten(const FEXRImage& Deep, FEXRImage& OutFlat)
             {
                 Order.SortWithPredicate([&](uint32 Left, uint32 Right)
                 {
-                    const TArray<float>& Back = Values[DepthBack >= 0 ? DepthBack : Depth];
+                    const TArray64<float>& Back = Values[DepthBack >= 0 ? DepthBack : Depth];
                     if (Values[Depth][Left] != Values[Depth][Right])
                     {
                         return Values[Depth][Left] < Values[Depth][Right];
@@ -1287,11 +1287,11 @@ int32 OpenEXR::FindChannel(const FEXRImage& Image, const FString& Name)
     return -1;
 }
 
-void OpenEXR::GetChannelFloats(const FEXRImage& Image, int32 ChannelIndex, TArray<float>& OutValues, int32 LevelIndex)
+void OpenEXR::GetChannelFloats(const FEXRImage& Image, int32 ChannelIndex, TArray64<float>& OutValues, int32 LevelIndex)
 {
-    const FEXRChannel&   Channel = Image.Header.Channels[ChannelIndex];
-    const TArray<uint8>& Samples = Image.Levels[LevelIndex].ChannelData[ChannelIndex];
-    const int32          Count   = Samples.Size() / GetPixelSize(Channel.Type);
+    const FEXRChannel&     Channel = Image.Header.Channels[ChannelIndex];
+    const TArray64<uint8>& Samples = Image.Levels[LevelIndex].ChannelData[ChannelIndex];
+    const int64            Count   = Samples.Size() / GetPixelSize(Channel.Type);
 
     OutValues.Resize(Count);
     for (int32 Index = 0; Index < Count; ++Index)

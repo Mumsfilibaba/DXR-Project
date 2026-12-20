@@ -22,7 +22,7 @@ struct FImportedAsset
     FGuid Guid;
 
     /** @brief The payload, written as the DATA chunk, or for a text asset such as a material the whole file: a JSON object in UTF-8 */
-    TArray<uint8> Data;
+    TArray64<uint8> Data;
 
     /**
      * @brief A file holding the payload in place of Data, for one too large to hold in memory, such as a geometry cache: written as the

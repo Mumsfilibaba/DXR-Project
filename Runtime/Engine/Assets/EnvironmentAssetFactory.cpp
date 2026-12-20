@@ -186,12 +186,12 @@ static bool CompressCubeMap(ITextureBlockCompressor& Compressor, FEnvironmentCub
         TArray<FTextureMip> FaceMips;
         for (const FTextureMip& Mip : Cube.Mips)
         {
-            const int32 FaceSize = Mip.Data.Size() / EnvironmentAssets::NumCubeFaces;
+            const int64 FaceSize = Mip.Data.Size() / EnvironmentAssets::NumCubeFaces;
 
             FTextureMip& FaceMip = FaceMips.Emplace();
             FaceMip.Width  = Mip.Width;
             FaceMip.Height = Mip.Height;
-            FaceMip.Data.Reset(Mip.Data.Data() + static_cast<int64>(FaceSize) * Face, FaceSize);
+            FaceMip.Data.Reset(Mip.Data.Data() + FaceSize * Face, FaceSize);
         }
 
         TArray<FTextureMip> FaceBlocks;
@@ -257,7 +257,7 @@ static FRHITextureRef CreateCubeMap(const FEnvironmentCube& Cube, const CHAR_T* 
 static bool ReadEnvironment(const FString& DiskPath, FEnvironmentAssetData& OutEnvironment, FString& OutError)
 {
     FAssetFileReader Reader;
-    TArray<uint8>    Payload;
+    TArray64<uint8>  Payload;
     return Reader.Open(DiskPath, OutError) && Reader.ReadChunk(AssetChunk::Data, Payload, OutError) && EnvironmentAssets::Read(Payload, OutEnvironment, OutError);
 }
 

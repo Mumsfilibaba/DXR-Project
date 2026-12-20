@@ -67,7 +67,7 @@ FMeshData& FMeshData::operator=(FMeshData&& Other) = default;
 static_assert(TIsMoveConstructible<FMeshData>::Value,
     "FMeshData is moved into FModelData::Meshes by the importers; without a move constructor TArray silently deep-copies every mesh");
 
-bool FMeshData::PackVertexStreams(TArray<uint8> (&OutStreams)[MESH_MAX_STREAMS]) const
+bool FMeshData::PackVertexStreams(TArray64<uint8> (&OutStreams)[MESH_MAX_STREAMS]) const
 {
     const int32 VertexCount = Vertices.Size();
 
@@ -81,7 +81,7 @@ bool FMeshData::PackVertexStreams(TArray<uint8> (&OutStreams)[MESH_MAX_STREAMS])
             continue;
         }
 
-        TArray<uint8>& StreamData = OutStreams[StreamIndex];
+        TArray64<uint8>& StreamData = OutStreams[StreamIndex];
         StreamData.Resize(VertexCount * Stride);
 
         for (const FMeshStreamElement& Attribute : Layout.GetElements())

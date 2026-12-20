@@ -110,7 +110,7 @@ static TArray<uint8> MakeDDS(const FDDSTestHeader& Header, const TArray<uint8>& 
 }
 
 // A one-pixel or one-row file through its first surface's colours
-static bool ReadColors(const FDDSTestHeader& Header, const TArray<uint8>& Payload, FDDSFile& OutFile, TArray<float>& OutColors)
+static bool ReadColors(const FDDSTestHeader& Header, const TArray<uint8>& Payload, FDDSFile& OutFile, TArray64<float>& OutColors)
 {
     const TArray<uint8> Bytes = MakeDDS(Header, Payload);
     FString             Error;
@@ -145,7 +145,7 @@ static FDDSTestHeader MakeDX10(uint32 Format, uint32 Width, uint32 Height = 1)
     return Header;
 }
 
-static bool IsColor(const TArray<float>& Colors, int32 Pixel, float Red, float Green, float Blue, float Alpha)
+static bool IsColor(const TArray64<float>& Colors, int32 Pixel, float Red, float Green, float Blue, float Alpha)
 {
     return Colors.Size() >= (Pixel + 1) * 4 && IsWithinUlp(Colors[Pixel * 4], Red) && IsWithinUlp(Colors[Pixel * 4 + 1], Green) && IsWithinUlp(Colors[Pixel * 4 + 2], Blue) &&
            IsWithinUlp(Colors[Pixel * 4 + 3], Alpha);
@@ -164,7 +164,7 @@ bool DDS_Test()
     TEST_SECTION(TEXT("Legacy layouts read through their masks: 24-bit RGB, A8R8G8B8, 5:6:5, 1:5:5:5, 4:4:4:4, luminance, alpha, bump and D3DX's R32F"));
     {
         FDDSFile      File;
-        TArray<float> Colors;
+        TArray64<float> Colors;
 
         TEST_EXPECT(ReadColors(MakeMasked(2, FlagRGB, 24, 0xFF0000, 0xFF00, 0xFF, 0), { 0x10, 0x20, 0x30, 0xFF, 0x80, 0x00 }, File, Colors));
         TEST_EXPECT(File.Format == 0 && IsColor(Colors, 0, 0x30 / 255.0f, 0x20 / 255.0f, 0x10 / 255.0f, 1.0f) && IsColor(Colors, 1, 0.0f, 0x80 / 255.0f, 1.0f, 1.0f));
@@ -224,7 +224,7 @@ bool DDS_Test()
         Header.FourCC     = MakeTestFourCC('D', 'X', 'T', '1');
 
         FDDSFile      File;
-        TArray<float> Colors;
+        TArray64<float> Colors;
         TEST_EXPECT(ReadColors(Header, Block, File, Colors) && File.Format == 71 && !File.bSRGB && DDS::IsBlockCompressed(File.Format));
 
         float Texels[16][4];
@@ -271,7 +271,7 @@ bool DDS_Test()
     TEST_SECTION(TEXT("DX10 formats: plain, packed, shared-exponent and paired layouts to RGBA, typeless as UNORM, video and unknown formats refused by name"));
     {
         FDDSFile      File;
-        TArray<float> Colors;
+        TArray64<float> Colors;
 
         TEST_EXPECT(ReadColors(MakeDX10(29, 1), { 255, 0, 51, 128 }, File, Colors) && File.bSRGB && IsColor(Colors, 0, 1.0f, 0.0f, 0.2f, 128 / 255.0f));
         TEST_EXPECT(DDS::GetFormatName(File).Equals(TEXT("R8G8B8A8_UNORM_SRGB")));
@@ -374,7 +374,7 @@ bool DDS_Test()
         TEST_EXPECT(DDS::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), File, Error) && File.Dimension == EDDSDimension::Texture3D && File.Depth == 4);
         TEST_EXPECT(File.Surfaces.Size() == 3 && File.Surfaces[1].Offset == 64 && File.Surfaces[1].Depth == 2 && File.Surfaces[2].Offset == 72);
 
-        TArray<float> Colors;
+        TArray64<float> Colors;
         DDS::DecodeSurface(File, 0, Colors);
         TEST_EXPECT(Colors.Size() == 4 * 4 * 4 * 4 && Colors[16 * 4] == 1.0f && Colors[15 * 4] == 0.0f);
 

@@ -49,11 +49,11 @@ bool RoundTrip_Test()
 
         // The mesh's colour stream holds Blender's colours, encoded as the stream holds them
         FAssetFileReader Reader;
-        TArray<uint8>    Payload;
+        TArray64<uint8>  Payload;
         FMeshAssetData   Mesh;
         FString          Error;
         TEST_EXPECT(Reader.Open(Scratch + TEXT("/Content/RoundTrip/Meshes/Panel.dxrasset"), Error) && Reader.ReadChunk(AssetChunk::Data, Payload, Error) && MeshAssets::Read(Payload, Mesh, Error));
-        const TArray<uint8>& Stream = Mesh.Mesh.PackedStreams[EMeshStream::Color];
+        const TArray64<uint8>& Stream = Mesh.Mesh.PackedStreams[EMeshStream::Color];
         TArray<uint32>       Colors;
         for (int32 Vertex = 0; Mesh.Mesh.HasVertexColors() && Vertex * 4 + 3 < Stream.Size(); ++Vertex)
         {

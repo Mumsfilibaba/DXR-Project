@@ -42,7 +42,7 @@ int32 TextureAssetLoader::GetFirstLoadableMip(const FTextureAssetData& Texture, 
 TSharedPtr<FTexture> TextureAssetLoader::Load(const FAssetData& Asset, const FString& DiskPath, FString& OutError)
 {
     FAssetFileReader  Reader;
-    TArray<uint8>     Payload;
+    TArray64<uint8>   Payload;
     FTextureAssetData Texture;
 
     if (!Reader.Open(DiskPath, OutError) || !Reader.ReadChunk(AssetChunk::Data, Payload, OutError))

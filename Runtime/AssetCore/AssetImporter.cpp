@@ -23,7 +23,7 @@ struct FStagedWrite
     FGuid         Guid;
     EAssetType    Type = EAssetType::Unknown;
     FJsonValue    Metadata;
-    TArray<uint8> Data;
+    TArray64<uint8> Data;
     FString       DataFile;
     TArray<uint8> Thumbnail;
     FString       AssetFile;
@@ -651,7 +651,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
 
         if (AssetTypes::GetTextExtension(Asset.Type))
         {
-            const FString Text = StringCast<CHAR_T>(reinterpret_cast<const ANSICHAR*>(Asset.Data.Data()), Asset.Data.Size()).ToString();
+            const FString Text = StringCast<CHAR_T>(reinterpret_cast<const ANSICHAR*>(Asset.Data.Data()), static_cast<int32>(Asset.Data.Size())).ToString();
             if (!Json::Parse(FStringView(Text), TextDocuments[Index]) || !TextDocuments[Index].IsObject())
             {
                 return MakeError(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory returned '%s', which isn't a JSON object"), Factory.GetName(), *FileName));

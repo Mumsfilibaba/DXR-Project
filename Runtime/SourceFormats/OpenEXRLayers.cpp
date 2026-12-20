@@ -99,7 +99,7 @@ static void SpreadChannel(const FEXRImage& Image, int32 LevelIndex, int32 Channe
     const FEXRChannel& Channel = Image.Header.Channels[ChannelIndex];
     const int32        Samples = Level.Width / Channel.XSampling;
 
-    TArray<float> Values;
+    TArray64<float> Values;
     OpenEXR::GetChannelFloats(Image, ChannelIndex, Values, LevelIndex);
     for (int32 Y = 0; Y < Level.Height; ++Y)
     {
@@ -112,7 +112,7 @@ static void SpreadChannel(const FEXRImage& Image, int32 LevelIndex, int32 Channe
 
 // A line's luminance, alpha and chroma: the chroma, sampled at every other pixel of every other line, rebuilt between its samples on the
 // lines that have it with the edge samples repeated beyond them (ImfRgbaYca's reconstructChromaHoriz)
-static void ReadYcaLine(const TArray<float> (&Planes)[4], int32 Width, int32 Line, bool bChromaLine, FYcaLine& OutLine)
+static void ReadYcaLine(const TArray64<float> (&Planes)[4], int32 Width, int32 Line, bool bChromaLine, FYcaLine& OutLine)
 {
     OutLine.Luminance.Resize(Width);
     OutLine.Alpha.Resize(Width);
@@ -132,7 +132,7 @@ static void ReadYcaLine(const TArray<float> (&Planes)[4], int32 Width, int32 Lin
     }
 
     const int32 ChromaWidth = Width / 2;
-    const auto  Sample = [&](const TArray<float>& Chroma, int32 X)
+    const auto  Sample = [&](const TArray64<float>& Chroma, int32 X)
     {
         // The samples stand at even pixels; past either edge the first or the last stands in
         const int32 Clamped = X < 0 ? 0 : (X > Width - 2 ? Width - 2 : X);
@@ -229,13 +229,13 @@ static void FixSaturation(const FVector3& Weights, const float* Above, const flo
 // Y with RY and BY sampled every other pixel and line, as OpenEXR's RgbaInputFile::FromYca turns them into RGB: lines with chroma convert as
 // they are, the others rebuild theirs from the lines around with the same filter down, lines past the edges read as the nearest it allows,
 // and pixels are then checked for saturation against the lines either side
-static void ConvertSubsampledChroma(const FEXRImage& Image, const FEXRLayer& Layer, const FVector3& Weights, TArray<float>& OutColors)
+static void ConvertSubsampledChroma(const FEXRImage& Image, const FEXRLayer& Layer, const FVector3& Weights, TArray64<float>& OutColors)
 {
     const FEXRLevel& Level  = Image.Levels[0];
     const int32      Width  = Level.Width;
     const int32      Height = Level.Height;
 
-    TArray<float> Planes[4];
+    TArray64<float> Planes[4];
     OpenEXR::GetChannelFloats(Image, Layer.Luminance, Planes[0]);
     OpenEXR::GetChannelFloats(Image, Layer.RedChroma, Planes[1]);
     OpenEXR::GetChannelFloats(Image, Layer.BlueChroma, Planes[2]);
@@ -382,7 +382,7 @@ TArray<FEXRLayer> OpenEXR::FindLayers(const FEXRFile& File)
     return Layers;
 }
 
-void OpenEXR::GetLayerColors(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, TArray<float>& OutColors)
+void OpenEXR::GetLayerColors(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, TArray64<float>& OutColors)
 {
     const FEXRImage& Image = File.Parts[Layer.PartIndex];
     const FEXRLevel& Level = Image.Levels[LevelIndex];

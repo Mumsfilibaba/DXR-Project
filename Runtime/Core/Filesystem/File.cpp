@@ -1,6 +1,7 @@
 #include "Core/Filesystem/File.h"
 #include "Core/PlatformInterface/IPlatformFileSystem.h"
 #include "Core/Platform/PlatformFile.h"
+#include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Containers/StringConversion.h"
 #include "Core/Misc/OutputDeviceManager.h"
@@ -24,6 +25,9 @@ struct FPathParts
 };
 
 // The bytes from the file's position to its end, or -1 for more than File::MaxReadSize
+// A read takes what an int32 counts at most, so a larger file is read this much at a time
+static constexpr int64 ReadBlockSize = int64(1) << 30;
+
 static int32 GetRemainingBytes(IPlatformFile* InFile)
 {
     const int64 NumBytes = InFile->Size() - InFile->Tell();
@@ -250,6 +254,33 @@ bool File::ReadFile(IPlatformFile* InFile, TArray<uint8>& OutData)
     {
         OutData.Clear(true);
         return false;
+    }
+
+    return true;
+}
+
+bool File::ReadFile(IPlatformFile* InFile, TArray64<uint8>& OutData)
+{
+    CHECK(InFile != nullptr);
+
+    const int64 NumBytes = InFile->Size() - InFile->Tell();
+    if (NumBytes < 0)
+    {
+        OutData.Clear(true);
+        return false;
+    }
+
+    OutData.ResizeUninitialized(NumBytes);
+    for (int64 Offset = 0; Offset < NumBytes;)
+    {
+        const uint32 Count = static_cast<uint32>(Math::Min(NumBytes - Offset, ReadBlockSize));
+        if (InFile->Read(OutData.Data() + Offset, Count) != static_cast<int32>(Count))
+        {
+            OutData.Clear(true);
+            return false;
+        }
+
+        Offset += Count;
     }
 
     return true;

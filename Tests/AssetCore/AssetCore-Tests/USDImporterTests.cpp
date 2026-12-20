@@ -737,7 +737,7 @@ def PointInstancer "Scatter" (
         TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Scatter/Instances/Scatter.dxrasset"))) && Result.WrittenAssets.Size() == 3);
 
         FAssetFileReader       Reader;
-        TArray<uint8>          Payload;
+        TArray64<uint8>        Payload;
         FInstanceListAssetData List;
         TEST_EXPECT(Reader.Open(Content + TEXT("/Scatter/Instances/Scatter.dxrasset"), Error) && Reader.ReadChunk(AssetChunk::Data, Payload, Error));
         TEST_EXPECT(InstanceListAssets::Read(Payload, List, Error) && List.Prototypes.Size() == 2 && List.Prototypes[0].IsSet() && List.ProtoIndices.Size() == 2);
@@ -1398,7 +1398,7 @@ def Xform "Rig"
         TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Crates/Instances/CrateA.dxrasset"))) && Result.WrittenAssets.Contains(FString(TEXT("/Project/Crates/Instances/CrateLarge.dxrasset"))));
 
         FAssetFileReader       Reader;
-        TArray<uint8>          Payload;
+        TArray64<uint8>        Payload;
         FInstanceListAssetData List;
         TEST_EXPECT(Reader.Open(Content + TEXT("/Crates/Instances/CrateA.dxrasset"), Error) && Reader.ReadChunk(AssetChunk::Data, Payload, Error));
         TEST_EXPECT(InstanceListAssets::Read(Payload, List, Error) && List.Prototypes.Size() == 1 && List.Prototypes[0].IsSet() && List.ProtoIndices.Size() == 2);

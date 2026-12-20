@@ -384,7 +384,7 @@ struct FNanoVDBBox
 };
 
 template<typename ValueType>
-static void Put(TArray<uint8>& Buffer, uint64 Offset, const ValueType& Value)
+static void Put(TArray64<uint8>& Buffer, uint64 Offset, const ValueType& Value)
 {
     Memory::Memcpy(Buffer.Data() + Offset, &Value, sizeof(ValueType));
 }
@@ -395,7 +395,7 @@ static bool IsBitOn(const TArray<uint64>& Words, int32 Bit)
 }
 
 // A node's statistics in the grid type's place for them: extremes as values, mean and deviation as floats, or doubles for int64
-static void PutStats(TArray<uint8>& Buffer, uint64 Node, uint32 GridType, const FNanoVDBStats& Stats, uint32 MinOffset, uint32 MaxOffset, uint32 AverageOffset, uint32 DeviationOffset)
+static void PutStats(TArray64<uint8>& Buffer, uint64 Node, uint32 GridType, const FNanoVDBStats& Stats, uint32 MinOffset, uint32 MaxOffset, uint32 AverageOffset, uint32 DeviationOffset)
 {
     if (!HasStats(GridType) || Stats.Count == 0)
     {
@@ -450,7 +450,7 @@ uint32 NanoVDB::GetGridType(const FString& ValueType, const FNanoVDBOptions& Opt
 }
 
 bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOpenVDBTransform& Transform, const FOpenVDBTree& Tree, const FNanoVDBOptions& Options,
-                        TArray<uint8>& OutBuffer, FString& OutError)
+                        TArray64<uint8>& OutBuffer, FString& OutError)
 {
     TRACE_SCOPE(TEXT("NanoVDB: write grid"));
     OutBuffer.Clear();
@@ -599,12 +599,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
         }
     }
 
-    if (!FAssetFile::CheckPayloadSize(End, FString::Printf(TEXT("grid '%s'"), *Name), OutError))
-    {
-        return false;
-    }
-
-    OutBuffer.Resize(static_cast<int32>(End));
+    OutBuffer.Resize(static_cast<int64>(End));
     Memory::Memzero(OutBuffer.Data(), End);
 
     // The leaves: their active box, value mask and values, and their statistics over their active values

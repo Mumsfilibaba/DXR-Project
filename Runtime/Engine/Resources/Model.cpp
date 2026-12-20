@@ -144,8 +144,8 @@ bool FMesh::CreateVertexStreams(const FMeshData& MeshData)
 
     const EBufferFlags AttributeFlags = RHI::bSupportsRayTracing ? EBufferFlags::ShaderResourceBuffer : EBufferFlags::None;
 
-    TArray<uint8> PackedStreams[VERTEX_MAX_STREAMS];
-    const bool    bUsePrePacked = MeshData.PackedVertexCount > 0;
+    TArray64<uint8> PackedStreams[VERTEX_MAX_STREAMS];
+    const bool      bUsePrePacked = MeshData.PackedVertexCount > 0;
 
     if (!bUsePrePacked && !MeshData.PackVertexStreams(PackedStreams))
     {
@@ -160,12 +160,12 @@ bool FMesh::CreateVertexStreams(const FMeshData& MeshData)
             continue;
         }
 
-        const TArray<uint8>& StreamData   = bUsePrePacked ? MeshData.PackedStreams[StreamIndex] : PackedStreams[StreamIndex];
-        const int32          ExpectedSize = VertexCount * Stride;
+        const TArray64<uint8>& StreamData   = bUsePrePacked ? MeshData.PackedStreams[StreamIndex] : PackedStreams[StreamIndex];
+        const int64            ExpectedSize = int64(VertexCount) * Stride;
 
         if (StreamData.Size() != ExpectedSize)
         {
-            LOG_ERROR("Mesh '%s' carries %d bytes for stream %u but its declaration needs %d",
+            LOG_ERROR("Mesh '%s' carries %lld bytes for stream %u but its declaration needs %lld",
                 MeshData.Name.Data(), StreamData.Size(), uint32(StreamIndex), ExpectedSize);
             return false;
         }
@@ -370,8 +370,8 @@ void FMesh::CreateBoundingBox(const FMeshData& MeshData)
 
     if (MeshData.PackedVertexCount > 0)
     {
-        const TArray<uint8>& PositionStream = MeshData.PackedStreams[EVertexStreamIndex::Position];
-        const uint16         Stride         = Declaration.GetStreamStride(EVertexStreamIndex::Position);
+        const TArray64<uint8>& PositionStream = MeshData.PackedStreams[EVertexStreamIndex::Position];
+        const uint16           Stride         = Declaration.GetStreamStride(EVertexStreamIndex::Position);
 
         for (int32 Index = 0; Index < MeshData.PackedVertexCount; Index++)
         {

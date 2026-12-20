@@ -321,11 +321,11 @@ def Scope "Looks"
         TEST_EXPECT(Result.Error == EAssetImportError::None);
 
         FAssetFileReader Reader;
-        TArray<uint8>    Payload;
+        TArray64<uint8>  Payload;
         FMeshAssetData   Mesh;
         FString          Error;
         TEST_EXPECT(Reader.Open(Content + TEXT("/Colours/Meshes/Quads.dxrasset"), Error) && Reader.ReadChunk(AssetChunk::Data, Payload, Error) && MeshAssets::Read(Payload, Mesh, Error));
-        const TArray<uint8>& Stream = Mesh.Mesh.PackedStreams[EMeshStream::Color];
+        const TArray64<uint8>& Stream = Mesh.Mesh.PackedStreams[EMeshStream::Color];
         TEST_EXPECT(Mesh.Mesh.HasVertexColors() && Mesh.Mesh.PackedVertexCount > 0 && Stream.Size() == Mesh.Mesh.PackedVertexCount * 4);
 
         // The stream holds the colours Blender reads from the file, as the mesh did

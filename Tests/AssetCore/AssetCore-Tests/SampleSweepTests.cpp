@@ -729,7 +729,7 @@ bool SampleSweep_Test()
                     continue;
                 }
 
-                const TArray<uint8>& Pixels = Texture.Mips[0].Data;
+                const TArray64<uint8>& Pixels = Texture.Mips[0].Data;
                 if (Kind == TEXT("tiff"))
                 {
                     const bool bSame = CRC32::Generate(Pixels.Data(), static_cast<uint64>(Pixels.Size())) == static_cast<uint32>(List[Entry].Find(TEXT("crc"))->GetInt64Or(0));

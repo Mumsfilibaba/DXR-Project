@@ -81,7 +81,7 @@ static bool MatchesImage(const FTextureAssetFactory& Factory, const FJsonValue& 
         return false;
     }
 
-    const TArray<uint8>& Pixels = Texture.Mips[0].Data;
+    const TArray64<uint8>& Pixels = Texture.Mips[0].Data;
     if (Check == TEXT("crc"))
     {
         const uint32 Expected = static_cast<uint32>(Image.Find(TEXT("crc"))->GetInt64Or(0));

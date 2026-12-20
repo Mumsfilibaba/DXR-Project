@@ -91,7 +91,7 @@ static bool SameValue(uint32 GridType, const FOpenVDBTree& Tree, const uint8* So
 
 // A NanoVDB grid read through PNanoVDB against the tree it was written from: every voxel of a box of up to 40 a side from the leaves' first
 // corner, its value and active state; a quantized grid within Bound of the source at the leaves and exactly at tiles
-static bool MatchesTree(const TArray<uint8>& Grid, const FOpenVDBTree& Tree, const FOpenVDBTransform& Transform, uint32 GridType, float Bound, FString& OutDifference)
+static bool MatchesTree(const TArray64<uint8>& Grid, const FOpenVDBTree& Tree, const FOpenVDBTransform& Transform, uint32 GridType, float Bound, FString& OutDifference)
 {
     pnanovdb_buf_t         Buffer = pnanovdb_make_buf(reinterpret_cast<uint32_t*>(const_cast<uint8*>(Grid.Data())), static_cast<uint64_t>(Grid.Size()) / 4);
     pnanovdb_grid_handle_t Handle = { pnanovdb_address_null() };
@@ -219,7 +219,7 @@ static bool MatchesFixture(const FString& Fixture, const FNanoVDBOptions& Option
     {
         FOpenVDBTransform Transform;
         FOpenVDBTree      Tree;
-        TArray<uint8>     Grid;
+        TArray64<uint8>   Grid;
         const FString     Class    = OpenVDB::GetString(OpenVDB::FindMetadata(File.GetGrids()[Index].Metadata, TEXT("class")), FString(TEXT("unknown")));
         if (!File.ReadGrid(Index, Transform, Tree, Error) || Transform.bFrustum || Tree.ValueType == TEXT("bool"))
         {
@@ -322,7 +322,7 @@ bool NanoVDB_Test()
         TEST_EXPECT(Metadata.ImportSettings.Find(TEXT("Precision")) && Metadata.ImportSettings.Find(TEXT("Precision"))->GetStringOr(TEXT("")) == TEXT("FpN"));
         for (int32 Index = 0; Index < Reader.GetGrids().Size(); ++Index)
         {
-            TArray<uint8> Grid;
+            TArray64<uint8> Grid;
             TEST_EXPECT(Reader.ReadGrid(Index, Grid, Error) && Grid.Size() > 736);
             if (Grid.Size() <= 736)
             {

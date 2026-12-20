@@ -42,7 +42,7 @@ static float GetStructureValue(int32 X, int32 Y, int32 Channel, int32 K)
 }
 
 // Whether RGBA colours over Width x Height hold picture K, with an alpha of 1
-static bool MatchesStructurePicture(const TArray<float>& Colors, int32 Width, int32 Height, int32 K)
+static bool MatchesStructurePicture(const TArray64<float>& Colors, int32 Width, int32 Height, int32 K)
 {
     if (Colors.Size() != Width * Height * 4)
     {
@@ -107,7 +107,7 @@ static bool MatchesFixture(const FEXRImage& Image, float Tolerance)
             return false;
         }
 
-        TArray<float> Values;
+        TArray64<float> Values;
         OpenEXR::GetChannelFloats(Image, Index, Values);
         for (int32 Row = 0; Row < FixtureHeight; ++Row)
         {
@@ -135,8 +135,8 @@ static float GetLargestDifference(const FEXRImage& First, const FEXRImage& Secon
         return TNumericLimits<float>::Max();
     }
 
-    TArray<float> FirstValues;
-    TArray<float> SecondValues;
+    TArray64<float> FirstValues;
+    TArray64<float> SecondValues;
     OpenEXR::GetChannelFloats(First, FirstIndex, FirstValues);
     OpenEXR::GetChannelFloats(Second, SecondIndex, SecondValues);
     if (FirstValues.Size() != SecondValues.Size())
@@ -176,8 +176,8 @@ static bool HasSameSamples(const FEXRImage& First, const FEXRImage& Second)
 
     for (int32 LevelIndex = 0; LevelIndex < First.Levels.Size(); ++LevelIndex)
     {
-        const TArray<TArray<uint8>>& FirstData  = First.Levels[LevelIndex].ChannelData;
-        const TArray<TArray<uint8>>& SecondData = Second.Levels[LevelIndex].ChannelData;
+        const TArray<TArray64<uint8>>& FirstData  = First.Levels[LevelIndex].ChannelData;
+        const TArray<TArray64<uint8>>& SecondData = Second.Levels[LevelIndex].ChannelData;
         if (FirstData.Size() != SecondData.Size())
         {
             return false;
@@ -213,12 +213,12 @@ static bool MatchesOpenEXRDecode(const FEXRImage& Ours, const FEXRImage& Theirs)
             return false;
         }
 
-        int32 NumDifferent = 0;
-        int32 NumSamples   = 0;
+        int64 NumDifferent = 0;
+        int64 NumSamples   = 0;
         for (int32 LevelIndex = 0; LevelIndex < Ours.Levels.Size(); ++LevelIndex)
         {
-            TArray<float> OurValues;
-            TArray<float> TheirValues;
+            TArray64<float> OurValues;
+            TArray64<float> TheirValues;
             OpenEXR::GetChannelFloats(Ours, OurIndex, OurValues, LevelIndex);
             OpenEXR::GetChannelFloats(Theirs, TheirIndex, TheirValues, LevelIndex);
             if (OurValues.Size() != TheirValues.Size() || OurValues.IsEmpty())
@@ -262,7 +262,7 @@ static bool MatchesTiledChannel(const FEXRImage& Image, int32 Channel, int32 (*L
     {
         const FEXRLevel& Level = Image.Levels[LevelIndex];
 
-        TArray<float> Values;
+        TArray64<float> Values;
         OpenEXR::GetChannelFloats(Image, Index, Values, LevelIndex);
         if (Values.Size() != Level.Width * Level.Height)
         {
@@ -640,9 +640,9 @@ static TArray<TArray<uint8>> MakeZstdRows(int32 Y, bool bTiled)
 // Whether the ZSTD tests' image decoded whole: A, ID and Z over 4 x 4 pixels, and C over 2 x 2 when it has one
 static bool MatchesZstdImage(const FEXRImage& Image)
 {
-    TArray<float> Alpha;
-    TArray<float> Ids;
-    TArray<float> Depth;
+    TArray64<float> Alpha;
+    TArray64<float> Ids;
+    TArray64<float> Depth;
     OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(TEXT("A"))), Alpha);
     OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(TEXT("ID"))), Ids);
     OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(TEXT("Z"))), Depth);
@@ -669,7 +669,7 @@ static bool MatchesZstdImage(const FEXRImage& Image)
         return true;
     }
 
-    TArray<float> Chroma;
+    TArray64<float> Chroma;
     OpenEXR::GetChannelFloats(Image, ChromaIndex, Chroma);
     return Chroma.Size() == 4 && Chroma[0] == 0.0f && Chroma[1] == -2.0f && Chroma[2] == -2.0f && Chroma[3] == -4.0f;
 }
@@ -737,8 +737,8 @@ static bool MatchesDeepFixture(const FEXRImage& Image)
     OpenEXR::Flatten(Image, Flat);
     for (const CHAR_T* Channel : { TEXT("A"), TEXT("B"), TEXT("G"), TEXT("ID"), TEXT("R"), TEXT("Z") })
     {
-        TArray<float> Samples;
-        TArray<float> Composites;
+        TArray64<float> Samples;
+        TArray64<float> Composites;
         OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(Channel)), Samples);
         OpenEXR::GetChannelFloats(Flat, OpenEXR::FindChannel(Flat, FString(Channel)), Composites);
 
@@ -972,8 +972,8 @@ bool OpenEXR_Test()
         TEST_EXPECT(ReadFixture(TEXT("noise_float_none.exr"), Uncompressed, Error) && ReadFixture(TEXT("noise_float_pxr24.exr"), Compressed, Error));
         for (const CHAR_T* Channel : { TEXT("R"), TEXT("G"), TEXT("B"), TEXT("A") })
         {
-            TArray<float> Values;
-            TArray<float> Originals;
+            TArray64<float> Values;
+            TArray64<float> Originals;
             OpenEXR::GetChannelFloats(Compressed, OpenEXR::FindChannel(Compressed, FString(Channel)), Values);
             OpenEXR::GetChannelFloats(Uncompressed, OpenEXR::FindChannel(Uncompressed, FString(Channel)), Originals);
             TEST_EXPECT(Values.Size() == Originals.Size() && !Values.IsEmpty());
@@ -1022,8 +1022,8 @@ bool OpenEXR_Test()
         FString   Error;
         TEST_EXPECT(ReadBytes(Writer.Write(0, 0, 3, 0, 0, Chunks), Image, Error) && Error.IsEmpty());
 
-        TArray<float> Linear;
-        TArray<float> Stored;
+        TArray64<float> Linear;
+        TArray64<float> Stored;
         OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(TEXT("L"))), Linear);
         OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(TEXT("N"))), Stored);
         TEST_EXPECT(Linear.Size() == 4 && Linear[0] == 8.0f && Linear[3] == 8.0f && Image.Header.Channels[0].bLinear);
@@ -1106,7 +1106,7 @@ bool OpenEXR_Test()
         const TArray<FEXRLayer> Layers = OpenEXR::FindLayers(File);
         TEST_EXPECT(Layers.Size() == 2 && Layers[0].PartIndex == 0 && Layers[0].Name.IsEmpty() && Layers[1].PartIndex == 2 && Layers[1].Name.Equals(TEXT("diffuse")));
 
-        TArray<float> Colors;
+        TArray64<float> Colors;
         for (int32 Index = 0; Index < Layers.Size(); ++Index)
         {
             OpenEXR::GetLayerColors(File, Layers[Index], 0, Colors);
@@ -1132,7 +1132,7 @@ bool OpenEXR_Test()
         const TArray<FEXRLayer> Layers = OpenEXR::FindLayers(File);
         TEST_EXPECT(Layers.Size() == 2 && Layers[0].Name.IsEmpty() && Layers[1].Name.Equals(TEXT("spec")));
 
-        TArray<float> Colors;
+        TArray64<float> Colors;
         for (int32 Index = 0; Index < Layers.Size(); ++Index)
         {
             OpenEXR::GetLayerColors(File, Layers[Index], 0, Colors);
@@ -1153,7 +1153,7 @@ bool OpenEXR_Test()
             const TArray<FEXRLayer> Layers = OpenEXR::FindLayers(File);
             TEST_EXPECT(Layers.Size() == 1 && Layers[0].Luminance >= 0 && Layers[0].RedChroma >= 0 && Layers[0].BlueChroma >= 0 && Layers[0].Red < 0);
 
-            TArray<float> Colors;
+            TArray64<float> Colors;
             if (Layers.Size() == 1)
             {
                 OpenEXR::GetLayerColors(File, Layers[0], 0, Colors);
@@ -1164,7 +1164,7 @@ bool OpenEXR_Test()
             for (int32 Channel = 0; Channel < 4; ++Channel)
             {
                 const int32   Index = OpenEXR::FindChannel(Theirs, FString(TEXT("RGBA") + Channel, 1));
-                TArray<float> Values;
+                TArray64<float> Values;
                 if (Index >= 0)
                 {
                     OpenEXR::GetChannelFloats(Theirs, Index, Values);
@@ -1287,7 +1287,7 @@ bool OpenEXR_Test()
             TEST_EXPECT(ReadBytes(Bytes, Image, Error) && Error.IsEmpty() && Image.Header.Type == EEXRPartType::DeepScanline);
             TEST_EXPECT(Image.Levels.Size() == 1 && Image.Levels[0].SampleCounts.Size() == 6 && Image.Levels[0].SampleCounts[3] == 3 && Image.Levels[0].SampleCounts[5] == 0);
 
-            TArray<float> Depths;
+            TArray64<float> Depths;
             OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(TEXT("Z"))), Depths);
             TEST_EXPECT(Depths.Size() == 7 && Depths[0] == 1.0f && Depths[1] == 3.0f && Depths[3] == 3.0f && Depths[5] == 1.0f && Depths[6] == 2.0f);
 
@@ -1295,7 +1295,7 @@ bool OpenEXR_Test()
             // alpha 0.5 each composite to 1 + 0.5 * 2 + 0.25 * 3, where as stored they would make 4.25
             FEXRImage Flat;
             OpenEXR::Flatten(Image, Flat);
-            TArray<float> Flattened;
+            TArray64<float> Flattened;
             OpenEXR::GetChannelFloats(Flat, OpenEXR::FindChannel(Flat, FString(TEXT("Z"))), Flattened);
             TEST_EXPECT(Flattened.Size() == 6 && Flattened[3] == 2.75f && Flattened[1] == 0.0f && Flattened[0] == 1.0f && Flattened[2] == 5.0f);
         }
@@ -1441,9 +1441,9 @@ bool OpenEXR_Test()
         TEST_EXPECT(ReadBytes(Writer.Write(4, -2, 7, 1, 0, Lines), Image, Error) && Error.IsEmpty());
         TEST_EXPECT(Image.Levels[0].Width == 4 && Image.Levels[0].Height == 4 && Image.Header.DataWindow.MinY == -2);
 
-        TArray<float> Luminance;
-        TArray<float> Chroma;
-        TArray<float> Ids;
+        TArray64<float> Luminance;
+        TArray64<float> Chroma;
+        TArray64<float> Ids;
         OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(TEXT("Y"))), Luminance);
         OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(TEXT("C"))), Chroma);
         OpenEXR::GetChannelFloats(Image, OpenEXR::FindChannel(Image, FString(TEXT("ID"))), Ids);
@@ -1476,7 +1476,7 @@ bool OpenEXR_Test()
         FString   Error;
         TEST_EXPECT(ReadBytes(Bytes, Image, Error));
 
-        TArray<float> Values;
+        TArray64<float> Values;
         OpenEXR::GetChannelFloats(Image, 0, Values);
         TEST_EXPECT(Values.Size() == 3 && Values[0] == 0.0f && Values[1] == 1.0f && Values[2] == 2.0f);
     }

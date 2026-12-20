@@ -182,7 +182,7 @@ struct FBakedPrototype
     FString       Name;
     bool          bEmpty   = true;
     bool          bWritten = false;
-    TArray<uint8> Payload;
+    TArray64<uint8> Payload;
     TArray<FGuid> Dependencies;
     FString       Error;
 };
@@ -240,11 +240,11 @@ static void BakePrototype(const FImportScene& Scene, const TArray<FAssetRef>& Ma
     }
 }
 
-static TArray<uint8> ToUtf8(const FString& Text)
+static TArray64<uint8> ToUtf8(const FString& Text)
 {
     const TStringConversion<ANSICHAR, CHAR_T> Utf8 = StringCast<ANSICHAR>(Text);
 
-    TArray<uint8> Bytes;
+    TArray64<uint8> Bytes;
     Bytes.Reset(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
     return Bytes;
 }
@@ -904,7 +904,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
         FTextureBuildJob& Job = Jobs.Emplace();
         Job.SourcePath  = Scene.Textures[TextureIndex].SourcePath;
-        Job.SourceBytes = Scene.Textures[TextureIndex].EmbeddedData;
+        Job.SourceBytes = TArray64<uint8>(Scene.Textures[TextureIndex].EmbeddedData.Data(), Scene.Textures[TextureIndex].EmbeddedData.Size());
         Job.Settings     = FTextureAssetFactory::WriteSettings(TextureSettings);
         Job.AlphaChannel = AlphaChannels[TextureIndex];
         JobTextures.Add(TextureIndex);

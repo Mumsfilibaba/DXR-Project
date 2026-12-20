@@ -5,7 +5,7 @@
 TSharedPtr<FMesh> MeshAssetLoader::Load(const FAssetData& Asset, const FString& DiskPath, FString& OutError)
 {
     FAssetFileReader Reader;
-    TArray<uint8>    Payload;
+    TArray64<uint8>  Payload;
     FMeshAssetData   Data;
 
     if (!Reader.Open(DiskPath, OutError) || !Reader.ReadChunk(AssetChunk::Data, Payload, OutError))

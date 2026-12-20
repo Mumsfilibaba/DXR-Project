@@ -88,7 +88,7 @@ struct FDDSFile
 
     /** @brief Each array item's, or cube face's, mips in turn, as the file stores them; a volume's mips each hold their depth slices */
     TArray<FDDSSurface> Surfaces;
-    TArray<uint8>       Data;
+    TArray64<uint8>     Data;
 };
 
 struct SOURCEFORMATS_API DDS
@@ -113,7 +113,7 @@ struct SOURCEFORMATS_API DDS
      * @brief Decode a surface to RGBA floats, a depth slice after another: UNORM values in [0, 1], SNORM ones in [-1, 1], integers as their
      * values, floats as they are and sRGB colour as stored; channels the format lacks are 0, and alpha 1
      */
-    static void DecodeSurface(const FDDSFile& File, int32 SurfaceIndex, TArray<float>& OutColors);
+    static void DecodeSurface(const FDDSFile& File, int32 SurfaceIndex, TArray64<float>& OutColors);
 
     /** @return Returns the format's name, such as "BC7_UNORM_SRGB", or the legacy layout's, such as "legacy 24-bit RGB" */
     NODISCARD static FString GetFormatName(const FDDSFile& File);

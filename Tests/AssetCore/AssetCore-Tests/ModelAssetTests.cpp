@@ -48,7 +48,7 @@ static bool WritePng(const FString& Filename)
     return Writer.WriteToFile(Filename, FImageView(Pixels.Data(), 8, 8));
 }
 
-static bool ReadPayload(const FString& DiskPath, TArray<uint8>& OutData, FGuid& OutGuid)
+static bool ReadPayload(const FString& DiskPath, TArray64<uint8>& OutData, FGuid& OutGuid)
 {
     FAssetFileReader Reader;
     FString          Error;
@@ -63,14 +63,14 @@ static bool ReadPayload(const FString& DiskPath, TArray<uint8>& OutData, FGuid& 
 
 static bool ReadTexture(const FString& DiskPath, FTextureAssetData& OutTexture, FGuid& OutGuid)
 {
-    TArray<uint8> Data;
+    TArray64<uint8> Data;
     FString       Error;
     return ReadPayload(DiskPath, Data, OutGuid) && TextureAssets::Read(Data, OutTexture, Error);
 }
 
 static bool ReadMesh(const FString& DiskPath, FMeshAssetData& OutMesh, FGuid& OutGuid)
 {
-    TArray<uint8> Data;
+    TArray64<uint8> Data;
     FString       Error;
     return ReadPayload(DiskPath, Data, OutGuid) && MeshAssets::Read(Data, OutMesh, Error);
 }

@@ -975,7 +975,7 @@ static void DecodeMaskedRow(const FDDSFile& File, const uint8* Row, int32 Width,
     }
 }
 
-void DDS::DecodeSurface(const FDDSFile& File, int32 SurfaceIndex, TArray<float>& OutColors)
+void DDS::DecodeSurface(const FDDSFile& File, int32 SurfaceIndex, TArray64<float>& OutColors)
 {
     const FDDSSurface&    Surface = File.Surfaces[SurfaceIndex];
     const FDDSFormatInfo* Info    = File.Format != 0 ? FindFormatInfo(File.Format) : nullptr;

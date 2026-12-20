@@ -9,12 +9,16 @@
 #include <Core/Math/Float.h>
 #include <Core/Math/Math.h>
 #include <Core/Memory/Memory.h>
+#include <Core/Misc/CRC.h>
+#include <Core/Misc/Guid.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/CriticalSection.h>
 #include <Core/Platform/PlatformFile.h>
 #include <Core/Threading/ScopedLock.h>
 
 #include "TestCommon/TestMacros.h"
+
+#include <cstring>
 
 struct FCompressCall
 {
@@ -363,7 +367,7 @@ static TArray<uint8> MakeGradient(int32 Width, int32 Height)
 static bool ReadTextureAsset(const FString& DiskPath, FTextureAssetData& OutTexture, FAssetMetadata& OutMetadata, TArray<uint8>& OutThumbnail)
 {
     FAssetFileReader Reader;
-    TArray<uint8>    Data;
+    TArray64<uint8>  Data;
     FString          Error;
 
     return Reader.Open(DiskPath, Error)
@@ -1043,7 +1047,7 @@ bool TextureAsset_Test()
         Bottom.Height = 1;
         Bottom.Data.Reset(4, uint8(9));
 
-        TArray<uint8> Payload;
+        TArray64<uint8> Payload;
         FString       Error;
         bool          bZero = TextureAssets::Write(Odd, Payload, Error);
         uint64        End   = 16 + 2 * 24;
@@ -1087,62 +1091,40 @@ bool TextureAsset_Test()
         TEST_EXPECT(TextureAssets::GetMipSize(ETextureFormat::BC7_UNorm, 8, 4) == 32 && TextureAssets::GetMipSize(ETextureFormat::BC4_UNorm, 1, 1) == 8);
         TEST_EXPECT(TextureAssets::GetRowPitch(ETextureFormat::BC5_UNorm, 10) == 48 && TextureAssets::GetNumRows(ETextureFormat::BC5_UNorm, 10) == 3);
 
-        TArray<uint8>     Payload;
+        TArray64<uint8>   Payload;
         FTextureAssetData Read;
         FString           Error;
         TEST_EXPECT(TextureAssets::Write(Texture, Payload, Error));
         TEST_EXPECT(TextureAssets::Read(Payload, Read, Error));
 
         // A payload past 2 GB is refused by name rather than overflowing its array; the mip is reserved, not touched
-        FTextureAssetData Huge;
-        Huge.Format = ETextureFormat::R8G8B8A8_UNorm;
-        FTextureMip& HugeMip = Huge.Mips.Emplace();
-        HugeMip.Width  = 23170;
-        HugeMip.Height = 23170;
-        HugeMip.Data.ResizeUninitialized(0x7FFFFF00);
-        FTextureMip& NextMip = Huge.Mips.Emplace();
-        NextMip.Width  = 11585;
-        NextMip.Height = 11585;
-        NextMip.Data.ResizeUninitialized(4096);
-        TArray<uint8> HugePayload;
-        FString       HugeError;
-        TEST_EXPECT(!TextureAssets::Write(Huge, HugePayload, HugeError) && HugeError.Contains(TEXT("its payload takes")) && HugePayload.IsEmpty());
         TEST_EXPECT(Read.Format == Texture.Format && Read.Usage == Texture.Usage && Read.bSRGB && Read.Mips.Size() == 4);
         TEST_EXPECT(Read.Mips.Size() == 4 && Read.Mips[1].Width == 4 && Read.Mips[1].Height == 2 && Read.Mips[1].Data == Texture.Mips[1].Data);
 
-        TArray<uint8> Truncated = Payload;
+        TArray64<uint8> Truncated = Payload;
         Truncated.Resize(Payload.Size() - 8);
         TEST_EXPECT(!TextureAssets::Read(Truncated, Read, Error) && Error.Contains(TEXT("Mip 3")));
 
-        TArray<uint8> WrongSize = Payload;
+        TArray64<uint8> WrongSize = Payload;
         WrongSize[16] = 9;
         TEST_EXPECT(!TextureAssets::Read(WrongSize, Read, Error) && Error.Contains(TEXT("Mip 0")));
 
-        TArray<uint8> WrongMagic = Payload;
+        TArray64<uint8> WrongMagic = Payload;
         WrongMagic[0] = 'X';
         TEST_EXPECT(!TextureAssets::Read(WrongMagic, Read, Error) && Error.Contains(TEXT("DXTX")));
     }
 
-    TEST_SECTION(TEXT("A file of 2 GB or more, and an image whose texels need more than 2 GB, are refused by name rather than overflowing (B6)"));
+    TEST_SECTION(TEXT("An image whose texels need more than 2 GB is decoded rather than refused, as B6 refused it before 3.20f"));
     {
-        // A 2.5 GB file made by moving its end, and a Radiance header claiming 12000 by 12000 float texels, 2.1 GB of them
-        const FString Big = Sources + TEXT("/Big.png");
-        {
-            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Big);
-            TEST_EXPECT(Handle && Handle->Truncate(int64(5) << 29));
-        }
-
+        // A Radiance header claiming 12000 by 12000 float texels, 2.1 GB of them, which fails only at the scanlines it doesn't have
         const ANSICHAR HugeHeader[] = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 12000 +X 12000\n";
         TEST_EXPECT(WriteBytes(Sources + TEXT("/Huge.hdr"), TArray<uint8>(reinterpret_cast<const uint8*>(HugeHeader), static_cast<int32>(sizeof(HugeHeader) - 1))));
 
         FTextureAssetFactory     Factory;
         TArray<FTextureBuildJob> Jobs;
-        Jobs.Emplace().SourcePath = Big;
         Jobs.Emplace().SourcePath = Sources + TEXT("/Huge.hdr");
         TEST_EXPECT(!Factory.BuildTextures(Jobs));
-        TEST_EXPECT(Jobs[0].Error.Contains(TEXT("Big.png")) && Jobs[0].Error.Contains(TEXT("2.50 GB")));
-        TEST_EXPECT(Jobs[1].Error.Contains(TEXT("Huge.hdr")) && Jobs[1].Error.Contains(TEXT("12000x12000")));
-        FPlatformFile::DeleteFile(*Big);
+        TEST_EXPECT(Jobs[0].Error.Contains(TEXT("Huge.hdr")) && Jobs[0].Error.Contains(TEXT("ends inside a scanline")));
     }
 
     TEST_SECTION(TEXT("A two-channel normal map gets its z before its mips are made, rather than averaging to -z (B8)"));
@@ -1335,17 +1317,6 @@ bool TextureAsset_Test()
         TEST_EXPECT(BuildPanorama(Sources + TEXT("/envmap_cube.exr"), 0, Texture, &Warnings) && Warnings.IsEmpty());
     }
 
-    TEST_SECTION(TEXT("A Radiance panorama to be shrunk is held only as its texels, so the 2 GB of floats B6 refuses a texture for doesn't apply (3.20c)"));
-    {
-        // Huge.hdr, from the B6 section, is only a header: as a panorama it gets as far as its scanlines
-        FTextureAssetFactory     Factory;
-        TArray<FTextureBuildJob> Jobs;
-        Jobs.Emplace().SourcePath = Sources + TEXT("/Huge.hdr");
-        Jobs[0].bPanorama     = true;
-        Jobs[0].PanoramaWidth = 4096;
-        TEST_EXPECT(!Factory.BuildTextures(Jobs) && Jobs[0].Error.Contains(TEXT("couldn't be decoded")) && Jobs[0].Error.Contains(TEXT("ends inside a scanline")));
-    }
-
     File::DeleteDirectoryTree(Root);
 
     TEST_END();
@@ -1359,10 +1330,11 @@ bool PanoramaLarge_Test()
     File::DeleteDirectoryTree(Root);
     TEST_EXPECT(File::CreateDirectoryTree(Root));
 
-    TEST_SECTION(TEXT("16384-, 20000- and 32768-wide Radiance panoramas import, shrunk to 4096 by their area averages (3.20c)"));
+    TEST_SECTION(TEXT("16384-, 20000-, 32768- and 40000-wide Radiance panoramas import, shrunk to 4096 by their area averages (3.20c, 3.20f)"));
     {
-        // The last one's floats are more than an array holds, so it imports only because it's shrunk a row at a time from its texels
-        const int32 Sizes[][2] = { { 16384, 8192 }, { 20000, 10000 }, { 32768, 16384 } };
+        // The last two's floats are more than an int32 array holds, and the last is wider than a texture can be, so they import only because
+        // they're shrunk a row at a time from their texels
+        const int32 Sizes[][2] = { { 16384, 8192 }, { 20000, 10000 }, { 32768, 16384 }, { 40000, 20000 } };
         for (const int32 (&Size)[2] : Sizes)
         {
             const FString Path = Root + FString::Printf(TEXT("/Sky%d.hdr"), Size[0]);
@@ -1373,6 +1345,151 @@ bool PanoramaLarge_Test()
             TEST_EXPECT(BuildPanorama(Path, 4096, Texture, &Warnings) && Texture.Mips[0].Width == 4096 && Texture.Mips[0].Height == 2048 && Warnings.IsEmpty());
             TEST_EXPECT(!Texture.Mips.IsEmpty() && MatchesShrunk(Texture.Mips[0], Size[0], Size[1], 97, GetTexelValue<GetBandedTexel>));
         }
+    }
+
+    File::DeleteDirectoryTree(Root);
+
+    TEST_END();
+}
+
+// An uncompressed OpenEXR of one scanline part with FLOAT A, B, G and R channels, written to disk a line at a time, as it can be past 2 GB
+template<typename GetValueType>
+static bool WriteFloatEXR(const FString& Filename, int32 Width, int32 Height, const GetValueType& GetValue)
+{
+    TArray<uint8> Header = { 0x76, 0x2F, 0x31, 0x01, 2, 0, 0, 0 };
+    const auto AppendAttribute = [&Header](const char* Name, const char* Type, const TArray<uint8>& Value)
+    {
+        Header.Append(reinterpret_cast<const uint8*>(Name), static_cast<int32>(strlen(Name)) + 1);
+        Header.Append(reinterpret_cast<const uint8*>(Type), static_cast<int32>(strlen(Type)) + 1);
+        AppendUInt32(Header, static_cast<uint32>(Value.Size()));
+        Header.Append(Value);
+    };
+
+    TArray<uint8> Channels;
+    for (const char* Name : { "A", "B", "G", "R" })
+    {
+        Channels.Append({ static_cast<uint8>(Name[0]), 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 });
+    }
+
+    Channels.Add(0);
+    TArray<uint8> Window;
+    for (uint32 Value : { 0u, 0u, static_cast<uint32>(Width - 1), static_cast<uint32>(Height - 1) })
+    {
+        AppendUInt32(Window, Value);
+    }
+
+    const float   One    = 1.0f;
+    const float   Zero[] = { 0.0f, 0.0f };
+    TArray<uint8> AspectBytes(reinterpret_cast<const uint8*>(&One), 4);
+    AppendAttribute("channels", "chlist", Channels);
+    AppendAttribute("compression", "compression", { 0 });
+    AppendAttribute("dataWindow", "box2i", Window);
+    AppendAttribute("displayWindow", "box2i", Window);
+    AppendAttribute("lineOrder", "lineOrder", { 0 });
+    AppendAttribute("pixelAspectRatio", "float", AspectBytes);
+    AppendAttribute("screenWindowCenter", "v2f", TArray<uint8>(reinterpret_cast<const uint8*>(Zero), 8));
+    AppendAttribute("screenWindowWidth", "float", AspectBytes);
+    Header.Add(0);
+
+    // Each line is its y, its size and its channels' floats in turn, after the table of where each starts
+    const int64     LineSize = int64(Width) * 16;
+    TArray<uint64>  Offsets;
+    for (int32 Y = 0; Y < Height; ++Y)
+    {
+        Offsets.Add(static_cast<uint64>(Header.Size()) + uint64(Height) * 8 + uint64(Y) * uint64(8 + LineSize));
+    }
+
+    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Filename);
+    bool bWritten = Handle && Handle->Write(Header.Data(), static_cast<uint32>(Header.Size())) == Header.Size() &&
+                    Handle->Write(reinterpret_cast<const uint8*>(Offsets.Data()), static_cast<uint32>(Offsets.Size() * 8)) == Offsets.Size() * 8;
+
+    TArray<uint8> Line;
+    Line.ResizeUninitialized(static_cast<int32>(8 + LineSize));
+    for (int32 Y = 0; bWritten && Y < Height; ++Y)
+    {
+        const uint32 Size = static_cast<uint32>(LineSize);
+        Memory::Memcpy(&Line[0], &Y, 4);
+        Memory::Memcpy(&Line[4], &Size, 4);
+        for (int32 Channel = 0; Channel < 4; ++Channel)
+        {
+            for (int32 X = 0; X < Width; ++X)
+            {
+                const float Value = static_cast<float>(GetValue(X, Y, 3 - Channel));
+                Memory::Memcpy(&Line[8 + (Channel * Width + X) * 4], &Value, 4);
+            }
+        }
+
+        bWritten = Handle->Write(Line.Data(), static_cast<uint32>(Line.Size())) == Line.Size();
+    }
+
+    return bWritten;
+}
+
+bool TextureLarge_Test()
+{
+    TEST_BEGIN();
+
+    const FString Root = File::MakeAbsolute(TEXT("TextureLargeTests.Scratch"));
+    File::DeleteDirectoryTree(Root);
+    TEST_EXPECT(File::CreateDirectoryTree(Root));
+
+    TEST_SECTION(TEXT("A 16384 by 16384 RGBA32F OpenEXR of 4 GB imports with its mips: the file read, 4 GB of floats decoded, a payload past 2 GB written as an asset and read back (3.20f)"));
+    {
+        // Bands of values a half float holds exactly, 128 texels wide and 2048 tall, so each mip's texels can be worked out
+        const auto GetValue = [](int32 X, int32 Y, int32 Channel)
+        {
+            switch (Channel)
+            {
+                case 0:  return 0.5 + 0.25 * ((X / 128) % 7);
+                case 1:  return 0.25 + 0.5 * ((Y / 2048) % 5);
+                case 2:  return 1.5;
+                default: return 1.0;
+            }
+        };
+
+        const FString Source = Root + TEXT("/Big.exr");
+        TEST_EXPECT(WriteFloatEXR(Source, 16384, 16384, GetValue));
+
+        TArray<FTextureBuildJob> Jobs;
+        Jobs.Emplace().SourcePath = Source;
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        FString              Error;
+        TEST_EXPECT(Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, Texture, Error));
+        TEST_EXPECT(Jobs[0].Data.Size() > (int64(5) << 29) && Texture.Format == ETextureFormat::R16G16B16A16_Float && Texture.Mips.Size() == 15);
+
+        bool bTexels = Texture.Mips.Size() == 15 && Texture.Mips[0].Width == 16384 && Texture.Mips[0].Data.Size() == (int64(1) << 31);
+        for (int32 Mip = 0; bTexels && Mip < 8; ++Mip)
+        {
+            const FTextureMip& Level = Texture.Mips[Mip];
+            for (int32 Sample = 0; bTexels && Sample < 64; ++Sample)
+            {
+                const int32 X = (Sample * 1931) % Level.Width;
+                const int32 Y = (Sample * 3037) % Level.Height;
+                for (int32 Channel = 0; bTexels && Channel < 4; ++Channel)
+                {
+                    const int64 Index = (int64(Y) * Level.Width + X) * 4 + Channel;
+                    FFloat16 Half;
+                    Memory::Memcpy(&Half.Encoded, Level.Data.Data() + Index * 2, 2);
+                    bTexels = Half.GetFloat() == static_cast<float>(GetValue(X << Mip, Y << Mip, Channel));
+                }
+            }
+        }
+
+        TEST_EXPECT(bTexels);
+
+        const uint32 PayloadCRC = CRC32::GenerateParallel(Jobs[0].Data.Data(), static_cast<uint64>(Jobs[0].Data.Size()));
+        const int64  Size       = Jobs[0].Data.Size();
+        Texture.Mips.Clear(true);
+
+        FAssetFileWriter Writer(FGuid::Create(), EAssetType::Texture);
+        Writer.SetChunk(AssetChunk::Data, ::Move(Jobs[0].Data));
+        TEST_EXPECT(Writer.SaveToFile(Root + TEXT("/Big.dxrasset"), Error));
+
+        FAssetFileReader Reader;
+        TArray64<uint8>  Read;
+        TEST_EXPECT(Reader.Open(Root + TEXT("/Big.dxrasset"), Error) && Reader.ReadChunk(AssetChunk::Data, Read, Error));
+        TEST_EXPECT(Read.Size() == Size && CRC32::GenerateParallel(Read.Data(), static_cast<uint64>(Read.Size())) == PayloadCRC);
     }
 
     File::DeleteDirectoryTree(Root);

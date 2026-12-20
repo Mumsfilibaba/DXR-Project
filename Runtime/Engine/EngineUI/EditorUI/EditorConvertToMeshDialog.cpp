@@ -203,7 +203,7 @@ bool FEditorConvertToMeshDialog::Convert(FPrimitiveShapeComponent* Component, co
         Slot.Material = FAssetRef(EngineContent::BaseMaterial, TEXT("/Engine/Materials/BaseMaterial.dxrmaterial"));
     }
 
-    TArray<uint8> Payload;
+    TArray64<uint8> Payload;
     if (!MeshAssets::Write(MeshAsset, Payload, OutError))
     {
         return false;

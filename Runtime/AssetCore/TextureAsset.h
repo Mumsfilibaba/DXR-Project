@@ -43,7 +43,7 @@ struct FTextureMip
     int32 Height = 0;
 
     /** @brief Rows of pixels, or of 4x4 blocks in a block-compressed format, tightly packed with the top row first */
-    TArray<uint8> Data;
+    TArray64<uint8> Data;
 };
 
 struct FTextureAssetData
@@ -86,9 +86,8 @@ struct ASSETCORE_API TextureAssets
     NODISCARD static int32 GetNumRows(ETextureFormat Format, int32 Height);
 
     /** @brief Write Texture as the DATA payload of a texture asset */
-    /** @return Returns false, with why, for a payload of more than FAssetFile::MaxPayloadSize, which isn't written */
-    NODISCARD static bool Write(const FTextureAssetData& Texture, TArray<uint8>& OutPayload, FString& OutError);
+    NODISCARD static bool Write(const FTextureAssetData& Texture, TArray64<uint8>& OutPayload, FString& OutError);
 
     /** @brief Read a texture asset's DATA payload, checking that each mip has the size its format and dimensions give */
-    static bool Read(const TArray<uint8>& Payload, FTextureAssetData& OutTexture, FString& OutError);
+    static bool Read(const TArray64<uint8>& Payload, FTextureAssetData& OutTexture, FString& OutError);
 };

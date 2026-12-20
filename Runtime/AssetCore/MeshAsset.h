@@ -26,10 +26,10 @@ struct ASSETCORE_API MeshAssets
      * @brief Write a mesh asset's DATA payload: its vertex streams in the GPU layout of its declaration, 32-bit indices,
      * submeshes and material slots. Source vertices are packed unless the streams already are.
      */
-    static bool Write(const FMeshAssetData& Mesh, TArray<uint8>& OutPayload, FString& OutError);
+    static bool Write(const FMeshAssetData& Mesh, TArray64<uint8>& OutPayload, FString& OutError);
 
     /** @brief Read a mesh asset's DATA payload into packed streams, checking every size and index against the others */
-    static bool Read(const TArray<uint8>& Payload, FMeshAssetData& OutMesh, FString& OutError);
+    static bool Read(const TArray64<uint8>& Payload, FMeshAssetData& OutMesh, FString& OutError);
 
     /** @return Returns the materials the slots reference, once each, as the asset's dependencies */
     NODISCARD static TArray<FGuid> GetDependencies(const FMeshAssetData& Mesh);

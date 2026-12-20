@@ -1031,8 +1031,8 @@ static void ConvertRow(const FTIFFPage& Page, const FTIFFSamples& Samples, int64
 
 // The image turned and mirrored as its orientation says it's stored, so its first row is the top and its first column the left: 2 to 4
 // mirror it, and 5 to 8 swap its rows and columns too
-template<typename ElementType>
-static void OrientPixels(uint32 Orientation, int32& InOutWidth, int32& InOutHeight, TArray<ElementType>& InOutPixels)
+template<typename ArrayType>
+static void OrientPixels(uint32 Orientation, int32& InOutWidth, int32& InOutHeight, ArrayType& InOutPixels)
 {
     if (Orientation <= 1 || InOutPixels.IsEmpty())
     {
@@ -1045,7 +1045,7 @@ static void OrientPixels(uint32 Orientation, int32& InOutWidth, int32& InOutHeig
     const int64 NewWidth  = bSwap ? Height : Width;
     const int64 NewHeight = bSwap ? Width : Height;
 
-    TArray<ElementType> Oriented;
+    ArrayType Oriented;
     Oriented.Resize(InOutPixels.Size());
     for (int64 Y = 0; Y < NewHeight; ++Y)
     {
@@ -1064,7 +1064,7 @@ static void OrientPixels(uint32 Orientation, int32& InOutWidth, int32& InOutHeig
                 case 8: StoredRow = X;              StoredColumn = Width - 1 - Y; break;
             }
 
-            Memory::Memcpy(Oriented.Data() + (Y * NewWidth + X) * 4, InOutPixels.Data() + (StoredRow * Width + StoredColumn) * 4, 4 * sizeof(ElementType));
+            Memory::Memcpy(Oriented.Data() + (Y * NewWidth + X) * 4, InOutPixels.Data() + (StoredRow * Width + StoredColumn) * 4, 4 * sizeof(typename ArrayType::ElementType));
         }
     }
 

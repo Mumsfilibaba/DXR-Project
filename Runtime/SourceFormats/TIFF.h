@@ -17,10 +17,10 @@ struct FTIFFImage
     bool bHDR = false;
 
     /** @brief RGBA bytes, row by row from the top, for samples of 8 bits or fewer */
-    TArray<uint8> Pixels;
+    TArray64<uint8> Pixels;
 
     /** @brief RGBA floats, row by row from the top, for deeper samples: integers over their range, floats as they are */
-    TArray<float> Colors;
+    TArray64<float> Colors;
 
     /** @brief What was converted in a way the file may not mean, such as CMYK without colour management; empty when nothing was */
     FString Warning;

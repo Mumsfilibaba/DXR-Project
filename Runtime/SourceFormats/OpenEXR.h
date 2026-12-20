@@ -165,7 +165,7 @@ struct FEXRLevel
      * @brief Each channel's samples, row by row over the level at the channel's sampling, in its pixel type: 16-bit halves, 32-bit floats or
      * 32-bit unsigned integers, in the machine's byte order. A deep part's hold every pixel's samples in turn, row by row
      */
-    TArray<TArray<uint8>> ChannelData;
+    TArray<TArray64<uint8>> ChannelData;
 
     /** @brief A deep part's number of samples at each pixel, row by row; empty for other parts */
     TArray<uint32> SampleCounts;
@@ -236,7 +236,7 @@ struct SOURCEFORMATS_API OpenEXR
      * and BY becomes RGB through the part's chromaticities with OpenEXR's chroma filters, a missing alpha is 1, and channels sampled more
      * coarsely cover the pixels they span. Colour stays as stored, premultiplied by alpha
      */
-    static void GetLayerColors(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, TArray<float>& OutColors);
+    static void GetLayerColors(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, TArray64<float>& OutColors);
 
     /**
      * @return Returns the matrix that turns a part's colours, as row vectors, into Rec. 709's primaries and white, OpenEXR's default:
@@ -254,7 +254,7 @@ struct SOURCEFORMATS_API OpenEXR
     NODISCARD static int32 FindLevel(const FEXRImage& Image, int32 LevelX, int32 LevelY);
 
     /** @brief Convert a channel's samples in one level to floats, row by row over its sampled size */
-    static void GetChannelFloats(const FEXRImage& Image, int32 ChannelIndex, TArray<float>& OutValues, int32 LevelIndex = 0);
+    static void GetChannelFloats(const FEXRImage& Image, int32 ChannelIndex, TArray64<float>& OutValues, int32 LevelIndex = 0);
 
     /** @return Returns the name of the compression, such as "PIZ", or "an unknown compression" */
     NODISCARD static const CHAR_T* GetCompressionName(EEXRCompression Compression);

@@ -72,17 +72,6 @@ uint64 FAssetFile::GetContentHash(const FAssetChunkEntry& Chunk)
     return (uint64(Chunk.CRC) << 32) ^ Chunk.Size;
 }
 
-bool FAssetFile::CheckPayloadSize(uint64 Size, const FString& What, FString& OutError)
-{
-    if (Size <= MaxPayloadSize)
-    {
-        return true;
-    }
-
-    OutError = FString::Printf(TEXT("%s takes %.2f GB, more than the 2 GB an asset holds"), *What, static_cast<double>(Size) / (1024.0 * 1024.0 * 1024.0));
-    return false;
-}
-
 void FAssetFile::AppendText(TArray<uint8>& Bytes, const FString& Text)
 {
     const TStringConversion<ANSICHAR, CHAR_T> Utf8   = StringCast<ANSICHAR>(Text);
@@ -160,7 +149,7 @@ FAssetFileWriter::FChunk& FAssetFileWriter::FindOrAddChunk(uint32 Id)
     return NewChunk;
 }
 
-void FAssetFileWriter::SetChunk(uint32 Id, TArray<uint8>&& Data)
+void FAssetFileWriter::SetChunk(uint32 Id, TArray64<uint8>&& Data)
 {
     FChunk& Chunk = FindOrAddChunk(Id);
     Chunk.OwnedData  = ::Move(Data);
@@ -168,6 +157,11 @@ void FAssetFileWriter::SetChunk(uint32 Id, TArray<uint8>&& Data)
     Chunk.ViewSize   = 0;
     Chunk.bIsView    = false;
     Chunk.SourceFile = FString();
+}
+
+void FAssetFileWriter::SetChunk(uint32 Id, const TArray<uint8>& Data)
+{
+    SetChunk(Id, TArray64<uint8>(Data.Data(), Data.Size()));
 }
 
 void FAssetFileWriter::SetChunkView(uint32 Id, const void* Data, uint64 Size)
@@ -509,6 +503,25 @@ bool FAssetFileReader::ReadChunk(uint32 Id, TArray<uint8>& OutData, FString& Out
 
     TArray<uint8> Data;
     Data.Resize(static_cast<int32>(Entry->Size));
+    if (!ReadChunk(Id, Data.Data(), Entry->Size, OutError))
+    {
+        return false;
+    }
+
+    OutData = ::Move(Data);
+    return true;
+}
+
+bool FAssetFileReader::ReadChunk(uint32 Id, TArray64<uint8>& OutData, FString& OutError)
+{
+    const FAssetChunkEntry* Entry = FindChunkForRead(Id, OutError);
+    if (!Entry)
+    {
+        return false;
+    }
+
+    TArray64<uint8> Data;
+    Data.ResizeUninitialized(static_cast<int64>(Entry->Size));
     if (!ReadChunk(Id, Data.Data(), Entry->Size, OutError))
     {
         return false;

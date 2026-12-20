@@ -26,14 +26,15 @@ static constexpr uint32 InstanceListPayloadVersion = 1;
 // Each instance's prototype index, position, rotation and scale, in that order
 static constexpr uint64 InstanceBytes = sizeof(int32) + sizeof(float) * (3 + 4 + 3);
 
-static void AppendBytes(TArray<uint8>& Bytes, const void* Source, uint64 Size)
+template<typename ArrayType>
+static void AppendBytes(ArrayType& Bytes, const void* Source, uint64 Size)
 {
-    const int32 Offset = Bytes.Size();
-    Bytes.AppendUninitialized(static_cast<int32>(Size));
+    const int64 Offset = Bytes.Size();
+    Bytes.AppendUninitialized(static_cast<typename ArrayType::SizeType>(Size));
     Memory::Memcpy(Bytes.Data() + Offset, Source, Size);
 }
 
-bool InstanceListAssets::Write(const FInstanceListAssetData& List, TArray<uint8>& OutPayload, FString& OutError)
+bool InstanceListAssets::Write(const FInstanceListAssetData& List, TArray64<uint8>& OutPayload, FString& OutError)
 {
     const int32 NumInstances = List.ProtoIndices.Size();
     if (List.Positions.Size() != NumInstances || List.Orientations.Size() != NumInstances || List.Scales.Size() != NumInstances)
@@ -63,11 +64,6 @@ bool InstanceListAssets::Write(const FInstanceListAssetData& List, TArray<uint8>
     }
 
     const uint64 Size = sizeof(FInstanceListPayloadHeader) + static_cast<uint64>(Prototypes.Size()) + InstanceBytes * static_cast<uint64>(NumInstances);
-    if (!FAssetFile::CheckPayloadSize(Size, FString::Printf(TEXT("its %d instances"), NumInstances), OutError))
-    {
-        return false;
-    }
-
     FInstanceListPayloadHeader Header;
     Header.Magic         = InstanceListPayloadMagic;
     Header.Version       = InstanceListPayloadVersion;
@@ -75,9 +71,9 @@ bool InstanceListAssets::Write(const FInstanceListAssetData& List, TArray<uint8>
     Header.NumInstances  = static_cast<uint32>(NumInstances);
 
     OutPayload.Clear();
-    OutPayload.Reserve(static_cast<int32>(Size));
+    OutPayload.Reserve(static_cast<int64>(Size));
     AppendBytes(OutPayload, &Header, sizeof(Header));
-    OutPayload.Append(Prototypes);
+    AppendBytes(OutPayload, Prototypes.Data(), static_cast<uint64>(Prototypes.Size()));
     AppendBytes(OutPayload, List.ProtoIndices.Data(), sizeof(int32) * static_cast<uint64>(NumInstances));
     AppendBytes(OutPayload, List.Positions.Data(), sizeof(FVector3) * static_cast<uint64>(NumInstances));
     AppendBytes(OutPayload, List.Orientations.Data(), sizeof(FVector4) * static_cast<uint64>(NumInstances));
@@ -85,7 +81,7 @@ bool InstanceListAssets::Write(const FInstanceListAssetData& List, TArray<uint8>
     return true;
 }
 
-bool InstanceListAssets::Read(const TArray<uint8>& Payload, FInstanceListAssetData& OutList, FString& OutError)
+bool InstanceListAssets::Read(const TArray64<uint8>& Payload, FInstanceListAssetData& OutList, FString& OutError)
 {
     OutList = FInstanceListAssetData();
     FInstanceListPayloadHeader Header;

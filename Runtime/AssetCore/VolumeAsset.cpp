@@ -333,7 +333,7 @@ uint64 FVolumeReader::GetBufferSize(int32 Index) const
     return Index >= 0 && Index < BufferSizes.Size() ? BufferSizes[Index] : 0;
 }
 
-bool FVolumeReader::ReadGrid(int32 Index, TArray<uint8>& OutBuffer, FString& OutError)
+bool FVolumeReader::ReadGrid(int32 Index, TArray64<uint8>& OutBuffer, FString& OutError)
 {
     OutBuffer.Clear();
     if (Index < 0 || Index >= Grids.Size())
@@ -342,13 +342,7 @@ bool FVolumeReader::ReadGrid(int32 Index, TArray<uint8>& OutBuffer, FString& Out
         return false;
     }
 
-    if (BufferSizes[Index] > static_cast<uint64>(std::numeric_limits<int32>::max()))
-    {
-        OutError = FString::Printf(TEXT("grid '%s''s buffer of %llu bytes is more than can be read whole"), *Grids[Index].Name, BufferSizes[Index]);
-        return false;
-    }
-
-    OutBuffer.Resize(static_cast<int32>(BufferSizes[Index]));
+    OutBuffer.ResizeUninitialized(static_cast<int64>(BufferSizes[Index]));
     if (!ReadPayload(BufferOffsets[Index], OutBuffer.Data(), BufferSizes[Index], OutError))
     {
         return false;

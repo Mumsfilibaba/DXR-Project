@@ -65,7 +65,8 @@ public:
         Image.Name = Context.GetImportName();
         Image.Type = EAssetType::Texture;
         Image.Guid = Context.GetGuid(Image.Name, Image.Type);
-        Image.Data = ReadBytes(Context.GetSourcePath());
+        const TArray<uint8> Bytes = ReadBytes(Context.GetSourcePath());
+        Image.Data = TArray64<uint8>(Bytes.Data(), Bytes.Size());
         Image.Data.Add(static_cast<uint8>(Scale));
         Image.Thumbnail = { 0x89, 'P', 'N', 'G' };
 
@@ -307,7 +308,7 @@ static bool WriteText(const FString& Filename, const FString& Text)
     return FileHandle && File::WriteTextFile(FileHandle.Get(), Text);
 }
 
-static bool ReadAsset(const FString& DiskPath, FGuid& OutGuid, FAssetMetadata& OutMetadata, TArray<uint8>& OutData)
+static bool ReadAsset(const FString& DiskPath, FGuid& OutGuid, FAssetMetadata& OutMetadata, TArray64<uint8>& OutData)
 {
     FAssetFileReader Reader;
     FString          Error;
@@ -364,7 +365,7 @@ bool AssetImporter_Test()
 
         FGuid          Guid;
         FAssetMetadata Metadata;
-        TArray<uint8>  Data;
+        TArray64<uint8> Data;
         TEST_EXPECT(ReadAsset(ProjectDir + TEXT("/Content/Textures/Brick.dxrasset"), Guid, Metadata, Data));
         TEST_EXPECT(Guid.IsValid() && Metadata.Name.Equals(TEXT("Brick")) && Metadata.Factory.Equals(TEXT("TestImage")));
         TEST_EXPECT(Metadata.SourceFile.Equals(TEXT("Project:Sources/Brick.testimage")));
@@ -394,7 +395,7 @@ bool AssetImporter_Test()
     {
         FGuid          Guid;
         FAssetMetadata Metadata;
-        TArray<uint8>  Data;
+        TArray64<uint8> Data;
         TEST_EXPECT(ReadAsset(ProjectDir + TEXT("/Content/Textures/Brick.dxrasset"), Guid, Metadata, Data));
 
         const FAssetImportResult Refused = Importer.ImportFile(ProjectDir + TEXT("/Sources/Brick.testimage"), TEXT("/Project/Textures"));
@@ -419,7 +420,7 @@ bool AssetImporter_Test()
 
         FGuid          PairGuid;
         FAssetMetadata Metadata;
-        TArray<uint8>  Data;
+        TArray64<uint8> Data;
         TEST_EXPECT(ReadAsset(ProjectDir + TEXT("/Content/Pair.dxrasset"), PairGuid, Metadata, Data));
 
         TArray<FGuid> Dependencies;
@@ -461,7 +462,7 @@ bool AssetImporter_Test()
 
         FGuid          Guid;
         FAssetMetadata Metadata;
-        TArray<uint8>  Data;
+        TArray64<uint8> Data;
         TEST_EXPECT(ReadAsset(ProjectDir + TEXT("/Content/Textures/Rock/Stone.dxrasset"), Guid, Metadata, Data));
         TEST_EXPECT(Metadata.SourceFile.Equals(TEXT("Project:ContentSources/Textures/Rock/Stone.testimage")));
 
@@ -491,7 +492,7 @@ bool AssetImporter_Test()
     {
         FGuid          Guid;
         FAssetMetadata Metadata;
-        TArray<uint8>  Data;
+        TArray64<uint8> Data;
         TEST_EXPECT(ReadAsset(ProjectDir + TEXT("/Content/Textures/Brick.dxrasset"), Guid, Metadata, Data));
 
         TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/Brick.testimage"), TEXT("brick, repainted\n")));
@@ -517,7 +518,7 @@ bool AssetImporter_Test()
 
         FGuid          Guid;
         FAssetMetadata Metadata;
-        TArray<uint8>  Data;
+        TArray64<uint8> Data;
         TEST_EXPECT(ReadAsset(ProjectDir + TEXT("/Content/Textures/Brick.dxrasset"), Guid, Metadata, Data));
         TEST_EXPECT(Metadata.SourceFile.Equals(Outside + TEXT("/Moved Brick.testimage")));
         TEST_EXPECT(!FPlatformFile::IsFile(*(ProjectDir + TEXT("/Content/Textures/Moved Brick.dxrasset"))));
@@ -544,7 +545,7 @@ bool AssetImporter_Test()
 
         FGuid          Guid;
         FAssetMetadata Metadata;
-        TArray<uint8>  Data;
+        TArray64<uint8> Data;
         TEST_EXPECT(ReadAsset(Staged + TEXT("/Crate_A.dxrasset"), Guid, Metadata, Data) && Data.Size() == 3 && Data[0] == 4 && Metadata.ImportSettings.Find(TEXT("Mode")));
         TEST_EXPECT(ReadAsset(Staged + TEXT("/Crate_B.dxrasset"), Guid, Metadata, Data) && Data.Size() == 1 && Data[0] == 7 && Metadata.Name == TEXT("Crate_B"));
         TEST_EXPECT(!FPlatformFile::IsFile(*(Staged + TEXT("/Crate_A.dxrasset.staged"))) && !FPlatformFile::IsFile(*(Staged + TEXT("/Crate_B.dxrasset.staged"))));
@@ -614,7 +615,7 @@ bool AssetImporter_Test()
 
         FGuid          Guid;
         FAssetMetadata Metadata;
-        TArray<uint8>  Data;
+        TArray64<uint8> Data;
 
         TEST_EXPECT(Importer.ImportFile(ProjectDir + TEXT("/Sources/Pick.testimage"), TEXT("/Project/Picked")).Error == EAssetImportError::None);
         TEST_EXPECT(ReadAsset(ProjectDir + TEXT("/Content/Picked/Pick.dxrasset"), Guid, Metadata, Data) && Metadata.Factory.Equals(TEXT("OtherImage")) && Data.Size() == 1);
@@ -643,7 +644,7 @@ bool AssetImporter_Test()
 
         FGuid          Guid;
         FAssetMetadata Metadata;
-        TArray<uint8>  Data;
+        TArray64<uint8> Data;
 
         TEST_EXPECT(Importer.ImportFile(ProjectDir + TEXT("/Sources/Fixed.testimage"), TEXT("/Project/Fixed"), Options).Error == EAssetImportError::None);
         TEST_EXPECT(ReadAsset(ProjectDir + TEXT("/Content/Fixed/Fixed.dxrasset"), Guid, Metadata, Data) && Guid == Requested);

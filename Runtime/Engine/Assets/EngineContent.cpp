@@ -47,7 +47,7 @@ static FString GetDiskPath(const FString& ContentDirectory, const CHAR_T* Folder
     return File::CombinePath(File::CombinePath(ContentDirectory, Folder), FString(Name) + Extension);
 }
 
-static bool WriteBinaryAsset(const FString& Filename, const FGuid& Guid, EAssetType Type, const CHAR_T* Name, TArray<uint8>&& Data, const TArray<FGuid>& Dependencies, FString& OutError)
+static bool WriteBinaryAsset(const FString& Filename, const FGuid& Guid, EAssetType Type, const CHAR_T* Name, TArray64<uint8>&& Data, const TArray<FGuid>& Dependencies, FString& OutError)
 {
     FAssetMetadata Metadata;
     Metadata.Name         = Name;
@@ -77,9 +77,9 @@ static bool WriteTexture(const FString& ContentDirectory, const FGuid& Guid, con
     FTextureMip& Mip = Texture.Mips.Emplace();
     Mip.Width  = 1;
     Mip.Height = 1;
-    Mip.Data   = TArray<uint8>(Pixel, 4);
+    Mip.Data   = TArray64<uint8>(Pixel, 4);
 
-    TArray<uint8> Payload;
+    TArray64<uint8> Payload;
     if (!TextureAssets::Write(Texture, Payload, OutError))
     {
         return false;

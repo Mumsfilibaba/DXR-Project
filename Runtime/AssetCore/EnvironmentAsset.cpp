@@ -46,7 +46,7 @@ static uint64 GetCubeMipSize(ETextureFormat Format, int32 Size)
     return static_cast<uint64>(TextureAssets::GetMipSize(Format, Size, Size)) * EnvironmentAssets::NumCubeFaces;
 }
 
-bool EnvironmentAssets::Write(const FEnvironmentAssetData& Environment, TArray<uint8>& OutPayload, FString& OutError)
+bool EnvironmentAssets::Write(const FEnvironmentAssetData& Environment, TArray64<uint8>& OutPayload, FString& OutError)
 {
     const FEnvironmentCube* Cubes[NumEnvironmentCubes] = { &Environment.Sky, &Environment.Specular, &Environment.Diffuse };
 
@@ -74,13 +74,7 @@ bool EnvironmentAssets::Write(const FEnvironmentAssetData& Environment, TArray<u
         }
     }
 
-    if (!FAssetFile::CheckPayloadSize(Offset, FString(TEXT("its payload")), OutError))
-    {
-        OutPayload.Clear();
-        return false;
-    }
-
-    OutPayload.Reset(static_cast<int32>(Offset), 0);
+    OutPayload.Reset(static_cast<int64>(Offset), 0);
 
     FEnvironmentPayloadHeader Header;
     Header.Magic         = EnvironmentPayloadMagic;
@@ -118,7 +112,7 @@ bool EnvironmentAssets::Write(const FEnvironmentAssetData& Environment, TArray<u
     return true;
 }
 
-bool EnvironmentAssets::Read(const TArray<uint8>& Payload, FEnvironmentAssetData& OutEnvironment, FString& OutError)
+bool EnvironmentAssets::Read(const TArray64<uint8>& Payload, FEnvironmentAssetData& OutEnvironment, FString& OutError)
 {
     const uint64 PayloadSize = static_cast<uint64>(Payload.Size());
 

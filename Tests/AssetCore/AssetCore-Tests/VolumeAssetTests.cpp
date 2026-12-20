@@ -103,7 +103,7 @@ bool VolumeAsset_Test()
         TEST_EXPECT((*Grids)[0].Find(TEXT("Voxels"))->GetInt64Or(0) == 580752 && (*Grids)[0].Find(TEXT("BoundsMax"))->Num() == 3 && (*Grids)[0].Find(TEXT("Half"))->GetBoolOr(false));
 
         FVolumeReader Reader;
-        TArray<uint8> Read;
+        TArray64<uint8> Read;
         TEST_EXPECT(Reader.OpenAsset(Asset, Error) && Reader.GetGrids().Size() == 3);
         if (Reader.GetGrids().Size() == 3)
         {

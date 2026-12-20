@@ -88,14 +88,14 @@ bool MeshAsset_Test()
     {
         const FMeshAssetData Cube = MakeCube();
 
-        TArray<uint8> Payload;
+        TArray64<uint8> Payload;
         FString       Error;
         TEST_EXPECT(MeshAssets::Write(Cube, Payload, Error));
 
         FMeshAssetData Read;
         TEST_EXPECT(MeshAssets::Read(Payload, Read, Error));
 
-        TArray<uint8> Streams[MESH_MAX_STREAMS];
+        TArray64<uint8> Streams[MESH_MAX_STREAMS];
         TEST_EXPECT(Cube.Mesh.PackVertexStreams(Streams));
 
         TEST_EXPECT(Read.Mesh.PackedVertexCount == Cube.Mesh.Vertices.Size());
@@ -116,7 +116,7 @@ bool MeshAsset_Test()
         TEST_EXPECT(Read.MaterialSlots.Size() == 2 && Read.MaterialSlots[0].Material.GetPath().Equals(TEXT("/Project/Materials/Bricks.dxrmaterial")));
         TEST_EXPECT(Read.MaterialSlots.Size() == 2 && Read.MaterialSlots[1].Name.Equals(TEXT("Trim")) && !Read.MaterialSlots[1].Material.IsSet());
 
-        TArray<uint8> Rewritten;
+        TArray64<uint8> Rewritten;
         TEST_EXPECT(MeshAssets::Write(Read, Rewritten, Error) && Rewritten == Payload);
 
         const TArray<FGuid> Dependencies = MeshAssets::GetDependencies(Cube);
@@ -128,7 +128,7 @@ bool MeshAsset_Test()
         FMeshAssetData Sphere;
         Sphere.Mesh = MakeBox();
 
-        TArray<uint8>  Payload;
+        TArray64<uint8> Payload;
         FMeshAssetData Read;
         FString        Error;
         TEST_EXPECT(MeshAssets::Write(Sphere, Payload, Error) && MeshAssets::Read(Payload, Read, Error));
@@ -139,7 +139,7 @@ bool MeshAsset_Test()
     TEST_SECTION(TEXT("A mesh that isn't consistent isn't written"));
     {
         FString Error;
-        TArray<uint8> Payload;
+        TArray64<uint8> Payload;
 
         FMeshAssetData Empty;
         TEST_EXPECT(!MeshAssets::Write(Empty, Payload, Error) && Error.Contains(TEXT("no vertices")));
@@ -156,36 +156,29 @@ bool MeshAsset_Test()
         BadIndex.Mesh.Indices[5] = 1000;
         TEST_EXPECT(!MeshAssets::Write(BadIndex, Payload, Error) && Error.Contains(TEXT("index 5")));
 
-        // A mesh whose packed vertices alone pass 2 GB is refused by name before anything is packed or allocated
-        FMeshAssetData Huge = MakeCube();
-        Huge.Mesh.PackedVertexCount = 100000000;
-        TEST_EXPECT(!MeshAssets::Write(Huge, Payload, Error) && Error.Contains(TEXT("Cube")) && Error.Contains(TEXT("2 GB")) && Payload.IsEmpty());
-
-        TEST_EXPECT(FAssetFile::CheckPayloadSize(FAssetFile::MaxPayloadSize, TEXT("grid 'density'"), Error));
-        TEST_EXPECT(!FAssetFile::CheckPayloadSize(3ull << 30, TEXT("grid 'density'"), Error) && Error.Contains(TEXT("grid 'density' takes 3.00 GB")));
     }
 
     TEST_SECTION(TEXT("Mesh data that is damaged is refused"));
     {
-        TArray<uint8> Payload;
+        TArray64<uint8> Payload;
         FString       Error;
         TEST_EXPECT(MeshAssets::Write(MakeCube(), Payload, Error));
 
         FMeshAssetData Read;
 
-        TArray<uint8> WrongMagic = Payload;
+        TArray64<uint8> WrongMagic = Payload;
         WrongMagic[0] = 'X';
         TEST_EXPECT(!MeshAssets::Read(WrongMagic, Read, Error) && Error.Contains(TEXT("DXMS")));
 
-        TArray<uint8> Truncated = Payload;
+        TArray64<uint8> Truncated = Payload;
         Truncated.Resize(Payload.Size() - 40);
         TEST_EXPECT(!MeshAssets::Read(Truncated, Read, Error) && Error.Contains(TEXT("past")));
 
-        TArray<uint8> MoreVertices = Payload;
+        TArray64<uint8> MoreVertices = Payload;
         MoreVertices[12] += 1;
         TEST_EXPECT(!MeshAssets::Read(MoreVertices, Read, Error) && Error.Contains(TEXT("Stream 0")));
 
-        TArray<uint8> NoAttributes = Payload;
+        TArray64<uint8> NoAttributes = Payload;
         NoAttributes[8] = 0;
         NoAttributes[9] = 0;
         TEST_EXPECT(!MeshAssets::Read(NoAttributes, Read, Error) && Error.Contains(TEXT("vertex attributes")));

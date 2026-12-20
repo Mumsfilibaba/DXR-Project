@@ -73,7 +73,7 @@ public:
     bool OpenAsset(const FString& Filename, FString& OutError);
 
     /** @brief Read a grid's NanoVDB buffer, checking it against its CRC */
-    bool ReadGrid(int32 Index, TArray<uint8>& OutBuffer, FString& OutError);
+    bool ReadGrid(int32 Index, TArray64<uint8>& OutBuffer, FString& OutError);
 
     /** @return Returns the bytes of a grid's NanoVDB buffer */
     NODISCARD uint64 GetBufferSize(int32 Index) const;

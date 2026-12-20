@@ -57,9 +57,10 @@ static uint64 AlignSectionOffset(uint64 Offset)
     return (Offset + SectionAlignment - 1) & ~(SectionAlignment - 1);
 }
 
-static void AppendBytes(TArray<uint8>& Bytes, const void* Source, int32 Size)
+template<typename ArrayType>
+static void AppendBytes(ArrayType& Bytes, const void* Source, int32 Size)
 {
-    const int32 Offset = Bytes.Size();
+    const int64 Offset = Bytes.Size();
     Bytes.AppendUninitialized(Size);
     Memory::Memcpy(Bytes.Data() + Offset, Source, Size);
 }
@@ -95,24 +96,12 @@ static bool ValidateMesh(const FMeshData& Mesh, int32 NumVertices, int32 NumMate
     return true;
 }
 
-bool MeshAssets::Write(const FMeshAssetData& Mesh, TArray<uint8>& OutPayload, FString& OutError)
+bool MeshAssets::Write(const FMeshAssetData& Mesh, TArray64<uint8>& OutPayload, FString& OutError)
 {
-    const FMeshData&     Data = Mesh.Mesh;
-    TArray<uint8>        PackedStreams[MESH_MAX_STREAMS];
-    const TArray<uint8>* Streams     = Data.PackedStreams;
-    int32                NumVertices = Data.PackedVertexCount;
-
-    // Checked before the vertices are packed, as each packed stream is an array of its own
-    uint64 PackedSize = static_cast<uint64>(Data.Indices.Size()) * sizeof(uint32);
-    for (uint8 StreamIndex = 0; StreamIndex < MESH_MAX_STREAMS; ++StreamIndex)
-    {
-        PackedSize += static_cast<uint64>(NumVertices > 0 ? NumVertices : Data.Vertices.Size()) * Data.GetStreamLayout().GetStreamStride(StreamIndex);
-    }
-
-    if (!FAssetFile::CheckPayloadSize(PackedSize, FString::Printf(TEXT("'%s'"), *Data.Name), OutError))
-    {
-        return false;
-    }
+    const FMeshData&       Data = Mesh.Mesh;
+    TArray64<uint8>        PackedStreams[MESH_MAX_STREAMS];
+    const TArray64<uint8>* Streams     = Data.PackedStreams;
+    int32                  NumVertices = Data.PackedVertexCount;
 
     if (NumVertices <= 0)
     {
@@ -206,12 +195,7 @@ bool MeshAssets::Write(const FMeshAssetData& Mesh, TArray<uint8>& OutPayload, FS
     Header.NumMaterialSlots = static_cast<uint32>(Mesh.MaterialSlots.Size());
     Header.Reserved         = 0;
 
-    if (!FAssetFile::CheckPayloadSize(Offset, FString::Printf(TEXT("'%s'"), *Data.Name), OutError))
-    {
-        return false;
-    }
-
-    OutPayload.Reset(static_cast<int32>(Offset), 0);
+    OutPayload.Reset(static_cast<int64>(Offset), 0);
     Memory::Memcpy(OutPayload.Data(), &Header, sizeof(Header));
     Memory::Memcpy(OutPayload.Data() + sizeof(Header), Sections, sizeof(Sections));
 
@@ -226,7 +210,7 @@ bool MeshAssets::Write(const FMeshAssetData& Mesh, TArray<uint8>& OutPayload, FS
     return true;
 }
 
-bool MeshAssets::Read(const TArray<uint8>& Payload, FMeshAssetData& OutMesh, FString& OutError)
+bool MeshAssets::Read(const TArray64<uint8>& Payload, FMeshAssetData& OutMesh, FString& OutError)
 {
     const uint64 PayloadSize = static_cast<uint64>(Payload.Size());
 

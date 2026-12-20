@@ -508,7 +508,7 @@ static bool ImportFile(const FString& SourcePath, const FString& VolumeFile, con
         TRACE_SCOPE(TEXT("Volume: grid"));
         FOpenVDBTransform Transform;
         FOpenVDBTree      Tree;
-        TArray<uint8>     Buffer;
+        TArray64<uint8>   Buffer;
         const EVolumeGridKind Kind = GetGridKind(Grids[Index]);
         if (Kind == EVolumeGridKind::Points && !PointsFile.IsEmpty())
         {

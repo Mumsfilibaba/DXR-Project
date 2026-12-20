@@ -46,6 +46,12 @@ public:
     static bool ReadFile(IPlatformFile* InFile, TArray<uint8>& OutData);
 
     /**
+     * @brief Read the rest of the file, of any size, from its current position into OutData
+     * @return Returns false and empties OutData if fewer bytes than the rest of the file could be read. An empty file gives an empty array.
+     */
+    static bool ReadFile(IPlatformFile* InFile, TArray64<uint8>& OutData);
+
+    /**
      * @brief Read the rest of the file, from its current position, into OutText followed by a null-terminator, so
      * OutText.Data() is a C string. The file holds UTF-8, converted to CHAR_T. A UTF-8 byte-order mark at the start of the
      * file is skipped.

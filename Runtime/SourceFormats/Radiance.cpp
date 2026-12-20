@@ -380,7 +380,7 @@ bool Radiance::Read(const uint8* Data, uint64 Size, bool bDecode, FRadianceImage
     const bool  bRows  = Major.Axis == 'Y';
     const int64 Width  = bRows ? Minor.Count : Major.Count;
     const int64 Height = bRows ? Major.Count : Minor.Count;
-    if (Width < 1 || Height < 1 || Width * Height > TNumericLimits<int32>::Max())
+    if (Width < 1 || Height < 1 || Width > TNumericLimits<int32>::Max() || Height > TNumericLimits<int32>::Max())
     {
         OutError = FString::Printf(TEXT("it's %lldx%lld, which isn't a size its texels can be held at"), Width, Height);
         return false;
@@ -393,7 +393,7 @@ bool Radiance::Read(const uint8* Data, uint64 Size, bool bDecode, FRadianceImage
         return true;
     }
 
-    OutImage.Texels.ResizeUninitialized(static_cast<int32>(Width * Height));
+    OutImage.Texels.ResizeUninitialized(Width * Height);
     uint8* Texels = reinterpret_cast<uint8*>(OutImage.Texels.Data());
 
     // Scanlines that run left to right along a row go straight into place; any other order is gathered first

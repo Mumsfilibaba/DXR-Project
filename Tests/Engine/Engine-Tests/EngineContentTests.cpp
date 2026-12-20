@@ -15,7 +15,7 @@ static bool ReadBytes(const FString& Filename, TArray<uint8>& OutBytes)
     return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
 }
 
-static bool ReadAsset(const FString& Filename, FGuid& OutGuid, EAssetType& OutType, TArray<uint8>& OutData)
+static bool ReadAsset(const FString& Filename, FGuid& OutGuid, EAssetType& OutType, TArray64<uint8>& OutData)
 {
     FAssetFileReader Reader;
     FString          Error;
@@ -34,7 +34,7 @@ static bool ReadTexture(const FString& Filename, const FGuid& Guid, ETextureUsag
 {
     FGuid             ReadGuid;
     EAssetType        Type = EAssetType::Unknown;
-    TArray<uint8>     Data;
+    TArray64<uint8>   Data;
     FTextureAssetData Texture;
     FString           Error;
 

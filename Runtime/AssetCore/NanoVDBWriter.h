@@ -55,5 +55,5 @@ struct ASSETCORE_API NanoVDB
      * its checksum disabled. False for a tree whose nodes aren't 5-4-3, a frustum transform, or a point grid
      */
     static bool WriteGrid(const FString& Name, const FString& GridClass, const FOpenVDBTransform& Transform, const FOpenVDBTree& Tree, const FNanoVDBOptions& Options,
-                          TArray<uint8>& OutBuffer, FString& OutError);
+                          TArray64<uint8>& OutBuffer, FString& OutError);
 };
