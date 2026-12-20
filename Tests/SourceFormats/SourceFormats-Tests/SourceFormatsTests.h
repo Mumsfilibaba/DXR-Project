@@ -11,6 +11,7 @@ bool Radiance_Test();
 bool PNG_Test();
 bool JPEG_Test();
 bool TGA_Test();
+bool BMP_Test();
 bool USD_Test();
 bool NURBS_Test();
 bool XML_Test();

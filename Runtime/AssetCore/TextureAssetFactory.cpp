@@ -14,6 +14,7 @@
 #include "Core/Templates/Utility/BitCast.h"
 #include "SourceFormats/DDS.h"
 #include "SourceFormats/OpenEXR.h"
+#include "SourceFormats/BMP.h"
 #include "SourceFormats/JPEG.h"
 #include "SourceFormats/PNG.h"
 #include "SourceFormats/TGA.h"
@@ -1328,9 +1329,13 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     FJPEGImage JPEGImage;
     const bool bJPEG = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && JPEG::IsJPEG(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
 
+    FBMPImage  BMPImage;
+    const bool bBMP = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && BMP::IsBMP(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+
+
     // TGA has no signature, so it's tried once every format that has one has turned the file down
     FTGAImage  TGAImage;
-    const bool bTGA = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && TGA::IsTGA(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+    const bool bTGA = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && !bBMP && TGA::IsTGA(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
     if (bEXR)
     {
         const bool bRead = OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), EXR, Job.Error);
@@ -1417,6 +1422,18 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         Height   = JPEGImage.Height;
         Channels = JPEGImage.NumChannels;
     }
+    else if (bBMP)
+    {
+        if (!BMP::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, BMPImage, Job.Error))
+        {
+            Job.Error = FString::Printf(TEXT("'%s' isn't a BMP image that can be read: %s"), *Job.SourcePath, *Job.Error);
+            return false;
+        }
+
+        Width    = BMPImage.Width;
+        Height   = BMPImage.Height;
+        Channels = BMPImage.NumChannels;
+    }
     else if (bTGA)
     {
         if (!TGA::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, TGAImage, Job.Error))
@@ -1444,7 +1461,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     // An EXR is a float image unless its name says it holds normals, masks or one channel, like a .hdr otherwise
-    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (bTIFF ? TIFFImage.bHDR : (bRadiance || (!bEXR && !bPNG && !bJPEG && !bTGA && stbi_is_hdr_from_memory(Bytes.Data(), static_cast<int32>(Math::Min<int64>(Bytes.Size(), TNumericLimits<int32>::Max()))) != 0)));
+    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (bTIFF ? TIFFImage.bHDR : (bRadiance || (!bEXR && !bPNG && !bJPEG && !bBMP && !bTGA && stbi_is_hdr_from_memory(Bytes.Data(), static_cast<int32>(Math::Min<int64>(Bytes.Size(), TNumericLimits<int32>::Max()))) != 0)));
     ETextureUsage DefaultUsage = FTextureAssetFactory::GuessUsage(Job.SourcePath, Channels, bHDR);
     if (bEXR && DefaultUsage == ETextureUsage::Color)
     {
@@ -1611,6 +1628,21 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
             }
 
             ConvertJPEGImage(::Move(JPEGImage), bFloat, Levels.Emplace());
+        }
+    }
+    else if (bBMP)
+    {
+        bDecoded = BMP::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, BMPImage, Job.Error);
+        FileBytes.Clear(true);
+        Job.SourceBytes.Clear(true);
+        if (bDecoded)
+        {
+            for (const FString& Warning : BMPImage.Warnings)
+            {
+                Job.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Job.SourcePath, *Warning));
+            }
+
+            ConvertRGBA8(::Move(BMPImage.Pixels), BMPImage.Width, BMPImage.Height, bFloat, Levels.Emplace());
         }
     }
     else if (bTGA)

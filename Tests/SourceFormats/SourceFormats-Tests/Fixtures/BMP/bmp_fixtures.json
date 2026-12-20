@@ -1,0 +1,136 @@
+{
+ "argb1555_alphabitfields.bmp": {
+  "channels": 4,
+  "crc": 1065479459,
+  "height": 11,
+  "width": 37
+ },
+ "argb4444_v3.bmp": {
+  "channels": 4,
+  "crc": 4185857650,
+  "height": 11,
+  "width": 37
+ },
+ "bgra32_v5_icc.bmp": {
+  "channels": 4,
+  "crc": 585097530,
+  "height": 11,
+  "icc_crc": 2486048789,
+  "icc_size": 132,
+  "width": 37
+ },
+ "embedded_jpeg.bmp": {
+  "channels": 3,
+  "crc": 3205612990,
+  "height": 11,
+  "width": 37
+ },
+ "embedded_png.bmp": {
+  "channels": 3,
+  "crc": 2543640553,
+  "height": 11,
+  "width": 37
+ },
+ "pal1.bmp": {
+  "channels": 3,
+  "crc": 328156036,
+  "height": 11,
+  "width": 37
+ },
+ "pal2.bmp": {
+  "channels": 3,
+  "crc": 2195882202,
+  "height": 11,
+  "width": 37
+ },
+ "pal4.bmp": {
+  "channels": 3,
+  "crc": 2023225209,
+  "height": 11,
+  "width": 37
+ },
+ "pal8.bmp": {
+  "channels": 3,
+  "crc": 1825329633,
+  "height": 11,
+  "width": 37
+ },
+ "pal8_os2v1.bmp": {
+  "channels": 3,
+  "crc": 1825329633,
+  "height": 11,
+  "width": 37
+ },
+ "rgb10_v4.bmp": {
+  "channels": 3,
+  "crc": 2543640553,
+  "height": 11,
+  "width": 37
+ },
+ "rgb16_555.bmp": {
+  "channels": 3,
+  "crc": 1540574191,
+  "height": 11,
+  "width": 37
+ },
+ "rgb24_bottomup.bmp": {
+  "channels": 3,
+  "crc": 2543640553,
+  "height": 11,
+  "width": 37
+ },
+ "rgb24_os2v2_short.bmp": {
+  "channels": 3,
+  "crc": 2543640553,
+  "height": 11,
+  "width": 37
+ },
+ "rgb24_topdown.bmp": {
+  "channels": 3,
+  "crc": 2543640553,
+  "height": 11,
+  "width": 37
+ },
+ "rgb32_alpha.bmp": {
+  "channels": 4,
+  "crc": 585097530,
+  "height": 11,
+  "width": 37
+ },
+ "rgb32_zero.bmp": {
+  "channels": 3,
+  "crc": 2543640553,
+  "height": 11,
+  "width": 37
+ },
+ "rgb565.bmp": {
+  "channels": 3,
+  "crc": 582990495,
+  "height": 11,
+  "width": 37
+ },
+ "rle24_os2v2.bmp": {
+  "channels": 3,
+  "crc": 2543640553,
+  "height": 11,
+  "width": 37
+ },
+ "rle4.bmp": {
+  "channels": 3,
+  "crc": 2251116319,
+  "height": 11,
+  "width": 37
+ },
+ "rle8.bmp": {
+  "channels": 3,
+  "crc": 1845456275,
+  "height": 11,
+  "width": 37
+ },
+ "rle8_vertical_delta.bmp": {
+  "channels": 3,
+  "crc": 1420254971,
+  "height": 4,
+  "width": 6
+ }
+}
