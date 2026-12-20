@@ -2,6 +2,9 @@
 
 #include <AssetCore/ImportScene.h>
 #include <AssetCore/ModelImporters/FBXImporter.h>
+#include <AssetCore/TextureAsset.h>
+#include <AssetCore/TextureAssetFactory.h>
+#include <Core/Image/PngWriter.h>
 #include <Core/Json/Json.h>
 #include <Core/Math/Math.h>
 #include <Core/Misc/Paths.h>
@@ -330,6 +333,83 @@ bool FBXImporter_Test()
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("max_classic_materials.fbx")), EMeshImportFlags::Default & ~EMeshImportFlags::SpecularMapIsORM, Unpacked, Error));
         const FImportMaterial* Plain = FindMaterial(Unpacked, TEXT("Packed"));
         TEST_EXPECT(Plain && !Plain->Routes[EMaterialScalar::Roughness].IsRouted() && !Plain->Routes[EMaterialScalar::Metallic].IsRouted() && Plain->Metallic == 0.0f && Math::Abs(Plain->Roughness - 0.2f) < 1.0e-4f);
+    }
+
+    TEST_SECTION(TEXT("Blender's embedded export imports its images from the file when they aren't beside it, and from beside it when they are (3.23d)"));
+    {
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("blender_pbr.fbx")), EMeshImportFlags::Default, Scene, Error) && Scene.Textures.Size() >= 5);
+        FTextureAssetFactory Factory;
+        for (const FImportTexture& Texture : Scene.Textures)
+        {
+            const TArray64<uint8>& Bytes = Texture.EmbeddedData;
+            TEST_EXPECT(Texture.SourcePath.StartsWith(Folder + TEXT("blender_pbr.fbm/")) && Bytes.Size() > 8 && Bytes[0] == 0x89 && Bytes[1] == 'P' && Bytes[2] == 'N' && Bytes[3] == 'G');
+
+            TArray<FTextureBuildJob> Jobs;
+            FTextureAssetData        Built;
+            Jobs.Emplace().SourcePath = Texture.SourcePath;
+            Jobs[0].SourceBytes = Texture.EmbeddedData;
+            TEST_EXPECT(Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, Built, Error) && Built.Mips[0].Width == 8 && Built.Mips[0].Height == 8);
+        }
+
+        // Copied beside an image where it names one, in the .fbm folder Blender names them in, that file is used instead of the embedded one
+        const FString Root = File::MakeAbsolute(TEXT("FBXImporterTests.Scratch"));
+        File::DeleteDirectoryTree(Root);
+        File::CreateDirectoryTree(Root + TEXT("/blender_pbr.fbm"));
+        TEST_EXPECT(FPlatformFile::CopyFile(*(Folder + TEXT("blender_pbr.fbx")), *(Root + TEXT("/blender_pbr.fbx")), true));
+        TArray<uint8> Pixels;
+        Pixels.Resize(4 * 4 * 4);
+        Memory::Memset(Pixels.Data(), 0x7F, Pixels.Size());
+        FPngWriter Writer;
+        TEST_EXPECT(Writer.WriteToFile(Root + TEXT("/blender_pbr.fbm/TexturedBase.png"), FImageView(Pixels.Data(), 4, 4)));
+
+        FImportScene Beside;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/blender_pbr.fbx")), EMeshImportFlags::Default, Beside, Error));
+        const int32 Found = Beside.Textures.FindWithPredicate([](const FImportTexture& Texture) { return Texture.SourcePath.EndsWith(TEXT("/blender_pbr.fbm/TexturedBase.png")); });
+        TEST_EXPECT(Found >= 0 && Beside.Textures[Found].EmbeddedData.IsEmpty());
+        TEST_EXPECT(!Beside.Textures.ContainsWithPredicate([](const FImportTexture& Texture) { return !Texture.SourcePath.EndsWith(TEXT("/blender_pbr.fbm/TexturedBase.png")) && Texture.EmbeddedData.IsEmpty(); }));
+        File::DeleteDirectoryTree(Root);
+    }
+
+    TEST_SECTION(TEXT("A texture named by a path that isn't there is found by its name, any case, in the file's folder or a folder under it, with a warning naming both; found nowhere, its path stays (3.23e)"));
+    {
+        const FString Root = File::MakeAbsolute(TEXT("FBXImporterTests.Scratch"));
+        File::DeleteDirectoryTree(Root);
+        TEST_EXPECT(File::CreateDirectoryTree(Root + TEXT("/maps/deep")) && File::CreateDirectoryTree(Root + TEXT("/other/farther/away")) && File::CreateDirectoryTree(Root + TEXT("/elsewhere")));
+        TArray<uint8> Pixels;
+        Pixels.Resize(4 * 4 * 4);
+        Memory::Memset(Pixels.Data(), 0x40, Pixels.Size());
+        FPngWriter Writer;
+        TEST_EXPECT(Writer.WriteToFile(Root + TEXT("/maps/deep/STONE.png"), FImageView(Pixels.Data(), 4, 4)));
+        TEST_EXPECT(Writer.WriteToFile(Root + TEXT("/elsewhere/placed.png"), FImageView(Pixels.Data(), 4, 4)));
+        TEST_EXPECT(Writer.WriteToFile(Root + TEXT("/other/farther/away/Stone.png"), FImageView(Pixels.Data(), 4, 4)));
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Root + TEXT("/moved.fbx"));
+            TEST_EXPECT(Handle && File::WriteTextFile(Handle.Get(), FString(TEXT("; FBX 7.4.0 project file\nObjects:  {\n\tGeometry: 10, \"Geometry::Tri\", \"Mesh\" {\n")
+                TEXT("\t\tVertices: *9 {\n\t\t\ta: 0,0,0,1,0,0,0,1,0\n\t\t}\n\t\tPolygonVertexIndex: *3 {\n\t\t\ta: 0,1,-3\n\t\t}\n\t}\n")
+                TEXT("\tModel: 20, \"Model::Tri\", \"Mesh\" {\n\t}\n\tMaterial: 30, \"Material::Stone\", \"\" {\n\t}\n\tMaterial: 31, \"Material::Lost\", \"\" {\n\t}\n")
+                TEXT("\tTexture: 40, \"Texture::Stone\", \"\" {\n\t\tFileName: \"C:\\Artist\\Machine\\Stone.PNG\"\n\t\tRelativeFilename: \"..\\..\\Artist\\Stone.PNG\"\n\t}\n")
+                TEXT("\tTexture: 41, \"Texture::Lost\", \"\" {\n\t\tRelativeFilename: \"textures/lost.png\"\n\t}\n")
+                TEXT("\tMaterial: 32, \"Material::Placed\", \"\" {\n\t}\n\tTexture: 42, \"Texture::Placed\", \"\" {\n\t\tFileName: \"") + Root + TEXT("/elsewhere/placed.png\"\n\t\tRelativeFilename: \"gone/placed.png\"\n\t}\n}\n")
+                TEXT("Connections:  {\n\tC: \"OO\",20,0\n\tC: \"OO\",10,20\n\tC: \"OO\",30,20\n\tC: \"OO\",31,20\n\tC: \"OO\",32,20\n\tC: \"OP\",40,30, \"DiffuseColor\"\n\tC: \"OP\",41,31, \"DiffuseColor\"\n\tC: \"OP\",42,32, \"DiffuseColor\"\n}\n"))));
+        }
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/moved.fbx")), EMeshImportFlags::Default, Scene, Error) && Scene.Textures.Size() == 3);
+        const FImportMaterial* Stone = FindMaterial(Scene, TEXT("Stone"));
+        const FImportMaterial* Lost  = FindMaterial(Scene, TEXT("Lost"));
+        TEST_EXPECT(Stone && Stone->Textures[EMaterialTexture::Diffuse] >= 0 && Scene.Textures[Stone->Textures[EMaterialTexture::Diffuse]].SourcePath.EndsWith(TEXT("/maps/deep/STONE.png")));
+        TEST_EXPECT(HasFBXWarning(Scene, TEXT("Stone.PNG")) && HasFBXWarning(Scene, TEXT("/maps/deep/STONE.png")) && HasFBXWarning(Scene, TEXT("moved.fbx")));
+
+        // A relative name that's wrong where the absolute one is right takes the absolute one, without a warning
+        const FImportMaterial* Placed = FindMaterial(Scene, TEXT("Placed"));
+        TEST_EXPECT(Placed && Placed->Textures[EMaterialTexture::Diffuse] >= 0 && Scene.Textures[Placed->Textures[EMaterialTexture::Diffuse]].SourcePath == Root + TEXT("/elsewhere/placed.png"));
+        TEST_EXPECT(!HasFBXWarning(Scene, TEXT("placed.png")));
+        TEST_EXPECT(Lost && Lost->Textures[EMaterialTexture::Diffuse] >= 0 && Scene.Textures[Lost->Textures[EMaterialTexture::Diffuse]].SourcePath == Root + TEXT("/textures/lost.png"));
+        TEST_EXPECT(Lost && Scene.Textures[Lost->Textures[EMaterialTexture::Diffuse]].EmbeddedData.IsEmpty());
+        File::DeleteDirectoryTree(Root);
     }
 
     TEST_SECTION(TEXT("A geometry two models share imports once, as one mesh both nodes place"));

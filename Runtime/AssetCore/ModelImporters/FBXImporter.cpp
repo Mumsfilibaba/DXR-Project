@@ -84,6 +84,7 @@ public:
     FFBXSceneConverter(const FFBXScene& InSource, const FString& InFilename, EMeshImportFlags InFlags, bool bInBlenderFile, FImportScene& InScene)
         : Source(InSource)
         , Directory(ExtractPath(InFilename))
+        , SourceFilename(InFilename)
         , Scene(InScene)
     {
         const FFBXGlobalSettings& Settings = Source.GetGlobalSettings();
@@ -144,19 +145,83 @@ public:
     }
 
 private:
+    // A texture's image: the file its relative name gives beside the FBX, or its absolute name; else the image its Video embeds, named by
+    // the path beside the FBX; else a file of its name in the FBX's folder or a folder under it, with a warning naming both. Found nowhere,
+    // the path beside the FBX stays, and the import leaves the texture out naming it
     int32 AddTexture(int32 Texture)
     {
-        FString Path = Directory + TEXT("/") + Source.ReadTexture(Texture).RelativeFileName;
-        Path.ReplaceAll('\\', '/');
+        const FFBXTexture Read     = Source.ReadTexture(Texture);
+        FString           Absolute = Read.FileName;
+        FString           Relative = Read.RelativeFileName;
+        Absolute.ReplaceAll('\\', '/');
+        Relative.ReplaceAll('\\', '/');
+        const FString Named  = Relative.IsEmpty() ? Absolute : Relative;
+        const FString Name   = File::ExtractFilename(Named);
+        const FString Beside = Directory + TEXT("/") + (Relative.IsEmpty() ? Name : Relative);
+
+        FString         Path = Beside;
+        TArray64<uint8> Embedded;
+        if (!FPlatformFile::IsFile(*Beside))
+        {
+            if (!Absolute.IsEmpty() && FPlatformFile::IsFile(*Absolute))
+            {
+                Path = Absolute;
+            }
+            else if (Read.Video < 0 || !Source.ReadVideoContent(Read.Video, Embedded) || Embedded.IsEmpty())
+            {
+                Embedded.Clear();
+                if (const FString* Found = FindBesideByName(Name))
+                {
+                    Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' names its texture '%s', which isn't there, so '%s', found under the file's folder, is used"),
+                        *SourceFilename, *Named, **Found));
+                    Path = *Found;
+                }
+            }
+        }
+
         if (const int32* Existing = UniqueTextures.Find(Path))
         {
             return *Existing;
         }
 
-        const int32 Index = Scene.Textures.Size();
-        Scene.Textures.Emplace().SourcePath = Path;
+        const int32     Index    = Scene.Textures.Size();
+        FImportTexture& Imported = Scene.Textures.Emplace();
+        Imported.SourcePath   = Path;
+        Imported.EmbeddedData = ::Move(Embedded);
         UniqueTextures.Add(Path, Index);
         return Index;
+    }
+
+    // The first file of a name, ignoring case, in the FBX's folder or under it, the shortest path first; the folder is listed the first time
+    const FString* FindBesideByName(const FString& Name)
+    {
+        if (Name.IsEmpty())
+        {
+            return nullptr;
+        }
+
+        if (!bListedFiles)
+        {
+            bListedFiles = true;
+            File::IterateDirectoryTree(Directory, [this](const FString& Path, bool bIsDirectory)
+            {
+                if (!bIsDirectory)
+                {
+                    FString Normal = Path;
+                    Normal.ReplaceAll('\\', '/');
+                    const FString Key      = File::ExtractFilename(Normal).ToLower();
+                    FString*      Existing = FilesByName.Find(Key);
+                    if (!Existing || Normal.Length() < Existing->Length() || (Normal.Length() == Existing->Length() && Normal < *Existing))
+                    {
+                        FilesByName.Add(Key, Normal);
+                    }
+                }
+
+                return true;
+            });
+        }
+
+        return FilesByName.Find(Name.ToLower());
     }
 
     int32 AddMaterial(int32 Material)
@@ -957,6 +1022,7 @@ private:
 
     const FFBXScene& Source;
     FString          Directory;
+    FString          SourceFilename;
     FImportScene&    Scene;
     bool             bApplyScaleFactor    = false;
     bool             bReverseHandedness   = false;
@@ -972,6 +1038,8 @@ private:
 
     TMap<int32, int32>   UniqueMaterials;
     TMap<FString, int32> UniqueTextures;
+    TMap<FString, FString> FilesByName;
+    bool                   bListedFiles = false;
     TMap<int32, int32>   UniqueNodes;
     TMap<int64, FSharedGeometry> UniqueGeometries;
 };
