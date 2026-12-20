@@ -1,29 +1,10 @@
 #include "Core/Memory/Memory.h"
+#include "SourceFormats/Base64.h"
 #include "SourceFormats/FBXScene.h"
 
 // Materials, textures and videos as the FBX SDK writes them: a material's properties, with the textures connected to them by "OP"
 // connections; a texture's file names and UV transform, its Video below it, and the image the video may embed, raw in a binary file and
 // in base64 in an ASCII one; and a layered texture's layers in connection order with their blend modes and alphas
-
-static int32 DecodeBase64Character(CHAR_T Character)
-{
-    if (Character >= 'A' && Character <= 'Z')
-    {
-        return Character - 'A';
-    }
-
-    if (Character >= 'a' && Character <= 'z')
-    {
-        return Character - 'a' + 26;
-    }
-
-    if (Character >= '0' && Character <= '9')
-    {
-        return Character - '0' + 52;
-    }
-
-    return Character == '+' ? 62 : Character == '/' ? 63 : -1;
-}
 
 void FFBXScene::GetTextureLinks(int32 Object, TArray<FFBXTextureLink>& OutLinks) const
 {
@@ -156,8 +137,7 @@ bool FFBXScene::ReadVideoContent(int32 Video, TArray64<uint8>& OutBytes) const
 
     // A binary file's raw block, or an ASCII file's base64 text, which may be split over several strings
     const FFBXNode& Node = Document->GetNode(Content);
-    uint32 Bits    = 0;
-    int32  NumBits = 0;
+    FBase64Decoder  Decoder;
     for (int32 Index = 0; Index < Node.NumProperties; ++Index)
     {
         const FFBXProperty& Property = Document->GetProperty(Node, Index);
@@ -173,22 +153,7 @@ bool FFBXScene::ReadVideoContent(int32 Video, TArray64<uint8>& OutBytes) const
             continue;
         }
 
-        for (uint64 Character = 0; Character < Property.Size; ++Character)
-        {
-            const int32 Value = DecodeBase64Character(static_cast<CHAR_T>(Bytes[Character]));
-            if (Value < 0)
-            {
-                continue;
-            }
-
-            Bits     = (Bits << 6) | static_cast<uint32>(Value);
-            NumBits += 6;
-            if (NumBits >= 8)
-            {
-                NumBits -= 8;
-                OutBytes.Add(static_cast<uint8>((Bits >> NumBits) & 0xFF));
-            }
-        }
+        Decoder.Decode(Bytes, static_cast<int64>(Property.Size), OutBytes);
     }
 
     return !OutBytes.IsEmpty();

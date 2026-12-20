@@ -545,6 +545,43 @@ bool GLTFImporter_Test()
         TEST_EXPECT(Companions.Contains(Root + TEXT("/Plant/plant.bin")) && Companions.Contains(Root + TEXT("/Plant/leaf mask.png")));
     }
 
+    TEST_SECTION(TEXT("A node's rotation and scale compose as glTF has them, a strip's triangles alternate their winding, and a material's texture coordinate set is read"));
+    {
+        TArray<uint8> Buffer;
+        AppendFloats(Buffer, { 0, 0, 0,  1, 0, 0,  0, 1, 0,  1, 1, 0 });
+        AppendFloats(Buffer, { 0, 0,  0, 0,  0, 0,  0, 0 });
+        AppendFloats(Buffer, { 0.1f, 0.2f,  0.3f, 0.4f,  0.5f, 0.6f,  0.7f, 0.8f });
+        TEST_EXPECT(WriteBytes(Root + TEXT("/Strip/strip.bin"), Buffer));
+        TEST_EXPECT(WriteText(Root + TEXT("/Strip/strip.gltf"), FString(TEXT(R"({
+            "asset": { "version": "2.0" },
+            "scenes": [ { "nodes": [ 0 ] } ],
+            "nodes": [ { "name": "Turned", "mesh": 0, "translation": [ 1, 2, 3 ], "rotation": [ 0, 0, 0.70710678, 0.70710678 ], "scale": [ 2, 2, 2 ] } ],
+            "meshes": [ { "name": "Strip", "primitives": [ { "attributes": { "POSITION": 0, "TEXCOORD_0": 1, "TEXCOORD_1": 2 }, "mode": 5, "material": 0 } ] } ],
+            "materials": [ { "pbrMetallicRoughness": { "baseColorTexture": { "index": 0, "texCoord": 1 } } } ],
+            "textures": [ { "source": 0 } ],
+            "images": [ { "uri": "tex.png" } ],
+            "buffers": [ { "uri": "strip.bin", "byteLength": 112 } ],
+            "bufferViews": [ { "buffer": 0, "byteOffset": 0, "byteLength": 48 }, { "buffer": 0, "byteOffset": 48, "byteLength": 32 }, { "buffer": 0, "byteOffset": 80, "byteLength": 32 } ],
+            "accessors": [ { "bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [ 0, 0, 0 ], "max": [ 1, 1, 0 ] },
+                           { "bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC2" }, { "bufferView": 2, "componentType": 5126, "count": 4, "type": "VEC2" } ]
+        })"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Strip/strip.gltf")), EMeshImportFlags::None, Scene, Error) && Scene.Meshes.Size() == 1 && Scene.Nodes.Size() == 1);
+        if (Scene.Meshes.Size() == 1 && Scene.Nodes.Size() == 1)
+        {
+            // Flat, each triangle has its own corners: the strip's second is 1, 3, 2, and the first corner reads its second coordinates
+            const TArray<FSourceVertex>& Vertices = Scene.Meshes[0].Vertices;
+            TEST_EXPECT(Vertices.Size() == 6 && Vertices[3].Position == FVector3(1.0f, 0.0f, 0.0f) && Vertices[4].Position == FVector3(1.0f, 1.0f, 0.0f) && Vertices[5].Position == FVector3(0.0f, 1.0f, 0.0f));
+            TEST_EXPECT(Vertices.Size() == 6 && Math::Abs(Vertices[0].TexCoord.X - 0.1f) < 1.0e-6f && Math::Abs(Vertices[0].TexCoord.Y - 0.2f) < 1.0e-6f);
+
+            // Turned a quarter about Z, doubled and moved, (1, 0, 0) stands at (1, 4, 3)
+            const FVector3 Placed = ImportScenes::GetWorldTransform(Scene, 0).TransformCoord(FVector3(1.0f, 0.0f, 0.0f));
+            TEST_EXPECT((Placed - FVector3(1.0f, 4.0f, 3.0f)).GetLength() < 1.0e-5f);
+        }
+    }
+
     File::DeleteDirectoryTree(Root);
     TEST_END();
 }

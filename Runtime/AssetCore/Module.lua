@@ -4,10 +4,6 @@ include "BuildTool.lua"
 
 local AssetCoreModule = ModuleBuildRules("AssetCore")
 
-AssetCoreModule.AddExternalIncludeDirs({
-    CreateExternalThirdpartyPath("cgltf"),
-})
-
 AssetCoreModule.AddModules({
     "Core",
     "SourceFormats",

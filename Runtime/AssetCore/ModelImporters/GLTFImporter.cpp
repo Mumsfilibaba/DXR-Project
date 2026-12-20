@@ -4,14 +4,10 @@
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Platform/PlatformFile.h"
-#include "Core/Templates/CString.h"
 #include "AssetCore/ModelAssetFactory.h"
 #include "AssetCore/ModelImporters/GLTFImporter.h"
+#include "SourceFormats/GLTF.h"
 
-#define CGLTF_IMPLEMENTATION
-#include <cgltf.h>
-
-typedef TCString<ANSICHAR> CStringAnsi;
 
 // The extensions a file may require: the ones the importer reads, and ones that change nothing it imports
 static constexpr const ANSICHAR* SupportedRequiredExtensions[] =
@@ -30,7 +26,12 @@ static constexpr const ANSICHAR* CompressedGeometryExtensions[] =
 {
     "KHR_draco_mesh_compression",
     "EXT_meshopt_compression",
+    "KHR_meshopt_compression",
 };
+
+// GL's wrap modes, as samplers give them
+static constexpr int32 ClampToEdge    = 33071;
+static constexpr int32 MirroredRepeat = 33648;
 
 // The texture views of a material, in the order the one that picks the material's texture coordinates is chosen
 static constexpr int32 NumMaterialTextureViews = 6;
@@ -58,78 +59,11 @@ static void ReserveMore(TArray<ElementType>& Array, int32 Count)
     }
 }
 
-static void* AllocateForGLTF(void*, cgltf_size Size)
-{
-    return Memory::Malloc(Size);
-}
-
-static void FreeForGLTF(void*, void* Pointer)
-{
-    Memory::Free(Pointer);
-}
-
-// Reads the files a .gltf names through the engine's file layer, which opens any path the platform can, and lists them for reimports
-static cgltf_result ReadFileForGLTF(const cgltf_memory_options*, const cgltf_file_options* FileOptions, const char* Path, cgltf_size* OutSize, void** OutData)
-{
-    const FString Filename = File::NormalizePath(StringCast<CHAR_T>(Path).ToString());
-
-    // Read straight into the block cgltf keeps, a gigabyte at a time
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
-    const int64             Size       = FileHandle ? FileHandle->Size() : -1;
-    if (Size < 0)
-    {
-        return cgltf_result_file_not_found;
-    }
-
-    uint8* Data = static_cast<uint8*>(Memory::Malloc(Size > 0 ? static_cast<uint64>(Size) : 1));
-    for (int64 Done = 0; Done < Size;)
-    {
-        const uint32 Count = static_cast<uint32>(Math::Min<int64>(Size - Done, int64(1) << 30));
-        if (FileHandle->Read(Data + Done, Count) != static_cast<int32>(Count))
-        {
-            Memory::Free(Data);
-            return cgltf_result_io_error;
-        }
-
-        Done += Count;
-    }
-
-    static_cast<TArray<FString>*>(FileOptions->user_data)->AddUnique(Filename);
-    *OutSize = static_cast<cgltf_size>(Size);
-    *OutData = Data;
-    return cgltf_result_success;
-}
-
-static void ReleaseFileForGLTF(const cgltf_memory_options*, const cgltf_file_options*, void* Data)
-{
-    Memory::Free(Data);
-}
-
-static const CHAR_T* GetResultName(cgltf_result Result)
-{
-    switch (Result)
-    {
-        case cgltf_result_data_too_short:   return TEXT("the data ends too early");
-        case cgltf_result_unknown_format:   return TEXT("it isn't glTF or GLB");
-        case cgltf_result_invalid_json:     return TEXT("its JSON isn't valid");
-        case cgltf_result_invalid_gltf:     return TEXT("it breaks a rule of glTF 2.0");
-        case cgltf_result_invalid_options:  return TEXT("the options aren't valid");
-        case cgltf_result_file_not_found:   return TEXT("a file it names doesn't exist");
-        case cgltf_result_io_error:         return TEXT("a file couldn't be read");
-        case cgltf_result_out_of_memory:    return TEXT("it needs more memory than there is");
-        case cgltf_result_legacy_gltf:      return TEXT("it's glTF 1.0, which isn't supported");
-        case cgltf_result_max_enum:
-        case cgltf_result_success:          break;
-    }
-
-    return TEXT("it can't be read");
-}
-
-static bool IsListed(const char* Name, const ANSICHAR* const* Names, int32 NumNames)
+static bool IsListed(const FString& Name, const ANSICHAR* const* Names, int32 NumNames)
 {
     for (int32 Index = 0; Index < NumNames; ++Index)
     {
-        if (CStringAnsi::Strcmp(Name, Names[Index]) == 0)
+        if (Name == StringCast<CHAR_T>(Names[Index]).ToString())
         {
             return true;
         }
@@ -138,9 +72,9 @@ static bool IsListed(const char* Name, const ANSICHAR* const* Names, int32 NumNa
     return false;
 }
 
-static FString ToString(const char* Text, const FString& Fallback)
+static FString ToString(const FString& Text, const FString& Fallback)
 {
-    return Text && *Text ? StringCast<CHAR_T>(Text).ToString() : Fallback;
+    return Text.IsEmpty() ? Fallback : Text;
 }
 
 static void AddWarningOnce(FImportScene& Scene, const FString& Warning)
@@ -152,9 +86,9 @@ static void AddWarningOnce(FImportScene& Scene, const FString& Warning)
 }
 
 // A MIME type, or the start of a data URI's, names the image's format, which the texture factory reads from the bytes either way
-static FString GetImageExtension(const char* MimeType)
+static FString GetImageExtension(const FString& MimeType)
 {
-    if (MimeType && CStringAnsi::Strncmp(MimeType, "image/jpeg", 10) == 0)
+    if (MimeType.StartsWith(TEXT("image/jpeg")))
     {
         return FString(TEXT(".jpg"));
     }
@@ -162,27 +96,27 @@ static FString GetImageExtension(const char* MimeType)
     return FString(TEXT(".png"));
 }
 
-static FMaterialCoordinates GetCoordinates(const cgltf_texture_view& View)
+static FMaterialCoordinates GetCoordinates(const FGLTFTextureInfo& View)
 {
     FMaterialCoordinates Result;
-    Result.Set = View.texcoord;
+    Result.Set = View.TexCoord;
 
-    if (View.has_transform)
+    if (View.bHasTransform)
     {
-        const cgltf_texture_transform& Transform = View.transform;
+        const FGLTFTextureTransform& Transform = View.Transform;
         Result.bTransformed = true;
-        Result.Offset[0]    = Transform.offset[0];
-        Result.Offset[1]    = Transform.offset[1];
-        Result.Rotation     = Transform.rotation;
-        Result.Scale[0]     = Transform.scale[0];
-        Result.Scale[1]     = Transform.scale[1];
-        Result.Set          = Transform.has_texcoord ? Transform.texcoord : Result.Set;
+        Result.Offset[0]    = Transform.Offset[0];
+        Result.Offset[1]    = Transform.Offset[1];
+        Result.Rotation     = Transform.Rotation;
+        Result.Scale[0]     = Transform.Scale[0];
+        Result.Scale[1]     = Transform.Scale[1];
+        Result.Set          = Transform.TexCoord >= 0 ? Transform.TexCoord : Result.Set;
     }
 
     return Result;
 }
 
-static bool HasSameCoordinates(const cgltf_texture_view& First, const cgltf_texture_view& Second)
+static bool HasSameCoordinates(const FGLTFTextureInfo& First, const FGLTFTextureInfo& Second)
 {
     const FMaterialCoordinates A = GetCoordinates(First);
     const FMaterialCoordinates B = GetCoordinates(Second);
@@ -194,47 +128,46 @@ static bool HasSameCoordinates(const cgltf_texture_view& First, const cgltf_text
 class FGLTFConverter : public FNonCopyable
 {
 public:
-    FGLTFConverter(const cgltf_options& InOptions, const cgltf_data& InData, const FString& InFilename, EMeshImportFlags InFlags, FImportScene& InScene)
-        : Options(InOptions)
-        , Data(InData)
+    FGLTFConverter(const FGLTFDocument& InData, const FString& InFilename, EMeshImportFlags InFlags, FImportScene& InScene)
+        : Data(InData)
         , Filename(InFilename)
         , Directory(File::GetDirectoryOf(InFilename))
         , Flags(InFlags)
         , Scene(InScene)
     {
-        SceneTextures.Reset(static_cast<int32>(Data.images_count), -2);
-        SceneMaterials.Reset(static_cast<int32>(Data.materials_count), -1);
-        SceneMeshes.Reset(static_cast<int32>(Data.meshes_count), -1);
-        MeshSlots.Resize(static_cast<int32>(Data.meshes_count));
-        Coordinates.Resize(static_cast<int32>(Data.materials_count));
+        SceneTextures.Reset(Data.Images.Size(), -2);
+        SceneMaterials.Reset(Data.Materials.Size(), -1);
+        SceneMeshes.Reset(Data.Meshes.Size(), -1);
+        MeshSlots.Resize(Data.Meshes.Size());
+        Coordinates.Resize(Data.Materials.Size());
     }
 
     ~FGLTFConverter() = default;
 
     bool Convert(FString& OutError)
     {
-        for (cgltf_size Index = 0; Index < Data.materials_count; ++Index)
+        for (int32 Index = 0; Index < Data.Materials.Size(); ++Index)
         {
-            ConvertMaterial(static_cast<int32>(Index));
+            ConvertMaterial(Index);
         }
 
-        for (cgltf_size Index = 0; Index < Data.lights_count; ++Index)
+        for (int32 Index = 0; Index < Data.Lights.Size(); ++Index)
         {
-            ConvertLight(Data.lights[Index]);
+            ConvertLight(Data.Lights[Index]);
         }
 
-        for (cgltf_size Index = 0; Index < Data.cameras_count; ++Index)
+        for (int32 Index = 0; Index < Data.Cameras.Size(); ++Index)
         {
-            ConvertCamera(Data.cameras[Index], static_cast<int32>(Index));
+            ConvertCamera(Data.Cameras[Index], Index);
         }
 
         // The default scene's roots, or every node without a parent when the file names no scene
-        const cgltf_scene* DefaultScene = Data.scene ? Data.scene : (Data.scenes_count > 0 ? &Data.scenes[0] : nullptr);
+        const FGLTFScene* DefaultScene = Data.Scene >= 0 ? &Data.Scenes[Data.Scene] : (Data.Scenes.IsEmpty() ? nullptr : &Data.Scenes[0]);
         if (DefaultScene)
         {
-            for (cgltf_size Index = 0; Index < DefaultScene->nodes_count; ++Index)
+            for (int32 Node : DefaultScene->Nodes)
             {
-                if (!ConvertNode(DefaultScene->nodes[Index], -1, OutError))
+                if (!ConvertNode(Node, -1, OutError))
                 {
                     return false;
                 }
@@ -242,85 +175,82 @@ public:
         }
         else
         {
-            for (cgltf_size Index = 0; Index < Data.nodes_count; ++Index)
+            for (int32 Index = 0; Index < Data.Nodes.Size(); ++Index)
             {
-                if (!Data.nodes[Index].parent && !ConvertNode(&Data.nodes[Index], -1, OutError))
+                if (Data.Nodes[Index].Parent < 0 && !ConvertNode(Index, -1, OutError))
                 {
                     return false;
                 }
             }
         }
 
-        if (Data.animations_count > 0)
+        if (!Data.Animations.IsEmpty())
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has %d animations, which are left out"), *Filename, static_cast<int32>(Data.animations_count)));
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has %d animations, which are left out"), *Filename, Data.Animations.Size()));
         }
 
         return true;
     }
 
 private:
-    static EMaterialTextureWrap ToWrap(cgltf_wrap_mode Mode)
+    static EMaterialTextureWrap ToWrap(int32 Mode)
     {
-        return Mode == cgltf_wrap_mode_clamp_to_edge ? EMaterialTextureWrap::Clamp : Mode == cgltf_wrap_mode_mirrored_repeat ? EMaterialTextureWrap::Mirror : EMaterialTextureWrap::Repeat;
+        return Mode == ClampToEdge ? EMaterialTextureWrap::Clamp : Mode == MirroredRepeat ? EMaterialTextureWrap::Mirror : EMaterialTextureWrap::Repeat;
     }
 
-    int32 GetSceneTexture(const cgltf_texture* Texture)
+    int32 GetSceneTexture(int32 TextureIndex)
     {
-        if (!Texture)
+        if (TextureIndex < 0)
         {
             return -1;
         }
 
-        if (!Texture->image)
+        const FGLTFTexture& Texture = Data.Textures[TextureIndex];
+        if (Texture.Source < 0)
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has textures only as %s images, which are left out"), *Filename, Texture->has_basisu ? TEXT("KTX2") : TEXT("WebP")));
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has textures only as %s images, which are left out"), *Filename, Texture.BasisuSource >= 0 ? TEXT("KTX2") : TEXT("WebP")));
             return -1;
         }
 
-        const int32 ImageIndex = static_cast<int32>(cgltf_image_index(&Data, Texture->image));
-        if (SceneTextures[ImageIndex] == -2)
+        if (SceneTextures[Texture.Source] == -2)
         {
-            SceneTextures[ImageIndex] = ConvertImage(*Texture->image, ImageIndex);
+            SceneTextures[Texture.Source] = ConvertImage(Data.Images[Texture.Source], Texture.Source);
         }
 
-        return SceneTextures[ImageIndex];
+        return SceneTextures[Texture.Source];
     }
 
-    int32 ConvertImage(const cgltf_image& Image, int32 ImageIndex)
+    int32 ConvertImage(const FGLTFImage& Image, int32 ImageIndex)
     {
         FImportTexture Texture;
 
         const FString Name = File::ExtractFilenameWithoutExtension(Filename) + FString::Printf(TEXT("_image%d"), ImageIndex);
-        if (Image.buffer_view)
+        if (Image.BufferView >= 0)
         {
-            const uint8* Bytes = cgltf_buffer_view_data(Image.buffer_view);
+            const uint8* Bytes = GLTF::GetBufferViewData(Data, Image.BufferView);
             if (!Bytes)
             {
                 AddWarningOnce(Scene, FString::Printf(TEXT("Image %d of '%s' has no data, so it's left out"), ImageIndex, *Filename));
                 return -1;
             }
 
-            Texture.EmbeddedData.Append(Bytes, static_cast<int64>(Image.buffer_view->size));
-            Texture.SourcePath = File::CombinePath(Directory, FModelAssetFactory::MakeFileName(ToString(Image.name, Name)) + GetImageExtension(Image.mime_type));
+            Texture.EmbeddedData.Append(Bytes, Data.BufferViews[Image.BufferView].ByteLength);
+            Texture.SourcePath = File::CombinePath(Directory, FModelAssetFactory::MakeFileName(ToString(Image.Name, Name)) + GetImageExtension(Image.MimeType));
         }
-        else if (Image.uri && CStringAnsi::Strncmp(Image.uri, "data:", 5) == 0)
+        else if (Image.Uri.StartsWith(TEXT("data:")))
         {
-            const char* Base64 = CStringAnsi::Strstr(Image.uri, ";base64,");
-            if (!Base64 || !DecodeBase64(Base64 + 8, Texture.EmbeddedData))
+            FString MimeType;
+            if (!GLTF::DecodeDataUri(Image.Uri, Texture.EmbeddedData, &MimeType) || Texture.EmbeddedData.IsEmpty())
             {
                 AddWarningOnce(Scene, FString::Printf(TEXT("Image %d of '%s' is a data URI that isn't base64, so it's left out"), ImageIndex, *Filename));
                 return -1;
             }
 
-            Texture.SourcePath = File::CombinePath(Directory, FModelAssetFactory::MakeFileName(ToString(Image.name, Name)) + GetImageExtension(Image.uri + 5));
+            Texture.SourcePath = File::CombinePath(Directory, FModelAssetFactory::MakeFileName(ToString(Image.Name, Name)) + GetImageExtension(MimeType));
         }
-        else if (Image.uri)
+        else if (!Image.Uri.IsEmpty())
         {
-            TArray<ANSICHAR> Uri;
-            Uri.Append(Image.uri, static_cast<int32>(CStringAnsi::Strlen(Image.uri)) + 1);
-            cgltf_decode_uri(Uri.Data());
-            Texture.SourcePath = File::NormalizePath(File::CombinePath(Directory, StringCast<CHAR_T>(Uri.Data()).ToString()));
+            Texture.SourcePath = File::NormalizePath(File::CombinePath(Directory, GLTF::DecodeUri(Image.Uri)));
         }
         else
         {
@@ -331,91 +261,68 @@ private:
         return Scene.Textures.Size() - 1;
     }
 
-    bool DecodeBase64(const char* Base64, TArray64<uint8>& OutBytes) const
-    {
-        const cgltf_size Length  = CStringAnsi::Strlen(Base64);
-        cgltf_size       Padding = 0;
-        while (Padding < Length && Padding < 2 && Base64[Length - 1 - Padding] == '=')
-        {
-            ++Padding;
-        }
-
-        const cgltf_size Size    = Length / 4 * 3 - Padding;
-        void*            Decoded = nullptr;
-        if (Size == 0 || cgltf_load_buffer_base64(&Options, Size, Base64, &Decoded) != cgltf_result_success)
-        {
-            return false;
-        }
-
-        OutBytes.Append(static_cast<const uint8*>(Decoded), static_cast<int32>(Size));
-        Options.memory.free_func(Options.memory.user_data, Decoded);
-        return true;
-    }
-
     void ConvertMaterial(int32 MaterialIndex)
     {
         TRACE_SCOPE(TEXT("glTF: material"));
-        const cgltf_material& Source = Data.materials[MaterialIndex];
+        const FGLTFMaterial& Source = Data.Materials[MaterialIndex];
 
         FImportMaterial Material;
-        Material.Name          = ToString(Source.name, FString::Printf(TEXT("Material%d"), MaterialIndex));
+        Material.Name          = ToString(Source.Name, FString::Printf(TEXT("Material%d"), MaterialIndex));
         Material.MaterialFlags = EMaterialFlags::NormalMapPositiveY;
 
         float BaseAlpha = 1.0f;
-        const cgltf_texture_view* Views[NumMaterialTextureViews] = {};
+        const FGLTFTextureInfo* Views[NumMaterialTextureViews] = {};
 
-        if (Source.has_pbr_specular_glossiness)
+        if (Source.bSpecularGlossiness)
         {
-            const cgltf_pbr_specular_glossiness& SpecularGlossiness = Source.pbr_specular_glossiness;
-            Material.Diffuse   = FVector3(SpecularGlossiness.diffuse_factor[0], SpecularGlossiness.diffuse_factor[1], SpecularGlossiness.diffuse_factor[2]);
-            Material.Roughness = 1.0f - SpecularGlossiness.glossiness_factor;
+            Material.Diffuse   = FVector3(Source.DiffuseFactor[0], Source.DiffuseFactor[1], Source.DiffuseFactor[2]);
+            Material.Roughness = 1.0f - Source.GlossinessFactor;
             Material.Metallic  = 0.0f;
-            BaseAlpha          = SpecularGlossiness.diffuse_factor[3];
+            BaseAlpha          = Source.DiffuseFactor[3];
 
-            Material.Textures[EMaterialTexture::Diffuse]  = GetSceneTexture(SpecularGlossiness.diffuse_texture.texture);
-            Material.Textures[EMaterialTexture::Specular] = GetSceneTexture(SpecularGlossiness.specular_glossiness_texture.texture);
+            Material.Textures[EMaterialTexture::Diffuse]  = GetSceneTexture(Source.DiffuseTexture.Texture);
+            Material.Textures[EMaterialTexture::Specular] = GetSceneTexture(Source.SpecularGlossinessTexture.Texture);
             Material.Routes[EMaterialScalar::Roughness]   = FMaterialSourceRoute(EMaterialTexture::Specular, ETextureChannel::A, true);
 
-            Views[0] = &SpecularGlossiness.diffuse_texture;
-            Views[2] = &SpecularGlossiness.specular_glossiness_texture;
+            Views[0] = &Source.DiffuseTexture;
+            Views[2] = &Source.SpecularGlossinessTexture;
         }
         else
         {
-            const cgltf_pbr_metallic_roughness& MetallicRoughness = Source.pbr_metallic_roughness;
-            Material.Diffuse   = FVector3(MetallicRoughness.base_color_factor[0], MetallicRoughness.base_color_factor[1], MetallicRoughness.base_color_factor[2]);
-            Material.Roughness = MetallicRoughness.roughness_factor;
-            Material.Metallic  = MetallicRoughness.metallic_factor;
-            BaseAlpha          = MetallicRoughness.base_color_factor[3];
+            Material.Diffuse   = FVector3(Source.BaseColorFactor[0], Source.BaseColorFactor[1], Source.BaseColorFactor[2]);
+            Material.Roughness = Source.RoughnessFactor;
+            Material.Metallic  = Source.MetallicFactor;
+            BaseAlpha          = Source.BaseColorFactor[3];
 
             // Roughness in green and metallic in blue
-            Material.Textures[EMaterialTexture::Diffuse]   = GetSceneTexture(MetallicRoughness.base_color_texture.texture);
-            Material.Textures[EMaterialTexture::Roughness] = GetSceneTexture(MetallicRoughness.metallic_roughness_texture.texture);
+            Material.Textures[EMaterialTexture::Diffuse]   = GetSceneTexture(Source.BaseColorTexture.Texture);
+            Material.Textures[EMaterialTexture::Roughness] = GetSceneTexture(Source.MetallicRoughnessTexture.Texture);
             Material.Routes[EMaterialScalar::Roughness]    = FMaterialSourceRoute(EMaterialTexture::Roughness, ETextureChannel::G);
             Material.Routes[EMaterialScalar::Metallic]     = FMaterialSourceRoute(EMaterialTexture::Roughness, ETextureChannel::B);
 
-            Views[0] = &MetallicRoughness.base_color_texture;
-            Views[2] = &MetallicRoughness.metallic_roughness_texture;
+            Views[0] = &Source.BaseColorTexture;
+            Views[2] = &Source.MetallicRoughnessTexture;
         }
 
-        Material.Textures[EMaterialTexture::Normal]           = GetSceneTexture(Source.normal_texture.texture);
-        Material.Textures[EMaterialTexture::AmbientOcclusion] = GetSceneTexture(Source.occlusion_texture.texture);
-        Material.Textures[EMaterialTexture::Emissive]         = GetSceneTexture(Source.emissive_texture.texture);
-        Material.EmissiveColor     = FVector3(Source.emissive_factor[0], Source.emissive_factor[1], Source.emissive_factor[2]);
-        Material.EmissiveIntensity = Source.has_emissive_strength ? Source.emissive_strength.emissive_strength : 1.0f;
+        Material.Textures[EMaterialTexture::Normal]           = GetSceneTexture(Source.NormalTexture.Texture);
+        Material.Textures[EMaterialTexture::AmbientOcclusion] = GetSceneTexture(Source.OcclusionTexture.Texture);
+        Material.Textures[EMaterialTexture::Emissive]         = GetSceneTexture(Source.EmissiveTexture.Texture);
+        Material.EmissiveColor     = FVector3(Source.EmissiveFactor[0], Source.EmissiveFactor[1], Source.EmissiveFactor[2]);
+        Material.EmissiveIntensity = Source.bEmissiveStrength ? Source.EmissiveStrength : 1.0f;
         Material.Routes[EMaterialScalar::Occlusion]           = FMaterialSourceRoute(EMaterialTexture::AmbientOcclusion, ETextureChannel::R);
 
-        Views[1] = &Source.normal_texture;
-        Views[3] = &Source.occlusion_texture;
-        Views[4] = &Source.emissive_texture;
+        Views[1] = &Source.NormalTexture;
+        Views[3] = &Source.OcclusionTexture;
+        Views[4] = &Source.EmissiveTexture;
 
         // Each texture's sampler wraps it; the material keeps its base colour's
         const EMaterialTexture::Type ViewSlots[] = { EMaterialTexture::Diffuse, EMaterialTexture::Normal, EMaterialTexture::Roughness, EMaterialTexture::AmbientOcclusion,
                                                      EMaterialTexture::Emissive };
         for (int32 View = 0; View < 5; ++View)
         {
-            const cgltf_texture* Texture = Views[View] ? Views[View]->texture : nullptr;
-            if (Texture && !ImportScenes::SetTextureWrap(Material, ViewSlots[View], ToWrap(Texture->sampler ? Texture->sampler->wrap_s : cgltf_wrap_mode_repeat),
-                                                         ToWrap(Texture->sampler ? Texture->sampler->wrap_t : cgltf_wrap_mode_repeat)))
+            const int32         TextureIndex = Views[View] ? Views[View]->Texture : -1;
+            const FGLTFSampler* Sampler      = TextureIndex >= 0 && Data.Textures[TextureIndex].Sampler >= 0 ? &Data.Samplers[Data.Textures[TextureIndex].Sampler] : nullptr;
+            if (TextureIndex >= 0 && !ImportScenes::SetTextureWrap(Material, ViewSlots[View], ToWrap(Sampler ? Sampler->WrapS : 0), ToWrap(Sampler ? Sampler->WrapT : 0)))
             {
                 AddWarningOnce(Scene, FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Material.Name));
             }
@@ -423,15 +330,15 @@ private:
 
         // KHR_materials_transmission's light passes through refracted by KHR_materials_ior's index; its texture's red is opacity's,
         // inverted, which approximates a factor below 1 with it
-        Material.IndexOfRefraction = Source.has_ior ? Source.ior.ior : 1.5f;
-        if (Source.has_transmission && Source.transmission.transmission_factor > 0.0f)
+        Material.IndexOfRefraction = Source.bIor ? Source.Ior : 1.5f;
+        if (Source.bTransmission && Source.TransmissionFactor > 0.0f)
         {
-            Material.Transmission = Source.transmission.transmission_factor;
-            if (Source.transmission.transmission_texture.texture)
+            Material.Transmission = Source.TransmissionFactor;
+            if (Source.TransmissionTexture.Texture >= 0)
             {
-                Material.Textures[EMaterialTexture::Transmission] = GetSceneTexture(Source.transmission.transmission_texture.texture);
+                Material.Textures[EMaterialTexture::Transmission] = GetSceneTexture(Source.TransmissionTexture.Texture);
                 Material.Routes[EMaterialScalar::Opacity]         = FMaterialSourceRoute(EMaterialTexture::Transmission, ETextureChannel::R, true);
-                Views[5] = &Source.transmission.transmission_texture;
+                Views[5] = &Source.TransmissionTexture;
                 if (Material.Transmission < 1.0f)
                 {
                     AddWarningOnce(Scene, FString::Printf(TEXT("'%s' scales its transmission texture by %g, which the import reads as 1"), *Material.Name, Material.Transmission));
@@ -440,12 +347,12 @@ private:
         }
 
         // The alpha test passes where the opacity times its factor reaches 0.5, so a cutoff c scales the factor by 0.5 / c
-        if (Source.alpha_mode == cgltf_alpha_mode_mask)
+        if (Source.AlphaMode == EGLTFAlphaMode::Mask)
         {
             Material.MaterialFlags |= EMaterialFlags::EnableAlpha;
-            Material.Opacity        = BaseAlpha * 0.5f / Math::Max(Source.alpha_cutoff, 1.0e-3f);
+            Material.Opacity        = BaseAlpha * 0.5f / Math::Max(Source.AlphaCutoff, 1.0e-3f);
         }
-        else if (Source.alpha_mode == cgltf_alpha_mode_blend)
+        else if (Source.AlphaMode == EGLTFAlphaMode::Blend)
         {
             Material.bAlphaBlend = true;
             Material.Opacity     = BaseAlpha;
@@ -455,21 +362,21 @@ private:
             Material.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute();
         }
 
-        if (Source.double_sided)
+        if (Source.bDoubleSided)
         {
             Material.MaterialFlags |= EMaterialFlags::DoubleSided;
         }
 
-        if (Source.unlit)
+        if (Source.bUnlit)
         {
             AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is unlit in the source, which the engine doesn't have, so it's lit"), *Material.Name));
         }
 
         // The first texture picks the coordinates; the others are expected to read the same
-        const cgltf_texture_view* First = nullptr;
-        for (const cgltf_texture_view* View : Views)
+        const FGLTFTextureInfo* First = nullptr;
+        for (const FGLTFTextureInfo* View : Views)
         {
-            if (!View || !View->texture)
+            if (!View || View->Texture < 0)
             {
                 continue;
             }
@@ -489,53 +396,84 @@ private:
         Scene.Materials.Add(::Move(Material));
     }
 
-    void ConvertLight(const cgltf_light& Source)
+    void ConvertLight(const FGLTFLight& Source)
     {
         FImportLight& Light = Scene.Lights.Emplace();
-        Light.Name           = ToString(Source.name, FString::Printf(TEXT("Light%d"), Scene.Lights.Size() - 1));
-        Light.Color          = FVector3(Source.color[0], Source.color[1], Source.color[2]);
-        Light.Intensity      = Source.intensity;
-        Light.Range          = Source.range;
-        Light.InnerConeAngle = Source.spot_inner_cone_angle;
-        Light.OuterConeAngle = Source.spot_outer_cone_angle;
+        Light.Name           = ToString(Source.Name, FString::Printf(TEXT("Light%d"), Scene.Lights.Size() - 1));
+        Light.Color          = FVector3(Source.Color[0], Source.Color[1], Source.Color[2]);
+        Light.Intensity      = Source.Intensity;
+        Light.Range          = Source.Range;
+        Light.InnerConeAngle = Source.InnerConeAngle;
+        Light.OuterConeAngle = Source.OuterConeAngle;
 
-        switch (Source.type)
+        switch (Source.Type)
         {
-            case cgltf_light_type_directional: Light.Type = EImportLightType::Directional; break;
-            case cgltf_light_type_spot:        Light.Type = EImportLightType::Spot;        break;
-            default:                           Light.Type = EImportLightType::Point;       break;
+            case EGLTFLightType::Directional: Light.Type = EImportLightType::Directional; break;
+            case EGLTFLightType::Spot:        Light.Type = EImportLightType::Spot;        break;
+            default:                          Light.Type = EImportLightType::Point;       break;
         }
     }
 
-    void ConvertCamera(const cgltf_camera& Source, int32 CameraIndex)
+    void ConvertCamera(const FGLTFCamera& Source, int32 CameraIndex)
     {
         FImportCamera& Camera = Scene.Cameras.Emplace();
-        Camera.Name = ToString(Source.name, FString::Printf(TEXT("Camera%d"), CameraIndex));
+        Camera.Name = ToString(Source.Name, FString::Printf(TEXT("Camera%d"), CameraIndex));
 
-        if (Source.type == cgltf_camera_type_orthographic)
+        if (Source.bOrthographic)
         {
             Camera.bOrthographic      = true;
-            Camera.OrthographicWidth  = Source.data.orthographic.xmag;
-            Camera.OrthographicHeight = Source.data.orthographic.ymag;
-            Camera.NearPlane          = Source.data.orthographic.znear;
-            Camera.FarPlane           = Source.data.orthographic.zfar;
+            Camera.OrthographicWidth  = Source.XMag;
+            Camera.OrthographicHeight = Source.YMag;
+            Camera.NearPlane          = Source.ZNear;
+            Camera.FarPlane           = Source.ZFar;
         }
         else
         {
-            const cgltf_camera_perspective& Perspective = Source.data.perspective;
-            Camera.VerticalFov = Perspective.yfov;
-            Camera.AspectRatio = Perspective.has_aspect_ratio ? Perspective.aspect_ratio : 0.0f;
-            Camera.NearPlane   = Perspective.znear;
-            Camera.FarPlane    = Perspective.has_zfar ? Perspective.zfar : 0.0f;
+            Camera.VerticalFov = Source.YFov;
+            Camera.AspectRatio = Source.AspectRatio;
+            Camera.NearPlane   = Source.ZNear;
+            Camera.FarPlane    = Source.ZFar;
         }
     }
 
-    bool ConvertNode(const cgltf_node* Source, int32 Parent, FString& OutError)
+    // A node's transform from its parent, its matrix or its translation, rotation and scale composed, column by column as glTF has them
+    static void GetLocalMatrix(const FGLTFNode& Node, float (&OutMatrix)[16])
     {
-        const int32 NodeIndex = Scene.Nodes.Size();
+        if (Node.bHasMatrix)
+        {
+            Memory::Memcpy(OutMatrix, Node.Matrix, sizeof(OutMatrix));
+            return;
+        }
+
+        const float X = Node.Rotation[0];
+        const float Y = Node.Rotation[1];
+        const float Z = Node.Rotation[2];
+        const float W = Node.Rotation[3];
+        OutMatrix[0]  = (1 - 2 * Y * Y - 2 * Z * Z) * Node.Scale[0];
+        OutMatrix[1]  = (2 * X * Y + 2 * Z * W) * Node.Scale[0];
+        OutMatrix[2]  = (2 * X * Z - 2 * Y * W) * Node.Scale[0];
+        OutMatrix[3]  = 0.0f;
+        OutMatrix[4]  = (2 * X * Y - 2 * Z * W) * Node.Scale[1];
+        OutMatrix[5]  = (1 - 2 * X * X - 2 * Z * Z) * Node.Scale[1];
+        OutMatrix[6]  = (2 * Y * Z + 2 * X * W) * Node.Scale[1];
+        OutMatrix[7]  = 0.0f;
+        OutMatrix[8]  = (2 * X * Z + 2 * Y * W) * Node.Scale[2];
+        OutMatrix[9]  = (2 * Y * Z - 2 * X * W) * Node.Scale[2];
+        OutMatrix[10] = (1 - 2 * X * X - 2 * Y * Y) * Node.Scale[2];
+        OutMatrix[11] = 0.0f;
+        OutMatrix[12] = Node.Translation[0];
+        OutMatrix[13] = Node.Translation[1];
+        OutMatrix[14] = Node.Translation[2];
+        OutMatrix[15] = 1.0f;
+    }
+
+    bool ConvertNode(int32 SourceIndex, int32 Parent, FString& OutError)
+    {
+        const int32      NodeIndex = Scene.Nodes.Size();
+        const FGLTFNode& Source    = Data.Nodes[SourceIndex];
 
         float Matrix[16];
-        cgltf_node_transform_local(Source, Matrix);
+        GetLocalMatrix(Source, Matrix);
 
         // Column-major for column vectors is row-major for the row vectors FMatrix4 uses, and the meshes are mirrored to match the transforms
         FMatrix4 LocalTransform(Matrix);
@@ -550,15 +488,15 @@ private:
         }
 
         FImportNode Node;
-        Node.Name           = ToString(Source->name, FString::Printf(TEXT("Node%d"), static_cast<int32>(cgltf_node_index(&Data, Source))));
+        Node.Name           = ToString(Source.Name, FString::Printf(TEXT("Node%d"), SourceIndex));
         Node.Parent         = Parent;
         Node.LocalTransform = LocalTransform;
-        Node.Light          = Source->light ? static_cast<int32>(cgltf_light_index(&Data, Source->light)) : -1;
-        Node.Camera         = Source->camera ? static_cast<int32>(cgltf_camera_index(&Data, Source->camera)) : -1;
+        Node.Light          = Source.Light;
+        Node.Camera         = Source.Camera;
 
-        if (Source->mesh)
+        if (Source.Mesh >= 0)
         {
-            const int32 MeshIndex = static_cast<int32>(cgltf_mesh_index(&Data, Source->mesh));
+            const int32 MeshIndex = Source.Mesh;
             if (SceneMeshes[MeshIndex] == -1 && !ConvertMesh(MeshIndex, OutError))
             {
                 return false;
@@ -572,21 +510,21 @@ private:
             }
         }
 
-        if (Source->skin)
+        if (Source.Skin >= 0)
         {
             AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has skinned meshes, which are imported in their bind pose without their skeletons"), *Filename));
         }
 
-        if (Source->has_mesh_gpu_instancing)
+        if (Source.bGpuInstancing)
         {
             AddWarningOnce(Scene, FString::Printf(TEXT("'%s' instances meshes with EXT_mesh_gpu_instancing, which is left out, so each is placed once"), *Filename));
         }
 
         Scene.Nodes.Add(::Move(Node));
 
-        for (cgltf_size Index = 0; Index < Source->children_count; ++Index)
+        for (int32 Child : Source.Children)
         {
-            if (!ConvertNode(Source->children[Index], NodeIndex, OutError))
+            if (!ConvertNode(Child, NodeIndex, OutError))
             {
                 return false;
             }
@@ -595,14 +533,12 @@ private:
         return true;
     }
 
-    bool ReadFloats(const cgltf_accessor* Accessor, int32 NumComponents, TArray<float>& OutValues, FString& OutError) const
+    bool ReadFloats(int32 Accessor, int32 NumComponents, TArray<float>& OutValues, FString& OutError) const
     {
-        const cgltf_size Count = Accessor->count * static_cast<cgltf_size>(NumComponents);
-        OutValues.Resize(static_cast<int32>(Count));
-
-        if (cgltf_num_components(Accessor->type) != static_cast<cgltf_size>(NumComponents) || cgltf_accessor_unpack_floats(Accessor, OutValues.Data(), Count) != Count)
+        FString Error;
+        if (!GLTF::ReadFloats(Data, Accessor, NumComponents, OutValues, Error))
         {
-            OutError = FString::Printf(TEXT("accessor %d of '%s' can't be read"), static_cast<int32>(cgltf_accessor_index(&Data, Accessor)), *Filename);
+            OutError = FString::Printf(TEXT("accessor %d of '%s' can't be read: %s"), Accessor, *Filename, *Error);
             return false;
         }
 
@@ -612,28 +548,27 @@ private:
     bool ConvertMesh(int32 MeshIndex, FString& OutError)
     {
         TRACE_SCOPE(TEXT("glTF: mesh"));
-        const cgltf_mesh& Source = Data.meshes[MeshIndex];
+        const FGLTFMesh& Source = Data.Meshes[MeshIndex];
 
         FMeshData      Mesh;
         TArray<int32>& Slots = MeshSlots[MeshIndex];
-        Mesh.Name = ToString(Source.name, FString::Printf(TEXT("Mesh%d"), MeshIndex));
+        Mesh.Name = ToString(Source.Name, FString::Printf(TEXT("Mesh%d"), MeshIndex));
 
         bool bNeedsTangents = false;
-        for (cgltf_size PrimitiveIndex = 0; PrimitiveIndex < Source.primitives_count; ++PrimitiveIndex)
+        for (const FGLTFPrimitive& Primitive : Source.Primitives)
         {
-            const cgltf_primitive& Primitive = Source.primitives[PrimitiveIndex];
-            if (Primitive.type != cgltf_primitive_type_triangles && Primitive.type != cgltf_primitive_type_triangle_strip && Primitive.type != cgltf_primitive_type_triangle_fan)
+            if (Primitive.Mode != EGLTFPrimitiveMode::Triangles && Primitive.Mode != EGLTFPrimitiveMode::TriangleStrip && Primitive.Mode != EGLTFPrimitiveMode::TriangleFan)
             {
                 AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has points or lines, which are left out"), *Mesh.Name));
                 continue;
             }
 
-            if (Primitive.targets_count > 0)
+            if (!Primitive.Targets.IsEmpty())
             {
                 AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has morph targets, which are left out"), *Mesh.Name));
             }
 
-            const int32 MaterialIndex = Primitive.material ? static_cast<int32>(cgltf_material_index(&Data, Primitive.material)) : -1;
+            const int32 MaterialIndex = Primitive.Material;
 
             bool bPrimitiveTangents = false;
             if (!ConvertPrimitive(Primitive, MaterialIndex, Slots.Size(), Mesh, bPrimitiveTangents, OutError))
@@ -671,46 +606,23 @@ private:
         return true;
     }
 
-    bool ConvertPrimitive(const cgltf_primitive& Primitive, int32 MaterialIndex, int32 Slot, FMeshData& Mesh, bool& bOutHasTangents, FString& OutError)
+    bool ConvertPrimitive(const FGLTFPrimitive& Primitive, int32 MaterialIndex, int32 Slot, FMeshData& Mesh, bool& bOutHasTangents, FString& OutError)
     {
         const FMaterialCoordinates Coordinate = MaterialIndex >= 0 ? Coordinates[MaterialIndex] : FMaterialCoordinates();
+        const int32 Positions = Primitive.FindAttribute(TEXT("POSITION"));
+        const int32 Normals   = Primitive.FindAttribute(TEXT("NORMAL"));
+        const int32 Tangents  = Primitive.FindAttribute(TEXT("TANGENT"));
+        const int32 Fallback  = Primitive.FindAttribute(TEXT("TEXCOORD_0"));
+        const int32 Colors    = Primitive.FindAttribute(TEXT("COLOR_0"));
+        int32       TexCoords = Primitive.FindAttribute(*FString::Printf(TEXT("TEXCOORD_%d"), Coordinate.Set));
 
-        const cgltf_accessor* Positions = nullptr;
-        const cgltf_accessor* Normals   = nullptr;
-        const cgltf_accessor* Tangents  = nullptr;
-        const cgltf_accessor* TexCoords = nullptr;
-        const cgltf_accessor* Fallback  = nullptr;
-        const cgltf_accessor* Colors    = nullptr;
-
-        for (cgltf_size Index = 0; Index < Primitive.attributes_count; ++Index)
-        {
-            const cgltf_attribute& Attribute = Primitive.attributes[Index];
-            switch (Attribute.type)
-            {
-                case cgltf_attribute_type_position: Positions = Attribute.data; break;
-                case cgltf_attribute_type_normal:   Normals   = Attribute.data; break;
-                case cgltf_attribute_type_tangent:  Tangents  = Attribute.data; break;
-                case cgltf_attribute_type_texcoord:
-                    TexCoords = Attribute.index == Coordinate.Set ? Attribute.data : TexCoords;
-                    Fallback  = Attribute.index == 0 ? Attribute.data : Fallback;
-                    break;
-
-                case cgltf_attribute_type_color:
-                    Colors = Attribute.index == 0 ? Attribute.data : Colors;
-                    break;
-
-                default:
-                    break;
-            }
-        }
-
-        if (!Positions)
+        if (Positions < 0)
         {
             OutError = FString::Printf(TEXT("a primitive of '%s' has no positions"), *Mesh.Name);
             return false;
         }
 
-        if (!TexCoords && Fallback && Coordinate.Set != 0)
+        if (TexCoords < 0 && Fallback >= 0 && Coordinate.Set != 0)
         {
             AddWarningOnce(Scene, FString::Printf(TEXT("'%s' reads texture coordinates %d, which a primitive lacks, so it uses set 0"), *Mesh.Name, Coordinate.Set));
             TexCoords = Fallback;
@@ -721,17 +633,17 @@ private:
         TArray<float> TangentValues;
         TArray<float> TexCoordValues;
         TArray<float> ColorValues;
-        const int32   ColorComponents = Colors ? static_cast<int32>(cgltf_num_components(Colors->type)) : 0;
-        if (!ReadFloats(Positions, 3, PositionValues, OutError) || (Normals && !ReadFloats(Normals, 3, NormalValues, OutError)) ||
-            (Tangents && !ReadFloats(Tangents, 4, TangentValues, OutError)) || (TexCoords && !ReadFloats(TexCoords, 2, TexCoordValues, OutError)) ||
-            (Colors && (ColorComponents < 3 || !ReadFloats(Colors, ColorComponents, ColorValues, OutError))))
+        const int32   ColorComponents = Colors >= 0 ? GLTF::GetNumComponents(Data.Accessors[Colors].Type) : 0;
+        if (!ReadFloats(Positions, 3, PositionValues, OutError) || (Normals >= 0 && !ReadFloats(Normals, 3, NormalValues, OutError)) ||
+            (Tangents >= 0 && !ReadFloats(Tangents, 4, TangentValues, OutError)) || (TexCoords >= 0 && !ReadFloats(TexCoords, 2, TexCoordValues, OutError)) ||
+            (Colors >= 0 && (ColorComponents < 3 || !ReadFloats(Colors, ColorComponents, ColorValues, OutError))))
         {
             OutError = OutError.IsEmpty() ? FString::Printf(TEXT("a primitive of '%s' has colours of %d components"), *Mesh.Name, ColorComponents) : OutError;
             return false;
         }
 
         // COLOR_0 multiplies the base colour, white where a primitive has none, normalized integers read as their fraction of the largest
-        if (Colors)
+        if (Colors >= 0)
         {
             Mesh.VertexAttributes |= EMeshVertexAttributes::Color;
             if (MaterialIndex >= 0 && SceneMaterials[MaterialIndex] >= 0)
@@ -740,21 +652,21 @@ private:
             }
         }
 
-        const int32 NumVertices = static_cast<int32>(Positions->count);
-        if ((Normals && Normals->count != Positions->count) || (Tangents && Tangents->count != Positions->count) || (TexCoords && TexCoords->count != Positions->count) ||
-            (Colors && Colors->count != Positions->count))
+        const int32 NumVertices = Data.Accessors[Positions].Count;
+        const auto  HasOtherCount = [&](int32 Accessor) { return Accessor >= 0 && Data.Accessors[Accessor].Count != NumVertices; };
+        if (HasOtherCount(Normals) || HasOtherCount(Tangents) || HasOtherCount(TexCoords) || HasOtherCount(Colors))
         {
             OutError = FString::Printf(TEXT("a primitive of '%s' has attributes of different lengths"), *Mesh.Name);
             return false;
         }
 
         TArray<uint32> Elements;
-        if (Primitive.indices)
+        if (Primitive.Indices >= 0)
         {
-            Elements.Resize(static_cast<int32>(Primitive.indices->count));
-            if (cgltf_accessor_unpack_indices(Primitive.indices, Elements.Data(), sizeof(uint32), Primitive.indices->count) != Primitive.indices->count)
+            FString Error;
+            if (!GLTF::ReadIndices(Data, Primitive.Indices, Elements, Error))
             {
-                OutError = FString::Printf(TEXT("the indices of a primitive of '%s' can't be read"), *Mesh.Name);
+                OutError = FString::Printf(TEXT("the indices of a primitive of '%s' can't be read: %s"), *Mesh.Name, *Error);
                 return false;
             }
         }
@@ -769,7 +681,7 @@ private:
 
         // As triangles: a strip's triangle i is (i, i + 1 + i % 2, i + 2 - i % 2) and a fan's (i + 1, i + 2, 0)
         TArray<uint32> Triangles;
-        if (Primitive.type == cgltf_primitive_type_triangles)
+        if (Primitive.Mode == EGLTFPrimitiveMode::Triangles)
         {
             Triangles = ::Move(Elements);
             Triangles.Resize(Triangles.Size() - Triangles.Size() % 3);
@@ -778,7 +690,7 @@ private:
         {
             for (int32 Index = 0; Index + 2 < Elements.Size(); ++Index)
             {
-                const bool bStrip = Primitive.type == cgltf_primitive_type_triangle_strip;
+                const bool bStrip = Primitive.Mode == EGLTFPrimitiveMode::TriangleStrip;
                 Triangles.Add(bStrip ? Elements[Index] : Elements[Index + 1]);
                 Triangles.Add(bStrip ? Elements[Index + 1 + Index % 2] : Elements[Index + 2]);
                 Triangles.Add(bStrip ? Elements[Index + 2 - Index % 2] : Elements[0]);
@@ -801,19 +713,19 @@ private:
             FSourceVertex Vertex;
             Vertex.Position = FVector3(PositionValues[Element * 3 + 0], PositionValues[Element * 3 + 1], PositionValues[Element * 3 + 2]);
 
-            if (Normals)
+            if (Normals >= 0)
             {
                 Vertex.Normal = FVector3(NormalValues[Element * 3 + 0], NormalValues[Element * 3 + 1], NormalValues[Element * 3 + 2]);
             }
 
             // glTF's bitangent is the cross product times w and points up the image, the engine's points down it as v grows
-            if (Tangents)
+            if (Tangents >= 0)
             {
                 Vertex.Tangent     = FVector3(TangentValues[Element * 4 + 0], TangentValues[Element * 4 + 1], TangentValues[Element * 4 + 2]);
                 Vertex.TangentSign = TangentValues[Element * 4 + 3] < 0.0f ? 1.0f : -1.0f;
             }
 
-            if (TexCoords)
+            if (TexCoords >= 0)
             {
                 const float U = TexCoordValues[Element * 2 + 0];
                 const float V = TexCoordValues[Element * 2 + 1];
@@ -825,7 +737,7 @@ private:
                     : FVector2(U, V);
             }
 
-            if (Colors)
+            if (Colors >= 0)
             {
                 const float* Color = ColorValues.Data() + Element * ColorComponents;
                 Vertex.Color = FSourceVertex::MakeColor(Color[0], Color[1], Color[2], ColorComponents == 4 ? Color[3] : 1.0f);
@@ -840,8 +752,8 @@ private:
         SubMesh.MaterialIndex = Slot;
 
         ReserveMore(Mesh.Indices, Triangles.Size());
-        ReserveMore(Mesh.Vertices, Normals ? NumVertices : Triangles.Size());
-        if (Normals)
+        ReserveMore(Mesh.Vertices, Normals >= 0 ? NumVertices : Triangles.Size());
+        if (Normals >= 0)
         {
             for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)
             {
@@ -872,12 +784,11 @@ private:
 
         SubMesh.VertexCount = static_cast<uint32>(Mesh.Vertices.Size()) - SubMesh.BaseVertex;
         SubMesh.IndexCount  = static_cast<uint32>(Mesh.Indices.Size()) - SubMesh.StartIndex;
-        bOutHasTangents     = Tangents != nullptr && Normals != nullptr;
+        bOutHasTangents     = Tangents >= 0 && Normals >= 0;
         return true;
     }
 
-    const cgltf_options& Options;
-    const cgltf_data&    Data;
+    const FGLTFDocument& Data;
     FString              Filename;
     FString              Directory;
     EMeshImportFlags     Flags;
@@ -904,64 +815,47 @@ bool FGLTFImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFla
         return false;
     }
 
-    TArray<FString> CompanionFiles;
-
-    cgltf_options Options = {};
-    Options.memory.alloc_func = AllocateForGLTF;
-    Options.memory.free_func  = FreeForGLTF;
-    Options.file.read         = ReadFileForGLTF;
-    Options.file.release      = ReleaseFileForGLTF;
-    Options.file.user_data    = &CompanionFiles;
-
-    cgltf_data* Data = nullptr;
-    cgltf_result Result = cgltf_parse(&Options, Bytes.Data(), static_cast<cgltf_size>(Bytes.Size()), &Data);
-    if (Result != cgltf_result_success)
+    FGLTFDocument Data;
+    FString       Error;
+    if (!GLTF::Read(Bytes.Data(), Bytes.Size(), Data, Error))
     {
-        OutError = FString::Printf(TEXT("'%s' can't be read: %s"), *Filename, GetResultName(Result));
+        OutError = FString::Printf(TEXT("'%s' can't be read: %s"), *Filename, *Error);
         return false;
     }
 
-    for (cgltf_size Index = 0; Index < Data->extensions_required_count; ++Index)
+    Bytes.Clear();
+    for (const FString& Extension : Data.ExtensionsRequired)
     {
-        const char* Extension = Data->extensions_required[Index];
         if (IsListed(Extension, SupportedRequiredExtensions, ARRAY_COUNT(SupportedRequiredExtensions)))
         {
             continue;
         }
 
         const bool bCompressed = IsListed(Extension, CompressedGeometryExtensions, ARRAY_COUNT(CompressedGeometryExtensions));
-        OutError = FString::Printf(TEXT("'%s' requires %s, %s"), *Filename, StringCast<CHAR_T>(Extension).Get(),
+        OutError = FString::Printf(TEXT("'%s' requires %s, %s"), *Filename, *Extension,
             bCompressed ? TEXT("compressed geometry the importer doesn't decode; export it without compression") : TEXT("an extension the importer doesn't support"));
-        cgltf_free(Data);
         return false;
     }
 
-    Result = cgltf_load_buffers(&Options, Data, StringCast<ANSICHAR>(*Filename).Get());
-    if (Result == cgltf_result_success)
+    // Buffers in files are beside the glTF file, and are its companions
+    const FString Directory = File::GetDirectoryOf(Filename);
+    if (!GLTF::LoadBuffers(Data, Directory, Error))
     {
-        Result = cgltf_validate(Data);
-    }
-
-    if (Result != cgltf_result_success)
-    {
-        OutError = FString::Printf(TEXT("'%s' can't be read: %s"), *Filename, GetResultName(Result));
-        cgltf_free(Data);
+        OutError = FString::Printf(TEXT("'%s' can't be read: %s"), *Filename, *Error);
         return false;
     }
 
-    FGLTFConverter Converter(Options, *Data, Filename, Flags, OutScene);
-    const bool bConverted = Converter.Convert(OutError);
-    cgltf_free(Data);
-
-    if (!bConverted)
+    FGLTFConverter Converter(Data, Filename, Flags, OutScene);
+    if (!Converter.Convert(OutError))
     {
         OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Filename, *OutError);
         return false;
     }
 
-    for (const FString& Companion : CompanionFiles)
+    for (const FGLTFBuffer& Buffer : Data.Buffers)
     {
-        if (!Companion.Equals(Filename, EStringCaseType::NoCase))
+        const FString Companion = Buffer.Uri.IsEmpty() || Buffer.Uri.StartsWith(TEXT("data:")) ? FString() : File::NormalizePath(Directory + TEXT("/") + GLTF::DecodeUri(Buffer.Uri));
+        if (!Companion.IsEmpty() && !Companion.Equals(Filename, EStringCaseType::NoCase))
         {
             OutScene.CompanionFiles.AddUnique(Companion);
         }
