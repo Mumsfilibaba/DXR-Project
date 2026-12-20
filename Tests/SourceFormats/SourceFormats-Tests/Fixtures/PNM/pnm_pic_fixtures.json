@@ -1,0 +1,122 @@
+{
+ "black_and_white.pam": {
+  "channels": 1,
+  "crc": 401995316,
+  "height": 7,
+  "width": 19
+ },
+ "colour_little.pfm": {
+  "channels": 3,
+  "crc": 578382543,
+  "height": 7,
+  "width": 19
+ },
+ "custom_depth3.pam": {
+  "channels": 3,
+  "crc": 2438249094,
+  "height": 7,
+  "width": 19
+ },
+ "grey_alpha_4095.pam": {
+  "channels": 2,
+  "crc": 1292639,
+  "height": 7,
+  "width": 19
+ },
+ "grey_big.pfm": {
+  "channels": 1,
+  "crc": 4244140467,
+  "height": 7,
+  "width": 19
+ },
+ "plain_bits_run_together.pbm": {
+  "channels": 1,
+  "crc": 1972407592,
+  "height": 7,
+  "width": 19
+ },
+ "plain_max15.pgm": {
+  "channels": 1,
+  "crc": 1686992338,
+  "height": 7,
+  "width": 19
+ },
+ "plain_max7.ppm": {
+  "channels": 3,
+  "crc": 3557654534,
+  "height": 7,
+  "width": 19
+ },
+ "raw.pbm": {
+  "channels": 1,
+  "crc": 1972407592,
+  "height": 7,
+  "width": 19
+ },
+ "raw_max100.ppm": {
+  "channels": 3,
+  "crc": 3517137675,
+  "height": 7,
+  "width": 19
+ },
+ "raw_max1000.pgm": {
+  "channels": 1,
+  "crc": 4253713629,
+  "height": 7,
+  "width": 19
+ },
+ "raw_max255.pgm": {
+  "channels": 1,
+  "crc": 3701006646,
+  "height": 7,
+  "width": 19
+ },
+ "raw_max255.ppm": {
+  "channels": 3,
+  "crc": 807699884,
+  "height": 7,
+  "width": 19
+ },
+ "raw_max65535.ppm": {
+  "channels": 3,
+  "crc": 1984474100,
+  "height": 7,
+  "width": 19
+ },
+ "rg_mixed_b_uncompressed.pic": {
+  "channels": 3,
+  "crc": 1401225834,
+  "height": 7,
+  "width": 19
+ },
+ "rgb_alpha.pam": {
+  "channels": 4,
+  "crc": 936227650,
+  "height": 7,
+  "width": 19
+ },
+ "rgb_pure_alpha_pure.pic": {
+  "channels": 4,
+  "crc": 1379211088,
+  "height": 7,
+  "width": 19
+ },
+ "rgb_uncompressed.pic": {
+  "channels": 3,
+  "crc": 3729979320,
+  "height": 7,
+  "width": 19
+ },
+ "rgba_mixed_long_runs.pic": {
+  "channels": 4,
+  "crc": 178421253,
+  "height": 7,
+  "width": 300
+ },
+ "two_images.pgm": {
+  "channels": 1,
+  "crc": 3621929779,
+  "height": 7,
+  "width": 19
+ }
+}

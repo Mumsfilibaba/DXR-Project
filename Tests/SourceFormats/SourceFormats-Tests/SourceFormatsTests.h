@@ -14,6 +14,8 @@ bool TGA_Test();
 bool BMP_Test();
 bool GIF_Test();
 bool PSD_Test();
+bool PNM_Test();
+bool PIC_Test();
 bool USD_Test();
 bool NURBS_Test();
 bool XML_Test();

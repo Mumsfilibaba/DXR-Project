@@ -17,7 +17,9 @@
 #include "SourceFormats/BMP.h"
 #include "SourceFormats/GIF.h"
 #include "SourceFormats/JPEG.h"
+#include "SourceFormats/PIC.h"
 #include "SourceFormats/PNG.h"
+#include "SourceFormats/PNM.h"
 #include "SourceFormats/PSD.h"
 #include "SourceFormats/TGA.h"
 #include "SourceFormats/Radiance.h"
@@ -713,53 +715,55 @@ static void ConvertJPEGImage(FJPEGImage&& Image, bool bFloat, FImageLevel& OutLe
     ConvertRGBA8(::Move(Image.Pixels), Image.Width, Image.Height, bFloat, OutLevel);
 }
 
-// A PSD's composite as a level: bytes as decoded; 16-bit samples to their top 8 bits as stb_image took them, or floats at their full
-// precision made linear by the sRGB curve; 32-bit floats, which Photoshop keeps linear, as they are, or clamped to bytes as a TIFF's are
-static void ConvertPSDImage(FPSDImage&& Image, bool bFloat, FImageLevel& OutLevel)
+// A decode that came as bytes, 16-bit samples or floats (a PSD's composite, a Netpbm image) as a level: bytes as decoded; 16-bit samples to
+// their top 8 bits as stb_image took them, or floats at their full precision made linear by the sRGB curve; floats, which a 32-bit PSD and a
+// PFM hold linear, as they are, or clamped to bytes as a TIFF's are
+static void ConvertDecodedImage(TArray64<uint8>&& Pixels, TArray64<uint16>&& Samples, TArray64<float>&& Colors, int32 Width, int32 Height, bool bFloat,
+    FImageLevel& OutLevel)
 {
-    OutLevel.Width  = Image.Width;
-    OutLevel.Height = Image.Height;
-    if (!Image.Colors.IsEmpty())
+    OutLevel.Width  = Width;
+    OutLevel.Height = Height;
+    if (!Colors.IsEmpty())
     {
         if (bFloat)
         {
-            OutLevel.Colors = ::Move(Image.Colors);
+            OutLevel.Colors = ::Move(Colors);
             return;
         }
 
-        OutLevel.Pixels.ResizeUninitialized(Image.Colors.Size());
-        for (int64 Index = 0; Index < Image.Colors.Size(); ++Index)
+        OutLevel.Pixels.ResizeUninitialized(Colors.Size());
+        for (int64 Index = 0; Index < Colors.Size(); ++Index)
         {
-            OutLevel.Pixels[Index] = ToByte(Image.Colors[Index]);
+            OutLevel.Pixels[Index] = ToByte(Colors[Index]);
         }
 
         return;
     }
 
-    if (!Image.Samples.IsEmpty())
+    if (!Samples.IsEmpty())
     {
         if (bFloat)
         {
-            OutLevel.Colors.ResizeUninitialized(Image.Samples.Size());
-            for (int64 Index = 0; Index < Image.Samples.Size(); ++Index)
+            OutLevel.Colors.ResizeUninitialized(Samples.Size());
+            for (int64 Index = 0; Index < Samples.Size(); ++Index)
             {
-                const float Value = static_cast<float>(Image.Samples[Index]) / 65535.0f;
+                const float Value = static_cast<float>(Samples[Index]) / 65535.0f;
                 OutLevel.Colors[Index] = (Index % 4) < 3 ? SRGBToLinear(Value) : Value;
             }
         }
         else
         {
-            OutLevel.Pixels.ResizeUninitialized(Image.Samples.Size());
-            for (int64 Index = 0; Index < Image.Samples.Size(); ++Index)
+            OutLevel.Pixels.ResizeUninitialized(Samples.Size());
+            for (int64 Index = 0; Index < Samples.Size(); ++Index)
             {
-                OutLevel.Pixels[Index] = static_cast<uint8>(Image.Samples[Index] >> 8);
+                OutLevel.Pixels[Index] = static_cast<uint8>(Samples[Index] >> 8);
             }
         }
 
         return;
     }
 
-    ConvertRGBA8(::Move(Image.Pixels), Image.Width, Image.Height, bFloat, OutLevel);
+    ConvertRGBA8(::Move(Pixels), Width, Height, bFloat, OutLevel);
 }
 
 // A TIFF's pixels as a level: bytes as stored, or made linear floats for HDR; deeper samples as floats, or bytes for anything but HDR
@@ -1386,12 +1390,18 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     FPSDImage  PSDImage;
     const bool bPSD = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && !bBMP && PSD::IsPSD(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
 
+    FPICImage  PICImage;
+    const bool bPIC = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && !bBMP && !bPSD && PIC::IsPIC(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+
+    FPNMImage  PNMImage;
+    const bool bPNM = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && !bBMP && !bPSD && !bPIC && PNM::IsPNM(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+
     FGIFImage  GIFImage;
     const bool bGIF = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && !bBMP && GIF::IsGIF(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
 
     // TGA has no signature, so it's tried once every format that has one has turned the file down
     FTGAImage  TGAImage;
-    const bool bTGA = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && !bBMP && !bPSD && !bGIF && TGA::IsTGA(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+    const bool bTGA = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && !bBMP && !bPSD && !bPIC && !bPNM && !bGIF && TGA::IsTGA(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
     if (bEXR)
     {
         const bool bRead = OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), EXR, Job.Error);
@@ -1502,6 +1512,20 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         Height   = PSDImage.Height;
         Channels = PSDImage.NumChannels;
     }
+    else if (bPIC || bPNM)
+    {
+        const bool bRead = bPIC ? PIC::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, PICImage, Job.Error)
+                                : PNM::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, PNMImage, Job.Error);
+        if (!bRead)
+        {
+            Job.Error = FString::Printf(TEXT("'%s' isn't a %s image that can be read: %s"), *Job.SourcePath, bPIC ? TEXT("Softimage PIC") : TEXT("Netpbm"), *Job.Error);
+            return false;
+        }
+
+        Width    = bPIC ? PICImage.Width : PNMImage.Width;
+        Height   = bPIC ? PICImage.Height : PNMImage.Height;
+        Channels = bPIC ? PICImage.NumChannels : PNMImage.NumChannels;
+    }
     else if (bGIF)
     {
         // Which frame is read once the settings are; until then the first says how large it is
@@ -1542,7 +1566,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     // An EXR is a float image unless its name says it holds normals, masks or one channel, like a .hdr otherwise
-    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (bTIFF ? TIFFImage.bHDR : (bRadiance || (bPSD && PSDImage.Depth == 32) || (!bEXR && !bPNG && !bJPEG && !bBMP && !bPSD && !bGIF && !bTGA && stbi_is_hdr_from_memory(Bytes.Data(), static_cast<int32>(Math::Min<int64>(Bytes.Size(), TNumericLimits<int32>::Max()))) != 0)));
+    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (bTIFF ? TIFFImage.bHDR : (bRadiance || (bPSD && PSDImage.Depth == 32) || (bPNM && PNMImage.MaxValue == 0) || (!bEXR && !bPNG && !bJPEG && !bBMP && !bPSD && !bPIC && !bPNM && !bGIF && !bTGA && stbi_is_hdr_from_memory(Bytes.Data(), static_cast<int32>(Math::Min<int64>(Bytes.Size(), TNumericLimits<int32>::Max()))) != 0)));
     ETextureUsage DefaultUsage = FTextureAssetFactory::GuessUsage(Job.SourcePath, Channels, bHDR);
     if (bEXR && DefaultUsage == ETextureUsage::Color)
     {
@@ -1738,7 +1762,37 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
                 Job.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Job.SourcePath, *Warning));
             }
 
-            ConvertPSDImage(::Move(PSDImage), bFloat, Levels.Emplace());
+            ConvertDecodedImage(::Move(PSDImage.Pixels), ::Move(PSDImage.Samples), ::Move(PSDImage.Colors), PSDImage.Width, PSDImage.Height, bFloat, Levels.Emplace());
+        }
+    }
+    else if (bPIC)
+    {
+        bDecoded = PIC::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, PICImage, Job.Error);
+        FileBytes.Clear(true);
+        Job.SourceBytes.Clear(true);
+        if (bDecoded)
+        {
+            for (const FString& Warning : PICImage.Warnings)
+            {
+                Job.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Job.SourcePath, *Warning));
+            }
+
+            ConvertRGBA8(::Move(PICImage.Pixels), PICImage.Width, PICImage.Height, bFloat, Levels.Emplace());
+        }
+    }
+    else if (bPNM)
+    {
+        bDecoded = PNM::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, PNMImage, Job.Error);
+        FileBytes.Clear(true);
+        Job.SourceBytes.Clear(true);
+        if (bDecoded)
+        {
+            for (const FString& Warning : PNMImage.Warnings)
+            {
+                Job.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Job.SourcePath, *Warning));
+            }
+
+            ConvertDecodedImage(::Move(PNMImage.Pixels), ::Move(PNMImage.Samples), ::Move(PNMImage.Colors), PNMImage.Width, PNMImage.Height, bFloat, Levels.Emplace());
         }
     }
     else if (bGIF)

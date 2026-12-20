@@ -32,6 +32,8 @@ static int32 RunSourceFormatsTests()
     RUN_TEST(TEXT("BMP"), BMP_Test());
     RUN_TEST(TEXT("GIF"), GIF_Test());
     RUN_TEST(TEXT("PSD"), PSD_Test());
+    RUN_TEST(TEXT("PNM"), PNM_Test());
+    RUN_TEST(TEXT("PIC"), PIC_Test());
     RUN_TEST(TEXT("USD"), USD_Test());
     RUN_TEST(TEXT("NURBS"), NURBS_Test());
     RUN_TEST(TEXT("XML"), XML_Test());
