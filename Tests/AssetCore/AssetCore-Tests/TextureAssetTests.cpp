@@ -724,6 +724,57 @@ static double DecodeSRGB(double Value)
     return Value <= 0.04045 ? Value / 12.92 : Math::Pow((Value + 0.055) / 1.055, 2.4);
 }
 
+// Whether each mip of an RGBA8 texture is, within one level, the exact area average of the mip above it as stored: colour in linear light
+// for sRGB, a normal map's vectors averaged and renormalised, everything else as it is
+static bool MipsAreAreaAverages(const FTextureAssetData& Texture, bool bSRGB, bool bNormal)
+{
+    for (int32 Index = 1; Index < Texture.Mips.Size(); ++Index)
+    {
+        const FTextureMip& Parent = Texture.Mips[Index - 1];
+        const FTextureMip& Mip    = Texture.Mips[Index];
+        const auto Decode = [&Parent, bSRGB, bNormal](int32 X, int32 Y, int32 Channel)
+        {
+            const double Value = Parent.Data[(int64(Y) * Parent.Width + X) * 4 + Channel] / 255.0;
+            return Channel == 3 ? Value : (bNormal ? Value * 2.0 - 1.0 : (bSRGB ? DecodeSRGB(Value) : Value));
+        };
+
+        for (int32 Y = 0; Y < Mip.Height; ++Y)
+        {
+            for (int32 X = 0; X < Mip.Width; ++X)
+            {
+                double Average[4];
+                for (int32 Channel = 0; Channel < 4; ++Channel)
+                {
+                    Average[Channel] = GetAreaAverage(Parent.Width, Parent.Height, Mip.Width, Mip.Height, X, Y, Channel, Decode);
+                }
+
+                const double Length = Math::Sqrt(Average[0] * Average[0] + Average[1] * Average[1] + Average[2] * Average[2]);
+                for (int32 Channel = 0; Channel < 4; ++Channel)
+                {
+                    double Expected = Average[Channel];
+                    if (Channel < 3 && bNormal)
+                    {
+                        Expected = (Length > 0.0 ? Expected / Length : 0.0) * 0.5 + 0.5;
+                    }
+                    else if (Channel < 3 && bSRGB)
+                    {
+                        Expected = EncodeSRGB(Expected);
+                    }
+
+                    const int32 Stored = Mip.Data[(int64(Y) * Mip.Width + X) * 4 + Channel];
+                    if (Math::Abs(Stored - static_cast<int32>(Expected * 255.0 + 0.5)) > 1)
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+
 // Every texel of an RGBA8 mip in every RowStep'th row, and the last, is within a step of its area average, taken in linear light for sRGB
 // colour, of the source's pixels
 static bool MatchesResizedPixels(const FTextureMip& Mip, const TArray<uint8>& Source, int32 SourceWidth, int32 SourceHeight, bool bSRGB, int32 RowStep)
@@ -1017,7 +1068,8 @@ bool TextureAsset_Test()
 
     TEST_SECTION(TEXT("A tiled OpenEXR's own mips are used when asked for and they have a texture's mip sizes, and generated otherwise"));
     {
-        // Level l of the tiled fixtures starts with red ((l * 9) % 64) / 64, where a generated mip 1 averages 0, 1, 2 and 3 over 64 into 3/128.
+        // Level l of the tiled fixtures holds red ((x + 2y + l * 9) % 64) / 64. A generated mip 1 of the odd 69 x 37 averages each texel's area
+        // (3.22f): columns 0, 1 and 2 at 34, 34 and 1 over 69, rows at 18, 18 and 1 over 37, so its first red is (36/69 + 2 * 20/37) / 64.
         // The mipmap rounding up halves 69 x 37 into 35 x 19, not a mip's 34 x 18
         const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/EXR/");
         TEST_EXPECT(FPlatformFile::CopyFile(*(Fixtures + TEXT("tiled_mipdown_zip.exr")), *(Sources + TEXT("/Tiles.exr")), true));
@@ -1030,11 +1082,80 @@ bool TextureAsset_Test()
         TEST_EXPECT(Texture.Mips.Size() == 7 && Texture.Mips[1].Width == 34 && Texture.Mips[1].Height == 18 && ReadHalf(Texture.Mips[1], 0) == FFloat16(9.0f / 64.0f).Encoded);
         TEST_EXPECT(Texture.Mips.Size() == 7 && Texture.Mips[6].Width == 1 && ReadHalf(Texture.Mips[6], 0) == FFloat16(54.0f / 64.0f).Encoded);
 
+        const uint16 AreaRed = FFloat16(static_cast<float>((36.0 / 69.0 + 2.0 * 20.0 / 37.0) / 64.0)).Encoded;
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Tiles.exr"), FJsonValue(), Texture));
-        TEST_EXPECT(Texture.Mips.Size() == 7 && ReadHalf(Texture.Mips[1], 0) == FFloat16(3.0f / 128.0f).Encoded);
+        TEST_EXPECT(Texture.Mips.Size() == 7 && ReadHalf(Texture.Mips[1], 0) == AreaRed);
 
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/TilesUp.exr"), MakeSettings(TEXT("UseSourceMips"), FJsonValue(true)), Texture));
-        TEST_EXPECT(Texture.Mips.Size() == 7 && Texture.Mips[1].Width == 34 && ReadHalf(Texture.Mips[1], 0) == FFloat16(3.0f / 128.0f).Encoded);
+        TEST_EXPECT(Texture.Mips.Size() == 7 && Texture.Mips[1].Width == 34 && ReadHalf(Texture.Mips[1], 0) == AreaRed);
+    }
+
+TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area, three texels weighted where the level above is odd, so its last row and column count, for colour, masks, normal maps and HDR (3.22f)"));
+    {
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+
+        // 11 x 7 halves to 5 x 3, 2 x 1 and 1 x 1, each odd side but the last averaging three texels a step
+        TArray<uint8> Pixels;
+        for (int32 Index = 0; Index < 11 * 7; ++Index)
+        {
+            Pixels.Append({ static_cast<uint8>((Index * 37) % 256), static_cast<uint8>((Index * 91 + 17) % 256), static_cast<uint8>((Index * 53 + 101) % 256), static_cast<uint8>(255 - (Index * 29) % 200) });
+        }
+
+        TEST_EXPECT(WritePng(Sources + TEXT("/Odd11x7.png"), 11, 7, Pixels));
+        for (const CHAR_T* Usage : { TEXT("Color"), TEXT("Mask"), TEXT("Normal") })
+        {
+            FJsonValue Settings = MakeSettings(TEXT("Usage"), FJsonValue(Usage));
+            Settings.AddMember(TEXT("Compress"), FJsonValue(false));
+            TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Odd11x7.png"), Settings, Texture) && Texture.Mips.Size() == 4 && Texture.Mips[1].Width == 5 && Texture.Mips[1].Height == 3);
+            TEST_EXPECT(MipsAreAreaAverages(Texture, FString(Usage) == TEXT("Color"), FString(Usage) == TEXT("Normal")));
+        }
+
+        // Even across and odd down, 8 x 5 halves its columns as before and weighs its rows by area
+        TArray<uint8> Rows;
+        for (int32 Index = 0; Index < 8 * 5; ++Index)
+        {
+            Rows.Append({ static_cast<uint8>((Index * 61) % 256), static_cast<uint8>((Index * 13 + 7) % 256), static_cast<uint8>((Index * 101) % 256), 255 });
+        }
+
+        FJsonValue Mask = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Mask")));
+        Mask.AddMember(TEXT("Compress"), FJsonValue(false));
+        TEST_EXPECT(WritePng(Sources + TEXT("/Odd8x5.png"), 8, 5, Rows));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Odd8x5.png"), Mask, Texture) && Texture.Mips[1].Width == 4 && Texture.Mips[1].Height == 2 && MipsAreAreaAverages(Texture, false, false));
+
+        // A last column of white on black, which the mip used to drop: the second texel covers it by 2 / 5
+        TArray<uint8> Column;
+        for (int32 Index = 0; Index < 5 * 5; ++Index)
+        {
+            const uint8 Value = (Index % 5) == 4 ? 255 : 0;
+            Column.Append({ Value, Value, Value, 255 });
+        }
+
+        FJsonValue Linear = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Mask")));
+        Linear.AddMember(TEXT("Compress"), FJsonValue(false));
+        TEST_EXPECT(WritePng(Sources + TEXT("/LastColumn.png"), 5, 5, Column));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/LastColumn.png"), Linear, Texture) && Texture.Mips[1].Width == 2 && Texture.Mips[1].Data[0] == 0 && Texture.Mips[1].Data[4] == 102);
+
+        // HDR floats, 9 x 5 from a Radiance picture, each mip against the area average of the one above as stored in half floats
+        TEST_EXPECT(WriteRadiance(Sources + TEXT("/Odd.hdr"), 9, 5, GetPanoramaTexel));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Odd.hdr"), MakeSettings(TEXT("Compress"), FJsonValue(false)), Texture) && Texture.Mips.Size() == 4);
+        bool bHalves = Texture.Format == ETextureFormat::R16G16B16A16_Float;
+        for (int32 Index = 1; bHalves && Index < Texture.Mips.Size(); ++Index)
+        {
+            const FTextureMip& Parent = Texture.Mips[Index - 1];
+            const FTextureMip& Mip    = Texture.Mips[Index];
+            const auto Value = [&Parent](int32 X, int32 Y, int32 Channel) { return double(ReadHalfFloat(Parent, (Y * Parent.Width + X) * 4 + Channel)); };
+            for (int32 Texel = 0; bHalves && Texel < Mip.Width * Mip.Height; ++Texel)
+            {
+                for (int32 Channel = 0; bHalves && Channel < 4; ++Channel)
+                {
+                    const double Expected = GetAreaAverage(Parent.Width, Parent.Height, Mip.Width, Mip.Height, Texel % Mip.Width, Texel / Mip.Width, Channel, Value);
+                    bHalves = Math::Abs(ReadHalfFloat(Mip, Texel * 4 + Channel) - Expected) <= 1.0e-3 * Math::Max(1.0, Expected);
+                }
+            }
+        }
+
+        TEST_EXPECT(bHalves);
     }
 
     TEST_SECTION(TEXT("A maximum resolution halves the image until it fits, and mips can be left out"));

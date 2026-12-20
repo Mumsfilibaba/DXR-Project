@@ -992,6 +992,133 @@ struct FDownsampleTables
     float SRGB[256];
 };
 
+// The texels of the level above that a mip's texel averages along one axis, and their weights: the two it halves, or, where the level
+// above is odd, the three its area covers by how much of each, so the last row and column count rather than being dropped. A level of
+// 2n + 1 shrinks to n, each texel covering 2 + 1/n of the level above
+struct FMipTaps
+{
+    int32 Source[3]  = { 0, 0, 0 };
+    float Weights[3] = { 0.0f, 0.0f, 0.0f };
+    int32 Count      = 0;
+};
+
+static FMipTaps GetMipTaps(int32 SourceSize, int32 Index)
+{
+    FMipTaps Taps;
+    if (SourceSize <= 1)
+    {
+        Taps.Weights[0] = 1.0f;
+        Taps.Count      = 1;
+    }
+    else if ((SourceSize % 2) == 0)
+    {
+        Taps.Source[0]  = Index * 2;
+        Taps.Source[1]  = Index * 2 + 1;
+        Taps.Weights[0] = 0.5f;
+        Taps.Weights[1] = 0.5f;
+        Taps.Count      = 2;
+    }
+    else
+    {
+        const int32 Half = SourceSize / 2;
+        for (int32 Tap = 0; Tap < 3; ++Tap)
+        {
+            Taps.Source[Tap] = Index * 2 + Tap;
+        }
+
+        Taps.Weights[0] = static_cast<float>(Half - Index) / static_cast<float>(SourceSize);
+        Taps.Weights[1] = static_cast<float>(Half) / static_cast<float>(SourceSize);
+        Taps.Weights[2] = static_cast<float>(Index + 1) / static_cast<float>(SourceSize);
+        Taps.Count      = 3;
+    }
+
+    return Taps;
+}
+
+static bool HasOddSide(const FImageLevel& Level)
+{
+    return (Level.Width > 1 && (Level.Width % 2) == 1) || (Level.Height > 1 && (Level.Height % 2) == 1);
+}
+
+// A mip of a level with an odd side, each texel its area's weighted average: colour in linear light for sRGB, a normal map's vectors
+// summed and renormalised, floats as they are
+static void DownsampleOddLevel(const FImageLevel& Source, ETextureUsage Usage, bool bSRGB, FImageLevel& OutLevel)
+{
+    TRACE_SCOPE(TEXT("Texture: mip"));
+    const bool bFloat = !Source.Colors.IsEmpty();
+    OutLevel.Width  = Math::Max(Source.Width / 2, 1);
+    OutLevel.Height = Math::Max(Source.Height / 2, 1);
+    if (bFloat)
+    {
+        OutLevel.Colors.ResizeUninitialized(int64(OutLevel.Width) * OutLevel.Height * 4);
+    }
+    else
+    {
+        OutLevel.Pixels.ResizeUninitialized(int64(OutLevel.Width) * OutLevel.Height * 4);
+    }
+
+    for (int32 Y = 0; Y < OutLevel.Height; ++Y)
+    {
+        const FMipTaps Rows = GetMipTaps(Source.Height, Y);
+        for (int32 X = 0; X < OutLevel.Width; ++X)
+        {
+            const FMipTaps Columns = GetMipTaps(Source.Width, X);
+            double         Sum[4]  = { 0.0, 0.0, 0.0, 0.0 };
+            for (int32 Row = 0; Row < Rows.Count; ++Row)
+            {
+                for (int32 Column = 0; Column < Columns.Count; ++Column)
+                {
+                    const int64  Texel  = (int64(Rows.Source[Row]) * Source.Width + Columns.Source[Column]) * 4;
+                    const double Weight = double(Rows.Weights[Row]) * double(Columns.Weights[Column]);
+                    for (int32 Channel = 0; Channel < 4; ++Channel)
+                    {
+                        double Value = 0.0;
+                        if (bFloat)
+                        {
+                            Value = Source.Colors[Texel + Channel];
+                        }
+                        else if (Channel < 3 && Usage == ETextureUsage::Normal)
+                        {
+                            Value = Source.Pixels[Texel + Channel] / 127.5 - 1.0;
+                        }
+                        else if (Channel < 3 && bSRGB)
+                        {
+                            Value = SRGBToLinear(Source.Pixels[Texel + Channel]);
+                        }
+                        else
+                        {
+                            Value = Source.Pixels[Texel + Channel] / 255.0;
+                        }
+
+                        Sum[Channel] += Value * Weight;
+                    }
+                }
+            }
+
+            const int64 Destination = (int64(Y) * OutLevel.Width + X) * 4;
+            if (bFloat)
+            {
+                for (int32 Channel = 0; Channel < 4; ++Channel)
+                {
+                    OutLevel.Colors[Destination + Channel] = static_cast<float>(Sum[Channel]);
+                }
+
+                continue;
+            }
+
+            const double Length = Math::Sqrt(Sum[0] * Sum[0] + Sum[1] * Sum[1] + Sum[2] * Sum[2]);
+            const double Scale  = Length > 0.0 ? 1.0 / Length : 0.0;
+            for (int32 Channel = 0; Channel < 3; ++Channel)
+            {
+                const float Value = static_cast<float>(Usage == ETextureUsage::Normal ? Sum[Channel] * Scale * 0.5 + 0.5 : Sum[Channel]);
+                OutLevel.Pixels[Destination + Channel] = ToByte(Usage != ETextureUsage::Normal && bSRGB ? LinearToSRGB(Value) : Value);
+            }
+
+            OutLevel.Pixels[Destination + 3] = ToByte(static_cast<float>(Sum[3]));
+        }
+    }
+}
+
 static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, bool bSRGB, FImageLevel& OutLevel)
 {
     TRACE_SCOPE(TEXT("Texture: mip"));
@@ -2275,8 +2402,13 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     {
         while (Levels.Last().Width > 1 || Levels.Last().Height > 1)
         {
+            // A level with an odd side averages by area, so its last row and column count; an even one halves as it always has
             FImageLevel Level;
-            if (Settings.Usage == ETextureUsage::HDR)
+            if (HasOddSide(Levels.Last()))
+            {
+                DownsampleOddLevel(Levels.Last(), Settings.Usage, Settings.bSRGB, Level);
+            }
+            else if (Settings.Usage == ETextureUsage::HDR)
             {
                 DownsampleColors(Levels.Last(), Level);
             }
