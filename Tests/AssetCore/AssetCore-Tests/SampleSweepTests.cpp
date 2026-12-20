@@ -4,6 +4,7 @@
 #include <AssetCore/AssetImporter.h>
 #include <AssetCore/GeometryCacheAsset.h>
 #include <AssetCore/ImportScene.h>
+#include <AssetCore/MaterialAsset.h>
 #include <AssetCore/ModelAssetFactory.h>
 #include <AssetCore/ModelImporters/USDImporter.h>
 #include <AssetCore/TextureAsset.h>
@@ -860,6 +861,80 @@ bool SampleSweep_Test()
 
             TEST_EXPECT(Frames == 100 && Sequences == 1);
             LOG_INFO("[SampleSweep] %s: %d frames and %d sequence", Sequence, Frames, Sequences);
+        }
+    }
+
+    File::DeleteDirectoryTree(Scratch);
+    TEST_END();
+}
+
+// The opt-in foliage check (3.23c): DXR_FOLIAGE_SCENES names the shared Scenes folder, and Bistro, Sun Temple and Emerald Square import from
+// it as models. Sandbox flags the materials named ".DoubleSided" as alpha-tested by hand; the import has to find each from its base
+// colour's alpha instead, masked double-sided, or translucent where its alpha is soft as the Auto blend mode reads it. The materials it
+// masks besides are listed, for a look at each
+bool FoliageMasks_Test()
+{
+    TEST_BEGIN();
+
+    const FString Scenes = GetSweepVariable(TEXT("DXR_FOLIAGE_SCENES"));
+    if (Scenes.IsEmpty())
+    {
+        LOG_INFO("[FoliageMasks] Skipped: DXR_FOLIAGE_SCENES names no folder");
+        TEST_END();
+    }
+
+    const FString Scratch = File::MakeAbsolute(TEXT("FoliageMasks.Scratch"));
+    const FString Content = Scratch + TEXT("/Content");
+    File::DeleteDirectoryTree(Scratch);
+    TEST_EXPECT(File::CreateDirectoryTree(Content));
+    FContentMounts Mounts;
+    TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+    TSharedPtr<FTextureAssetFactory> Textures = MakeSharedPtr<FTextureAssetFactory>();
+    FAssetImporter AssetImporter(Mounts);
+    AssetImporter.RegisterFactory(Textures);
+    AssetImporter.RegisterFactory(MakeSharedPtr<FModelAssetFactory>(Textures));
+
+    TEST_SECTION(TEXT("Bistro, Sun Temple and Emerald Square import with every .DoubleSided material's alpha taken from its base colour, masked double-sided or, soft, translucent"));
+    {
+        static constexpr const CHAR_T* Files[] =
+        {
+            TEXT("Bistro/BistroExterior.fbx"), TEXT("Bistro/BistroInterior.fbx"), TEXT("SunTemple/SunTemple.fbx"), TEXT("EmeraldSquare/EmeraldSquare_Day.fbx"),
+        };
+
+        for (const CHAR_T* File : Files)
+        {
+            const FString            Folder = FString(TEXT("/Project/")) + File::ExtractFilenameWithoutExtension(FString(File));
+            const FAssetImportResult Result = AssetImporter.ImportFile(Scenes + TEXT("/") + File, Folder);
+            TEST_EXPECT(Result.Error == EAssetImportError::None);
+
+            int32 Named  = 0;
+            int32 Masked = 0;
+            for (const FString& Written : Result.WrittenAssets)
+            {
+                if (!Written.EndsWith(TEXT(".dxrmaterial")))
+                {
+                    continue;
+                }
+
+                FMaterialAssetData Material;
+                FString            Error;
+                const FString      DiskPath = Content + Written.SubString(8, Written.Length() - 8);
+                TEST_EXPECT(MaterialAssets::LoadFromFile(DiskPath, Material, Error));
+                const FString Name    = File::ExtractFilenameWithoutExtension(Written);
+                const bool    bNamed  = Name.Contains(TEXT("DoubleSided"));
+                const bool    bMasked = IsEnumFlagSet(Material.Info.MaterialFlags, EMaterialFlags::EnableAlpha);
+                Named  += bNamed ? 1 : 0;
+                Masked += bMasked ? 1 : 0;
+                if (bNamed != bMasked)
+                {
+                    LOG_INFO("[FoliageMasks] %s: '%s' is %s%s", File, *Name, bMasked ? TEXT("masked, not named .DoubleSided") : TEXT("named .DoubleSided, not masked"), IsEnumFlagSet(Material.Info.MaterialFlags, EMaterialFlags::Translucent) ? TEXT(", translucent") : TEXT(""));
+                }
+
+                TEST_EXPECT(!bMasked || IsEnumFlagSet(Material.Info.MaterialFlags, EMaterialFlags::DoubleSided));
+                TEST_EXPECT(!bNamed || bMasked || IsEnumFlagSet(Material.Info.MaterialFlags, EMaterialFlags::Translucent));
+            }
+
+            LOG_INFO("[FoliageMasks] %s: %d materials named .DoubleSided, %d masked", File, Named, Masked);
         }
     }
 

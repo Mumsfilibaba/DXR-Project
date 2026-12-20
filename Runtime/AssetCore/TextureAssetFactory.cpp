@@ -1184,15 +1184,23 @@ static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, boo
     }
 }
 
-// The share of a level's texels whose Channel is neither nearly clear nor nearly solid, which tells a mask from a blend
-static float GetPartialShare(const FImageLevel& Level, int32 Channel)
+// The share of a level's texels whose Channel is neither nearly clear nor nearly solid, which tells a mask from a blend, and optionally the
+// share below a half, which an alpha test leaves out
+static float GetPartialShare(const FImageLevel& Level, int32 Channel, float* OutClearShare = nullptr)
 {
     const int64 Texels  = int64(Level.Width) * Level.Height;
     int64       Partial = 0;
+    int64       Clear   = 0;
     for (int64 Texel = 0; Texel < Texels; ++Texel)
     {
         const float Value = Level.Colors.IsEmpty() ? Level.Pixels[Texel * 4 + Channel] / 255.0f : Level.Colors[Texel * 4 + Channel];
         Partial += Value > 0.1f && Value < 0.9f ? 1 : 0;
+        Clear   += Value < 0.5f ? 1 : 0;
+    }
+
+    if (OutClearShare)
+    {
+        *OutClearShare = Texels > 0 ? static_cast<float>(double(Clear) / double(Texels)) : -1.0f;
     }
 
     return Texels > 0 ? static_cast<float>(double(Partial) / double(Texels)) : -1.0f;
@@ -1247,7 +1255,15 @@ static void KeepAlphaCoverage(TArray<FImageLevel>& InOutLevels, int32 TopLevel, 
             (GetCoverage(Histogram, Texels, Cutoff, Middle) < Target ? Low : High) = Middle;
         }
 
-        const double Scale = Math::Abs(GetCoverage(Histogram, Texels, Cutoff, Low) - Target) < Math::Abs(GetCoverage(Histogram, Texels, Cutoff, High) - Target) ? Low : High;
+        // A mip already as close as any scale gets, such as an opaque one at full coverage, is left as it is
+        const double Best     = Math::Abs(GetCoverage(Histogram, Texels, Cutoff, Low) - Target) < Math::Abs(GetCoverage(Histogram, Texels, Cutoff, High) - Target) ? Low : High;
+        const double Unscaled = Math::Abs(GetCoverage(Histogram, Texels, Cutoff, 1.0) - Target);
+        const double Scale    = Unscaled <= Math::Abs(GetCoverage(Histogram, Texels, Cutoff, Best) - Target) ? 1.0 : Best;
+        if (Scale == 1.0)
+        {
+            continue;
+        }
+
         for (int64 Texel = Channel; Texel < Level.Pixels.Size(); Texel += 4)
         {
             Level.Pixels[Texel] = static_cast<uint8>(Math::Min(Level.Pixels[Texel] * Scale + 0.5, 255.0));
@@ -2353,7 +2369,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     // How much of the channel an opacity reads is neither nearly clear nor nearly solid, for a model telling a mask from a blend
     if (Job.AlphaChannel >= 0 && Job.AlphaChannel < 4 && !bKeepBlocks && !Levels.IsEmpty())
     {
-        Job.PartialAlpha = GetPartialShare(Levels[0], Job.AlphaChannel);
+        Job.PartialAlpha = GetPartialShare(Levels[0], Job.AlphaChannel, &Job.ClearAlpha);
     }
 
     // An alpha-tested texture, when asked only for a clean channel only if it is one, as the material it's built for is then masked
@@ -2462,9 +2478,14 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         ++ThumbnailLevel;
     }
 
+    // Blocks kept are measured at the thumbnail's level, the one they're decoded at
     if (bKeepBlocks)
     {
         DecodeDDSLevel(DDSFile, 0, ThumbnailLevel, bFloat, Levels[ThumbnailLevel]);
+        if (Job.AlphaChannel >= 0 && Job.AlphaChannel < 4)
+        {
+            Job.PartialAlpha = GetPartialShare(Levels[ThumbnailLevel], Job.AlphaChannel, &Job.ClearAlpha);
+        }
     }
 
     if (!EncodeThumbnail(Levels[ThumbnailLevel], Settings.Usage, Job.Thumbnail))

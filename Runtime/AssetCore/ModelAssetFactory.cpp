@@ -158,7 +158,7 @@ static float GetAlphaTestCutoff(const FImportMaterial& Material, const FModelImp
         return Math::Min(0.5f / Factor, 1.0f);
     }
 
-    if (Material.bAlphaBlend)
+    if (Material.bAlphaBlend || (Settings.bAlphaFromBaseColor && Material.bAlphaFromBaseColor))
     {
         if (Settings.bBlendAsMask || Settings.BlendMode == EModelBlendMode::Mask)
         {
@@ -170,6 +170,15 @@ static float GetAlphaTestCutoff(const FImportMaterial& Material, const FModelImp
     }
 
     return Route.Texture != EMaterialTexture::Diffuse ? Math::Min(0.5f / Factor, 1.0f) : 0.0f;
+}
+
+// Whether a material blends with its base colour's alpha though its source declares no transparency: asked to, and with enough of the
+// texture clear, as its build measured
+static bool IsAlphaFromBaseColor(const FImportMaterial& Material, const FModelImportSettings& Settings, const TArray<float>& ClearAlphas)
+{
+    const FMaterialSourceRoute& Route   = Material.Routes[EMaterialScalar::Opacity];
+    const int32                 Texture = Route.IsRouted() ? Material.Textures[Route.Texture] : -1;
+    return Settings.bAlphaFromBaseColor && Material.bAlphaFromBaseColor && Texture >= 0 && ClearAlphas[Texture] > FTextureAssetFactory::MinClearAlphaShare;
 }
 
 // A node's mesh baked with Transform and appended to a combined mesh, its materials becoming the combined mesh's slots once each
@@ -360,6 +369,7 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         !ReadBool(Value, TEXT("KeepProxiesAndGuides"), Settings.bKeepProxiesAndGuides, OutError) ||
         !ReadBool(Value, TEXT("KeepInvisible"), Settings.bKeepInvisible, OutError) ||
         !ReadBool(Value, TEXT("SpecularMapIsORM"), Settings.bSpecularMapIsORM, OutError) ||
+        !ReadBool(Value, TEXT("AlphaFromBaseColor"), Settings.bAlphaFromBaseColor, OutError) ||
         !ReadBool(Value, TEXT("SubdivisionCages"), Settings.bSubdivisionCages, OutError) ||
         !ReadBool(Value, TEXT("CompressTextures"), Settings.bCompressTextures, OutError))
     {
@@ -514,6 +524,7 @@ FJsonValue FModelAssetFactory::WriteSettings(const FModelImportSettings& Setting
     Value.AddMember(TEXT("KeepProxiesAndGuides"), FJsonValue(Settings.bKeepProxiesAndGuides));
     Value.AddMember(TEXT("KeepInvisible"), FJsonValue(Settings.bKeepInvisible));
     Value.AddMember(TEXT("SpecularMapIsORM"), FJsonValue(Settings.bSpecularMapIsORM));
+    Value.AddMember(TEXT("AlphaFromBaseColor"), FJsonValue(Settings.bAlphaFromBaseColor));
     Value.AddMember(TEXT("VariantSelections"), ::Move(Selections));
     Value.AddMember(TEXT("SubdivisionLevel"), FJsonValue(Settings.SubdivisionLevel));
     Value.AddMember(TEXT("SubdivisionCages"), FJsonValue(Settings.bSubdivisionCages));
@@ -917,16 +928,18 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         }
     }
 
-    // The channel each texture gives a blended material's opacity, which its build measures for the Auto blend mode
+    // The channel each texture gives a blended material's opacity, which its build measures for the Auto blend mode, and a base colour
+    // whose alpha may hold transparency the source didn't declare, measured whatever the mode to tell whether it does
     const bool    bMeasureAlpha = !Settings.bBlendAsMask && Settings.BlendMode == EModelBlendMode::Auto;
     TArray<int32> AlphaChannels;
     AlphaChannels.Reset(Scene.Textures.Size(), -1);
-    for (int32 MaterialIndex = 0; bMeasureAlpha && MaterialIndex < Scene.Materials.Size(); ++MaterialIndex)
+    for (int32 MaterialIndex = 0; MaterialIndex < Scene.Materials.Size(); ++MaterialIndex)
     {
-        const FImportMaterial&      Source = Scene.Materials[MaterialIndex];
-        const FMaterialSourceRoute& Route  = Source.Routes[EMaterialScalar::Opacity];
-        const int32                 Index  = Route.IsRouted() ? Source.Textures[Route.Texture] : -1;
-        if (UsedMaterials[MaterialIndex] && Source.bAlphaBlend && Index >= 0 && AlphaChannels[Index] < 0)
+        const FImportMaterial&      Source    = Scene.Materials[MaterialIndex];
+        const FMaterialSourceRoute& Route     = Source.Routes[EMaterialScalar::Opacity];
+        const int32                 Index     = Route.IsRouted() ? Source.Textures[Route.Texture] : -1;
+        const bool                  bMeasured = (bMeasureAlpha && Source.bAlphaBlend) || (Settings.bAlphaFromBaseColor && Source.bAlphaFromBaseColor);
+        if (UsedMaterials[MaterialIndex] && bMeasured && Index >= 0 && AlphaChannels[Index] < 0)
         {
             AlphaChannels[Index] = static_cast<int32>(Route.Channel);
         }
@@ -1014,14 +1027,17 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     // Each texture becomes an asset as soon as it's built, and is written then, so the payloads don't wait for the rest
     TArray<FAssetRef> TextureRefs;
     TArray<float>     PartialAlphas;
+    TArray<float>     ClearAlphas;
     TextureRefs.Resize(Scene.Textures.Size());
     PartialAlphas.Reset(Scene.Textures.Size(), -1.0f);
+    ClearAlphas.Reset(Scene.Textures.Size(), -1.0f);
     {
         TRACE_SCOPE(TEXT("Model: textures"));
         TextureFactory->BuildTextures(Jobs, [&](int32 JobIndex)
         {
             FTextureBuildJob& Job = Jobs[JobIndex];
             PartialAlphas[JobTextures[JobIndex]] = Job.PartialAlpha;
+            ClearAlphas[JobTextures[JobIndex]]   = Job.ClearAlpha;
             if (!Job.Error.IsEmpty())
             {
                 Context.AddWarning(FString::Printf(TEXT("A texture is left out: %s"), *Job.Error));
@@ -1076,7 +1092,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             Material.Info.RefractionStrength  = 1.0f;
             Material.Info.Opacity            *= Route.IsRouted() && Route.Texture == EMaterialTexture::Transmission ? 1.0f : 1.0f - Source.Transmission;
         }
-        else if (Source.bAlphaBlend)
+        else if (Source.bAlphaBlend || IsAlphaFromBaseColor(Source, Settings, ClearAlphas))
         {
             // Auto makes a mask of an opacity texture mostly clear or solid, or one whose alpha wasn't measured, at a factor of 1, and blends
             // the rest
@@ -1095,6 +1111,12 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             else
             {
                 Material.Info.MaterialFlags |= EMaterialFlags::Translucent;
+            }
+
+            // Undeclared alpha is foliage's, cards that show from both sides, which a source without the setting can't say
+            if (!Source.bAlphaBlend)
+            {
+                Material.Info.MaterialFlags |= EMaterialFlags::DoubleSided;
             }
         }
 

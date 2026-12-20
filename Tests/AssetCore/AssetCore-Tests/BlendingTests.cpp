@@ -9,6 +9,7 @@
 #include <AssetCore/ModelImporters/OBJImporter.h>
 #include <AssetCore/ModelImporters/USDImporter.h>
 #include <Core/Filesystem/File.h>
+#include <Core/Image/PngWriter.h>
 #include <Core/Json/Json.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
@@ -60,6 +61,23 @@ static bool MatchesBlender(const FImportMaterial& Material, const FJsonValue& Wa
     }
 
     return true;
+}
+
+// An 8 x 8 RGBA picture whose alpha GetAlpha(X, Y) gives
+template<typename GetAlphaType>
+static bool WriteAlphaPng(const FString& Filename, const GetAlphaType& GetAlpha)
+{
+    TArray<uint8> Pixels;
+    for (int32 Y = 0; Y < 8; ++Y)
+    {
+        for (int32 X = 0; X < 8; ++X)
+        {
+            Pixels.Append({ 40, 160, 40, GetAlpha(X, Y) });
+        }
+    }
+
+    FPngWriter Writer;
+    return Writer.WriteToFile(Filename, FImageView(Pixels.Data(), 8, 8));
 }
 
 bool Blending_Test()
@@ -192,6 +210,107 @@ bool Blending_Test()
         TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/Faded/Materials/Faded.dxrmaterial"), Faded, Error));
         TEST_EXPECT(IsEnumFlagSet(Faded.Info.MaterialFlags, EMaterialFlags::Translucent) && std::fabs(Faded.Info.Opacity - 0.5f) < 1.0e-3f);
 
+        File::DeleteDirectoryTree(Scratch);
+    }
+
+    TEST_SECTION(TEXT("An FBX material declaring no transparency blends with its base colour's alpha when enough of it is clear: a clean cut-out masks, double-sided, a soft one blends, an opaque one or one barely clear stays opaque, and the setting can say no (3.23c)"));
+    {
+        const FString Scratch = File::MakeAbsolute(TEXT("BlendingTests.Scratch"));
+        const FString Content = Scratch + TEXT("/Content");
+        const FString Source  = Scratch + TEXT("/Source");
+        File::DeleteDirectoryTree(Scratch);
+        TEST_EXPECT(File::CreateDirectoryTree(Content) && File::CreateDirectoryTree(Source));
+
+        // A clean cut-out is half clear, a soft one ramps through partial alpha, an opaque one has nothing clear
+        TEST_EXPECT(WriteAlphaPng(Source + TEXT("/cutout.png"), [](int32 X, int32) { return static_cast<uint8>(X < 4 ? 255 : 0); }));
+        TEST_EXPECT(WriteAlphaPng(Source + TEXT("/opaque.png"), [](int32, int32) { return static_cast<uint8>(255); }));
+        TEST_EXPECT(WriteAlphaPng(Source + TEXT("/soft.png"), [](int32 X, int32 Y) { return static_cast<uint8>(40 + X * 20 + Y * 4); }));
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Source + TEXT("/foliage.fbx"));
+            FString Text = TEXT("; FBX 7.4.0 project file\nObjects:  {\n\tGeometry: 10, \"Geometry::Quad\", \"Mesh\" {\n\t\tVertices: *12 {\n\t\t\ta: 0,0,0,1,0,0,1,1,0,0,1,0\n\t\t}\n")
+                TEXT("\t\tPolygonVertexIndex: *4 {\n\t\t\ta: 0,1,2,-4\n\t\t}\n\t}\n");
+            const CHAR_T* Names[3] = { TEXT("Leaf"), TEXT("Bark"), TEXT("Haze") };
+            for (int32 Index = 0; Index < 3; ++Index)
+            {
+                Text += FString::Printf(TEXT("\tModel: %d, \"Model::%s\", \"Mesh\" {\n\t}\n\tMaterial: %d, \"Material::%s\", \"\" {\n\t\tShadingModel: \"phong\"\n\t}\n"), 20 + Index, Names[Index], 30 + Index, Names[Index]);
+            }
+
+            // Veil declares its transparency through the leaf's own texture, which is then measured whatever the setting says
+            Text += TEXT("\tModel: 23, \"Model::Veil\", \"Mesh\" {\n\t}\n\tMaterial: 33, \"Material::Veil\", \"\" {\n\t\tShadingModel: \"phong\"\n\t\tProperties70:  {\n")
+                    TEXT("\t\t\tP: \"TransparencyFactor\", \"Number\", \"\", \"A\",0.5\n\t\t}\n\t}\n");
+            Text += TEXT("\tTexture: 40, \"Texture::Cutout\", \"\" {\n\t\tRelativeFilename: \"cutout.png\"\n\t}\n\tTexture: 41, \"Texture::Opaque\", \"\" {\n\t\tRelativeFilename: \"opaque.png\"\n\t}\n")
+                    TEXT("\tTexture: 42, \"Texture::Soft\", \"\" {\n\t\tRelativeFilename: \"soft.png\"\n\t}\n}\nConnections:  {\n");
+            for (int32 Index = 0; Index < 3; ++Index)
+            {
+                Text += FString::Printf(TEXT("\tC: \"OO\",%d,0\n\tC: \"OO\",10,%d\n\tC: \"OO\",%d,%d\n\tC: \"OP\",%d,%d, \"DiffuseColor\"\n"), 20 + Index, 20 + Index, 30 + Index, 20 + Index, 40 + Index, 30 + Index);
+            }
+
+            Text += TEXT("\tC: \"OO\",23,0\n\tC: \"OO\",10,23\n\tC: \"OO\",33,23\n\tC: \"OP\",40,33, \"DiffuseColor\"\n}\n");
+            TEST_EXPECT(Handle && File::WriteTextFile(Handle.Get(), Text));
+        }
+
+        FFBXImporter FBX;
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(FBX.ImportFromFile(FStringView(Source + TEXT("/foliage.fbx")), EMeshImportFlags::Default, Scene, Error) && Scene.Materials.Size() == 4);
+        for (const FImportMaterial& Material : Scene.Materials)
+        {
+            const bool bVeil = Material.Name == TEXT("Veil");
+            TEST_EXPECT(Material.bAlphaFromBaseColor == !bVeil && Material.bAlphaBlend == bVeil);
+        }
+
+        // Blender declares its alpha whenever it has one, so its materials are never guessed at
+        FImportScene Blender;
+        TEST_EXPECT(FBX.ImportFromFile(FStringView(Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/FBX/blender_pbr.fbx")), EMeshImportFlags::Default, Blender, Error));
+        TEST_EXPECT(!Blender.Materials.IsEmpty() && !Blender.Materials.ContainsWithPredicate([](const FImportMaterial& Material) { return Material.bAlphaFromBaseColor; }));
+
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        FAssetImporter Importer(Mounts);
+        Importer.RegisterFactory(TextureFactory);
+        Importer.RegisterFactory(MakeSharedPtr<FModelAssetFactory>(TextureFactory));
+        for (const bool bAllowed : { true, false })
+        {
+            FAssetImportOptions Options;
+            Options.Settings = FJsonValue::MakeObject();
+            Options.Settings.AddMember(TEXT("AlphaFromBaseColor"), FJsonValue(bAllowed));
+            const FString Folder = bAllowed ? TEXT("Allowed") : TEXT("Refused");
+            TEST_EXPECT(Importer.ImportFile(Source + TEXT("/foliage.fbx"), FString(TEXT("/Project/")) + Folder, Options).Error == EAssetImportError::None);
+
+            FMaterialAssetData Leaf;
+            FMaterialAssetData Bark;
+            FMaterialAssetData Haze;
+            const FString      Materials = Content + TEXT("/") + Folder + TEXT("/Materials/");
+            TEST_EXPECT(MaterialAssets::LoadFromFile(Materials + TEXT("Leaf.dxrmaterial"), Leaf, Error) && MaterialAssets::LoadFromFile(Materials + TEXT("Bark.dxrmaterial"), Bark, Error) &&
+                MaterialAssets::LoadFromFile(Materials + TEXT("Haze.dxrmaterial"), Haze, Error));
+            const EMaterialFlags Alpha = EMaterialFlags::EnableAlpha | EMaterialFlags::Translucent | EMaterialFlags::DoubleSided;
+            if (bAllowed)
+            {
+                TEST_EXPECT(IsEnumFlagSet(Leaf.Info.MaterialFlags, EMaterialFlags::EnableAlpha) && IsEnumFlagSet(Leaf.Info.MaterialFlags, EMaterialFlags::DoubleSided) && !IsEnumFlagSet(Leaf.Info.MaterialFlags, EMaterialFlags::Translucent));
+                TEST_EXPECT(IsEnumFlagSet(Haze.Info.MaterialFlags, EMaterialFlags::Translucent) && IsEnumFlagSet(Haze.Info.MaterialFlags, EMaterialFlags::DoubleSided) && !IsEnumFlagSet(Haze.Info.MaterialFlags, EMaterialFlags::EnableAlpha));
+            }
+            else
+            {
+                TEST_EXPECT((Leaf.Info.MaterialFlags & Alpha) == EMaterialFlags::None && (Haze.Info.MaterialFlags & Alpha) == EMaterialFlags::None);
+            }
+
+            TEST_EXPECT((Bark.Info.MaterialFlags & Alpha) == EMaterialFlags::None);
+        }
+
+        // One clear texel in a 32 x 32 picture is under 0.5%, too few to count
+        TArray<uint8> BarelyClear;
+        for (int32 Index = 0; Index < 32 * 32; ++Index)
+        {
+            BarelyClear.Append({ 90, 70, 50, static_cast<uint8>(Index == 0 ? 0 : 255) });
+        }
+
+        FPngWriter Writer;
+        FMaterialAssetData Sparse;
+        TEST_EXPECT(Writer.WriteToFile(Source + TEXT("/cutout.png"), FImageView(BarelyClear.Data(), 32, 32)));
+        TEST_EXPECT(Importer.ImportFile(Source + TEXT("/foliage.fbx"), TEXT("/Project/Barely")).Error == EAssetImportError::None);
+        TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/Barely/Materials/Leaf.dxrmaterial"), Sparse, Error));
+        TEST_EXPECT((Sparse.Info.MaterialFlags & (EMaterialFlags::EnableAlpha | EMaterialFlags::Translucent | EMaterialFlags::DoubleSided)) == EMaterialFlags::None);
         File::DeleteDirectoryTree(Scratch);
     }
 

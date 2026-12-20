@@ -83,8 +83,11 @@ struct FTextureBuildJob
     /** @brief A channel, 0 to 3, whose share of texels between 0.1 and 0.9 is measured from the decoded image into PartialAlpha, or -1 for none */
     int32 AlphaChannel = -1;
 
-    /** @brief The share AlphaChannel asks for, from 0 to 1, or -1 when it wasn't measured, as for a DDS whose blocks are kept */
+    /** @brief The share AlphaChannel asks for, from 0 to 1, or -1 when it wasn't measured; a DDS whose blocks are kept is measured at its thumbnail */
     float PartialAlpha = -1.0f;
+
+    /** @brief The share of AlphaChannel's texels below a half, clear to an alpha test, measured with PartialAlpha, or -1 */
+    float ClearAlpha = -1.0f;
 
     /** @brief The size of the picture decoded, a cube map's once unwrapped into a panorama, before mips are dropped or a panorama shrunk */
     int32 SourceWidth  = 0;
@@ -116,6 +119,9 @@ public:
 
     /** @brief The largest share of an opacity's texels between nearly clear and nearly solid that still makes it a mask rather than a blend */
     static constexpr float CleanAlphaShare = 0.25f;
+
+    /** @brief The smallest share of a base colour's texels that must be clear for its alpha to count as transparency the source didn't declare */
+    static constexpr float MinClearAlphaShare = 0.005f;
 
     /**
      * @return Returns the usage to default to: HDR for a float image, else what the name's last telling word says under the naming

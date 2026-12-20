@@ -1669,6 +1669,24 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Soft.png"), WhenClean, Tested) && BuildOne(Factory, Sources + TEXT("/Soft.png"), Settings, Plain) && HaveSameMips(Tested, Plain));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Branches.png"), WhenClean, Tested) && BuildOne(Factory, Sources + TEXT("/Branches.png"), Settings, Plain) && !HaveSameMips(Tested, Plain));
 
+        // An alpha solid everywhere keeps its mips as they are: full coverage at every level needs no scale (3.23c)
+        TArray<uint8> Solid = Pixels;
+        for (int32 Texel = 0; Texel < Size * Size; ++Texel)
+        {
+            Solid[Texel * 4 + 3] = 255;
+        }
+
+        TEST_EXPECT(WritePng(Sources + TEXT("/Solid.png"), Size, Size, Solid));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Solid.png"), Cutoff, Tested) && BuildOne(Factory, Sources + TEXT("/Solid.png"), Settings, Plain) && HaveSameMips(Tested, Plain));
+
+        // Blocks kept are measured at their thumbnail: the DDS of two BC3 blocks, alpha 200 and 60, is all partial and half clear (3.23c)
+        TArray<FTextureBuildJob> Jobs;
+        FString                  ReadError;
+        Jobs.Emplace().SourcePath = Sources + TEXT("/PlainChain.dds");
+        Jobs[0].AlphaChannel = 3;
+        TEST_EXPECT(Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, Tested, ReadError) && Tested.Format == ETextureFormat::BC3_UNorm);
+        TEST_EXPECT(Jobs[0].PartialAlpha == 1.0f && Jobs[0].ClearAlpha == 0.5f);
+
         // A cutoff on another channel scales that channel and leaves the colour
         FJsonValue Red = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color")));
         Red.AddMember(TEXT("Compress"), FJsonValue(false));

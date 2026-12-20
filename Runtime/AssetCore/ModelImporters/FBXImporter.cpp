@@ -256,6 +256,11 @@ private:
             ReadClassicMaterial(Material, Object, Data);
         }
 
+        // Without transparency declared, a base colour texture's alpha may still hold it, as the samples' Maya foliage keeps it; Blender
+        // declares its alpha whenever it has one
+        Data.bAlphaFromBaseColor = !bBlenderFile && Data.Textures[EMaterialTexture::Diffuse] >= 0 && !Data.bAlphaBlend && Data.Transmission <= 0.0f &&
+            !IsEnumFlagSet(Data.MaterialFlags, EMaterialFlags::EnableAlpha);
+
         const int32 Index = Scene.Materials.Size();
         UniqueMaterials.Add(Material, Index);
         Scene.Materials.Add(::Move(Data));

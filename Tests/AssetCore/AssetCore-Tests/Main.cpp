@@ -81,6 +81,7 @@ static int32 RunAssetCoreTests()
     RUN_TEST(TEXT("PointCloudAsset"), PointCloudAsset_Test());
     RUN_TEST(TEXT("Corpus"), Corpus_Test());
     RUN_TEST(TEXT("SampleSweep"), SampleSweep_Test());
+    RUN_TEST(TEXT("FoliageMasks"), FoliageMasks_Test());
     RUN_TEST(TEXT("MaterialAsset"), MaterialAsset_Test());
     RUN_TEST(TEXT("MeshAsset"), MeshAsset_Test());
     RUN_TEST(TEXT("ImportScene"), ImportScene_Test());

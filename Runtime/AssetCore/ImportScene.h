@@ -88,6 +88,12 @@ struct FImportMaterial
 
     /** @brief The source blends with its opacity, which the engine doesn't yet; the import settings make it alpha-tested or opaque */
     bool                 bAlphaBlend;
+
+    /**
+     * @brief The source declares no transparency, but its base colour's alpha may hold some, as foliage exported without a transparency map
+     * does: the import blends with it as with a declared one when enough of the texture is clear
+     */
+    bool                 bAlphaFromBaseColor;
     /** @brief The source multiplies the base colour by the vertices' colours, as glTF does with COLOR_0 */
     bool                 bMultiplyVertexColor;
     /** @brief Light the surface gives off: the colour, linear, times the intensity, times the emissive texture where it has one */
