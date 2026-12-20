@@ -27,6 +27,7 @@ static int32 RunSourceFormatsTests()
     RUN_TEST(TEXT("TIFF"), TIFF_Test());
     RUN_TEST(TEXT("Radiance"), Radiance_Test());
     RUN_TEST(TEXT("PNG"), PNG_Test());
+    RUN_TEST(TEXT("JPEG"), JPEG_Test());
     RUN_TEST(TEXT("USD"), USD_Test());
     RUN_TEST(TEXT("NURBS"), NURBS_Test());
     RUN_TEST(TEXT("XML"), XML_Test());

@@ -28,9 +28,9 @@ import image_builders as builders
 
 # Every PngSuite image is kept: since 3.21a the PNG reader checks chunk CRCs, so the two whose only fault is a CRC are refused too
 SKIPPED = set()
-# How far a JPEG decode may differ from libjpeg-turbo's, per channel out of 255: the decoders' IDCTs and chroma upsampling differ, by 3 on the
-# colour JPEG and 1 on the grey one as measured
-JPEG_TOLERANCE = 4
+# How far a JPEG decode may differ from libjpeg-turbo's, per channel out of 255: none, as the JPEG reader computes its IDCT, upsampling and
+# colour conversion as libjpeg-turbo does
+JPEG_TOLERANCE = 0
 
 
 def decode(path):

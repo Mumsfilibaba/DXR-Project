@@ -4,19 +4,10 @@
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Templates/NumericLimits.h"
 #include "SourceFormats/Compression.h"
+#include "SourceFormats/JPEG.h"
 #include "SourceFormats/TIFF.h"
 
 #include <zstd.h>
-
-// JPEG strips and tiles decode through stb_image's JPEG decoder, compiled here as a copy of its own so it doesn't clash with AssetCore's
-#define STB_IMAGE_STATIC
-#define STB_IMAGE_IMPLEMENTATION
-#define STBI_ONLY_JPEG
-#define STBI_NO_STDIO
-#define STBI_MALLOC Memory::Malloc
-#define STBI_REALLOC Memory::Realloc
-#define STBI_FREE Memory::Free
-#include <stb_image.h>
 
 // After the TIFF 6.0 specification (Adobe, 1992), and the BigTIFF and later compression and predictor extensions as libtiff reads them
 
@@ -836,37 +827,40 @@ static float ConvertSample(const FTIFFPage& Page, uint64 Value)
 }
 
 // A JPEG strip or tile: an abbreviated stream after the tables JPEGTables holds, or a whole one, decoded as 8-bit grey or RGB into the
-// block's rows; the decoder makes RGB of YCbCr
+// block's rows. As libtiff sets libjpeg up, YCbCr is made RGB and anything else is taken as the samples themselves
 static bool DecodeJPEGBlock(const FTIFFFile& File, const FTIFFPage& Page, const uint8* Data, uint64 Size, int64 Samples, int64 NumColumns, int64 NeededRows, int64 RowBytes,
     TArray<uint8>& OutBlock)
 {
-    TArray<uint8> Stream;
-    const uint8*  Tables = File.Data + Page.TablesOffset;
-    if (Page.TablesSize >= 4 && Size >= 2 && Tables[0] == 0xFF && Tables[1] == 0xD8 && Data[0] == 0xFF && Data[1] == 0xD8)
+    FJPEGDecodeOptions Options;
+    if (Page.TablesSize > 0)
     {
-        const bool bEnds = Tables[Page.TablesSize - 2] == 0xFF && Tables[Page.TablesSize - 1] == 0xD9;
-        Stream.Reset(Tables, static_cast<int32>(Page.TablesSize - (bEnds ? 2 : 0)));
-        Stream.Append(Data + 2, static_cast<int32>(Size - 2));
-        Data = Stream.Data();
-        Size = uint64(Stream.Size());
+        Options.Tables     = File.Data + Page.TablesOffset;
+        Options.TablesSize = Page.TablesSize;
     }
 
-    int32    Width    = 0;
-    int32    Height   = 0;
-    int32    Channels = 0;
-    stbi_uc* Pixels   = stbi_load_from_memory(Data, static_cast<int32>(Size), &Width, &Height, &Channels, static_cast<int32>(Samples));
-    if (!Pixels)
+    Options.ColorSpace = Page.Photometric == PhotometricYCbCr ? EJPEGColorSpace::YCbCr : (Samples == 1 ? EJPEGColorSpace::Grey : EJPEGColorSpace::RGB);
+
+    FJPEGImage Image;
+    FString    Error;
+    if (!JPEG::Read(Data, Size, true, Image, Error, Options) || Image.Precision != 8 || Image.NumComponents != Samples)
     {
         return false;
     }
 
-    const bool bFits = Width >= NumColumns && Height >= NeededRows;
-    for (int64 Row = 0; bFits && Row < Math::Min<int64>(Height, OutBlock.Size() / RowBytes); ++Row)
+    const bool bFits = Image.Width >= NumColumns && Image.Height >= NeededRows;
+    for (int64 Row = 0; bFits && Row < Math::Min<int64>(Image.Height, OutBlock.Size() / RowBytes); ++Row)
     {
-        Memory::Memcpy(OutBlock.Data() + Row * RowBytes, Pixels + Row * Width * Samples, Math::Min<int64>(RowBytes, int64(Width) * Samples));
+        const uint8* In  = Image.Pixels.Data() + Row * Image.Width * 4;
+        uint8*       Out = OutBlock.Data() + Row * RowBytes;
+        for (int64 Column = 0; Column < Math::Min<int64>(RowBytes / Samples, Image.Width); ++Column)
+        {
+            for (int64 Sample = 0; Sample < Samples; ++Sample)
+            {
+                Out[Column * Samples + Sample] = In[Column * 4 + Sample];
+            }
+        }
     }
 
-    stbi_image_free(Pixels);
     return bFits;
 }
 

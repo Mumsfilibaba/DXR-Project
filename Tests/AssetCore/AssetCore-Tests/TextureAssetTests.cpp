@@ -15,6 +15,7 @@
 #include <Core/Platform/CriticalSection.h>
 #include <Core/Platform/PlatformFile.h>
 #include <Core/Threading/ScopedLock.h>
+#include <SourceFormats/JPEG.h>
 
 #include "TestCommon/TestMacros.h"
 
@@ -930,6 +931,43 @@ bool TextureAsset_Test()
         }
 
         TEST_EXPECT(bClose);
+    }
+
+    TEST_SECTION(TEXT("A JPEG imports as the JPEG reader decodes it, samples past 8 bits rounded to bytes, and damaged data warns"));
+    {
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        const FString        Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/JPEG/");
+        const FJsonValue     Settings = MakeSettings(TEXT("GenerateMips"), FJsonValue(false));
+
+        auto Decode = [&](const CHAR_T* Name, FJPEGImage& OutImage)
+        {
+            TArray64<uint8>         Bytes;
+            FString                 Error;
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Fixtures + Name);
+            return Handle && File::ReadFile(Handle.Get(), Bytes) && JPEG::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, OutImage, Error);
+        };
+
+        FJPEGImage Image;
+        TEST_EXPECT(Decode(TEXT("oiio_progressive.jpg"), Image) && BuildOne(Factory, Fixtures + TEXT("oiio_progressive.jpg"), Settings, Texture));
+        TEST_EXPECT(Texture.Format == ETextureFormat::R8G8B8A8_UNorm && Texture.Mips.Size() == 1 && Texture.Mips[0].Data.Size() == Image.Pixels.Size()
+            && Memory::Memcmp(Texture.Mips[0].Data.Data(), Image.Pixels.Data(), Image.Pixels.Size()) == 0);
+
+        // 16-bit lossless grey: one channel, each sample rounded to the byte nearest it
+        TEST_EXPECT(Decode(TEXT("lossless16_grey_p5.jpg"), Image) && BuildOne(Factory, Fixtures + TEXT("lossless16_grey_p5.jpg"), Settings, Texture));
+        bool bRounded = Texture.Format == ETextureFormat::R8_UNorm && Texture.Mips.Size() == 1 && Texture.Mips[0].Data.Size() == int64(Image.Width) * Image.Height;
+        for (int64 Pixel = 0; bRounded && Pixel < int64(Image.Width) * Image.Height; ++Pixel)
+        {
+            bRounded = Texture.Mips[0].Data[Pixel] == (uint32(Image.Samples[Pixel * 4]) * 255u + 32767u) / 65535u;
+        }
+
+        TEST_EXPECT(bRounded);
+
+        TArray<FTextureBuildJob> Jobs;
+        Jobs.Emplace().SourcePath = Fixtures + TEXT("truncated.jpg");
+        // Cut short: its data ends early and it has no EOI, each a warning naming the file
+        TEST_EXPECT(Factory.BuildTextures(Jobs) && Jobs[0].Warnings.Size() == 2 && Jobs[0].Warnings[0].Contains(TEXT("truncated.jpg")) && Jobs[0].Warnings[0].Contains(TEXT("ends early"))
+            && Jobs[0].Warnings[1].Contains(TEXT("EOI")));
     }
 
     TEST_SECTION(TEXT("Settings that aren't valid fail the import, naming the source"));

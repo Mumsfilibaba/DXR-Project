@@ -1,0 +1,194 @@
+{
+ "adobe_cmyk.jpg": {
+  "channels": 3,
+  "check": "libjpeg-turbo",
+  "crc": 3587433332,
+  "height": 33,
+  "width": 40
+ },
+ "adobe_rgb.jpg": {
+  "channels": 3,
+  "check": "libjpeg-turbo",
+  "crc": 464743112,
+  "height": 30,
+  "width": 44
+ },
+ "adobe_ycck.jpg": {
+  "channels": 3,
+  "check": "libjpeg-turbo",
+  "crc": 3207542430,
+  "height": 34,
+  "width": 42
+ },
+ "arithmetic12_444.jpg": {
+  "channels": 3,
+  "check": "near",
+  "height": 26,
+  "tolerance": 4,
+  "width": 33
+ },
+ "arithmetic_grey.jpg": {
+  "channels": 1,
+  "check": "libjpeg-turbo",
+  "crc": 4244794942,
+  "height": 29,
+  "width": 35
+ },
+ "arithmetic_progressive.jpg": {
+  "channels": 3,
+  "check": "libjpeg-turbo",
+  "crc": 1091201804,
+  "height": 39,
+  "width": 51
+ },
+ "arithmetic_sequential.jpg": {
+  "channels": 3,
+  "check": "libjpeg-turbo",
+  "crc": 2838072356,
+  "height": 43,
+  "width": 59
+ },
+ "baseline_440_restart_std.jpg": {
+  "channels": 3,
+  "check": "libjpeg-turbo",
+  "crc": 4024592585,
+  "height": 41,
+  "width": 53
+ },
+ "baseline_4x2.jpg": {
+  "channels": 3,
+  "check": "libjpeg-turbo",
+  "crc": 3378155508,
+  "height": 35,
+  "width": 70
+ },
+ "exif_icc_grey.jpg": {
+  "channels": 1,
+  "check": "libjpeg-turbo",
+  "crc": 169088084,
+  "height": 20,
+  "icc_crc": 2845637458,
+  "icc_size": 250,
+  "orientation": 6,
+  "width": 30
+ },
+ "extended12_444.jpg": {
+  "channels": 3,
+  "check": "near",
+  "height": 27,
+  "tolerance": 4,
+  "width": 41
+ },
+ "extended_mixed_noninterleaved.jpg": {
+  "channels": 3,
+  "check": "libjpeg-turbo",
+  "crc": 2155130220,
+  "height": 38,
+  "width": 45
+ },
+ "lossless12_grey_p6.jpg": {
+  "channels": 1,
+  "check": "exact",
+  "crc": 2880632505,
+  "height": 26,
+  "precision": 12,
+  "width": 39
+ },
+ "lossless16_grey_p5.jpg": {
+  "channels": 1,
+  "check": "exact",
+  "crc": 713960279,
+  "height": 26,
+  "precision": 16,
+  "width": 39
+ },
+ "lossless8_grey_p2_p3.jpg": {
+  "channels": 1,
+  "check": "exact",
+  "crc": 1874236890,
+  "height": 26,
+  "precision": 8,
+  "width": 39
+ },
+ "lossless8_grey_p3.jpg": {
+  "channels": 1,
+  "check": "exact",
+  "crc": 3992570538,
+  "height": 26,
+  "precision": 8,
+  "width": 39
+ },
+ "lossless8_rgb_predictors.jpg": {
+  "channels": 3,
+  "check": "exact",
+  "crc": 635118317,
+  "height": 26,
+  "precision": 8,
+  "width": 39
+ },
+ "lossless8_rgb_sampled.jpg": {
+  "channels": 3,
+  "check": "exact",
+  "crc": 2199742709,
+  "height": 26,
+  "precision": 8,
+  "width": 39
+ },
+ "oiio_411.jpg": {
+  "channels": 3,
+  "check": "libjpeg-turbo",
+  "crc": 739026345,
+  "height": 77,
+  "width": 123
+ },
+ "oiio_422.jpg": {
+  "channels": 3,
+  "check": "libjpeg-turbo",
+  "crc": 726425660,
+  "height": 77,
+  "width": 123
+ },
+ "oiio_progressive.jpg": {
+  "channels": 3,
+  "check": "libjpeg-turbo",
+  "crc": 967581430,
+  "height": 77,
+  "width": 123
+ },
+ "oiio_progressive_grey.jpg": {
+  "channels": 1,
+  "check": "libjpeg-turbo",
+  "crc": 2693140578,
+  "height": 77,
+  "width": 123
+ },
+ "progressive12_grey.jpg": {
+  "channels": 1,
+  "check": "near",
+  "height": 25,
+  "tolerance": 4,
+  "width": 37
+ },
+ "progressive_grey.jpg": {
+  "channels": 1,
+  "check": "libjpeg-turbo",
+  "crc": 3482978077,
+  "height": 37,
+  "width": 61
+ },
+ "progressive_restart.jpg": {
+  "channels": 3,
+  "check": "libjpeg-turbo",
+  "crc": 1528410654,
+  "height": 51,
+  "width": 67
+ },
+ "truncated.jpg": {
+  "channels": 3,
+  "check": "libjpeg-turbo",
+  "crc": 3172473642,
+  "height": 40,
+  "warnings": true,
+  "width": 48
+ }
+}

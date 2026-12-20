@@ -566,7 +566,7 @@ bool TIFF_Test()
         for (const CHAR_T* Name : { TEXT("rgb8_jpeg_strips"), TEXT("rgb8_jpeg_tiles") })
         {
             TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("%s.tif"), Name), Image, Error) && ReadFixture(*FString::Printf(TEXT("%s_libjpeg.tif"), Name), Reference, Error));
-            TEST_EXPECT(Image.NumChannels == 3 && GetLargestDifference(Image, Reference) <= 2);
+            TEST_EXPECT(Image.NumChannels == 3 && GetLargestDifference(Image, Reference) == 0);
         }
 
         TEST_EXPECT(ReadFixture(TEXT("rgba8_bigtiff_lzw.tif"), Image, Error) && MatchesPattern8(Image, 4, false));
