@@ -359,6 +359,7 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         !ReadBool(Value, TEXT("FindCompanionMaps"), Settings.bFindCompanionMaps, OutError) ||
         !ReadBool(Value, TEXT("KeepProxiesAndGuides"), Settings.bKeepProxiesAndGuides, OutError) ||
         !ReadBool(Value, TEXT("KeepInvisible"), Settings.bKeepInvisible, OutError) ||
+        !ReadBool(Value, TEXT("SpecularMapIsORM"), Settings.bSpecularMapIsORM, OutError) ||
         !ReadBool(Value, TEXT("SubdivisionCages"), Settings.bSubdivisionCages, OutError) ||
         !ReadBool(Value, TEXT("CompressTextures"), Settings.bCompressTextures, OutError))
     {
@@ -512,6 +513,7 @@ FJsonValue FModelAssetFactory::WriteSettings(const FModelImportSettings& Setting
     Value.AddMember(TEXT("FindCompanionMaps"), FJsonValue(Settings.bFindCompanionMaps));
     Value.AddMember(TEXT("KeepProxiesAndGuides"), FJsonValue(Settings.bKeepProxiesAndGuides));
     Value.AddMember(TEXT("KeepInvisible"), FJsonValue(Settings.bKeepInvisible));
+    Value.AddMember(TEXT("SpecularMapIsORM"), FJsonValue(Settings.bSpecularMapIsORM));
     Value.AddMember(TEXT("VariantSelections"), ::Move(Selections));
     Value.AddMember(TEXT("SubdivisionLevel"), FJsonValue(Settings.SubdivisionLevel));
     Value.AddMember(TEXT("SubdivisionCages"), FJsonValue(Settings.bSubdivisionCages));
@@ -710,6 +712,11 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     if (Settings.bKeepInvisible)
     {
         Flags |= EMeshImportFlags::KeepInvisible;
+    }
+
+    if (Settings.bSpecularMapIsORM)
+    {
+        Flags |= EMeshImportFlags::SpecularMapIsORM;
     }
 
     FModelImportOptions Options;

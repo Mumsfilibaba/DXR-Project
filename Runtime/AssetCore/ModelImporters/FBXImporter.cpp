@@ -7,6 +7,7 @@
 #include "Core/Platform/PlatformFile.h"
 #include "AssetCore/VertexWelder.h"
 #include "AssetCore/ModelImporters/FBXImporter.h"
+#include "AssetCore/TextureAssetFactory.h"
 #include "AssetCore/ModelAssetFactory.h"
 #include "SourceFormats/FBX.h"
 #include "SourceFormats/FBXScene.h"
@@ -20,6 +21,28 @@ struct FFBXTextureSlot
 
 // FBX gives its units as centimetres per unit, and the engine works in metres
 static constexpr float CentimetresPerMetre = 100.0f;
+
+// The properties a texture fills a slot through: a classic FBX material's, then 3ds Max's Physical Material's, whose bump map is a normal map
+// unless its texture's name says otherwise, and Blender's, which puts roughness on the shininess and metalness on the reflection factor
+static constexpr FFBXTextureSlot PhysicalTextureSlots[] =
+{
+    { TEXT("3dsMax|Parameters|base_color_map"),   EMaterialTexture::Diffuse },
+    { TEXT("3dsMax|Parameters|roughness_map"),    EMaterialTexture::Roughness },
+    { TEXT("3dsMax|Parameters|metalness_map"),    EMaterialTexture::Metallic },
+    { TEXT("3dsMax|Parameters|normalCamera"),     EMaterialTexture::Normal },
+    { TEXT("3dsMax|Parameters|bump_map"),         EMaterialTexture::Normal },
+    { TEXT("3dsMax|Parameters|cutout_map"),       EMaterialTexture::AlphaMask },
+    { TEXT("3dsMax|Parameters|transparency_map"), EMaterialTexture::Transmission },
+    { TEXT("3dsMax|Parameters|emit_color_map"),   EMaterialTexture::Emissive },
+    { TEXT("3dsMax|Parameters|displacement_map"), EMaterialTexture::Height },
+};
+
+static constexpr FFBXTextureSlot BlenderTextureSlots[] =
+{
+    { TEXT("ShininessExponent"), EMaterialTexture::Roughness },
+    { TEXT("Shininess"),         EMaterialTexture::Roughness },
+    { TEXT("ReflectionFactor"),  EMaterialTexture::Metallic },
+};
 
 static constexpr FFBXTextureSlot TextureSlots[] =
 {
@@ -58,7 +81,7 @@ static FMatrix4 ToMatrix4(const FDoubleMatrix& Matrix)
 class FFBXSceneConverter
 {
 public:
-    FFBXSceneConverter(const FFBXScene& InSource, const FString& InFilename, EMeshImportFlags InFlags, FImportScene& InScene)
+    FFBXSceneConverter(const FFBXScene& InSource, const FString& InFilename, EMeshImportFlags InFlags, bool bInBlenderFile, FImportScene& InScene)
         : Source(InSource)
         , Directory(ExtractPath(InFilename))
         , Scene(InScene)
@@ -67,6 +90,8 @@ public:
         bApplyScaleFactor    = (InFlags & EMeshImportFlags::ApplyScaleFactor) != EMeshImportFlags::None;
         bInvertAxisX         = (InFlags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None;
         bRecalculateTangents = (InFlags & EMeshImportFlags::RecalculateTangents) != EMeshImportFlags::None;
+        bSpecularMapIsORM    = (InFlags & EMeshImportFlags::SpecularMapIsORM) != EMeshImportFlags::None;
+        bBlenderFile         = bInBlenderFile;
         MetresPerUnit        = bApplyScaleFactor ? static_cast<float>(Settings.UnitScaleFactor) / CentimetresPerMetre : 1.0f;
         bReverseHandedness   = (InFlags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None;
 
@@ -145,39 +170,26 @@ private:
         FImportMaterial Data;
         Data.Name = Object.Name;
 
-        // The first texture connected to each property fills its slot
+        // 3ds Max's Physical Material keeps its own parameters beside the classic ones it also writes
+        const bool bPhysical = Source.FindProperty(Object, TEXT("3dsMax|Parameters|base_color")) != nullptr;
+
         TArray<FFBXTextureLink> Links;
         Source.GetTextureLinks(Material, Links);
-        for (const FFBXTextureSlot& Slot : TextureSlots)
+        if (bPhysical)
         {
-            for (const FFBXTextureLink& Link : Links)
-            {
-                if (Data.Textures[Slot.Slot] < 0 && Link.Property == Slot.Property && Source.GetObjectAt(Link.Texture).Class == TEXT("Texture"))
-                {
-                    // WrapModeU and WrapModeV: 0 repeats and 1 clamps
-                    Data.Textures[Slot.Slot] = AddTexture(Link.Texture);
-                    const FFBXObject&        Texture = Source.GetObjectAt(Link.Texture);
-                    const FFBXPropertyValue* WrapU   = Source.FindProperty(Texture, TEXT("WrapModeU"));
-                    const FFBXPropertyValue* WrapV   = Source.FindProperty(Texture, TEXT("WrapModeV"));
-                    const EMaterialTextureWrap U = WrapU && WrapU->NumValues > 0 && Source.GetValueNumber(*WrapU, 0) == 1.0 ? EMaterialTextureWrap::Clamp : EMaterialTextureWrap::Repeat;
-                    const EMaterialTextureWrap V = WrapV && WrapV->NumValues > 0 && Source.GetValueNumber(*WrapV, 0) == 1.0 ? EMaterialTextureWrap::Clamp : EMaterialTextureWrap::Repeat;
-                    if (!ImportScenes::SetTextureWrap(Data, Slot.Slot, U, V))
-                    {
-                        Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Data.Name));
-                    }
-                }
-            }
+            LinkTextures(Object, Links, PhysicalTextureSlots, Data);
+        }
+        else if (bBlenderFile)
+        {
+            LinkTextures(Object, Links, BlenderTextureSlots, Data);
         }
 
-        if (Data.Textures[EMaterialTexture::Specular] >= 0)
+        // A Physical Material's cutout comes from its cutout map alone, not a transparency texture the exporter also linked the classic way
+        const int32 Cutout = Data.Textures[EMaterialTexture::AlphaMask];
+        LinkTextures(Object, Links, TextureSlots, Data);
+        if (bPhysical)
         {
-            Data.Routes[EMaterialScalar::Occlusion] = FMaterialSourceRoute(EMaterialTexture::Specular, ETextureChannel::R);
-            Data.Routes[EMaterialScalar::Roughness] = FMaterialSourceRoute(EMaterialTexture::Specular, ETextureChannel::G);
-            Data.Routes[EMaterialScalar::Metallic]  = FMaterialSourceRoute(EMaterialTexture::Specular, ETextureChannel::B);
-        }
-        else
-        {
-            Data.Routes[EMaterialScalar::Occlusion] = FMaterialSourceRoute(EMaterialTexture::AmbientOcclusion, ETextureChannel::R);
+            Data.Textures[EMaterialTexture::AlphaMask] = Cutout;
         }
 
         // The material's own diffuse colour, white without one, and its emission: EmissiveColor times EmissiveFactor, or the older Emissive,
@@ -221,6 +233,120 @@ private:
         const int32 AlphaTexture = Data.Textures[EMaterialTexture::AlphaMask];
         Data.Opacity     = static_cast<float>(Math::Clamp(Alpha, 0.0, 1.0));
         Data.bAlphaBlend = Data.Opacity < 1.0f || AlphaTexture >= 0;
+        RouteOpacity(Data, AlphaTexture);
+
+        const double* Emission = bEmissiveColor ? Emissive : LegacyEmissive;
+        Data.EmissiveColor     = FVector3(static_cast<float>(Emission[0]), static_cast<float>(Emission[1]), static_cast<float>(Emission[2]));
+        Data.EmissiveIntensity = bEmissiveColor ? static_cast<float>(EmissiveFactor) : 1.0f;
+        Data.Diffuse           = FVector3(static_cast<float>(Diffuse[0]), static_cast<float>(Diffuse[1]), static_cast<float>(Diffuse[2]));
+        Data.AmbientFactor     = 1.0f;
+        Data.Roughness         = 1.0f;
+        Data.Metallic          = 0.0f;
+
+        if (bPhysical)
+        {
+            ReadPhysicalMaterial(Object, Data);
+        }
+        else if (bBlenderFile)
+        {
+            ReadBlenderMaterial(Object, Data);
+        }
+        else
+        {
+            ReadClassicMaterial(Material, Object, Data);
+        }
+
+        const int32 Index = Scene.Materials.Size();
+        UniqueMaterials.Add(Material, Index);
+        Scene.Materials.Add(::Move(Data));
+        return Index;
+    }
+
+    // Each slot's first texture among the links to the properties Slots names, a slot already filled kept; a 3ds Max map switched off by
+    // its _on flag is left out, and its bump map is a height map when its texture's name doesn't say normal
+    template<int32 NumSlots>
+    void LinkTextures(const FFBXObject& Object, const TArray<FFBXTextureLink>& Links, const FFBXTextureSlot (&Slots)[NumSlots], FImportMaterial& Data)
+    {
+        for (const FFBXTextureSlot& Slot : Slots)
+        {
+            for (const FFBXTextureLink& Link : Links)
+            {
+                if (Link.Property != Slot.Property || Source.GetObjectAt(Link.Texture).Class != TEXT("Texture"))
+                {
+                    continue;
+                }
+
+                const FFBXPropertyValue* Enabled = Source.FindProperty(Object, *(Link.Property + TEXT("_on")));
+                if (Enabled && Enabled->NumValues > 0 && Source.GetValueNumber(*Enabled, 0) == 0.0)
+                {
+                    continue;
+                }
+
+                const int32 FileTexture = FindFileTexture(Link.Texture);
+                if (FileTexture < 0)
+                {
+                    continue;
+                }
+
+                EMaterialTexture::Type Target = Slot.Slot;
+                if (Link.Property == TEXT("3dsMax|Parameters|bump_map") &&
+                    FTextureAssetFactory::GuessUsage(Source.ReadTexture(FileTexture).RelativeFileName, 4, false) != ETextureUsage::Normal)
+                {
+                    Target = EMaterialTexture::Height;
+                }
+
+                if (Data.Textures[Target] >= 0)
+                {
+                    continue;
+                }
+
+                // WrapModeU and WrapModeV: 0 repeats and 1 clamps
+                Data.Textures[Target] = AddTexture(FileTexture);
+                const FFBXObject&        Texture = Source.GetObjectAt(FileTexture);
+                const FFBXPropertyValue* WrapU   = Source.FindProperty(Texture, TEXT("WrapModeU"));
+                const FFBXPropertyValue* WrapV   = Source.FindProperty(Texture, TEXT("WrapModeV"));
+                const EMaterialTextureWrap U = WrapU && WrapU->NumValues > 0 && Source.GetValueNumber(*WrapU, 0) == 1.0 ? EMaterialTextureWrap::Clamp : EMaterialTextureWrap::Repeat;
+                const EMaterialTextureWrap V = WrapV && WrapV->NumValues > 0 && Source.GetValueNumber(*WrapV, 0) == 1.0 ? EMaterialTextureWrap::Clamp : EMaterialTextureWrap::Repeat;
+                if (!ImportScenes::SetTextureWrap(Data, Target, U, V))
+                {
+                    Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Data.Name));
+                }
+            }
+        }
+    }
+
+    // The texture a link reaches an image through: itself, or for a node without a file of its own, such as 3ds Max's Normal Bump or
+    // Arnold's bump2d, the first texture under it that has one; -1 without any
+    int32 FindFileTexture(int32 Texture) const
+    {
+        const FFBXTexture Read = Source.ReadTexture(Texture);
+        if (!Read.RelativeFileName.IsEmpty() || !Read.FileName.IsEmpty())
+        {
+            return Texture;
+        }
+
+        // Joined through one of the node's parameters, so any connection below it is looked at, not only plain ones
+        for (int32 Connection : Source.GetObjectAt(Texture).ChildConnections)
+        {
+            const int32 Child = Source.GetConnections()[Connection].Child;
+            if (Source.GetObjectAt(Child).Class != TEXT("Texture"))
+            {
+                continue;
+            }
+
+            const FFBXTexture Inner = Source.ReadTexture(Child);
+            if (!Inner.RelativeFileName.IsEmpty() || !Inner.FileName.IsEmpty())
+            {
+                return Child;
+            }
+        }
+
+        return -1;
+    }
+
+    // An opacity texture's route: the base colour's own alpha where it's the same image, else its red
+    static void RouteOpacity(FImportMaterial& Data, int32 AlphaTexture)
+    {
         if (AlphaTexture >= 0 && AlphaTexture == Data.Textures[EMaterialTexture::Diffuse])
         {
             Data.Textures[EMaterialTexture::AlphaMask] = -1;
@@ -230,22 +356,119 @@ private:
         {
             Data.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute(EMaterialTexture::AlphaMask, ETextureChannel::R);
         }
+    }
 
-        const double* Emission = bEmissiveColor ? Emissive : LegacyEmissive;
-        Data.EmissiveColor     = FVector3(static_cast<float>(Emission[0]), static_cast<float>(Emission[1]), static_cast<float>(Emission[2]));
-        Data.EmissiveIntensity = bEmissiveColor ? static_cast<float>(EmissiveFactor) : 1.0f;
+    double GetNumber(const FFBXObject& Object, const CHAR_T* Name, int32 Component, double Default) const
+    {
+        const FFBXPropertyValue* Property = Source.FindProperty(Object, Name);
+        return Property && Property->NumValues > Component ? Source.GetValueNumber(*Property, Component) : Default;
+    }
 
-        // A routed texture is scaled by its factor, so under the specular map both are 1; without it the surface is a rough dielectric
-        const bool bSpecularMap = Data.Textures[EMaterialTexture::Specular] >= 0;
-        Data.Diffuse       = FVector3(static_cast<float>(Diffuse[0]), static_cast<float>(Diffuse[1]), static_cast<float>(Diffuse[2]));
-        Data.AmbientFactor = 1.0f;
-        Data.Roughness     = 1.0f;
-        Data.Metallic      = bSpecularMap ? 1.0f : 0.0f;
+    // A classic Lambert or Phong material: its diffuse colour scaled by DiffuseFactor; a Phong's shininess exponent made a roughness as
+    // Blender and ufbx read it, 1 - sqrt(exponent) / 10. A specular map holds occlusion, roughness and metalness when asked, as the
+    // samples' Lumberyard and Unreal exports pack it, its routed channels then scaled by factors of 1
+    void ReadClassicMaterial(int32 Material, const FFBXObject& Object, FImportMaterial& Data) const
+    {
+        Data.Diffuse = Data.Diffuse * static_cast<float>(GetNumber(Object, TEXT("DiffuseFactor"), 0, 1.0));
+        if (Data.Textures[EMaterialTexture::Specular] >= 0 && bSpecularMapIsORM)
+        {
+            Data.Routes[EMaterialScalar::Occlusion] = FMaterialSourceRoute(EMaterialTexture::Specular, ETextureChannel::R);
+            Data.Routes[EMaterialScalar::Roughness] = FMaterialSourceRoute(EMaterialTexture::Specular, ETextureChannel::G);
+            Data.Routes[EMaterialScalar::Metallic]  = FMaterialSourceRoute(EMaterialTexture::Specular, ETextureChannel::B);
+            Data.Metallic = 1.0f;
+            return;
+        }
 
-        const int32 Index = Scene.Materials.Size();
-        UniqueMaterials.Add(Material, Index);
-        Scene.Materials.Add(::Move(Data));
-        return Index;
+        Data.Routes[EMaterialScalar::Occlusion] = FMaterialSourceRoute(EMaterialTexture::AmbientOcclusion, ETextureChannel::R);
+        const FFBXPropertyValue* Exponent = Source.FindProperty(Object, TEXT("ShininessExponent"));
+        Exponent = Exponent ? Exponent : Source.FindProperty(Object, TEXT("Shininess"));
+        if (Source.GetShadingModel(Material) == TEXT("phong") && Exponent && Exponent->NumValues > 0)
+        {
+            Data.Roughness = static_cast<float>(GetShininessRoughness(Source.GetValueNumber(*Exponent, 0)));
+        }
+    }
+
+    // Blender's export: its base colour as DiffuseColor alone, roughness from Shininess, metalness as ReflectionFactor, each a factor of 1
+    // under the texture that routes it, as Blender's own importer reads them back
+    void ReadBlenderMaterial(const FFBXObject& Object, FImportMaterial& Data) const
+    {
+        Data.Routes[EMaterialScalar::Occlusion] = FMaterialSourceRoute(EMaterialTexture::AmbientOcclusion, ETextureChannel::R);
+        RouteScalar(Data, EMaterialScalar::Roughness, EMaterialTexture::Roughness, false, Data.Roughness, GetShininessRoughness(GetNumber(Object, TEXT("Shininess"), 0, 20.0)));
+        RouteScalar(Data, EMaterialScalar::Metallic, EMaterialTexture::Metallic, false, Data.Metallic, GetNumber(Object, TEXT("ReflectionFactor"), 0, 0.0));
+    }
+
+    // 3ds Max's Physical Material: base colour times its weight, roughness or, with roughness_inv, glossiness, metalness, emission colour
+    // times its weight, transparency as transmission with its IOR, and a cutout map alpha-testing the surface
+    void ReadPhysicalMaterial(const FFBXObject& Object, FImportMaterial& Data) const
+    {
+        // A map takes the colour's place, as a 3ds Max map does, so under one the weight alone is left
+        const double Weight = GetNumber(Object, TEXT("3dsMax|Parameters|base_weight"), 0, 1.0);
+        const bool   bMap   = Data.Textures[EMaterialTexture::Diffuse] >= 0;
+        Data.Diffuse = FVector3(static_cast<float>((bMap ? 1.0 : GetNumber(Object, TEXT("3dsMax|Parameters|base_color"), 0, 1.0)) * Weight),
+                                static_cast<float>((bMap ? 1.0 : GetNumber(Object, TEXT("3dsMax|Parameters|base_color"), 1, 1.0)) * Weight),
+                                static_cast<float>((bMap ? 1.0 : GetNumber(Object, TEXT("3dsMax|Parameters|base_color"), 2, 1.0)) * Weight));
+
+        const bool   bGlossiness = GetNumber(Object, TEXT("3dsMax|Parameters|roughness_inv"), 0, 0.0) != 0.0;
+        const double Roughness   = GetNumber(Object, TEXT("3dsMax|Parameters|roughness"), 0, 0.0);
+        RouteScalar(Data, EMaterialScalar::Roughness, EMaterialTexture::Roughness, bGlossiness, Data.Roughness, bGlossiness ? 1.0 - Roughness : Roughness);
+        RouteScalar(Data, EMaterialScalar::Metallic, EMaterialTexture::Metallic, false, Data.Metallic, GetNumber(Object, TEXT("3dsMax|Parameters|metalness"), 0, 0.0));
+
+        const bool bEmissionMap = Data.Textures[EMaterialTexture::Emissive] >= 0;
+        Data.EmissiveIntensity = static_cast<float>(GetNumber(Object, TEXT("3dsMax|Parameters|emission"), 0, 0.0));
+        Data.EmissiveColor     = bEmissionMap ? FVector3(1.0f, 1.0f, 1.0f) :
+            FVector3(static_cast<float>(GetNumber(Object, TEXT("3dsMax|Parameters|emit_color"), 0, 0.0)), static_cast<float>(GetNumber(Object, TEXT("3dsMax|Parameters|emit_color"), 1, 0.0)),
+                     static_cast<float>(GetNumber(Object, TEXT("3dsMax|Parameters|emit_color"), 2, 0.0)));
+
+        // The classic transparency the exporter also wrote stands aside for the Physical Material's own
+        Data.Opacity     = 1.0f;
+        Data.bAlphaBlend = false;
+        Data.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute(EMaterialTexture::Diffuse, ETextureChannel::A);
+        const int32 Cutout = Data.Textures[EMaterialTexture::AlphaMask];
+        if (Cutout >= 0)
+        {
+            RouteOpacity(Data, Cutout);
+            Data.MaterialFlags |= EMaterialFlags::EnableAlpha;
+        }
+
+        // A transparency map of the cutout's own image is a blend, not glass: opacity 1 - transparency through that image, as the samples'
+        // dirt decal has it and its glTF twin reads it
+        if (Cutout >= 0 && Data.Textures[EMaterialTexture::Transmission] == Cutout)
+        {
+            Data.Textures[EMaterialTexture::Transmission] = -1;
+            Data.MaterialFlags &= ~EMaterialFlags::EnableAlpha;
+            Data.bAlphaBlend = true;
+            Data.Opacity     = static_cast<float>(1.0 - GetNumber(Object, TEXT("3dsMax|Parameters|transparency"), 0, 0.0));
+            return;
+        }
+
+        const double Transparency = GetNumber(Object, TEXT("3dsMax|Parameters|transparency"), 0, 0.0);
+        if (Transparency > 0.0 || Data.Textures[EMaterialTexture::Transmission] >= 0)
+        {
+            Data.Transmission      = static_cast<float>(Data.Textures[EMaterialTexture::Transmission] >= 0 ? 1.0 : Transparency);
+            Data.IndexOfRefraction = static_cast<float>(GetNumber(Object, TEXT("3dsMax|Parameters|trans_ior"), 0, 1.52));
+            if (Data.Textures[EMaterialTexture::Transmission] >= 0)
+            {
+                Data.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute(EMaterialTexture::Transmission, ETextureChannel::R, true);
+            }
+        }
+    }
+
+    // A scalar a texture routes takes a factor of 1, as a routed texture is scaled by it; without one, the value
+    static void RouteScalar(FImportMaterial& Data, EMaterialScalar::Type Scalar, EMaterialTexture::Type Texture, bool bInvert, float& OutFactor, double Value)
+    {
+        if (Data.Textures[Texture] >= 0)
+        {
+            Data.Routes[Scalar] = FMaterialSourceRoute(Texture, ETextureChannel::R, bInvert);
+            OutFactor = 1.0f;
+            return;
+        }
+
+        OutFactor = static_cast<float>(Math::Clamp(Value, 0.0, 1.0));
+    }
+
+    static double GetShininessRoughness(double Exponent)
+    {
+        return Math::Clamp(1.0 - Math::Sqrt(Math::Max(Exponent, 0.0)) / 10.0, 0.0, 1.0);
     }
 
     // A node's transform from its parent as the import places it: its translation in metres, as the meshes' points are, so a mesh in its
@@ -734,6 +957,8 @@ private:
     bool             bReverseHandedness   = false;
     bool             bInvertAxisX         = false;
     bool             bRecalculateTangents = false;
+    bool             bSpecularMapIsORM    = false;
+    bool             bBlenderFile         = false;
     int32            NumSkinned           = 0;
 
     // Metres in one of the file's units, from its UnitScaleFactor in centimetres, or 1 to keep its own units; and its axes as the engine's
@@ -794,8 +1019,11 @@ bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         return false;
     }
 
-    FImportScene Scene;
-    FFBXSceneConverter Converter(Source, Filename, InFlags, Scene);
+    // Blender writes its materials by conventions of its own, and its normal maps green-up
+    const bool bBlender = GetApplicationName(Document).StartsWith(TEXT("Blender"));
+
+    FImportScene       Scene;
+    FFBXSceneConverter Converter(Source, Filename, InFlags, bBlender, Scene);
     if (!Converter.Convert(Filename, Error))
     {
         OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Filename, *Error);
@@ -804,7 +1032,7 @@ bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
 
     // Normal maps are green-down unless Blender wrote the file, as it renders them green-up alone; the application saving a file doesn't
     // tell otherwise, as Maya saved the samples' Bistro and Sun Temple with green-down maps made for Lumberyard and Unreal
-    if (GetApplicationName(Document).StartsWith(TEXT("Blender")))
+    if (bBlender)
     {
         for (FImportMaterial& Material : Scene.Materials)
         {

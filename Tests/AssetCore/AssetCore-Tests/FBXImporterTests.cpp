@@ -63,6 +63,49 @@ static bool HasWorldVertices(const FImportScene& Scene, const FString& NodeName,
     return false;
 }
 
+// The file name, without its extension, of the scene texture a material slot holds, or empty without one
+static FString GetSlotImage(const FImportScene& Scene, const FImportMaterial& Material, EMaterialTexture::Type Slot)
+{
+    const int32 Texture = Material.Textures[Slot];
+    return Texture >= 0 ? File::ExtractFilenameWithoutExtension(Scene.Textures[Texture].SourcePath) : FString();
+}
+
+// Whether a scalar is what Blender read: routed to Slot's texture of that image at a factor of 1, or, without a texture, Blender's value
+static bool MatchesBlenderScalar(const FImportScene& Scene, const FImportMaterial& Material, EMaterialScalar::Type Scalar, EMaterialTexture::Type Slot, float Factor,
+    const FJsonValue& Expected, const CHAR_T* ValueName, const CHAR_T* TextureName)
+{
+    const FJsonValue* Texture = Expected.Find(TextureName);
+    if (Texture && Texture->IsString())
+    {
+        return Material.Routes[Scalar].IsRouted() && Material.Routes[Scalar].Texture == Slot && GetSlotImage(Scene, Material, Slot) == Texture->GetStringOr(TEXT("")) && Factor == 1.0f;
+    }
+
+    return !Material.Routes[Scalar].IsRouted() && Math::Abs(Factor - static_cast<float>(Expected.Find(ValueName)->GetDoubleOr(-1.0))) < 1.0e-4f;
+}
+
+static const FImportMaterial* FindMaterial(const FImportScene& Scene, const CHAR_T* Name)
+{
+    for (const FImportMaterial& Material : Scene.Materials)
+    {
+        if (Material.Name == Name)
+        {
+            return &Material;
+        }
+    }
+
+    return nullptr;
+}
+
+static bool IsRoute(const FMaterialSourceRoute& Route, EMaterialTexture::Type Texture, ETextureChannel Channel, bool bInvert = false)
+{
+    return Route.IsRouted() && Route.Texture == Texture && Route.Channel == Channel && Route.bInvert == bInvert;
+}
+
+static bool IsNear(const FVector3& Value, float X, float Y, float Z)
+{
+    return Math::Abs(Value.X - X) < 1.0e-4f && Math::Abs(Value.Y - Y) < 1.0e-4f && Math::Abs(Value.Z - Z) < 1.0e-4f;
+}
+
 // The FBX importer on the engine's own reader: Blender's export of two textured planes, of two cubes sharing a mesh, Blender's rig of a
 // skinned cylinder, and the rig's animation alone
 bool FBXImporter_Test()
@@ -192,6 +235,101 @@ bool FBXImporter_Test()
         }
 
         File::DeleteDirectoryTree(Root);
+    }
+
+    TEST_SECTION(TEXT("Blender's Principled materials import as Blender's own importer reads them back: base colour, roughness and metalness or their textures, alpha, emission and the normal map (3.23b)"));
+    {
+        FJsonValue Expected;
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Json::LoadFromFile(Folder + TEXT("fbx_pbr.json"), Expected) && Expected.NumMembers() == 3);
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("blender_pbr.fbx")), EMeshImportFlags::Default, Scene, Error));
+        for (int32 Member = 0; Member < Expected.NumMembers(); ++Member)
+        {
+            const FString&    Name  = Expected.GetMemberName(Member);
+            const FJsonValue& Blend = Expected.GetMemberValue(Member);
+            const FImportMaterial* Material = nullptr;
+            for (const FImportMaterial& Candidate : Scene.Materials)
+            {
+                Material = Candidate.Name == Name ? &Candidate : Material;
+            }
+
+            TEST_EXPECT(Material != nullptr);
+            if (!Material)
+            {
+                continue;
+            }
+
+            const FJsonValue& Base     = *Blend.Find(TEXT("BaseColor"));
+            const FJsonValue& Emission = *Blend.Find(TEXT("EmissionColor"));
+            const float       Strength = static_cast<float>(Blend.Find(TEXT("EmissionStrength"))->GetDoubleOr(0.0));
+            bool bMatches = true;
+            for (int32 Channel = 0; Channel < 3; ++Channel)
+            {
+                bMatches = bMatches && Math::Abs(Material->Diffuse[Channel] - static_cast<float>(Base[Channel].GetDoubleOr(-1.0))) < 1.0e-4f;
+                bMatches = bMatches && Math::Abs(Material->EmissiveColor[Channel] * Material->EmissiveIntensity - static_cast<float>(Emission[Channel].GetDoubleOr(-1.0)) * Strength) < 1.0e-4f;
+            }
+
+            bMatches = bMatches && GetSlotImage(Scene, *Material, EMaterialTexture::Diffuse) == Blend.Find(TEXT("BaseColorTexture"))->GetStringOr(TEXT(""));
+            bMatches = bMatches && GetSlotImage(Scene, *Material, EMaterialTexture::Normal) == Blend.Find(TEXT("NormalTexture"))->GetStringOr(TEXT(""));
+            bMatches = bMatches && MatchesBlenderScalar(Scene, *Material, EMaterialScalar::Roughness, EMaterialTexture::Roughness, Material->Roughness, Blend, TEXT("Roughness"), TEXT("RoughnessTexture"));
+            bMatches = bMatches && MatchesBlenderScalar(Scene, *Material, EMaterialScalar::Metallic, EMaterialTexture::Metallic, Material->Metallic, Blend, TEXT("Metallic"), TEXT("MetallicTexture"));
+
+            // Alpha: a factor, opaque without a texture, or blending by the base colour's own alpha where Blender reads the same image into it
+            const FString AlphaImage = Blend.Find(TEXT("AlphaTexture"))->GetStringOr(TEXT(""));
+            bMatches = bMatches && Math::Abs(Material->Opacity - static_cast<float>(Blend.Find(TEXT("Alpha"))->GetDoubleOr(-1.0))) < 1.0e-4f;
+            bMatches = bMatches && (AlphaImage.IsEmpty() ? !Material->bAlphaBlend :
+                (Material->Routes[EMaterialScalar::Opacity].Texture == EMaterialTexture::Diffuse && Material->Routes[EMaterialScalar::Opacity].Channel == ETextureChannel::A &&
+                 AlphaImage == GetSlotImage(Scene, *Material, EMaterialTexture::Diffuse) && Material->bAlphaBlend));
+            TEST_EXPECT(bMatches);
+            if (!bMatches)
+            {
+                LOG_ERROR("[FBXImporterTests]: '%s' doesn't import as Blender reads it", *Name);
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("3ds Max's Physical Material, as the Intel packages export it, and classic Phong and Lambert factors; a specular map packs occlusion, roughness and metalness only when asked (3.23b)"));
+    {
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("max_classic_materials.fbx")), EMeshImportFlags::Default, Scene, Error) && Scene.Materials.Size() == 7);
+
+        // A base colour map leaves the weight alone; glossiness is roughness inverted; the bump node's normal map below it is the normal map
+        const FImportMaterial* Rock = FindMaterial(Scene, TEXT("Rock"));
+        TEST_EXPECT(Rock && IsNear(Rock->Diffuse, 0.8f, 0.8f, 0.8f) && GetSlotImage(Scene, *Rock, EMaterialTexture::Diffuse) == TEXT("rock_basecolor"));
+        TEST_EXPECT(Rock && IsRoute(Rock->Routes[EMaterialScalar::Roughness], EMaterialTexture::Roughness, ETextureChannel::R, true) && Rock->Roughness == 1.0f && GetSlotImage(Scene, *Rock, EMaterialTexture::Roughness) == TEXT("rock_gloss"));
+        TEST_EXPECT(Rock && IsRoute(Rock->Routes[EMaterialScalar::Metallic], EMaterialTexture::Metallic, ETextureChannel::R) && Rock->Metallic == 1.0f && GetSlotImage(Scene, *Rock, EMaterialTexture::Metallic) == TEXT("rock_metalness"));
+        TEST_EXPECT(Rock && GetSlotImage(Scene, *Rock, EMaterialTexture::Normal) == TEXT("rock_normal") && IsNear(Rock->EmissiveColor, 1.0f, 0.5f, 0.25f) && Rock->EmissiveIntensity == 2.0f);
+        TEST_EXPECT(Rock && !Rock->bAlphaBlend && !IsEnumFlagSet(Rock->MaterialFlags, EMaterialFlags::EnableAlpha) && Rock->Transmission == 0.0f);
+
+        // A cutout alpha-tests the surface through its mask; a map switched off by its _on flag is left out
+        const FImportMaterial* Leaf = FindMaterial(Scene, TEXT("Leaf"));
+        TEST_EXPECT(Leaf && IsEnumFlagSet(Leaf->MaterialFlags, EMaterialFlags::EnableAlpha) && !Leaf->bAlphaBlend && IsRoute(Leaf->Routes[EMaterialScalar::Opacity], EMaterialTexture::AlphaMask, ETextureChannel::R));
+        TEST_EXPECT(Leaf && GetSlotImage(Scene, *Leaf, EMaterialTexture::AlphaMask) == TEXT("leaf_mask") && !Leaf->Routes[EMaterialScalar::Metallic].IsRouted() && Leaf->Metallic == 0.0f && IsNear(Leaf->Diffuse, 1.0f, 1.0f, 1.0f));
+
+        // Cutout and transparency of one mask blend at 1 - transparency; transparency alone is glass
+        const FImportMaterial* Decal = FindMaterial(Scene, TEXT("Decal"));
+        TEST_EXPECT(Decal && Decal->bAlphaBlend && !IsEnumFlagSet(Decal->MaterialFlags, EMaterialFlags::EnableAlpha) && Math::Abs(Decal->Opacity - 0.35f) < 1.0e-4f && Decal->Transmission == 0.0f);
+        TEST_EXPECT(Decal && IsRoute(Decal->Routes[EMaterialScalar::Opacity], EMaterialTexture::AlphaMask, ETextureChannel::R) && GetSlotImage(Scene, *Decal, EMaterialTexture::AlphaMask) == TEXT("decal_mask"));
+        const FImportMaterial* Glass = FindMaterial(Scene, TEXT("Glass"));
+        TEST_EXPECT(Glass && Math::Abs(Glass->Transmission - 0.9f) < 1.0e-4f && Math::Abs(Glass->IndexOfRefraction - 1.4f) < 1.0e-4f && IsNear(Glass->Diffuse, 0.0f, 0.0f, 0.0f));
+
+        // Phong: DiffuseFactor scales the colour and an exponent of 25 is a roughness of 1 - 5 / 10; Lambert has no exponent
+        const FImportMaterial* Painted = FindMaterial(Scene, TEXT("Painted"));
+        TEST_EXPECT(Painted && IsNear(Painted->Diffuse, 0.25f, 0.2f, 0.1f) && Math::Abs(Painted->Roughness - 0.5f) < 1.0e-4f && Painted->Metallic == 0.0f);
+        const FImportMaterial* Chalk = FindMaterial(Scene, TEXT("Chalk"));
+        TEST_EXPECT(Chalk && IsNear(Chalk->Diffuse, 0.72f, 0.72f, 0.72f) && Chalk->Roughness == 1.0f);
+
+        // The packed specular map routes occlusion, roughness and metalness when asked, as by default, and nothing otherwise
+        const FImportMaterial* Packed = FindMaterial(Scene, TEXT("Packed"));
+        TEST_EXPECT(Packed && IsRoute(Packed->Routes[EMaterialScalar::Occlusion], EMaterialTexture::Specular, ETextureChannel::R) && IsRoute(Packed->Routes[EMaterialScalar::Roughness], EMaterialTexture::Specular, ETextureChannel::G));
+        TEST_EXPECT(Packed && IsRoute(Packed->Routes[EMaterialScalar::Metallic], EMaterialTexture::Specular, ETextureChannel::B) && Packed->Metallic == 1.0f && Packed->Roughness == 1.0f);
+
+        FImportScene Unpacked;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("max_classic_materials.fbx")), EMeshImportFlags::Default & ~EMeshImportFlags::SpecularMapIsORM, Unpacked, Error));
+        const FImportMaterial* Plain = FindMaterial(Unpacked, TEXT("Packed"));
+        TEST_EXPECT(Plain && !Plain->Routes[EMaterialScalar::Roughness].IsRouted() && !Plain->Routes[EMaterialScalar::Metallic].IsRouted() && Plain->Metallic == 0.0f && Math::Abs(Plain->Roughness - 0.2f) < 1.0e-4f);
     }
 
     TEST_SECTION(TEXT("A geometry two models share imports once, as one mesh both nodes place"));

@@ -56,6 +56,9 @@ struct FModelImportSettings
     bool bKeepProxiesAndGuides = false;
     bool bKeepInvisible        = false;
 
+    /** @brief An FBX material's specular map holds occlusion, roughness and metalness in red, green and blue, as Lumberyard and Unreal exports pack them */
+    bool bSpecularMapIsORM = true;
+
     /** @brief A selection for each variant set by its name, which wins over the source's own, for formats with variant sets such as USD */
     TMap<FString, FString> VariantSelections;
 

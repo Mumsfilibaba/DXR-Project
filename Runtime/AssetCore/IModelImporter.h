@@ -6,7 +6,7 @@
 
 struct FImportScene;
 
-enum class EMeshImportFlags : uint8
+enum class EMeshImportFlags : uint16
 {
     None = 0,
 
@@ -24,7 +24,10 @@ enum class EMeshImportFlags : uint8
     /** Keep what the source marks invisible, which is otherwise left out */
     KeepInvisible       = BIT(7),
 
-    Default = ApplyScaleFactor | ForceLeftHanded | FindCompanionMaps
+    /** An FBX material's specular map holds occlusion, roughness and metalness in red, green and blue, as Lumberyard and Unreal exports pack them */
+    SpecularMapIsORM    = BIT(8),
+
+    Default = ApplyScaleFactor | ForceLeftHanded | FindCompanionMaps | SpecularMapIsORM
 };
 
 ENUM_CLASS_OPERATORS(EMeshImportFlags);

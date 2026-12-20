@@ -1,0 +1,65 @@
+{
+ "Leaf": {
+  "BaseColor": [
+   0.800000011920929,
+   0.800000011920929,
+   0.800000011920929
+  ],
+  "Roughness": 0.5,
+  "Metallic": 0.0,
+  "Alpha": 1.0,
+  "EmissionColor": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "EmissionStrength": 0.0,
+  "BaseColorTexture": "LeafBase",
+  "RoughnessTexture": null,
+  "MetallicTexture": null,
+  "NormalTexture": null,
+  "AlphaTexture": "LeafBase"
+ },
+ "Painted": {
+  "BaseColor": [
+   0.20000000298023224,
+   0.4000000059604645,
+   0.6000000238418579
+  ],
+  "Roughness": 0.3499999940395355,
+  "Metallic": 0.6000000238418579,
+  "Alpha": 1.0,
+  "EmissionColor": [
+   1.0,
+   0.5,
+   0.25
+  ],
+  "EmissionStrength": 2.0,
+  "BaseColorTexture": null,
+  "RoughnessTexture": null,
+  "MetallicTexture": null,
+  "NormalTexture": null,
+  "AlphaTexture": null
+ },
+ "Textured": {
+  "BaseColor": [
+   0.800000011920929,
+   0.800000011920929,
+   0.800000011920929
+  ],
+  "Roughness": 0.5,
+  "Metallic": 0.0,
+  "Alpha": 1.0,
+  "EmissionColor": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "EmissionStrength": 0.0,
+  "BaseColorTexture": "TexturedBase",
+  "RoughnessTexture": "TexturedRough",
+  "MetallicTexture": "TexturedMetal",
+  "NormalTexture": "TexturedNormal",
+  "AlphaTexture": null
+ }
+}

@@ -1,0 +1,133 @@
+; FBX 7.4.0 project file
+; Written by hand for the FBX importer's material tests: 3ds Max Physical Materials as the Intel Sponza packages export them (a base
+; colour map, glossiness, metalness, an Arnold bump2d node whose normal map hangs below it, a cutout, a decal whose cutout and
+; transparency share one mask, glass) and classic Phong and Lambert materials, one with a specular map packing occlusion, roughness
+; and metalness
+Objects:  {
+	Geometry: 10, "Geometry::Quad", "Mesh" {
+		Vertices: *12 {
+			a: 0,0,0,1,0,0,1,1,0,0,1,0
+		}
+		PolygonVertexIndex: *4 {
+			a: 0,1,2,-4
+		}
+	}
+	Model: 20, "Model::Quad", "Mesh" {
+	}
+	Material: 30, "Material::Rock", "" {
+		ShadingModel: "unknown"
+		Properties70:  {
+			P: "DiffuseColor", "Color", "", "A",0.5,0.5,0.5
+			P: "3dsMax|Parameters|base_color", "ColorAndAlpha", "", "A",0.5,0.5,0.5,1
+			P: "3dsMax|Parameters|base_weight", "Float", "", "A",0.8
+			P: "3dsMax|Parameters|roughness", "Float", "", "A",0.3
+			P: "3dsMax|Parameters|roughness_inv", "Bool", "", "A",1
+			P: "3dsMax|Parameters|metalness", "Float", "", "A",0.7
+			P: "3dsMax|Parameters|emission", "Float", "", "A",2
+			P: "3dsMax|Parameters|emit_color", "ColorAndAlpha", "", "A",1,0.5,0.25,1
+		}
+	}
+	Material: 31, "Material::Leaf", "" {
+		ShadingModel: "unknown"
+		Properties70:  {
+			P: "3dsMax|Parameters|base_color", "ColorAndAlpha", "", "A",0.2,0.6,0.1,1
+			P: "3dsMax|Parameters|metalness", "Float", "", "A",0
+			P: "3dsMax|Parameters|metalness_map_on", "Bool", "", "A",0
+		}
+	}
+	Material: 32, "Material::Decal", "" {
+		ShadingModel: "unknown"
+		Properties70:  {
+			P: "3dsMax|Parameters|base_color", "ColorAndAlpha", "", "A",1,1,1,1
+			P: "3dsMax|Parameters|transparency", "Float", "", "A",0.65
+		}
+	}
+	Material: 33, "Material::Glass", "" {
+		ShadingModel: "unknown"
+		Properties70:  {
+			P: "3dsMax|Parameters|base_color", "ColorAndAlpha", "", "A",0,0,0,1
+			P: "3dsMax|Parameters|transparency", "Float", "", "A",0.9
+			P: "3dsMax|Parameters|trans_ior", "Float", "", "A",1.4
+		}
+	}
+	Material: 34, "Material::Painted", "" {
+		ShadingModel: "phong"
+		Properties70:  {
+			P: "DiffuseColor", "Color", "", "A",0.5,0.4,0.2
+			P: "DiffuseFactor", "Number", "", "A",0.5
+			P: "ShininessExponent", "Number", "", "A",25
+		}
+	}
+	Material: 35, "Material::Chalk", "" {
+		ShadingModel: "lambert"
+		Properties70:  {
+			P: "DiffuseColor", "Color", "", "A",0.9,0.9,0.9
+			P: "DiffuseFactor", "Number", "", "A",0.8
+		}
+	}
+	Material: 36, "Material::Packed", "" {
+		ShadingModel: "phong"
+		Properties70:  {
+			P: "ShininessExponent", "Number", "", "A",64
+		}
+	}
+	Texture: 40, "Texture::RockBase", "" {
+		RelativeFilename: "rock_basecolor.png"
+	}
+	Texture: 41, "Texture::RockGloss", "" {
+		RelativeFilename: "rock_gloss.png"
+	}
+	Texture: 42, "Texture::RockMetal", "" {
+		RelativeFilename: "rock_metalness.png"
+	}
+	Texture: 43, "Texture::RockBump", "" {
+	}
+	Texture: 44, "Texture::RockNormal", "" {
+		RelativeFilename: "rock_normal.png"
+	}
+	Texture: 45, "Texture::LeafBase", "" {
+		RelativeFilename: "leaf_basecolor.png"
+	}
+	Texture: 46, "Texture::LeafMask", "" {
+		RelativeFilename: "leaf_mask.png"
+	}
+	Texture: 47, "Texture::LeafMetal", "" {
+		RelativeFilename: "leaf_metalness.png"
+	}
+	Texture: 48, "Texture::DecalBase", "" {
+		RelativeFilename: "decal.png"
+	}
+	Texture: 49, "Texture::DecalMask", "" {
+		RelativeFilename: "decal_mask.png"
+	}
+	Texture: 50, "Texture::PackedSpecular", "" {
+		RelativeFilename: "packed_orm.png"
+	}
+}
+Connections:  {
+	C: "OO",20,0
+	C: "OO",10,20
+	C: "OO",30,20
+	C: "OO",31,20
+	C: "OO",32,20
+	C: "OO",33,20
+	C: "OO",34,20
+	C: "OO",35,20
+	C: "OO",36,20
+	C: "OP",40,30, "DiffuseColor"
+	C: "OP",40,30, "3dsMax|Parameters|base_color_map"
+	C: "OP",41,30, "TransparentColor"
+	C: "OP",41,30, "3dsMax|Parameters|roughness_map"
+	C: "OP",41,30, "ShininessExponent"
+	C: "OP",42,30, "3dsMax|Parameters|metalness_map"
+	C: "OP",43,30, "3dsMax|Parameters|bump_map"
+	C: "OP",44,43, "3dsMax|ai_bump2d Parameters/Connections|bump_map.shader"
+	C: "OP",45,31, "3dsMax|Parameters|base_color_map"
+	C: "OP",46,31, "3dsMax|Parameters|cutout_map"
+	C: "OP",46,31, "TransparentColor"
+	C: "OP",47,31, "3dsMax|Parameters|metalness_map"
+	C: "OP",48,32, "3dsMax|Parameters|base_color_map"
+	C: "OP",49,32, "3dsMax|Parameters|cutout_map"
+	C: "OP",49,32, "3dsMax|Parameters|transparency_map"
+	C: "OP",50,36, "SpecularColor"
+}
