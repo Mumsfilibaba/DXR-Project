@@ -11,8 +11,8 @@ template<typename InElementType, typename AllocatorType = TDefaultArrayAllocator
 class TArray
 {
 public:
-    typedef InElementType ElementType;
-    typedef int32         SizeType;
+    typedef InElementType                    ElementType;
+    typedef typename AllocatorType::SizeType SizeType;
     static_assert(TIsSigned<SizeType>::Value, "TArray only supports a SizeType that's signed");
 
     typedef TArrayIterator<TArray, ElementType>                    IteratorType;
@@ -1526,6 +1526,10 @@ private:
 
 template<typename ElementType, int32 NumInlineElements>
 using TInlineArray = TArray<ElementType, TInlineArrayAllocator<ElementType, NumInlineElements>>;
+
+// An array whose size is an int64, for what can pass 2 GB: a file read whole, an asset's payload, a large image's texels
+template<typename ElementType>
+using TArray64 = TArray<ElementType, TDefaultArrayAllocator<ElementType, int64>>;
 
 template<typename T, typename AllocatorType>
 struct TIsTArrayType<TArray<T, AllocatorType>>

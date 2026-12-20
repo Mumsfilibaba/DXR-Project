@@ -1,3 +1,3 @@
 #pragma once
 
-bool CRC_Test();
+bool CRCParallel_Test();

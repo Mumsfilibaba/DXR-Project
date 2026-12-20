@@ -55,11 +55,12 @@ struct TArrayAllocatorInterface
 };
 
 
-template<typename ElementType>
+// The heap allocator arrays use by default; an int64 InSizeType makes a TArray64, which holds 2 GB and more
+template<typename ElementType, typename InSizeType = int32>
 class TDefaultArrayAllocator
 {
 public:
-    typedef int32 SizeType;
+    typedef InSizeType SizeType;
 
     TDefaultArrayAllocator() = default;
 

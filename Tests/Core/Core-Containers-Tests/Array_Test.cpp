@@ -603,6 +603,34 @@ bool TArray_Test()
         }
     }
 
+    TEST_SECTION(TEXT("TArray64 counts in int64, so it holds more than 2^31 elements"));
+    {
+        static_assert(sizeof(TArray64<uint8>::SizeType) == 8, "TArray64's size is an int64");
+        static_assert(sizeof(TArray<uint8>::SizeType) == 4, "TArray's size stays an int32");
+
+        TArray64<int32> Small = { 1, 2, 3 };
+        Small.Add(4);
+        Small.Append({ 5, 6 });
+        Small.RemoveAt(0);
+        TEST_EXPECT(Small.Size() == 5 && Small[0] == 2 && Small.Last() == 6 && Small.Find(4) == 2);
+
+        // Reserved, not touched, apart from the ends: the memory is only promised
+        const int64     Count = (int64(1) << 31) + 16;
+        TArray64<uint8> Large;
+        Large.ResizeUninitialized(Count);
+        TEST_EXPECT(Large.Size() == Count && Large.Data() != nullptr);
+        if (Large.Size() == Count)
+        {
+            Large[0]         = 7;
+            Large[Count - 1] = 9;
+            TEST_EXPECT(Large[0] == 7 && Large[Count - 1] == 9 && Large.Last() == 9);
+            TEST_EXPECT(&Large[Count - 1] - &Large[0] == Count - 1);
+        }
+
+        Large.Clear(true);
+        TEST_EXPECT(Large.IsEmpty());
+    }
+
     TEST_END();
 }
 #endif

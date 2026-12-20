@@ -64,6 +64,29 @@ bool CRC_Test()
         TEST_EXPECT_EQ(CRC32::Generate(Bytes + 100, 200, CRC32::Generate(Bytes, 100)), CRC32::Generate(Bytes, 300));
     }
 
+    TEST_SECTION(TEXT("CRC32::Combine gives the CRC of two blocks one after the other, wherever they're split, and of three left to right"));
+    {
+        uint8  Bytes[4099];
+        uint32 State = 0x12345678u;
+        for (uint8& Byte : Bytes)
+        {
+            State = State * 1664525u + 1013904223u;
+            Byte  = static_cast<uint8>(State >> 24);
+        }
+
+        const uint32 Whole = ReferenceCRC(Bytes, 4099, 0);
+        bool         bAll  = true;
+        for (uint64 Split : { 0, 1, 7, 8, 9, 1000, 4095, 4098, 4099 })
+        {
+            bAll = bAll && CRC32::Combine(CRC32::Generate(Bytes, Split), CRC32::Generate(Bytes + Split, 4099 - Split), 4099 - Split) == Whole;
+        }
+
+        TEST_EXPECT(bAll);
+
+        const uint32 Three = CRC32::Combine(CRC32::Combine(CRC32::Generate(Bytes, 100), CRC32::Generate(Bytes + 100, 2000), 2000), CRC32::Generate(Bytes + 2100, 1999), 1999);
+        TEST_EXPECT_EQ(Three, Whole);
+    }
+
     TEST_SECTION(TEXT("CRC32 determinism / distinctness"));
     {
         TEST_EXPECT_EQ(CRCOf("abc"), CRCOf("abc"));
