@@ -62,14 +62,8 @@ bool USD::SplitPackagePath(const FString& Path, FString& OutPackage, FString& Ou
 
 bool FUSDZPackage::Open(const FString& Path, FString& OutError)
 {
-    TArray<uint8>           Data;
+    TArray64<uint8>         Data;
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Path);
-    OutError = File::GetTooLargeReason(FileHandle.Get(), Path);
-    if (!OutError.IsEmpty())
-    {
-        return false;
-    }
-
     if (!FileHandle || !File::ReadFile(FileHandle.Get(), Data))
     {
         OutError = FString::Printf(TEXT("%s can't be opened"), *Path);
@@ -79,7 +73,7 @@ bool FUSDZPackage::Open(const FString& Path, FString& OutError)
     return Open(::Move(Data), OutError);
 }
 
-bool FUSDZPackage::Open(TArray<uint8>&& InBytes, FString& OutError)
+bool FUSDZPackage::Open(TArray64<uint8>&& InBytes, FString& OutError)
 {
     Bytes = ::Move(InBytes);
     Entries.Clear();
@@ -247,7 +241,18 @@ const FUSDZEntry* FUSDZPackage::Find(const FString& Name) const
 bool FUSDZPackage::Read(const FUSDZEntry& Entry, TArray<uint8>& OutBytes) const
 {
     OutBytes.Clear();
+    if (Entry.Size > static_cast<uint64>(TNumericLimits<int32>::Max()))
+    {
+        return false;
+    }
+
     OutBytes.Append(Bytes.Data() + Entry.Offset, static_cast<int32>(Entry.Size));
+    return true;
+}
+
+bool FUSDZPackage::Read(const FUSDZEntry& Entry, TArray64<uint8>& OutBytes) const
+{
+    OutBytes.Reset(Bytes.Data() + Entry.Offset, static_cast<int64>(Entry.Size));
     return true;
 }
 

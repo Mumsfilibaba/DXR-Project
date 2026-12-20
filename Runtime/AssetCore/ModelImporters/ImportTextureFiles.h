@@ -13,7 +13,7 @@ struct IImportFilePackages
     virtual bool HasFile(const FString& Path) = 0;
 
     /** @brief Reads a packaged file, and gives the path beside the package it's named by; a file that isn't there is warned about */
-    virtual void ReadFile(const FString& Path, TArray<uint8>& OutBytes, FString& OutSourcePath) = 0;
+    virtual void ReadFile(const FString& Path, TArray64<uint8>& OutBytes, FString& OutSourcePath) = 0;
 };
 
 // The textures a source's materials read, each file added to the scene once: found whatever the case of its name, and for a path with

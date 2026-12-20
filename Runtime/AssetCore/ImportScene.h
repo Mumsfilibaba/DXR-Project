@@ -55,7 +55,7 @@ struct FImportTexture
     FString SourcePath;
 
     /** @brief The encoded image of an embedded texture, such as a glTF data URI or a GLB buffer view; empty for a file on disk */
-    TArray<uint8> EmbeddedData;
+    TArray64<uint8> EmbeddedData;
 
     /** @brief The source says the image's colour is linear, as UsdUVTexture's raw colour space does, so a colour texture isn't read as sRGB */
     bool bLinear = false;

@@ -525,7 +525,7 @@ public:
     NODISCARD FFBXLayeredTexture ReadLayeredTexture(int32 Texture) const;
 
     /** @brief The image a Video embeds, raw in binary files and in base64 in ASCII ones; false when it embeds none */
-    bool ReadVideoContent(int32 Video, TArray<uint8>& OutBytes) const;
+    bool ReadVideoContent(int32 Video, TArray64<uint8>& OutBytes) const;
 
     /** @brief The deformers of a sub-class, such as "Skin" or "BlendShape", connected to a geometry */
     void GetDeformers(int32 Geometry, const CHAR_T* SubClass, TArray<int32>& OutDeformers) const;

@@ -303,7 +303,7 @@ private:
         }
 
         // Inflated here only to check it, into scratch the next array reuses; it's inflated again where it's read
-        Scratch.Resize(static_cast<int32>(Size));
+        Scratch.Resize(static_cast<int64>(Size));
         if (Size > 0 && !Inflate::DecompressZlib(Stored, StoredSize, Scratch.Data(), Size))
         {
             return Fail(Node, Start, FString::Printf(TEXT("has array property %d whose %llu deflated bytes don't inflate to its %llu elements"), Index, StoredSize, Count));
@@ -342,8 +342,8 @@ private:
     FFBXDocument& Document;
     FString&      Error;
     FBinaryReader Reader;
-    TArray<uint8> Scratch;
-    bool          bWide        = false;
+    TArray64<uint8> Scratch;
+    bool            bWide        = false;
     uint64        SentinelSize = 13;
 };
 
@@ -670,7 +670,7 @@ private:
     // Quoted text as the FBX SDK unescapes it: &quot; for a quote, &lf; and &cr; for line ends
     void AddString(FFBXProperty& Property, const FFBXToken& Token)
     {
-        TArray<uint8>& Strings = Document.Buffers[TextBuffer];
+        TArray64<uint8>& Strings = Document.Buffers[TextBuffer];
         Property.Type   = EFBXPropertyType::String;
         Property.Buffer = TextBuffer;
         Property.Offset = Strings.Size();
@@ -801,8 +801,8 @@ private:
         Property.Count  = Declared;
         Property.Size   = static_cast<uint64>(Declared) * 8;
         Property.Buffer = Document.Buffers.Size();
-        TArray<uint8>& Bytes = Document.Buffers.Emplace();
-        Bytes.Resize(static_cast<int32>(Property.Size));
+        TArray64<uint8>& Bytes = Document.Buffers.Emplace();
+        Bytes.Resize(static_cast<int64>(Property.Size));
         if (Property.Size > 0)
         {
             Memory::Memcpy(Bytes.Data(), bAllIntegers ? static_cast<const void*>(Integers.Data()) : static_cast<const void*>(Doubles.Data()), Property.Size);
@@ -942,7 +942,7 @@ FFBXDocument::FFBXDocument() = default;
 
 FFBXDocument::~FFBXDocument() = default;
 
-bool FFBXDocument::Read(TArray<uint8>&& FileBytes, FString& OutError)
+bool FFBXDocument::Read(TArray64<uint8>&& FileBytes, FString& OutError)
 {
     TRACE_SCOPE(TEXT("FBX: parse"));
     Nodes.Clear();
@@ -998,14 +998,14 @@ const uint8* FFBXDocument::GetBytes(const FFBXProperty& Property) const
     }
 
     // Each array inflated checked when it was read, so this one inflates; were it to fail, it reads as zeros
-    TUniquePtr<TArray<uint8>>& Inflated = InflatedArrays.FindOrAdd(Property.Offset);
+    TUniquePtr<TArray64<uint8>>& Inflated = InflatedArrays.FindOrAdd(Property.Offset);
     if (!Inflated)
     {
-        Inflated = MakeUniquePtr<TArray<uint8>>();
-        Inflated->Reset(static_cast<int32>(Property.Size), 0);
+        Inflated = MakeUniquePtr<TArray64<uint8>>();
+        Inflated->Reset(static_cast<int64>(Property.Size), 0);
         if (Property.Size > 0 && !Inflate::DecompressZlib(Buffers[FileBuffer].Data() + Property.Offset, Property.StoredSize, Inflated->Data(), Property.Size))
         {
-            Inflated->Reset(static_cast<int32>(Property.Size), 0);
+            Inflated->Reset(static_cast<int64>(Property.Size), 0);
         }
     }
 
@@ -1058,11 +1058,11 @@ bool FFBXDocument::ConvertArray(const FFBXProperty& Property, TArray<ElementType
     }
 
     // A deflated array is inflated for this read alone
-    TArray<uint8> Inflated;
-    const uint8*  Bytes = nullptr;
+    TArray64<uint8> Inflated;
+    const uint8*    Bytes = nullptr;
     if (Property.bDeflated)
     {
-        Inflated.Resize(static_cast<int32>(Property.Size));
+        Inflated.Resize(static_cast<int64>(Property.Size));
         if (Property.Size > 0 && !Inflate::DecompressZlib(Buffers[FileBuffer].Data() + Property.Offset, Property.StoredSize, Inflated.Data(), Property.Size))
         {
             return false;

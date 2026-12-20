@@ -75,7 +75,7 @@ public:
      * @brief Read a whole file, binary or ASCII, which the document keeps; false with the reason, naming the offset or line and the node,
      * for one that's damaged or past the reader's limits
      */
-    bool Read(TArray<uint8>&& FileBytes, FString& OutError);
+    bool Read(TArray64<uint8>&& FileBytes, FString& OutError);
 
     /** @return Returns the first child of Parent with Name, or -1 */
     NODISCARD int32 FindChild(int32 Parent, const CHAR_T* Name) const;
@@ -165,10 +165,10 @@ private:
     TArray<FFBXProperty>  Properties;
 
     /** @brief The file's bytes first, and for an ASCII file its strings and arrays */
-    TArray<TArray<uint8>> Buffers;
+    TArray<TArray64<uint8>> Buffers;
 
     /** @brief The deflated arrays GetBytes has inflated, by where they start in the file */
-    mutable TMap<uint64, TUniquePtr<TArray<uint8>>> InflatedArrays;
+    mutable TMap<uint64, TUniquePtr<TArray64<uint8>>> InflatedArrays;
 
     uint32 Version       = 0;
     uint32 FooterVersion = 0;

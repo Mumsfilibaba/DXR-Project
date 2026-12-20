@@ -256,7 +256,7 @@ struct SOURCEFORMATS_API OpenVDB
     /** @brief A leaf array's values decoded as OpenVDB's codecs decode them, its values per point for each point in turn, a uniform array's
      *  one value for every point: fixed point to floats (positions from -0.5 to 0.5 within their voxel), halves and unit vectors to floats,
      *  everything else as stored. An array without a constant stride decodes its values in all */
-    static bool DecodePointArray(const FOpenVDBPointAttribute& Attribute, const FOpenVDBPointArray& Array, TArray<uint8>& OutValues, FString& OutError);
+    static bool DecodePointArray(const FOpenVDBPointAttribute& Attribute, const FOpenVDBPointArray& Array, TArray64<uint8>& OutValues, FString& OutError);
 
     /** @return Returns the string a string attribute's value stands for, "" for 0 or a value the descriptor holds no string for */
     NODISCARD static FString GetPointString(const FOpenVDBPointDescriptor& Descriptor, uint32 Value);

@@ -24,7 +24,7 @@ static FString GetFBXFixturePath(const FString& Name)
     return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/FBX/") + Name;
 }
 
-static bool LoadBytes(const FString& Path, TArray<uint8>& OutBytes)
+static bool LoadBytes(const FString& Path, TArray64<uint8>& OutBytes)
 {
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Path);
     return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
@@ -362,7 +362,7 @@ static bool MatchesBlenderMesh(const FFBXMesh& Mesh, const FJsonValue& Reference
 
 static bool ReadFixture(const FString& Name, FFBXDocument& OutDocument, FString& OutError)
 {
-    TArray<uint8> Bytes;
+    TArray64<uint8> Bytes;
     if (!LoadBytes(GetFBXFixturePath(Name), Bytes))
     {
         OutError = FString(TEXT("the file couldn't be read"));
@@ -476,7 +476,7 @@ public:
     // Opens a record, its end offset filled in by Close
     int32 Open(const char* Name, uint32 NumProperties)
     {
-        const int32 Start = Bytes.Size();
+        const int32 Start = static_cast<int32>(Bytes.Size());
         AddCount(0);
         AddCount(NumProperties);
         AddCount(0);
@@ -515,7 +515,7 @@ public:
         Version >= 7500 ? AddValue(Value) : AddValue(static_cast<uint32>(Value));
     }
 
-    void AddArray(char Type, uint32 Count, uint32 Encoding, const TArray<uint8>& Stored)
+    void AddArray(char Type, uint32 Count, uint32 Encoding, const TArray64<uint8>& Stored)
     {
         Bytes.Add(static_cast<uint8>(Type));
         AddValue(Count);
@@ -524,11 +524,11 @@ public:
         Bytes.Append(Stored);
     }
 
-    TArray<uint8> Bytes;
+    TArray64<uint8> Bytes;
     uint32        Version;
 };
 
-static bool RefusesWith(TArray<uint8> Bytes, const CHAR_T* Expected, FString& OutError)
+static bool RefusesWith(TArray64<uint8> Bytes, const CHAR_T* Expected, FString& OutError)
 {
     FFBXDocument Document;
     OutError = FString();
@@ -537,7 +537,7 @@ static bool RefusesWith(TArray<uint8> Bytes, const CHAR_T* Expected, FString& Ou
 
 static bool RefusesText(const char* Text, const CHAR_T* Expected, FString& OutError)
 {
-    TArray<uint8> Bytes;
+    TArray64<uint8> Bytes;
     Bytes.Append(reinterpret_cast<const uint8*>(Text), static_cast<int32>(std::strlen(Text)));
     return RefusesWith(::Move(Bytes), Expected, OutError);
 }
@@ -631,17 +631,17 @@ bool FBX_Test()
     TEST_SECTION(TEXT("Damaged binary files refused with the offset and the node where they fail"));
     {
         FString Error;
-        TArray<uint8> Valid;
+        TArray64<uint8> Valid;
         TEST_EXPECT(LoadBytes(GetFBXFixturePath(TEXT("types_7400.fbx")), Valid));
 
         // Every cut short before the end of the last node fails, none of them crashing
         FFBXDocument Whole;
-        TArray<uint8> Copy = Valid;
+        TArray64<uint8> Copy = Valid;
         TEST_EXPECT(Whole.Read(::Move(Copy), Error));
         int32 Accepted = 0;
         for (int32 Length = 27; Length < Valid.Size() - 200; Length += 7)
         {
-            TArray<uint8> Cut(Valid.Data(), Length);
+            TArray64<uint8> Cut(Valid.Data(), Length);
             FFBXDocument Document;
             Accepted += Document.Read(::Move(Cut), Error) ? 1 : 0;
         }
@@ -682,7 +682,7 @@ bool FBX_Test()
             TEST_EXPECT(RefusesWith(Unknown.Bytes, TEXT("unknown type 'X'"), Error) && Error.Contains(TEXT("'Typed' at offset")));
 
             // Raw arrays of the wrong size, an unknown encoding, deflated bytes that aren't a zlib stream, and too many elements for them
-            const auto ArrayFile = [Version](uint32 Count, uint32 Encoding, const TArray<uint8>& Stored)
+            const auto ArrayFile = [Version](uint32 Count, uint32 Encoding, const TArray64<uint8>& Stored)
             {
                 FFBXWriter Writer(Version);
                 const int32 Start = Writer.Open("Values", 1);
@@ -692,7 +692,7 @@ bool FBX_Test()
                 return Writer.Bytes;
             };
 
-            const TArray<uint8> Twelve = { 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0 };
+            const TArray64<uint8> Twelve = { 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0 };
             TEST_EXPECT(RefusesWith(ArrayFile(4, 0, Twelve), TEXT("stored in 12 bytes, which should be 16"), Error));
             TEST_EXPECT(RefusesWith(ArrayFile(3, 2, Twelve), TEXT("unknown encoding 2"), Error));
             TEST_EXPECT(RefusesWith(ArrayFile(3, 1, Twelve), TEXT("don't inflate"), Error));
@@ -743,7 +743,7 @@ bool FBX_Test()
         {
             const FString     Path     = Paths::GetEngineDir() + TEXT("/") + Scenes.GetMemberName(Index);
             const FJsonValue& Expected = Scenes.GetMemberValue(Index);
-            TArray<uint8> Bytes;
+            TArray64<uint8> Bytes;
             if (!LoadBytes(Path, Bytes))
             {
                 LOG_INFO("%s isn't on this machine, so it's skipped", *Scenes.GetMemberName(Index));
@@ -780,7 +780,7 @@ bool FBX_Test()
         {
             const FString&    File      = Expected.GetMemberName(Index);
             const FJsonValue& Reference = Expected.GetMemberValue(Index);
-            TArray<uint8> Bytes;
+            TArray64<uint8> Bytes;
             if (!LoadBytes(Paths::GetEngineDir() + TEXT("/") + File, Bytes))
             {
                 LOG_INFO("%s isn't on this machine, so it's skipped", *File);
@@ -966,7 +966,7 @@ Connections:  {
 	C: "OO",99,0
 }
 )";
-        TArray<uint8> Bytes;
+        TArray64<uint8> Bytes;
         Bytes.Append(reinterpret_cast<const uint8*>(Version7), static_cast<int32>(std::strlen(Version7)));
         FFBXDocument Document;
         FFBXScene    Scene;
@@ -999,7 +999,7 @@ Connections:  {
 	Connect: "OO", "Model::Hand", "Model::Arm"
 }
 )";
-        TArray<uint8> Bytes6;
+        TArray64<uint8> Bytes6;
         Bytes6.Append(reinterpret_cast<const uint8*>(Version6), static_cast<int32>(std::strlen(Version6)));
         FFBXDocument Document6;
         FFBXScene    Scene6;
@@ -1073,7 +1073,7 @@ Connections:  {
         for (int32 FileIndex = 0; FileIndex < Expected.NumMembers(); ++FileIndex)
         {
             const FString& File = Expected.GetMemberName(FileIndex);
-            TArray<uint8> Bytes;
+            TArray64<uint8> Bytes;
             if (!LoadBytes(Paths::GetEngineDir() + TEXT("/") + File, Bytes))
             {
                 LOG_INFO("%s isn't on this machine, so it's skipped", *File);
@@ -1108,7 +1108,7 @@ Connections:  {
         for (int32 FileIndex = 0; FileIndex < Expected.NumMembers(); ++FileIndex)
         {
             const FString& File = Expected.GetMemberName(FileIndex);
-            TArray<uint8> Bytes;
+            TArray64<uint8> Bytes;
             if (!LoadBytes(Paths::GetEngineDir() + TEXT("/") + File, Bytes))
             {
                 LOG_INFO("%s isn't on this machine, so it's skipped", *File);
@@ -1214,7 +1214,7 @@ Connections:  {
             for (int32 Index = 0; Index < Videos.Num(); ++Index)
             {
                 const int32 Video = Scene.FindObject(Videos[Index].Find(TEXT("id"))->GetInt64Or(-1));
-                TArray<uint8> Content;
+                TArray64<uint8> Content;
                 FCRC32 CRC;
                 if (Video > 0)
                 {
@@ -1278,7 +1278,7 @@ Connections:  {
 	C: "OO",5,3
 }
 )";
-        TArray<uint8> Bytes;
+        TArray64<uint8> Bytes;
         Bytes.Append(reinterpret_cast<const uint8*>(Text), static_cast<int32>(std::strlen(Text)));
         FFBXDocument Document;
         FFBXScene    Scene;
@@ -1300,7 +1300,7 @@ Connections:  {
             TEST_EXPECT(Texture.FileName == TEXT("C:/base.png") && Texture.RelativeFileName == TEXT("base.png") && Texture.Cropping[3] == 4 && Texture.UVSet == TEXT("Second") &&
                         Texture.WrapU == 1 && Texture.Video == 5);
 
-            TArray<uint8> Content;
+            TArray64<uint8> Content;
             TEST_EXPECT(Scene.ReadVideoContent(5, Content) && Content.Size() == 11 && std::memcmp(Content.Data(), "hello world", 11) == 0 && Scene.ReadVideo(5).bHasContent);
         }
     }
@@ -1524,7 +1524,7 @@ Connections:  {
 	C: "OO",5,6
 }
 )";
-        TArray<uint8> Bytes;
+        TArray64<uint8> Bytes;
         Bytes.Append(reinterpret_cast<const uint8*>(Text), static_cast<int32>(std::strlen(Text)));
         FFBXDocument Inline;
         FFBXScene    InlineScene;

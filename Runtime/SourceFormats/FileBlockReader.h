@@ -22,7 +22,7 @@ public:
     bool Read(uint64 Offset, void* Destination, uint64 Count);
 
     /** @brief Read Count bytes from Offset into OutBytes, which is emptied when they aren't all in the file */
-    bool Read(uint64 Offset, uint64 Count, TArray<uint8>& OutBytes);
+    bool Read(uint64 Offset, uint64 Count, TArray64<uint8>& OutBytes);
 
     FORCEINLINE bool IsOpen() const
     {

@@ -71,7 +71,7 @@ bool FFileBlockReader::Read(uint64 Offset, void* Destination, uint64 Count)
     return true;
 }
 
-bool FFileBlockReader::Read(uint64 Offset, uint64 Count, TArray<uint8>& OutBytes)
+bool FFileBlockReader::Read(uint64 Offset, uint64 Count, TArray64<uint8>& OutBytes)
 {
     OutBytes.Clear();
     if (Count > static_cast<uint64>(TNumericLimits<int32>::Max()))
@@ -79,7 +79,7 @@ bool FFileBlockReader::Read(uint64 Offset, uint64 Count, TArray<uint8>& OutBytes
         return false;
     }
 
-    OutBytes.Resize(static_cast<int32>(Count));
+    OutBytes.Resize(static_cast<int64>(Count));
     if (!Read(Offset, OutBytes.Data(), Count))
     {
         OutBytes.Clear();

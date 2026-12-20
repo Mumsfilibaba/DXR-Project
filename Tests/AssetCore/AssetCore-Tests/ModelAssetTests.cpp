@@ -295,3 +295,110 @@ def PointInstancer "Scatter"
 
     TEST_END();
 }
+
+bool MeshLarge_Test()
+{
+    TEST_BEGIN();
+
+    TEST_SECTION(TEXT("A glTF grid of 49 million vertices imports as one mesh whose payload passes 2 GB, and without its normals as 294 million, each written and read back (3.20f)"));
+    {
+        const FString Root    = File::MakeAbsolute(TEXT("MeshLargeTests.Scratch"));
+        const FString Sources = Root + TEXT("/Sources");
+        const FString Content = Root + TEXT("/Content");
+        File::DeleteDirectoryTree(Root);
+        File::CreateDirectoryTree(Sources);
+        File::CreateDirectoryTree(Content);
+
+        // Positions, normals, then indices, two triangles a grid square, written a row at a time; with normals each grid point is one vertex
+        static constexpr int32 Side          = 7000;
+        const int64            NumVertices   = int64(Side) * Side;
+        const int64            NumIndices    = int64(Side - 1) * (Side - 1) * 6;
+        const int64            PositionBytes = NumVertices * 12;
+        const int64            IndexBytes    = NumIndices * 4;
+        {
+            TFileRef<IPlatformFile> Bin = FPlatformFile::OpenForWrite(Sources + TEXT("/Grid.bin"));
+            bool          bWritten = Bin.IsValid();
+            TArray<float> Row;
+            for (int32 Y = 0; bWritten && Y < Side; ++Y)
+            {
+                Row.Clear();
+                for (int32 X = 0; X < Side; ++X)
+                {
+                    Row.Append({ static_cast<float>(X), static_cast<float>(Y), 0.0f });
+                }
+
+                bWritten = Bin->Write(reinterpret_cast<const uint8*>(Row.Data()), static_cast<uint32>(Row.Size() * 4)) == Row.Size() * 4;
+            }
+
+            Row.Clear();
+            for (int32 X = 0; X < Side; ++X)
+            {
+                Row.Append({ 0.0f, 0.0f, 1.0f });
+            }
+
+            for (int32 Y = 0; bWritten && Y < Side; ++Y)
+            {
+                bWritten = Bin->Write(reinterpret_cast<const uint8*>(Row.Data()), static_cast<uint32>(Row.Size() * 4)) == Row.Size() * 4;
+            }
+
+            TArray<uint32> Indices;
+            for (int32 Y = 0; bWritten && Y + 1 < Side; ++Y)
+            {
+                Indices.Clear();
+                for (int32 X = 0; X + 1 < Side; ++X)
+                {
+                    const uint32 Corner = static_cast<uint32>(Y * Side + X);
+                    Indices.Append({ Corner, Corner + 1, Corner + Side, Corner + 1, Corner + Side + 1, Corner + Side });
+                }
+
+                bWritten = Bin->Write(reinterpret_cast<const uint8*>(Indices.Data()), static_cast<uint32>(Indices.Size() * 4)) == Indices.Size() * 4;
+            }
+
+            TEST_EXPECT(bWritten);
+        }
+
+        // The same grid without its normals: glTF's flat normals give each triangle corner a vertex of its own, 294 million, so even one
+        // stream passes 2 GB
+        const auto MakeJson = [&](const CHAR_T* Name, const CHAR_T* Normal)
+        {
+            return FString::Printf(TEXT("{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0,\"name\":\"%s\"}],")
+            TEXT("\"meshes\":[{\"name\":\"%s\",\"primitives\":[{\"attributes\":{\"POSITION\":0%s},\"indices\":2}]}],")
+            TEXT("\"buffers\":[{\"uri\":\"Grid.bin\",\"byteLength\":%lld}],")
+            TEXT("\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":%lld},{\"buffer\":0,\"byteOffset\":%lld,\"byteLength\":%lld},")
+            TEXT("{\"buffer\":0,\"byteOffset\":%lld,\"byteLength\":%lld}],")
+            TEXT("\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":%lld,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[%d,%d,0]},")
+            TEXT("{\"bufferView\":1,\"componentType\":5126,\"count\":%lld,\"type\":\"VEC3\"},")
+            TEXT("{\"bufferView\":2,\"componentType\":5125,\"count\":%lld,\"type\":\"SCALAR\"}]}"),
+            Name, Name, Normal, PositionBytes * 2 + IndexBytes, PositionBytes, PositionBytes, PositionBytes, PositionBytes * 2, IndexBytes, NumVertices, Side - 1, Side - 1, NumVertices, NumIndices);
+        };
+
+        TEST_EXPECT(WriteText(Sources + TEXT("/Grid.gltf"), MakeJson(TEXT("Grid"), TEXT(",\"NORMAL\":1"))));
+        TEST_EXPECT(WriteText(Sources + TEXT("/Flat.gltf"), MakeJson(TEXT("Flat"), TEXT(""))));
+
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        FAssetImporter                   Importer(Mounts);
+        Importer.RegisterFactory(MakeSharedPtr<FModelAssetFactory>(TextureFactory));
+        const FAssetImportResult Result = Importer.ImportFile(Sources + TEXT("/Grid.gltf"), TEXT("/Project/Grid"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None);
+
+        TArray64<uint8> Payload;
+        FGuid           Guid;
+        FMeshAssetData  Mesh;
+        FString         Error;
+        TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Grid/Meshes/Grid.dxrasset"))) && ReadPayload(Content + TEXT("/Grid/Meshes/Grid.dxrasset"), Payload, Guid));
+        TEST_EXPECT(Payload.Size() > (int64(1) << 31) && MeshAssets::Read(Payload, Mesh, Error));
+        TEST_EXPECT(Mesh.Mesh.PackedVertexCount == NumVertices && Mesh.Mesh.Indices.Size() == NumIndices);
+        Payload.Clear(true);
+
+        const FAssetImportResult FlatResult = Importer.ImportFile(Sources + TEXT("/Flat.gltf"), TEXT("/Project/Flat"));
+        FMeshAssetData           FlatMesh;
+        TEST_EXPECT(FlatResult.Error == EAssetImportError::None && ReadPayload(Content + TEXT("/Flat/Meshes/Flat.dxrasset"), Payload, Guid));
+        TEST_EXPECT(Payload.Size() > (int64(5) << 31) && MeshAssets::Read(Payload, FlatMesh, Error));
+        TEST_EXPECT(FlatMesh.Mesh.PackedVertexCount == NumIndices && FlatMesh.Mesh.Indices.Size() == NumIndices);
+        File::DeleteDirectoryTree(Root);
+    }
+
+    TEST_END();
+}

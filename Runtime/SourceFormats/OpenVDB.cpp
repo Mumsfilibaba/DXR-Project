@@ -1617,7 +1617,7 @@ int32 OpenVDB::GetPointStorageSize(const FOpenVDBPointAttribute& Attribute)
     return Type ? Type->StorageSize : 0;
 }
 
-bool OpenVDB::DecodePointArray(const FOpenVDBPointAttribute& Attribute, const FOpenVDBPointArray& Array, TArray<uint8>& OutValues, FString& OutError)
+bool OpenVDB::DecodePointArray(const FOpenVDBPointAttribute& Attribute, const FOpenVDBPointArray& Array, TArray64<uint8>& OutValues, FString& OutError)
 {
     OutValues.Clear();
     const FOpenVDBPointType* Type = FindPointType(Attribute);

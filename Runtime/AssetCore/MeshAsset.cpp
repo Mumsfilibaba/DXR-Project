@@ -126,7 +126,7 @@ bool MeshAssets::Write(const FMeshAssetData& Mesh, TArray64<uint8>& OutPayload, 
         const int64 ExpectedSize = int64(NumVertices) * Data.GetStreamLayout().GetStreamStride(StreamIndex);
         if (Streams[StreamIndex].Size() != ExpectedSize)
         {
-            OutError = FString::Printf(TEXT("Stream %u of '%s' has %d bytes, not the %lld its %d vertices take"), StreamIndex, *Data.Name, Streams[StreamIndex].Size(), ExpectedSize, NumVertices);
+            OutError = FString::Printf(TEXT("Stream %u of '%s' has %lld bytes, not the %lld its %d vertices take"), StreamIndex, *Data.Name, Streams[StreamIndex].Size(), ExpectedSize, NumVertices);
             return false;
         }
     }
@@ -273,7 +273,7 @@ bool MeshAssets::Read(const TArray64<uint8>& Payload, FMeshAssetData& OutMesh, F
             return false;
         }
 
-        Data.PackedStreams[StreamIndex].Reset(Payload.Data() + Sections[StreamIndex].Offset, static_cast<int32>(ExpectedSize));
+        Data.PackedStreams[StreamIndex].Reset(Payload.Data() + Sections[StreamIndex].Offset, static_cast<int64>(ExpectedSize));
     }
 
     if (Sections[IndexSection].Size != uint64(Header.NumIndices) * sizeof(uint32) || Sections[SubMeshSection].Size != uint64(Header.NumSubMeshes) * sizeof(FMeshPayloadSubMesh))

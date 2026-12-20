@@ -247,7 +247,7 @@ static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloud
         const FOpenVDBPointDescriptor& Descriptor = Points.Descriptors[Leaf.Descriptor];
         const FOpenVDBNode&            Node       = Tree.Nodes[Leaf.Node];
         const int32                    P          = Descriptor.Attributes.FindWithPredicate([](const FOpenVDBPointAttribute& Attribute) { return Attribute.Name == TEXT("P"); });
-        TArray<uint8>                  Offsets;
+        TArray64<uint8>                Offsets;
         EOpenVDBPointValueType         Type       = EOpenVDBPointValueType::Unknown;
         int32                          Components = 0;
         if (P >= 0 && (!OpenVDB::GetPointValueType(Descriptor.Attributes[P], Type, Components) || Type != EOpenVDBPointValueType::Float || Components != 3 ||
@@ -379,7 +379,7 @@ static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloud
                 continue;
             }
 
-            TArray<uint8> Decoded;
+            TArray64<uint8> Decoded;
             if (!OpenVDB::DecodePointArray(Descriptor.Attributes[Attribute], Leaf.Arrays[Attribute], Decoded, OutError) || static_cast<int64>(Decoded.Size()) != Count * PointSize)
             {
                 OutError = FString::Printf(TEXT("its attribute '%s' can't be decoded: %s"), *Desc.Name, *OutError);
@@ -421,7 +421,7 @@ static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloud
 
     // Each group a bool per point: bit Offset % 8 of the (Offset / 8)th group array, in attribute order. A leaf's group array is decoded
     // once for the eight groups it can hold, by leaf and attribute
-    TMap<uint64, TArray<uint8>> DecodedGroups;
+    TMap<uint64, TArray64<uint8>> DecodedGroups;
     for (const FString& Group : Groups)
     {
         FPointAttributeDesc Desc;
@@ -452,17 +452,17 @@ static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloud
             }
 
             const uint64 Key = (static_cast<uint64>(LeafIndex) << 32) | static_cast<uint32>(Array);
-            TArray<uint8>* Decoded = DecodedGroups.Find(Key);
+            TArray64<uint8>* Decoded = DecodedGroups.Find(Key);
             if (!Decoded)
             {
-                Decoded = &DecodedGroups.Add(Key, TArray<uint8>());
+                Decoded = &DecodedGroups.Add(Key, TArray64<uint8>());
                 if (!OpenVDB::DecodePointArray(Descriptor.Attributes[Array], Leaf.Arrays[Array], *Decoded, OutError))
                 {
                     Decoded->Clear();
                 }
             }
 
-            const TArray<uint8>& Bits = *Decoded;
+            const TArray64<uint8>& Bits = *Decoded;
             if (Bits.IsEmpty())
             {
                 continue;

@@ -200,22 +200,6 @@ bool FBXImporter_Test()
         File::DeleteDirectoryTree(Root);
     }
 
-    TEST_SECTION(TEXT("A file of 2 GB or more is refused by name rather than read (B6)"));
-    {
-        const FString Root = File::MakeAbsolute(TEXT("FBXImporterTests.Scratch"));
-        const FString Big  = Root + TEXT("/Big.fbx");
-        File::CreateDirectoryTree(Root);
-        {
-            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Big);
-            TEST_EXPECT(Handle && Handle->Truncate(int64(5) << 29));
-        }
-
-        FImportScene Scene;
-        FString      Error;
-        TEST_EXPECT(!Importer.ImportFromFile(FStringView(Big), EMeshImportFlags::None, Scene, Error) && Error.Contains(TEXT("Big.fbx")) && Error.Contains(TEXT("2.50 GB")));
-        File::DeleteDirectoryTree(Root);
-    }
-
     TEST_SECTION(TEXT("A skinned cylinder imports as a static mesh in its bind pose, and its animation stack as a stub over the stack's span"));
     {
         FImportScene Scene;
@@ -249,6 +233,82 @@ bool FBXImporter_Test()
         FImportScene Scene;
         FString      Error;
         TEST_EXPECT(!Importer.ImportFromFile(FStringView(Folder + TEXT("types.json")), EMeshImportFlags::None, Scene, Error) && Error.Contains(TEXT("isn't an FBX file")));
+    }
+
+    TEST_END();
+}
+
+// Every record end offset in [Position, End) moved on by Delta, children included, as a version 7400 file's 32-bit records hold them
+static void ShiftRecords(TArray64<uint8>& Bytes, uint64 Position, uint64 End, uint32 Delta)
+{
+    while (Position + 13 <= End)
+    {
+        uint32 RecordEnd = 0;
+        Memory::Memcpy(&RecordEnd, &Bytes[static_cast<int64>(Position)], 4);
+        if (RecordEnd == 0)
+        {
+            return;
+        }
+
+        uint32 PropertyBytes = 0;
+        Memory::Memcpy(&PropertyBytes, &Bytes[static_cast<int64>(Position) + 8], 4);
+        const uint64 Children = Position + 13 + Bytes[static_cast<int64>(Position) + 12] + PropertyBytes;
+        if (Children < RecordEnd)
+        {
+            ShiftRecords(Bytes, Children, RecordEnd, Delta);
+        }
+
+        const uint32 Shifted = RecordEnd + Delta;
+        Memory::Memcpy(&Bytes[static_cast<int64>(Position)], &Shifted, 4);
+        Position = RecordEnd;
+    }
+}
+
+bool FBXLarge_Test()
+{
+    TEST_BEGIN();
+
+    TEST_SECTION(TEXT("A 3 GB FBX, a Blender scene after 3 GB of padding, imports as the scene alone does, its records past 2 GB (3.20f)"));
+    {
+        const FString Root = File::MakeAbsolute(TEXT("FBXLargeTests.Scratch"));
+        const FString Big  = Root + TEXT("/Padded.fbx");
+        File::DeleteDirectoryTree(Root);
+        File::CreateDirectoryTree(Root);
+
+        TArray64<uint8>         Scene;
+        TFileRef<IPlatformFile> Source = FPlatformFile::OpenForRead(Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/FBX/blender_shared.fbx"));
+        TEST_EXPECT(Source && File::ReadFile(Source.Get(), Scene) && Scene.Size() > 27);
+
+        // A record of one raw property, 3 GB and 4 bytes long so the record keeps the footer's 16-byte alignment; the file only grows to hold it
+        static constexpr char   PaddingName[] = "DXRPadding";
+        static constexpr uint32 NameLength    = sizeof(PaddingName) - 1;
+        const uint32            PaddingSize   = (3u << 30) + 4u;
+        const uint32            RecordSize    = 13 + NameLength + 5 + PaddingSize;
+        ShiftRecords(Scene, 27, static_cast<uint64>(Scene.Size()), RecordSize);
+
+        TArray<uint8> Record;
+        const uint32  RecordHeader[3] = { 27 + RecordSize, 1, 5 + PaddingSize };
+        Record.Append(reinterpret_cast<const uint8*>(RecordHeader), 12);
+        Record.Add(static_cast<uint8>(NameLength));
+        Record.Append(reinterpret_cast<const uint8*>(PaddingName), NameLength);
+        Record.Add('R');
+        Record.Append(reinterpret_cast<const uint8*>(&PaddingSize), 4);
+
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Big);
+            const uint32 Rest = static_cast<uint32>(Scene.Size() - 27);
+            TEST_EXPECT(Handle && Handle->Write(Scene.Data(), 27) == 27 && Handle->Write(Record.Data(), static_cast<uint32>(Record.Size())) == Record.Size());
+            TEST_EXPECT(Handle && Handle->Truncate(Handle->Tell() + PaddingSize) && Handle->SeekFromStart(Handle->Size()));
+            TEST_EXPECT(Handle && Handle->Write(Scene.Data() + 27, Rest) == static_cast<int32>(Rest));
+        }
+
+        FFBXImporter Importer;
+        FImportScene Imported;
+        FString      Error;
+        TEST_EXPECT(FPlatformFile::OpenForRead(Big)->Size() > (int64(3) << 30));
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Big), EMeshImportFlags::None, Imported, Error));
+        TEST_EXPECT(Imported.Meshes.Size() == 2 && Imported.Nodes.Size() == 3 && Imported.Meshes[0].Indices.Size() + Imported.Meshes[1].Indices.Size() > 36);
+        File::DeleteDirectoryTree(Root);
     }
 
     TEST_END();

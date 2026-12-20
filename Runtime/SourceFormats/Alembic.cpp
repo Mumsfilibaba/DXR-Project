@@ -520,7 +520,7 @@ bool FAlembicArchive::ReadLayer(FAlembicLayer& Layer, FString& OutError)
         return false;
     }
 
-    TArray<uint8> Bytes;
+    TArray64<uint8> Bytes;
     if (!Archive.ReadData(Root[0], Bytes, OutError))
     {
         return false;
@@ -710,7 +710,7 @@ bool FAlembicArchive::ReadObjectHeaders(const FAlembicSource& Source, TArray<FOg
         return true;
     }
 
-    TArray<uint8> Bytes;
+    TArray64<uint8> Bytes;
     if (!Layer.Archive->ReadData(OutGroups.Last(), Bytes, OutError))
     {
         return false;
@@ -792,7 +792,7 @@ bool FAlembicArchive::ReadPropertyHeaders(const FAlembicSource& Source, TArray<F
         return true;
     }
 
-    TArray<uint8> Bytes;
+    TArray64<uint8> Bytes;
     if (!Layer.Archive->ReadData(OutGroups.Last(), Bytes, OutError))
     {
         return false;
@@ -1696,7 +1696,7 @@ bool FAlembicArchive::ReadDimensions(int32 Property, const FOgawaChild& Dimensio
     return true;
 }
 
-bool FAlembicArchive::ReadSample(int32 Property, uint32 Sample, TArray<uint8>& OutBytes, TArray<uint64>& OutDimensions, FString& OutError) const
+bool FAlembicArchive::ReadSample(int32 Property, uint32 Sample, TArray64<uint8>& OutBytes, TArray<uint64>& OutDimensions, FString& OutError) const
 {
     OutBytes.Clear();
     OutDimensions.Clear();
@@ -1750,11 +1750,11 @@ bool FAlembicArchive::ReadSample(int32 Property, uint32 Sample, TArray<uint8>& O
         return false;
     }
 
-    OutBytes.Resize(static_cast<int32>(Bytes));
+    OutBytes.Resize(static_cast<int64>(Bytes));
     return Archive.ReadData(Data, KeySize, Bytes, OutBytes.Data(), OutError);
 }
 
-bool FAlembicArchive::ReadSampleAs(int32 Property, uint32 Sample, EAlembicDataType Type, TArray<uint8>& OutBytes, TArray<uint64>& OutDimensions, FString& OutError) const
+bool FAlembicArchive::ReadSampleAs(int32 Property, uint32 Sample, EAlembicDataType Type, TArray64<uint8>& OutBytes, TArray<uint64>& OutDimensions, FString& OutError) const
 {
     if (GetDataTypeSize(Type) == 0)
     {
@@ -1762,7 +1762,7 @@ bool FAlembicArchive::ReadSampleAs(int32 Property, uint32 Sample, EAlembicDataTy
         return false;
     }
 
-    TArray<uint8> Stored;
+    TArray64<uint8> Stored;
     if (!ReadSample(Property, Sample, Stored, OutDimensions, OutError))
     {
         return false;
@@ -1777,13 +1777,7 @@ bool FAlembicArchive::ReadSampleAs(int32 Property, uint32 Sample, EAlembicDataTy
 
     const uint64 Count = static_cast<uint64>(Stored.Size()) / GetDataTypeSize(StoredType);
     const uint64 Size  = Count * GetDataTypeSize(Type);
-    if (Size > static_cast<uint64>(std::numeric_limits<int32>::max()))
-    {
-        OutError = FString::Printf(TEXT("a sample of '%s' is %llu bytes converted, more than can be read at once"), *GetPropertyPath(Property), Size);
-        return false;
-    }
-
-    OutBytes.Resize(static_cast<int32>(Size));
+    OutBytes.Resize(static_cast<int64>(Size));
     ConvertValues(Stored.Data(), StoredType, OutBytes.Data(), Type, Count);
     return true;
 }
@@ -1848,7 +1842,7 @@ bool FAlembicArchive::ReadStrings(int32 Property, uint32 Sample, TArray<FString>
 
     const FOgawaArchive& Archive = *Layers[Header.Source.Layer].Archive;
     uint64               Size    = 0;
-    TArray<uint8>        Bytes;
+    TArray64<uint8>      Bytes;
     if (!Archive.GetDataSize(Data, Size, OutError))
     {
         return false;
@@ -1971,7 +1965,7 @@ uint32 FAlembicArchive::GetNumSamples(const FAlembicGeomParam& Param) const
     return Param.Indices >= 0 ? Math::Max(Values, Properties[Param.Indices].NumSamples) : Values;
 }
 
-bool FAlembicArchive::ReadGeomParam(const FAlembicGeomParam& Param, uint32 Sample, EAlembicDataType Type, TArray<uint8>& OutValues, TArray<uint32>& OutIndices, FString& OutError) const
+bool FAlembicArchive::ReadGeomParam(const FAlembicGeomParam& Param, uint32 Sample, EAlembicDataType Type, TArray64<uint8>& OutValues, TArray<uint32>& OutIndices, FString& OutError) const
 {
     OutIndices.Clear();
     TArray<uint64> Dimensions;
@@ -1996,9 +1990,9 @@ bool FAlembicArchive::ReadGeomParam(const FAlembicGeomParam& Param, uint32 Sampl
     return true;
 }
 
-bool FAlembicArchive::ReadExpandedGeomParam(const FAlembicGeomParam& Param, uint32 Sample, EAlembicDataType Type, TArray<uint8>& OutValues, FString& OutError) const
+bool FAlembicArchive::ReadExpandedGeomParam(const FAlembicGeomParam& Param, uint32 Sample, EAlembicDataType Type, TArray64<uint8>& OutValues, FString& OutError) const
 {
-    TArray<uint8>  Values;
+    TArray64<uint8> Values;
     TArray<uint32> Indices;
     if (!ReadGeomParam(Param, Sample, Type, Values, Indices, OutError))
     {
@@ -2013,13 +2007,7 @@ bool FAlembicArchive::ReadExpandedGeomParam(const FAlembicGeomParam& Param, uint
 
     const uint64 ValueSize = static_cast<uint64>(GetDataTypeSize(Type)) * Math::Max<uint64>(Properties[Param.Values].Extent, 1);
     const uint64 Count     = static_cast<uint64>(Values.Size()) / ValueSize;
-    if (static_cast<uint64>(Indices.Size()) * ValueSize > static_cast<uint64>(std::numeric_limits<int32>::max()))
-    {
-        OutError = FString::Printf(TEXT("'%s' expands to more than can be read at once"), *GetPropertyPath(Param.Property));
-        return false;
-    }
-
-    OutValues.Resize(static_cast<int32>(static_cast<uint64>(Indices.Size()) * ValueSize));
+    OutValues.Resize(static_cast<int64>(static_cast<uint64>(Indices.Size()) * ValueSize));
     for (int32 Index = 0; Index < Indices.Size(); ++Index)
     {
         if (Indices[Index] >= Count)

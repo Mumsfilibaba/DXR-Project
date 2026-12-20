@@ -159,7 +159,7 @@ bool FOgawaArchive::GetDataSize(const FOgawaChild& Data, uint64& OutSize, FStrin
     return true;
 }
 
-bool FOgawaArchive::ReadData(const FOgawaChild& Data, TArray<uint8>& OutBytes, FString& OutError) const
+bool FOgawaArchive::ReadData(const FOgawaChild& Data, TArray64<uint8>& OutBytes, FString& OutError) const
 {
     OutBytes.Clear();
     uint64 Size = 0;

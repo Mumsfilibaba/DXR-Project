@@ -4863,7 +4863,7 @@ private:
         return Opened && Opened->Find(Inner);
     }
 
-    virtual void ReadFile(const FString& Path, TArray<uint8>& OutBytes, FString& OutSourcePath) override
+    virtual void ReadFile(const FString& Path, TArray64<uint8>& OutBytes, FString& OutSourcePath) override
     {
         FString Package;
         FString Inner;

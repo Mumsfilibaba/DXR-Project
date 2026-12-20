@@ -2380,9 +2380,9 @@ private:
             return *Existing;
         }
 
-        TArray<uint8> Bytes;
-        FUSDLayer     Layer;
-        FString       LayerError;
+        TArray64<uint8> Bytes;
+        FUSDLayer       Layer;
+        FString         LayerError;
         if (bPackaged)
         {
             const FUSDZEntry* Entry = Opened ? Opened->Find(Inner) : nullptr;
@@ -2398,11 +2398,10 @@ private:
         else
         {
             TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Normalized);
-            const FString           TooLarge   = File::GetTooLargeReason(FileHandle.Get(), Normalized);
-            if (!FileHandle || !TooLarge.IsEmpty() || !File::ReadFile(FileHandle.Get(), Bytes))
+            if (!FileHandle || !File::ReadFile(FileHandle.Get(), Bytes))
             {
                 LayerIndices.Add(Normalized, -1);
-                Warn(TooLarge.IsEmpty() ? FString::Printf(TEXT("%s can't be opened"), *Normalized) : TooLarge);
+                Warn(FString::Printf(TEXT("%s can't be opened"), *Normalized));
                 return -1;
             }
         }
@@ -2526,9 +2525,9 @@ private:
             Read.Resize(Paths.Size());
             const auto ReadLayer = [&Paths, &Read](int32 Index)
             {
-                TArray<uint8> Bytes;
-                FUSDLayer     Layer;
-                FString       LayerError;
+                TArray64<uint8> Bytes;
+                FUSDLayer       Layer;
+                FString         LayerError;
                 TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Paths[Index]);
                 if (FileHandle && File::ReadFile(FileHandle.Get(), Bytes) && USD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), Layer, LayerError))
                 {

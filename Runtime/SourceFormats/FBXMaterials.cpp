@@ -145,7 +145,7 @@ FFBXLayeredTexture FFBXScene::ReadLayeredTexture(int32 Texture) const
     return Result;
 }
 
-bool FFBXScene::ReadVideoContent(int32 Video, TArray<uint8>& OutBytes) const
+bool FFBXScene::ReadVideoContent(int32 Video, TArray64<uint8>& OutBytes) const
 {
     OutBytes.Clear();
     const int32 Content = Objects[Video].Node >= 0 ? Document->FindChild(Objects[Video].Node, TEXT("Content")) : -1;
@@ -164,7 +164,7 @@ bool FFBXScene::ReadVideoContent(int32 Video, TArray<uint8>& OutBytes) const
         const uint8*        Bytes    = Document->GetBytes(Property);
         if (Property.Type == EFBXPropertyType::Raw)
         {
-            OutBytes.Append(Bytes, static_cast<int32>(Property.Size));
+            OutBytes.Append(Bytes, static_cast<int64>(Property.Size));
             continue;
         }
 

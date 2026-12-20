@@ -31,7 +31,7 @@ public:
     bool GetDataSize(const FOgawaChild& Data, uint64& OutSize, FString& OutError) const;
 
     /** @brief A whole data block, or Count bytes of it from Offset; false with the reason when they aren't all in it */
-    bool ReadData(const FOgawaChild& Data, TArray<uint8>& OutBytes, FString& OutError) const;
+    bool ReadData(const FOgawaChild& Data, TArray64<uint8>& OutBytes, FString& OutError) const;
     bool ReadData(const FOgawaChild& Data, uint64 Offset, uint64 Count, void* Destination, FString& OutError) const;
 
     /** @brief The root group, which the header points at */

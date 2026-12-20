@@ -92,7 +92,7 @@ private:
     int64 Position = 0;
 };
 
-static bool MatchesPattern(const TArray<uint8>& Bytes, uint64 Offset)
+static bool MatchesPattern(const TArray64<uint8>& Bytes, uint64 Offset)
 {
     for (int32 Index = 0; Index < Bytes.Size(); ++Index)
     {
@@ -145,7 +145,7 @@ bool FileBlockReader_Test()
         FFileBlockReader Reader(new FPatternFile());
         TEST_EXPECT(Reader.IsOpen() && Reader.GetSize() == 6 * GigaByte);
 
-        TArray<uint8> Bytes;
+        TArray64<uint8> Bytes;
         TEST_EXPECT(Reader.Read(0, 100, Bytes) && Bytes.Size() == 100 && MatchesPattern(Bytes, 0));
         TEST_EXPECT(Reader.Read(4 * GigaByte - 5000, 10000, Bytes) && MatchesPattern(Bytes, 4 * GigaByte - 5000));
         TEST_EXPECT(Reader.Read(5 * GigaByte + 12345, 20000, Bytes) && MatchesPattern(Bytes, 5 * GigaByte + 12345));
@@ -157,7 +157,7 @@ bool FileBlockReader_Test()
     {
         FFileBlockReader Reader(new FPatternFile());
 
-        TArray<uint8> Bytes;
+        TArray64<uint8> Bytes;
         TEST_EXPECT(!Reader.Read(6 * GigaByte - 16, 17, Bytes) && Bytes.IsEmpty());
         TEST_EXPECT(!Reader.Read(6 * GigaByte + 1, 0, Bytes));
         TEST_EXPECT(!Reader.Read(~0ull, 2, Bytes));

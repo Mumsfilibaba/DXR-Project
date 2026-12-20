@@ -681,7 +681,7 @@ static bool MatchesPoints(const FString& Filename, FString& OutDifference)
         {
             const FOpenVDBPointDescriptor& Descriptor = Read.Descriptors[Leaf.Descriptor];
             const FOpenVDBNode&            Node       = Tree.Nodes[Leaf.Node];
-            TArray<TArray<uint8>>          Decoded;
+            TArray<TArray64<uint8>>        Decoded;
             for (int32 Attribute = 0; Attribute < Descriptor.Attributes.Size(); ++Attribute)
             {
                 if (!OpenVDB::DecodePointArray(Descriptor.Attributes[Attribute], Leaf.Arrays[Attribute], Decoded.Emplace(), Error))

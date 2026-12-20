@@ -744,13 +744,7 @@ bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
     TRACE_SCOPE(TEXT("FBX: import"));
     const FString Filename = FString(InFilename);
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
-    TArray<uint8> Bytes;
-    OutError = File::GetTooLargeReason(FileHandle.Get(), Filename);
-    if (!OutError.IsEmpty())
-    {
-        return false;
-    }
-
+    TArray64<uint8>         Bytes;
     if (!FileHandle || !File::ReadFile(FileHandle.Get(), Bytes))
     {
         OutError = FString::Printf(TEXT("'%s' can't be read"), *Filename);

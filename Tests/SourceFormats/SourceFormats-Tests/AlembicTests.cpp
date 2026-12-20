@@ -31,7 +31,8 @@ static FString GetAlembicFixturePath(const FString& Name)
 }
 
 // CRC-32 as zlib computes it
-static uint32 ComputeCRC32(const TArray<uint8>& Bytes)
+template<typename ArrayType>
+static uint32 ComputeCRC32(const ArrayType& Bytes)
 {
     uint32 Value = ~0u;
     for (uint8 Byte : Bytes)
@@ -109,7 +110,7 @@ static bool MatchesTree(const FOgawaArchive& Archive, const FOgawaChild& Child, 
     FString Error;
     if (const FJsonValue* Size = Expected.Find(TEXT("data")))
     {
-        TArray<uint8> Bytes;
+        TArray64<uint8> Bytes;
         if (!Child.bData || !Archive.ReadData(Child, Bytes, Error) || Bytes.Size() != Size->GetInt64Or(-1) || ComputeCRC32(Bytes) != static_cast<uint32>(Expected.Find(TEXT("crc"))->GetInt64Or(-1)))
         {
             OutDifference = FString::Printf(TEXT("the data at offset %llu differs (%s)"), Child.Offset, *Error);
@@ -197,7 +198,7 @@ bool Alembic_Test()
 
         // The root's last child, the archive's indexed metadata, read in part matches the same bytes read whole
         TArray<FOgawaChild> Children;
-        TArray<uint8>       Whole;
+        TArray64<uint8>     Whole;
         uint8               Piece[16] = {};
         TEST_EXPECT(Archive.ReadGroup(Archive.GetRoot(), Children, Error) && Children.Size() == 6 && Children.Last().bData);
         TEST_EXPECT(Archive.ReadData(Children.Last(), Whole, Error) && Whole.Size() > 40);
@@ -231,9 +232,9 @@ bool Alembic_Test()
             TEST_EXPECT(Archive.ReadGroup(Children[2], NoChildren, Error) && NoChildren.IsEmpty());
             TEST_EXPECT(Nested.Size() == 3 && Archive.ReadGroup(Nested[2], NoChildren, Error) && NoChildren.IsEmpty());
 
-            TArray<uint8> Data;
+            TArray64<uint8> Data;
             uint64        Size = 1;
-            TEST_EXPECT(Archive.ReadData(Children[3], Data, Error) && Data == TArray<uint8>({ 1, 2, 3, 4, 5 }));
+            TEST_EXPECT(Archive.ReadData(Children[3], Data, Error) && Data == TArray64<uint8>({ 1, 2, 3, 4, 5 }));
             TEST_EXPECT(Archive.GetDataSize(Children[1], Size, Error) && Size == 0 && Archive.ReadData(Children[1], Data, Error) && Data.IsEmpty());
             TEST_EXPECT(Nested.Size() == 3 && Archive.GetDataSize(Nested[1], Size, Error) && Size == 0 && Archive.ReadData(Nested[1], Data, Error) && Data.IsEmpty());
 
@@ -327,7 +328,7 @@ bool Alembic_Test()
             TEST_EXPECT(AppendData(Damaged, { 1, 2, 3 }) == (32 | DataFlag));
             Memory::Memcpy(Damaged.Data() + 32, &DataSize, sizeof(DataSize));
 
-            TArray<uint8> Read;
+            TArray64<uint8> Read;
             uint64        Size = 0;
             TEST_EXPECT(OpenBytes(Root + TEXT("/bad_data.abc"), Damaged, Archive, Error) && Archive.ReadGroup(Archive.GetRoot(), Children, Error) && Children.Size() == 1);
             TEST_EXPECT(Children.Size() == 1 && !Archive.GetDataSize(Children[0], Size, Error) && Size == 0 && Error.Contains(TEXT("runs past")));
@@ -371,7 +372,7 @@ bool Alembic_Test()
 
         TArray<FOgawaChild> Children;
         TArray<FOgawaChild> Inside;
-        TArray<uint8>       Bytes;
+        TArray64<uint8>     Bytes;
         TEST_EXPECT(Archive.ReadGroup(Archive.GetRoot(), Children, Error) && Children.Size() == 2 && Children[0].Offset == NestedAt && Children[1].Offset == DataAt);
         TEST_EXPECT(Children.Size() == 2 && Archive.ReadGroup(Children[0], Inside, Error) && Inside.Size() == 1 && Archive.ReadData(Inside[0], Bytes, Error));
         TEST_EXPECT(Bytes.Size() == 8 && Memory::Memcmp(Bytes.Data(), "past 4GB", 8) == 0);
@@ -1353,7 +1354,7 @@ static bool MatchesSamples(const FAlembicArchive& Archive, int32 Compound, const
             }
             else
             {
-                TArray<uint8> Bytes;
+                TArray64<uint8> Bytes;
                 bMatches  = bMatches && Archive.ReadSample(PropertyIndex, Sample, Bytes, Dimensions, Error) && ComputeCRC32(Bytes) == static_cast<uint32>(Block.Find(TEXT("crc"))->GetInt64Or(-1));
                 NumValues = static_cast<uint64>(Bytes.Size()) / (FAlembicArchive::GetDataTypeSize(Property.DataType) * Math::Max<uint64>(Property.Extent, 1));
             }
@@ -1439,8 +1440,8 @@ static FTestProperty MakeSampled(const FString& Name, EAlembicPropertyType Type,
     return Property;
 }
 
-template<typename ValueType>
-static TArray<ValueType> Convert(const TArray<uint8>& From, EAlembicDataType FromType)
+template<typename ValueType, typename ArrayType>
+static TArray<ValueType> Convert(const ArrayType& From, EAlembicDataType FromType)
 {
     const uint64      Count = static_cast<uint64>(From.Size()) / FAlembicArchive::GetDataTypeSize(FromType);
     TArray<ValueType> Values;
@@ -1518,7 +1519,7 @@ bool AlembicSamples_Test()
         // Face-varying normals, not indexed, each along an axis; UVs indexed, one index a corner
         FAlembicGeomParam Normals;
         FAlembicGeomParam UVs;
-        TArray<uint8>     Values;
+        TArray64<uint8>   Values;
         TArray<uint32>    UVIndices;
         TEST_EXPECT(Geom >= 0 && Archive.GetGeomParam(Archive.FindProperty(Geom, TEXT("N")), Normals) && Normals.Indices < 0 && Normals.Scope == EAlembicGeometryScope::FaceVarying);
         TEST_EXPECT(Archive.ReadExpandedGeomParam(Normals, 0, EAlembicDataType::Float32, Values, Error) && Values.Size() == 24 * 3 * 4);
@@ -1721,7 +1722,7 @@ bool AlembicSamples_Test()
 
         // Indexed UVs expand through their indices; the indices' third sample is the values' only sample read through other indices
         FAlembicGeomParam UV;
-        TArray<uint8>     Values;
+        TArray64<uint8>   Values;
         TArray<uint32>    Indices;
         TEST_EXPECT(Top >= 0 && Archive.GetGeomParam(Archive.FindProperty(Top, TEXT("uv")), UV) && UV.Scope == EAlembicGeometryScope::FaceVarying && UV.Indices >= 0 && Archive.GetNumSamples(UV) == 3);
         TEST_EXPECT(Archive.ReadGeomParam(UV, 0, EAlembicDataType::Float32, Values, Indices, Error) && Indices == TArray<uint32>({ 0, 1, 1, 3, 2 }) && Values.Size() == 32);
@@ -1753,7 +1754,7 @@ bool AlembicSamples_Test()
     {
         FAlembicArchive Archive;
         FString         Error;
-        TArray<uint8>   Values;
+        TArray64<uint8> Values;
         TArray<uint64>  Dimensions;
         TArray<FString> Strings;
         TArray<uint8>   TwoByTwo;

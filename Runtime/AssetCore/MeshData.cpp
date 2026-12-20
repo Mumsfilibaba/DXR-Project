@@ -82,7 +82,7 @@ bool FMeshData::PackVertexStreams(TArray64<uint8> (&OutStreams)[MESH_MAX_STREAMS
         }
 
         TArray64<uint8>& StreamData = OutStreams[StreamIndex];
-        StreamData.Resize(VertexCount * Stride);
+        StreamData.Resize(int64(VertexCount) * Stride);
 
         for (const FMeshStreamElement& Attribute : Layout.GetElements())
         {
@@ -94,7 +94,7 @@ bool FMeshData::PackVertexStreams(TArray64<uint8> (&OutStreams)[MESH_MAX_STREAMS
             for (int32 Index = 0; Index < VertexCount; Index++)
             {
                 const FSourceVertex& Vertex = Vertices[Index];
-                void* Destination = StreamData.Data() + (Index * Stride) + Attribute.ByteOffset;
+                void* Destination = StreamData.Data() + (int64(Index) * Stride) + Attribute.ByteOffset;
 
                 switch (Attribute.Element)
                 {

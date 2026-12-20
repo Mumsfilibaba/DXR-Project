@@ -904,7 +904,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
         FTextureBuildJob& Job = Jobs.Emplace();
         Job.SourcePath  = Scene.Textures[TextureIndex].SourcePath;
-        Job.SourceBytes = TArray64<uint8>(Scene.Textures[TextureIndex].EmbeddedData.Data(), Scene.Textures[TextureIndex].EmbeddedData.Size());
+        Job.SourceBytes = Scene.Textures[TextureIndex].EmbeddedData;
         Job.Settings     = FTextureAssetFactory::WriteSettings(TextureSettings);
         Job.AlphaChannel = AlphaChannels[TextureIndex];
         JobTextures.Add(TextureIndex);

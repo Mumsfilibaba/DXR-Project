@@ -301,7 +301,7 @@ private:
                 return -1;
             }
 
-            Texture.EmbeddedData.Append(Bytes, static_cast<int32>(Image.buffer_view->size));
+            Texture.EmbeddedData.Append(Bytes, static_cast<int64>(Image.buffer_view->size));
             Texture.SourcePath = File::CombinePath(Directory, FModelAssetFactory::MakeFileName(ToString(Image.name, Name)) + GetImageExtension(Image.mime_type));
         }
         else if (Image.uri && CStringAnsi::Strncmp(Image.uri, "data:", 5) == 0)
@@ -331,7 +331,7 @@ private:
         return Scene.Textures.Size() - 1;
     }
 
-    bool DecodeBase64(const char* Base64, TArray<uint8>& OutBytes) const
+    bool DecodeBase64(const char* Base64, TArray64<uint8>& OutBytes) const
     {
         const cgltf_size Length  = CStringAnsi::Strlen(Base64);
         cgltf_size       Padding = 0;
@@ -896,14 +896,8 @@ bool FGLTFImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFla
     TRACE_SCOPE(TEXT("glTF: import"));
     const FString Filename = File::NormalizePath(FString(InFilename));
 
-    TArray<uint8>           Bytes;
+    TArray64<uint8>         Bytes;
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
-    OutError = File::GetTooLargeReason(FileHandle.Get(), Filename);
-    if (!OutError.IsEmpty())
-    {
-        return false;
-    }
-
     if (!FileHandle || !File::ReadFile(FileHandle.Get(), Bytes) || Bytes.IsEmpty())
     {
         OutError = FString::Printf(TEXT("'%s' can't be opened"), *Filename);

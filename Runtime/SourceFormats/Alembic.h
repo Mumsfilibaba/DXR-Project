@@ -358,10 +358,10 @@ public:
 
     /** @brief A numeric sample's values as stored, each of the property's extent of elements, and its dimensions, whose product is the
      *  number of values: 1 for a scalar property, one per rank for an array property; false with the reason for a damaged sample */
-    bool ReadSample(int32 Property, uint32 Sample, TArray<uint8>& OutBytes, TArray<uint64>& OutDimensions, FString& OutError) const;
+    bool ReadSample(int32 Property, uint32 Sample, TArray64<uint8>& OutBytes, TArray<uint64>& OutDimensions, FString& OutError) const;
 
     /** @brief A numeric sample's values converted to another numeric data type, as ConvertValues converts them */
-    bool ReadSampleAs(int32 Property, uint32 Sample, EAlembicDataType Type, TArray<uint8>& OutBytes, TArray<uint64>& OutDimensions, FString& OutError) const;
+    bool ReadSampleAs(int32 Property, uint32 Sample, EAlembicDataType Type, TArray64<uint8>& OutBytes, TArray<uint64>& OutDimensions, FString& OutError) const;
 
     /** @brief A string or wide string sample's strings, the property's extent of them for each value, and its dimensions */
     bool ReadStrings(int32 Property, uint32 Sample, TArray<FString>& OutStrings, TArray<uint64>& OutDimensions, FString& OutError) const;
@@ -375,24 +375,32 @@ public:
 
     /** @brief A geometry parameter's values converted to Type and its indices into them, which count up from 0 for one that isn't
      *  indexed; its values and indices each clamp the sample to their own samples */
-    bool ReadGeomParam(const FAlembicGeomParam& Param, uint32 Sample, EAlembicDataType Type, TArray<uint8>& OutValues, TArray<uint32>& OutIndices, FString& OutError) const;
+    bool ReadGeomParam(const FAlembicGeomParam& Param, uint32 Sample, EAlembicDataType Type, TArray64<uint8>& OutValues, TArray<uint32>& OutIndices, FString& OutError) const;
 
     /** @brief A geometry parameter's values converted to Type and expanded through its indices, one value per index, or as stored when
      *  it isn't indexed or its indices are empty; false with the reason for an index past the values */
-    bool ReadExpandedGeomParam(const FAlembicGeomParam& Param, uint32 Sample, EAlembicDataType Type, TArray<uint8>& OutValues, FString& OutError) const;
+    bool ReadExpandedGeomParam(const FAlembicGeomParam& Param, uint32 Sample, EAlembicDataType Type, TArray64<uint8>& OutValues, FString& OutError) const;
 
     /** @brief A numeric sample's values as ValueType, each value's extent of elements in turn */
     template<typename ValueType>
     bool ReadValues(int32 Property, uint32 Sample, TArray<ValueType>& OutValues, TArray<uint64>& OutDimensions, FString& OutError) const
     {
-        TArray<uint8> Bytes;
+        TArray64<uint8> Bytes;
         OutValues.Clear();
         if (!ReadSampleAs(Property, Sample, TAlembicDataType<ValueType>::Value, Bytes, OutDimensions, OutError))
         {
             return false;
         }
 
-        OutValues.Resize(Bytes.Size() / static_cast<int32>(sizeof(ValueType)));
+        // A sample of more values than an array of them counts is refused, as no geometry this reads holds one
+        const int64 NumValues = Bytes.Size() / static_cast<int64>(sizeof(ValueType));
+        if (NumValues > static_cast<int64>(TNumericLimits<int32>::Max()))
+        {
+            OutError = FString::Printf(TEXT("a sample of %lld values is more than an array of them holds"), NumValues);
+            return false;
+        }
+
+        OutValues.Resize(static_cast<int32>(NumValues));
         if (!Bytes.IsEmpty())
         {
             Memory::Memcpy(OutValues.Data(), Bytes.Data(), static_cast<uint64>(Bytes.Size()));

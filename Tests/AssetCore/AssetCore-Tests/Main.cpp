@@ -105,6 +105,8 @@ static int32 RunAssetCoreTests()
         RUN_TEST(TEXT("AssetFileLarge"), AssetFileLarge_Test());
         RUN_TEST(TEXT("PanoramaLarge"), PanoramaLarge_Test());
         RUN_TEST(TEXT("TextureLarge"), TextureLarge_Test());
+        RUN_TEST(TEXT("FBXLarge"), FBXLarge_Test());
+        RUN_TEST(TEXT("MeshLarge"), MeshLarge_Test());
     }
 
     FTaskGraph::Release();

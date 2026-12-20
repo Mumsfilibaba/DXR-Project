@@ -328,13 +328,16 @@ public:
     bool Open(const FString& Path, FString& OutError);
 
     /** @brief The same from bytes already read */
-    bool Open(TArray<uint8>&& InBytes, FString& OutError);
+    bool Open(TArray64<uint8>&& InBytes, FString& OutError);
 
     /** @return Returns the file at Name inside the package, matched exactly or else ignoring case, or nullptr */
     NODISCARD const FUSDZEntry* Find(const FString& Name) const;
 
-    /** @brief Copy a file's bytes out of the package */
+    /** @brief Copy a file's bytes out of the package; false for one of 2 GB or more, which the other overload reads */
     bool Read(const FUSDZEntry& Entry, TArray<uint8>& OutBytes) const;
+
+    /** @brief Copy a file's bytes of any size out of the package */
+    bool Read(const FUSDZEntry& Entry, TArray64<uint8>& OutBytes) const;
 
     /** @return Returns the package's root layer, its first file, or nullptr when that isn't a USD layer */
     NODISCARD const FUSDZEntry* GetRootLayer() const;
@@ -346,7 +349,7 @@ public:
     }
 
 private:
-    TArray<uint8>      Bytes;
+    TArray64<uint8>    Bytes;
     TArray<FUSDZEntry> Entries;
 };
 
