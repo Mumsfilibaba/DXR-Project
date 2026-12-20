@@ -81,6 +81,63 @@ bool OBJImporter_Test()
         }
     }
 
+    TEST_SECTION(TEXT("A quad splits along its shorter diagonal, from its second corner when the two are as long, and a larger face keeps every corner"));
+    {
+        // The first quad's 1-3 diagonal is shorter, the second's 0-2, and the third is a square, whose diagonals are as long
+        TEST_EXPECT(WriteText(Root + TEXT("/quads.obj"), TEXT("v 0 0 0\nv 4 0 0\nv 5 1 0\nv 1 1 0\nv 1 0 0\nv 2 0 0\nv 1 4 0\nv 0 4 0\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n")
+                                                               TEXT("vn 0 0 1\ng skew\nf 1//1 2//1 3//1 4//1\ng tall\nf 5//1 6//1 7//1 8//1\ng square\nf 9//1 10//1 11//1 12//1\n")));
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/quads.obj")), EMeshImportFlags::None, Scene, Error) && Scene.Meshes.Size() == 3);
+        for (int32 Mesh = 0; Mesh < Scene.Meshes.Size(); ++Mesh)
+        {
+            // Welded in corner order, the corners are vertices 0 to 3, so the indices name the split
+            const TArray<uint32>& Indices = Scene.Meshes[Mesh].Indices;
+            const bool bAlong02 = Indices.Size() == 6 && Indices[0] == 0 && Indices[1] == 1 && Indices[2] == 2 && Indices[3] == 0 && Indices[4] == 2 && Indices[5] == 3;
+            const bool bAlong13 = Indices.Size() == 6 && Indices[0] == 0 && Indices[1] == 1 && Indices[2] == 2 && Indices[3] == 1 && Indices[4] == 3 && Indices[5] == 2;
+            TEST_EXPECT(Scene.Meshes[Mesh].Name == TEXT("skew") ? bAlong13 : Scene.Meshes[Mesh].Name == TEXT("tall") ? bAlong02 : bAlong13);
+        }
+
+        TEST_EXPECT(WriteText(Root + TEXT("/pentagon.obj"), TEXT("v 12 2 0\nv 10 1.5 0\nv 9.5 0 0\nv 10 -1.5 0\nv 12 -2 0\nvn 0 0 1\nf 1//1 2//1 3//1 4//1 5//1\n")));
+        FImportScene Pentagon;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/pentagon.obj")), EMeshImportFlags::None, Pentagon, Error) && Pentagon.Meshes.Size() == 1);
+        TEST_EXPECT(Pentagon.Meshes.Size() == 1 && Pentagon.Meshes[0].Indices.Size() == 9 && Pentagon.Meshes[0].Vertices.Size() == 5);
+    }
+
+    TEST_SECTION(TEXT("Every library an mtllib names is read, one whose name has spaces too, a name no library gives is warned of, and MTL statements ignore case"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/libraries/my lib.mtl"), TEXT("newmtl Spaced\nKd 1 0 0\n")));
+        TEST_EXPECT(WriteText(Root + TEXT("/libraries/a.mtl"), TEXT("newmtl First\nKd 0 1 0\nMAP_NS rough.png\n")));
+        TEST_EXPECT(WriteText(Root + TEXT("/libraries/b.mtl"), TEXT("newmtl Second\nkd 0 0 1\n")));
+        TEST_EXPECT(WriteText(Root + TEXT("/libraries/model.obj"), TEXT("mtllib my lib.mtl\nmtllib a.mtl b.mtl gone.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\n")
+                                                                     TEXT("usemtl Second\nf 1 2 3\nusemtl Missing\nf 1 2 3\n")));
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/libraries/model.obj")), EMeshImportFlags::None, Scene, Error));
+        TEST_EXPECT(Scene.Materials.Size() == 3 && Scene.Materials[0].Name == TEXT("Spaced") && Scene.Materials[1].Name == TEXT("First") && Scene.Materials[2].Name == TEXT("Second"));
+        TEST_EXPECT(Scene.Materials.Size() == 3 && Scene.Materials[2].Diffuse == FVector3(0.0f, 0.0f, 1.0f) && Scene.Materials[1].Textures[EMaterialTexture::Roughness] >= 0);
+        TEST_EXPECT(Scene.Nodes.Size() == 1 && Scene.Nodes[0].Materials.Size() == 1 && Scene.Nodes[0].Materials[0] == 2 && Scene.Meshes[0].SubMeshes.Size() == 2);
+        TEST_EXPECT(Scene.Meshes.Size() == 1 && Scene.Meshes[0].SubMeshes.Size() == 2 && Scene.Meshes[0].SubMeshes[1].MaterialIndex == -1);
+
+        bool bMissing = false;
+        bool bGone    = false;
+        for (const FString& Warning : Scene.Warnings)
+        {
+            bMissing = bMissing || Warning.Contains(TEXT("uses materials its libraries don't give, so their faces have none: 'Missing'"));
+            bGone    = bGone || Warning.Contains(TEXT("names the material library 'gone.mtl', which isn't there"));
+        }
+
+        TEST_EXPECT(bMissing && bGone);
+    }
+
+    TEST_SECTION(TEXT("A file that can't be read is refused naming its line"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/broken.obj"), TEXT("v 0 0 0\nv 1 0 0\nf 1 2 0\n")));
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/broken.obj")), EMeshImportFlags::None, Scene, Error) && Error.Contains(TEXT("line 3: '0' isn't a corner")));
+    }
+
     File::DeleteDirectoryTree(Root);
 
     TEST_END();

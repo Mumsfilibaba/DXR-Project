@@ -11,5 +11,4 @@ AssetCoreModule.AddExternalIncludeDirs({
 AssetCoreModule.AddModules({
     "Core",
     "SourceFormats",
-    "tinyobjloader",
 })

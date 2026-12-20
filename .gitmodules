@@ -9,10 +9,6 @@
 	path = ThirdParty/SPIRV-Cross/SPIRV-Cross
 	url = https://github.com/Mumsfilibaba/SPIRV-Cross
 	branch = main
-[submodule "ThirdParty/tinyobjloader/tinyobjloader"]
-	path = ThirdParty/tinyobjloader/tinyobjloader
-	url = https://github.com/Mumsfilibaba/tinyobjloader
-	branch = release
 [submodule "ThirdParty/glslang/glslang"]
 	path = ThirdParty/glslang/glslang
 	url = https://github.com/Mumsfilibaba/glslang

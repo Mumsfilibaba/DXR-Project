@@ -16,6 +16,7 @@ bool GIF_Test();
 bool PSD_Test();
 bool PNM_Test();
 bool PIC_Test();
+bool OBJ_Test();
 bool USD_Test();
 bool NURBS_Test();
 bool XML_Test();

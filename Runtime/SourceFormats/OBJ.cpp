@@ -1,0 +1,1021 @@
+#include "Core/Containers/StringConversion.h"
+#include "Core/Math/Math.h"
+#include "Core/Misc/FrameProfiler.h"
+#include "SourceFormats/OBJ.h"
+
+#include <charconv>
+#include <cstring>
+#include <string>
+
+// After Wavefront's OBJ and MTL documentation, as Advanced Visualizer 4.2 gives them, and the PBR extension Exocortex and Clara.io added
+
+// Free-form geometry's statements, read and counted but not made into geometry
+static const ANSICHAR* const FreeFormStatements[] =
+{
+    "cstype", "deg", "bmat", "step", "curv", "curv2", "surf", "parm", "trim", "hole", "scrv", "sp", "end", "con",
+};
+
+// Statements that say how to render or merge what's read, which the import has no use for and leaves out without a warning
+static const ANSICHAR* const IgnoredStatements[] =
+{
+    "mg", "usemap", "maplib", "lod", "shadow_obj", "trace_obj", "ctech", "stech", "bevel", "c_interp", "d_interp",
+};
+
+// CIE XYZ to linear sRGB, D65, for a colour MTL gives as Kd xyz
+static constexpr double XYZToRGB[3][3] =
+{
+    {  3.2404542, -1.5371385, -0.4985314 },
+    { -0.9692660,  1.8760108,  0.0415560 },
+    {  0.0556434, -0.2040259,  1.0572252 },
+};
+
+static bool IsBlank(ANSICHAR Character)
+{
+    return Character == ' ' || Character == '\t' || Character == '\v' || Character == '\f';
+}
+
+static FString MakeString(const ANSICHAR* Begin, const ANSICHAR* End)
+{
+    return StringCast<CHAR_T>(Begin, static_cast<int32>(End - Begin)).ToString();
+}
+
+static bool EqualsLowerCase(const ANSICHAR* Begin, const ANSICHAR* End, const ANSICHAR* Lower)
+{
+    const int64 Length = static_cast<int64>(std::strlen(Lower));
+    if (End - Begin != Length)
+    {
+        return false;
+    }
+
+    for (int64 Index = 0; Index < Length; ++Index)
+    {
+        const ANSICHAR Character = Begin[Index] >= 'A' && Begin[Index] <= 'Z' ? static_cast<ANSICHAR>(Begin[Index] - 'A' + 'a') : Begin[Index];
+        if (Character != Lower[Index])
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// A statement's text: the keyword and the tokens after it, white space between, a comment from a # that starts a token to the end
+class FOBJStatement
+{
+public:
+    FOBJStatement(const ANSICHAR* InBegin, const ANSICHAR* InEnd)
+        : Cursor(InBegin)
+        , End(InEnd)
+    {
+        // A # that starts a token begins a comment; one inside a token, as in a file name, doesn't
+        for (const ANSICHAR* Character = InBegin; Character < InEnd; ++Character)
+        {
+            if (*Character == '#' && (Character == InBegin || IsBlank(Character[-1])))
+            {
+                End = Character;
+                break;
+            }
+        }
+
+        while (End > Cursor && IsBlank(End[-1]))
+        {
+            --End;
+        }
+    }
+
+    bool NextToken(const ANSICHAR*& OutBegin, const ANSICHAR*& OutEnd)
+    {
+        SkipBlanks();
+        if (Cursor >= End)
+        {
+            return false;
+        }
+
+        OutBegin = Cursor;
+        while (Cursor < End && !IsBlank(*Cursor))
+        {
+            ++Cursor;
+        }
+
+        OutEnd = Cursor;
+        return true;
+    }
+
+    // The next token as a number; false, leaving the cursor, where it isn't one
+    bool NextNumber(double& OutValue)
+    {
+        const ANSICHAR* Saved = Cursor;
+        const ANSICHAR* Begin = nullptr;
+        const ANSICHAR* Finish = nullptr;
+        if (!NextToken(Begin, Finish) || !ParseNumber(Begin, Finish, OutValue))
+        {
+            Cursor = Saved;
+            return false;
+        }
+
+        return true;
+    }
+
+    // The rest of the statement, white space around it trimmed
+    void Rest(const ANSICHAR*& OutBegin, const ANSICHAR*& OutEnd)
+    {
+        SkipBlanks();
+        OutBegin = Cursor;
+        OutEnd   = End;
+        Cursor   = End;
+    }
+
+    NODISCARD bool IsDone()
+    {
+        SkipBlanks();
+        return Cursor >= End;
+    }
+
+    // A whole token as a number, as strtod reads it and std::from_chars rounds it, with a + in front taken too
+    static bool ParseNumber(const ANSICHAR* Begin, const ANSICHAR* Finish, double& OutValue)
+    {
+        if (Begin < Finish && *Begin == '+')
+        {
+            ++Begin;
+        }
+
+        const std::from_chars_result Result = std::from_chars(Begin, Finish, OutValue, std::chars_format::general);
+        return Result.ec == std::errc() && Result.ptr == Finish;
+    }
+
+private:
+    void SkipBlanks()
+    {
+        while (Cursor < End && IsBlank(*Cursor))
+        {
+            ++Cursor;
+        }
+    }
+
+    const ANSICHAR* Cursor;
+    const ANSICHAR* End;
+};
+
+// The text's logical lines: \n, \r\n or \r ends one, and a \ at the end of a line joins the next to it, which only then is copied
+class FOBJLineReader
+{
+public:
+    FOBJLineReader(const ANSICHAR* InText, int64 InSize)
+        : Cursor(InText)
+        , End(InText + InSize)
+    {
+        // A UTF-8 byte order mark is passed over
+        if (InSize >= 3 && static_cast<uint8>(InText[0]) == 0xEF && static_cast<uint8>(InText[1]) == 0xBB && static_cast<uint8>(InText[2]) == 0xBF)
+        {
+            Cursor += 3;
+        }
+    }
+
+    bool Next(const ANSICHAR*& OutBegin, const ANSICHAR*& OutEnd)
+    {
+        if (Cursor >= End)
+        {
+            return false;
+        }
+
+        ++LineNumber;
+        const ANSICHAR* Begin  = Cursor;
+        const ANSICHAR* Finish = ReadPhysical();
+        if (!EndsWithContinuation(Begin, Finish))
+        {
+            OutBegin = Begin;
+            OutEnd   = Finish;
+            return true;
+        }
+
+        Joined.assign(Begin, ContinuationStart(Begin, Finish));
+        while (Cursor < End)
+        {
+            ++LineNumber;
+            const ANSICHAR* Next      = Cursor;
+            const ANSICHAR* NextEnd   = ReadPhysical();
+            const bool      bContinue = EndsWithContinuation(Next, NextEnd);
+            Joined.push_back(' ');
+            Joined.append(Next, bContinue ? ContinuationStart(Next, NextEnd) : NextEnd);
+            if (!bContinue)
+            {
+                break;
+            }
+        }
+
+        OutBegin = Joined.data();
+        OutEnd   = Joined.data() + Joined.size();
+        return true;
+    }
+
+    NODISCARD int32 GetLineNumber() const
+    {
+        return LineNumber;
+    }
+
+private:
+    const ANSICHAR* ReadPhysical()
+    {
+        const ANSICHAR* Finish = Cursor;
+        while (Finish < End && *Finish != '\n' && *Finish != '\r')
+        {
+            ++Finish;
+        }
+
+        Cursor = Finish;
+        if (Cursor < End && *Cursor == '\r')
+        {
+            ++Cursor;
+        }
+
+        if (Cursor < End && *Cursor == '\n' && (Cursor == Finish || Cursor[-1] == '\r'))
+        {
+            ++Cursor;
+        }
+
+        return Finish;
+    }
+
+    static const ANSICHAR* ContinuationStart(const ANSICHAR* Begin, const ANSICHAR* Finish)
+    {
+        while (Finish > Begin && IsBlank(Finish[-1]))
+        {
+            --Finish;
+        }
+
+        return Finish - 1;
+    }
+
+    static bool EndsWithContinuation(const ANSICHAR* Begin, const ANSICHAR* Finish)
+    {
+        while (Finish > Begin && IsBlank(Finish[-1]))
+        {
+            --Finish;
+        }
+
+        return Finish > Begin && Finish[-1] == '\\';
+    }
+
+    const ANSICHAR* Cursor;
+    const ANSICHAR* End;
+    int32           LineNumber = 0;
+    std::string     Joined;
+};
+
+// Reads an OBJ file's statements into a model, the indices checked against what the file has once it's all read
+class FOBJModelReader
+{
+public:
+    explicit FOBJModelReader(FOBJModel& InModel)
+        : Model(InModel)
+    {
+    }
+
+    bool Read(const ANSICHAR* Text, int64 Size, FString& OutError)
+    {
+        FOBJLineReader Lines(Text, Size);
+        const ANSICHAR* Begin = nullptr;
+        const ANSICHAR* End   = nullptr;
+        while (Lines.Next(Begin, End))
+        {
+            FOBJStatement   Statement(Begin, End);
+            const ANSICHAR* Keyword    = nullptr;
+            const ANSICHAR* KeywordEnd = nullptr;
+            if (!Statement.NextToken(Keyword, KeywordEnd))
+            {
+                continue;
+            }
+
+            FString Error;
+            if (!ReadStatement(Statement, Keyword, KeywordEnd, Error))
+            {
+                OutError = FString::Printf(TEXT("line %d: %s"), Lines.GetLineNumber(), *Error);
+                return false;
+            }
+        }
+
+        // Faces may name what comes after them, so every index is checked once the file is read
+        const int64 NumPositions = Model.Positions.Size() / 3;
+        const int64 NumTexCoords = Model.TexCoords.Size() / 3;
+        const int64 NumNormals   = Model.Normals.Size() / 3;
+        if (MaxPosition >= NumPositions || MaxTexCoord >= NumTexCoords || MaxNormal >= NumNormals)
+        {
+            OutError = MaxPosition >= NumPositions ? FString::Printf(TEXT("a face names position %lld, past the file's %lld"), MaxPosition + 1, NumPositions)
+                     : MaxTexCoord >= NumTexCoords ? FString::Printf(TEXT("a face names texture coordinate %lld, past the file's %lld"), MaxTexCoord + 1, NumTexCoords)
+                     : FString::Printf(TEXT("a face names normal %lld, past the file's %lld"), MaxNormal + 1, NumNormals);
+            return false;
+        }
+
+        if (!Unknown.IsEmpty())
+        {
+            FString List;
+            for (int32 Index = 0; Index < Unknown.Size(); ++Index)
+            {
+                List += FString::Printf(TEXT("%s%s"), Index > 0 ? TEXT(", ") : TEXT(""), *Unknown[Index]);
+            }
+
+            Model.Warnings.Add(FString::Printf(TEXT("statements that aren't OBJ's are left out: %s"), *List));
+        }
+
+        return true;
+    }
+
+private:
+    bool ReadStatement(FOBJStatement& Statement, const ANSICHAR* Keyword, const ANSICHAR* KeywordEnd, FString& OutError)
+    {
+        const auto Is = [&](const ANSICHAR* Wanted) { return static_cast<size_t>(KeywordEnd - Keyword) == std::strlen(Wanted) && std::memcmp(Keyword, Wanted, KeywordEnd - Keyword) == 0; };
+        if (Is("v"))
+        {
+            return ReadVertex(Statement, OutError);
+        }
+
+        if (Is("vt") || Is("vp"))
+        {
+            // A texture coordinate's or parameter vertex's u, with v and w 0 where they aren't given
+            double Values[3] = { 0.0, 0.0, 0.0 };
+            int32  Count     = 0;
+            while (Count < 3 && Statement.NextNumber(Values[Count]))
+            {
+                ++Count;
+            }
+
+            if (Count == 0 || !Statement.IsDone())
+            {
+                OutError = FString::Printf(TEXT("'%s' needs one to three numbers"), *MakeString(Keyword, KeywordEnd));
+                return false;
+            }
+
+            TArray<double>& Target = Is("vt") ? Model.TexCoords : Model.ParameterVertices;
+            Target.Append({ Values[0], Values[1], Values[2] });
+            return true;
+        }
+
+        if (Is("vn"))
+        {
+            double Values[3] = {};
+            if (!Statement.NextNumber(Values[0]) || !Statement.NextNumber(Values[1]) || !Statement.NextNumber(Values[2]) || !Statement.IsDone())
+            {
+                OutError = FString(TEXT("'vn' needs three numbers"));
+                return false;
+            }
+
+            Model.Normals.Append({ Values[0], Values[1], Values[2] });
+            return true;
+        }
+
+        if (Is("f") || Is("fo") || Is("l") || Is("p"))
+        {
+            return ReadElement(Statement, Is("l") ? 'l' : Is("p") ? 'p' : 'f', OutError);
+        }
+
+        if (Is("o") || Is("g"))
+        {
+            // A group statement may name several groups, joined by a space; an object's name is the rest of the statement
+            FString ShapeName;
+            if (Is("g"))
+            {
+                const ANSICHAR* Begin = nullptr;
+                const ANSICHAR* End   = nullptr;
+                while (Statement.NextToken(Begin, End))
+                {
+                    ShapeName += FString::Printf(TEXT("%s%s"), ShapeName.IsEmpty() ? TEXT("") : TEXT(" "), *MakeString(Begin, End));
+                }
+            }
+            else
+            {
+                const ANSICHAR* Begin = nullptr;
+                const ANSICHAR* End   = nullptr;
+                Statement.Rest(Begin, End);
+                ShapeName = MakeString(Begin, End);
+            }
+
+            PendingShapeName = ShapeName;
+            bShapeStarted    = true;
+            return true;
+        }
+
+        if (Is("s"))
+        {
+            // off or 0 is no group; a number is its group
+            const ANSICHAR* Begin = nullptr;
+            const ANSICHAR* End   = nullptr;
+            if (!Statement.NextToken(Begin, End))
+            {
+                OutError = FString(TEXT("'s' needs a group or off"));
+                return false;
+            }
+
+            uint64 Group = 0;
+            if (EqualsLowerCase(Begin, End, "off"))
+            {
+                SmoothingGroup = 0;
+            }
+            else if (std::from_chars(Begin, End, Group).ptr == End && Group <= 0xFFFFFFFFull)
+            {
+                SmoothingGroup = static_cast<uint32>(Group);
+            }
+            else
+            {
+                OutError = FString::Printf(TEXT("'s %s' isn't a smoothing group"), *MakeString(Begin, End));
+                return false;
+            }
+
+            return true;
+        }
+
+        if (Is("usemtl"))
+        {
+            const ANSICHAR* Begin = nullptr;
+            const ANSICHAR* End   = nullptr;
+            Statement.Rest(Begin, End);
+            const FString Material = MakeString(Begin, End);
+            CurrentMaterial = Model.MaterialNames.Find(Material);
+            if (CurrentMaterial < 0)
+            {
+                CurrentMaterial = Model.MaterialNames.Size();
+                Model.MaterialNames.Add(Material);
+            }
+
+            return true;
+        }
+
+        if (Is("mtllib"))
+        {
+            const ANSICHAR* Begin = nullptr;
+            const ANSICHAR* End   = nullptr;
+            Statement.Rest(Begin, End);
+            if (Begin < End)
+            {
+                Model.MaterialLibraries.Add(MakeString(Begin, End));
+            }
+
+            return true;
+        }
+
+        for (const ANSICHAR* FreeForm : FreeFormStatements)
+        {
+            if (Is(FreeForm))
+            {
+                ++Model.NumFreeForm;
+                return true;
+            }
+        }
+
+        for (const ANSICHAR* Ignored : IgnoredStatements)
+        {
+            if (Is(Ignored))
+            {
+                return true;
+            }
+        }
+
+        const FString Name = MakeString(Keyword, KeywordEnd);
+        if (!Unknown.Contains(Name))
+        {
+            Unknown.Add(Name);
+        }
+
+        return true;
+    }
+
+    // x, y and z; with a fourth number its weight; with three more its colour, and with four more its colour and alpha
+    bool ReadVertex(FOBJStatement& Statement, FString& OutError)
+    {
+        double Values[7] = {};
+        int32  Count     = 0;
+        while (Count < 7 && Statement.NextNumber(Values[Count]))
+        {
+            ++Count;
+        }
+
+        if (Count < 3 || Count == 5 || !Statement.IsDone())
+        {
+            OutError = FString(TEXT("'v' needs x, y and z, then a weight, a colour, or a colour and alpha"));
+            return false;
+        }
+
+        // The first vertex with a weight or a colour gives the ones before it the defaults
+        const int32 Index = Model.Positions.Size() / 3;
+        Model.Positions.Append({ Values[0], Values[1], Values[2] });
+        if (Count == 4 && !bWeights)
+        {
+            Model.Weights.Reset(Index, 1.0);
+            bWeights = true;
+        }
+
+        if (bWeights)
+        {
+            Model.Weights.Add(Count == 4 ? Values[3] : 1.0);
+        }
+
+        if (Count >= 6 && !bColors)
+        {
+            Model.Colors.Reset(Index * 4, 1.0f);
+            bColors = true;
+        }
+
+        if (bColors)
+        {
+            const bool bColor = Count >= 6;
+            Model.Colors.Append({ bColor ? static_cast<float>(Values[3]) : 1.0f, bColor ? static_cast<float>(Values[4]) : 1.0f, bColor ? static_cast<float>(Values[5]) : 1.0f,
+                                  Count == 7 ? static_cast<float>(Values[6]) : 1.0f });
+        }
+
+        return true;
+    }
+
+    // One of a corner's indices: counted from 1, or back from the last read where it's negative; 0 is no index
+    static bool ResolveIndex(const ANSICHAR* Begin, const ANSICHAR* End, int64 NumRead, int32& OutIndex)
+    {
+        int64 Value = 0;
+        if (std::from_chars(Begin, End, Value).ptr != End || Value == 0)
+        {
+            return false;
+        }
+
+        const int64 Index = Value > 0 ? Value - 1 : NumRead + Value;
+        if (Index < 0 || Index > 0x7FFFFFFF)
+        {
+            return false;
+        }
+
+        OutIndex = static_cast<int32>(Index);
+        return true;
+    }
+
+    // A face's, line's or point's corners, each v, v/vt, v//vn or v/vt/vn; lines and points are counted and left out
+    bool ReadElement(FOBJStatement& Statement, ANSICHAR Kind, FString& OutError)
+    {
+        const int32     FirstCorner = Model.Corners.Size();
+        const ANSICHAR* Begin       = nullptr;
+        const ANSICHAR* End         = nullptr;
+        while (Statement.NextToken(Begin, End))
+        {
+            const ANSICHAR* Slash  = static_cast<const ANSICHAR*>(std::memchr(Begin, '/', End - Begin));
+            const ANSICHAR* Second = Slash ? static_cast<const ANSICHAR*>(std::memchr(Slash + 1, '/', End - Slash - 1)) : nullptr;
+            const ANSICHAR* Third  = Second ? static_cast<const ANSICHAR*>(std::memchr(Second + 1, '/', End - Second - 1)) : nullptr;
+            FOBJCorner      Corner;
+            const bool bPosition = ResolveIndex(Begin, Slash ? Slash : End, Model.Positions.Size() / 3, Corner.Position);
+            const bool bTexCoord = !Slash || (Second ? Slash + 1 == Second : Slash + 1 == End) ||
+                                   ResolveIndex(Slash + 1, Second ? Second : End, Model.TexCoords.Size() / 3, Corner.TexCoord);
+            const bool bNormal   = !Second || ResolveIndex(Second + 1, End, Model.Normals.Size() / 3, Corner.Normal);
+            if (!bPosition || !bTexCoord || !bNormal || Third)
+            {
+                Model.Corners.Resize(FirstCorner);
+                OutError = FString::Printf(TEXT("'%s' isn't a corner: its indices must be counted from 1, or back from -1, and not 0"), *MakeString(Begin, End));
+                return false;
+            }
+
+            MaxPosition = Math::Max<int64>(MaxPosition, Corner.Position);
+            MaxTexCoord = Math::Max<int64>(MaxTexCoord, Corner.TexCoord);
+            MaxNormal   = Math::Max<int64>(MaxNormal, Corner.Normal);
+            Model.Corners.Add(Corner);
+        }
+
+        const int32 NumCorners = Model.Corners.Size() - FirstCorner;
+        if (Kind != 'f' || NumCorners < 3)
+        {
+            Model.Corners.Resize(FirstCorner);
+            Model.NumLines      += Kind == 'l' ? 1 : 0;
+            Model.NumPoints     += Kind == 'p' ? 1 : 0;
+            Model.NumShortFaces += Kind == 'f' ? 1 : 0;
+            return true;
+        }
+
+        if (bShapeStarted || Model.Shapes.IsEmpty())
+        {
+            FOBJShape& Shape = Model.Shapes.Emplace();
+            Shape.Name      = PendingShapeName;
+            Shape.FirstFace = Model.Faces.Size();
+            bShapeStarted   = false;
+        }
+
+        FOBJFace& Face = Model.Faces.Emplace();
+        Face.FirstCorner    = FirstCorner;
+        Face.NumCorners     = NumCorners;
+        Face.Material       = CurrentMaterial;
+        Face.SmoothingGroup = SmoothingGroup;
+        ++Model.Shapes.Last().NumFaces;
+        return true;
+    }
+
+    FOBJModel&      Model;
+    FString         PendingShapeName;
+    bool            bShapeStarted   = false;
+    bool            bWeights        = false;
+    bool            bColors         = false;
+    int32           CurrentMaterial = -1;
+    uint32          SmoothingGroup  = 0;
+    int64           MaxPosition     = -1;
+    int64           MaxTexCoord     = -1;
+    int64           MaxNormal       = -1;
+    TArray<FString> Unknown;
+};
+
+const FOBJTextureMap* FOBJMaterial::FindMap(const CHAR_T* Statement) const
+{
+    for (const FOBJMaterialMap& Map : Maps)
+    {
+        if (Map.Statement == Statement)
+        {
+            return &Map.Map;
+        }
+    }
+
+    return nullptr;
+}
+
+// Reads an MTL file's statements into its materials
+class FOBJMaterialReader
+{
+public:
+    FOBJMaterialReader(TArray<FOBJMaterial>& InMaterials, TArray<FString>& InWarnings)
+        : Materials(InMaterials)
+        , Warnings(InWarnings)
+    {
+    }
+
+    bool Read(const ANSICHAR* Text, int64 Size, FString& OutError)
+    {
+        FOBJLineReader Lines(Text, Size);
+        const ANSICHAR* Begin = nullptr;
+        const ANSICHAR* End   = nullptr;
+        int32 NumBeforeFirst = 0;
+        while (Lines.Next(Begin, End))
+        {
+            FOBJStatement   Statement(Begin, End);
+            const ANSICHAR* Keyword    = nullptr;
+            const ANSICHAR* KeywordEnd = nullptr;
+            if (!Statement.NextToken(Keyword, KeywordEnd))
+            {
+                continue;
+            }
+
+            if (EqualsLowerCase(Keyword, KeywordEnd, "newmtl"))
+            {
+                const ANSICHAR* NameBegin = nullptr;
+                const ANSICHAR* NameEnd   = nullptr;
+                Statement.Rest(NameBegin, NameEnd);
+                Materials.Emplace().Name = MakeString(NameBegin, NameEnd);
+                continue;
+            }
+
+            if (Materials.IsEmpty())
+            {
+                ++NumBeforeFirst;
+                continue;
+            }
+
+            FString Error;
+            if (!ReadStatement(Materials.Last(), Statement, Keyword, KeywordEnd, Error))
+            {
+                OutError = FString::Printf(TEXT("line %d: %s"), Lines.GetLineNumber(), *Error);
+                return false;
+            }
+        }
+
+        if (NumBeforeFirst > 0)
+        {
+            Warnings.Add(FString::Printf(TEXT("%d statements come before the first newmtl, so they belong to no material and are left out"), NumBeforeFirst));
+        }
+
+        if (!Unknown.IsEmpty())
+        {
+            FString List;
+            for (int32 Index = 0; Index < Unknown.Size(); ++Index)
+            {
+                List += FString::Printf(TEXT("%s%s"), Index > 0 ? TEXT(", ") : TEXT(""), *Unknown[Index]);
+            }
+
+            Warnings.Add(FString::Printf(TEXT("statements that aren't MTL's are left out: %s"), *List));
+        }
+
+        return true;
+    }
+
+private:
+    // A colour as r g b, g and b being r where they're left out, or as xyz x y z in CIE XYZ; a spectral curve isn't read
+    bool ReadColor(FOBJStatement& Statement, const FString& Name, TOptional<FOBJColor>& OutColor, FString& OutError)
+    {
+        const ANSICHAR* Begin = nullptr;
+        const ANSICHAR* End   = nullptr;
+        double          Values[3] = {};
+        if (Statement.NextNumber(Values[0]))
+        {
+            const bool bGreen = Statement.NextNumber(Values[1]);
+            const bool bBlue  = bGreen && Statement.NextNumber(Values[2]);
+            if (bGreen != bBlue || !Statement.IsDone())
+            {
+                OutError = FString::Printf(TEXT("'%s' needs one or three numbers"), *Name);
+                return false;
+            }
+
+            OutColor.Emplace(FOBJColor{ Values[0], bGreen ? Values[1] : Values[0], bBlue ? Values[2] : Values[0] });
+            return true;
+        }
+
+        if (!Statement.NextToken(Begin, End))
+        {
+            OutError = FString::Printf(TEXT("'%s' needs a colour"), *Name);
+            return false;
+        }
+
+        if (EqualsLowerCase(Begin, End, "spectral"))
+        {
+            Warnings.AddUnique(FString::Printf(TEXT("'%s spectral' gives a colour by a spectral curve, which isn't read"), *Name));
+            return true;
+        }
+
+        if (EqualsLowerCase(Begin, End, "xyz") && Statement.NextNumber(Values[0]))
+        {
+            const bool bY = Statement.NextNumber(Values[1]);
+            const bool bZ = bY && Statement.NextNumber(Values[2]);
+            if (bY != bZ || !Statement.IsDone())
+            {
+                OutError = FString::Printf(TEXT("'%s xyz' needs one or three numbers"), *Name);
+                return false;
+            }
+
+            const double XYZ[3] = { Values[0], bY ? Values[1] : Values[0], bZ ? Values[2] : Values[0] };
+            FOBJColor    Color;
+            Color.Red   = XYZToRGB[0][0] * XYZ[0] + XYZToRGB[0][1] * XYZ[1] + XYZToRGB[0][2] * XYZ[2];
+            Color.Green = XYZToRGB[1][0] * XYZ[0] + XYZToRGB[1][1] * XYZ[1] + XYZToRGB[1][2] * XYZ[2];
+            Color.Blue  = XYZToRGB[2][0] * XYZ[0] + XYZToRGB[2][1] * XYZ[1] + XYZToRGB[2][2] * XYZ[2];
+            OutColor.Emplace(Color);
+            return true;
+        }
+
+        OutError = FString::Printf(TEXT("'%s %s' isn't a colour"), *Name, *MakeString(Begin, End));
+        return false;
+    }
+
+    bool ReadNumber(FOBJStatement& Statement, const FString& Name, TOptional<double>& OutValue, FString& OutError)
+    {
+        double Value = 0.0;
+        if (!Statement.NextNumber(Value) || !Statement.IsDone())
+        {
+            OutError = FString::Printf(TEXT("'%s' needs a number"), *Name);
+            return false;
+        }
+
+        OutValue.Emplace(Value);
+        return true;
+    }
+
+    // Up to Count numbers into Values, keeping the defaults of those left out
+    static void ReadNumbers(FOBJStatement& Statement, double* Values, int32 Count)
+    {
+        for (int32 Index = 0; Index < Count && Statement.NextNumber(Values[Index]); ++Index)
+        {
+        }
+    }
+
+    // A map's options, each a - and its name followed by its values, then its file, the rest of the statement
+    bool ReadMap(FOBJStatement& Statement, const FString& Name, FOBJTextureMap& OutMap, FString& OutError)
+    {
+        for (;;)
+        {
+            FOBJStatement   Saved = Statement;
+            const ANSICHAR* Begin = nullptr;
+            const ANSICHAR* End   = nullptr;
+            if (!Statement.NextToken(Begin, End))
+            {
+                OutError = FString::Printf(TEXT("'%s' names no file"), *Name);
+                return false;
+            }
+
+            const auto IsOption = [&](const ANSICHAR* Option) { return EqualsLowerCase(Begin, End, Option); };
+            const auto ReadSwitch = [&](bool& OutValue)
+            {
+                const ANSICHAR* ValueBegin = nullptr;
+                const ANSICHAR* ValueEnd   = nullptr;
+                if (Statement.NextToken(ValueBegin, ValueEnd))
+                {
+                    OutValue = !EqualsLowerCase(ValueBegin, ValueEnd, "off");
+                }
+            };
+
+            if (IsOption("-blendu"))
+            {
+                ReadSwitch(OutMap.bBlendU);
+            }
+            else if (IsOption("-blendv"))
+            {
+                ReadSwitch(OutMap.bBlendV);
+            }
+            else if (IsOption("-cc"))
+            {
+                ReadSwitch(OutMap.bColorCorrection);
+            }
+            else if (IsOption("-clamp"))
+            {
+                ReadSwitch(OutMap.bClamp);
+            }
+            else if (IsOption("-bm"))
+            {
+                ReadNumbers(Statement, &OutMap.BumpMultiplier, 1);
+            }
+            else if (IsOption("-boost"))
+            {
+                ReadNumbers(Statement, &OutMap.Boost, 1);
+            }
+            else if (IsOption("-mm"))
+            {
+                double Values[2] = { OutMap.Base, OutMap.Gain };
+                ReadNumbers(Statement, Values, 2);
+                OutMap.Base = Values[0];
+                OutMap.Gain = Values[1];
+            }
+            else if (IsOption("-o"))
+            {
+                ReadNumbers(Statement, OutMap.Offset, 3);
+            }
+            else if (IsOption("-s"))
+            {
+                ReadNumbers(Statement, OutMap.Scale, 3);
+            }
+            else if (IsOption("-t"))
+            {
+                ReadNumbers(Statement, OutMap.Turbulence, 3);
+            }
+            else if (IsOption("-texres"))
+            {
+                double Resolution = 0.0;
+                ReadNumbers(Statement, &Resolution, 1);
+                OutMap.Resolution = static_cast<int32>(Resolution);
+            }
+            else if (IsOption("-imfchan") || IsOption("-type") || IsOption("-colorspace"))
+            {
+                const ANSICHAR* ValueBegin = nullptr;
+                const ANSICHAR* ValueEnd   = nullptr;
+                if (Statement.NextToken(ValueBegin, ValueEnd))
+                {
+                    const FString Value = MakeString(ValueBegin, ValueEnd);
+                    if (IsOption("-imfchan"))
+                    {
+                        OutMap.Channel = Value.Length() == 1 ? Value[0] : 0;
+                    }
+                    else if (IsOption("-type"))
+                    {
+                        OutMap.Type = Value;
+                    }
+                    else
+                    {
+                        OutMap.ColorSpace = Value;
+                    }
+                }
+            }
+            else
+            {
+                // Not an option, so the file starts here, though its name starts with a -
+                Statement = Saved;
+                Statement.Rest(Begin, End);
+                OutMap.Path = MakeString(Begin, End);
+                return true;
+            }
+        }
+    }
+
+    bool ReadStatement(FOBJMaterial& Material, FOBJStatement& Statement, const ANSICHAR* Keyword, const ANSICHAR* KeywordEnd, FString& OutError)
+    {
+        const FString Name = MakeString(Keyword, KeywordEnd);
+        const auto    Is   = [&](const ANSICHAR* Wanted) { return EqualsLowerCase(Keyword, KeywordEnd, Wanted); };
+        if (Is("ka") || Is("kd") || Is("ks") || Is("ke") || Is("tf") || Is("kt"))
+        {
+            TOptional<FOBJColor>& Color = Is("ka") ? Material.Ambient : Is("kd") ? Material.Diffuse : Is("ks") ? Material.Specular : Is("ke") ? Material.Emissive
+                                        : Material.TransmissionFilter;
+            return ReadColor(Statement, Name, Color, OutError);
+        }
+
+        if (Is("d"))
+        {
+            // d -halo factor
+            FOBJStatement   Saved = Statement;
+            const ANSICHAR* Begin = nullptr;
+            const ANSICHAR* End   = nullptr;
+            if (Statement.NextToken(Begin, End) && EqualsLowerCase(Begin, End, "-halo"))
+            {
+                Material.bDissolveHalo = true;
+            }
+            else
+            {
+                Statement = Saved;
+            }
+
+            return ReadNumber(Statement, Name, Material.Dissolve, OutError);
+        }
+
+        if (Is("illum"))
+        {
+            TOptional<double> Model;
+            if (!ReadNumber(Statement, Name, Model, OutError))
+            {
+                return false;
+            }
+
+            Material.Illumination.Emplace(static_cast<int32>(Model.GetValue()));
+            return true;
+        }
+
+        struct FScalar
+        {
+            const ANSICHAR*    Keyword;
+            TOptional<double>* Value;
+        };
+
+        const FScalar Scalars[] =
+        {
+            { "ns", &Material.SpecularExponent }, { "sharpness", &Material.Sharpness }, { "ni", &Material.IndexOfRefraction }, { "tr", &Material.Transparency },
+            { "pr", &Material.Roughness }, { "pm", &Material.Metallic }, { "ps", &Material.Sheen }, { "pc", &Material.ClearcoatThickness },
+            { "pcr", &Material.ClearcoatRoughness }, { "aniso", &Material.Anisotropy }, { "anisor", &Material.AnisotropyRotation },
+        };
+
+        for (const FScalar& Scalar : Scalars)
+        {
+            if (Is(Scalar.Keyword))
+            {
+                return ReadNumber(Statement, Name, *Scalar.Value, OutError);
+            }
+        }
+
+        // map_bump, map_disp, map_decal and map_refl are their statements without map_; norm is the PBR extension's normal map
+        if (Is("bump") || Is("disp") || Is("decal") || Is("refl") || Is("norm") || (KeywordEnd - Keyword > 4 && EqualsLowerCase(Keyword, Keyword + 4, "map_")))
+        {
+            FOBJMaterialMap& Map = Material.Maps.Emplace();
+            Map.Statement = Name.ToLower();
+            for (const CHAR_T* Alias : { TEXT("bump"), TEXT("disp"), TEXT("decal"), TEXT("refl") })
+            {
+                if (Map.Statement == FString(TEXT("map_")) + Alias)
+                {
+                    Map.Statement = Alias;
+                }
+            }
+
+            if (!ReadMap(Statement, Name, Map.Map, OutError))
+            {
+                Material.Maps.Pop();
+                return false;
+            }
+
+            return true;
+        }
+
+        if (!Unknown.Contains(Name))
+        {
+            Unknown.Add(Name);
+        }
+
+        return true;
+    }
+
+    TArray<FOBJMaterial>& Materials;
+    TArray<FString>&      Warnings;
+    TArray<FString>       Unknown;
+};
+
+bool OBJ::Read(const ANSICHAR* Text, int64 Size, FOBJModel& OutModel, FString& OutError)
+{
+    TRACE_SCOPE(TEXT("OBJ: read"));
+    OutModel = FOBJModel();
+    FOBJModelReader Reader(OutModel);
+    return Reader.Read(Text, Size, OutError);
+}
+
+bool OBJ::ReadMaterials(const ANSICHAR* Text, int64 Size, TArray<FOBJMaterial>& OutMaterials, TArray<FString>& OutWarnings, FString& OutError)
+{
+    TRACE_SCOPE(TEXT("OBJ: read materials"));
+    OutMaterials.Clear();
+    FOBJMaterialReader Reader(OutMaterials, OutWarnings);
+    return Reader.Read(Text, Size, OutError);
+}
+
+void OBJ::SplitLibraries(const FString& Statement, TArray<FString>& OutFiles)
+{
+    OutFiles.Clear();
+    FString Current;
+    for (int32 Index = 0; Index < Statement.Length(); ++Index)
+    {
+        const CHAR_T Character = Statement[Index];
+        if (Character == '\\' && Index + 1 < Statement.Length() && (Statement[Index + 1] == ' ' || Statement[Index + 1] == '\t'))
+        {
+            Current += Statement[++Index];
+        }
+        else if (Character == ' ' || Character == '\t')
+        {
+            if (!Current.IsEmpty())
+            {
+                OutFiles.Add(::Move(Current));
+                Current = FString();
+            }
+        }
+        else
+        {
+            Current += Character;
+        }
+    }
+
+    if (!Current.IsEmpty())
+    {
+        OutFiles.Add(::Move(Current));
+    }
+}
