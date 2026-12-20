@@ -63,8 +63,8 @@ static void WriteStaged(FStagedWrite& Write)
     }
 }
 
-// The assets being written ahead, oldest first, each written on a worker after the one before it so the files go to disk in turn, while the
-// factory makes the next; at most the budget of their payloads waits at once. Every write is waited for when it goes away
+// The assets being written ahead, oldest first, each on a worker of its own while the factory makes the next; at most the budget of their
+// payloads waits at once. Each goes to its staged name, so the order they finish in doesn't matter. Every write is waited for when it goes away
 class FStagedWrites : public FNonCopyable
 {
 public:
@@ -93,17 +93,11 @@ public:
             return;
         }
 
-        TArray<FTaskHandle> Before;
-        if (!Pendings.IsEmpty())
-        {
-            Before.Add(Pendings.Last().Task);
-        }
-
         FPending& Pending = Pendings.Emplace();
         Pending.Write  = Write;
         Pending.Bytes  = Bytes;
         PendingBytes  += Bytes;
-        Pending.Task   = Tasks::Launch(TEXT("Import: write ahead"), [Write]() { WriteStaged(*Write); }, ENamedThread::AnyThread, ETaskPriority::Normal, Before);
+        Pending.Task   = Tasks::Launch(TEXT("Import: write ahead"), [Write]() { WriteStaged(*Write); });
     }
 
     // Wait for every write, giving the first that failed's reason, or nothing

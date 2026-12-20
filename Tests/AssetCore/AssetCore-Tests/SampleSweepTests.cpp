@@ -583,8 +583,8 @@ bool SampleSweep_Test()
                 }
             }
 
-            // A long or large import also gets its trace, which chrome://tracing and Perfetto open
-            if (Record.Seconds > 30.0 || Record.PeakBytes > (4ull << 30))
+            // A long or large import also gets its trace, which chrome://tracing and Perfetto open, and every one does when DXR_SAMPLE_TRACE is set
+            if (Record.Seconds > 30.0 || Record.PeakBytes > (4ull << 30) || !GetSweepVariable(TEXT("DXR_SAMPLE_TRACE")).IsEmpty())
             {
                 const FString Trace = File::GetDirectoryOf(ReportPath) + FString::Printf(TEXT("/Traces/%03d_%s.json"), Records.Size(), *File::ExtractFilenameWithoutExtension(Path));
                 TEST_EXPECT(WriteSweepTrace(Trace, Sampler));

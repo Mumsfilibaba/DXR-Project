@@ -163,16 +163,21 @@ bool TextureAssets::Write(const FTextureAssetData& Texture, TArray<uint8>& OutPa
         return false;
     }
 
-    OutPayload.Reset(static_cast<int32>(Offset), 0);
+    OutPayload.ResizeUninitialized(static_cast<int32>(Offset));
+    uint8* Payload = OutPayload.Data();
+    Memory::Memcpy(Payload, &Header, sizeof(Header));
+    Memory::Memcpy(Payload + sizeof(Header), Entries.Data(), NumMips * sizeof(FTexturePayloadMip));
 
-    Memory::Memcpy(OutPayload.Data(), &Header, sizeof(Header));
-    Memory::Memcpy(OutPayload.Data() + sizeof(Header), Entries.Data(), NumMips * sizeof(FTexturePayloadMip));
-
+    // Only the padding before each mip and after the last is zeroed, rather than the whole payload the mips then cover
+    uint64 Written = sizeof(Header) + NumMips * sizeof(FTexturePayloadMip);
     for (int32 Index = 0; Index < NumMips; ++Index)
     {
-        Memory::Memcpy(OutPayload.Data() + Entries[Index].Offset, Texture.Mips[Index].Data.Data(), Entries[Index].Size);
+        Memory::Memzero(Payload + Written, Entries[Index].Offset - Written);
+        Memory::Memcpy(Payload + Entries[Index].Offset, Texture.Mips[Index].Data.Data(), Entries[Index].Size);
+        Written = Entries[Index].Offset + Entries[Index].Size;
     }
 
+    Memory::Memzero(Payload + Written, Offset - Written);
     return true;
 }
 

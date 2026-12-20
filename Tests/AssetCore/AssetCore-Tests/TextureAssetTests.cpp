@@ -990,6 +990,83 @@ bool TextureAsset_Test()
         TEST_EXPECT(Jobs[2].Error.Contains(TEXT("Couldn't read")) && Jobs[2].Error.Contains(TEXT("Missing.png")));
     }
 
+    TEST_SECTION(TEXT("A colour mip averages in linear light, alpha as it is, and a mask's all as they are"));
+    {
+        // Each channel 32, 96, 160 and 224 across the texels, whose average in linear light is far from their stored average (0 and 255
+        // wouldn't do: the sRGB curve leaves them as they are)
+        const TArray<uint8> Pixels = { 32, 224, 96, 160, 224, 32, 160, 96, 96, 160, 32, 224, 160, 96, 224, 32 };
+        TEST_EXPECT(WritePng(Sources + TEXT("/Halves.png"), 2, 2, Pixels));
+
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        const auto           GetMipTexel = [&Texture](int32 Mip, int32 Channel) { return Texture.Mips.Size() > Mip ? int32(Texture.Mips[Mip].Data[Channel]) : -1; };
+        const auto           Expected    = [&Pixels](int32 Channel, bool bSRGB)
+        {
+            double Sum = 0.0;
+            for (int32 Texel = 0; Texel < 4; ++Texel)
+            {
+                const double Value = Pixels[Texel * 4 + Channel] / 255.0;
+                Sum += bSRGB && Channel < 3 ? DecodeSRGB(Value) : Value;
+            }
+
+            const double Average = Sum / 4.0;
+            return static_cast<int32>((bSRGB && Channel < 3 ? EncodeSRGB(Average) : Average) * 255.0 + 0.5);
+        };
+
+        bool bColor = BuildOne(Factory, Sources + TEXT("/Halves.png"), MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color"))), Texture) && Texture.bSRGB;
+        for (int32 Channel = 0; bColor && Channel < 4; ++Channel)
+        {
+            bColor = GetMipTexel(1, Channel) == Expected(Channel, true);
+        }
+
+        bool bMask = BuildOne(Factory, Sources + TEXT("/Halves.png"), MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Mask"))), Texture) && !Texture.bSRGB;
+        for (int32 Channel = 0; bMask && Channel < 4; ++Channel)
+        {
+            bMask = GetMipTexel(1, Channel) == Expected(Channel, false);
+        }
+
+        TEST_EXPECT(bColor);
+        TEST_EXPECT(bMask);
+    }
+
+    TEST_SECTION(TEXT("A payload's padding between mips and after the last is zero, so the same mips always give the same bytes"));
+    {
+        FTextureAssetData Odd;
+        Odd.Format = ETextureFormat::R8G8B8A8_UNorm;
+        Odd.Usage  = ETextureUsage::Color;
+        FTextureMip& Top = Odd.Mips.Emplace();
+        Top.Width  = 3;
+        Top.Height = 3;
+        Top.Data.Reset(36, uint8(7));
+        FTextureMip& Bottom = Odd.Mips.Emplace();
+        Bottom.Width  = 1;
+        Bottom.Height = 1;
+        Bottom.Data.Reset(4, uint8(9));
+
+        TArray<uint8> Payload;
+        FString       Error;
+        bool          bZero = TextureAssets::Write(Odd, Payload, Error);
+        uint64        End   = 16 + 2 * 24;
+        for (int32 Mip = 0; bZero && Mip < 2; ++Mip)
+        {
+            uint64 Offset = 0;
+            Memory::Memcpy(&Offset, Payload.Data() + 16 + Mip * 24 + 8, sizeof(Offset));
+            for (uint64 Byte = End; bZero && Byte < Offset; ++Byte)
+            {
+                bZero = Payload[static_cast<int32>(Byte)] == 0;
+            }
+
+            End = Offset + Odd.Mips[Mip].Data.Size();
+        }
+
+        for (uint64 Byte = End; bZero && Byte < uint64(Payload.Size()); ++Byte)
+        {
+            bZero = Payload[static_cast<int32>(Byte)] == 0;
+        }
+
+        TEST_EXPECT(bZero && uint64(Payload.Size()) > End);
+    }
+
     TEST_SECTION(TEXT("A texture payload is read back only when every mip has the size its format gives"));
     {
         FTextureAssetData Texture;

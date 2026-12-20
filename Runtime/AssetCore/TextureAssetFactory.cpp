@@ -10,6 +10,7 @@
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Tasks/ParallelFor.h"
 #include "Core/Tasks/Tasks.h"
+#include "Core/Templates/Utility/BitCast.h"
 #include "SourceFormats/DDS.h"
 #include "SourceFormats/OpenEXR.h"
 #include "SourceFormats/Radiance.h"
@@ -50,6 +51,9 @@ static constexpr float MaxHalfValue = 65504.0f;
 
 // How many uncompressed bytes of textures may be built ahead of the one being compressed, judged by the largest built so far
 static constexpr int64 TextureBuildAheadBudget = int64(1) << 30;
+
+// How many builds each worker may have ahead of the texture being written, so a slow one at the head doesn't leave the rest idle
+static constexpr int32 MaxBuildsAheadPerWorker = 3;
 
 // One level of the mip chain while it is built: RGBA bytes, or RGBA floats for HDR
 struct FImageLevel
@@ -96,6 +100,53 @@ static uint8 ToByte(float Value)
 {
     return static_cast<uint8>(Math::Clamp(Value, 0.0f, 1.0f) * 255.0f + 0.5f);
 }
+
+// The smallest value at which ToByte(LinearToSRGB(Value)) reaches each byte, worked out once from those functions themselves
+class FLinearToSRGBTable
+{
+public:
+    FLinearToSRGBTable()
+    {
+        Thresholds[0] = 0.0f;
+        for (int32 Byte = 1; Byte < 256; ++Byte)
+        {
+            uint32 Low  = 0;
+            uint32 High = BitCast<uint32>(1.0f);
+            while (Low < High)
+            {
+                const uint32 Middle = Low + (High - Low) / 2;
+                if (ToByte(LinearToSRGB(BitCast<float>(Middle))) >= Byte)
+                {
+                    High = Middle;
+                }
+                else
+                {
+                    Low = Middle + 1;
+                }
+            }
+
+            Thresholds[Byte] = BitCast<float>(Low);
+        }
+    }
+
+    // ToByte(LinearToSRGB(Value)) without a powf: the bytes whose thresholds Value reaches, searched a bit at a time
+    uint8 Encode(float Value) const
+    {
+        int32 Byte = 0;
+        for (int32 Step = 128; Step > 0; Step >>= 1)
+        {
+            if (Thresholds[Byte + Step] <= Value)
+            {
+                Byte += Step;
+            }
+        }
+
+        return static_cast<uint8>(Byte);
+    }
+
+private:
+    float Thresholds[256];
+};
 
 // Float RGBA from an HDR source as bytes: colour through the sRGB curve when the texture is sRGB, alpha and linear colour as they are
 static void ColorsToPixels(const TArray<float>& Colors, bool bSRGB, TArray<uint8>& OutPixels)
@@ -706,6 +757,22 @@ static void RebuildNormalZ(FImageLevel& InOutLevel)
     }
 }
 
+// A byte as the value the mips average it as: over 255, or in linear light by the sRGB table
+struct FDownsampleTables
+{
+    FDownsampleTables()
+    {
+        for (int32 Index = 0; Index < 256; ++Index)
+        {
+            Linear[Index] = static_cast<float>(Index) / 255.0f;
+            SRGB[Index]   = SRGBToLinear(static_cast<uint8>(Index));
+        }
+    }
+
+    float Linear[256];
+    float SRGB[256];
+};
+
 static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, bool bSRGB, FImageLevel& OutLevel)
 {
     TRACE_SCOPE(TEXT("Texture: mip"));
@@ -764,6 +831,52 @@ static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, boo
                     const float Average = Sum[Channel] * 0.25f;
                     Destination[Channel] = ToByte(bSRGB ? LinearToSRGB(Average) : Average);
                 }
+            }
+
+            Destination[3] = ToByte(Sum[3] * 0.25f);
+        }
+    }
+}
+
+// A colour or mask mip from the level above, as DownsamplePixels makes it but with lookups rather than a division and powf per channel
+static void DownsampleColorPixels(const FImageLevel& Source, bool bSRGB, FImageLevel& OutLevel)
+{
+    TRACE_SCOPE(TEXT("Texture: mip"));
+    static const FDownsampleTables  Tables;
+    static const FLinearToSRGBTable EncodeTable;
+
+    OutLevel.Width  = Math::Max(Source.Width / 2, 1);
+    OutLevel.Height = Math::Max(Source.Height / 2, 1);
+    OutLevel.Pixels.ResizeUninitialized(OutLevel.Width * OutLevel.Height * 4);
+
+    const float* Colors = bSRGB ? Tables.SRGB : Tables.Linear;
+    for (int32 Y = 0; Y < OutLevel.Height; ++Y)
+    {
+        const uint8* Rows[2] = { Source.Pixels.Data() + int64(Math::Min(Y * 2, Source.Height - 1)) * Source.Width * 4,
+                                 Source.Pixels.Data() + int64(Math::Min(Y * 2 + 1, Source.Height - 1)) * Source.Width * 4 };
+
+        uint8* Destination = OutLevel.Pixels.Data() + int64(Y) * OutLevel.Width * 4;
+        for (int32 X = 0; X < OutLevel.Width; ++X, Destination += 4)
+        {
+            const int32 Columns[2] = { Math::Min(X * 2, Source.Width - 1) * 4, Math::Min(X * 2 + 1, Source.Width - 1) * 4 };
+
+            float Sum[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+            for (const uint8* Row : Rows)
+            {
+                for (int32 Column : Columns)
+                {
+                    const uint8* Texel = Row + Column;
+                    Sum[0] += Colors[Texel[0]];
+                    Sum[1] += Colors[Texel[1]];
+                    Sum[2] += Colors[Texel[2]];
+                    Sum[3] += Tables.Linear[Texel[3]];
+                }
+            }
+
+            for (int32 Channel = 0; Channel < 3; ++Channel)
+            {
+                const float Average = Sum[Channel] * 0.25f;
+                Destination[Channel] = bSRGB ? EncodeTable.Encode(Average) : ToByte(Average);
             }
 
             Destination[3] = ToByte(Sum[3] * 0.25f);
@@ -926,6 +1039,7 @@ static void ResizeLevel(const FImageLevel& Source, int32 Width, int32 Height, ET
     FImageLevel Linear;
     ResampleRows(Source.Width, Source.Height, Width, Height, GetRow, Linear);
 
+    static const FLinearToSRGBTable EncodeTable;
     OutLevel.Width  = Width;
     OutLevel.Height = Height;
     OutLevel.Colors.Clear();
@@ -947,7 +1061,7 @@ static void ResizeLevel(const FImageLevel& Source, int32 Width, int32 Height, ET
         {
             for (int32 Channel = 0; Channel < 3; ++Channel)
             {
-                Destination[Channel] = ToByte(bSRGB ? LinearToSRGB(Color[Channel]) : Color[Channel]);
+                Destination[Channel] = bSRGB ? EncodeTable.Encode(Color[Channel]) : ToByte(Color[Channel]);
             }
         }
 
@@ -995,13 +1109,20 @@ static void DecodeRadiance(const FRadianceImage& Image, bool bFloat, bool bSRGB,
     }
 }
 
-static void ConvertLevel(const FImageLevel& Level, ETextureFormat Format, FTextureMip& OutMip)
+// A level as a mip of Format; RGBA bytes are already that, so they're moved rather than copied
+static void ConvertLevel(FImageLevel& Level, ETextureFormat Format, FTextureMip& OutMip)
 {
     TRACE_SCOPE(TEXT("Texture: convert level"));
     const int32 NumTexels = Level.Width * Level.Height;
 
     OutMip.Width  = Level.Width;
     OutMip.Height = Level.Height;
+    if (Format == ETextureFormat::R8G8B8A8_UNorm)
+    {
+        OutMip.Data = ::Move(Level.Pixels);
+        return;
+    }
+
     OutMip.Data.ResizeUninitialized(static_cast<int32>(TextureAssets::GetMipSize(Format, Level.Width, Level.Height)));
 
     if (Format == ETextureFormat::R8_UNorm)
@@ -1011,17 +1132,13 @@ static void ConvertLevel(const FImageLevel& Level, ETextureFormat Format, FTextu
             OutMip.Data[Index] = Level.Pixels[Index * 4];
         }
     }
-    else if (Format == ETextureFormat::R16G16B16A16_Float)
+    else
     {
         uint16* Halves = reinterpret_cast<uint16*>(OutMip.Data.Data());
         for (int32 Index = 0; Index < NumTexels * 4; ++Index)
         {
             Halves[Index] = FFloat16(Math::Clamp(Level.Colors[Index], 0.0f, MaxHalfValue)).Encoded;
         }
-    }
-    else
-    {
-        Memory::Memcpy(OutMip.Data.Data(), Level.Pixels.Data(), NumTexels * 4);
     }
 }
 
@@ -1425,9 +1542,13 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
             {
                 DownsampleColors(Levels.Last(), Level);
             }
-            else
+            else if (Settings.Usage == ETextureUsage::Normal)
             {
                 DownsamplePixels(Levels.Last(), Settings.Usage, Settings.bSRGB, Level);
+            }
+            else
+            {
+                DownsampleColorPixels(Levels.Last(), Settings.bSRGB, Level);
             }
 
             Levels.Add(::Move(Level));
@@ -1520,6 +1641,19 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
 
     Job.UsedSettings = FTextureAssetFactory::WriteSettings(Settings);
     return true;
+}
+
+// A built texture written into its job's payload and freed; false, naming the source, when it can't be
+static bool WritePayload(FTextureBuildJob& Job, FTextureAssetData& Texture)
+{
+    const bool bWritten = TextureAssets::Write(Texture, Job.Data, Job.Error);
+    if (!bWritten)
+    {
+        Job.Error = FString::Printf(TEXT("'%s' can't be written: %s"), *Job.SourcePath, *Job.Error);
+    }
+
+    Texture.Mips.Clear(true);
+    return bWritten;
 }
 
 ETextureUsage FTextureAssetFactory::GuessUsage(const FString& SourcePath, int32 NumChannels, bool bHDR)
@@ -1712,8 +1846,11 @@ bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs, TFuncti
     TArray<bool> Succeeded;
     Succeeded.Reset(Jobs.Size(), false);
 
-    // Textures are built on workers ahead of the one being compressed and written, in order, each freed once written: at most a worker's
-    // worth ahead, and as many as fit TextureBuildAheadBudget at the size of the largest built so far
+    TArray<int64> BuiltSizes;
+    BuiltSizes.Reset(Jobs.Size(), 0);
+
+    // Textures are built on workers ahead of the one being compressed and written, in order, each freed once written: as many as fit
+    // TextureBuildAheadBudget at the size of the largest built so far, up to MaxBuildsAheadPerWorker a worker
     const bool          bCanCompress = Compressor.IsValid();
     const int32         NumWorkers   = FTaskGraph::IsInitialized() ? Math::Max(FTaskGraph::Get().GetNumAnyThreadWorkers(), 1) : 1;
     TArray<FTaskHandle> Builds;
@@ -1722,14 +1859,24 @@ bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs, TFuncti
     int64 LargestBuilt = 0;
     const auto LaunchBuilds = [&](int32 Consumed)
     {
-        const int32 Ahead = LargestBuilt > 0 ? static_cast<int32>(Math::Clamp<int64>(TextureBuildAheadBudget / LargestBuilt, 1, NumWorkers)) : NumWorkers;
+        const int32 Ahead = LargestBuilt > 0 ? static_cast<int32>(Math::Clamp<int64>(TextureBuildAheadBudget / LargestBuilt, 1, NumWorkers * MaxBuildsAheadPerWorker)) : NumWorkers;
         while (NextBuild < Jobs.Size() && NextBuild < Consumed + Ahead)
         {
             const int32 Index = NextBuild++;
-            const auto  Build = [&Jobs, &Succeeded, &Textures, &Compress, bCanCompress, Index]()
+            const auto  Build = [&Jobs, &Succeeded, &Textures, &Compress, &BuiltSizes, bCanCompress, Index]()
             {
                 Jobs[Index].Error.Clear();
                 Succeeded[Index] = BuildTexture(Jobs[Index], bCanCompress, Textures[Index], Compress[Index]);
+                for (const FTextureMip& Mip : Textures[Index].Mips)
+                {
+                    BuiltSizes[Index] += Mip.Data.Size();
+                }
+
+                // One that won't be compressed is written into its payload here rather than in turn on the importing thread
+                if (Succeeded[Index] && !Compress[Index])
+                {
+                    Succeeded[Index] = WritePayload(Jobs[Index], Textures[Index]);
+                }
             };
 
             if (FTaskGraph::IsInitialized())
@@ -1751,13 +1898,7 @@ bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs, TFuncti
 
         FTextureBuildJob&  Job     = Jobs[Index];
         FTextureAssetData& Texture = Textures[Index];
-        int64              Built   = 0;
-        for (const FTextureMip& Mip : Texture.Mips)
-        {
-            Built += Mip.Data.Size();
-        }
-
-        LargestBuilt = Math::Max(LargestBuilt, Built);
+        LargestBuilt = Math::Max(LargestBuilt, BuiltSizes[Index]);
 
         if (Succeeded[Index] && Compress[Index])
         {
@@ -1777,8 +1918,9 @@ bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs, TFuncti
             }
             else
             {
-                Texture.Format = Format;
-                Texture.Mips   = ::Move(Blocks);
+                Texture.Format   = Format;
+                Texture.Mips     = ::Move(Blocks);
+                Succeeded[Index] = WritePayload(Job, Texture);
             }
         }
 
@@ -1786,19 +1928,8 @@ bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs, TFuncti
         {
             Job.Thumbnail.Clear();
             Job.UsedSettings.Reset();
-            bAllSucceeded = false;
-        }
-        else if (!TextureAssets::Write(Texture, Job.Data, Job.Error))
-        {
-            Job.Error = FString::Printf(TEXT("'%s' can't be written: %s"), *Job.SourcePath, *Job.Error);
-            Job.Thumbnail.Clear();
-            Job.UsedSettings.Reset();
             Texture.Mips.Clear(true);
             bAllSucceeded = false;
-        }
-        else
-        {
-            Texture.Mips.Clear(true);
         }
 
         if (OnFinished)

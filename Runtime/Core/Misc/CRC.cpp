@@ -1,11 +1,57 @@
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/CRC.h"
+#include "Core/Tasks/ParallelFor.h"
+
+static constexpr uint32 Polynomial = 0xEDB88320;
+
+// A source smaller than this is summed on the calling thread, and a larger one in blocks of ParallelBlockSize
+static constexpr uint64 MinParallelSize   = uint64(16) << 20;
+static constexpr uint64 ParallelBlockSize = uint64(4) << 20;
+
+// Polynomials modulo CRC-32's, bit-reflected as its sums are: A times B
+static constexpr uint32 MultiplyModulo(uint32 A, uint32 B)
+{
+    uint32 Mask    = 1u << 31;
+    uint32 Product = 0;
+    for (;;)
+    {
+        if (A & Mask)
+        {
+            Product ^= B;
+            if ((A & (Mask - 1)) == 0)
+            {
+                break;
+            }
+        }
+
+        Mask >>= 1;
+        B = (B & 1) ? (B >> 1) ^ Polynomial : B >> 1;
+    }
+
+    return Product;
+}
+
+// x to the power of 2^N modulo the polynomial, for every N a shift can need
+struct FCRC32PowerTable
+{
+    constexpr FCRC32PowerTable()
+    {
+        uint32 Power = 1u << 30;
+        Powers[0] = Power;
+        for (int32 Index = 1; Index < 32; ++Index)
+        {
+            Power         = MultiplyModulo(Power, Power);
+            Powers[Index] = Power;
+        }
+    }
+
+    uint32 Powers[32] = {};
+};
 
 struct FCRC32Table
 {
     constexpr FCRC32Table()
     {
-        constexpr uint32 Polynomial = 0xEDB88320;
         for (uint32 Index = 0; Index < 256; Index++)
         {
             uint32 CRC = Index;
@@ -55,4 +101,48 @@ uint32 CRC32::Generate(const void* Source, uint64 SourceSize, uint32 Previous)
     }
 
     return ~Result;
+}
+
+uint32 CRC32::GenerateParallel(const void* Source, uint64 SourceSize)
+{
+    if (SourceSize < MinParallelSize || !FTaskGraph::IsInitialized())
+    {
+        return Generate(Source, SourceSize);
+    }
+
+    const uint8*  Data      = reinterpret_cast<const uint8*>(Source);
+    const int32   NumBlocks = static_cast<int32>((SourceSize + ParallelBlockSize - 1) / ParallelBlockSize);
+    TArray<uint32> Blocks;
+    Blocks.ResizeUninitialized(NumBlocks);
+    Tasks::ParallelFor(NumBlocks, [&Blocks, Data, SourceSize](int32 Index)
+    {
+        const uint64 Offset = uint64(Index) * ParallelBlockSize;
+        Blocks[Index] = Generate(Data + Offset, Math::Min(ParallelBlockSize, SourceSize - Offset));
+    });
+
+    uint32 Result = Blocks[0];
+    for (int32 Index = 1; Index < NumBlocks; ++Index)
+    {
+        const uint64 Offset = uint64(Index) * ParallelBlockSize;
+        Result = Combine(Result, Blocks[Index], Math::Min(ParallelBlockSize, SourceSize - Offset));
+    }
+
+    return Result;
+}
+
+uint32 CRC32::Combine(uint32 First, uint32 Second, uint64 SecondSize)
+{
+    static constexpr FCRC32PowerTable PowerTable;
+
+    // First shifted past the second block's bits: x^(8 * SecondSize) taken a power of two at a time
+    uint32 Shift = 1u << 31;
+    for (int32 Bit = 3; SecondSize != 0; SecondSize >>= 1, ++Bit)
+    {
+        if (SecondSize & 1)
+        {
+            Shift = MultiplyModulo(PowerTable.Powers[Bit & 31], Shift);
+        }
+    }
+
+    return MultiplyModulo(Shift, First) ^ Second;
 }

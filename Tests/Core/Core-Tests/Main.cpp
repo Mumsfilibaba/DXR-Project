@@ -27,6 +27,7 @@
 #include "ProfilerTests.h"
 #include "FileTests.h"
 #include "GuidTests.h"
+#include "CRCTests.h"
 #include "PlatformProcessTests.h"
 #include "ProjectDescriptorTests.h"
 #include "EngineRegistryTests.h"
@@ -79,6 +80,7 @@ static int32 RunCoreTests()
     RUN_TEST(TEXT("ProfilerGPUTraceSentinel"), ProfilerGPUTraceSentinel_Test());
     RUN_TEST(TEXT("File"), File_Test());
     RUN_TEST(TEXT("Guid"), Guid_Test());
+    RUN_TEST(TEXT("CRC"), CRC_Test());
     RUN_TEST(TEXT("PlatformProcess"), PlatformProcess_Test());
     RUN_TEST(TEXT("ProjectDescriptor"), ProjectDescriptor_Test());
     RUN_TEST(TEXT("EngineDescriptor"), EngineDescriptor_Test());

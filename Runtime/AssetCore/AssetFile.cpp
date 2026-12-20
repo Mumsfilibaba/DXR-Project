@@ -285,7 +285,7 @@ bool FAssetFileWriter::SaveToFile(const FString& Filename, FString& OutError) co
 
         FAssetChunkEntry& Entry = Entries.Emplace();
         Entry.Id     = Ordered[Index]->Id;
-        Entry.CRC    = Ordered[Index]->SourceFile.IsEmpty() ? CRC32::Generate(ChunkData[Index], ChunkSizes[Index]) : 0;
+        Entry.CRC    = Ordered[Index]->SourceFile.IsEmpty() ? CRC32::GenerateParallel(ChunkData[Index], ChunkSizes[Index]) : 0;
         Entry.Offset = Offset;
         Entry.Size   = ChunkSizes[Index];
 
@@ -539,7 +539,7 @@ bool FAssetFileReader::ReadChunk(uint32 Id, void* Destination, uint64 Destinatio
         return false;
     }
 
-    if (CRC32::Generate(Destination, Entry->Size) != Entry->CRC)
+    if (CRC32::GenerateParallel(Destination, Entry->Size) != Entry->CRC)
     {
         OutError = FString::Printf(TEXT("Chunk '%s' of '%s' failed its checksum"), *FAssetFile::ChunkIdToString(Id), *Filename);
         return false;
