@@ -113,12 +113,21 @@ def built_images(folder):
     blue = [200 if (x + y) % 3 else 10 for y in range(height) for x in range(width)]
     palette = [((i * 30) % 256, (i * 70) % 256, (i * 110) % 256) for i in range(11)]
     indices = [(x + y * 2) % 11 for y in range(height) for x in range(width)]
+    cutout = [0 if (x * 3 + y * 5) % 7 < 2 else 255 for y in range(height) for x in range(width)]
     wide = [[min(65535, v * 257 + 3) for v in red], [v * 257 for v in green], [v * 251 for v in blue]]
     files = [('psd_rgb_raw.psd', builders.psd(width, height, 3, 8, [red, green, blue], False), 8, 'crc', None),
              ('psd_rgb_rle.psd', builders.psd(width, height, 3, 8, [red, green, blue], True), 8, 'crc', None),
              ('psd_rgb16_raw.psd', builders.psd(width, height, 3, 16, wide, False), 16, 'crc', None),
-             ('psd_rgb16_rle.psd', builders.psd(width, height, 3, 16, wide, True), 16, 'refused', '3.21'),
-             ('psd_grey.psd', builders.psd(width, height, 1, 8, [red], True), 8, 'refused', '3.21'),
+             ('psd_rgb16_rle.psd', builders.psd(width, height, 3, 16, wide, True), 16, 'crc', None),
+             ('psd_grey.psd', builders.psd(width, height, 1, 8, [red], True), 8, 'crc', None),
+             # Four channels: transparency where the layer count is negative, alpha only 0 or 255 so no matte is in question, and a
+             # fourth channel left out where it's positive
+             ('psd_rgba_raw.psd', builders.psd(width, height, 3, 8, [red, green, blue, cutout], False, -1), 8, 'masked', None),
+             ('psd_rgba_rle.psd', builders.psd(width, height, 3, 8, [red, green, blue, cutout], True, -1), 8, 'masked', None),
+             ('psd_rgba16_raw.psd', builders.psd(width, height, 3, 16, wide + [[v * 257 for v in cutout]], False, -1), 16, 'masked', None),
+             ('psd_rgba16_rle.psd', builders.psd(width, height, 3, 16, wide + [[v * 257 for v in cutout]], True, -1), 16, 'masked', None),
+             ('psd_greyalpha.psd', builders.psd(width, height, 1, 8, [red, cutout], True, -1), 8, 'masked', None),
+             ('psd_rgb_fourth_channel.psd', builders.psd(width, height, 3, 8, [red, green, blue, cutout], True, 1), 8, 'crc', None),
              ('gif_palette.gif', builders.gif(width, height, palette, indices, transparent=4), 8, 'masked', None),
              ('gif_interlaced.gif', builders.gif(width, height, palette, indices, interlaced=True), 8, 'crc', None)]
     items = []

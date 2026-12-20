@@ -24,10 +24,21 @@ def packbits(row):
     return bytes(out)
 
 
-def psd(width, height, mode, depth, planes, rle):
-    # planes: a list per channel of row-major samples; mode 1 grey, 3 RGB
+def psd(width, height, mode, depth, planes, rle, layers=None):
+    # planes: a list per channel of row-major samples; mode 1 grey, 3 RGB. With layers, a layer section of that many empty layers, a
+    # negative count saying the composite's channel after its colour is its transparency, as Photoshop marks it
     out = b'8BPS' + struct.pack('>H6xHIIHH', 1, len(planes), height, width, depth, mode)
-    out += struct.pack('>III', 0, 0, 0)
+    out += struct.pack('>II', 0, 0)
+    if layers is None:
+        out += struct.pack('>I', 0)
+    else:
+        record = struct.pack('>iiiiH', 0, 0, 0, 0, 0) + b'8BIMnorm' + bytes([255, 0, 0, 0])
+        extra = struct.pack('>II', 0, 0) + b'\x00\x00\x00\x00'
+        record += struct.pack('>I', len(extra)) + extra
+        info = struct.pack('>h', layers) + record * abs(layers)
+        info += b'\x00' * ((-len(info)) % 4)
+        section = struct.pack('>I', len(info)) + info + struct.pack('>I', 0)
+        out += struct.pack('>I', len(section)) + section
     size = depth // 8
     rows = []
     for plane in planes:

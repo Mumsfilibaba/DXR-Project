@@ -279,7 +279,7 @@ bool Corpus_Test()
 {
     TEST_BEGIN();
 
-    TEST_SECTION(TEXT("Images (write_image_corpus.py): PngSuite, Blender's JPEG, TGA, BMP, PNG and HDR, and PSDs and GIFs built by the format, each decoded as Blender's own readers decode it, 16-bit samples to their top 8 bits, JPEG within 4 of libjpeg-turbo, a transparent GIF pixel's colour left out, HDR within a half's precision; damaged PNGs refused, and 16-bit PackBits and grey PSDs until 3.21"));
+    TEST_SECTION(TEXT("Images (write_image_corpus.py): PngSuite, Blender's JPEG, TGA, BMP, PNG and HDR, and PSDs and GIFs built by the format, each decoded as Blender's own readers decode it, 16-bit samples to their top 8 bits, JPEG exactly as libjpeg-turbo, a transparent pixel's colour left out, HDR within a half's precision; damaged PNGs refused"));
     {
         FJsonValue Manifest;
         TEST_EXPECT(Json::LoadFromFile(GetCorpusPath(TEXT("Images/images.json")), Manifest) && Manifest.Find(TEXT("images")));
@@ -298,7 +298,7 @@ bool Corpus_Test()
             ++Checked;
         }
 
-        TEST_EXPECT(Checked == 192);
+        TEST_EXPECT(Checked == 198);
     }
 
     TEST_SECTION(TEXT("Models (write_model_corpus.py): a Blender scene as OBJ, glTF and GLB, and Khronos samples, each read as Blender's importers read it: mesh nodes, triangles, bounds, the materials used with their factors, cameras and lights"));
