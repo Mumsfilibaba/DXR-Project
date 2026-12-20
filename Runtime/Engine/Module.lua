@@ -5,14 +5,10 @@ include "BuildTool.lua"
 local EngineModule = ModuleBuildRules("Engine")
 EngineModule.bUsePrecompiledHeaders = true
 
-EngineModule.AddExternalIncludeDirs({
-    CreateExternalThirdpartyPath("stb_image"),
-    CreateExternalThirdpartyPath("tinyddsloader"),
-})
-
 EngineModule.AddModules({
     "Core",
     "AssetCore",
+    "SourceFormats",
     "CoreApplication",
     "Application",
     "RHI",

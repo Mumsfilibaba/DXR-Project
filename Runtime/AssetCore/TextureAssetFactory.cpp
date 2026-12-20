@@ -25,15 +25,6 @@
 #include "SourceFormats/Radiance.h"
 #include "SourceFormats/TIFF.h"
 
-// Static, so the copy Engine compiles for its legacy importers doesn't clash with this one
-#define STB_IMAGE_STATIC
-#define STB_IMAGE_IMPLEMENTATION
-#define STBI_NO_STDIO
-#define STBI_MALLOC Memory::Malloc
-#define STBI_REALLOC Memory::Realloc
-#define STBI_FREE Memory::Free
-#include <stb_image.h>
-
 static constexpr const CHAR_T* NormalSuffixes[] =
 {
     TEXT("normal"), TEXT("normals"), TEXT("norm"), TEXT("nrm"), TEXT("nor"), TEXT("ddn"), TEXT("n"),
@@ -212,77 +203,6 @@ static bool ReadBool(const FJsonValue& Object, const CHAR_T* Name, bool& OutValu
         return false;
     }
 
-    return true;
-}
-
-static bool DecodeImage(const TArray64<uint8>& Source, bool bFloat, FImageLevel& OutLevel, FString& OutError)
-{
-    // stb_image counts in an int, so a source past 2 GB is only ever refused by it
-    const TArrayView<const uint8> Bytes(Source.Data(), static_cast<int32>(Math::Min<int64>(Source.Size(), TNumericLimits<int32>::Max())));
-    TRACE_SCOPE(TEXT("Texture: decode"));
-    int32 Width    = 0;
-    int32 Height   = 0;
-    int32 Channels = 0;
-
-    // An image of 8 or 16 bits decoded as floats is made linear by the sRGB curve, as TIFF and DDS images are, rather than stb_image's
-    // gamma of 2.2; its alpha is linear already (B9)
-    const bool bLowDynamicRange = bFloat && stbi_is_hdr_from_memory(Bytes.Data(), Bytes.Size()) == 0;
-    if (bLowDynamicRange && stbi_is_16_bit_from_memory(Bytes.Data(), Bytes.Size()) != 0)
-    {
-        stbi_us* Values = stbi_load_16_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels, 4);
-        if (Values)
-        {
-            OutLevel.Colors.ResizeUninitialized(int64(Width) * Height * 4);
-            for (int64 Index = 0; Index < int64(Width) * Height * 4; ++Index)
-            {
-                const float Value = static_cast<float>(Values[Index]) / 65535.0f;
-                OutLevel.Colors[Index] = (Index % 4) < 3 ? SRGBToLinear(Value) : Value;
-            }
-
-            stbi_image_free(Values);
-        }
-    }
-    else if (bLowDynamicRange)
-    {
-        stbi_uc* Pixels = stbi_load_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels, 4);
-        if (Pixels)
-        {
-            OutLevel.Colors.ResizeUninitialized(int64(Width) * Height * 4);
-            for (int64 Index = 0; Index < int64(Width) * Height * 4; ++Index)
-            {
-                OutLevel.Colors[Index] = (Index % 4) < 3 ? SRGBToLinear(Pixels[Index]) : static_cast<float>(Pixels[Index]) / 255.0f;
-            }
-
-            stbi_image_free(Pixels);
-        }
-    }
-    else if (bFloat)
-    {
-        float* Colors = stbi_loadf_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels, 4);
-        if (Colors)
-        {
-            OutLevel.Colors.Reset(Colors, int64(Width) * Height * 4);
-            stbi_image_free(Colors);
-        }
-    }
-    else
-    {
-        stbi_uc* Pixels = stbi_load_from_memory(Bytes.Data(), Bytes.Size(), &Width, &Height, &Channels, 4);
-        if (Pixels)
-        {
-            OutLevel.Pixels.Reset(Pixels, int64(Width) * Height * 4);
-            stbi_image_free(Pixels);
-        }
-    }
-
-    if (OutLevel.Pixels.IsEmpty() && OutLevel.Colors.IsEmpty())
-    {
-        OutError = StringCast<CHAR_T>(stbi_failure_reason()).ToString();
-        return false;
-    }
-
-    OutLevel.Width  = Width;
-    OutLevel.Height = Height;
     return true;
 }
 
@@ -1374,7 +1294,6 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     FTIFFImage TIFFImage;
     const bool bTIFF = !bEXR && !bDDS && TIFF::IsTIFF(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
 
-    // A Radiance picture is read by its own reader rather than stb_image's, which can't hold one of more than 2 GB of floats
     FRadianceImage RadianceImage;
     const bool     bRadiance = !bEXR && !bDDS && !bTIFF && Radiance::IsRadiance(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
 
@@ -1551,9 +1470,9 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         Height   = TGAImage.Height;
         Channels = TGAImage.NumChannels;
     }
-    else if (!stbi_info_from_memory(Bytes.Data(), static_cast<int32>(Math::Min<int64>(Bytes.Size(), TNumericLimits<int32>::Max())), &Width, &Height, &Channels))
+    else
     {
-        Job.Error = FString::Printf(TEXT("'%s' isn't an image that can be read: %s"), *Job.SourcePath, *StringCast<CHAR_T>(stbi_failure_reason()).ToString());
+        Job.Error = FString::Printf(TEXT("'%s' isn't an image in a format that can be imported (OpenEXR, DDS, TIFF, Radiance, PNG, JPEG, BMP, PSD, PIC, Netpbm, GIF or TGA)"), *Job.SourcePath);
         return false;
     }
 
@@ -1566,7 +1485,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     // An EXR is a float image unless its name says it holds normals, masks or one channel, like a .hdr otherwise
-    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (bTIFF ? TIFFImage.bHDR : (bRadiance || (bPSD && PSDImage.Depth == 32) || (bPNM && PNMImage.MaxValue == 0) || (!bEXR && !bPNG && !bJPEG && !bBMP && !bPSD && !bPIC && !bPNM && !bGIF && !bTGA && stbi_is_hdr_from_memory(Bytes.Data(), static_cast<int32>(Math::Min<int64>(Bytes.Size(), TNumericLimits<int32>::Max()))) != 0)));
+    const bool    bHDR         = bDDS ? DDS::IsHDR(DDSFile) : (bTIFF ? TIFFImage.bHDR : (bRadiance || (bPSD && PSDImage.Depth == 32) || (bPNM && PNMImage.MaxValue == 0)));
     ETextureUsage DefaultUsage = FTextureAssetFactory::GuessUsage(Job.SourcePath, Channels, bHDR);
     if (bEXR && DefaultUsage == ETextureUsage::Color)
     {
@@ -1824,10 +1743,6 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
 
             ConvertRGBA8(::Move(TGAImage.Pixels), TGAImage.Width, TGAImage.Height, bFloat, Levels.Emplace());
         }
-    }
-    else
-    {
-        bDecoded = DecodeImage(Bytes, bFloat, Levels.Emplace(), Job.Error);
     }
 
     EXR = FEXRFile();

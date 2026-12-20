@@ -1,163 +1,120 @@
+#include "Core/Filesystem/File.h"
 #include "Core/Misc/OutputDeviceManager.h"
 #include "Core/Platform/PlatformFile.h"
-#include "Core/Platform/PlatformMisc.h"
 #include "Engine/Assets/AssetImporters/TextureImporterBase.h"
 #include "Engine/Resources/Texture.h"
+#include "SourceFormats/ImageFile.h"
 
-#define STB_IMAGE_IMPLEMENTATION
-#define STBI_MALLOC Memory::Malloc
-#define STBI_REALLOC Memory::Realloc
-#define STBI_FREE Memory::Free
-#include <stb_image.h>
-
-static EFormat GetByteFormat(int32 Channels)
+// The format an image's samples and channels load as: grey as R, grey and alpha as RG, and colour, with or without alpha, as RGBA, since
+// three-channel formats aren't loaded
+static EFormat GetFormat(EImageSampleType SampleType, int32 Channels)
 {
-    if (Channels == 4)
+    switch (SampleType)
     {
-        return EFormat::R8G8B8A8_Unorm;
+        case EImageSampleType::Bytes:  return Channels == 1 ? EFormat::R8_Unorm : (Channels == 2 ? EFormat::R8G8_Unorm : EFormat::R8G8B8A8_Unorm);
+        case EImageSampleType::Shorts: return Channels == 1 ? EFormat::R16_Unorm : (Channels == 2 ? EFormat::R16G16_Unorm : EFormat::R16G16B16A16_Unorm);
+        case EImageSampleType::Floats: return Channels == 1 ? EFormat::R32_Float : (Channels == 2 ? EFormat::R32G32_Float : EFormat::R32G32B32A32_Float);
     }
-    else if (Channels == 2)
-    {
-        return EFormat::R8G8_Unorm;
-    }
-    else if (Channels == 1)
-    {
-        return EFormat::R8_Unorm;
-    }
-    else
-    {
-        return EFormat::Unknown;
-    }
+
+    return EFormat::Unknown;
 }
 
-static EFormat GetExtendedFormat(int32 Channels)
+// The decoder's RGBA cut to the channels the format holds: grey from red, its alpha from the fourth
+template<typename SampleType>
+static void SelectChannels(TArray64<SampleType>& InOutSamples, int32 Channels)
 {
-    if (Channels == 4)
+    if (Channels > 2)
     {
-        return EFormat::R16G16B16A16_Unorm;
+        return;
     }
-    else if (Channels == 2)
-    {
-        return EFormat::R16G16_Unorm;
-    }
-    else if (Channels == 1)
-    {
-        return EFormat::R16_Unorm;
-    }
-    else
-    {
-        return EFormat::Unknown;
-    }
-}
 
-static EFormat GetFloatFormat(int32 Channels)
-{
-    if (Channels == 4)
+    const int64 NumPixels = InOutSamples.Size() / 4;
+    for (int64 Pixel = 0; Pixel < NumPixels; ++Pixel)
     {
-        return EFormat::R32G32B32A32_Float;
+        const SampleType Grey  = InOutSamples[Pixel * 4];
+        const SampleType Alpha = InOutSamples[Pixel * 4 + 3];
+        InOutSamples[Pixel * Channels] = Grey;
+        if (Channels == 2)
+        {
+            InOutSamples[Pixel * 2 + 1] = Alpha;
+        }
     }
-    else if (Channels == 3)
-    {
-        return EFormat::R32G32B32_Float;
-    }
-    else if (Channels == 2)
-    {
-        return EFormat::R32G32_Float;
-    }
-    else if (Channels == 1)
-    {
-        return EFormat::R32_Float;
-    }
-    else
-    {
-        return EFormat::Unknown;
-    }
+
+    InOutSamples.Resize(NumPixels * Channels);
 }
 
 TSharedPtr<FTexture> FTextureImporterBase::ImportFromFile(const FStringView& FileName)
 {
-    TFileRef<IPlatformFile> File = FPlatformFile::OpenForRead(FString(FileName));
-    if (!File)
+    TArray64<uint8> FileData;
     {
-        LOG_ERROR("[FTextureImporterBase]: Failed to open '%s'", *FileName);
+        TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(FString(FileName));
+        if (!FileHandle || !File::ReadFile(FileHandle.Get(), FileData) || FileData.IsEmpty())
+        {
+            LOG_ERROR("[FTextureImporterBase]: Failed to open '%s'", *FileName);
+            return nullptr;
+        }
+    }
+
+    FDecodedImage Image;
+    FString       Error;
+    if (!ImageFile::Read(FileData.Data(), static_cast<uint64>(FileData.Size()), Image, Error))
+    {
+        LOG_ERROR("[FTextureImporterBase]: Failed to load image '%s': %s", *FileName, *Error);
         return nullptr;
     }
 
-    // Read in the whole file
-    const int64 FileSize = File->Size();
-    
-    TArray<uint8> FileData;
-    FileData.Resize(int32(FileSize));
-    File->Read(FileData.Data(), FileData.Size());
-
-    if (FileData.IsEmpty())
+    for (const FString& Warning : Image.Warnings)
     {
-        return nullptr;
+        LOG_WARNING("[FTextureImporterBase]: '%s': %s", *FileName, *Warning);
     }
 
-    // Retrieve info about the file
-    int32 Width        = 0;
-    int32 Height       = 0;
-    int32 ChannelCount = 0;
-    stbi_info_from_memory(FileData.Data(), FileData.Size(), &Width, &Height, &ChannelCount);
-
-    const bool bIsFloat    = stbi_is_hdr_from_memory(FileData.Data(), FileData.Size());
-    const bool bIsExtented = stbi_is_16_bit_from_memory(FileData.Data(), FileData.Size());
-
-    EFormat Format = EFormat::Unknown;
-
-    // Load based on format
-    TUniquePtr<uint8[]> Pixels;
-    if (bIsExtented)
+    const int32   Channels = Image.NumChannels <= 2 ? Image.NumChannels : 4;
+    const EFormat Format   = GetFormat(Image.SampleType, Channels);
+    const void*   Pixels   = nullptr;
+    switch (Image.SampleType)
     {
-        // We do not support 3 channel formats, force RGBA
-        const int32 NumChannels = (ChannelCount == 3) ? 4 : ChannelCount;
-        Pixels = TUniquePtr<uint8[]>(reinterpret_cast<uint8*>(stbi_load_16_from_memory(FileData.Data(), FileData.Size(), &Width, &Height, &ChannelCount, NumChannels)));
-        Format = GetExtendedFormat(NumChannels);
-    }
-    else if (bIsFloat)
-    {
-        // We do not support 3 channel formats, force RGBA (NOTE: Due to macOS for now, we might want to revisit this in the future,
-        // but since we use these mostly for textures that we later convert into some other format, it should be fine)
-        const int32 NumChannels = (ChannelCount == 3) ? 4 : ChannelCount;
-        Pixels = TUniquePtr<uint8[]>(reinterpret_cast<uint8*>(stbi_loadf_from_memory(FileData.Data(), FileData.Size(), &Width, &Height, &ChannelCount, NumChannels)));
-        Format = GetFloatFormat(NumChannels);
-    }
-    else
-    {
-        // We do not support 3 channel formats, force RGBA
-        const int32 NumChannels = (ChannelCount == 3) ? 4 : ChannelCount;
-        Pixels = TUniquePtr<uint8[]>(stbi_load_from_memory(FileData.Data(), FileData.Size(), &Width, &Height, &ChannelCount, NumChannels));
-        Format = GetByteFormat(NumChannels);
+        case EImageSampleType::Bytes:
+            SelectChannels(Image.Pixels, Channels);
+            Pixels = Image.Pixels.Data();
+            break;
+
+        case EImageSampleType::Shorts:
+            SelectChannels(Image.Samples, Channels);
+            Pixels = Image.Samples.Data();
+            break;
+
+        case EImageSampleType::Floats:
+            SelectChannels(Image.Colors, Channels);
+            Pixels = Image.Colors.Data();
+            break;
     }
 
-    CHECK(Format != EFormat::Unknown);
+    const int64 RowPitch   = int64(Image.Width) * GetByteStrideFromFormat(Format);
+    const int64 SlicePitch = RowPitch * Image.Height;
 
-    if (!Pixels)
-    {
-        LOG_ERROR("[FTextureImporterBase]: Failed to load image '%s'", *FileName);
-        return nullptr;
-    }
-
-    const int64 RowPitch   = Width * GetByteStrideFromFormat(Format);
-    const int64 SlicePitch = RowPitch * Height;
-
-    TSharedPtr<FTexture2D> NewTexture = MakeSharedPtr<FTexture2D>(Format, Width, Height, 1);
+    TSharedPtr<FTexture2D> NewTexture = MakeSharedPtr<FTexture2D>(Format, Image.Width, Image.Height, 1);
     NewTexture->CreateData();
 
     FTextureResourceData* TextureData = NewTexture->GetTextureResourceData();
-    TextureData->InitMipData(Pixels.Get(), RowPitch, SlicePitch);
+    TextureData->InitMipData(Pixels, RowPitch, SlicePitch);
     return NewTexture;
 }
 
 bool FTextureImporterBase::MatchExtenstion(const FStringView& FileName)
 {
-    return FileName.EndsWith(TEXT(".jpeg"), EStringCaseType::NoCase)
-        || FileName.EndsWith(TEXT(".jpg"), EStringCaseType::NoCase)
-        || FileName.EndsWith(TEXT(".png"), EStringCaseType::NoCase)
-        || FileName.EndsWith(TEXT(".bmp"), EStringCaseType::NoCase)
-        || FileName.EndsWith(TEXT(".psd"), EStringCaseType::NoCase)
-        || FileName.EndsWith(TEXT(".gif"), EStringCaseType::NoCase)
-        || FileName.EndsWith(TEXT(".tga"), EStringCaseType::NoCase)
-        || FileName.EndsWith(TEXT(".hdr"), EStringCaseType::NoCase);
+    static const CHAR_T* Extensions[] =
+    {
+        TEXT(".jpeg"), TEXT(".jpg"), TEXT(".png"), TEXT(".bmp"), TEXT(".psd"), TEXT(".psb"), TEXT(".gif"), TEXT(".tga"), TEXT(".hdr"), TEXT(".pic"),
+        TEXT(".pbm"), TEXT(".pgm"), TEXT(".ppm"), TEXT(".pnm"), TEXT(".pam"), TEXT(".pfm"),
+    };
+
+    for (const CHAR_T* Extension : Extensions)
+    {
+        if (FileName.EndsWith(Extension, EStringCaseType::NoCase))
+        {
+            return true;
+        }
+    }
+
+    return false;
 }
