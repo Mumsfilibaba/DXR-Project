@@ -31,6 +31,7 @@ public:
         {
             SCOPED_LOCK(CallsCS);
             Calls.Add({ SourceFormat, Format, Mips.Size() });
+            LastMips = Mips;
         }
 
         if (bFail)
@@ -51,6 +52,7 @@ public:
     }
 
     TArray<FCompressCall> Calls;
+    TArray<FTextureMip>   LastMips;
     FCriticalSection      CallsCS;
     bool                  bFail = false;
 };
@@ -451,6 +453,46 @@ static bool MatchesShrunk(const FTextureMip& Mip, int32 SourceWidth, int32 Sourc
     return MatchesRow(Mip.Height - 1);
 }
 
+static double EncodeSRGB(double Value)
+{
+    Value = Math::Clamp(Value, 0.0, 1.0);
+    return Value <= 0.0031308 ? Value * 12.92 : 1.055 * Math::Pow(Value, 1.0 / 2.4) - 0.055;
+}
+
+static double DecodeSRGB(double Value)
+{
+    return Value <= 0.04045 ? Value / 12.92 : Math::Pow((Value + 0.055) / 1.055, 2.4);
+}
+
+// Every texel of an RGBA8 mip in every RowStep'th row, and the last, is within a step of its area average, taken in linear light for sRGB
+// colour, of the source's pixels
+static bool MatchesResizedPixels(const FTextureMip& Mip, const TArray<uint8>& Source, int32 SourceWidth, int32 SourceHeight, bool bSRGB, int32 RowStep)
+{
+    const auto GetValue = [&Source, SourceWidth, bSRGB](int32 X, int32 Y, int32 Channel)
+    {
+        const double Value = Source[(Y * SourceWidth + X) * 4 + Channel] / 255.0;
+        return bSRGB && Channel < 3 ? DecodeSRGB(Value) : Value;
+    };
+
+    for (int32 Y = 0; Y < Mip.Height; Y = (Y + RowStep >= Mip.Height && Y != Mip.Height - 1) ? Mip.Height - 1 : Y + RowStep)
+    {
+        for (int32 X = 0; X < Mip.Width; ++X)
+        {
+            for (int32 Channel = 0; Channel < 4; ++Channel)
+            {
+                const double Average  = GetAreaAverage(SourceWidth, SourceHeight, Mip.Width, Mip.Height, X, Y, Channel, GetValue);
+                const double Expected = (bSRGB && Channel < 3 ? EncodeSRGB(Average) : Average) * 255.0;
+                if (Math::Abs(double(Mip.Data[(Y * Mip.Width + X) * 4 + Channel]) - Expected) > 1.0)
+                {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
 bool TextureAsset_Test()
 {
     TEST_BEGIN();
@@ -733,18 +775,23 @@ bool TextureAsset_Test()
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Sky.hdr"), FJsonValue(), Texture) && Texture.Format == ETextureFormat::BC6H_UF16);
         TEST_EXPECT(Compressor->Calls.Last().SourceFormat == ETextureFormat::R16G16B16A16_Float);
 
-        const int32 NumCalls = Compressor->Calls.Size();
-        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Odd.png"), FJsonValue(), Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm);
+        const int32      NumCalls = Compressor->Calls.Size();
+        const FJsonValue Unsized  = MakeSettings(TEXT("ResizeToCompress"), FJsonValue(false));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Odd.png"), Unsized, Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm);
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Brick.png"), MakeSettings(TEXT("Compress"), FJsonValue(false)), Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm);
         TEST_EXPECT(Compressor->Calls.Size() == NumCalls);
 
-        // A size blocks don't divide is stored uncompressed and says so; asked not to compress, nothing is said (B11)
+        // A size blocks don't divide, not resized, is stored uncompressed and says so, as is one smaller than a block; asked not to compress,
+        // nothing is said (B11)
         TArray<FTextureBuildJob> Jobs;
         Jobs.Emplace().SourcePath = Sources + TEXT("/Odd.png");
+        Jobs[0].Settings = Unsized;
         FTextureBuildJob& Unasked = Jobs.Emplace();
         Unasked.SourcePath = Sources + TEXT("/Brick.png");
         Unasked.Settings   = MakeSettings(TEXT("Compress"), FJsonValue(false));
-        TEST_EXPECT(Factory.BuildTextures(Jobs) && Jobs[0].Uncompressed.Contains(TEXT("6x6")) && Jobs[1].Uncompressed.IsEmpty());
+        Jobs.Emplace().SourcePath = Sources + TEXT("/Checker_ORM.png");
+        TEST_EXPECT(Factory.BuildTextures(Jobs) && Jobs[0].Uncompressed.Contains(TEXT("6x6")) && Jobs[0].Uncompressed.Contains(TEXT("ResizeToCompress is off")) && Jobs[1].Uncompressed.IsEmpty());
+        TEST_EXPECT(Jobs[2].Uncompressed.Contains(TEXT("2x2 is smaller than the 4 texels a block holds")));
 
         Compressor->bFail = true;
 
@@ -793,7 +840,7 @@ bool TextureAsset_Test()
 
         // Without a whole chain, or not whole blocks, it's decoded: a 6x6 BC1 stays uncompressed, its mips generated
         TEST_EXPECT(WriteBytes(Sources + TEXT("/Odd.dds"), MakeDDS(71, 6, 6, 1, false, 1, MakeCounting(4 * 8, 9))));
-        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Odd.dds"), FJsonValue(), Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm && Texture.Mips.Size() == 3);
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Odd.dds"), MakeSettings(TEXT("ResizeToCompress"), FJsonValue(false)), Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm && Texture.Mips.Size() == 3);
 
         // An uncompressed DDS's own mips are taken, not generated: mip 1 is the stored pixel, not the average
         const TArray<uint8> Pixels = { 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 10, 20, 30, 40 };
@@ -1071,6 +1118,81 @@ bool TextureAsset_Test()
         FString           Error;
         TEST_EXPECT(Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, Wide, Error));
         TEST_EXPECT(!Wide.Mips.IsEmpty() && Wide.Mips[0].Width == 8200 && Wide.Mips[0].Height == 1);
+    }
+
+    TEST_SECTION(TEXT("A texture to be compressed whose size isn't a multiple of 4 is resampled to the nearest that is, by area and in linear light (3.20d)"));
+    {
+        TSharedPtr<FTestBlockCompressor> Compressor = MakeSharedPtr<FTestBlockCompressor>();
+        FTextureAssetFactory             Factory(Compressor);
+        FTextureAssetFactory             Plain;
+        FTextureAssetData                Texture;
+
+        // 1366 by 768, a laptop screen's size, and 1365 by 767, each texel unlike its neighbours
+        const auto MakePixels = [](int32 Width, int32 Height)
+        {
+            TArray<uint8> Pixels;
+            for (int32 Y = 0; Y < Height; ++Y)
+            {
+                for (int32 X = 0; X < Width; ++X)
+                {
+                    Pixels.Append({ static_cast<uint8>(X * 7 + Y * 3), static_cast<uint8>(X * 13 + Y * 29 + 50), static_cast<uint8>(X * X + Y), static_cast<uint8>(X + Y * 5) });
+                }
+            }
+
+            return Pixels;
+        };
+
+        const TArray<uint8> Screen = MakePixels(1366, 768);
+        const TArray<uint8> Uneven = MakePixels(1365, 767);
+        TEST_EXPECT(WritePng(Sources + TEXT("/Screen.png"), 1366, 768, Screen));
+        TEST_EXPECT(WritePng(Sources + TEXT("/Uneven.png"), 1365, 767, Uneven));
+
+        TArray<FTextureBuildJob> Jobs;
+        Jobs.Emplace().SourcePath = Sources + TEXT("/Screen.png");
+        FString Error;
+        TEST_EXPECT(Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, Texture, Error) && Jobs[0].Uncompressed.IsEmpty());
+        TEST_EXPECT(Texture.Format == ETextureFormat::BC7_UNorm && Texture.Mips.Size() == 11 && Texture.Mips[0].Width == 1368 && Texture.Mips[0].Height == 768 && Texture.Mips[1].Width == 684);
+        TEST_EXPECT(!Compressor->LastMips.IsEmpty() && Compressor->LastMips[0].Width == 1368 && MatchesResizedPixels(Compressor->LastMips[0], Screen, 1366, 768, true, 37));
+
+        // Rounded to the nearest, down as well as up, and linear for a mask
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Uneven.png"), MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Mask"))), Texture) && Texture.Mips[0].Width == 1364 && Texture.Mips[0].Height == 768);
+        TEST_EXPECT(!Compressor->LastMips.IsEmpty() && MatchesResizedPixels(Compressor->LastMips[0], Uneven, 1365, 767, false, 37));
+
+        // The top mip MaxResolution keeps is the one resized, and the mips below it are made from it
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Screen.png"), MakeSettings(TEXT("MaxResolution"), FJsonValue(int64(1000))), Texture));
+        TEST_EXPECT(Texture.Format == ETextureFormat::BC7_UNorm && Texture.Mips.Size() == 10 && Texture.Mips[0].Width == 684 && Texture.Mips[0].Height == 384 && Texture.Mips[1].Width == 342);
+
+        // A normal map stays unit vectors, and an HDR image resizes its floats
+        TArray<uint8> Normals;
+        for (int32 Texel = 0; Texel < 36; ++Texel)
+        {
+            Normals.Append({ static_cast<uint8>(Texel % 2 ? 218 : 38), 128, 218, 255 });
+        }
+
+        TEST_EXPECT(WritePng(Sources + TEXT("/Odd_normal.png"), 6, 6, Normals));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Odd_normal.png"), FJsonValue(), Texture) && Texture.Format == ETextureFormat::BC5_UNorm && Texture.Mips[0].Width == 8);
+        bool bUnit = !Compressor->LastMips.IsEmpty() && Compressor->LastMips[0].Width == 8;
+        for (int32 Texel = 0; bUnit && Texel < 64; ++Texel)
+        {
+            const uint8* Normal = &Compressor->LastMips[0].Data[Texel * 4];
+            const double X      = Normal[0] / 127.5 - 1.0;
+            const double Y      = Normal[1] / 127.5 - 1.0;
+            const double Z      = Normal[2] / 127.5 - 1.0;
+            const double Length = Math::Sqrt(X * X + Y * Y + Z * Z);
+            bUnit = Math::Abs(Length - 1.0) < 0.02;
+        }
+
+        TEST_EXPECT(bUnit);
+
+        TEST_EXPECT(WriteRadiance(Sources + TEXT("/Odd.hdr"), 6, 6, GetPanoramaTexel));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Odd.hdr"), FJsonValue(), Texture) && Texture.Format == ETextureFormat::BC6H_UF16 && Texture.Mips[0].Width == 8);
+        TEST_EXPECT(!Compressor->LastMips.IsEmpty() && MatchesShrunk(Compressor->LastMips[0], 6, 6, 1, GetTexelValue<GetPanoramaTexel>));
+
+        // Not when it won't be compressed, nor when the setting is off
+        Jobs.Clear();
+        Jobs.Emplace().SourcePath = Sources + TEXT("/Screen.png");
+        TEST_EXPECT(Plain.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, Texture, Error) && Texture.Mips[0].Width == 1366 && Texture.Mips[0].Data == Screen);
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Screen.png"), MakeSettings(TEXT("ResizeToCompress"), FJsonValue(false)), Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm && Texture.Mips[0].Width == 1366);
     }
 
     TEST_SECTION(TEXT("A panorama wider than its PanoramaWidth is shrunk to it as it's decoded, keeping its shape, each texel its area's average (3.20c)"));

@@ -810,37 +810,46 @@ static int32 GetShrunkHeight(int32 SourceWidth, int32 SourceHeight, int32 Width)
     return Math::Max(static_cast<int32>((int64(SourceHeight) * Width + SourceWidth / 2) / SourceWidth), 1);
 }
 
-// Shrinks rows of RGBA floats, each texel the average of the source area it covers, reading each row once from GetRow(Row), which returns
-// its SourceWidth texels
-template<typename GetRowType>
-static void ShrinkRows(int32 SourceWidth, int32 SourceHeight, int32 Width, int32 Height, const GetRowType& GetRow, FImageLevel& OutLevel)
+// Where each source texel along an axis lands when SourceSize of them are resampled to Size: from the first texel it overlaps, the share of
+// each it makes up, so every texel's shares sum to 1
+struct FResampleSpans
 {
-    TRACE_SCOPE(TEXT("Texture: shrink panorama"));
+    TArray<int32> First;
+    TArray<int32> Offsets;
+    TArray<float> Shares;
+};
 
-    // A source column or row overlaps one texel, or two where a texel's edge crosses it: its first, and the share of it the first takes
-    const auto Overlaps = [](int32 SourceSize, int32 Size, TArray<int32>& OutFirst, TArray<float>& OutShare)
+static void GetResampleSpans(int32 SourceSize, int32 Size, FResampleSpans& OutSpans)
+{
+    const double Scale = double(SourceSize) / double(Size);
+    OutSpans.First.ResizeUninitialized(SourceSize);
+    OutSpans.Offsets.ResizeUninitialized(SourceSize + 1);
+    OutSpans.Shares.Clear();
+    for (int32 Index = 0; Index < SourceSize; ++Index)
     {
-        const double Scale = double(SourceSize) / double(Size);
-        OutFirst.ResizeUninitialized(SourceSize);
-        OutShare.ResizeUninitialized(SourceSize);
-        for (int32 Index = 0; Index < SourceSize; ++Index)
+        const int32 First = Math::Min(static_cast<int32>(double(Index) / Scale), Size - 1);
+        OutSpans.First[Index]   = First;
+        OutSpans.Offsets[Index] = OutSpans.Shares.Size();
+        for (int32 Texel = First; Texel < Size && double(Texel) * Scale < double(Index + 1); ++Texel)
         {
-            const int32  First = Math::Min(static_cast<int32>(double(Index) / Scale), Size - 1);
-            const double Edge  = double(First + 1) * Scale;
-            OutFirst[Index] = First;
-            OutShare[Index] = First + 1 < Size && Edge < double(Index + 1) ? static_cast<float>(Edge - double(Index)) : 1.0f;
+            const double Covered = Math::Min(double(Index + 1), double(Texel + 1) * Scale) - Math::Max(double(Index), double(Texel) * Scale);
+            OutSpans.Shares.Add(static_cast<float>(Math::Max(Covered, 0.0) / Scale));
         }
-    };
+    }
 
-    TArray<int32> Columns;
-    TArray<float> ColumnShares;
-    TArray<int32> Rows;
-    TArray<float> RowShares;
-    Overlaps(SourceWidth, Width, Columns, ColumnShares);
-    Overlaps(SourceHeight, Height, Rows, RowShares);
+    OutSpans.Offsets[SourceSize] = OutSpans.Shares.Size();
+}
 
-    const float ColumnWeight = static_cast<float>(double(Width) / double(SourceWidth));
-    const float RowWeight    = static_cast<float>(double(Height) / double(SourceHeight));
+// Resamples rows of RGBA floats to Width by Height, larger or smaller, each texel the average of the source area it covers, reading each row
+// once from GetRow(Row), which returns its SourceWidth texels
+template<typename GetRowType>
+static void ResampleRows(int32 SourceWidth, int32 SourceHeight, int32 Width, int32 Height, const GetRowType& GetRow, FImageLevel& OutLevel)
+{
+    TRACE_SCOPE(TEXT("Texture: resample"));
+    FResampleSpans Columns;
+    FResampleSpans Rows;
+    GetResampleSpans(SourceWidth, Width, Columns);
+    GetResampleSpans(SourceHeight, Height, Rows);
 
     OutLevel.Width  = Width;
     OutLevel.Height = Height;
@@ -854,39 +863,102 @@ static void ShrinkRows(int32 SourceWidth, int32 SourceHeight, int32 Width, int32
         Narrowed.Reset(Width * 4, 0.0f);
         for (int32 Column = 0; Column < SourceWidth; ++Column)
         {
-            const float  Share  = ColumnShares[Column];
-            const float* Color  = Source + int64(Column) * 4;
-            float*       First  = Narrowed.Data() + int64(Columns[Column]) * 4;
-            for (int32 Channel = 0; Channel < 4; ++Channel)
+            const float* Color = Source + int64(Column) * 4;
+            float*       Into  = Narrowed.Data() + int64(Columns.First[Column]) * 4;
+            for (int32 Span = Columns.Offsets[Column]; Span < Columns.Offsets[Column + 1]; ++Span, Into += 4)
             {
-                First[Channel] += Color[Channel] * Share * ColumnWeight;
-            }
-
-            if (Share < 1.0f)
-            {
+                const float Share = Columns.Shares[Span];
                 for (int32 Channel = 0; Channel < 4; ++Channel)
                 {
-                    First[4 + Channel] += Color[Channel] * (1.0f - Share) * ColumnWeight;
+                    Into[Channel] += Color[Channel] * Share;
                 }
             }
         }
 
-        const float Share = RowShares[Row];
-        float*      First = OutLevel.Colors.Data() + int64(Rows[Row]) * Width * 4;
-        for (int32 Index = 0; Index < Width * 4; ++Index)
+        float* Into = OutLevel.Colors.Data() + int64(Rows.First[Row]) * Width * 4;
+        for (int32 Span = Rows.Offsets[Row]; Span < Rows.Offsets[Row + 1]; ++Span, Into += int64(Width) * 4)
         {
-            First[Index] += Narrowed[Index] * Share * RowWeight;
-        }
-
-        if (Share < 1.0f)
-        {
-            float* Second = First + int64(Width) * 4;
+            const float Share = Rows.Shares[Span];
             for (int32 Index = 0; Index < Width * 4; ++Index)
             {
-                Second[Index] += Narrowed[Index] * (1.0f - Share) * RowWeight;
+                Into[Index] += Narrowed[Index] * Share;
             }
         }
     }
+}
+
+// A level resampled to Width by Height, each texel its area's average: in linear light for sRGB colour and as unit vectors for normals, as
+// the mips are made
+static void ResizeLevel(const FImageLevel& Source, int32 Width, int32 Height, ETextureUsage Usage, bool bSRGB, FImageLevel& OutLevel)
+{
+    if (!Source.Colors.IsEmpty())
+    {
+        const auto GetRow = [&Source](int32 Y)
+        {
+            return Source.Colors.Data() + int64(Y) * Source.Width * 4;
+        };
+
+        ResampleRows(Source.Width, Source.Height, Width, Height, GetRow, OutLevel);
+        return;
+    }
+
+    TArray<float> Row;
+    Row.ResizeUninitialized(Source.Width * 4);
+    const auto GetRow = [&Source, &Row, Usage, bSRGB](int32 Y)
+    {
+        const uint8* Texels = Source.Pixels.Data() + int64(Y) * Source.Width * 4;
+        for (int32 Index = 0; Index < Source.Width * 4; ++Index)
+        {
+            const bool bAlpha = Index % 4 == 3;
+            if (!bAlpha && Usage == ETextureUsage::Normal)
+            {
+                Row[Index] = static_cast<float>(Texels[Index]) / 127.5f - 1.0f;
+            }
+            else
+            {
+                Row[Index] = !bAlpha && bSRGB ? SRGBToLinear(Texels[Index]) : static_cast<float>(Texels[Index]) / 255.0f;
+            }
+        }
+
+        return static_cast<const float*>(Row.Data());
+    };
+
+    FImageLevel Linear;
+    ResampleRows(Source.Width, Source.Height, Width, Height, GetRow, Linear);
+
+    OutLevel.Width  = Width;
+    OutLevel.Height = Height;
+    OutLevel.Colors.Clear();
+    OutLevel.Pixels.ResizeUninitialized(Width * Height * 4);
+    for (int64 Texel = 0; Texel < int64(Width) * Height; ++Texel)
+    {
+        const float* Color       = Linear.Colors.Data() + Texel * 4;
+        uint8*       Destination = OutLevel.Pixels.Data() + Texel * 4;
+        if (Usage == ETextureUsage::Normal)
+        {
+            const float Length = Math::Sqrt(Color[0] * Color[0] + Color[1] * Color[1] + Color[2] * Color[2]);
+            const float Scale  = (Length > 0.0f) ? (1.0f / Length) : 0.0f;
+            for (int32 Channel = 0; Channel < 3; ++Channel)
+            {
+                Destination[Channel] = ToByte(Color[Channel] * Scale * 0.5f + 0.5f);
+            }
+        }
+        else
+        {
+            for (int32 Channel = 0; Channel < 3; ++Channel)
+            {
+                Destination[Channel] = ToByte(bSRGB ? LinearToSRGB(Color[Channel]) : Color[Channel]);
+            }
+        }
+
+        Destination[3] = ToByte(Color[3]);
+    }
+}
+
+// The nearest size that's whole blocks, at least one
+static int32 RoundToBlocks(int32 Size)
+{
+    return Math::Max((Size + TextureAssets::BlockSize / 2) / TextureAssets::BlockSize, 1) * TextureAssets::BlockSize;
 }
 
 // A Radiance picture's texels as RGBA floats, or as bytes the way an OpenEXR's are, shrunk to Width on the way when that's narrower
@@ -903,7 +975,7 @@ static void DecodeRadiance(const FRadianceImage& Image, bool bFloat, bool bSRGB,
             return static_cast<const float*>(Row.Data());
         };
 
-        ShrinkRows(Image.Width, Image.Height, Width, GetShrunkHeight(Image.Width, Image.Height, Width), GetRow, OutLevel);
+        ResampleRows(Image.Width, Image.Height, Width, GetShrunkHeight(Image.Width, Image.Height, Width), GetRow, OutLevel);
     }
     else
     {
@@ -1306,7 +1378,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         };
 
         FImageLevel Shrunk;
-        ShrinkRows(Source.Width, Source.Height, Job.PanoramaWidth, GetShrunkHeight(Source.Width, Source.Height, Job.PanoramaWidth), GetRow, Shrunk);
+        ResampleRows(Source.Width, Source.Height, Job.PanoramaWidth, GetShrunkHeight(Source.Width, Source.Height, Job.PanoramaWidth), GetRow, Shrunk);
         Levels[0] = ::Move(Shrunk);
     }
 
@@ -1344,25 +1416,48 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     FileBytes.Clear(true);
     Job.SourceBytes.Clear(true);
 
-    while (!bKeepBlocks && (Levels.Last().Width > 1 || Levels.Last().Height > 1))
+    const auto MakeMips = [&Levels, &Settings]()
     {
-        FImageLevel Level;
-        if (Settings.Usage == ETextureUsage::HDR)
+        while (Levels.Last().Width > 1 || Levels.Last().Height > 1)
         {
-            DownsampleColors(Levels.Last(), Level);
-        }
-        else
-        {
-            DownsamplePixels(Levels.Last(), Settings.Usage, Settings.bSRGB, Level);
-        }
+            FImageLevel Level;
+            if (Settings.Usage == ETextureUsage::HDR)
+            {
+                DownsampleColors(Levels.Last(), Level);
+            }
+            else
+            {
+                DownsamplePixels(Levels.Last(), Settings.Usage, Settings.bSRGB, Level);
+            }
 
-        Levels.Add(::Move(Level));
+            Levels.Add(::Move(Level));
+        }
+    };
+
+    if (!bKeepBlocks)
+    {
+        MakeMips();
     }
 
     int32 FirstLevel = 0;
     while (FirstLevel + 1 < Levels.Size() && Math::Max(Levels[FirstLevel].Width, Levels[FirstLevel].Height) > MaxResolution)
     {
         ++FirstLevel;
+    }
+
+    // A top mip to be compressed that isn't whole blocks is resampled to the nearest size that is, when the setting asks, and the mips below
+    // it are made again from it. One smaller than a block isn't worth it, and a strip such as a gradient's would only be stretched
+    const FImageLevel& Top         = Levels[FirstLevel];
+    const bool         bBlockSized = Top.Width >= TextureAssets::BlockSize && Top.Height >= TextureAssets::BlockSize;
+    const int32        BlockWidth  = RoundToBlocks(Top.Width);
+    const int32        BlockHeight = RoundToBlocks(Top.Height);
+    if (!bKeepBlocks && Settings.bCompress && Settings.bResizeToCompress && bCanCompress && bBlockSized && (BlockWidth != Top.Width || BlockHeight != Top.Height))
+    {
+        FImageLevel Resized;
+        ResizeLevel(Levels[FirstLevel], BlockWidth, BlockHeight, Settings.Usage, Settings.bSRGB, Resized);
+        Levels.Pop(Levels.Size() - FirstLevel);
+        Levels.Add(::Move(Resized));
+        MakeMips();
     }
 
     int32 ThumbnailLevel = FirstLevel;
@@ -1411,8 +1506,16 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     // Asked to compress but stored uncompressed, which the import warns of and records rather than its settings saying otherwise (B11)
     if (!bKeepBlocks && Settings.bCompress && !bOutCompress)
     {
-        Job.Uncompressed = bCanCompress ? FString::Printf(TEXT("'%s' is stored uncompressed: %dx%d isn't a multiple of the %d texels a block holds"), *Job.SourcePath, TopMip.Width, TopMip.Height, TextureAssets::BlockSize)
-                                        : FString::Printf(TEXT("'%s' is stored uncompressed: there's no texture compressor here"), *Job.SourcePath);
+        const bool bSmall = TopMip.Width < TextureAssets::BlockSize || TopMip.Height < TextureAssets::BlockSize;
+        if (!bCanCompress)
+        {
+            Job.Uncompressed = FString::Printf(TEXT("'%s' is stored uncompressed: there's no texture compressor here"), *Job.SourcePath);
+        }
+        else
+        {
+            Job.Uncompressed = FString::Printf(TEXT("'%s' is stored uncompressed: %dx%d %s the %d texels a block holds%s"), *Job.SourcePath, TopMip.Width, TopMip.Height,
+                                               bSmall ? TEXT("is smaller than") : TEXT("isn't a multiple of"), TextureAssets::BlockSize, bSmall ? TEXT("") : TEXT(", and ResizeToCompress is off"));
+        }
     }
 
     Job.UsedSettings = FTextureAssetFactory::WriteSettings(Settings);
@@ -1473,6 +1576,7 @@ bool FTextureAssetFactory::ReadSettings(const FJsonValue& Value, ETextureUsage D
     Settings.bSRGB = Settings.Usage == ETextureUsage::Color;
     if (!ReadBool(Value, TEXT("SRGB"), Settings.bSRGB, OutError) ||
         !ReadBool(Value, TEXT("Compress"), Settings.bCompress, OutError) ||
+        !ReadBool(Value, TEXT("ResizeToCompress"), Settings.bResizeToCompress, OutError) ||
         !ReadBool(Value, TEXT("GenerateMips"), Settings.bGenerateMips, OutError) ||
         !ReadBool(Value, TEXT("UseSourceMips"), Settings.bUseSourceMips, OutError))
     {
@@ -1515,6 +1619,7 @@ FJsonValue FTextureAssetFactory::WriteSettings(const FTextureImportSettings& Set
     Value.AddMember(TEXT("Usage"), FJsonValue(TextureAssets::GetUsageName(Settings.Usage)));
     Value.AddMember(TEXT("SRGB"), FJsonValue(Settings.bSRGB));
     Value.AddMember(TEXT("Compress"), FJsonValue(Settings.bCompress));
+    Value.AddMember(TEXT("ResizeToCompress"), FJsonValue(Settings.bResizeToCompress));
     Value.AddMember(TEXT("MaxResolution"), FJsonValue(Settings.MaxResolution));
     Value.AddMember(TEXT("GenerateMips"), FJsonValue(Settings.bGenerateMips));
     Value.AddMember(TEXT("UseSourceMips"), FJsonValue(Settings.bUseSourceMips));

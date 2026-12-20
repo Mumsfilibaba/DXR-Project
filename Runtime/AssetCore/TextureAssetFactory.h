@@ -26,6 +26,9 @@ struct FTextureImportSettings
     /** @brief Compress to the usage's BCn format, when a compressor is set and the size is a multiple of 4 */
     bool bCompress = true;
 
+    /** @brief Resample a texture to be compressed whose size isn't a multiple of 4, as blocks need, to the nearest that is, so it compresses */
+    bool bResizeToCompress = true;
+
     /** @brief The largest width or height to keep, halving the image until it fits, or 0 for the source's size */
     int32 MaxResolution = 0;
 
