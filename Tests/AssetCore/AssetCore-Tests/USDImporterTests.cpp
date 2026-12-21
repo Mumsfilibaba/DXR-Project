@@ -650,7 +650,7 @@ def Scope "Looks"
         TEST_EXPECT(BarkAgain >= 0 && WithoutCompanions.Materials[BarkAgain].Textures[EMaterialTexture::Translucency] < 0);
     }
 
-    TEST_SECTION(TEXT("PointInstancers: prototypes under the instancer with their roots' transforms, and instances with invisible and inactive ids left out"));
+    TEST_SECTION(TEXT("PointInstancers: prototypes under the instancer with their roots' transforms, instances with invisible and inactive ids left out, and a mirrored one kept mirrored"));
     {
         TEST_EXPECT(WriteText(Root + TEXT("/Instances/instances.usda"), FString(TEXT(R"(#usda 1.0
 (
@@ -668,7 +668,7 @@ def PointInstancer "Scatter" (
     int[] protoIndices = [0, 1, 0, 1]
     point3f[] positions = [(1, 2, 3), (4, 5, 6), (7, 8, 9), (0, 0, 0)]
     quath[] orientations = [(1, 0, 0, 0), (0.70710677, 0, 0, 0.70710677), (1, 0, 0, 0), (1, 0, 0, 0)]
-    float3[] scales = [(1, 1, 1), (2, 2, 2), (1, 2, 3), (1, 1, 1)]
+    float3[] scales = [(1, 1, 1), (-2, 2, 3), (1, 2, 3), (1, 1, 1)]
     int64[] invisibleIds = [2]
 
     def Scope "Prototypes"
@@ -713,7 +713,8 @@ def PointInstancer "Scatter" (
             TEST_EXPECT(Instancer.ProtoIndices.Size() == 2 && Instancer.ProtoIndices[0] == 0 && Instancer.ProtoIndices[1] == 1);
             TEST_EXPECT(IsNear(Instancer.Positions[0].X, 1.0f) && IsNear(Instancer.Positions[0].Y, 2.0f) && IsNear(Instancer.Positions[0].Z, -3.0f));
             TEST_EXPECT(IsNear(Instancer.Orientations[1].Z, 0.7071068f) && IsNear(Instancer.Orientations[1].W, 0.7071068f) && IsNear(Instancer.Orientations[0].W, 1.0f));
-            TEST_EXPECT(IsNear(Instancer.Scales[1].X, 2.0f) && IsNear(Instancer.Scales[1].Z, 2.0f));
+            // A negative scale mirrors its instance, which the change of basis keeps
+            TEST_EXPECT(IsNear(Instancer.Scales[1].X, -2.0f) && IsNear(Instancer.Scales[1].Y, 2.0f) && IsNear(Instancer.Scales[1].Z, 3.0f));
         }
 
         TEST_EXPECT(HasWarning(Scene, TEXT("placing 2 instances")));

@@ -1716,7 +1716,8 @@ private:
                 continue;
             }
 
-            // Rotation and scale conjugated by the change of basis, which only permutes and flips the axes
+            // Rotation and scale conjugated by the change of basis, which only permutes and flips the axes, so a negative scale, a mirrored
+            // instance, keeps its sign
             FDoubleMatrix Rotation = bOrientations
                 ? MakeQuaternionRotation(USD::GetComponent(*Orientations, Index * 4 + 3), USD::GetComponent(*Orientations, Index * 4), USD::GetComponent(*Orientations, Index * 4 + 1), USD::GetComponent(*Orientations, Index * 4 + 2))
                 : DoubleMatrix::MakeIdentity();
@@ -1744,7 +1745,7 @@ private:
             Instancer.ProtoIndices.Add(Prototype);
             Instancer.Positions.Add(FVector3(static_cast<float>(Moved[0] * MetersPerUnit), static_cast<float>(Moved[1] * MetersPerUnit), static_cast<float>(Moved[2] * MetersPerUnit)));
             Instancer.Orientations.Add(FVector4(static_cast<float>(Quaternion[0]), static_cast<float>(Quaternion[1]), static_cast<float>(Quaternion[2]), static_cast<float>(Quaternion[3])));
-            Instancer.Scales.Add(FVector3(static_cast<float>(std::fabs(Scale.M[0][0])), static_cast<float>(std::fabs(Scale.M[1][1])), static_cast<float>(std::fabs(Scale.M[2][2]))));
+            Instancer.Scales.Add(FVector3(static_cast<float>(Scale.M[0][0]), static_cast<float>(Scale.M[1][1]), static_cast<float>(Scale.M[2][2])));
         }
 
         if (NumDropped > 0)
