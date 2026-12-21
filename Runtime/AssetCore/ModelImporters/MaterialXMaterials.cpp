@@ -1005,7 +1005,7 @@ public:
             Material.Textures[EMaterialTexture::Height] = AddTexture(EMaterialTexture::Height, Height, true);
             if (Height.NumComponents != 1 || Height.Channels[0] > 0)
             {
-                Textures.AddWarning(FString::Printf(TEXT("'%s' displaces by more than a texture's red, which the import reads as its red"), *Material.Name));
+                Textures.AddTextureWarning(FString::Printf(TEXT("'%s' displaces by more than a texture's red, which the import reads as its red"), *Material.Name));
             }
         }
         else if (Height.Kind != EMaterialXSymbolKind::Unset && Height.Kind != EMaterialXSymbolKind::Constant)
@@ -1031,7 +1031,7 @@ public:
             }
             else if (BaseWeight.Kind == EMaterialXSymbolKind::Texture)
             {
-                Textures.AddWarning(FString::Printf(TEXT("'%s' weights its base colour with a texture, which the import leaves out"), *Material.Name));
+                Textures.AddTextureWarning(FString::Printf(TEXT("'%s' weights its base colour with a texture, which the import leaves out"), *Material.Name));
             }
             else if (BaseWeight.Kind != EMaterialXSymbolKind::Unset)
             {
@@ -1139,7 +1139,7 @@ private:
         }
         else if (!(Coordinates == Symbol.Coordinates) && !bWarnedCoordinates)
         {
-            Textures.AddWarning(FString::Printf(TEXT("'%s' reads its textures through different texture coordinates, so they all read the first texture's"), *Material.Name));
+            Textures.AddTextureWarning(FString::Printf(TEXT("'%s' reads its textures through different texture coordinates, so they all read the first texture's"), *Material.Name));
             bWarnedCoordinates = true;
         }
 
@@ -1152,13 +1152,13 @@ private:
 
         if (!ImportScenes::SetTextureWrap(Material, Slot, ToWrap(Symbol.AddressModes[0]), ToWrap(Symbol.AddressModes[1])) && !bWarnedAddressMode)
         {
-            Textures.AddWarning(FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Material.Name));
+            Textures.AddTextureWarning(FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Material.Name));
             bWarnedAddressMode = true;
         }
 
         if (!bData && !HasRec709Primaries(Symbol.ColorSpace) && !bWarnedColorSpace)
         {
-            Textures.AddWarning(FString::Printf(TEXT("'%s' has a texture in %s, which the import reads with Rec. 709 primaries"), *Material.Name, *Symbol.ColorSpace));
+            Textures.AddTextureWarning(FString::Printf(TEXT("'%s' has a texture in %s, which the import reads with Rec. 709 primaries"), *Material.Name, *Symbol.ColorSpace));
             bWarnedColorSpace = true;
         }
 
@@ -1179,7 +1179,7 @@ private:
             const bool bInvert = Symbol.Bias[0] != 0.0f && Symbol.Bias[0] == -Symbol.Scale[0];
             if (Symbol.Bias[0] != 0.0f && !bInvert)
             {
-                Textures.AddWarning(FString::Printf(TEXT("'%s' offsets its %s texture, which the import leaves out"), *Material.Name, Name));
+                Textures.AddTextureWarning(FString::Printf(TEXT("'%s' offsets its %s texture, which the import leaves out"), *Material.Name, Name));
             }
 
             Material.Textures[Slot] = AddTexture(Slot, Symbol, true);
@@ -1224,7 +1224,7 @@ private:
 
         if (!bUsual)
         {
-            Textures.AddWarning(FString::Printf(TEXT("'%s' scales its normal map or reads its channels unusually, which the import doesn't keep"), *Material.Name));
+            Textures.AddTextureWarning(FString::Printf(TEXT("'%s' scales its normal map or reads its channels unusually, which the import doesn't keep"), *Material.Name));
         }
 
         Material.Textures[EMaterialTexture::Normal] = AddTexture(EMaterialTexture::Normal, Symbol, true);
@@ -1328,7 +1328,7 @@ private:
             Material.Routes[EMaterialScalar::Opacity]         = FMaterialSourceRoute(EMaterialTexture::Transmission, ToChannel(Transmission.Channels[0]), true);
             if (Transmission.Scale[0] != 1.0f)
             {
-                Textures.AddWarning(FString::Printf(TEXT("'%s' scales its transmission texture by %g, which the import reads as 1"), *Material.Name, Transmission.Scale[0]));
+                Textures.AddTextureWarning(FString::Printf(TEXT("'%s' scales its transmission texture by %g, which the import reads as 1"), *Material.Name, Transmission.Scale[0]));
             }
         }
         else if (Transmission.Kind != EMaterialXSymbolKind::Unset)

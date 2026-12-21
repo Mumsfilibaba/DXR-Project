@@ -30,6 +30,7 @@
 #include "ImportSceneTests.h"
 #include "VertexWelderTests.h"
 #include "VertexColorTests.h"
+#include "IncludeTests.h"
 #include "EmissiveTests.h"
 #include "BlendingTests.h"
 #include "HeightTests.h"
@@ -88,6 +89,7 @@ static int32 RunAssetCoreTests()
     RUN_TEST(TEXT("VertexWelder"), VertexWelder_Test());
     RUN_TEST(TEXT("VertexColor"), VertexColor_Test());
     RUN_TEST(TEXT("Emissive"), Emissive_Test());
+    RUN_TEST(TEXT("Includes"), Includes_Test());
     RUN_TEST(TEXT("Blending"), Blending_Test());
     RUN_TEST(TEXT("Height"), Height_Test());
     RUN_TEST(TEXT("NormalMap"), NormalMap_Test());

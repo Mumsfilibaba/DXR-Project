@@ -144,6 +144,13 @@ public:
         bInvertAxisX         = (InFlags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None;
         bRecalculateTangents = (InFlags & EMeshImportFlags::RecalculateTangents) != EMeshImportFlags::None;
         bSpecularMapIsORM    = (InFlags & EMeshImportFlags::SpecularMapIsORM) != EMeshImportFlags::None;
+        bMeshes              = (InFlags & EMeshImportFlags::ExcludeMeshes) == EMeshImportFlags::None;
+        bSkinnedMeshes       = (InFlags & EMeshImportFlags::ExcludeSkinnedMeshes) == EMeshImportFlags::None;
+        bMaterials           = (InFlags & EMeshImportFlags::ExcludeMaterials) == EMeshImportFlags::None;
+        bTextures            = bMaterials && (InFlags & EMeshImportFlags::ExcludeTextures) == EMeshImportFlags::None;
+        bLights              = (InFlags & EMeshImportFlags::ExcludeLights) == EMeshImportFlags::None;
+        bCameras             = (InFlags & EMeshImportFlags::ExcludeCameras) == EMeshImportFlags::None;
+        bAnimations          = (InFlags & EMeshImportFlags::ExcludeAnimations) == EMeshImportFlags::None;
         bBlenderFile         = bInBlenderFile;
         MetresPerUnit        = bApplyScaleFactor ? static_cast<float>(Settings.UnitScaleFactor) / CentimetresPerMetre : 1.0f;
         bReverseHandedness   = (InFlags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None;
@@ -219,7 +226,10 @@ public:
             Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d skinned meshes, imported as static meshes in their bind pose; their bones and weights come with skinning"), *Filename, NumSkinned));
         }
 
-        ConvertAnimationStacks(Filename);
+        if (bAnimations)
+        {
+            ConvertAnimationStacks(Filename);
+        }
     }
 
 private:
@@ -259,9 +269,10 @@ private:
         const FString Name   = File::ExtractFilename(Named);
         const FString Beside = Directory + TEXT("/") + (Relative.IsEmpty() ? Name : Relative);
 
+        // Left out, a texture is named by the path beside the FBX without being looked for, so the materials read as they do with it
         FString         Path = Beside;
         TArray64<uint8> Embedded;
-        if (!FPlatformFile::IsFile(*Beside))
+        if (bTextures && !FPlatformFile::IsFile(*Beside))
         {
             if (!Absolute.IsEmpty() && FPlatformFile::IsFile(*Absolute))
             {
@@ -334,6 +345,14 @@ private:
         const FFBXObject& Object = Source.GetObjectAt(Material);
         FImportMaterial Data;
         Data.Name = Object.Name;
+
+        // Left out, a material is its name alone, which the slots of the meshes binding it keep
+        if (!bMaterials)
+        {
+            UniqueMaterials.Add(Material, Scene.Materials.Size());
+            Scene.Materials.Add(::Move(Data));
+            return Scene.Materials.Size() - 1;
+        }
 
         // 3ds Max's Physical Material keeps its own parameters beside the classic ones it also writes
         const bool bPhysical = Source.FindProperty(Object, TEXT("3dsMax|Parameters|base_color")) != nullptr;
@@ -477,7 +496,7 @@ private:
                 const FFBXPropertyValue* WrapV   = Source.FindProperty(Texture, TEXT("WrapModeV"));
                 const EMaterialTextureWrap U = WrapU && WrapU->NumValues > 0 && Source.GetValueNumber(*WrapU, 0) == 1.0 ? EMaterialTextureWrap::Clamp : EMaterialTextureWrap::Repeat;
                 const EMaterialTextureWrap V = WrapV && WrapV->NumValues > 0 && Source.GetValueNumber(*WrapV, 0) == 1.0 ? EMaterialTextureWrap::Clamp : EMaterialTextureWrap::Repeat;
-                if (!ImportScenes::SetTextureWrap(Data, Target, U, V))
+                if (!ImportScenes::SetTextureWrap(Data, Target, U, V) && bTextures)
                 {
                     Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Data.Name));
                 }
@@ -681,7 +700,6 @@ private:
             return;
         }
 
-        ++NumSkinned;
         FString Error;
         bool          bFound = false;
         FDoubleMatrix World  = DoubleMatrix::MakeIdentity();
@@ -817,10 +835,17 @@ private:
 
         TArray<int32> Targets;
         Source.GetChildren(Model, TEXT("Model"), TEXT("LookAtProperty"), Targets);
-        NumTargeted += Targets.IsEmpty() ? 0 : 1;
 
+        // Left out, a light or camera keeps its node, so the paths of the nodes under it stay
+        const bool  bLight    = Object.SubClass == TEXT("Light");
         const int32 NodeIndex = AddNode(Model);
-        if (Object.SubClass == TEXT("Light"))
+        if (bLight ? !bLights : !bCameras)
+        {
+            return;
+        }
+
+        NumTargeted += Targets.IsEmpty() ? 0 : 1;
+        if (bLight)
         {
             ConvertLight(Attribute, Object.Name, NodeIndex);
         }
@@ -1108,6 +1133,23 @@ private:
             return;
         }
 
+        // A skinned mesh is placed in its bind pose; one left out isn't read, its node keeping the model's materials in their order
+        TArray<int32> Skins;
+        Source.GetDeformers(Geometry, TEXT("Skin"), Skins);
+        const bool bSkinned = !Skins.IsEmpty();
+        if (bSkinned ? !bSkinnedMeshes : !bMeshes)
+        {
+            const int32 NodeIndex = AddNode(Model);
+            PlaceInBindPose(Model, Geometry, NodeIndex);
+            Scene.Nodes[NodeIndex].bSkinned = bSkinned;
+            for (int32 Material : Materials)
+            {
+                Scene.Nodes[NodeIndex].Materials.Add(*UniqueMaterials.Find(Material));
+            }
+
+            return;
+        }
+
         // The geometric transform places the geometry alone, not child nodes, so it's part of the mesh; geometry shared by several nodes
         // imports once, unless their geometric transforms differ, and is read only the first time
         const FFBXTransform    Transform = Source.GetTransform(Source.GetObjectAt(Model));
@@ -1128,6 +1170,8 @@ private:
 
         const int32 NodeIndex = AddNode(Model);
         PlaceInBindPose(Model, Geometry, NodeIndex);
+        Scene.Nodes[NodeIndex].bSkinned = bSkinned;
+        NumSkinned += bSkinned ? 1 : 0;
 
         // Polygons go to the partition of the material they name, by polygon or one for all; those that name none, or a material past the
         // model's, to a partition of no material after the others; without names, every polygon to the first
@@ -1378,6 +1422,13 @@ private:
     bool             bInvertAxisX         = false;
     bool             bRecalculateTangents = false;
     bool             bSpecularMapIsORM    = false;
+    bool             bMeshes              = true;
+    bool             bSkinnedMeshes       = true;
+    bool             bMaterials           = true;
+    bool             bTextures            = true;
+    bool             bLights              = true;
+    bool             bCameras             = true;
+    bool             bAnimations          = true;
     bool             bBlenderFile         = false;
     int32            NumSkinned           = 0;
     int32            NumTargeted          = 0;

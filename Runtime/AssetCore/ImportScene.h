@@ -220,6 +220,9 @@ struct FImportNode
 
     /** @brief Part of an instancer's prototype, placed only through its instances */
     bool          bPrototype = false;
+
+    /** @brief The mesh it places, or would place, is skinned in the source, imported static in its bind pose */
+    bool          bSkinned = false;
 };
 
 struct FImportEnvironment

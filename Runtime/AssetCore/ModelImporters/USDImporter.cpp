@@ -110,6 +110,14 @@ static FString GetName(const FString& Path)
     return Path.SubString(Slash + 1, Path.Length() - Slash - 1);
 }
 
+static void AddWarningOnce(TArray<FString>& Warnings, const FString& Warning)
+{
+    if (!Warnings.Contains(Warning))
+    {
+        Warnings.Add(Warning);
+    }
+}
+
 static void AddWarningOnce(FImportScene& Scene, const FString& Warning)
 {
     if (!Scene.Warnings.Contains(Warning))
@@ -914,6 +922,7 @@ public:
 
     virtual int32 AddTexture(FImportMaterial& Material, EMaterialTexture::Type Slot, const FString& File, bool bLinear) override;
     virtual void AddWarning(const FString& Warning) override;
+    virtual void AddTextureWarning(const FString& Warning) override;
 
 private:
     FUSDConverter& Converter;
@@ -934,7 +943,7 @@ public:
         , SubdivisionLevel(InOptions.SubdivisionLevel)
         , bSubdivisionCages(InOptions.bSubdivisionCages)
         , Scene(InScene)
-        , TextureFiles(InScene, this)
+        , TextureFiles(InScene, this, (InOptions.Flags & (EMeshImportFlags::ExcludeMaterials | EMeshImportFlags::ExcludeTextures)) == EMeshImportFlags::None)
     {
     }
 
@@ -1607,6 +1616,12 @@ private:
         const int32 NodeIndex = Scene.Nodes.Size();
         Scene.Nodes.Add(::Move(InstancerNode));
 
+        // Left out, an instancer keeps its node alone, so the paths of the nodes around it stay
+        if (!IsIncluded(EMeshImportFlags::ExcludeInstancers))
+        {
+            return true;
+        }
+
         FImportInstancer Instancer;
         Instancer.Name = GetName(Path);
         Instancer.Node = NodeIndex;
@@ -1771,10 +1786,15 @@ private:
             return true;
         }
 
+        // A skeleton is read for the meshes it skins and the animation posing it, and left out with both
         const FString TypeName = GetPrimToken(Path, TEXT("typeName"));
         if (TypeName == TEXT("Skeleton"))
         {
-            FindSkeleton(Path);
+            if (IsIncluded(EMeshImportFlags::ExcludeSkinnedMeshes) || IsIncluded(EMeshImportFlags::ExcludeAnimations))
+            {
+                FindSkeleton(Path);
+            }
+
             return true;
         }
 
@@ -1813,7 +1833,7 @@ private:
                 return true;
             }
 
-            ++NumInstancers;
+            NumInstancers += IsIncluded(EMeshImportFlags::ExcludeInstancers) ? 1 : 0;
             return ConvertInstancer(Path, Parent, ParentWorld, OutError);
         }
 
@@ -1868,12 +1888,16 @@ private:
         }
         else if (TypeName == TEXT("Camera"))
         {
-            Looker->Camera = ConvertCamera(Path);
+            Looker->Camera = IsIncluded(EMeshImportFlags::ExcludeCameras) ? ConvertCamera(Path) : -1;
         }
         else if (TypeName == TEXT("DistantLight") || TypeName == TEXT("SphereLight") || TypeName == TEXT("DiskLight") || TypeName == TEXT("RectLight") ||
                  TypeName == TEXT("CylinderLight"))
         {
-            Looker->Light = ConvertLight(Path, TypeName);
+            Looker->Light = IsIncluded(EMeshImportFlags::ExcludeLights) ? ConvertLight(Path, TypeName) : -1;
+        }
+        else if (!IsIncluded(EMeshImportFlags::ExcludeLights) && (TypeName.EndsWith(TEXT("Light")) || TypeName.EndsWith(TEXT("LightFilter")) || TypeName == TEXT("DomeLight_1")))
+        {
+            // Left out with the lights: a dome light's sky, the light geometry gives off, portals and the lights the import doesn't read
         }
         else if (TypeName == TEXT("DomeLight") || TypeName == TEXT("DomeLight_1"))
         {
@@ -1928,7 +1952,7 @@ private:
         }
         else if (TypeName == TEXT("Volume"))
         {
-            Node.Volume = ConvertVolume(Path, Node.Name);
+            Node.Volume = IsIncluded(EMeshImportFlags::ExcludeVolumes) ? ConvertVolume(Path, Node.Name) : -1;
         }
         else if (TypeName == TEXT("BasisCurves") || TypeName == TEXT("NurbsCurves") || TypeName == TEXT("HermiteCurves") || TypeName == TEXT("Points") ||
                  TypeName.StartsWith(TEXT("ParticleField")))
@@ -1942,7 +1966,7 @@ private:
         {
             GprimNodes.Add(Path, NodeIndex);
             const FString* GeometryLight = PendingGeometryLights.Find(Path);
-            if (HasAppliedSchema(Path, TEXT("MeshLightAPI")) || GeometryLight)
+            if (IsIncluded(EMeshImportFlags::ExcludeLights) && (HasAppliedSchema(Path, TEXT("MeshLightAPI")) || GeometryLight))
             {
                 MakeEmissive(NodeIndex, GeometryLight ? *GeometryLight : Path);
             }
@@ -1961,9 +1985,10 @@ private:
 
         // A native instance's children are its prototype's, imported once and placed through an instance list; one inside a prototype is
         // part of it
+        // part of it. Left out with the instancers, its children are too
         const int32* Prototype = bShown && bHasChildren && !bInPrototype ? Composition.InstancePrototypes.Find(Path) : nullptr;
-        bool bPlaced = false;
-        if (Prototype && !PlaceInstance(Path, *Prototype, World, bPlaced, OutError))
+        bool bPlaced = Prototype && !IsIncluded(EMeshImportFlags::ExcludeInstancers);
+        if (Prototype && !bPlaced && !PlaceInstance(Path, *Prototype, World, bPlaced, OutError))
         {
             return false;
         }
@@ -1991,7 +2016,7 @@ private:
             }
         }
 
-        if (Scene.Nodes.Size() > NodeIndex && IsTransformAnimated(Path))
+        if (Scene.Nodes.Size() > NodeIndex && IsIncluded(EMeshImportFlags::ExcludeAnimations) && IsTransformAnimated(Path))
         {
             AnimatedNodes.Add(NodeIndex);
         }
@@ -2024,6 +2049,17 @@ private:
         }
 
         return false;
+    }
+
+    bool IsIncluded(EMeshImportFlags Exclusion) const
+    {
+        return (Flags & Exclusion) == EMeshImportFlags::None;
+    }
+
+    // Where a warning about textures goes: nowhere when they're left out, or the materials that read them are
+    TArray<FString>& GetTextureWarnings()
+    {
+        return IsIncluded(EMeshImportFlags::ExcludeMaterials) && IsIncluded(EMeshImportFlags::ExcludeTextures) ? Scene.Warnings : Unheard;
     }
 
     // A light's input, read from its inputs: name or, in files older than UsdLux's connectable inputs, its plain name
@@ -3163,6 +3199,11 @@ private:
     // faceVarying ones bilinearly between span corners, uniform ones per span. Without st the coordinates are the patch's parameters
     bool ConvertNurbsPatch(const FString& Path, FImportNode& Node, FString& OutError)
     {
+        if (LeaveOutMesh(Path, false, false, Node))
+        {
+            return true;
+        }
+
         FNURBSSurface Surface;
         Surface.UCount = static_cast<int32>(GetNumber(Path + TEXT(".uVertexCount"), 0.0));
         Surface.VCount = static_cast<int32>(GetNumber(Path + TEXT(".vVertexCount"), 0.0));
@@ -3358,6 +3399,11 @@ private:
     // tetrahedron's faces that no other tetrahedron shares, in their order
     bool ConvertTetMesh(const FString& Path, FImportNode& Node, FString& OutError)
     {
+        if (LeaveOutMesh(Path, true, false, Node))
+        {
+            return true;
+        }
+
         FUSDGeneratedMesh Generated;
         Generated.bLeftHanded  = GetToken(Path + TEXT(".orientation"), TEXT("rightHanded")) == TEXT("leftHanded");
         Generated.bFaceSubsets = false;
@@ -4006,48 +4052,51 @@ private:
             }
         }
 
-        // Each face's material slot: the mesh's own binding, or that of a GeomSubset of the materialBind family it belongs to
         OutFaces.FaceSlots.Reset(Counts.Size(), 0);
-        OutFaces.SlotMaterials.Add(ComputeBinding(Path));
-        const FUSDValue* Children = !Generated || Generated->bFaceSubsets ? GetPrimField(Path, TEXT("primChildren")) : nullptr;
-        if (Children)
-        {
-            for (const FString& Name : Children->Strings)
-            {
-                const FString SubsetPath = Path + TEXT("/") + Name;
-                if (GetPrimToken(SubsetPath, TEXT("typeName")) != TEXT("GeomSubset") || GetToken(SubsetPath + TEXT(".elementType"), TEXT("face")) != TEXT("face"))
-                {
-                    continue;
-                }
-
-                const FString Family = GetToken(SubsetPath + TEXT(".familyName"), TEXT(""));
-                if (!Family.IsEmpty() && Family != TEXT("materialBind"))
-                {
-                    continue;
-                }
-
-                const FString Material = ComputeBinding(SubsetPath);
-                int32 Slot = OutFaces.SlotMaterials.Find(Material);
-                if (Slot < 0)
-                {
-                    Slot = OutFaces.SlotMaterials.Size();
-                    OutFaces.SlotMaterials.Add(Material);
-                }
-
-                for (int32 Face : GetInts(SubsetPath + TEXT(".indices")))
-                {
-                    if (Face >= 0 && Face < OutFaces.FaceSlots.Size())
-                    {
-                        OutFaces.FaceSlots[Face] = Slot;
-                    }
-                }
-            }
-        }
+        ReadSlotMaterials(Path, !Generated || Generated->bFaceSubsets, OutFaces.SlotMaterials, &OutFaces.FaceSlots);
 
         OutFaces.Points  = ::Move(Points);
         OutFaces.Counts  = ::Move(Counts);
         OutFaces.Indices = ::Move(Indices);
         return true;
+    }
+
+    // Each face's material slot: the mesh's own binding, or that of a GeomSubset of the materialBind family it belongs to; the slots' materials
+    // in order, the mesh's own first, and each face's slot where InOutFaceSlots is given
+    void ReadSlotMaterials(const FString& Path, bool bSubsets, TArray<FString>& OutMaterials, TArray<int32>* InOutFaceSlots)
+    {
+        OutMaterials.Add(ComputeBinding(Path));
+        const FUSDValue* Children = bSubsets ? GetPrimField(Path, TEXT("primChildren")) : nullptr;
+        for (const FString& Name : Children ? Children->Strings : TArray<FString>())
+        {
+            const FString SubsetPath = Path + TEXT("/") + Name;
+            if (GetPrimToken(SubsetPath, TEXT("typeName")) != TEXT("GeomSubset") || GetToken(SubsetPath + TEXT(".elementType"), TEXT("face")) != TEXT("face"))
+            {
+                continue;
+            }
+
+            const FString Family = GetToken(SubsetPath + TEXT(".familyName"), TEXT(""));
+            if (!Family.IsEmpty() && Family != TEXT("materialBind"))
+            {
+                continue;
+            }
+
+            const FString Material = ComputeBinding(SubsetPath);
+            int32 Slot = OutMaterials.Find(Material);
+            if (Slot < 0)
+            {
+                Slot = OutMaterials.Size();
+                OutMaterials.Add(Material);
+            }
+
+            for (int32 Face : InOutFaceSlots ? GetInts(SubsetPath + TEXT(".indices")) : TArray<int32>())
+            {
+                if (Face >= 0 && Face < InOutFaceSlots->Size())
+                {
+                    (*InOutFaceSlots)[Face] = Slot;
+                }
+            }
+        }
     }
 
     // A mesh prim's frame at the time the converter evaluates, in the engine's space: its faces refined when it's a subdivision surface, then
@@ -4579,6 +4628,11 @@ private:
     bool ConvertMesh(const FString& Path, FImportNode& Node, FString& OutError, const FUSDGeneratedMesh* Generated = nullptr)
     {
         TRACE_SCOPE(TEXT("USD: mesh"));
+        if (LeaveOutMesh(Path, !Generated || !Generated->bBindPosed, !Generated || Generated->bFaceSubsets, Node))
+        {
+            return true;
+        }
+
         FUSDMeshFaces Faces;
         if (!ReadMeshFaces(Path, Generated, Faces, OutError))
         {
@@ -4590,24 +4644,9 @@ private:
             return true;
         }
 
-        // A slot without a material shows the gprim's displayColor, as a renderer draws one without a material, where it has one
         TArray<FUSDCoordinates> SlotCoordinates;
-        const bool bDisplayColor = GetValue(Path + TEXT(".primvars:displayColor")) != nullptr;
-        for (const FString& Material : Faces.SlotMaterials)
-        {
-            FUSDCoordinates Coordinates;
-            if (Material.IsEmpty() && bDisplayColor)
-            {
-                Coordinates.ColorPrimvar = TEXT("displayColor");
-                Node.Materials.Add(GetDisplayColorMaterial(Faces.bDoubleSided));
-            }
-            else
-            {
-                Node.Materials.Add(GetMaterial(Material, Faces.bDoubleSided, Coordinates));
-            }
-
-            SlotCoordinates.Add(Coordinates);
-        }
+        BindSlotMaterials(Path, Faces.SlotMaterials, Faces.bDoubleSided, Node, SlotCoordinates);
+        Node.bSkinned = Node.bSkinned || Faces.SkinSkeleton >= 0;
 
         const int32               NumSlots = Faces.SlotMaterials.Size();
         const bool                bSkinned = Faces.SkinSkeleton >= 0;
@@ -4632,6 +4671,12 @@ private:
         Node.Mesh = Scene.Meshes.Size();
         Scene.Meshes.Emplace();
         QueueMesh(Node.Mesh, GetName(Path), ::Move(Frame), NumSlots);
+
+        // Without animations, a mesh whose points change is its first frame
+        if (!IsIncluded(EMeshImportFlags::ExcludeAnimations))
+        {
+            return true;
+        }
 
         double PointsStart = std::numeric_limits<double>::max();
         double PointsEnd   = std::numeric_limits<double>::lowest();
@@ -4658,6 +4703,53 @@ private:
         }
 
         AddGeometryCache(Path, Node, SlotCoordinates, bFrameUVs, bFrameVelocities, bFrameColors, PointsStart, PointsEnd);
+        return true;
+    }
+
+    // A slot without a material shows the gprim's displayColor, as a renderer draws one without a material, where it has one
+    void BindSlotMaterials(const FString& Path, const TArray<FString>& SlotMaterials, bool bDoubleSided, FImportNode& Node, TArray<FUSDCoordinates>& OutCoordinates)
+    {
+        const bool bDisplayColor = GetValue(Path + TEXT(".primvars:displayColor")) != nullptr;
+        for (const FString& Material : SlotMaterials)
+        {
+            FUSDCoordinates Coordinates;
+            if (Material.IsEmpty() && bDisplayColor)
+            {
+                Coordinates.ColorPrimvar = TEXT("displayColor");
+                Node.Materials.Add(GetDisplayColorMaterial(bDoubleSided));
+            }
+            else
+            {
+                Node.Materials.Add(GetMaterial(Material, bDoubleSided, Coordinates));
+            }
+
+            OutCoordinates.Add(Coordinates);
+        }
+    }
+
+    // A mesh prim the import leaves out: one UsdSkel skins with joint influences with the skinned meshes, any other with the meshes, and one
+    // in a prototype with its instancers. Its node keeps the materials its slots would take, read without its faces
+    bool LeaveOutMesh(const FString& Path, bool bMaySkin, bool bSubsets, FImportNode& Node)
+    {
+        const bool bMeshes        = IsIncluded(EMeshImportFlags::ExcludeMeshes);
+        const bool bSkinnedMeshes = IsIncluded(EMeshImportFlags::ExcludeSkinnedMeshes);
+        if ((bMeshes && bSkinnedMeshes) || bInPrototype)
+        {
+            return false;
+        }
+
+        TArray<FString> Warnings;
+        FUSDSkinBinding Binding;
+        Node.bSkinned = bMaySkin && USDSkel::GetBinding(Stage, Path, bHasStartTimeCode ? StartTimeCode : 0.0, Binding, Warnings) && Binding.bJointInfluences;
+        if (Node.bSkinned ? bSkinnedMeshes : bMeshes)
+        {
+            return false;
+        }
+
+        TArray<FString>         SlotMaterials;
+        TArray<FUSDCoordinates> Coordinates;
+        ReadSlotMaterials(Path, bSubsets, SlotMaterials, nullptr);
+        BindSlotMaterials(Path, SlotMaterials, GetNumber(Path + TEXT(".doubleSided"), 0.0) != 0.0, Node, Coordinates);
         return true;
     }
 
@@ -4828,7 +4920,7 @@ private:
 
             if (!bSame)
             {
-                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' reads its textures through different coordinates or transforms, so all of them take its first's"), *MaterialName));
+                AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' reads its textures through different coordinates or transforms, so all of them take its first's"), *MaterialName));
             }
         }
 
@@ -4908,7 +5000,7 @@ private:
 
         if (!ImportScenes::SetTextureWrap(Material, Slot, ToWrap(Texture.WrapS), ToWrap(Texture.WrapT)))
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Material.Name));
+            AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Material.Name));
         }
 
         return AddMaterialTexture(Material, Slot, Texture.File, bLinear);
@@ -4943,7 +5035,7 @@ private:
         }
         else
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' isn't in its package, so it's left out"), *Path));
+            AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' isn't in its package, so it's left out"), *Path));
         }
 
         OutSourcePath = File::CombinePath(File::GetDirectoryOf(Package), Inner);
@@ -5019,8 +5111,19 @@ private:
         FUSDMaterialEntry* Entry = Materials.Find(MaterialPath);
         if (!Entry)
         {
+            // Left out, a material is still read, quietly, for the coordinates its textures pick, which the meshes take as they do with it
             FUSDMaterialEntry NewEntry;
+            TArray<FString>   Kept;
+            if (!IsIncluded(EMeshImportFlags::ExcludeMaterials))
+            {
+                Kept = ::Move(Scene.Warnings);
+            }
+
             NewEntry.bConverted = ConvertMaterial(MaterialPath, NewEntry.Material, NewEntry.Coordinates);
+            if (!IsIncluded(EMeshImportFlags::ExcludeMaterials))
+            {
+                Scene.Warnings = ::Move(Kept);
+            }
             Materials.Add(MaterialPath, ::Move(NewEntry));
             Entry = Materials.Find(MaterialPath);
         }
@@ -5143,7 +5246,7 @@ private:
 
         if (Coordinates.Name.IsEmpty() && Coordinates.Index != 0)
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' reads texture coordinate set %d, which the import reads as st"), *Material.Name, Coordinates.Index));
+            AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' reads texture coordinate set %d, which the import reads as st"), *Material.Name, Coordinates.Index));
         }
     }
 
@@ -5345,7 +5448,7 @@ private:
                 }
                 else if (Scale != 1.0f)
                 {
-                    AddWarningOnce(Scene, FString::Printf(TEXT("'%s' scales its %s texture, which the import leaves out"), *Material.Name, Scalar.Name));
+                    AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' scales its %s texture, which the import leaves out"), *Material.Name, Scalar.Name));
                 }
 
                 WarnChannelBias(ScalarTexture, Channel, Material.Name, Scalar.Name);
@@ -5370,7 +5473,7 @@ private:
             const bool bStandard = std::fabs(NormalTexture.Scale[0] - 2.0) < 1.0e-3 && std::fabs(NormalTexture.Bias[0] + 1.0) < 1.0e-3;
             if (!bStandard)
             {
-                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' scales and biases its normal map unusually, which the import doesn't keep"), *Material.Name));
+                AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' scales and biases its normal map unusually, which the import doesn't keep"), *Material.Name));
             }
         }
 
@@ -5444,13 +5547,13 @@ private:
             Material.Textures[EMaterialTexture::Height] = AddTextureInput(Material, EMaterialTexture::Height, DisplacementTexture, true);
             if (GetChannel(DisplacementTexture.Output) != ETextureChannel::R)
             {
-                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' displaces by its texture's %s, which the import reads as red"), *Material.Name, *DisplacementTexture.Output));
+                AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' displaces by its texture's %s, which the import reads as red"), *Material.Name, *DisplacementTexture.Output));
             }
 
             const int32 Channel = static_cast<int32>(GetChannel(DisplacementTexture.Output));
             if (DisplacementTexture.Scale[Channel] != 1.0 || DisplacementTexture.Bias[Channel] != 0.0)
             {
-                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' scales or biases its displacement texture, which the import leaves out"), *Material.Name));
+                AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' scales or biases its displacement texture, which the import leaves out"), *Material.Name));
             }
         }
 
@@ -5474,7 +5577,7 @@ private:
     {
         if (Texture.Bias[0] != 0.0 || Texture.Bias[1] != 0.0 || Texture.Bias[2] != 0.0)
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' biases its %s texture, which the import leaves out"), *MaterialName, What));
+            AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' biases its %s texture, which the import leaves out"), *MaterialName, What));
         }
     }
 
@@ -5482,7 +5585,7 @@ private:
     {
         if (Texture.Bias[static_cast<int32>(Channel)] != 0.0)
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' biases its %s texture, which the import leaves out"), *MaterialName, What));
+            AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' biases its %s texture, which the import leaves out"), *MaterialName, What));
         }
     }
 
@@ -5499,7 +5602,7 @@ private:
         FString PackageError;
         if (!Package->Open(Path, PackageError))
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' can't be read: %s"), *Path, *PackageError));
+            AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' can't be read: %s"), *Path, *PackageError));
             Package = nullptr;
         }
 
@@ -5586,6 +5689,7 @@ private:
     int32                         SubdivisionLevel;
     bool                          bSubdivisionCages;
     FImportScene&                 Scene;
+    TArray<FString>               Unheard;
 
     FDoubleMatrix UpRotation    = DoubleMatrix::MakeIdentity();
     FDoubleMatrix UpInverse     = DoubleMatrix::MakeIdentity();
@@ -5702,6 +5806,11 @@ void FUSDMaterialXTextures::AddWarning(const FString& Warning)
     AddWarningOnce(Converter.Scene, Warning);
 }
 
+void FUSDMaterialXTextures::AddTextureWarning(const FString& Warning)
+{
+    AddWarningOnce(Converter.GetTextureWarnings(), Warning);
+}
+
 void FUSDConverter::ReadStageSettings()
 {
     // A Z-up stage turns to Y-up: its Z becomes Y and its Y becomes -Z
@@ -5802,7 +5911,7 @@ bool FUSDConverter::Convert(FString& OutError)
     for (const FUSDSkeletonEntry& Entry : SkeletonEntries)
     {
         const FString& AnimationPath = Entry.Skeleton.AnimationPath;
-        if (!Entry.bValid || AnimationPath.IsEmpty())
+        if (!Entry.bValid || AnimationPath.IsEmpty() || !IsIncluded(EMeshImportFlags::ExcludeAnimations))
         {
             continue;
         }

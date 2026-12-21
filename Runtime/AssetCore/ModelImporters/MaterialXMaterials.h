@@ -39,6 +39,9 @@ struct IMaterialXTextures
     virtual int32 AddTexture(FImportMaterial& Material, EMaterialTexture::Type Slot, const FString& File, bool bLinear) = 0;
 
     virtual void AddWarning(const FString& Warning) = 0;
+
+    /** @brief A warning about a texture, which goes where the others do unless the import leaves textures out */
+    virtual void AddTextureWarning(const FString& Warning) = 0;
 };
 
 class ASSETCORE_API FMaterialXMaterialConverter : public FNonCopyable

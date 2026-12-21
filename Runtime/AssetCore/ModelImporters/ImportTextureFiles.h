@@ -17,11 +17,12 @@ struct IImportFilePackages
 };
 
 // The textures a source's materials read, each file added to the scene once: found whatever the case of its name, and for a path with
-// <UDIM> in it, the tiles from 1001 to 1100 that are there
+// <UDIM> in it, the tiles from 1001 to 1100 that are there. Without looking for files, as when an import leaves textures out, each is named
+// by its path alone, a <UDIM> path as one texture, so the materials read as they do with them
 class ASSETCORE_API FImportTextureFiles : public FNonCopyable
 {
 public:
-    explicit FImportTextureFiles(FImportScene& InScene, IImportFilePackages* InPackages = nullptr);
+    explicit FImportTextureFiles(FImportScene& InScene, IImportFilePackages* InPackages = nullptr, bool bInLookForFiles = true);
     ~FImportTextureFiles();
 
     /** @return Returns a file as it's named on disk when only the case of its name differs, as JungleRuins names one texture, or the path as it is */
@@ -44,6 +45,7 @@ private:
 
     FImportScene&        Scene;
     IImportFilePackages* Packages;
+    bool                 bLookForFiles;
 
     TMap<FString, int32>           TextureIndices;
     TMap<FString, TArray<FString>> DirectoryFiles;

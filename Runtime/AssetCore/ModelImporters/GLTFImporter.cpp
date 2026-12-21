@@ -89,12 +89,17 @@ static FString ToString(const FString& Text, const FString& Fallback)
     return Text.IsEmpty() ? Fallback : Text;
 }
 
+static void AddWarningOnce(TArray<FString>& Warnings, const FString& Warning)
+{
+    if (!Warnings.Contains(Warning))
+    {
+        Warnings.Add(Warning);
+    }
+}
+
 static void AddWarningOnce(FImportScene& Scene, const FString& Warning)
 {
-    if (!Scene.Warnings.Contains(Warning))
-    {
-        Scene.Warnings.Add(Warning);
-    }
+    AddWarningOnce(Scene.Warnings, Warning);
 }
 
 // A MIME type, or the start of a data URI's, names the image's format, which the texture factory reads from the bytes either way
@@ -158,17 +163,29 @@ public:
 
     bool Convert(FString& OutError)
     {
+        // Materials left out are read, quietly, for the coordinates their textures pick, which the meshes take as they do with them
+        TArray<FString> Kept;
+        if (!IsIncluded(EMeshImportFlags::ExcludeMaterials))
+        {
+            Kept = ::Move(Scene.Warnings);
+        }
+
         for (int32 Index = 0; Index < Data.Materials.Size(); ++Index)
         {
             ConvertMaterial(Index);
         }
 
-        for (int32 Index = 0; Index < Data.Lights.Size(); ++Index)
+        if (!IsIncluded(EMeshImportFlags::ExcludeMaterials))
+        {
+            Scene.Warnings = ::Move(Kept);
+        }
+
+        for (int32 Index = 0; Index < Data.Lights.Size() && IsIncluded(EMeshImportFlags::ExcludeLights); ++Index)
         {
             ConvertLight(Data.Lights[Index]);
         }
 
-        for (int32 Index = 0; Index < Data.Cameras.Size(); ++Index)
+        for (int32 Index = 0; Index < Data.Cameras.Size() && IsIncluded(EMeshImportFlags::ExcludeCameras); ++Index)
         {
             ConvertCamera(Data.Cameras[Index], Index);
         }
@@ -209,7 +226,7 @@ public:
             }
         }
 
-        if (!Data.Animations.IsEmpty())
+        if (!Data.Animations.IsEmpty() && IsIncluded(EMeshImportFlags::ExcludeAnimations))
         {
             AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has %d animations, which are left out"), *Filename, Data.Animations.Size()));
         }
@@ -218,6 +235,38 @@ public:
     }
 
 private:
+    bool IsIncluded(EMeshImportFlags Exclusion) const
+    {
+        return (Flags & Exclusion) == EMeshImportFlags::None;
+    }
+
+    // Textures are left out with the materials that read them
+    bool AreTexturesIncluded() const
+    {
+        return IsIncluded(EMeshImportFlags::ExcludeMaterials) && IsIncluded(EMeshImportFlags::ExcludeTextures);
+    }
+
+    // Where a warning about textures goes: nowhere when they're left out
+    TArray<FString>& GetTextureWarnings()
+    {
+        return AreTexturesIncluded() ? Scene.Warnings : Unheard;
+    }
+
+    // The materials a mesh's slots take, one a primitive of triangles, as converting it gives them
+    TArray<int32> GetSlotMaterials(int32 MeshIndex) const
+    {
+        TArray<int32> Slots;
+        for (const FGLTFPrimitive& Primitive : Data.Meshes[MeshIndex].Primitives)
+        {
+            if (Primitive.Mode == EGLTFPrimitiveMode::Triangles || Primitive.Mode == EGLTFPrimitiveMode::TriangleStrip || Primitive.Mode == EGLTFPrimitiveMode::TriangleFan)
+            {
+                Slots.Add(Primitive.Material >= 0 ? SceneMaterials[Primitive.Material] : -1);
+            }
+        }
+
+        return Slots;
+    }
+
     static EMaterialTextureWrap ToWrap(int32 Mode)
     {
         return Mode == ClampToEdge ? EMaterialTextureWrap::Clamp : Mode == MirroredRepeat ? EMaterialTextureWrap::Mirror : EMaterialTextureWrap::Repeat;
@@ -233,7 +282,7 @@ private:
         const FGLTFTexture& Texture = Data.Textures[TextureIndex];
         if (Texture.Source < 0)
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has textures only as %s images, which are left out"), *Filename, Texture.BasisuSource >= 0 ? TEXT("KTX2") : TEXT("WebP")));
+            AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' has textures only as %s images, which are left out"), *Filename, Texture.BasisuSource >= 0 ? TEXT("KTX2") : TEXT("WebP")));
             return -1;
         }
 
@@ -249,8 +298,14 @@ private:
     {
         FImportTexture Texture;
 
+        // Left out, an image is named without its bytes being read, so the materials read as they do with it
         const FString Name = File::ExtractFilenameWithoutExtension(Filename) + FString::Printf(TEXT("_image%d"), ImageIndex);
-        if (Image.BufferView >= 0)
+        if (!AreTexturesIncluded())
+        {
+            const bool bFile   = Image.BufferView < 0 && !Image.Uri.IsEmpty() && !Image.Uri.StartsWith(TEXT("data:"));
+            Texture.SourcePath = bFile ? File::NormalizePath(File::CombinePath(Directory, GLTF::DecodeUri(Image.Uri))) : File::CombinePath(Directory, FModelAssetFactory::MakeFileName(ToString(Image.Name, Name)));
+        }
+        else if (Image.BufferView >= 0)
         {
             const uint8* Bytes = GLTF::GetBufferViewData(Data, Image.BufferView);
             if (!Bytes)
@@ -350,7 +405,7 @@ private:
             const FGLTFSampler* Sampler      = TextureIndex >= 0 && Data.Textures[TextureIndex].Sampler >= 0 ? &Data.Samplers[Data.Textures[TextureIndex].Sampler] : nullptr;
             if (TextureIndex >= 0 && !ImportScenes::SetTextureWrap(Material, ViewSlots[View], ToWrap(Sampler ? Sampler->WrapS : 0), ToWrap(Sampler ? Sampler->WrapT : 0)))
             {
-                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Material.Name));
+                AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Material.Name));
             }
         }
 
@@ -371,7 +426,7 @@ private:
                 Views[5] = &Source.TransmissionTexture;
                 if (Material.Transmission < 1.0f)
                 {
-                    AddWarningOnce(Scene, FString::Printf(TEXT("'%s' scales its transmission texture by %g, which the import reads as 1"), *Material.Name, Material.Transmission));
+                    AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' scales its transmission texture by %g, which the import reads as 1"), *Material.Name, Material.Transmission));
                 }
             }
         }
@@ -411,7 +466,7 @@ private:
             Material.AttenuationColor    = FVector3(Source.AttenuationColor[0], Source.AttenuationColor[1], Source.AttenuationColor[2]);
             if (Source.ThicknessTexture.Texture >= 0)
             {
-                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has a thickness texture, which is left out, so its thickness is its factor"), *Material.Name));
+                AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' has a thickness texture, which is left out, so its thickness is its factor"), *Material.Name));
             }
         }
 
@@ -439,7 +494,7 @@ private:
             {
                 // Emission and transmission go with their texture, as their factor alone would light or clear all of a surface the texture marks parts of
                 static const CHAR_T* const LeftOutWith[NumMaterialTextureViews] = { TEXT(""), TEXT(""), TEXT(""), TEXT(""), TEXT(", and so is the light it gives off"), TEXT(", and so is the light it lets through") };
-                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' reads its %s texture through texture coordinates %d, where its first reads %d, which the engine's one set of coordinates can't, so it's left out%s"),
+                AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' reads its %s texture through texture coordinates %d, where its first reads %d, which the engine's one set of coordinates can't, so it's left out%s"),
                                                       *Material.Name, ViewNames[View], GetCoordinates(*Views[View]).Set, Coordinates[MaterialIndex].Set, LeftOutWith[View]));
                 Material.Textures[ViewTextures[View]] = -1;
                 for (FMaterialSourceRoute& Route : Material.Routes)
@@ -458,7 +513,7 @@ private:
             }
             else if (!HasSameCoordinates(*First, *Views[View]))
             {
-                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' transforms its textures' coordinates in different ways, so all of them take its first's"), *Material.Name));
+                AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' transforms its textures' coordinates in different ways, so all of them take its first's"), *Material.Name));
             }
         }
 
@@ -561,10 +616,20 @@ private:
         Node.Name           = ToString(Source.Name, FString::Printf(TEXT("Node%d"), SourceIndex));
         Node.Parent         = Parent;
         Node.LocalTransform = LocalTransform;
-        Node.Light          = Source.Light;
-        Node.Camera         = Source.Camera;
+        Node.Light          = IsIncluded(EMeshImportFlags::ExcludeLights) ? Source.Light : -1;
+        Node.Camera         = IsIncluded(EMeshImportFlags::ExcludeCameras) ? Source.Camera : -1;
 
-        if (Source.Mesh >= 0)
+        // A skinned mesh imports in its bind pose. A mesh left out isn't read, its node keeping the materials its slots would take; one
+        // instanced goes with its instancer
+        const bool bSkinned  = Source.Skin >= 0;
+        const bool bIncluded = Source.bGpuInstancing ? IsIncluded(EMeshImportFlags::ExcludeInstancers)
+                                                     : IsIncluded(bSkinned ? EMeshImportFlags::ExcludeSkinnedMeshes : EMeshImportFlags::ExcludeMeshes);
+        if (Source.Mesh >= 0 && !bIncluded && !Source.bGpuInstancing)
+        {
+            Node.Materials = GetSlotMaterials(Source.Mesh);
+            Node.bSkinned  = bSkinned;
+        }
+        else if (Source.Mesh >= 0 && bIncluded)
         {
             const int32 MeshIndex = Source.Mesh;
             if (SceneMeshes[MeshIndex] == -1 && !ConvertMesh(MeshIndex, OutError))
@@ -577,16 +642,17 @@ private:
             {
                 Node.Mesh      = SceneMeshes[MeshIndex];
                 Node.Materials = MeshSlots[MeshIndex];
+                Node.bSkinned  = bSkinned;
             }
         }
 
-        if (Source.Skin >= 0)
+        if (Source.Skin >= 0 && IsIncluded(EMeshImportFlags::ExcludeSkinnedMeshes))
         {
             AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has skinned meshes, which are imported in their bind pose without their skeletons"), *Filename));
         }
 
         Scene.Nodes.Add(::Move(Node));
-        if (Source.bGpuInstancing && Source.Mesh >= 0 && SceneMeshes[Source.Mesh] >= 0 && !ConvertInstances(Source, NodeIndex, OutError))
+        if (Source.bGpuInstancing && bIncluded && Source.Mesh >= 0 && SceneMeshes[Source.Mesh] >= 0 && !ConvertInstances(Source, NodeIndex, OutError))
         {
             return false;
         }
@@ -630,11 +696,14 @@ private:
             }
         }
 
+        // Placed only through the instances, as the extension draws the node's mesh
         FImportNode Prototype;
-        Prototype.Name      = Scene.Meshes[SceneMeshes[Source.Mesh]].Name;
-        Prototype.Parent    = NodeIndex;
-        Prototype.Mesh      = SceneMeshes[Source.Mesh];
-        Prototype.Materials = MeshSlots[Source.Mesh];
+        Prototype.Name       = Scene.Meshes[SceneMeshes[Source.Mesh]].Name;
+        Prototype.Parent     = NodeIndex;
+        Prototype.Mesh       = SceneMeshes[Source.Mesh];
+        Prototype.Materials  = MeshSlots[Source.Mesh];
+        Prototype.bPrototype = true;
+        Prototype.bSkinned   = Source.Skin >= 0;
 
         FImportInstancer& Instancer = Scene.Instancers.Emplace();
         Instancer.Name = Scene.Nodes[NodeIndex].Name;
@@ -776,7 +845,7 @@ private:
 
             if (bTextured)
             {
-                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has a primitive of a textured material without texture coordinates, so its textures show one texel there"), *Mesh.Name));
+                AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' has a primitive of a textured material without texture coordinates, so its textures show one texel there"), *Mesh.Name));
             }
         }
 
@@ -957,6 +1026,7 @@ private:
     TArray<int32>                SceneMeshes;
     TArray<TArray<int32>>        MeshSlots;
     TArray<FMaterialCoordinates> Coordinates;
+    TArray<FString>              Unheard;
 };
 
 bool FGLTFImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError)

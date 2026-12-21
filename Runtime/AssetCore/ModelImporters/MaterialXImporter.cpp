@@ -8,10 +8,11 @@
 class FMaterialXFileTextures final : public IMaterialXTextures
 {
 public:
-    FMaterialXFileTextures(FImportScene& InScene, const FString& InFolder)
+    FMaterialXFileTextures(FImportScene& InScene, const FString& InFolder, bool bInTextures)
         : Scene(InScene)
         , Folder(InFolder)
-        , TextureFiles(InScene)
+        , TextureFiles(InScene, nullptr, bInTextures)
+        , bTextures(bInTextures)
     {
     }
 
@@ -29,16 +30,24 @@ public:
         }
     }
 
+    virtual void AddTextureWarning(const FString& Warning) override
+    {
+        if (bTextures)
+        {
+            AddWarning(Warning);
+        }
+    }
+
 private:
     FImportScene&       Scene;
     FString             Folder;
     FImportTextureFiles TextureFiles;
+    bool                bTextures;
 };
 
 bool FMaterialXImporter::ImportFromFile(const FStringView& Filename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError)
 {
     TRACE_SCOPE(TEXT("MaterialX: import"));
-    (void)Flags;
 
     const FString Path(Filename);
     FMaterialXDocument Document;
@@ -84,7 +93,8 @@ bool FMaterialXImporter::ImportFromFile(const FStringView& Filename, EMeshImport
         return false;
     }
 
-    FMaterialXFileTextures Textures(OutScene, File::GetDirectoryOf(File::NormalizePath(Path)));
+    // Without textures, the materials name theirs without looking for them
+    FMaterialXFileTextures Textures(OutScene, File::GetDirectoryOf(File::NormalizePath(Path)), (Flags & EMeshImportFlags::ExcludeTextures) == EMeshImportFlags::None);
     FMaterialXMaterialConverter Converter(Textures);
     for (const FMaterialXElement* Node : Nodes)
     {
@@ -93,7 +103,7 @@ bool FMaterialXImporter::ImportFromFile(const FStringView& Filename, EMeshImport
         Converter.Convert(*Node, Material, Coordinates);
         if (Coordinates.IsTransformed() || Coordinates.Index != 0)
         {
-            Textures.AddWarning(FString::Printf(TEXT("'%s' reads its textures through another texture coordinate set or a transform, which a material on its own doesn't keep"),
+            Textures.AddTextureWarning(FString::Printf(TEXT("'%s' reads its textures through another texture coordinate set or a transform, which a material on its own doesn't keep"),
                                                 *Material.Name));
         }
 

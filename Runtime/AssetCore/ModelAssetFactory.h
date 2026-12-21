@@ -52,6 +52,22 @@ struct FModelImportSettings
     /** @brief Look beside each material's base colour for maps the source doesn't name, such as a _Translucency map */
     bool bFindCompanionMaps = true;
 
+    /**
+     * @brief What the import includes, each left out completely when off, its warnings with it: meshes, those the source skins apart, which
+     * import static in their bind pose; the materials the nodes bind, a mesh's slots keeping their names without them, and their textures;
+     * lights with dome lights' skies; cameras; animations, a geometry cache's frames among them, without which it's its first frame; instancers
+     * with their prototypes; and volumes
+     */
+    bool bImportMeshes        = true;
+    bool bImportSkinnedMeshes = true;
+    bool bImportMaterials     = true;
+    bool bImportTextures      = true;
+    bool bImportLights        = true;
+    bool bImportCameras       = true;
+    bool bImportAnimations    = true;
+    bool bImportInstancers    = true;
+    bool bImportVolumes       = true;
+
     /** @brief Keep what the source marks as a proxy or a guide, such as USD's proxy and guide purposes, and what it marks invisible */
     bool bKeepProxiesAndGuides = false;
     bool bKeepInvisible        = false;
@@ -86,11 +102,11 @@ struct FModelImportSettings
      */
     TMap<FString, FJsonValue> TextureSettings;
 
-    /** @brief How the materials the source alpha-blends are imported; BlendAsMask, kept from before, makes them masks whatever BlendMode says */
     /** @brief Which way the normal maps' green points, for every material, and for materials by name over it */
     ENormalMapConvention                  NormalMapConvention = ENormalMapConvention::Source;
     TMap<FString, ENormalMapConvention>   MaterialNormalMapConventions;
 
+    /** @brief How the materials the source alpha-blends are imported; BlendAsMask, kept from before, makes them masks whatever BlendMode says */
     EModelBlendMode BlendMode       = EModelBlendMode::Auto;
     bool            bBlendAsMask    = false;
     float           BlendMaskCutoff = 0.5f;

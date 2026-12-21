@@ -6,7 +6,7 @@
 
 struct FImportScene;
 
-enum class EMeshImportFlags : uint16
+enum class EMeshImportFlags : uint32
 {
     None = 0,
 
@@ -29,6 +29,22 @@ enum class EMeshImportFlags : uint16
 
     /** An OBJ material's map_Ka and Ka are its metalness and its Kd multiplies its base colour map, as Crytek's PBR Sponza writes them, rather than classic Phong */
     OBJSponzaConvention = BIT(9),
+
+    /**
+     * Leave out what's named, its reading and its warnings with it, keeping every node so their paths stay. Meshes are those not skinned,
+     * outside instancers' prototypes, which go with the instancers; a mesh left out keeps its node's material slots. Materials left out are
+     * read quietly and textures left out named without being read, so each mesh is as it is with them, its coordinates read from its
+     * material; the model factory then writes neither. Lights take dome lights' skies with them, and animations geometry caches
+     */
+    ExcludeMeshes        = BIT(10),
+    ExcludeSkinnedMeshes = BIT(11),
+    ExcludeMaterials     = BIT(12),
+    ExcludeTextures      = BIT(13),
+    ExcludeLights        = BIT(14),
+    ExcludeCameras       = BIT(15),
+    ExcludeAnimations    = BIT(16),
+    ExcludeInstancers    = BIT(17),
+    ExcludeVolumes       = BIT(18),
 
     Default = ApplyScaleFactor | ForceLeftHanded | FindCompanionMaps | SpecularMapIsORM
 };

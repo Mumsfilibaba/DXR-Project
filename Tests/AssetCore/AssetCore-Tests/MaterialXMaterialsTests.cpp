@@ -38,6 +38,11 @@ public:
         Warnings.Add(Warning);
     }
 
+    virtual void AddTextureWarning(const FString& Warning) override
+    {
+        Warnings.Add(Warning);
+    }
+
     bool HasWarning(const CHAR_T* Text) const
     {
         for (const FString& Warning : Warnings)

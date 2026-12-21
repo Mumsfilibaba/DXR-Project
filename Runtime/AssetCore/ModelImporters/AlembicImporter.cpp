@@ -597,10 +597,11 @@ private:
 class FAlembicMaterialTextures final : public IMaterialXTextures
 {
 public:
-    FAlembicMaterialTextures(FImportScene& InScene, const FString& InFolder)
+    FAlembicMaterialTextures(FImportScene& InScene, const FString& InFolder, bool bInTextures)
         : Scene(InScene)
         , Folder(InFolder)
-        , TextureFiles(InScene)
+        , TextureFiles(InScene, nullptr, bInTextures)
+        , bTextures(bInTextures)
     {
     }
 
@@ -614,10 +615,19 @@ public:
         AddWarningOnce(Scene, Warning);
     }
 
+    virtual void AddTextureWarning(const FString& Warning) override
+    {
+        if (bTextures)
+        {
+            AddWarningOnce(Scene, Warning);
+        }
+    }
+
 private:
     FImportScene&       Scene;
     FString             Folder;
     FImportTextureFiles TextureFiles;
+    bool                bTextures;
 };
 
 class FAlembicConverter
@@ -628,7 +638,7 @@ public:
         , Filename(InFilename)
         , Options(InOptions)
         , Scene(InScene)
-        , Textures(InScene, File::GetDirectoryOf(InFilename))
+        , Textures(InScene, File::GetDirectoryOf(InFilename), (InOptions.Flags & (EMeshImportFlags::ExcludeMaterials | EMeshImportFlags::ExcludeTextures)) == EMeshImportFlags::None)
     {
     }
 
@@ -703,8 +713,8 @@ private:
                 {
                     Scene.Nodes[NodeIndex].LocalTransform = Space.ConvertTransform(Xform.Matrix);
                     const int32 Compound = AlembicSchemas::GetSchemaCompound(*Archive, Source);
-                    if (!AlembicSchemas::IsConstant(*Archive, Archive->FindProperty(Compound, FString(TEXT(".vals")))) ||
-                        !AlembicSchemas::IsConstant(*Archive, Archive->FindProperty(Compound, FString(TEXT(".inherits")))))
+                    if (IsIncluded(EMeshImportFlags::ExcludeAnimations) && (!AlembicSchemas::IsConstant(*Archive, Archive->FindProperty(Compound, FString(TEXT(".vals")))) ||
+                        !AlembicSchemas::IsConstant(*Archive, Archive->FindProperty(Compound, FString(TEXT(".inherits"))))))
                     {
                         AnimatedNodes.Add(NodeIndex);
                     }
@@ -733,7 +743,11 @@ private:
             case EAlembicSchema::Camera:
             {
                 FAlembicCamera Camera;
-                if (AlembicSchemas::ReadCamera(*Archive, Source, Selector, Camera, Error) && Camera.FocalLength > 0.0 && Camera.VerticalAperture > 0.0)
+                if (!IsIncluded(EMeshImportFlags::ExcludeCameras))
+                {
+                    // Left out, its node kept
+                }
+                else if (AlembicSchemas::ReadCamera(*Archive, Source, Selector, Camera, Error) && Camera.FocalLength > 0.0 && Camera.VerticalAperture > 0.0)
                 {
                     FImportCamera& Imported = Scene.Cameras.Emplace();
                     Imported.Name        = Archive->GetObjectAt(Object).Name;
@@ -753,7 +767,7 @@ private:
 
             case EAlembicSchema::Curves: ++NumCurves; break;
             case EAlembicSchema::Points: ++NumPoints; break;
-            case EAlembicSchema::Light:  ++NumLights; break;
+            case EAlembicSchema::Light:  NumLights += IsIncluded(EMeshImportFlags::ExcludeLights) ? 1 : 0; break;
             default:                     break;
         }
 
@@ -777,10 +791,24 @@ private:
             return;
         }
 
+        // A mesh left out isn't read, its node keeping the materials its slots would take, read quietly
         const FString& Path = Archive->GetObjectAt(Object).FullName;
         TArray<int32>   FaceSlots;
         TArray<FString> SlotNames;
         TArray<int32>   SlotObjects;
+        if (!IsIncluded(EMeshImportFlags::ExcludeMeshes))
+        {
+            TArray<FString> Kept = ::Move(Scene.Warnings);
+            ReadSlots(Object, FaceSlots, SlotNames, SlotObjects);
+            Scene.Warnings = ::Move(Kept);
+            for (int32 Slot = 0; Slot < SlotNames.Size(); ++Slot)
+            {
+                Scene.Nodes[NodeIndex].Materials.Add(GetMaterial(SlotObjects[Slot], SlotNames[Slot]));
+            }
+
+            return;
+        }
+
         ReadSlots(Object, FaceSlots, SlotNames, SlotObjects);
 
         FAlembicSurface Surface;
@@ -825,10 +853,11 @@ private:
         Scene.Nodes[NodeIndex].Mesh      = MeshIndex;
         Scene.Nodes[NodeIndex].Materials = Materials;
 
-        // Points that change over time make a geometry cache of every sample of them, its frames read when the factory writes it
+        // Points that change over time make a geometry cache of every sample of them, its frames read when the factory writes it; without
+        // animations the mesh is its first frame
         const int32 Compound = AlembicSchemas::GetSchemaCompound(*Archive, Object);
         const int32 Points   = Archive->FindProperty(Compound, FString(TEXT("P")));
-        if (AlembicSchemas::IsConstant(*Archive, Points))
+        if (AlembicSchemas::IsConstant(*Archive, Points) || !IsIncluded(EMeshImportFlags::ExcludeAnimations))
         {
             return;
         }
@@ -966,6 +995,7 @@ private:
             return *Existing;
         }
 
+        // Left out, a material is its name alone, which the slots binding it keep
         FImportMaterial Imported;
         Imported.Name = SlotName;
         if (!Material.Compounds.IsEmpty())
@@ -973,7 +1003,10 @@ private:
             const int32 Compound = Material.Compounds[0];
             const int32 Owner    = Archive->GetProperty(Compound).Object;
             Imported.Name = Archive->GetProperty(Compound).Name == TEXT(".material") && AlembicSchemas::GetSchema(*Archive, Owner) == EAlembicSchema::Material ? Archive->GetObjectAt(Owner).Name : SlotName;
-            ConvertMaterial(Material, Imported);
+            if (IsIncluded(EMeshImportFlags::ExcludeMaterials))
+            {
+                ConvertMaterial(Material, Imported);
+            }
         }
 
         const int32 Index = Scene.Materials.Size();
@@ -1137,6 +1170,11 @@ private:
 
             AddWarningOnce(Scene, FString::Printf(TEXT("'%s' animates %d transforms, imported as a stub animation that names them, each placed at the first frame"), *Filename, AnimatedNodes.Size()));
         }
+    }
+
+    bool IsIncluded(EMeshImportFlags Exclusion) const
+    {
+        return (Options.Flags & Exclusion) == EMeshImportFlags::None;
     }
 
     TSharedPtr<FAlembicArchive> Archive;

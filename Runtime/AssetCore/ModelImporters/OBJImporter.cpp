@@ -163,14 +163,23 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
     const bool bBlender = Head.Open(Filename) && Head.Read(0, Start, sizeof(Start)) && Memory::Memcmp(Start, BlenderComment, sizeof(Start)) == 0;
     const bool bSponza  = (Flags & EMeshImportFlags::OBJSponzaConvention) != EMeshImportFlags::None;
 
-    FImportScene Scene;
+    // Materials left out are still read, quietly, for the coordinates their maps move, so the meshes are the same without them; textures left
+    // out are named but not looked for or read, so the materials read as they do with them
+    const bool bMeshes    = (Flags & EMeshImportFlags::ExcludeMeshes) == EMeshImportFlags::None;
+    const bool bMaterials = (Flags & EMeshImportFlags::ExcludeMaterials) == EMeshImportFlags::None;
+    const bool bTextures  = bMaterials && (Flags & EMeshImportFlags::ExcludeTextures) == EMeshImportFlags::None;
+
+    FImportScene     Scene;
+    TArray<FString>  Unheard;
+    TArray<FString>& MaterialWarnings = bMaterials ? Scene.Warnings : Unheard;
+    TArray<FString>& TextureWarnings  = bTextures ? Scene.Warnings : Unheard;
     for (const FString& Warning : Model.Warnings)
     {
         Scene.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Filename, *Warning));
     }
 
     const FString LeftOut = ListLeftOut(Filename, Model);
-    if (!LeftOut.IsEmpty())
+    if (!LeftOut.IsEmpty() && bMeshes)
     {
         Scene.Warnings.Add(LeftOut);
     }
@@ -204,7 +213,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
             TArray<FString>      Warnings;
             if (!ReadBytes(Path, Text))
             {
-                Scene.Warnings.Add(FString::Printf(TEXT("'%s' names the material library '%s', which isn't there"), *Filename, *Library));
+                MaterialWarnings.Add(FString::Printf(TEXT("'%s' names the material library '%s', which isn't there"), *Filename, *Library));
                 continue;
             }
 
@@ -213,13 +222,13 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
 
             if (!OBJ::ReadMaterials(reinterpret_cast<const ANSICHAR*>(Text.Data()), Text.Size(), Read, Warnings, Error))
             {
-                Scene.Warnings.Add(FString::Printf(TEXT("'%s' can't be read, so its materials are left out: %s"), *Path, *Error));
+                MaterialWarnings.Add(FString::Printf(TEXT("'%s' can't be read, so its materials are left out: %s"), *Path, *Error));
                 continue;
             }
 
             for (const FString& Warning : Warnings)
             {
-                Scene.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Path, *Warning));
+                MaterialWarnings.Add(FString::Printf(TEXT("'%s': %s"), *Path, *Warning));
             }
 
             LoadedLibraries.Add(Path);
@@ -246,7 +255,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         {
             TexturePath = LibraryDirectory + '/' + TexturePath;
         }
-        else if (!FPlatformFile::IsFile(*TexturePath) && FPlatformFile::IsFile(*(LibraryDirectory + '/' + File::ExtractFilename(TexturePath))))
+        else if (bTextures && !FPlatformFile::IsFile(*TexturePath) && FPlatformFile::IsFile(*(LibraryDirectory + '/' + File::ExtractFilename(TexturePath))))
         {
             Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' names the texture '%s', which isn't there, so the one beside it is used"), *Filename, *Map->Path));
             TexturePath = LibraryDirectory + '/' + File::ExtractFilename(TexturePath);
@@ -270,7 +279,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
     {
         const FString& Path = Scene.Textures[Texture].SourcePath;
         const FString  Name = File::ExtractFilenameWithoutExtension(Path).ToLower();
-        if (Name.Contains(TEXT("normal")) || Name.Contains(TEXT("nrm")))
+        if (!bTextures || Name.Contains(TEXT("normal")) || Name.Contains(TEXT("nrm")))
         {
             return false;
         }
@@ -358,13 +367,13 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         }
         else
         {
-            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' is defined more than once, and usemtl takes the first"), *Mat.Name));
+            MaterialWarnings.AddUnique(FString::Printf(TEXT("'%s' is defined more than once, and usemtl takes the first"), *Mat.Name));
         }
 
         const FString Unread = ListUnread(Mat, bSponza);
         if (!Unread.IsEmpty())
         {
-            Scene.Warnings.Add(FString::Printf(TEXT("'%s' sets %s, which the import doesn't read"), *Mat.Name, *Unread));
+            MaterialWarnings.Add(FString::Printf(TEXT("'%s' sets %s, which the import doesn't read"), *Mat.Name, *Unread));
         }
 
         const FOBJTextureMap* BaseMap      = Mat.FindMap(TEXT("map_kd"));
@@ -388,7 +397,8 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
             MaterialData.Routes[EMaterialScalar::Occlusion]           = FMaterialSourceRoute(EMaterialTexture::AmbientOcclusion, ETextureChannel::R);
         }
 
-        // norm is a normal map; a bump map is one too unless it's grey, when it's a height map where disp gives none
+        // norm is a normal map; a bump map is one too unless it's grey, when it's a height map where disp gives none. Without textures it
+        // isn't read, so it's a normal map, as one that can't be decoded is
         const int32 Bump = AddTexture(BumpMap, Library);
         const bool  bGreyBump = Bump >= 0 && IsGrey(Bump);
         const FOBJTextureMap* UsedNormal = NormalMap ? NormalMap : (Bump >= 0 && !bGreyBump ? BumpMap : nullptr);
@@ -400,7 +410,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         }
         else if (Bump >= 0 && UsedNormal != BumpMap)
         {
-            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s''s bump map is left out, as its norm or disp map is used"), *Mat.Name));
+            TextureWarnings.AddUnique(FString::Printf(TEXT("'%s''s bump map is left out, as its norm or disp map is used"), *Mat.Name));
         }
 
         // A map's -clamp on clamps it both ways
@@ -422,7 +432,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
             const EMaterialTextureWrap Wrap = Map->bClamp ? EMaterialTextureWrap::Clamp : EMaterialTextureWrap::Repeat;
             if (!ImportScenes::SetTextureWrap(MaterialData, Slots[Slot], Wrap, Wrap))
             {
-                Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Mat.Name));
+                TextureWarnings.AddUnique(FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Mat.Name));
             }
 
             const FUVTransform Transform = { { static_cast<float>(Map->Scale[0]), static_cast<float>(Map->Scale[1]) }, { static_cast<float>(Map->Offset[0]), static_cast<float>(Map->Offset[1]) } };
@@ -434,7 +444,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
             }
             else if (!bSame)
             {
-                Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s''s maps scale or offset their coordinates differently, so all of them take its first map's"), *Mat.Name));
+                TextureWarnings.AddUnique(FString::Printf(TEXT("'%s''s maps scale or offset their coordinates differently, so all of them take its first map's"), *Mat.Name));
             }
         }
 
@@ -507,7 +517,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
             List += FString::Printf(TEXT("%s%s"), Index > 0 ? TEXT(", ") : TEXT(""), *UnknownMaterials[Index]);
         }
 
-        Scene.Warnings.Add(FString::Printf(TEXT("'%s' uses materials its libraries don't give, so their faces have none: %s"), *Filename, *List));
+        MaterialWarnings.Add(FString::Printf(TEXT("'%s' uses materials its libraries don't give, so their faces have none: %s"), *Filename, *List));
     }
 
     // A file has colours when a point's isn't white; Blender writes them sRGB-encoded, as it reads them
@@ -532,6 +542,25 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
     for (int32 ShapeIndex = 0; ShapeIndex < Model.Shapes.Size(); ++ShapeIndex)
     {
         const FOBJShape& Shape = Model.Shapes[ShapeIndex];
+
+        // Left out, a mesh's node keeps the materials its faces name in the order they first do, which its slots would have
+        if (!bMeshes)
+        {
+            FImportNode& Node = Scene.Nodes.Emplace();
+            Node.Name = Shape.Name.IsEmpty() ? FString::Printf(TEXT("%s_%d"), *FilenameWithoutPath, ShapeIndex) : Shape.Name;
+            for (int32 Face = Shape.FirstFace; Face < Shape.FirstFace + Shape.NumFaces; ++Face)
+            {
+                const int32 Name     = Model.Faces[Face].Material;
+                const int32 Material = Name >= 0 ? FaceMaterials[Name] : -1;
+                if (Material >= 0 && !Node.Materials.Contains(Material))
+                {
+                    Node.Materials.Add(Material);
+                }
+            }
+
+            continue;
+        }
+
         Triangles.Clear();
         TriangleFaces.Clear();
         for (int32 Face = Shape.FirstFace; Face < Shape.FirstFace + Shape.NumFaces; ++Face)

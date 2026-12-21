@@ -188,6 +188,52 @@ static float GetAlphaTestCutoff(const FImportMaterial& Material, const FModelImp
     return Route.Texture != EMaterialTexture::Diffuse ? Math::Min(0.5f / Factor, 1.0f) : 0.0f;
 }
 
+// A material without its textures keeps its factors; emission, transmission and opacity a texture gives go with it, as their factor alone
+// would light, clear or cut away all of a surface the texture marks parts of
+static void LeaveOutTextures(FImportMaterial& Material)
+{
+    const auto IsTextured = [&Material](int32 Slot)
+    {
+        bool bTiled = false;
+        for (const FImportUDIMTile& Tile : Material.UDIMTiles)
+        {
+            bTiled = bTiled || Tile.Slot == Slot;
+        }
+
+        return Material.Textures[Slot] >= 0 || bTiled;
+    };
+
+    if (IsTextured(EMaterialTexture::Emissive))
+    {
+        Material.EmissiveColor = FVector3(0.0f, 0.0f, 0.0f);
+    }
+
+    if (IsTextured(EMaterialTexture::Transmission))
+    {
+        Material.Transmission = 0.0f;
+    }
+
+    const FMaterialSourceRoute& Opacity = Material.Routes[EMaterialScalar::Opacity];
+    if (Opacity.IsRouted() && IsTextured(Opacity.Texture))
+    {
+        Material.bAlphaBlend          = Material.Opacity < 1.0f;
+        Material.bAlphaFromBaseColor  = false;
+        Material.MaterialFlags       &= ~EMaterialFlags::EnableAlpha;
+    }
+
+    for (int32& Texture : Material.Textures)
+    {
+        Texture = -1;
+    }
+
+    for (FMaterialSourceRoute& Route : Material.Routes)
+    {
+        Route = FMaterialSourceRoute();
+    }
+
+    Material.UDIMTiles.Clear();
+}
+
 // Whether a material blends with its base colour's alpha though its source declares no transparency: asked to, and with enough of the
 // texture clear, as its build measured
 static bool IsAlphaFromBaseColor(const FImportMaterial& Material, const FModelImportSettings& Settings, const TArray<float>& ClearAlphas)
@@ -377,7 +423,16 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         }
     }
 
-    if (!ReadBool(Value, TEXT("ForceLeftHanded"), Settings.bForceLeftHanded, OutError) ||
+    if (!ReadBool(Value, TEXT("ImportMeshes"), Settings.bImportMeshes, OutError) ||
+        !ReadBool(Value, TEXT("ImportSkinnedMeshes"), Settings.bImportSkinnedMeshes, OutError) ||
+        !ReadBool(Value, TEXT("ImportMaterials"), Settings.bImportMaterials, OutError) ||
+        !ReadBool(Value, TEXT("ImportTextures"), Settings.bImportTextures, OutError) ||
+        !ReadBool(Value, TEXT("ImportLights"), Settings.bImportLights, OutError) ||
+        !ReadBool(Value, TEXT("ImportCameras"), Settings.bImportCameras, OutError) ||
+        !ReadBool(Value, TEXT("ImportAnimations"), Settings.bImportAnimations, OutError) ||
+        !ReadBool(Value, TEXT("ImportInstancers"), Settings.bImportInstancers, OutError) ||
+        !ReadBool(Value, TEXT("ImportVolumes"), Settings.bImportVolumes, OutError) ||
+        !ReadBool(Value, TEXT("ForceLeftHanded"), Settings.bForceLeftHanded, OutError) ||
         !ReadBool(Value, TEXT("InvertAxisX"), Settings.bInvertAxisX, OutError) ||
         !ReadBool(Value, TEXT("ApplyScaleFactor"), Settings.bApplyScaleFactor, OutError) ||
         !ReadBool(Value, TEXT("RecalculateTangents"), Settings.bRecalculateTangents, OutError) ||
@@ -553,6 +608,15 @@ FJsonValue FModelAssetFactory::WriteSettings(const FModelImportSettings& Setting
     FJsonValue Value = FJsonValue::MakeObject();
     Value.AddMember(TEXT("Mode"), FJsonValue(Settings.Mode == EModelImportMode::Combine ? TEXT("Combine") : TEXT("Separate")));
     Value.AddMember(TEXT("Nodes"), ::Move(Nodes));
+    Value.AddMember(TEXT("ImportMeshes"), FJsonValue(Settings.bImportMeshes));
+    Value.AddMember(TEXT("ImportSkinnedMeshes"), FJsonValue(Settings.bImportSkinnedMeshes));
+    Value.AddMember(TEXT("ImportMaterials"), FJsonValue(Settings.bImportMaterials));
+    Value.AddMember(TEXT("ImportTextures"), FJsonValue(Settings.bImportTextures));
+    Value.AddMember(TEXT("ImportLights"), FJsonValue(Settings.bImportLights));
+    Value.AddMember(TEXT("ImportCameras"), FJsonValue(Settings.bImportCameras));
+    Value.AddMember(TEXT("ImportAnimations"), FJsonValue(Settings.bImportAnimations));
+    Value.AddMember(TEXT("ImportInstancers"), FJsonValue(Settings.bImportInstancers));
+    Value.AddMember(TEXT("ImportVolumes"), FJsonValue(Settings.bImportVolumes));
     Value.AddMember(TEXT("ForceLeftHanded"), FJsonValue(Settings.bForceLeftHanded));
     Value.AddMember(TEXT("InvertAxisX"), FJsonValue(Settings.bInvertAxisX));
     Value.AddMember(TEXT("ApplyScaleFactor"), FJsonValue(Settings.bApplyScaleFactor));
@@ -756,6 +820,32 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Flags |= EMeshImportFlags::OBJSponzaConvention;
     }
 
+    // What the import leaves out the importer doesn't read, so its warnings are left out with it; it reads materials left out quietly, for
+    // the coordinates their textures pick, and names textures left out without reading them, which the factory then leaves out
+    struct FExclusion
+    {
+        bool             bIncluded;
+        EMeshImportFlags Flag;
+    };
+
+    const FExclusion Exclusions[] =
+    {
+        { Settings.bImportMeshes,        EMeshImportFlags::ExcludeMeshes        },
+        { Settings.bImportSkinnedMeshes, EMeshImportFlags::ExcludeSkinnedMeshes },
+        { Settings.bImportMaterials,     EMeshImportFlags::ExcludeMaterials     },
+        { Settings.bImportTextures,      EMeshImportFlags::ExcludeTextures      },
+        { Settings.bImportLights,        EMeshImportFlags::ExcludeLights        },
+        { Settings.bImportCameras,       EMeshImportFlags::ExcludeCameras       },
+        { Settings.bImportAnimations,    EMeshImportFlags::ExcludeAnimations    },
+        { Settings.bImportInstancers,    EMeshImportFlags::ExcludeInstancers    },
+        { Settings.bImportVolumes,       EMeshImportFlags::ExcludeVolumes       },
+    };
+
+    for (const FExclusion& Exclusion : Exclusions)
+    {
+        Flags |= Exclusion.bIncluded ? EMeshImportFlags::None : Exclusion.Flag;
+    }
+
     FModelImportOptions Options;
     Options.Flags             = Flags;
     Options.VariantSelections = Settings.VariantSelections;
@@ -859,17 +949,16 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         }
     }
 
+    // A selected node's materials are used whether or not its mesh is included, so a model imported without its meshes gives its materials
     for (int32 NodeIndex = 0; NodeIndex < Scene.Nodes.Size(); ++NodeIndex)
     {
-        const FImportNode& Node = Scene.Nodes[NodeIndex];
-        if (Node.bPrototype && Node.Mesh >= 0 && InSelectedPrototype[NodeIndex])
+        const FImportNode& Node   = Scene.Nodes[NodeIndex];
+        const bool         bBinds = Settings.bImportMaterials && (Node.bPrototype ? Node.Mesh >= 0 && InSelectedPrototype[NodeIndex] : SelectedNodes[NodeIndex]);
+        for (int32 MaterialIndex : Node.Materials)
         {
-            for (int32 MaterialIndex : Node.Materials)
+            if (bBinds && MaterialIndex >= 0)
             {
-                if (MaterialIndex >= 0)
-                {
-                    UsedMaterials[MaterialIndex] = true;
-                }
+                UsedMaterials[MaterialIndex] = true;
             }
         }
 
@@ -883,24 +972,17 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             FirstNodeOfMesh[Node.Mesh] = NodeIndex;
             MeshOrder.Add(Node.Mesh);
         }
-
-        for (int32 MaterialIndex : Node.Materials)
-        {
-            if (MaterialIndex >= 0)
-            {
-                UsedMaterials[MaterialIndex] = true;
-            }
-        }
     }
 
     // A source of materials alone, such as a .mtlx file, has each of its materials written with the textures they read
     const bool bMaterialsOnly = Scene.Nodes.IsEmpty() && Scene.Meshes.IsEmpty() && !Scene.Materials.IsEmpty();
     if (bMaterialsOnly)
     {
-        UsedMaterials.Reset(Scene.Materials.Size(), true);
+        UsedMaterials.Reset(Scene.Materials.Size(), Settings.bImportMaterials);
     }
-    else if (MeshOrder.IsEmpty() && !SelectedInstancers.Contains(true) && (Scene.Volumes.IsEmpty() || !VolumeFactory) && Scene.Animations.IsEmpty() &&
-             Scene.GeometryCaches.IsEmpty() && Scene.Environments.IsEmpty())
+
+    if (MeshOrder.IsEmpty() && !SelectedInstancers.Contains(true) && !UsedMaterials.Contains(true) && (Scene.Volumes.IsEmpty() || !VolumeFactory) && Scene.Animations.IsEmpty() &&
+        Scene.GeometryCaches.IsEmpty() && Scene.Environments.IsEmpty())
     {
         // A scene of volumes, animations, caches or skies alone still imports them. One of cameras and lights alone has nothing to write until
         // models are assets of their own, which isn't a failure
@@ -921,6 +1003,15 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         return false;
     }
 
+    // Without textures, each material used keeps what it has without them
+    for (int32 MaterialIndex = 0; MaterialIndex < Scene.Materials.Size() && !Settings.bImportTextures; ++MaterialIndex)
+    {
+        if (UsedMaterials[MaterialIndex])
+        {
+            LeaveOutTextures(Scene.Materials[MaterialIndex]);
+        }
+    }
+
     // Placed beside what's written, cameras and lights have nowhere to go yet either
     int32 NumLights  = 0;
     int32 NumCameras = 0;
@@ -932,7 +1023,10 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
     if (NumLights + NumCameras > 0)
     {
-        Context.AddWarning(FString::Printf(TEXT("the nodes to import place %d lights and %d cameras, which a model import doesn't keep until models are assets of their own"), NumLights, NumCameras));
+        const FString Lights  = NumLights > 0 ? FString::Printf(TEXT("%d lights"), NumLights) : FString();
+        const FString Cameras = NumCameras > 0 ? FString::Printf(TEXT("%d cameras"), NumCameras) : FString();
+        Context.AddWarning(FString::Printf(TEXT("the nodes to import place %s%s%s, which a model import doesn't keep until models are assets of their own"), *Lights,
+                                           NumLights > 0 && NumCameras > 0 ? TEXT(" and ") : TEXT(""), *Cameras));
     }
 
     FAssetNames Names;
@@ -1139,7 +1233,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     // Settings for a texture the import doesn't write are kept, for a reimport that writes it again
     for (const TPair<const FString&, FJsonValue&>& Texture : Settings.TextureSettings)
     {
-        if (!OverriddenTextures.Contains(Texture.First))
+        if (Settings.bImportTextures && !OverriddenTextures.Contains(Texture.First))
         {
             Context.AddWarning(FString::Printf(TEXT("TextureSettings names '%s', which the import doesn't write, so they're kept for a reimport that does"), *Texture.First));
         }

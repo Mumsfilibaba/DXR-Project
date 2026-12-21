@@ -2,9 +2,10 @@
 #include "Core/Platform/PlatformFile.h"
 #include "AssetCore/ModelImporters/ImportTextureFiles.h"
 
-FImportTextureFiles::FImportTextureFiles(FImportScene& InScene, IImportFilePackages* InPackages)
+FImportTextureFiles::FImportTextureFiles(FImportScene& InScene, IImportFilePackages* InPackages, bool bInLookForFiles)
     : Scene(InScene)
     , Packages(InPackages)
+    , bLookForFiles(bInLookForFiles)
 {
 }
 
@@ -12,7 +13,7 @@ FImportTextureFiles::~FImportTextureFiles() = default;
 
 FString FImportTextureFiles::ResolveFile(const FString& Path)
 {
-    if (FPlatformFile::IsFile(*Path) || (Packages && Packages->IsPackaged(Path)))
+    if (!bLookForFiles || FPlatformFile::IsFile(*Path) || (Packages && Packages->IsPackaged(Path)))
     {
         return Path;
     }
@@ -36,15 +37,18 @@ const TArray<FString>& FImportTextureFiles::ListDirectory(const FString& Directo
     }
 
     TArray<FString> Files;
-    File::IterateDirectoryTree(Directory, [&Files, &Directory](const FString& Entry, bool bIsDirectory)
+    if (bLookForFiles)
     {
-        if (!bIsDirectory && File::GetDirectoryOf(Entry).Equals(Directory, EStringCaseType::NoCase))
+        File::IterateDirectoryTree(Directory, [&Files, &Directory](const FString& Entry, bool bIsDirectory)
         {
-            Files.Add(Entry);
-        }
+            if (!bIsDirectory && File::GetDirectoryOf(Entry).Equals(Directory, EStringCaseType::NoCase))
+            {
+                Files.Add(Entry);
+            }
 
-        return !bIsDirectory;
-    });
+            return !bIsDirectory;
+        });
+    }
 
     DirectoryFiles.Add(Directory, ::Move(Files));
     return *DirectoryFiles.Find(Directory);
@@ -55,7 +59,7 @@ int32 FImportTextureFiles::AddTexture(const FString& Path, bool bLinear)
     const FString Resolved = ResolveFile(File::NormalizePath(Path));
     if (const int32* Existing = TextureIndices.Find(Resolved))
     {
-        if (Scene.Textures[*Existing].bLinear != bLinear)
+        if (Scene.Textures[*Existing].bLinear != bLinear && bLookForFiles)
         {
             AddWarningOnce(FString::Printf(TEXT("'%s' is read both as data and as colour, so it's read as colour"), *Resolved));
         }
@@ -69,7 +73,7 @@ int32 FImportTextureFiles::AddTexture(const FString& Path, bool bLinear)
     Texture.bLinear    = bLinear;
 
     // A packaged image is carried in the scene, named as though it lay beside its package
-    if (Packages && Packages->IsPackaged(Resolved))
+    if (bLookForFiles && Packages && Packages->IsPackaged(Resolved))
     {
         Packages->ReadFile(Resolved, Texture.EmbeddedData, Texture.SourcePath);
     }
@@ -82,7 +86,7 @@ int32 FImportTextureFiles::AddTexture(const FString& Path, bool bLinear)
 int32 FImportTextureFiles::AddMaterialTexture(FImportMaterial& Material, EMaterialTexture::Type Slot, const FString& Path, bool bLinear)
 {
     const int32 Pattern = Path.Find(TEXT("<UDIM>"));
-    if (Path.IsEmpty() || Pattern < 0)
+    if (Path.IsEmpty() || Pattern < 0 || !bLookForFiles)
     {
         return AddTexture(Path, bLinear);
     }
