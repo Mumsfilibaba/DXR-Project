@@ -504,7 +504,7 @@ bool AssetImporter_Test()
         TEST_EXPECT(Importer.ImportFile(Outside + TEXT("/Stone.testimage"), TEXT("/Project/Textures/Rock"), Options).Error == EAssetImportError::None);
     }
 
-    TEST_SECTION(TEXT("A copy is never overwritten with other content, and a companion outside the source's folder isn't copied"));
+    TEST_SECTION(TEXT("A copy is never overwritten with other content, and a companion outside the source's folder is copied where it lies under the folder they share"));
     {
         TEST_EXPECT(WriteText(Outside + TEXT("/Maps/Stone Detail.txt"), TEXT("changed detail")));
 
@@ -515,10 +515,19 @@ bool AssetImporter_Test()
         TEST_EXPECT(Conflict.Error == EAssetImportError::CopyConflict && Conflict.Message.Contains(TEXT("Stone Detail.txt")));
         TEST_EXPECT(FTestImageFactory::ReadBytes(ProjectDir + TEXT("/ContentSources/Textures/Rock/Maps/Stone Detail.txt")).Size() == 6);
 
+        // ../Maps beside the source's folder is copied beside its copy's, so the copy reads it as the source does
         TEST_EXPECT(WriteText(Outside + TEXT("/Nested/Pebble.testimage"), TEXT("pebble\nuses ../Maps/Stone Detail.txt\n")));
         const FAssetImportResult Outsider = Importer.ImportFile(Outside + TEXT("/Nested/Pebble.testimage"), TEXT("/Project/Textures"), Options);
-        TEST_EXPECT(Outsider.Error == EAssetImportError::CopyConflict && Outsider.Message.Contains(TEXT("isn't in its folder")));
-        TEST_EXPECT(!FPlatformFile::IsFile(*(ProjectDir + TEXT("/ContentSources/Textures/Pebble.testimage"))));
+        TEST_EXPECT(Outsider.Error == EAssetImportError::None);
+        TEST_EXPECT(FPlatformFile::IsFile(*(ProjectDir + TEXT("/ContentSources/Textures/Nested/Pebble.testimage"))));
+        TEST_EXPECT(FTestImageFactory::ReadBytes(ProjectDir + TEXT("/ContentSources/Textures/Maps/Stone Detail.txt")).Size() == 14);
+
+        FGuid           Guid;
+        FAssetMetadata  Metadata;
+        TArray64<uint8> Data;
+        TEST_EXPECT(ReadAsset(ProjectDir + TEXT("/Content/Textures/Pebble.dxrasset"), Guid, Metadata, Data));
+        TEST_EXPECT(Metadata.SourceFile.Equals(TEXT("Project:ContentSources/Textures/Nested/Pebble.testimage")) && Metadata.CompanionFiles.Size() == 1);
+        TEST_EXPECT(Metadata.CompanionFiles.Size() == 1 && Metadata.CompanionFiles[0].File.Equals(TEXT("Project:ContentSources/Textures/Maps/Stone Detail.txt")));
     }
 
     TEST_SECTION(TEXT("A reimport keeps the GUID and the settings, and reads the source again"));

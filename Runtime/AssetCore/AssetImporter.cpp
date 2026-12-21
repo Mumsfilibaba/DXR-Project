@@ -529,8 +529,9 @@ FAssetImportResult FAssetImporter::CopyToContentSources(IAssetFactory& Factory, 
         bool    bExists;
     };
 
-    // Everything is checked before anything is copied, so a conflict leaves no partial copy behind
-    TArray<FCopy> Copies;
+    // The folder every file lies under, the source's own unless a companion is elsewhere, as one in ../Textures is, so each copy keeps its
+    // place relative to the source's; a bare drive is its root, and files on different drives share none
+    FString CommonRoot = SourceDirectory;
     for (const FString& FilePath : Files)
     {
         const FString AbsolutePath = File::MakeAbsolute(FilePath);
@@ -539,14 +540,28 @@ FAssetImportResult FAssetImporter::CopyToContentSources(IAssetFactory& Factory, 
             return MakeError(EAssetImportError::SourceMissing, FString::Printf(TEXT("'%s', which '%s' uses, doesn't exist"), *AbsolutePath, *SourcePath));
         }
 
-        if (!File::IsUnderDirectory(AbsolutePath, SourceDirectory))
+        while (!File::IsUnderDirectory(AbsolutePath, CommonRoot))
         {
-            return MakeError(EAssetImportError::CopyConflict, FString::Printf(TEXT("'%s', which '%s' uses, isn't in its folder, so it can't be copied next to it in %s"), *AbsolutePath, *SourcePath, ContentSourcesFolder));
-        }
+            FString Parent = File::GetDirectoryOf(CommonRoot);
+            Parent = Parent.EndsWith(TEXT(":")) ? Parent + TEXT("/") : Parent;
+            if (Parent.IsEmpty() || Parent.Length() >= CommonRoot.Length())
+            {
+                return MakeError(EAssetImportError::CopyConflict, FString::Printf(TEXT("'%s', which '%s' uses, shares no folder with it, so they can't be copied together to %s"),
+                                                                                  *AbsolutePath, *SourcePath, ContentSourcesFolder));
+            }
 
+            CommonRoot = Parent;
+        }
+    }
+
+    // Everything is checked before anything is copied, so a conflict leaves no partial copy behind
+    TArray<FCopy> Copies;
+    for (const FString& FilePath : Files)
+    {
+        const FString AbsolutePath = File::MakeAbsolute(FilePath);
         FCopy& Copy = Copies.Emplace();
         Copy.From    = AbsolutePath;
-        Copy.To      = File::CombinePath(CopyDirectory, File::MakeRelative(AbsolutePath, SourceDirectory));
+        Copy.To      = File::CombinePath(CopyDirectory, File::MakeRelative(AbsolutePath, CommonRoot));
         Copy.bExists = FPlatformFile::IsFile(*Copy.To);
 
         FString FromHash;

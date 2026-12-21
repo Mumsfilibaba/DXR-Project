@@ -42,7 +42,8 @@ struct FAssetImportOptions
 
     /**
      * @brief Copy the source and its companion files into <Root>/ContentSources/<the destination's folder> first, and import
-     * the copy. A file there with other content is never overwritten.
+     * the copy, each where it lies under the folder they share, so a texture in ../Textures stays beside the source's copy as it was. A
+     * file there with other content is never overwritten.
      */
     bool bCopyToContentSources = false;
 
