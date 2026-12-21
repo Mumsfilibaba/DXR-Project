@@ -55,6 +55,11 @@ int32 FImportTextureFiles::AddTexture(const FString& Path, bool bLinear)
     const FString Resolved = ResolveFile(File::NormalizePath(Path));
     if (const int32* Existing = TextureIndices.Find(Resolved))
     {
+        if (Scene.Textures[*Existing].bLinear != bLinear)
+        {
+            AddWarningOnce(FString::Printf(TEXT("'%s' is read both as data and as colour, so it's read as colour"), *Resolved));
+        }
+
         Scene.Textures[*Existing].bLinear = Scene.Textures[*Existing].bLinear && bLinear;
         return *Existing;
     }
@@ -100,6 +105,18 @@ int32 FImportTextureFiles::AddMaterialTexture(FImportMaterial& Material, EMateri
         Imported.Texture = AddTexture(Resolved, bLinear);
         First = First < 0 ? Imported.Texture : First;
         ++Count;
+    }
+
+    // Tiles past the tenth row are left out, said once for the first there
+    for (int32 Tile = 1101; Tile <= 1999; ++Tile)
+    {
+        const FString TilePath = Path.SubString(0, Pattern) + FString::Printf(TEXT("%d"), Tile) + Path.SubString(Pattern + 6, Path.Length() - Pattern - 6);
+        const FString Resolved = ResolveFile(File::NormalizePath(TilePath));
+        if (Packages && Packages->IsPackaged(Resolved) ? Packages->HasFile(Resolved) : FPlatformFile::IsFile(*Resolved))
+        {
+            AddWarningOnce(FString::Printf(TEXT("'%s' has UDIM tiles past 1100 in '%s', such as %d, which are left out"), *Material.Name, *Path, Tile));
+            break;
+        }
     }
 
     if (First < 0)

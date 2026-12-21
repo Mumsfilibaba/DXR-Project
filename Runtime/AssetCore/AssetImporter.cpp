@@ -691,32 +691,38 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         bImported = Factory.Import(Context, Assets, UsedSettings, Error);
     }
 
+    // A failure from here keeps what the factory warned of before it
+    const auto FailWithWarnings = [&Context](EAssetImportError Code, const FString& Message)
+    {
+        FAssetImportResult Result = MakeError(Code, Message);
+        Result.Warnings = Context.GetWarnings();
+        return Result;
+    };
+
     const FString StagingError = StagedWrites.FinishAll();
     if (!StagingError.IsEmpty())
     {
-        return MakeError(EAssetImportError::WriteFailed, StagingError);
+        return FailWithWarnings(EAssetImportError::WriteFailed, StagingError);
     }
 
     if (!bImported)
     {
-        return MakeError(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory could not import '%s': %s"), Factory.GetName(), *SourcePath, *Error));
+        return FailWithWarnings(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory could not import '%s': %s"), Factory.GetName(), *SourcePath, *Error));
     }
 
     if (!StagedNames.IsEmpty() && !UsedSettings.Equals(Context.GetUsedSettings()))
     {
-        return MakeError(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory returned other settings than it declared, which its assets were written with"), Factory.GetName()));
+        return FailWithWarnings(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory returned other settings than it declared, which its assets were written with"), Factory.GetName()));
     }
 
     if (!StagedNames.IsEmpty() && Context.GetCompanionFiles().Size() != NumStagedCompanions)
     {
-        return MakeError(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory named files it read after writing assets ahead, whose metadata doesn't list them"), Factory.GetName()));
+        return FailWithWarnings(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory named files it read after writing assets ahead, whose metadata doesn't list them"), Factory.GetName()));
     }
 
     if (Assets.IsEmpty())
     {
-        FAssetImportResult Result = MakeError(EAssetImportError::NothingToImport, FString::Printf(TEXT("The %s factory found nothing to import in '%s'"), Factory.GetName(), *SourcePath));
-        Result.Warnings = Context.GetWarnings();
-        return Result;
+        return FailWithWarnings(EAssetImportError::NothingToImport, FString::Printf(TEXT("The %s factory found nothing to import in '%s'"), Factory.GetName(), *SourcePath));
     }
 
     // Everything is checked before anything is written into place
@@ -730,20 +736,20 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
 
         if (!IsValidAssetName(Asset.Name) || !AllowedTypes.Contains(Asset.Type))
         {
-            return MakeError(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory returned an asset named '%s' of type %s, which it can't produce"), Factory.GetName(), *Asset.Name, AssetTypes::GetName(Asset.Type)));
+            return FailWithWarnings(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory returned an asset named '%s' of type %s, which it can't produce"), Factory.GetName(), *Asset.Name, AssetTypes::GetName(Asset.Type)));
         }
 
         for (int32 Previous = 0; Previous < Index; ++Previous)
         {
             if ((Assets[Previous].Name + GetFileExtension(Assets[Previous].Type)).Equals(FileName, EStringCaseType::NoCase))
             {
-                return MakeError(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory returned two assets named '%s'"), Factory.GetName(), *FileName));
+                return FailWithWarnings(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory returned two assets named '%s'"), Factory.GetName(), *FileName));
             }
         }
 
         if (!bReplaceExisting && FPlatformFile::IsFile(*File::CombinePath(DestinationDirectory, FileName)))
         {
-            return MakeError(EAssetImportError::DestinationExists, FString::Printf(TEXT("'%s' exists already; reimport it, or replace it"), *File::CombinePath(DestinationFolder, FileName)));
+            return FailWithWarnings(EAssetImportError::DestinationExists, FString::Printf(TEXT("'%s' exists already; reimport it, or replace it"), *File::CombinePath(DestinationFolder, FileName)));
         }
 
         if (!Asset.Guid.IsValid())
@@ -756,7 +762,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
             const FString Text = StringCast<CHAR_T>(reinterpret_cast<const ANSICHAR*>(Asset.Data.Data()), static_cast<int32>(Asset.Data.Size())).ToString();
             if (!Json::Parse(FStringView(Text), TextDocuments[Index]) || !TextDocuments[Index].IsObject())
             {
-                return MakeError(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory returned '%s', which isn't a JSON object"), Factory.GetName(), *FileName));
+                return FailWithWarnings(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory returned '%s', which isn't a JSON object"), Factory.GetName(), *FileName));
             }
 
             TextDocuments[Index].RemoveMember(ImportHashMember);
@@ -774,12 +780,12 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
 
     if (!bStagingHashRead && !ComputeSourceHash(SourcePath, Metadata.SourceHash))
     {
-        return MakeError(EAssetImportError::WriteFailed, FString::Printf(TEXT("Could not read '%s'"), *SourcePath));
+        return FailWithWarnings(EAssetImportError::WriteFailed, FString::Printf(TEXT("Could not read '%s'"), *SourcePath));
     }
 
     if (!bStagingHashRead && !RecordCompanionFiles(Context.GetCompanionFiles(), Metadata.CompanionFiles, Error))
     {
-        return MakeError(EAssetImportError::WriteFailed, Error);
+        return FailWithWarnings(EAssetImportError::WriteFailed, Error);
     }
 
     FAssetImportResult Result;
@@ -796,7 +802,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         {
             if (!FPlatformFile::MoveFile(*Asset.StagedFile, *AssetFile))
             {
-                return MakeError(EAssetImportError::WriteFailed, FString::Printf(TEXT("Could not write '%s'"), *AssetFile));
+                return FailWithWarnings(EAssetImportError::WriteFailed, FString::Printf(TEXT("Could not write '%s'"), *AssetFile));
             }
 
             Asset.StagedFile = FString();
@@ -814,7 +820,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
 
             if (!File::CreateDirectoryTree(File::GetDirectoryOf(AssetFile)) || !Json::SaveToFile(AssetFile, TextDocuments[Index]))
             {
-                return MakeError(EAssetImportError::WriteFailed, FString::Printf(TEXT("Could not write '%s'"), *AssetFile));
+                return FailWithWarnings(EAssetImportError::WriteFailed, FString::Printf(TEXT("Could not write '%s'"), *AssetFile));
             }
 
             Result.WrittenAssets.Add(VirtualPath);
@@ -851,7 +857,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
 
         if (!bSaved)
         {
-            return MakeError(EAssetImportError::WriteFailed, Error.IsEmpty() ? FString::Printf(TEXT("Could not write '%s'"), *AssetFile) : Error);
+            return FailWithWarnings(EAssetImportError::WriteFailed, Error.IsEmpty() ? FString::Printf(TEXT("Could not write '%s'"), *AssetFile) : Error);
         }
 
         Result.WrittenAssets.Add(VirtualPath);

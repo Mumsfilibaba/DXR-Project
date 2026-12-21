@@ -1673,6 +1673,12 @@ private:
 
         const bool bOrientations = Orientations && USD::GetNumElements(*Orientations) == NumInstances;
         const bool bScales       = Scales && USD::GetNumElements(*Scales) == NumInstances;
+        if ((Orientations && !bOrientations) || (Scales && !bScales))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has %d instances but %s, so they're left %s"), *Path, NumInstances,
+                                                  Orientations && !bOrientations ? TEXT("not as many orientations") : TEXT("not as many scales"),
+                                                  Orientations && !bOrientations ? TEXT("unturned") : TEXT("unscaled")));
+        }
 
         // The ids instances are hidden or deactivated by, which are their indices unless the instancer authors ids
         TArray<int64> Ids;
@@ -4178,11 +4184,13 @@ private:
             InOutCorners.Reserve(NumTriangles * 3);
             InOutTriangleFaces.Reserve(NumTriangles);
             TArray<int32> Triangles;
-            int32 Start = 0;
+            int32 Start    = 0;
+            int32 NumShort = 0;
             for (int32 Face = 0; Face < Faces.Counts.Size(); Start += Faces.Counts[Face], ++Face)
             {
                 if (Faces.Holes[Face] || Faces.Counts[Face] < 3)
                 {
+                    NumShort += Faces.Holes[Face] ? 0 : 1;
                     continue;
                 }
 
@@ -4197,6 +4205,12 @@ private:
 
                     InOutTriangleFaces.Add(Face);
                 }
+            }
+
+            // A mesh of no whole faces is warned of where it's left out
+            if (NumShort > 0 && !InOutTriangleFaces.IsEmpty())
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has %d faces of fewer than three corners, which are left out"), *Path, NumShort));
             }
         }
 
@@ -4611,6 +4625,7 @@ private:
         // The mesh is welded from its frame and given tangents on a worker while the next prims convert, into the place kept for it
         const bool bFrameUVs        = !Frame.UVIndices.IsEmpty();
         const bool bFrameVelocities = !Frame.Velocities.IsEmpty();
+        const bool bFrameColors     = !Frame.Colors.IsEmpty();
         Faces = FUSDMeshFaces();
         Corners.Reset();
         TriangleFaces.Reset();
@@ -4620,7 +4635,18 @@ private:
 
         double PointsStart = std::numeric_limits<double>::max();
         double PointsEnd   = std::numeric_limits<double>::lowest();
-        if (Generated || !IsAnimated(Path + TEXT(".points"), PointsStart, PointsEnd))
+        if (Generated)
+        {
+            // A NURBS patch's or tetrahedral mesh's points may change, which only a mesh's play
+            if (IsAnimated(Path + TEXT(".points"), PointsStart, PointsEnd))
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s''s points change over time, which only a mesh's play, so it's imported at the first frame"), *Path));
+            }
+
+            return true;
+        }
+
+        if (!IsAnimated(Path + TEXT(".points"), PointsStart, PointsEnd))
         {
             return true;
         }
@@ -4631,13 +4657,14 @@ private:
             return true;
         }
 
-        AddGeometryCache(Path, Node, SlotCoordinates, bFrameUVs, bFrameVelocities, PointsStart, PointsEnd);
+        AddGeometryCache(Path, Node, SlotCoordinates, bFrameUVs, bFrameVelocities, bFrameColors, PointsStart, PointsEnd);
         return true;
     }
 
     // A mesh whose points change over time as a geometry cache over the stage's frames, or the frames its points span when the stage doesn't
     // give its own, each frame evaluated when the factory writes the cache
-    void AddGeometryCache(const FString& Path, FImportNode& Node, const TArray<FUSDCoordinates>& SlotCoordinates, bool bFrameUVs, bool bFrameVelocities, double PointsStart, double PointsEnd)
+    void AddGeometryCache(const FString& Path, FImportNode& Node, const TArray<FUSDCoordinates>& SlotCoordinates, bool bFrameUVs, bool bFrameVelocities, bool bFrameColors, double PointsStart,
+                          double PointsEnd)
     {
         const double First     = bHasStartTimeCode ? StartTimeCode : PointsStart;
         const double Last      = Math::Max(bHasEndTimeCode ? EndTimeCode : PointsEnd, First);
@@ -4675,6 +4702,12 @@ private:
         Cache.Source       = MakeFrameSource(MeshCache);
         Node.GeometryCache = Scene.GeometryCaches.Size() - 1;
         ++NumGeometryCaches;
+
+        // A geometry cache holds no colours, so it plays without the first frame's
+        if (bFrameColors)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s''s vertex colours aren't in its geometry cache, which plays without them"), *Path));
+        }
     }
 
     TSharedPtr<IGeometryCacheFrameSource> MakeFrameSource(const FUSDMeshCache& Cache) const;
@@ -4764,18 +4797,52 @@ private:
             return false;
         }
 
-        // The texture coordinates: a primvar reader's, perhaps through a UsdTransform2d, for the first texture that names them
+        // The texture coordinates: a primvar reader's, perhaps through a UsdTransform2d. The first texture that names them gives the
+        // material's, and one that names others is warned of, as the engine has one set
         const FUSDValue* StValue = nullptr;
         FString Reader;
         FString ReaderOutput;
-        if (!ResolveInput(Prim + TEXT(".inputs:st"), StValue, Reader, ReaderOutput) || Reader.IsEmpty() || !InOutCoordinates.Primvar.IsEmpty())
+        if (!ResolveInput(Prim + TEXT(".inputs:st"), StValue, Reader, ReaderOutput) || Reader.IsEmpty())
         {
             return true;
         }
 
+        FUSDCoordinates Read;
+        ReadTextureCoordinates(Reader, Read);
+        if (InOutCoordinates.Primvar.IsEmpty())
+        {
+            InOutCoordinates.Primvar      = Read.Primvar;
+            InOutCoordinates.bTransformed = Read.bTransformed;
+            for (int32 Element = 0; Element < 6; ++Element)
+            {
+                InOutCoordinates.Transform[Element] = Read.Transform[Element];
+            }
+        }
+        else
+        {
+            bool bSame = Read.Primvar == InOutCoordinates.Primvar && Read.bTransformed == InOutCoordinates.bTransformed;
+            for (int32 Element = 0; Element < 6; ++Element)
+            {
+                bSame = bSame && Read.Transform[Element] == InOutCoordinates.Transform[Element];
+            }
+
+            if (!bSame)
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' reads its textures through different coordinates or transforms, so all of them take its first's"), *MaterialName));
+            }
+        }
+
+        return true;
+    }
+
+    // A texture's coordinates from what feeds its st: a primvar reader, perhaps through a UsdTransform2d
+    void ReadTextureCoordinates(FString Reader, FUSDCoordinates& OutCoordinates)
+    {
+        const FUSDValue* StValue = nullptr;
+        FString ReaderOutput;
         if (GetToken(Reader + TEXT(".info:id"), TEXT("")) == TEXT("UsdTransform2d"))
         {
-            InOutCoordinates.bTransformed = true;
+            OutCoordinates.bTransformed = true;
             double Scale[4]       = { 1.0, 1.0, 0.0, 0.0 };
             double Translation[4] = {};
             double Degrees        = 0.0;
@@ -4795,17 +4862,16 @@ private:
             const double Transform[6] = { Cosine * Scale[0], -Sine * Scale[1], Translation[0], Sine * Scale[0], Cosine * Scale[1], Translation[1] };
             for (int32 Element = 0; Element < 6; ++Element)
             {
-                InOutCoordinates.Transform[Element] = Transform[Element];
+                OutCoordinates.Transform[Element] = Transform[Element];
             }
 
             if (!ResolveInput(Reader + TEXT(".inputs:in"), StValue, Reader, ReaderOutput) || Reader.IsEmpty())
             {
-                return true;
+                return;
             }
         }
 
-        InOutCoordinates.Primvar = ResolveText(Reader + TEXT(".inputs:varname"), TEXT("st"));
-        return true;
+        OutCoordinates.Primvar = ResolveText(Reader + TEXT(".inputs:varname"), TEXT("st"));
     }
 
     // Textures, and the files volumes and environments read, are found through the shared texture files, which read USDZ packages
@@ -5356,6 +5422,21 @@ private:
             AddWarningOnce(Scene, FString::Printf(TEXT("'%s' uses the specular workflow, which the import reads as metallic 0"), *Material.Name));
         }
 
+        // What UsdPreviewSurface has that the engine's materials don't: a clearcoat, and opacity as presence alone
+        const FUSDValue* Clearcoat = nullptr;
+        FString ClearcoatSource;
+        FString ClearcoatOutput;
+        if (ResolveInput(Input(TEXT("clearcoat")), Clearcoat, ClearcoatSource, ClearcoatOutput) &&
+            (!ClearcoatSource.IsEmpty() || (Clearcoat && USD::GetNumElements(*Clearcoat) > 0 && USD::GetComponent(*Clearcoat, 0) != 0.0)))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has a clearcoat, which the import leaves out"), *Material.Name));
+        }
+
+        if (GetToken(Input(TEXT("opacityMode")), TEXT("transparent")) == TEXT("presence"))
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' gives its opacity as presence, which the import reads as transparency"), *Material.Name));
+        }
+
         // A displacement texture is the height map, its red read; another channel is read as red with a warning
         FUSDTextureInput DisplacementTexture;
         if (GetTextureInput(Input(TEXT("displacement")), DisplacementTexture, OutCoordinates, Material.Name))
@@ -5364,6 +5445,12 @@ private:
             if (GetChannel(DisplacementTexture.Output) != ETextureChannel::R)
             {
                 AddWarningOnce(Scene, FString::Printf(TEXT("'%s' displaces by its texture's %s, which the import reads as red"), *Material.Name, *DisplacementTexture.Output));
+            }
+
+            const int32 Channel = static_cast<int32>(GetChannel(DisplacementTexture.Output));
+            if (DisplacementTexture.Scale[Channel] != 1.0 || DisplacementTexture.Bias[Channel] != 0.0)
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' scales or biases its displacement texture, which the import leaves out"), *Material.Name));
             }
         }
 
@@ -5785,14 +5872,17 @@ public:
         Converter.ReadStageSettings();
     }
 
-    virtual bool ReadFrame(int32 Index, FGeometryCacheSourceFrame& OutFrame, FString& OutError) override
+    virtual bool ReadFrame(int32 Index, FGeometryCacheSourceFrame& OutFrame, TArray<FString>& OutWarnings, FString& OutError) override
     {
         TRACE_SCOPE(TEXT("USD: read frame"));
-        return Converter.ReadMeshFrame(Cache, Index, Corners, TriangleFaces, OutFrame, OutError);
+        const bool bRead = Converter.ReadMeshFrame(Cache, Index, Corners, TriangleFaces, OutFrame, OutError);
+        OutWarnings.Append(Scratch.Warnings);
+        Scratch.Warnings.Clear();
+        return bRead;
     }
 
 private:
-    /** @brief Where the converter's materials and warnings go, which no frame needs */
+    /** @brief Where the converter's materials go, which no frame needs, and its warnings, handed on with each frame */
     FImportScene  Scratch;
     FUSDConverter Converter;
     FUSDMeshCache Cache;

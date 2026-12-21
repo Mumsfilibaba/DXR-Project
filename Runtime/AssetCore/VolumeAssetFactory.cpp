@@ -365,6 +365,7 @@ static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloud
                 }
                 else if (!Default || !OpenVDB::GetNumbers(*Default, Numbers) || Numbers.Size() != Desc.Components)
                 {
+                    OutWarnings.AddUnique(FString::Printf(TEXT("'%s''s attribute '%s' is missing from some leaves, and has no default, so their points take 0"), *Name, *Desc.Name));
                     continue;
                 }
 
@@ -456,8 +457,11 @@ static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloud
             if (!Decoded)
             {
                 Decoded = &DecodedGroups.Add(Key, TArray64<uint8>());
-                if (!OpenVDB::DecodePointArray(Descriptor.Attributes[Array], Leaf.Arrays[Array], *Decoded, OutError))
+                FString GroupError;
+                if (!OpenVDB::DecodePointArray(Descriptor.Attributes[Array], Leaf.Arrays[Array], *Decoded, GroupError))
                 {
+                    OutWarnings.AddUnique(FString::Printf(TEXT("'%s''s group '%s' can't be decoded in some leaves, so their points are left out of it: %s"), *Name,
+                                                          *Descriptor.Groups[Found].Name, *GroupError));
                     Decoded->Clear();
                 }
             }

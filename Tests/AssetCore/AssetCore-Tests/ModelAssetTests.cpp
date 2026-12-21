@@ -6,6 +6,7 @@
 #include <AssetCore/TextureAssetFactory.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Image/PngWriter.h>
+#include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 #include <AssetCore/MaterialAsset.h>
 #include <AssetCore/MeshAsset.h>
@@ -35,6 +36,12 @@ static bool WriteText(const FString& Filename, const FString& Text)
     return FileHandle && File::WriteTextFile(FileHandle.Get(), Text);
 }
 
+static bool WriteBytes(const FString& Filename, const TArray<uint8>& Bytes)
+{
+    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
+    return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
+}
+
 static bool WritePng(const FString& Filename)
 {
     TArray<uint8> Pixels;
@@ -47,6 +54,19 @@ static bool WritePng(const FString& Filename)
 
     FPngWriter Writer;
     return Writer.WriteToFile(Filename, FImageView(Pixels.Data(), 8, 8));
+}
+
+// A Radiance header of non-square pixels and no pixels after it, which warns as it's measured and then can't be decoded
+static TArray<uint8> MakeHeaderOnlyHdr()
+{
+    const FString Header = TEXT("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\nPIXASPECT=2\n\n-Y 1 +X 1\n");
+    TArray<uint8> Bytes;
+    for (int32 Index = 0; Index < Header.Length(); ++Index)
+    {
+        Bytes.Add(static_cast<uint8>(Header[Index]));
+    }
+
+    return Bytes;
 }
 
 static bool ReadPayload(const FString& DiskPath, TArray64<uint8>& OutData, FGuid& OutGuid)
@@ -126,6 +146,57 @@ bool ModelAsset_Test()
         TEST_EXPECT(Companions.Size() == 4);
         TEST_EXPECT(Companions.Contains(File::CombinePath(Sources, TEXT("Crate.mtl"))));
         TEST_EXPECT(Companions.Contains(Sources + TEXT("/Textures/metal_n.png")) && !Companions.Contains(Sources + TEXT("/Textures/missing.png")));
+    }
+
+    TEST_SECTION(TEXT("What building a model's texture warns of is the import's"));
+    {
+        TEST_EXPECT(FPlatformFile::CopyFile(*(Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/JPEG/truncated.jpg")), *(Sources + TEXT("/Textures/truncated.jpg")), true));
+        TEST_EXPECT(WriteText(Sources + TEXT("/Damaged.mtl"), TEXT("newmtl Damaged\nmap_Kd Textures/truncated.jpg\n")));
+        TEST_EXPECT(WriteText(Sources + TEXT("/Damaged.obj"), TEXT("mtllib Damaged.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl Damaged\nf 1/1 2/2 3/3\n")));
+        const FAssetImportResult Result = Importer.ImportFile(Sources + TEXT("/Damaged.obj"), TEXT("/Project/Damaged"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None && Result.WrittenAssets.Contains(FString(TEXT("/Project/Damaged/Textures/truncated.dxrasset"))));
+        TEST_EXPECT(Result.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("truncated.jpg")) && Warning.Contains(TEXT("ends early")); }));
+
+        // One that warns and then fails is left out, its warning kept: a Radiance header of tall pixels without them
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Textures/cut.hdr"), MakeHeaderOnlyHdr()));
+        TEST_EXPECT(WriteText(Sources + TEXT("/Cut.mtl"), TEXT("newmtl Cut\nmap_Kd Textures/cut.hdr\n")));
+        TEST_EXPECT(WriteText(Sources + TEXT("/Cut.obj"), TEXT("mtllib Cut.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl Cut\nf 1/1 2/2 3/3\n")));
+        const FAssetImportResult CutResult = Importer.ImportFile(Sources + TEXT("/Cut.obj"), TEXT("/Project/Cut"));
+        TEST_EXPECT(CutResult.Error == EAssetImportError::None);
+        TEST_EXPECT(CutResult.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("A texture is left out")); }));
+        TEST_EXPECT(CutResult.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("says its pixels are 2 times as tall")); }));
+    }
+
+    TEST_SECTION(TEXT("What an OBJ import leaves out is said: MTL content it doesn't read, a second material of a name, a bump map it can't inspect, a texture nothing reads and one read two ways"));
+    {
+        // Tf of white and sharpness of 60 change nothing, so they go unsaid, and so does a map given again with the same file, as Sponza
+        // gives map_bump and bump, where one given again with another file is said
+        TEST_EXPECT(WriteText(Sources + TEXT("/Textures/opaque.tif"), TEXT("not an image")));
+        TEST_EXPECT(WriteText(Sources + TEXT("/Said.mtl"),
+            TEXT("newmtl Shiny\nKd 1 1 1\nTf 1 1 1\nsharpness 60\nPs 0.5\nillum 7\nmap_Kd -mm 0 2 Textures/wood.png\nmap_Ks Textures/metal.png\nmap_Ps Textures/metal_n.png\nbump Textures/opaque.tif\nmap_bump Textures/opaque.tif\nmap_Ke Textures/wood.png\nmap_Ke Textures/metal.png\n\n")
+            TEXT("newmtl Plain\nPm 1\nmap_Pm Textures/wood.png\n\n")
+            TEXT("newmtl Shiny\nKd 0 0 0\n")));
+        TEST_EXPECT(WriteText(Sources + TEXT("/Said.obj"),
+            TEXT("mtllib Said.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvt 1 1\nusemtl Shiny\nf 1/1 2/2 3/3\nusemtl Plain\nf 2/2 4/4 3/3\n")));
+        const FAssetImportResult Result = Importer.ImportFile(Sources + TEXT("/Said.obj"), TEXT("/Project/Said"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None);
+        const auto Said = [&Result](const CHAR_T* Part, const CHAR_T* Other)
+        {
+            return Result.Warnings.ContainsWithPredicate([Part, Other](const FString& Warning) { return Warning.Contains(Part) && Warning.Contains(Other); });
+        };
+
+        TEST_EXPECT(Said(TEXT("'Shiny' sets Ps, illum 7, -mm, map_ps, map_ke"), TEXT("which the import doesn't read")) && !Said(TEXT("Tf"), TEXT("doesn't read")) && !Said(TEXT("sharpness"), TEXT("doesn't read")));
+        TEST_EXPECT(!Said(TEXT("bump,"), TEXT("doesn't read")) && !Said(TEXT(", bump"), TEXT("doesn't read")));
+        TEST_EXPECT(Said(TEXT("'Shiny' is defined more than once"), TEXT("usemtl takes the first")));
+        TEST_EXPECT(Said(TEXT("the bump map"), TEXT("opaque.tif' can't be inspected here")));
+        TEST_EXPECT(Said(TEXT("'Shiny''s specular texture"), TEXT("metal.png' feeds nothing the material reads")));
+        TEST_EXPECT(Said(TEXT("wood.png' is read as Color and as Single"), TEXT("so it's built as Color")));
+
+        // The texture nothing reads isn't built, so it isn't a file the import read
+        FAssetMetadata Metadata;
+        FString        MetadataError;
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Said/Textures/wood.dxrasset"), Metadata, MetadataError) && !Metadata.CompanionFiles.IsEmpty());
+        TEST_EXPECT(!Metadata.CompanionFiles.ContainsWithPredicate([](const FAssetSourceFile& File) { return File.File.EndsWith(TEXT("metal.png")); }));
     }
 
     TEST_SECTION(TEXT("A model imports into meshes with material slots, materials and textures with the usage the materials give them"));

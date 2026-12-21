@@ -66,6 +66,81 @@ static FString ListLeftOut(const FString& Filename, const FOBJModel& Model)
     return Text.IsEmpty() ? Text : FString::Printf(TEXT("'%s' has %s, which are left out"), *Filename, *Text);
 }
 
+// What a material sets that the import doesn't read, as a list for one warning: the PBR extension's sheen, clearcoat and anisotropy, Tf,
+// sharpness, d -halo and the lighting models of illum 4 and up, each where it differs from what changes nothing, as writers often give
+// the defaults; maps beyond those the convention reads, or one of another file than the first of its kind, as Sponza gives each normal
+// map as map_bump and as bump; and on the maps it reads, the options it doesn't apply
+static FString ListUnread(const FOBJMaterial& Material, bool bSponza)
+{
+    TArray<FString> Unread;
+    const auto AddIf = [&Unread](bool bSet, const CHAR_T* Name)
+    {
+        if (bSet)
+        {
+            Unread.AddUnique(FString(Name));
+        }
+    };
+
+    const FOBJColor White  = { 1.0, 1.0, 1.0 };
+    const FOBJColor Filter = Material.TransmissionFilter.GetValueOrDefault(White);
+    AddIf(Material.Sheen.GetValueOrDefault(0.0) != 0.0, TEXT("Ps"));
+    AddIf(Material.ClearcoatThickness.GetValueOrDefault(0.0) != 0.0, TEXT("Pc"));
+    AddIf(Material.ClearcoatRoughness.GetValueOrDefault(0.0) != 0.0, TEXT("Pcr"));
+    AddIf(Material.Anisotropy.GetValueOrDefault(0.0) != 0.0, TEXT("aniso"));
+    AddIf(Material.AnisotropyRotation.GetValueOrDefault(0.0) != 0.0, TEXT("anisor"));
+    AddIf(Filter.Red != 1.0 || Filter.Green != 1.0 || Filter.Blue != 1.0, TEXT("Tf"));
+    AddIf(Material.Sharpness.GetValueOrDefault(60.0) != 60.0, TEXT("sharpness"));
+    AddIf(Material.bDissolveHalo, TEXT("d -halo"));
+    if (Material.Illumination.HasValue() && Material.Illumination.GetValue() >= 4)
+    {
+        Unread.Add(FString::Printf(TEXT("illum %d"), Material.Illumination.GetValue()));
+    }
+
+    // The first map of each statement the convention reads; roughness and metalness take the first of their kinds the material has
+    TArray<FString> Read = { FString(TEXT("map_kd")), FString(TEXT("map_d")), FString(TEXT("bump")), FString(TEXT("norm")), FString(TEXT("disp")), FString(TEXT("map_ke")) };
+    if (bSponza)
+    {
+        Read.Add(FString(TEXT("map_ns")));
+        Read.Add(FString(TEXT("map_ka")));
+    }
+    else
+    {
+        Read.Add(FString(Material.FindMap(TEXT("map_pr")) ? TEXT("map_pr") : TEXT("map_ns")));
+        Read.Add(FString(Material.FindMap(TEXT("map_pm")) ? TEXT("map_pm") : TEXT("refl")));
+        Read.Add(FString(TEXT("map_ks")));
+        Read.Add(FString(TEXT("map_ka")));
+    }
+
+    for (const FOBJMaterialMap& Map : Material.Maps)
+    {
+        const FOBJTextureMap* First = Material.FindMap(*Map.Statement);
+        if (!Read.Contains(Map.Statement) || (First != &Map.Map && First->Path != Map.Map.Path))
+        {
+            Unread.AddUnique(Map.Statement);
+            continue;
+        }
+
+        const FOBJTextureMap& Options = Map.Map;
+        AddIf(Options.Base != 0.0 || Options.Gain != 1.0, TEXT("-mm"));
+        AddIf(Options.Turbulence[0] != 0.0 || Options.Turbulence[1] != 0.0 || Options.Turbulence[2] != 0.0, TEXT("-t"));
+        AddIf(Options.Boost != 0.0, TEXT("-boost"));
+        AddIf(Options.bColorCorrection, TEXT("-cc"));
+        AddIf(!Options.bBlendU || !Options.bBlendV, TEXT("-blendu or -blendv off"));
+        AddIf(Options.Resolution != 0, TEXT("-texres"));
+        AddIf(!Options.Type.IsEmpty(), TEXT("-type"));
+        AddIf(!Options.ColorSpace.IsEmpty(), TEXT("-colorspace"));
+        AddIf(Options.Offset[2] != 0.0 || Options.Scale[2] != 1.0, TEXT("-o or -s in w"));
+    }
+
+    FString List;
+    for (const FString& Item : Unread)
+    {
+        List += List.IsEmpty() ? Item : FString(TEXT(", ")) + Item;
+    }
+
+    return List;
+}
+
 bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError)
 {
     TRACE_SCOPE(TEXT("OBJ: import"));
@@ -208,7 +283,13 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         TArray64<uint8> Bytes;
         FDecodedImage   Image;
         FString         ImageError;
-        bool            bGrey = ReadBytes(Path, Bytes) && ImageFile::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), Image, ImageError);
+        const bool      bBytes = ReadBytes(Path, Bytes);
+        bool            bGrey  = bBytes && ImageFile::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), Image, ImageError);
+        if (bBytes && !bGrey)
+        {
+            Scene.Warnings.AddUnique(FString::Printf(TEXT("the bump map '%s' can't be inspected here (%s), so it's read as a normal map rather than a height map"), *Path, *ImageError));
+        }
+
         if (bGrey && Image.NumChannels >= 3)
         {
             const int64 NumPixels = static_cast<int64>(Image.Width) * Image.Height;
@@ -274,6 +355,16 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         if (!MaterialsByName.Find(Mat.Name))
         {
             MaterialsByName.Add(Mat.Name, Index);
+        }
+        else
+        {
+            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' is defined more than once, and usemtl takes the first"), *Mat.Name));
+        }
+
+        const FString Unread = ListUnread(Mat, bSponza);
+        if (!Unread.IsEmpty())
+        {
+            Scene.Warnings.Add(FString::Printf(TEXT("'%s' sets %s, which the import doesn't read"), *Mat.Name, *Unread));
         }
 
         const FOBJTextureMap* BaseMap      = Mat.FindMap(TEXT("map_kd"));

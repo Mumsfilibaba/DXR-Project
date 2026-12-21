@@ -283,6 +283,9 @@ bool USDImporter_Test()
 {
     TEST_BEGIN();
 
+    // What reading a cache's frames warns of, which the import hands on once each
+    TArray<FString> FrameWarnings;
+
     const FString Root = File::MakeAbsolute(TEXT("USDImporterTests.Scratch"));
     File::DeleteDirectoryTree(Root);
 
@@ -829,6 +832,7 @@ def Material "Paint"
         }
 
         TEST_EXPECT(Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("3 UDIM tiles")) && Warning.Contains(TEXT("tile 1001")); }));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'Paint' has UDIM tiles past 1100 in '")) && HasWarning(Scene, TEXT("/Tiles/Textures/paint.<UDIM>.png', such as 1101, which are left out")));
 
         // As assets, every tile is a texture the material lists under the field its lowest tile fills, and depends on
         const FString Content = Root + TEXT("/TilesGame/Content");
@@ -1689,10 +1693,10 @@ def Xform "Still"
             TEST_EXPECT(Cache.Name == TEXT("Cloth") && Cache.Desc.NumFrames == 31 && Cache.Desc.bConstantTopology && Cache.Desc.bNormals && !Cache.Desc.bUVs && Cache.Desc.bVelocities);
 
             FGeometryCacheSourceFrame Frame;
-            TEST_EXPECT(Cache.Source->ReadFrame(5, Frame, Error) && IsNear(static_cast<float>(Frame.Time), 0.5f) && Frame.Positions.Size() == 9 && Frame.FaceIndices.Size() == 3);
+            TEST_EXPECT(Cache.Source->ReadFrame(5, Frame, FrameWarnings, Error) && IsNear(static_cast<float>(Frame.Time), 0.5f) && Frame.Positions.Size() == 9 && Frame.FaceIndices.Size() == 3);
             TEST_EXPECT(Frame.Positions.Size() == 9 && IsNear(Frame.Positions[2], 0.5f) && IsNear(Frame.Positions[3], 1.0f) && IsNear(Frame.Positions[8], 0.5f));
             TEST_EXPECT(Frame.Velocities.Size() == 9 && IsNear(Frame.Velocities[2], 3.0f) && Frame.Normals.Size() == 9 && IsNear(Frame.Normals[2], 1.0f));
-            TEST_EXPECT(Cache.Source->ReadFrame(30, Frame, Error) && IsNear(Frame.Positions[2], 1.0f) && !Cache.Source->ReadFrame(31, Frame, Error));
+            TEST_EXPECT(Cache.Source->ReadFrame(30, Frame, FrameWarnings, Error) && IsNear(Frame.Positions[2], 1.0f) && !Cache.Source->ReadFrame(31, Frame, FrameWarnings, Error));
         }
 
         // Mirrored left-handed, a frame mirrors as the placed mesh does: Z turned and the triangle wound the other way
@@ -1701,7 +1705,7 @@ def Xform "Still"
         if (Mirrored.GeometryCaches.Size() == 1)
         {
             FGeometryCacheSourceFrame Frame;
-            TEST_EXPECT(Mirrored.GeometryCaches[0].Source->ReadFrame(5, Frame, Error) && Frame.Positions.Size() == 9 && IsNear(Frame.Positions[2], -0.5f));
+            TEST_EXPECT(Mirrored.GeometryCaches[0].Source->ReadFrame(5, Frame, FrameWarnings, Error) && Frame.Positions.Size() == 9 && IsNear(Frame.Positions[2], -0.5f));
             TEST_EXPECT(Frame.Velocities.Size() == 9 && IsNear(Frame.Velocities[2], -3.0f) && Frame.Normals.Size() == 9 && IsNear(Frame.Normals[2], -1.0f));
             TEST_EXPECT(Frame.FaceIndices.Size() == 3 && Frame.FaceIndices[0] == 0 && Frame.FaceIndices[1] == 2 && Frame.FaceIndices[2] == 1);
         }
@@ -1852,7 +1856,7 @@ def Mesh "Rewired"
             TEST_EXPECT(Cache.Desc.NumFrames == 2 && Cache.Desc.bConstantTopology == bRepeated);
 
             FGeometryCacheSourceFrame Frame;
-            TEST_EXPECT(Cache.Source->ReadFrame(1, Frame, Error) && Frame.FaceIndices.Size() == 3 && Frame.FaceIndices[1] == (bRepeated ? 1 : 2) && Frame.FaceIndices[2] == (bRepeated ? 2 : 3));
+            TEST_EXPECT(Cache.Source->ReadFrame(1, Frame, FrameWarnings, Error) && Frame.FaceIndices.Size() == 3 && Frame.FaceIndices[1] == (bRepeated ? 1 : 2) && Frame.FaceIndices[2] == (bRepeated ? 2 : 3));
         }
     }
 
@@ -1905,12 +1909,12 @@ def Mesh "Surface"
         for (int32 Frame = 0; InTurn.GeometryCaches.Size() == 1 && Frame < 4; ++Frame)
         {
             FGeometryCacheSourceFrame Read;
-            TEST_EXPECT(InTurn.GeometryCaches[0].Source->ReadFrame(Frame, Read, Error) && Read.Positions.Size() > 6 * 3 && Read.UVs.Size() > 6 * 2);
+            TEST_EXPECT(InTurn.GeometryCaches[0].Source->ReadFrame(Frame, Read, FrameWarnings, Error) && Read.Positions.Size() > 6 * 3 && Read.UVs.Size() > 6 * 2);
 
             FImportScene              Alone;
             FGeometryCacheSourceFrame Fresh;
             TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + FString::Printf(TEXT("/Refined/refined_%d.usda"), Frame + 1)), Options, Alone, Error) && Alone.GeometryCaches.Size() == 1);
-            TEST_EXPECT(Alone.GeometryCaches.Size() == 1 && Alone.GeometryCaches[0].Source->ReadFrame(0, Fresh, Error));
+            TEST_EXPECT(Alone.GeometryCaches.Size() == 1 && Alone.GeometryCaches[0].Source->ReadFrame(0, Fresh, FrameWarnings, Error));
             TEST_EXPECT(Read.Positions == Fresh.Positions && Read.Normals == Fresh.Normals && Read.UVs == Fresh.UVs && Read.FaceCounts == Fresh.FaceCounts && Read.FaceIndices == Fresh.FaceIndices);
             TEST_EXPECT(Read.FaceSlots == Fresh.FaceSlots && Read.NormalIndices == Fresh.NormalIndices && Read.UVIndices == Fresh.UVIndices);
         }
@@ -1940,7 +1944,7 @@ def Mesh "Surface"
                 const FJsonValue*         Meshes    = (*Frames)[FrameIndex].Find(TEXT("meshes"));
                 const FJsonValue*         Reference = Meshes ? Meshes->Find(Object) : nullptr;
                 FGeometryCacheSourceFrame Frame;
-                TEST_EXPECT(Reference && Cache.Source->ReadFrame(FrameIndex, Frame, Error) && IsNear(static_cast<float>(Frame.Time), static_cast<float>(FrameIndex + 1) / 24.0f));
+                TEST_EXPECT(Reference && Cache.Source->ReadFrame(FrameIndex, Frame, FrameWarnings, Error) && IsNear(static_cast<float>(Frame.Time), static_cast<float>(FrameIndex + 1) / 24.0f));
                 TEST_EXPECT(Reference && MatchesBlenderFrame(Frame, *Reference));
             }
         }
@@ -1956,7 +1960,7 @@ def Mesh "Surface"
         TEST_EXPECT(Grid >= 0 && Scene.Nodes[Grid].Mesh >= 0 && Scene.Nodes[Grid].GeometryCache >= 0);
         if (Grid >= 0 && Scene.Nodes[Grid].Mesh >= 0 && Scene.Nodes[Grid].GeometryCache >= 0)
         {
-            TEST_EXPECT(Scene.GeometryCaches[Scene.Nodes[Grid].GeometryCache].Source->ReadFrame(0, First, Error));
+            TEST_EXPECT(Scene.GeometryCaches[Scene.Nodes[Grid].GeometryCache].Source->ReadFrame(0, First, FrameWarnings, Error));
             int32 Unplaced = 0;
             for (const FSourceVertex& Vertex : Scene.Meshes[Scene.Nodes[Grid].Mesh].Vertices)
             {
@@ -2150,6 +2154,214 @@ def SkelRoot "Character"
         const FJsonValue* Joints   = Skeleton ? Skeleton->Find(TEXT("Joints")) : nullptr;
         const FJsonValue* Skinned  = Metadata.Details.IsObject() ? Metadata.Details.Find(TEXT("SkinnedNodes")) : nullptr;
         TEST_EXPECT(Joints && Joints->Num() == 2 && Skinned && Skinned->Num() == 1 && Skeleton->Find(TEXT("Path"))->GetStringOr(TEXT("")) == TEXT("/Character/Skel"));
+    }
+
+    TEST_SECTION(TEXT("What a USD import leaves out is said: textures on other coordinates, a clearcoat, presence, a scaled displacement, short faces, too few orientations, a patch's moving points, a cache's colours"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Said/said.usda"), FString(TEXT(R"(#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Mesh "Short" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    int[] faceVertexCounts = [3, 2]
+    int[] faceVertexIndices = [0, 1, 2, 0, 1]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    rel material:binding = </Looks/Coated>
+    uniform token subdivisionScheme = "none"
+}
+
+def Mesh "Painted" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    int[] faceVertexCounts = [3, 2]
+    int[] faceVertexIndices = [0, 1, 2, 0, 1]
+    rel material:binding = </Looks/Placed>
+    point3f[] points.timeSamples = {
+        1: [(0, 0, 0), (1, 0, 0), (0, 1, 0)],
+        2: [(0, 0, 0), (2, 0, 0), (0, 2, 0)],
+    }
+    color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0), (0, 0, 1)] (
+        interpolation = "vertex"
+    )
+    uniform token subdivisionScheme = "none"
+}
+
+def NurbsPatch "Patch"
+{
+    int uVertexCount = 2
+    int vVertexCount = 2
+    int uOrder = 2
+    int vOrder = 2
+    double[] uKnots = [0, 0, 1, 1]
+    double[] vKnots = [0, 0, 1, 1]
+    point3f[] points.timeSamples = {
+        1: [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)],
+        2: [(0, 0, 0), (1, 0, 1), (0, 1, 0), (1, 1, 1)],
+    }
+}
+
+def PointInstancer "Scatter"
+{
+    rel prototypes = [</Scatter/Prototypes/Blade>]
+    int[] protoIndices = [0, 0]
+    point3f[] positions = [(0, 0, 0), (1, 0, 0)]
+    quath[] orientations = [(1, 0, 0, 0)]
+
+    def Scope "Prototypes"
+    {
+        def Mesh "Blade"
+        {
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            uniform token subdivisionScheme = "none"
+        }
+    }
+}
+
+def Scope "Looks"
+{
+    def Material "Placed"
+    {
+        token outputs:surface.connect = </Looks/Placed/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Looks/Placed/Color.outputs:rgb>
+            color3f inputs:emissiveColor.connect = </Looks/Placed/Glow.outputs:rgb>
+            token outputs:surface
+        }
+
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+
+        def Shader "Placement"
+        {
+            uniform token info:id = "UsdTransform2d"
+            float2 inputs:in.connect = </Looks/Placed/Reader.outputs:result>
+            float2 inputs:scale = (2, 2)
+            float2 outputs:result
+        }
+
+        def Shader "Larger"
+        {
+            uniform token info:id = "UsdTransform2d"
+            float2 inputs:in.connect = </Looks/Placed/Reader.outputs:result>
+            float2 inputs:scale = (3, 3)
+            float2 outputs:result
+        }
+
+        def Shader "Color"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./color.png@
+            float2 inputs:st.connect = </Looks/Placed/Larger.outputs:result>
+            float3 outputs:rgb
+        }
+
+        def Shader "Glow"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./glow.png@
+            float2 inputs:st.connect = </Looks/Placed/Placement.outputs:result>
+            float3 outputs:rgb
+        }
+    }
+
+    def Material "Coated"
+    {
+        token outputs:surface.connect = </Looks/Coated/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Looks/Coated/Color.outputs:rgb>
+            float inputs:roughness.connect = </Looks/Coated/Rough.outputs:r>
+            float inputs:clearcoat = 1
+            uniform token inputs:opacityMode = "presence"
+            float inputs:displacement.connect = </Looks/Coated/Height.outputs:r>
+            token outputs:surface
+        }
+
+        def Shader "First"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+
+        def Shader "Second"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st1"
+            float2 outputs:result
+        }
+
+        def Shader "Color"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./color.png@
+            float2 inputs:st.connect = </Looks/Coated/First.outputs:result>
+            float3 outputs:rgb
+        }
+
+        def Shader "Rough"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./color.png@
+            float2 inputs:st.connect = </Looks/Coated/Second.outputs:result>
+            float outputs:r
+        }
+
+        def Shader "Height"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./height.png@
+            float4 inputs:scale = (2, 2, 2, 2)
+            float2 inputs:st.connect = </Looks/Coated/First.outputs:result>
+            float outputs:r
+        }
+    }
+}
+)"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Said/said.usda")), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'Coated' reads its textures through different coordinates or transforms, so all of them take its first's")));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'Coated' has a clearcoat, which the import leaves out")));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'Coated' gives its opacity as presence, which the import reads as transparency")));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'Coated' scales or biases its displacement texture, which the import leaves out")));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'/Short' has 1 faces of fewer than three corners, which are left out")));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'/Scatter' has 2 instances but not as many orientations, so they're left unturned")));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'/Patch''s points change over time, which only a mesh's play, so it's imported at the first frame")));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'/Painted''s vertex colours aren't in its geometry cache, which plays without them")));
+        TEST_EXPECT(HasWarning(Scene, TEXT("color.png' is read both as data and as colour, so it's read as colour")));
+
+        // The same coordinates through another transform, both scaled but not alike, are other coordinates too
+        TEST_EXPECT(HasWarning(Scene, TEXT("'Placed' reads its textures through different coordinates or transforms, so all of them take its first's")));
+
+        // A cache's frames hand back what reading them warns of
+        const int32 PaintedNode = FindNode(Scene, TEXT("Painted"));
+        TEST_EXPECT(PaintedNode >= 0 && Scene.Nodes[PaintedNode].GeometryCache >= 0);
+        if (PaintedNode >= 0 && Scene.Nodes[PaintedNode].GeometryCache >= 0)
+        {
+            FGeometryCacheSourceFrame Frame;
+            FrameWarnings.Clear();
+            TEST_EXPECT(Scene.GeometryCaches[Scene.Nodes[PaintedNode].GeometryCache].Source->ReadFrame(1, Frame, FrameWarnings, Error));
+            TEST_EXPECT(FrameWarnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("'/Painted' has 1 faces of fewer than three corners")); }));
+        }
     }
 
     TEST_SECTION(TEXT("The layers composition read besides the root, a sublayer's, a reference's and a MaterialX layer's with what it includes, once each, are the scene's companion files"));

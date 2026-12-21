@@ -194,6 +194,9 @@ bool AlembicImporter_Test()
 {
     TEST_BEGIN();
 
+    // What reading a cache's frames warns of, which the import hands on once each
+    TArray<FString> FrameWarnings;
+
     const FString Root = File::MakeAbsolute(TEXT("AlembicImporterTests.Scratch"));
     File::DeleteDirectoryTree(Root);
 
@@ -328,7 +331,7 @@ bool AlembicImporter_Test()
 
             // Frame 0 is the placed mesh: the same points; at its fifth frame the last point is raised 0.25 times the point count
             FGeometryCacheSourceFrame Frame;
-            TEST_EXPECT(Cache.Source->ReadFrame(0, Frame, Error) && Frame.Time == 1.0 / 24.0);
+            TEST_EXPECT(Cache.Source->ReadFrame(0, Frame, FrameWarnings, Error) && Frame.Time == 1.0 / 24.0);
             const FMeshData& Mesh = Scene.Meshes[Scene.Nodes[Grid].Mesh];
             bool bPlaced = !Mesh.Vertices.IsEmpty();
             for (const FSourceVertex& Vertex : Mesh.Vertices)
@@ -343,14 +346,14 @@ bool AlembicImporter_Test()
             }
 
             TEST_EXPECT(bPlaced && Frame.FaceCounts.Size() * 3 == Frame.FaceIndices.Size());
-            TEST_EXPECT(Cache.Source->ReadFrame(4, Frame, Error) && Frame.Positions.Size() >= 12);
+            TEST_EXPECT(Cache.Source->ReadFrame(4, Frame, FrameWarnings, Error) && Frame.Positions.Size() >= 12);
             float Top = -1.0f;
             for (int32 Point = 0; Point * 3 < Frame.Positions.Size(); ++Point)
             {
                 Top = Math::Max(Top, Frame.Positions[Point * 3 + 1]);
             }
 
-            TEST_EXPECT(std::fabs(Top - 0.25f * static_cast<float>(Frame.Positions.Size() / 3)) < 1.0e-5f && !Cache.Source->ReadFrame(9, Frame, Error));
+            TEST_EXPECT(std::fabs(Top - 0.25f * static_cast<float>(Frame.Positions.Size() / 3)) < 1.0e-5f && !Cache.Source->ReadFrame(9, Frame, FrameWarnings, Error));
         }
 
         FImportScene Changing;
@@ -362,7 +365,7 @@ bool AlembicImporter_Test()
             for (int32 Index = 0; Index < 4; ++Index)
             {
                 FGeometryCacheSourceFrame Frame;
-                TEST_EXPECT(Cache.Source->ReadFrame(Index, Frame, Error) && Frame.FaceCounts.Size() == 12 * (Index + 1) && Frame.Positions.Size() == 8 * 3 * (Index + 1));
+                TEST_EXPECT(Cache.Source->ReadFrame(Index, Frame, FrameWarnings, Error) && Frame.FaceCounts.Size() == 12 * (Index + 1) && Frame.Positions.Size() == 8 * 3 * (Index + 1));
             }
         }
 
@@ -378,12 +381,13 @@ bool AlembicImporter_Test()
         {
             const FImportGeometryCache& Cache = ChangingSets.GeometryCaches[0];
             TEST_EXPECT(Cache.Desc.SlotNames.Size() == 2 && Cache.Desc.SlotNames[0] == TEXT("Even") && Cache.Desc.SlotNames[1] == TEXT("Odd"));
+            FrameWarnings.Clear();
             for (int32 Index = 0; Index < 4 && Cache.Desc.SlotNames.Size() == 2; ++Index)
             {
                 // Each quad is two triangles, in the faces' order
                 FGeometryCacheSourceFrame Frame;
                 const FJsonValue&         Faces = (*ReadBack)[Index];
-                TEST_EXPECT(Cache.Source->ReadFrame(Index, Frame, Error) && Frame.FaceSlots.Size() == Faces.Num() * 2);
+                TEST_EXPECT(Cache.Source->ReadFrame(Index, Frame, FrameWarnings, Error) && Frame.FaceSlots.Size() == Faces.Num() * 2);
                 int32 NumOff = 0;
                 for (int32 Triangle = 0; Triangle < Frame.FaceSlots.Size() && Triangle / 2 < Faces.Num(); ++Triangle)
                 {
@@ -393,7 +397,15 @@ bool AlembicImporter_Test()
 
                 TEST_EXPECT(NumOff == 0);
             }
+
+            TEST_EXPECT(FrameWarnings.ContainsWithPredicate([](const FString& Warning) { return Warning.StartsWith(TEXT("'/Stack/")) && Warning.Contains(TEXT("the faces its later frames add in no face set take its first material")); }));
         }
+
+        // A painted grid whose points move plays as a cache, which holds no colours, so the import says they're left out of it
+        FImportScene Painted;
+        TEST_EXPECT(Import(Importer, GetFixturePath(TEXT("blender_painted.abc")), EMeshImportFlags::Default, Painted, Error) && Painted.GeometryCaches.Size() == 1);
+        TEST_EXPECT(Painted.Meshes.Size() == 1 && Painted.Meshes[0].HasVertexColors());
+        TEST_EXPECT(Painted.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("'/Painted/Grid''s vertex colours aren't in its geometry cache, which plays without them")); }));
     }
 
     TEST_SECTION(TEXT("Through the factory: the grid's cache written as an asset read back frame by frame, its mesh, the stub animation, no payload file left, the smooth sphere's corners welded, and a combined import keeping the first frame"));
@@ -407,6 +419,16 @@ bool AlembicImporter_Test()
         FAssetImporter AssetImporter(Mounts);
         AssetImporter.RegisterFactory(TextureFactory);
         AssetImporter.RegisterFactory(ModelFactory);
+
+        // The changing stack's frames warn of their faces in no face set, which the import says once
+        const FAssetImportResult Sets = AssetImporter.ImportFile(GetFixturePath(TEXT("blender_changing_sets.abc")), TEXT("/Project/Sets"));
+        int32 NumSaid = 0;
+        for (const FString& Warning : Sets.Warnings)
+        {
+            NumSaid += Warning.Contains(TEXT("the faces its later frames add in no face set")) ? 1 : 0;
+        }
+
+        TEST_EXPECT(Sets.Error == EAssetImportError::None && NumSaid == 1);
 
         const FAssetImportResult Result = AssetImporter.ImportFile(GetFixturePath(TEXT("blender_return.abc")), TEXT("/Project/Return"));
         TEST_EXPECT(Result.Error == EAssetImportError::None);

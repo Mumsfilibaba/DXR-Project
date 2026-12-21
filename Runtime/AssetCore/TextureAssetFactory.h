@@ -135,8 +135,11 @@ public:
 
     NODISCARD static FJsonValue WriteSettings(const FTextureImportSettings& Settings);
 
-    /** @brief When a texture was stored uncompressed though asked to be compressed, warn of it and record why in its asset's Details (B11) */
-    static void AddUncompressed(FAssetImportContext& Context, const FTextureBuildJob& Job, FImportedAsset& InOutAsset);
+    /**
+     * @brief Hand a finished build's warnings to the import, and when it was stored uncompressed though asked to be compressed, warn of it
+     * and record why in its asset's Details (B11)
+     */
+    static void ReportBuild(FAssetImportContext& Context, const FTextureBuildJob& Job, FImportedAsset& InOutAsset);
 
     /** @param InCompressor Encodes compressed textures; without one, every texture is stored uncompressed */
     explicit FTextureAssetFactory(const TSharedPtr<ITextureBlockCompressor>& InCompressor = nullptr);

@@ -46,6 +46,7 @@ struct FCacheWeldPass
 {
     FGeometryCacheWelder              Welder;
     TArray<FGeometryCacheSourceFrame> KeptFrames;
+    TArray<FString>                   Warnings;
     FString                           FrameError;
     bool                              bRead = true;
 };
@@ -57,7 +58,7 @@ static void ReadWeldPass(const FImportGeometryCache& Cache, FCacheWeldPass& Out)
     {
         TRACE_SCOPE(TEXT("Cache: weld pass frame"));
         FGeometryCacheSourceFrame SourceFrame;
-        Out.bRead = Cache.Source->ReadFrame(static_cast<int32>(Frame), SourceFrame, Out.FrameError);
+        Out.bRead = Cache.Source->ReadFrame(static_cast<int32>(Frame), SourceFrame, Out.Warnings, Out.FrameError);
         Out.Welder.AddFrame(SourceFrame);
 
         const int64 FrameBytes = GetSourceFrameBytes(SourceFrame);
@@ -66,6 +67,15 @@ static void ReadWeldPass(const FImportGeometryCache& Cache, FCacheWeldPass& Out)
             KeptBytes += FrameBytes;
             Out.KeptFrames.Add(::Move(SourceFrame));
         }
+    }
+}
+
+// A warning not given already, as a cache's frames repeat what its first frame warned of
+static void AddWarningOnce(FAssetImportContext& Context, const FString& Warning)
+{
+    if (!Context.GetWarnings().Contains(Warning))
+    {
+        Context.AddWarning(Warning);
     }
 }
 
@@ -101,6 +111,11 @@ static bool ReadBool(const FJsonValue& Object, const CHAR_T* Name, bool& OutValu
 
     return true;
 }
+
+// A material's source texture slots, as warnings name them
+static const CHAR_T* const SourceTextureNames[] = { TEXT("base colour"), TEXT("normal"), TEXT("specular"), TEXT("emissive"), TEXT("ambient occlusion"), TEXT("roughness"),
+                                                    TEXT("metallic"), TEXT("alpha mask"), TEXT("translucency"), TEXT("transmission"), TEXT("height") };
+static_assert(ARRAY_COUNT(SourceTextureNames) == EMaterialTexture::Count, "Name every source texture slot");
 
 static bool GetTextureUsage(const FImportMaterial& Material, EMaterialTexture::Type SourceTexture, ETextureUsage& OutUsage)
 {
@@ -729,18 +744,11 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Context.AddWarning(Warning);
     }
 
-    // The files read besides the source, named before any asset is finished, as one written ahead records them
+    // The files read besides the source, named before any asset is finished, as one written ahead records them; the textures follow once
+    // it's known which are built
     for (const FString& Companion : Scene.CompanionFiles)
     {
         Context.AddCompanionFile(Companion);
-    }
-
-    for (const FImportTexture& Texture : Scene.Textures)
-    {
-        if (Texture.EmbeddedData.IsEmpty() && FPlatformFile::IsFile(*Texture.SourcePath))
-        {
-            Context.AddCompanionFile(Texture.SourcePath);
-        }
     }
 
     TArray<bool> SelectedNodes;
@@ -876,10 +884,26 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         return false;
     }
 
+    // Placed beside what's written, cameras and lights have nowhere to go yet either
+    int32 NumLights  = 0;
+    int32 NumCameras = 0;
+    for (int32 NodeIndex = 0; NodeIndex < Scene.Nodes.Size(); ++NodeIndex)
+    {
+        NumLights  += SelectedNodes[NodeIndex] && Scene.Nodes[NodeIndex].Light >= 0 ? 1 : 0;
+        NumCameras += SelectedNodes[NodeIndex] && Scene.Nodes[NodeIndex].Camera >= 0 ? 1 : 0;
+    }
+
+    if (NumLights + NumCameras > 0)
+    {
+        Context.AddWarning(FString::Printf(TEXT("the nodes to import place %d lights and %d cameras, which a model import doesn't keep until models are assets of their own"), NumLights, NumCameras));
+    }
+
     FAssetNames Names;
 
     TArray<int32> TextureUsages;
     TextureUsages.Reset(Scene.Textures.Size(), -1);
+    TArray<bool> MixedUsages;
+    MixedUsages.Reset(Scene.Textures.Size(), false);
 
     for (int32 MaterialIndex = 0; MaterialIndex < Scene.Materials.Size(); ++MaterialIndex)
     {
@@ -894,8 +918,15 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             const int32   TextureIndex = Material.Textures[SourceTexture];
             ETextureUsage Usage        = ETextureUsage::Color;
 
-            if (TextureIndex < 0 || !GetTextureUsage(Material, EMaterialTexture::Type(SourceTexture), Usage))
+            if (TextureIndex < 0)
             {
+                continue;
+            }
+
+            if (!GetTextureUsage(Material, EMaterialTexture::Type(SourceTexture), Usage))
+            {
+                Context.AddWarning(FString::Printf(TEXT("'%s''s %s texture '%s' feeds nothing the material reads, so it's left out"), *Material.Name, SourceTextureNames[SourceTexture],
+                                                   *Scene.Textures[TextureIndex].SourcePath));
                 continue;
             }
 
@@ -908,11 +939,29 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
                     continue;
                 }
 
+                const bool bChannels = (TextureUsages[Index] == int32(ETextureUsage::Single) || TextureUsages[Index] == int32(ETextureUsage::Mask)) &&
+                                       (Usage == ETextureUsage::Single || Usage == ETextureUsage::Mask);
                 if (TextureUsages[Index] < 0 || (TextureUsages[Index] == int32(ETextureUsage::Single) && Usage == ETextureUsage::Mask))
                 {
                     TextureUsages[Index] = int32(Usage);
                 }
+                else if (TextureUsages[Index] != int32(Usage) && !bChannels && !MixedUsages[Index])
+                {
+                    // One build serves every material that reads it
+                    MixedUsages[Index] = true;
+                    const CHAR_T* Built = TextureAssets::GetUsageName(ETextureUsage(TextureUsages[Index]));
+                    Context.AddWarning(FString::Printf(TEXT("'%s' is read as %s and as %s, so it's built as %s"), *Scene.Textures[Index].SourcePath, Built, TextureAssets::GetUsageName(Usage), Built));
+                }
             }
+        }
+    }
+
+    for (int32 TextureIndex = 0; TextureIndex < Scene.Textures.Size(); ++TextureIndex)
+    {
+        const FImportTexture& Texture = Scene.Textures[TextureIndex];
+        if (TextureUsages[TextureIndex] >= 0 && Texture.EmbeddedData.IsEmpty() && FPlatformFile::IsFile(*Texture.SourcePath))
+        {
+            Context.AddCompanionFile(Texture.SourcePath);
         }
     }
 
@@ -1028,6 +1077,11 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             ClearAlphas[JobTextures[JobIndex]]   = Job.ClearAlpha;
             if (!Job.Error.IsEmpty())
             {
+                for (const FString& Warning : Job.Warnings)
+                {
+                    Context.AddWarning(Warning);
+                }
+
                 Context.AddWarning(FString::Printf(TEXT("A texture is left out: %s"), *Job.Error));
                 return;
             }
@@ -1038,7 +1092,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             Asset.Guid      = Context.GetGuid(Asset.Name, Asset.Type);
             Asset.Data      = ::Move(Job.Data);
             Asset.Thumbnail = ::Move(Job.Thumbnail);
-            FTextureAssetFactory::AddUncompressed(Context, Job, Asset);
+            FTextureAssetFactory::ReportBuild(Context, Job, Asset);
 
             TextureRefs[JobTextures[JobIndex]] = FAssetRef(Asset.Guid, Context.GetAssetPath(Asset.Name, Asset.Type));
             Context.FinishAsset(Asset);
@@ -1476,6 +1530,17 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             Context.AddWarning(Warning);
         }
 
+        // The asset holds the panorama alone; the scene that places the sky will light it and turn it
+        if (Environment.Intensity != 1.0f)
+        {
+            Context.AddWarning(FString::Printf(TEXT("'%s''s intensity of %g isn't kept by its environment asset until scenes place skies"), *Environment.Name, Environment.Intensity));
+        }
+
+        if (!(Environment.Orientation == FMatrix4::Identity()))
+        {
+            Context.AddWarning(FString::Printf(TEXT("'%s''s turn isn't kept by its environment asset until scenes place skies"), *Environment.Name));
+        }
+
         for (FImportedAsset& Asset : EnvironmentAssets)
         {
             Context.RequestGuid(Asset.Name, Asset.Guid);
@@ -1652,7 +1717,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             }
             else
             {
-                bWritten = Cache.Source->ReadFrame(static_cast<int32>(Frame), SourceFrame, FrameError);
+                bWritten = Cache.Source->ReadFrame(static_cast<int32>(Frame), SourceFrame, Pass->Warnings, FrameError);
             }
 
             if (bWritten && Cache.Desc.bConstantTopology)
@@ -1661,6 +1726,11 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             }
 
             bWritten = bWritten && Writer.AddFrame(SourceFrame, FrameError);
+        }
+
+        for (const FString& Warning : Pass->Warnings)
+        {
+            AddWarningOnce(Context, Warning);
         }
 
         if (!bWritten || !Writer.End(FrameError))

@@ -286,7 +286,9 @@ bool PointCloudAsset_Test()
 
         const FAssetImportResult Result = AssetImporter.ImportFile(GetPointFixturePath(TEXT("points.vdb")), TEXT("/Project/Points"));
         TEST_EXPECT(Result.Error == EAssetImportError::None && Result.WrittenAssets.Size() == 1 && Result.WrittenAssets.Contains(FString(TEXT("/Project/Points/points.dxrasset"))));
-        TEST_EXPECT(Result.Warnings.IsEmpty());
+
+        // The mixed grid's temperature, which some leaves lack and has no default, is said to be 0 there
+        TEST_EXPECT(Result.Warnings.Size() == 1 && Result.Warnings[0] == TEXT("'mixed''s attribute 'temperature' is missing from some leaves, and has no default, so their points take 0"));
 
         FPointCloudReader Reader;
         FString           Error;
@@ -331,7 +333,7 @@ bool PointCloudAsset_Test()
 
         const FAssetImportResult Built   = AssetImporter.ImportFile(GetPointFixturePath(TEXT("points.vdb")), TEXT("/Project/Built"));
         const FAssetImportResult Written = AssetImporter.ImportFile(GetPointFixturePath(TEXT("points_openvdb.vdb")), TEXT("/Project/Written"));
-        TEST_EXPECT(Built.Error == EAssetImportError::None && Written.Error == EAssetImportError::None && Written.WrittenAssets.Size() == 2 && Written.Warnings.IsEmpty());
+        TEST_EXPECT(Built.Error == EAssetImportError::None && Written.Error == EAssetImportError::None && Written.WrittenAssets.Size() == 2 && Written.Warnings == Built.Warnings);
         TEST_EXPECT(Written.WrittenAssets.Contains(FString(TEXT("/Project/Written/points_openvdb.dxrasset"))) && Written.WrittenAssets.Contains(FString(TEXT("/Project/Written/points_openvdb_points.dxrasset"))));
 
         FVolumeReader Volume;

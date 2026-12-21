@@ -184,6 +184,19 @@ public:
                     return false;
                 }
             }
+
+            // Roots another scene places, or none does, aren't in the one imported
+            int32 NumOutside = 0;
+            for (int32 Index = 0; Index < Data.Nodes.Size(); ++Index)
+            {
+                NumOutside += Data.Nodes[Index].Parent < 0 && !DefaultScene->Nodes.Contains(Index) ? 1 : 0;
+            }
+
+            if (NumOutside > 0)
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has %d scenes, of which the import takes the %s, so %d root nodes outside it are left out"), *Filename, Data.Scenes.Size(),
+                                                      Data.Scene >= 0 ? TEXT("default") : TEXT("first"), NumOutside));
+            }
         }
         else
         {
@@ -266,6 +279,7 @@ private:
         }
         else
         {
+            AddWarningOnce(Scene, FString::Printf(TEXT("Image %d of '%s' has neither a URI nor a buffer view, so it's left out"), ImageIndex, *Filename));
             return -1;
         }
 
@@ -752,6 +766,20 @@ private:
             TexCoords = Fallback;
         }
 
+        if (TexCoords < 0 && MaterialIndex >= 0 && SceneMaterials[MaterialIndex] >= 0)
+        {
+            bool bTextured = false;
+            for (int32 Texture : Scene.Materials[SceneMaterials[MaterialIndex]].Textures)
+            {
+                bTextured = bTextured || Texture >= 0;
+            }
+
+            if (bTextured)
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has a primitive of a textured material without texture coordinates, so its textures show one texel there"), *Mesh.Name));
+            }
+        }
+
         TArray<float> PositionValues;
         TArray<float> NormalValues;
         TArray<float> TangentValues;
@@ -808,6 +836,11 @@ private:
         if (Primitive.Mode == EGLTFPrimitiveMode::Triangles)
         {
             Triangles = ::Move(Elements);
+            if (Triangles.Size() % 3 != 0)
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has a primitive of %d indices, not whole triangles, so its last %d are left out"), *Mesh.Name, Triangles.Size(), Triangles.Size() % 3));
+            }
+
             Triangles.Resize(Triangles.Size() - Triangles.Size() % 3);
         }
         else

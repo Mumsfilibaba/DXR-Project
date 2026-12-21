@@ -139,6 +139,25 @@ static TArray<int32> GetCornerIndices(const FAlembicFloatParam& Param, const TAr
     return Indices;
 }
 
+// A parameter's corner indices as GetCornerIndices gives them, said when it's there but doesn't map onto the faces, as its extent or its
+// indices leave it out
+static TArray<int32> GetCornerIndicesOrWarn(const FAlembicFloatParam& Param, uint32 Extent, const TArray<int32>& FaceCounts, const TArray<int32>& FaceIndices, const CHAR_T* What,
+                                            TArray<FString>& OutWarnings)
+{
+    if (!Param.bPresent)
+    {
+        return TArray<int32>();
+    }
+
+    TArray<int32> Indices = Param.Extent == Extent ? GetCornerIndices(Param, FaceCounts, FaceIndices) : TArray<int32>();
+    if (Indices.IsEmpty() && !FaceIndices.IsEmpty())
+    {
+        OutWarnings.Add(FString::Printf(TEXT("its %s don't map onto its faces, so they're left out"), What));
+    }
+
+    return Indices;
+}
+
 // The triangles of a surface in the engine's winding, as the source corner of each triangle corner and the face of each triangle: a face
 // wound clockwise is turned counterclockwise, triangulated in its plane, and turned again when the space mirrors once
 static void TriangulateSurface(const FAlembicSurface& Surface, const FAlembicSpace& Space, TArray<int32>& OutCorners, TArray<int32>& OutFaces)
@@ -297,7 +316,7 @@ static void BuildFrame(const FAlembicSurface& Surface, const TArray<int32>& Corn
 // A surface's vertex colours, of three or four components: its arbitrary parameter Cd, linear as Houdini writes it, or else the first one
 // interpreted as a colour, sRGB-encoded as Blender writes its colour attributes and reads them back, and as Maya's colour sets hold them
 static void ReadColors(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, const TArray<int32>& FaceCounts, const TArray<int32>& FaceIndices,
-                       FAlembicSurface& OutSurface)
+                       FAlembicSurface& OutSurface, TArray<FString>& OutWarnings)
 {
     TArray<FString>           Names;
     TArray<FAlembicGeomParam> Params;
@@ -311,12 +330,24 @@ static void ReadColors(const FAlembicArchive& Archive, int32 Object, const FAlem
 
     FAlembicFloatParam Param;
     FString            Error;
-    if (Chosen < 0 || !AlembicSchemas::ReadFloatParam(Archive, Params[Chosen].Property, Selector, Param, Error) || (Param.Extent != 3 && Param.Extent != 4))
+    if (Chosen < 0)
     {
         return;
     }
 
-    OutSurface.ColorIndices   = GetCornerIndices(Param, FaceCounts, FaceIndices);
+    if (!AlembicSchemas::ReadFloatParam(Archive, Params[Chosen].Property, Selector, Param, Error))
+    {
+        OutWarnings.Add(FString::Printf(TEXT("its colours '%s' can't be read, so they're left out: %s"), *Names[Chosen], *Error));
+        return;
+    }
+
+    if (Param.Extent != 3 && Param.Extent != 4)
+    {
+        OutWarnings.Add(FString::Printf(TEXT("its colours '%s' have %u components, not three or four, so they're left out"), *Names[Chosen], Param.Extent));
+        return;
+    }
+
+    OutSurface.ColorIndices   = GetCornerIndicesOrWarn(Param, Param.Extent, FaceCounts, FaceIndices, TEXT("colours"), OutWarnings);
     OutSurface.Colors         = ::Move(Param.Values);
     OutSurface.ColorWidth     = static_cast<int32>(Param.Extent);
     OutSurface.bEncodedColors = Names[Chosen] != TEXT("Cd");
@@ -340,15 +371,15 @@ static bool ReadSurface(const FAlembicArchive& Archive, int32 Object, const FAle
             OutSurface.Positions     = ::Move(Mesh.Positions);
             OutSurface.FaceCounts    = ::Move(Mesh.FaceCounts);
             OutSurface.FaceIndices   = ::Move(Mesh.FaceIndices);
-            OutSurface.NormalIndices = Mesh.Normals.Extent == 3 ? GetCornerIndices(Mesh.Normals, OutSurface.FaceCounts, OutSurface.FaceIndices) : TArray<int32>();
+            OutSurface.NormalIndices = GetCornerIndicesOrWarn(Mesh.Normals, 3, OutSurface.FaceCounts, OutSurface.FaceIndices, TEXT("normals"), OutWarnings);
             OutSurface.Normals       = ::Move(Mesh.Normals.Values);
-            OutSurface.UVIndices     = Mesh.UVs.Extent == 2 ? GetCornerIndices(Mesh.UVs, OutSurface.FaceCounts, OutSurface.FaceIndices) : TArray<int32>();
+            OutSurface.UVIndices     = GetCornerIndicesOrWarn(Mesh.UVs, 2, OutSurface.FaceCounts, OutSurface.FaceIndices, TEXT("UVs"), OutWarnings);
             OutSurface.UVs           = ::Move(Mesh.UVs.Values);
             OutSurface.Velocities    = ::Move(Mesh.Velocities);
             OutSurface.FaceSlots     = FaceSlots;
             if (bWithColors)
             {
-                ReadColors(Archive, Object, Selector, OutSurface.FaceCounts, OutSurface.FaceIndices, OutSurface);
+                ReadColors(Archive, Object, Selector, OutSurface.FaceCounts, OutSurface.FaceIndices, OutSurface, OutWarnings);
             }
 
             return true;
@@ -364,7 +395,7 @@ static bool ReadSurface(const FAlembicArchive& Archive, int32 Object, const FAle
 
             if (Options.bSubdivisionCages)
             {
-                OutSurface.UVIndices   = SubD.UVs.Extent == 2 ? GetCornerIndices(SubD.UVs, SubD.FaceCounts, SubD.FaceIndices) : TArray<int32>();
+                OutSurface.UVIndices   = GetCornerIndicesOrWarn(SubD.UVs, 2, SubD.FaceCounts, SubD.FaceIndices, TEXT("UVs"), OutWarnings);
                 OutSurface.UVs         = ::Move(SubD.UVs.Values);
                 OutSurface.Positions   = ::Move(SubD.Positions);
                 OutSurface.FaceCounts  = ::Move(SubD.FaceCounts);
@@ -373,7 +404,7 @@ static bool ReadSurface(const FAlembicArchive& Archive, int32 Object, const FAle
                 OutSurface.FaceSlots   = FaceSlots;
                 if (bWithColors)
                 {
-                    ReadColors(Archive, Object, Selector, OutSurface.FaceCounts, OutSurface.FaceIndices, OutSurface);
+                    ReadColors(Archive, Object, Selector, OutSurface.FaceCounts, OutSurface.FaceIndices, OutSurface, OutWarnings);
                 }
 
                 return true;
@@ -391,7 +422,7 @@ static bool ReadSurface(const FAlembicArchive& Archive, int32 Object, const FAle
             FAlembicSurface Cage;
             if (bWithColors)
             {
-                ReadColors(Archive, Object, Selector, SubD.FaceCounts, SubD.FaceIndices, Cage);
+                ReadColors(Archive, Object, Selector, SubD.FaceCounts, SubD.FaceIndices, Cage, OutWarnings);
             }
 
             if (!Cage.ColorIndices.IsEmpty())
@@ -492,7 +523,7 @@ static void ReadFrameSlots(const FAlembicArchive& Archive, int32 Object, double 
 
     if (bUnassigned)
     {
-        OutWarnings.Add(FString::Printf(TEXT("its faces in no face set at %g s, where every face of its first frame is in one, take its first material"), Time));
+        OutWarnings.Add(FString(TEXT("the faces its later frames add in no face set take its first material, as every face of its first frame is in one")));
     }
 }
 
@@ -514,7 +545,7 @@ public:
     {
     }
 
-    virtual bool ReadFrame(int32 Index, FGeometryCacheSourceFrame& OutFrame, FString& OutError) override
+    virtual bool ReadFrame(int32 Index, FGeometryCacheSourceFrame& OutFrame, TArray<FString>& OutWarnings, FString& OutError) override
     {
         TRACE_SCOPE(TEXT("Alembic: read frame"));
         FAlembicSurface Surface;
@@ -525,8 +556,16 @@ public:
             ReadFrameSlots(*Archive, Object, Times[Index], SlotObjects, FrameSlots, Warnings);
         }
 
-        if (Index < 0 || Index >= Times.Size() ||
-            !ReadSurface(*Archive, Object, FAlembicSampleSelector::AtTime(Times[Index], EAlembicSampleSelect::Near), Options, FrameSlots.IsEmpty() ? FaceSlots : FrameSlots, Surface, Warnings, OutError, false))
+        const bool bRead = Index >= 0 && Index < Times.Size() &&
+                           ReadSurface(*Archive, Object, FAlembicSampleSelector::AtTime(Times[Index], EAlembicSampleSelect::Near), Options, FrameSlots.IsEmpty() ? FaceSlots : FrameSlots, Surface, Warnings, OutError, false);
+
+        // Named as the import names the mesh's first frame's warnings
+        for (const FString& Warning : Warnings)
+        {
+            OutWarnings.Add(FString::Printf(TEXT("'%s': %s"), *Archive->GetObjectAt(Object).FullName, *Warning));
+        }
+
+        if (!bRead)
         {
             OutError = OutError.IsEmpty() ? FString::Printf(TEXT("there's no frame %d"), Index) : OutError;
             return false;
@@ -818,6 +857,12 @@ private:
         CacheOfMesh[MeshIndex]                   = Scene.GeometryCaches.Size() - 1;
         Scene.Nodes[NodeIndex].GeometryCache     = CacheOfMesh[MeshIndex];
         ++NumCaches;
+
+        // A geometry cache holds no colours, so it plays without the first frame's
+        if (!Frame.Colors.IsEmpty())
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s''s vertex colours aren't in its geometry cache, which plays without them"), *Path));
+        }
     }
 
     // Whether a deforming mesh's faces stay the same: Alembic's own judgement for meshes and SubDs, and for patches whether everything but
@@ -862,7 +907,13 @@ private:
             }
         }
 
-        if (!AlembicSchemas::ReadFaceSets(*Archive, Object, Selector, FaceSets, Error) || FaceSets.IsEmpty() || NumFaces == 0)
+        const bool bFaceSetsRead = AlembicSchemas::ReadFaceSets(*Archive, Object, Selector, FaceSets, Error);
+        if (!bFaceSetsRead)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s''s face sets can't be read, so its faces share one material slot: %s"), *Archive->GetObjectAt(Object).FullName, *Error));
+        }
+
+        if (!bFaceSetsRead || FaceSets.IsEmpty() || NumFaces == 0)
         {
             OutNames.Add(Archive->GetObjectAt(Object).Name);
             OutObjects.Add(Object);

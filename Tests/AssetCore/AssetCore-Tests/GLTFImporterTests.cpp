@@ -526,7 +526,10 @@ bool GLTFImporter_Test()
         // Its factor of 0.5 blends it under the Auto blend mode, whatever its texture's alpha
         TEST_EXPECT(IsEnumFlagSet(Glass.Info.MaterialFlags, EMaterialFlags::Translucent) && !IsEnumFlagSet(Glass.Info.MaterialFlags, EMaterialFlags::EnableAlpha) && IsNear(Glass.Info.Opacity, 0.5f));
         TEST_EXPECT(Glass.Info.Routes[EMaterialScalar::Opacity].Slot == EMaterialTextureSlot::BaseColor && Glass.Info.Routes[EMaterialScalar::Opacity].Channel == ETextureChannel::A);
-        TEST_EXPECT(GetWarningsBesidesCompression(Result.Warnings).IsEmpty());
+
+        // Its light and camera have nowhere to go yet, which the import says
+        const TArray<FString> Warnings = GetWarningsBesidesCompression(Result.Warnings);
+        TEST_EXPECT(Warnings.Size() == 1 && Warnings[0].Contains(TEXT("place 1 lights and 1 cameras, which a model import doesn't keep")));
 
         // BlendAsMask, kept from before, and the Mask blend mode alpha-test it at the cutoff instead
         for (const CHAR_T* Setting : { TEXT("BlendAsMask"), TEXT("BlendMode") })
@@ -790,6 +793,41 @@ bool GLTFImporter_Test()
         TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/Layered/Materials/Layered.dxrmaterial"), LayeredAsset, Error));
         TEST_EXPECT(LayeredAsset.NormalScale == 0.5f && LayeredAsset.OcclusionStrength == 0.25f && LayeredAsset.Thickness == 0.5f && LayeredAsset.AttenuationDistance == 2.0f);
         TEST_EXPECT(LayeredAsset.AttenuationColor == FFloatColor(0.5f, 0.25f, 1.0f, 1.0f) && LayeredAsset.Filter == EMaterialTextureFilter::Nearest);
+    }
+
+    TEST_SECTION(TEXT("What a glTF import leaves out is said: roots outside the scene it takes, an image of neither a URI nor a view, a textured primitive without coordinates, indices not whole triangles"));
+    {
+        TArray<uint8> Buffer;
+        AppendFloats(Buffer, { 0, 0, 0,  1, 0, 0,  0, 1, 0 });
+        AppendShorts(Buffer, { 0, 1, 2, 0 });
+        TEST_EXPECT(WriteBytes(Root + TEXT("/Said/said.bin"), Buffer));
+        TEST_EXPECT(WriteText(Root + TEXT("/Said/said.gltf"), FString(TEXT(R"({
+            "asset": { "version": "2.0" },
+            "scene": 0,
+            "scenes": [ { "nodes": [ 0 ] }, { "nodes": [ 1 ] } ],
+            "nodes": [ { "name": "Shown", "mesh": 0 }, { "name": "Elsewhere", "mesh": 0 } ],
+            "meshes": [ { "name": "Bare", "primitives": [ { "attributes": { "POSITION": 0 }, "indices": 1, "material": 0 } ] } ],
+            "materials": [ { "name": "Textured", "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 }, "metallicRoughnessTexture": { "index": 1 } } } ],
+            "textures": [ { "source": 0 }, { "source": 1 } ],
+            "images": [ { "uri": "tex.png" }, { "name": "Nowhere" } ],
+            "buffers": [ { "uri": "said.bin", "byteLength": 44 } ],
+            "bufferViews": [ { "buffer": 0, "byteOffset": 0, "byteLength": 36 }, { "buffer": 0, "byteOffset": 36, "byteLength": 8 } ],
+            "accessors": [ { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [ 0, 0, 0 ], "max": [ 1, 1, 0 ] },
+                           { "bufferView": 1, "componentType": 5123, "count": 4, "type": "SCALAR" } ]
+        })"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Said/said.gltf")), EMeshImportFlags::None, Scene, Error) && Scene.Nodes.Size() == 1);
+        const auto Said = [&Scene](const CHAR_T* Part)
+        {
+            return Scene.Warnings.ContainsWithPredicate([Part](const FString& Warning) { return Warning.Contains(Part); });
+        };
+
+        TEST_EXPECT(Said(TEXT("has 2 scenes, of which the import takes the default, so 1 root nodes outside it are left out")));
+        TEST_EXPECT(Said(TEXT("Image 1 of")) && Said(TEXT("has neither a URI nor a buffer view, so it's left out")));
+        TEST_EXPECT(Said(TEXT("'Bare' has a primitive of a textured material without texture coordinates")));
+        TEST_EXPECT(Said(TEXT("'Bare' has a primitive of 4 indices, not whole triangles, so its last 1 are left out")));
     }
 
     TEST_SECTION(TEXT("The Khronos samples under DXR_GLTF_SAMPLES import as Blender reads them, by write_khronos_references.py, and MeshoptCubeTest as the uncompressed fallback gltfpack wrote"));

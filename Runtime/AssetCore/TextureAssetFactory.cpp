@@ -1947,6 +1947,10 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         Width    = RadianceImage.Width;
         Height   = RadianceImage.Height;
         Channels = 3;
+        if (RadianceImage.PixelAspect != 1.0f)
+        {
+            Job.Warnings.Add(FString::Printf(TEXT("'%s' says its pixels are %g times as tall as they're wide, which isn't applied: they're read as square"), *Job.SourcePath, RadianceImage.PixelAspect));
+        }
     }
     else if (bPNG)
     {
@@ -2085,6 +2089,12 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
             return false;
         }
     }
+    else if (bEXR && OpenEXR::FindLayers(EXR).Size() > 1)
+    {
+        const FString Imported = GetEXRLayerName(EXR, EXRLayer);
+        Job.Warnings.Add(FString::Printf(TEXT("'%s' has %d layers, of which the import takes %s, as no Layer setting picks another"), *Job.SourcePath, OpenEXR::FindLayers(EXR).Size(),
+                                         Imported.IsEmpty() ? TEXT("the unnamed one") : *(FString(TEXT("'")) + Imported + TEXT("'"))));
+    }
 
     // An OpenEXR cube map becomes a panorama four faces wide and two tall, as UnwrapEXRCube makes it, which is larger than the faces
     Job.SourceWidth  = Width;
@@ -2116,6 +2126,12 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     while (Math::Max(Math::Max(Width >> FirstMip, 1), Math::Max(Height >> FirstMip, 1)) > MaxResolution)
     {
         ++FirstMip;
+    }
+
+    // Where the cap rather than the settings leaves mips out, the import says so
+    if (Math::Max(Width, Height) > MaxImportResolution && (Settings.MaxResolution <= 0 || Settings.MaxResolution > MaxImportResolution))
+    {
+        Job.Warnings.Add(FString::Printf(TEXT("'%s' is %dx%d, larger than the %d a texture imports at, so it's shrunk to fit"), *Job.SourcePath, Width, Height, MaxImportResolution));
     }
 
     // A DDS's blocks are kept, with its own mips, when the usage takes its format, it has the whole chain and the first mip kept is whole
@@ -2845,8 +2861,13 @@ TArray<EAssetType> FTextureAssetFactory::GetAssetTypes() const
     return { EAssetType::Texture };
 }
 
-void FTextureAssetFactory::AddUncompressed(FAssetImportContext& Context, const FTextureBuildJob& Job, FImportedAsset& InOutAsset)
+void FTextureAssetFactory::ReportBuild(FAssetImportContext& Context, const FTextureBuildJob& Job, FImportedAsset& InOutAsset)
 {
+    for (const FString& Warning : Job.Warnings)
+    {
+        Context.AddWarning(Warning);
+    }
+
     if (Job.Uncompressed.IsEmpty())
     {
         return;
@@ -2867,6 +2888,11 @@ bool FTextureAssetFactory::Import(FAssetImportContext& Context, TArray<FImported
 
     if (!BuildTextures(Jobs))
     {
+        for (const FString& Warning : Jobs[0].Warnings)
+        {
+            Context.AddWarning(Warning);
+        }
+
         OutError = ::Move(Jobs[0].Error);
         return false;
     }
@@ -2877,7 +2903,7 @@ bool FTextureAssetFactory::Import(FAssetImportContext& Context, TArray<FImported
     Asset.Guid      = Context.GetGuid(Asset.Name, Asset.Type);
     Asset.Data      = ::Move(Jobs[0].Data);
     Asset.Thumbnail = ::Move(Jobs[0].Thumbnail);
-    AddUncompressed(Context, Jobs[0], Asset);
+    ReportBuild(Context, Jobs[0], Asset);
 
     OutSettings = ::Move(Jobs[0].UsedSettings);
     return true;

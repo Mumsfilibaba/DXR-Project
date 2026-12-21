@@ -15,6 +15,8 @@
 
 #include "TestCommon/TestMacros.h"
 
+#include <cstring>
+
 struct FMaterialXTestTexture
 {
     FString                File;
@@ -268,6 +270,41 @@ bool MaterialXMaterials_Test()
         FImportMaterial Unknown;
         TEST_EXPECT(Convert(TEXT("SF_Unknown"), UnknownTextures, Unknown, Coordinates) && IsNear(Unknown.Diffuse.X, 0.18f));
         TEST_EXPECT(UnknownTextures.HasWarning(TEXT("is a surface surface, which the import doesn't read")));
+    }
+
+    TEST_SECTION(TEXT("Lobes the engine's materials lack, turned on or connected, are said in one warning, those left at 0 not; an alpha mode fed through a node is said"));
+    {
+        const char* Text =
+            "<materialx version=\"1.39\">"
+            "<standard_surface name=\"LB_Shader\" type=\"surfaceshader\"><input name=\"coat\" type=\"float\" value=\"1\"/><input name=\"sheen\" type=\"float\" value=\"0\"/>"
+            "<input name=\"subsurface\" type=\"float\" nodename=\"LB_Mask\"/></standard_surface>"
+            "<image name=\"LB_Mask\" type=\"float\"><input name=\"file\" type=\"filename\" value=\"mask.png\"/></image>"
+            "<surfacematerial name=\"LB_Lobes\" type=\"material\"><input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"LB_Shader\"/></surfacematerial>"
+            "<gltf_pbr name=\"AM_Shader\" type=\"surfaceshader\"><input name=\"alpha_mode\" type=\"integer\" nodename=\"AM_Mode\"/></gltf_pbr>"
+            "<geompropvalue name=\"AM_Mode\" type=\"integer\"><input name=\"geomprop\" type=\"string\" value=\"mode\"/></geompropvalue>"
+            "<surfacematerial name=\"AM_Moded\" type=\"material\"><input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"AM_Shader\"/></surfacematerial>"
+            "</materialx>";
+        FMaterialXDocument Said;
+        TEST_EXPECT(FMaterialXDocument::Read(reinterpret_cast<const uint8*>(Text), std::strlen(Text), TArray<FString>(), Said, Error));
+        Said.SetDataLibrary(Library);
+
+        FMaterialXCoordinates Coordinates;
+        for (const CHAR_T* Name : { TEXT("LB_Lobes"), TEXT("AM_Moded") })
+        {
+            FMaterialXTestTextures      Textures;
+            FImportMaterial             Material;
+            FMaterialXMaterialConverter Converter(Textures);
+            const FMaterialXElement*    Node = Said.GetRoot().GetChild(Name);
+            TEST_EXPECT(Node && Converter.Convert(*Node, Material, Coordinates));
+            if (FString(Name) == TEXT("LB_Lobes"))
+            {
+                TEST_EXPECT(Textures.HasWarning(TEXT("'LB_Lobes' sets coat, subsurface, which the import leaves out")) && !Textures.HasWarning(TEXT("sheen")));
+            }
+            else
+            {
+                TEST_EXPECT(Textures.HasWarning(TEXT("'AM_Moded' feeds its alpha_mode through a node, which the import reads as opaque")));
+            }
+        }
     }
 
     TEST_SECTION(TEXT("disney_principled, an unlit surface read as a lit one of its colour, and the geometry's normal for a normal"));

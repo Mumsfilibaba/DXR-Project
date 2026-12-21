@@ -44,6 +44,7 @@ public:
         const TArray<FString> Lines = ReadLines(Context.GetSourcePath());
         if (Lines.Contains(FString(TEXT("fail"))))
         {
+            Context.AddWarning(TEXT("the test image warns before it fails"));
             OutError = TEXT("the test image says to fail");
             return false;
         }
@@ -558,11 +559,12 @@ bool AssetImporter_Test()
         TEST_EXPECT(Importer.Reimport(TEXT("/Nowhere/Brick.dxrasset")).Error == EAssetImportError::InvalidDestination);
     }
 
-    TEST_SECTION(TEXT("A failing factory writes nothing and says why"));
+    TEST_SECTION(TEXT("A failing factory writes nothing and says why, with what it warned of before"));
     {
         TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/Bad.testimage"), TEXT("bad\nfail\n")));
         const FAssetImportResult Result = Importer.ImportFile(ProjectDir + TEXT("/Sources/Bad.testimage"), TEXT("/Project"));
         TEST_EXPECT(Result.Error == EAssetImportError::ImportFailed && Result.Message.Contains(TEXT("the test image says to fail")));
+        TEST_EXPECT(Result.Warnings.Size() == 1 && Result.Warnings[0] == TEXT("the test image warns before it fails"));
         TEST_EXPECT(!FPlatformFile::IsFile(*(ProjectDir + TEXT("/Content/Bad.dxrasset"))));
     }
 

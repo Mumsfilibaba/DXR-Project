@@ -650,6 +650,19 @@ static bool BuildOne(const FTextureAssetFactory& Factory, const FString& SourceP
     return bResult;
 }
 
+// A Radiance header of non-square pixels and no pixels after it, which warns as it's measured and then can't be decoded
+static TArray<uint8> MakeHeaderOnlyHdr()
+{
+    const FString Header = TEXT("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\nPIXASPECT=2\n\n-Y 1 +X 1\n");
+    TArray<uint8> Bytes;
+    for (int32 Index = 0; Index < Header.Length(); ++Index)
+    {
+        Bytes.Add(static_cast<uint8>(Header[Index]));
+    }
+
+    return Bytes;
+}
+
 static FJsonValue MakeSettings(const CHAR_T* Name, const FJsonValue& Value)
 {
     FJsonValue Settings = FJsonValue::MakeObject();
@@ -1042,6 +1055,15 @@ bool TextureAsset_Test()
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/multipart_views.exr"), MakeSettings(TEXT("Layer"), FJsonValue(TEXT("diffuse"))), Texture));
         TEST_EXPECT(!Texture.Mips.IsEmpty() && ReadHalf(Texture.Mips[0], 0) == FFloat16(6.0f / 16.0f).Encoded);
 
+        // Without a Layer setting the layers left out are said, and with one they aren't
+        const auto SaysLayers = [](const TArray<FString>& Warnings)
+        {
+            return Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("layers, of which the import takes 'left', as no Layer setting picks another")); });
+        };
+
+        TEST_EXPECT(SaysLayers(BuildWarnings(Factory, Sources + TEXT("/multipart_views.exr"), FJsonValue())));
+        TEST_EXPECT(!SaysLayers(BuildWarnings(Factory, Sources + TEXT("/multipart_views.exr"), MakeSettings(TEXT("Layer"), FJsonValue(TEXT("diffuse"))))));
+
         FString Error;
         TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/multipart_views.exr"), MakeSettings(TEXT("Layer"), FJsonValue(TEXT("specular"))), Texture, &Error));
         TEST_EXPECT(Error.Contains(TEXT("specular")) && Error.Contains(TEXT("left")) && Error.Contains(TEXT("diffuse")));
@@ -1391,6 +1413,44 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         // Cut short: its data ends early and it has no EOI, each a warning naming the file
         TEST_EXPECT(Factory.BuildTextures(Jobs) && Jobs[0].Warnings.Size() == 2 && Jobs[0].Warnings[0].Contains(TEXT("truncated.jpg")) && Jobs[0].Warnings[0].Contains(TEXT("ends early"))
             && Jobs[0].Warnings[1].Contains(TEXT("EOI")));
+
+        // Imported, the build's warnings are the import's
+        FAssetImporter Importer(Mounts);
+        Importer.RegisterFactory(MakeSharedPtr<FTextureAssetFactory>());
+        const FAssetImportResult Result = Importer.ImportFile(Fixtures + TEXT("truncated.jpg"), TEXT("/Project/Textures"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None && Result.Warnings.Contains(Jobs[0].Warnings[0]) && Result.Warnings.Contains(Jobs[0].Warnings[1]));
+    }
+
+    TEST_SECTION(TEXT("A texture past the size it imports at is shrunk with a warning unless MaxResolution asks for less, and a Radiance picture's non-square pixels are said"));
+    {
+        FTextureAssetFactory Factory;
+        const auto Says = [](const TArray<FString>& Warnings, const CHAR_T* Part)
+        {
+            return Warnings.ContainsWithPredicate([Part](const FString& Warning) { return Warning.Contains(Part); });
+        };
+
+        TEST_EXPECT(WritePng(Sources + TEXT("/Wide.png"), 16385, 1, MakeGradient(16385, 1)));
+        TEST_EXPECT(Says(BuildWarnings(Factory, Sources + TEXT("/Wide.png"), FJsonValue()), TEXT("is 16385x1, larger than the 16384 a texture imports at, so it's shrunk to fit")));
+        TEST_EXPECT(!Says(BuildWarnings(Factory, Sources + TEXT("/Wide.png"), MakeSettings(TEXT("MaxResolution"), FJsonValue(8192))), TEXT("larger than the 16384")));
+
+
+        const FString Header = TEXT("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\nPIXASPECT=2\n\n-Y 1 +X 1\n");
+        TArray<uint8> Tall;
+        for (int32 Index = 0; Index < Header.Length(); ++Index)
+        {
+            Tall.Add(static_cast<uint8>(Header[Index]));
+        }
+
+        Tall.Append({ 128, 64, 32, 130 });
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Tall.hdr"), Tall));
+        TEST_EXPECT(Says(BuildWarnings(Factory, Sources + TEXT("/Tall.hdr"), FJsonValue()), TEXT("says its pixels are 2 times as tall as they're wide, which isn't applied")));
+
+        // Its header alone, it warns before it fails, and the failed import keeps the warning
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Cut.hdr"), MakeHeaderOnlyHdr()));
+        FAssetImporter Importer(Mounts);
+        Importer.RegisterFactory(MakeSharedPtr<FTextureAssetFactory>());
+        const FAssetImportResult Cut = Importer.ImportFile(Sources + TEXT("/Cut.hdr"), TEXT("/Project/Textures"));
+        TEST_EXPECT(Cut.Error == EAssetImportError::ImportFailed && Says(Cut.Warnings, TEXT("says its pixels are 2 times as tall")));
     }
 
     TEST_SECTION(TEXT("A GIF imports the frame its Frame setting picks, composed as the GIF reader composes it, and a frame past the last fails the import"));

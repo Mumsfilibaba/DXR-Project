@@ -453,6 +453,12 @@ bool FEnvironmentAssetFactory::Import(FAssetImportContext& Context, TArray<FImpo
         }
     }
 
+    // As a texture is, one asked to be compressed without a compressor is stored uncompressed and said to be
+    if (Settings.bCompress && !Compressor)
+    {
+        Context.AddWarning(FString::Printf(TEXT("'%s' is stored uncompressed: there's no texture compressor here"), *Context.GetSourcePath()));
+    }
+
     FImportedAsset& Asset = OutAssets.Emplace();
     Asset.Name      = Context.GetImportName();
     Asset.Type      = EAssetType::Environment;

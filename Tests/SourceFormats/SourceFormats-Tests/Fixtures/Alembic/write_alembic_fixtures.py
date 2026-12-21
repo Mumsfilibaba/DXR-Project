@@ -16,6 +16,8 @@
 #   blender_changing_sets  the same stack with its cube's faces in two materials, alternating, written as face sets; Blender writes them
 #                      once, so the faces later frames add are in none. "scene" holds each frame's material per face as it was built and
 #                      as Blender's importer reads the archive back, the added faces in the first material
+#   blender_painted    frames 1-3 at 24 fps of a grid with a colour per corner, whose shape key lifts its points and lowers them again,
+#                      so its colours are written with points that move
 #   blender_smooth     frames 1-3 at 24 fps of a smooth UV sphere whose equator is sharp, so Blender keeps and writes a normal per face
 #                      corner, two at each point of the equator, and whose shape key squashes it to half its height and back
 #   blender_scene.usda the blender_scene scene at frame 1 exported as USD instead, for the Alembic importer to match the USD importer on
@@ -230,6 +232,31 @@ def read_back_materials(path, start, end):
     return frames
 
 
+def build_painted(fps, start, end):
+    import bpy
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps, scene.render.fps_base = fps, 1.0
+    scene.frame_start, scene.frame_end = start, end
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=3, y_subdivisions=3, size=2, location=(0, 0, 0))
+    grid = bpy.context.object
+    grid.name = 'Painted'
+    colours = grid.data.color_attributes.new('Col', 'BYTE_COLOR', 'CORNER')
+    for index, value in enumerate(colours.data):
+        value.color = (index / len(colours.data), 1.0 - index / len(colours.data), 0.5, 1.0)
+    grid.data.color_attributes.active_color = colours
+    grid.data.color_attributes.render_color_index = grid.data.color_attributes.active_color_index
+    grid.shape_key_add(name='Basis')
+    lifted = grid.shape_key_add(name='Lifted')
+    for index, vertex in enumerate(lifted.data):
+        vertex.co.z = 0.25 * (index + 1)
+    for frame, value in ((start, 0.0), ((start + end) // 2, 1.0), (end, 0.0)):
+        lifted.value = value
+        lifted.keyframe_insert('value', frame=frame)
+    return {'objects': {o.name: (o.parent.name if o.parent else None) for o in bpy.data.objects},
+            'meshes': {o.name: o.data.name for o in bpy.data.objects if o.type == 'MESH'}, 'points': len(grid.data.vertices)}
+
+
 def build_smooth(fps, start, end):
     import bpy
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -265,17 +292,19 @@ def export_usd(folder, name, fps, start, end):
 
 
 def export(folder, name, fps, start, end, xsamples=1, gsamples=1, sh_open=0.0, sh_close=1.0, motion='ease', schemas=False, changing=False,
-           smooth=False, face_sets=False):
+           smooth=False, face_sets=False, painted=False):
     import bpy
     if changing:
         objects = build_changing(fps, start, end, face_sets)
+    elif painted:
+        objects = build_painted(fps, start, end)
     elif smooth:
         objects = build_smooth(fps, start, end)
     else:
         objects = build_schemas(fps, start, end) if schemas else build_scene(fps, start, end, motion)
     path = os.path.join(folder, name + '.abc')
     bpy.ops.wm.alembic_export(filepath=path, start=start, end=end, xsamples=xsamples, gsamples=gsamples, sh_open=sh_open,
-                              sh_close=sh_close, init_scene_frame_range=False, face_sets=schemas or face_sets, vcolors=schemas,
+                              sh_close=sh_close, init_scene_frame_range=False, face_sets=schemas or face_sets, vcolors=schemas or painted,
                               subdiv_schema=schemas, use_instancing=True)
     scene = {'fps': fps, 'start': start, 'end': end, 'xsamples': xsamples, 'gsamples': gsamples, 'sh_open': sh_open,
              'sh_close': sh_close, 'application': 'Blender', 'motion': motion}
@@ -495,6 +524,7 @@ FIXTURES = {
     'blender_changing': dict(fps=24, start=1, end=4, changing=True),
     'blender_changing_sets': dict(fps=24, start=1, end=4, changing=True, face_sets=True),
     'blender_smooth': dict(fps=24, start=1, end=3, smooth=True),
+    'blender_painted': dict(fps=24, start=1, end=3, painted=True),
     'blender_scene_usd': dict(fps=24, start=1, end=10, usd=True),
 }
 

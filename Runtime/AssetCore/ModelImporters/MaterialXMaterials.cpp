@@ -912,6 +912,22 @@ static const FMaterialXSurfaceInputs SurfaceInputs[] =
       nullptr, 0.0f, TEXT("transmission"), nullptr },
 };
 
+// Each surface's lobes the engine's materials don't have, by the inputs that turn them on, 0 unless authored
+struct FMaterialXUnreadLobes
+{
+    const CHAR_T* Category;
+    const CHAR_T* Inputs[4];
+};
+
+static const FMaterialXUnreadLobes UnreadLobes[] =
+{
+    { TEXT("standard_surface"), { TEXT("coat"), TEXT("sheen"), TEXT("subsurface"), TEXT("thin_film_thickness") } },
+    { TEXT("open_pbr_surface"), { TEXT("coat_weight"), TEXT("fuzz_weight"), TEXT("subsurface_weight"), TEXT("thin_film_weight") } },
+    { TEXT("gltf_pbr"), { TEXT("clearcoat"), TEXT("sheen_color"), TEXT("iridescence"), nullptr } },
+    { TEXT("UsdPreviewSurface"), { TEXT("clearcoat"), nullptr, nullptr, nullptr } },
+    { TEXT("disney_principled"), { TEXT("clearcoat"), TEXT("sheen"), TEXT("subsurface"), nullptr } },
+};
+
 // Spaces whose textures are stored with the sRGB curve or a display gamma, which the engine decodes as sRGB
 static bool IsSRGBColorSpace(const FString& ColorSpace)
 {
@@ -946,6 +962,40 @@ public:
     {
     }
 
+    // The lobes a surface turns on that the import leaves out, listed in one warning: an input that's connected, or not 0
+    void WarnUnreadLobes(const FMaterialXElement& Shader)
+    {
+        FString List;
+        for (const FMaterialXUnreadLobes& Lobes : UnreadLobes)
+        {
+            for (int32 Index = 0; Shader.GetCategory() == Lobes.Category && Index < 4 && Lobes.Inputs[Index]; ++Index)
+            {
+                const FMaterialXSymbol Symbol = Reduce(Shader, Lobes.Inputs[Index]);
+                bool bOn = Symbol.Kind != EMaterialXSymbolKind::Unset && Symbol.Kind != EMaterialXSymbolKind::Constant;
+                for (int32 Component = 0; Symbol.Kind == EMaterialXSymbolKind::Constant && Component < Symbol.NumComponents; ++Component)
+                {
+                    bOn = bOn || Symbol.Bias[Component] != 0.0f;
+                }
+
+                List += bOn ? FString::Printf(TEXT("%s%s"), List.IsEmpty() ? TEXT("") : TEXT(", "), Lobes.Inputs[Index]) : FString();
+            }
+        }
+
+        if (!List.IsEmpty())
+        {
+            Textures.AddWarning(FString::Printf(TEXT("'%s' sets %s, which the import leaves out"), *Material.Name, *List));
+        }
+    }
+
+    // An input the import reads only as a value, fed through a node, read as its default
+    void WarnNotConstant(const FMaterialXSymbol& Symbol, const CHAR_T* Name, const CHAR_T* Default)
+    {
+        if (Symbol.Kind != EMaterialXSymbolKind::Unset && Symbol.Kind != EMaterialXSymbolKind::Constant)
+        {
+            Textures.AddWarning(FString::Printf(TEXT("'%s' feeds its %s through a node, which the import reads as %s"), *Material.Name, Name, Default));
+        }
+    }
+
     // A displacement shader's height, a texture's channel as the height map; a vector displacement or another channel is read as its red
     void ConvertDisplacement(const FMaterialXElement& Displacement)
     {
@@ -968,6 +1018,7 @@ public:
     {
         const bool bGLTF = Shader.GetCategory() == TEXT("gltf_pbr");
         const bool bPreviewSurface = Shader.GetCategory() == TEXT("UsdPreviewSurface");
+        WarnUnreadLobes(Shader);
 
         // Base colour, scaled by the base weight where the surface has one
         float Weight = 1.0f;
@@ -1187,6 +1238,7 @@ private:
         {
             const FMaterialXSymbol Mode = Reduce(Shader, TEXT("alpha_mode"));
             const int32 AlphaMode = Mode.Kind == EMaterialXSymbolKind::Constant ? static_cast<int32>(Mode.Bias[0]) : 0;
+            WarnNotConstant(Mode, TEXT("alpha_mode"), TEXT("opaque"));
             if (AlphaMode == 0)
             {
                 return;
@@ -1194,11 +1246,13 @@ private:
 
             const FMaterialXSymbol AlphaCutoff = Reduce(Shader, TEXT("alpha_cutoff"));
             Cutoff = AlphaMode == 1 ? (AlphaCutoff.Kind == EMaterialXSymbolKind::Constant ? AlphaCutoff.Bias[0] : 0.5f) : 0.0f;
+            WarnNotConstant(AlphaCutoff, TEXT("alpha_cutoff"), TEXT("0.5"));
         }
         else if (bPreviewSurface)
         {
             const FMaterialXSymbol Threshold = Reduce(Shader, TEXT("opacityThreshold"));
             Cutoff = Threshold.Kind == EMaterialXSymbolKind::Constant ? Threshold.Bias[0] : 0.0f;
+            WarnNotConstant(Threshold, TEXT("opacityThreshold"), TEXT("0"));
         }
 
         const FMaterialXSymbol Symbol = Reduce(Shader, Inputs.Opacity);
