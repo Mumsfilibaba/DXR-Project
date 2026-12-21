@@ -69,6 +69,40 @@ bool VertexWelder_Test()
         TEST_EXPECT(Welder.Weld(Vertices, MakeVertex(0.0f, 1.0f, 2.0f)) == static_cast<uint32>(NumPairs * 2));
     }
 
+    TEST_SECTION(TEXT("Welded into chunks: past several chunks' worth, each vertex found where it went, the welder finding them there, and packed into one array in order (3.27a)"));
+    {
+        // Two and a half chunks of vertices, each its own; then every one welded again from the last finds its index
+        const int32   NumVertices = static_cast<int32>(FVertexChunks::ChunkSize * 5 / 2);
+        FVertexChunks Chunks;
+        FVertexWelder Welder;
+        bool          bAdded = true;
+        for (int32 Index = 0; Index < NumVertices; ++Index)
+        {
+            bAdded = bAdded && Welder.Weld(Chunks, MakeVertex(static_cast<float>(Index), 1.0f, 2.0f)) == static_cast<uint32>(Index);
+        }
+
+        TEST_EXPECT(bAdded && Chunks.Size() == NumVertices);
+        bool bFound = true;
+        for (int32 Index = NumVertices - 1; Index >= 0; Index -= 997)
+        {
+            bFound = bFound && Chunks[static_cast<uint32>(Index)] == MakeVertex(static_cast<float>(Index), 1.0f, 2.0f);
+            bFound = bFound && Welder.Weld(Chunks, MakeVertex(static_cast<float>(Index), 1.0f, 2.0f)) == static_cast<uint32>(Index);
+        }
+
+        TEST_EXPECT(bFound && Chunks.Size() == NumVertices);
+
+        // Packed after what the array held, in their order, the list left empty
+        TArray<FSourceVertex> Packed = { MakeVertex(-1.0f, 0.0f, 0.0f) };
+        Chunks.MoveTo(Packed);
+        bool bInOrder = Packed.Size() == NumVertices + 1 && Packed[0] == MakeVertex(-1.0f, 0.0f, 0.0f) && Chunks.Size() == 0;
+        for (int32 Index = 0; bInOrder && Index < NumVertices; Index += 1009)
+        {
+            bInOrder = Packed[Index + 1] == MakeVertex(static_cast<float>(Index), 1.0f, 2.0f);
+        }
+
+        TEST_EXPECT(bInOrder && Packed.Last() == MakeVertex(static_cast<float>(NumVertices - 1), 1.0f, 2.0f));
+    }
+
     TEST_SECTION(TEXT("Optimize"));
     {
         // Vertices before the start are kept even when they repeat; from it on, each merges into the first equal vertex

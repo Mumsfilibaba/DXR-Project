@@ -1461,13 +1461,15 @@ private:
         Data.VertexAttributes |= ColorElement ? EMeshVertexAttributes::Color : EMeshVertexAttributes::None;
         Data.SubMeshes.Resize(NumPartitions);
         Data.Indices.Reserve(NumIndices);
-        // Each partition welds its corners on its own, so a submesh's indices stay inside the vertices its range gives
+        // Each partition welds its corners on its own, so a submesh's indices stay inside the vertices its range gives. The vertices go into
+        // chunks while the source mesh is held, and into one array once it's freed, so a mesh of millions isn't held twice as its array grows
         FVertexWelder Welder;
+        FVertexChunks Vertices;
         for (int32 Partition = 0; Partition < NumPartitions; ++Partition)
         {
             Welder.Reset();
             FSubMesh& SubMesh = Data.SubMeshes[Partition];
-            SubMesh.BaseVertex    = Data.Vertices.Size();
+            SubMesh.BaseVertex    = Vertices.Size();
             SubMesh.StartIndex    = Data.Indices.Size();
             SubMesh.MaterialIndex = Partition;
             for (int32 Grouped = PartitionStarts[Partition]; Grouped < PartitionStarts[Partition + 1]; ++Grouped)
@@ -1519,12 +1521,12 @@ private:
                                 GetCornerComponent(Mesh, Element, Corner, Polygon, 2), Element.NumComponents >= 4 ? GetCornerComponent(Mesh, Element, Corner, Polygon, 3) : 1.0f);
                         }
 
-                        Data.Indices.Add(Welder.Weld(Data.Vertices, Vertex));
+                        Data.Indices.Add(Welder.Weld(Vertices, Vertex));
                     }
                 }
             }
 
-            SubMesh.VertexCount = Data.Vertices.Size() - SubMesh.BaseVertex;
+            SubMesh.VertexCount = Vertices.Size() - SubMesh.BaseVertex;
             SubMesh.IndexCount  = Data.Indices.Size() - SubMesh.StartIndex;
         }
 
@@ -1533,6 +1535,10 @@ private:
         Mesh = FFBXMesh();
         PartitionPolygons.Reset();
         PolygonMaterials.Reset();
+        const bool bGroupNormals = !GroupNormals.IsEmpty();
+        PointNormals.Clear(true);
+        GroupNormals.Clear(true);
+        Vertices.MoveTo(Data.Vertices);
 
         if (bReverseHandedness)
         {
@@ -1544,7 +1550,7 @@ private:
             Data.InvertAxisX();
         }
 
-        if (bSmoothingGroups && GroupNormals.IsEmpty() && !Data.Indices.IsEmpty())
+        if (bSmoothingGroups && !bGroupNormals && !Data.Indices.IsEmpty())
         {
             MeshesWithoutSmoothing.Add(FString::Printf(TEXT("'%s'"), *Name));
             Data.ComputeNormals(SmoothingAngle);
