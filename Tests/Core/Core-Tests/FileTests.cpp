@@ -316,6 +316,38 @@ bool File_Test()
         TEST_EXPECT(!FPlatformFile::IsFile(*(Root + TEXT("/Missing.txt"))));
     }
 
+    TEST_SECTION(TEXT("Paths past MAX_PATH: a tree deeper than 260 characters is made, and a file in it written, read, listed, copied, moved and deleted"));
+    {
+        const FString Segment = TEXT("/A folder whose name alone is forty-two ch");
+        const FString Top     = File::MakeAbsolute(Root) + Segment;
+        FString       Deep    = Top;
+        while (Deep.Length() <= 300)
+        {
+            Deep += Segment;
+        }
+
+        TEST_EXPECT(File::CreateDirectoryTree(Deep) && FPlatformFile::IsDirectory(*Deep) && !FPlatformFile::IsPathRelative(*Deep));
+
+        const FString Filename = Deep + TEXT("/Deep.txt");
+        TEST_EXPECT(WriteText(Filename, TEXT("Deep")) && FPlatformFile::IsFile(*Filename) && ReadText(Filename).Equals(TEXT("Deep")));
+        TEST_EXPECT(FPlatformFile::GetFileInfo(*Filename).Size == 4);
+
+        TArray<FDirectoryEntry> Entries;
+        TEST_EXPECT(FPlatformFile::IterateDirectory(*Deep, Entries) && Entries.Size() == 1 && Entries[0].Name.Equals(TEXT("Deep.txt")));
+        TEST_EXPECT(FPlatformFile::CopyFile(*Filename, *(Deep + TEXT("/Copy.txt"))) && ReadText(Deep + TEXT("/Copy.txt")).Equals(TEXT("Deep")));
+        TEST_EXPECT(FPlatformFile::MoveFile(*(Deep + TEXT("/Copy.txt")), *(Deep + TEXT("/Moved.txt"))) && FPlatformFile::IsFile(*(Deep + TEXT("/Moved.txt"))));
+        TEST_EXPECT(!FPlatformFile::IsFile(*(Deep + TEXT("/Copy.txt"))));
+
+        // . and .. in a long path, and its separators either way, reach the same file
+        FString Winding = Deep + TEXT("/./..") + Segment + TEXT("/Deep.txt");
+        TEST_EXPECT(FPlatformFile::IsFile(*Winding));
+        Winding.ReplaceAll('/', '\\');
+        TEST_EXPECT(FPlatformFile::IsFile(*Winding));
+
+        TEST_EXPECT(FPlatformFile::DeleteFile(*Filename) && !FPlatformFile::IsFile(*Filename));
+        TEST_EXPECT(File::DeleteDirectoryTree(Top) && !FPlatformFile::IsDirectory(*Deep) && !FPlatformFile::IsDirectory(*Top));
+    }
+
     TEST_SECTION(TEXT("GetFileInfo reports size, kind and write time"));
     {
         const FString Filename = Root + TEXT("/Info.txt");

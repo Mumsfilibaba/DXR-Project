@@ -11,6 +11,9 @@
 static constexpr int64 FILETIME_TICKS_PER_SECOND = 10000000;
 static constexpr int64 FILETIME_UNIX_EPOCH       = 116444736000000000;
 
+// CreateDirectoryW's limit, MAX_PATH less room for an 8.3 file name, from which a path takes its long form
+static constexpr int32 MaxShortPathLength = MAX_PATH - 12;
+
 static int64 FileTimeToUnixTime(const FILETIME& InFileTime)
 {
     ULARGE_INTEGER Ticks;
@@ -189,12 +192,37 @@ void FWindowsFileHandle::UpdateFileSize()
 }
 
 
+FWideString FWindowsPlatformFile::MakeWin32Path(const CHAR_T* Path)
+{
+    const FWideString Wide = StringCast<WIDECHAR>(Path).ToString();
+    if (Wide.Length() < MaxShortPathLength || Wide.StartsWith(L"\\\\?\\"))
+    {
+        return Wide;
+    }
+
+    // GetFullPathNameW takes a path of any length, and makes it absolute, turns its separators and resolves its . and ..
+    const DWORD Size = ::GetFullPathNameW(*Wide, 0, nullptr, nullptr);
+    TArray<WIDECHAR> Buffer;
+    Buffer.Resize(static_cast<int32>(Size) + 1);
+    const DWORD Length = Size ? ::GetFullPathNameW(*Wide, static_cast<DWORD>(Buffer.Size()), Buffer.Data(), nullptr) : 0;
+    if (!Length || Length >= static_cast<DWORD>(Buffer.Size()))
+    {
+        return Wide;
+    }
+
+    // A share's \\server\name is \\?\UNC\server\name
+    const bool  bShare = (Length > 2) && (Buffer[0] == L'\\') && (Buffer[1] == L'\\');
+    FWideString Result(bShare ? L"\\\\?\\UNC\\" : L"\\\\?\\");
+    Result.Append(Buffer.Data() + (bShare ? 2 : 0), static_cast<int32>(Length) - (bShare ? 2 : 0));
+    return Result;
+}
+
 IPlatformFile* FWindowsPlatformFile::OpenForRead(const FString& Filename)
 {
     ::SetLastError(S_OK);
 
     // Readers must not lock each other out; permutations of one shader are compiled in parallel and share a source file.
-    HANDLE NewHandle = ::CreateFileW(StringCast<WIDECHAR>(Filename).Get(), GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    HANDLE NewHandle = ::CreateFileW(*MakeWin32Path(*Filename), GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
     if (NewHandle == INVALID_HANDLE_VALUE)
     {
         const DWORD LastError = ::GetLastError();
@@ -232,7 +260,7 @@ IPlatformFile* FWindowsPlatformFile::OpenForWrite(const FString& Filename, bool 
 
     const DWORD CreationDisposition = bTruncate ? CREATE_ALWAYS : OPEN_ALWAYS;
 
-    HANDLE NewHandle = ::CreateFileW(StringCast<WIDECHAR>(Filename).Get(), GENERIC_WRITE, 0, 0, CreationDisposition, FILE_ATTRIBUTE_NORMAL, 0);
+    HANDLE NewHandle = ::CreateFileW(*MakeWin32Path(*Filename), GENERIC_WRITE, 0, 0, CreationDisposition, FILE_ATTRIBUTE_NORMAL, 0);
     if (NewHandle == INVALID_HANDLE_VALUE)
     {
         const DWORD LastError = ::GetLastError();
@@ -270,7 +298,7 @@ IPlatformAsyncFile* FWindowsPlatformFile::OpenForAsyncWrite(const FString& Filen
 
     const DWORD CreationDisposition = bTruncate ? CREATE_ALWAYS : OPEN_ALWAYS;
 
-    HANDLE NewHandle = ::CreateFileW(StringCast<WIDECHAR>(Filename).Get(), GENERIC_WRITE, 0, 0, CreationDisposition, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, 0);
+    HANDLE NewHandle = ::CreateFileW(*MakeWin32Path(*Filename), GENERIC_WRITE, 0, 0, CreationDisposition, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, 0);
     if (NewHandle == INVALID_HANDLE_VALUE)
     {
         FString ErrorString;
@@ -597,7 +625,7 @@ FFileInfo FWindowsPlatformFile::GetFileInfo(const CHAR_T* Path)
     FFileInfo Info;
 
     WIN32_FILE_ATTRIBUTE_DATA Data;
-    if (!::GetFileAttributesExW(StringCast<WIDECHAR>(Path).Get(), GetFileExInfoStandard, &Data))
+    if (!::GetFileAttributesExW(*MakeWin32Path(Path), GetFileExInfoStandard, &Data))
     {
         return Info;
     }
@@ -623,7 +651,7 @@ bool FWindowsPlatformFile::IterateDirectory(const CHAR_T* Path, TArray<FDirector
 
     WIN32_FIND_DATAW FindData;
     const FString    Search = FString::Printf(TEXT("%s\\*"), Path);
-    const HANDLE     Handle = ::FindFirstFileW(StringCast<WIDECHAR>(Search).Get(), &FindData);
+    const HANDLE     Handle = ::FindFirstFileW(*MakeWin32Path(*Search), &FindData);
     if (Handle == INVALID_HANDLE_VALUE)
     {
         return false;

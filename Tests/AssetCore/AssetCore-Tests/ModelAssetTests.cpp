@@ -331,6 +331,39 @@ bool ModelAsset_Test()
         TEST_EXPECT(Refused.Error == EAssetImportError::ImportFailed && Refused.Message.Contains(TEXT("TextureSettings.Textures/wood isn't an object")));
     }
 
+    TEST_SECTION(TEXT("A model and its textures in a folder past MAX_PATH import into assets past it, reimport and are found unchanged"));
+    {
+        FString LongSources = Sources;
+        FString Folder      = TEXT("/Project");
+        while (LongSources.Length() <= 280)
+        {
+            LongSources += TEXT("/A source folder of a long name");
+        }
+
+        while ((Content + Folder).Length() <= 280)
+        {
+            Folder += TEXT("/A content folder of a long name");
+        }
+
+        TEST_EXPECT(File::CreateDirectoryTree(LongSources + TEXT("/Textures")));
+        for (const CHAR_T* Name : { TEXT("/Crate.obj"), TEXT("/Crate.mtl"), TEXT("/Textures/wood.png"), TEXT("/Textures/metal.png"), TEXT("/Textures/metal_n.png") })
+        {
+            TEST_EXPECT(FPlatformFile::CopyFile(*(Sources + Name), *(LongSources + Name), true));
+        }
+
+        const FAssetImportResult Result = Importer.ImportFile(LongSources + TEXT("/Crate.obj"), Folder);
+        TEST_EXPECT(Result.Error == EAssetImportError::None && Result.WrittenAssets.Contains(Folder + TEXT("/Textures/wood.dxrasset")));
+
+        FTextureAssetData Wood;
+        FGuid             Guid;
+        TEST_EXPECT(ReadTexture(Content + Folder.SubString(8, Folder.Length() - 8) + TEXT("/Textures/wood.dxrasset"), Wood, Guid) && Wood.Mips.Size() == 4);
+
+        FAssetSourceStatus Status;
+        FString            Error;
+        TEST_EXPECT(Importer.Reimport(Folder + TEXT("/Meshes/Lid.dxrasset")).Error == EAssetImportError::None);
+        TEST_EXPECT(Importer.CheckSource(Folder + TEXT("/Meshes/Lid.dxrasset"), Status, Error) && Status.State == EAssetSourceState::Unchanged);
+    }
+
     TEST_SECTION(TEXT("Only the selected nodes are imported, with the materials and textures they use"));
     {
         FAssetImportOptions Options;
