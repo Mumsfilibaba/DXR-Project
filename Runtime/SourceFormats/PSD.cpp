@@ -1,3 +1,4 @@
+#include "Core/Containers/StringConversion.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
@@ -51,6 +52,16 @@ static constexpr uint32 MakeKey(char A, char B, char C, char D)
 {
     return (uint32(uint8(A)) << 24) | (uint32(uint8(B)) << 16) | (uint32(uint8(C)) << 8) | uint32(uint8(D));
 }
+
+static constexpr uint32 KeyUnicodeName = MakeKey('l', 'u', 'n', 'i');
+static constexpr uint32 KeySection     = MakeKey('l', 's', 'c', 't');
+static constexpr uint32 KeySectionOld  = MakeKey('l', 's', 'd', 'k');
+
+// A section divider's types: an open or a closed group's start, then the bounding divider that ends one
+static constexpr uint32 SectionOpenFolder = 1;
+static constexpr uint32 SectionDivider    = 3;
+
+static constexpr int16 ChannelTransparency = -1;
 
 // The additional layer information keys whose length a PSB stores in 8 bytes
 static bool HasLongLength(uint32 Key)
@@ -214,17 +225,582 @@ static void ConvertLab(double L, double A, double B, double* OutRGB)
     }
 }
 
+// Where a layer channel's data starts: its compression, then its rows
+struct FLayerChannel
+{
+    int16  Id     = 0;
+    uint64 At     = 0;
+    uint64 Length = 0;
+};
+
+// Planes of samples, a channel's rows after another's, and how their colour is read
+struct FPlanes
+{
+    const uint8*  Data             = nullptr;
+    int64         Width            = 0;
+    int64         Height           = 0;
+    int64         RowBytes         = 0;
+    int64         PlaneBytes       = 0;
+    int32         Depth            = 8;
+    EPSDColorMode ColorMode        = EPSDColorMode::RGB;
+    int32         ColorChannels    = 1;
+    const uint8*  Palette          = nullptr;
+    int32         TransparentIndex = -1;
+
+    /** @brief The plane after the colour ones is transparency */
+    bool bAlphaChannel = false;
+
+    /** @brief The colour is matted against white, as a composite's is and a layer's isn't */
+    bool bMatted = false;
+};
+
+// UTF-16 code units, or a record's bytes taken as Latin-1, as a string
+static FString MakeName(const TArray<char16_t>& Units)
+{
+    FString Name;
+    for (int32 Index = 0; Index < Units.Size();)
+    {
+        int32        NumUnits  = 1;
+        const uint32 CodePoint = FStringConversion::DecodeCodePoint(Units.Data() + Index, Units.Size() - Index, NumUnits);
+        CHAR_T       Encoded[4];
+        Name.Append(Encoded, FStringConversion::EncodeCodePoint(CodePoint, Encoded));
+        Index += Math::Max(NumUnits, 1);
+    }
+
+    return Name;
+}
+
+// The layer records of layer info from At, its count first, to End, and where each channel's data starts after them
+static bool ReadLayerRecords(const uint8* Data, uint64 At, uint64 End, bool bLarge, TArray<FPSDLayer>& OutLayers, TArray<TArray<FLayerChannel>>& OutChannels, FString& OutError)
+{
+    static const CHAR_T* const CutShort = TEXT("its layer records run past the end of their section");
+    if (At + 2 > End)
+    {
+        OutError = FString(CutShort);
+        return false;
+    }
+
+    const int32  Count      = Math::Abs(static_cast<int32>(static_cast<int16>(ReadBigEndian16(Data + At))));
+    const uint64 EntryBytes = bLarge ? 10 : 6;
+    At += 2;
+    for (int32 Index = 0; Index < Count; ++Index)
+    {
+        if (At + 18 > End)
+        {
+            OutError = FString(CutShort);
+            return false;
+        }
+
+        FPSDLayer& Layer = OutLayers.Emplace();
+        Layer.Top    = static_cast<int32>(ReadBigEndian32(Data + At));
+        Layer.Left   = static_cast<int32>(ReadBigEndian32(Data + At + 4));
+        Layer.Bottom = static_cast<int32>(ReadBigEndian32(Data + At + 8));
+        Layer.Right  = static_cast<int32>(ReadBigEndian32(Data + At + 12));
+        const uint16 NumChannels = ReadBigEndian16(Data + At + 16);
+        At += 18;
+        if (NumChannels > MaxChannels || At + NumChannels * EntryBytes + 16 > End)
+        {
+            OutError = FString(CutShort);
+            return false;
+        }
+
+        TArray<FLayerChannel>& Channels = OutChannels.Emplace();
+        for (uint16 Channel = 0; Channel < NumChannels; ++Channel)
+        {
+            FLayerChannel& Entry = Channels.Emplace();
+            Entry.Id     = static_cast<int16>(ReadBigEndian16(Data + At));
+            Entry.Length = bLarge ? ReadBigEndian64(Data + At + 2) : ReadBigEndian32(Data + At + 2);
+            Layer.bTransparent = Layer.bTransparent || Entry.Id == ChannelTransparency;
+            At += EntryBytes;
+        }
+
+        // The blend mode's signature and key, the opacity, clipping, flags (bit 1 hides it) and a filler, then the extra data's size
+        Layer.Opacity  = Data[At + 8];
+        Layer.bVisible = (Data[At + 10] & 0x02) == 0;
+        const uint64 ExtraAt  = At + 16;
+        const uint64 ExtraEnd = ExtraAt + ReadBigEndian32(Data + At + 12);
+        if (ExtraEnd > End)
+        {
+            OutError = FString(CutShort);
+            return false;
+        }
+
+        // The mask and blending ranges, the name padded to 4 bytes, then additional information: a Unicode name, a group's start or end
+        uint64 Field = ExtraAt;
+        for (int32 Skipped = 0; Skipped < 2 && Field + 4 <= ExtraEnd; ++Skipped)
+        {
+            Field += 4 + ReadBigEndian32(Data + Field);
+        }
+
+        if (Field >= ExtraEnd || Data[Field] > ExtraEnd - Field - 1)
+        {
+            OutError = FString(CutShort);
+            return false;
+        }
+
+        TArray<char16_t> Units;
+        for (uint64 Unit = 0; Unit < Data[Field]; ++Unit)
+        {
+            Units.Add(static_cast<char16_t>(Data[Field + 1 + Unit]));
+        }
+
+        Layer.Name = MakeName(Units);
+        Field += (uint64(Data[Field]) + 4) & ~uint64(3);
+        while (Field + 12 <= ExtraEnd)
+        {
+            const uint32 Signature = ReadBigEndian32(Data + Field);
+            const uint32 Key       = ReadBigEndian32(Data + Field + 4);
+            const bool   bLong     = bLarge && HasLongLength(Key);
+            const uint64 BlockAt   = Field + 8 + (bLong ? 8 : 4);
+            const uint64 BlockSize = bLong ? ReadBigEndian64(Data + Field + 8) : ReadBigEndian32(Data + Field + 8);
+            if ((Signature != MakeKey('8', 'B', 'I', 'M') && Signature != MakeKey('8', 'B', '6', '4')) || BlockAt > ExtraEnd || BlockSize > ExtraEnd - BlockAt)
+            {
+                break;
+            }
+
+            const uint64 NumUnits = BlockSize >= 4 ? ReadBigEndian32(Data + BlockAt) : 0;
+            if (Key == KeyUnicodeName && BlockSize >= 4 && NumUnits <= (BlockSize - 4) / 2)
+            {
+                Units.Reset();
+                for (uint64 Unit = 0; Unit < NumUnits; ++Unit)
+                {
+                    Units.Add(static_cast<char16_t>(ReadBigEndian16(Data + BlockAt + 4 + Unit * 2)));
+                }
+
+                // Some writers end it with a null
+                while (!Units.IsEmpty() && Units.Last() == 0)
+                {
+                    Units.Pop();
+                }
+
+                Layer.Name = MakeName(Units);
+            }
+            else if ((Key == KeySection || Key == KeySectionOld) && BlockSize >= 4)
+            {
+                const uint32 Type = ReadBigEndian32(Data + BlockAt);
+                Layer.bGroup = Type >= SectionOpenFolder && Type <= SectionDivider;
+            }
+
+            Field = BlockAt + BlockSize;
+        }
+
+        At = ExtraEnd;
+    }
+
+    // Each layer's channels' data, in the order its record lists them
+    for (TArray<FLayerChannel>& Channels : OutChannels)
+    {
+        for (FLayerChannel& Channel : Channels)
+        {
+            if (Channel.Length > End - At)
+            {
+                OutError = FString(TEXT("its layers' channel data runs past the end of their section"));
+                return false;
+            }
+
+            Channel.At = At;
+            At += Channel.Length;
+        }
+    }
+
+    return true;
+}
+
+// A layer channel's rows over Width x Height: raw, PackBits row by row, or ZIP with or without prediction, what's missing left zero and
+// said in bOutComplete; false for a compression PSD doesn't have
+static bool DecodeLayerChannel(const uint8* Data, const FLayerChannel& Channel, int64 Width, int64 Height, int32 Depth, bool bLarge, TArray64<uint8>& OutRows, bool& bOutComplete)
+{
+    const int64  RowBytes = (Width * Depth + 7) / 8;
+    const uint64 Wanted   = uint64(RowBytes) * uint64(Height);
+    OutRows.Reset(static_cast<int64>(Wanted), uint8(0));
+    bOutComplete = Channel.Length >= 2;
+    if (Channel.Length < 2)
+    {
+        return true;
+    }
+
+    const uint16 Compression = ReadBigEndian16(Data + Channel.At);
+    const uint8* Input       = Data + Channel.At + 2;
+    const uint64 InputSize   = Channel.Length - 2;
+    if (Compression > CompressionPredict || Wanted == 0)
+    {
+        return Compression <= CompressionPredict;
+    }
+
+    if (Compression == CompressionRaw)
+    {
+        Memory::Memcpy(OutRows.Data(), Input, Math::Min(InputSize, Wanted));
+        bOutComplete = InputSize >= Wanted;
+    }
+    else if (Compression == CompressionRLE)
+    {
+        const uint64 CountBytes = bLarge ? 4 : 2;
+        uint64       RowAt      = uint64(Height) * CountBytes;
+        const bool   bCounts    = RowAt <= InputSize;
+        bOutComplete = bCounts;
+        for (int64 Row = 0; bCounts && Row < Height; ++Row)
+        {
+            const uint8* CountAt = Input + Row * CountBytes;
+            const uint64 Bytes   = bLarge ? ReadBigEndian32(CountAt) : ReadBigEndian16(CountAt);
+            const uint64 Have    = RowAt < InputSize ? Math::Min(Bytes, InputSize - RowAt) : 0;
+            bOutComplete = UnpackBits(Input + RowAt, Have, OutRows.Data() + Row * RowBytes, uint64(RowBytes)) && bOutComplete;
+            RowAt += Bytes;
+        }
+    }
+    else
+    {
+        uint64 Written = 0;
+        bOutComplete = Inflate::DecompressZlib(Input, InputSize, OutRows.Data(), Wanted, &Written) && Written >= Wanted;
+        if (Compression == CompressionPredict)
+        {
+            TArray64<uint8> Scratch;
+            for (int64 Row = 0; Row < Height; ++Row)
+            {
+                UndoPrediction(OutRows.Data() + Row * RowBytes, Width, Depth, Scratch);
+            }
+        }
+    }
+
+    return true;
+}
+
+// The planes as RGBA at the document's depth: bytes for 1 and 8 bits, 16-bit samples, or floats, which a 32-bit document keeps linear;
+// matted colour is unmatted, CMYK is inverted ink, Lab goes from D50 to sRGB and an indexed image looks up its palette
+static void ConvertPlanes(const FPlanes& Planes, FPSDImage& OutImage)
+{
+    const int64 NumPixels = Planes.Width * Planes.Height;
+    if (Planes.Depth == 32)
+    {
+        // Linear floats: a transparent composite matted against white is (stored - (1 - a)) / a
+        OutImage.Colors.ResizeUninitialized(NumPixels * 4);
+        for (int64 Pixel = 0; Pixel < NumPixels; ++Pixel)
+        {
+            float Channel[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+            for (int32 Index = 0; Index < Planes.ColorChannels + (Planes.bAlphaChannel ? 1 : 0); ++Index)
+            {
+                Channel[Index == Planes.ColorChannels ? 3 : Index] = ReadBigEndianFloat(Planes.Data + Index * Planes.PlaneBytes + Pixel * 4);
+            }
+
+            if (Planes.bAlphaChannel && Planes.bMatted)
+            {
+                const float Alpha = Channel[3];
+                for (int32 Index = 0; Index < Planes.ColorChannels; ++Index)
+                {
+                    Channel[Index] = Alpha > 0.0f ? (Channel[Index] - (1.0f - Alpha)) / Alpha : 0.0f;
+                }
+            }
+
+            float* Out = OutImage.Colors.Data() + Pixel * 4;
+            Out[0] = Channel[0];
+            Out[1] = Planes.ColorChannels == 1 ? Channel[0] : Channel[1];
+            Out[2] = Planes.ColorChannels == 1 ? Channel[0] : Channel[2];
+            Out[3] = Channel[3];
+        }
+
+        return;
+    }
+
+    // Integer samples, 0 to Max, into RGBA at the document's depth: 8-bit (and 1-bit) as bytes, 16-bit as samples
+    const int32  Depth = Planes.Depth;
+    const uint32 Max   = Depth == 16 ? 65535u : 255u;
+    if (Depth == 16)
+    {
+        OutImage.Samples.ResizeUninitialized(NumPixels * 4);
+    }
+    else
+    {
+        OutImage.Pixels.ResizeUninitialized(NumPixels * 4);
+    }
+
+    auto GetSample = [&](int32 Index, int64 X, int64 Y) -> uint32
+    {
+        const uint8* Row = Planes.Data + Index * Planes.PlaneBytes + Y * Planes.RowBytes;
+        switch (Depth)
+        {
+            case 1:  return (Row[X / 8] >> (7 - X % 8)) & 1 ? 0u : 255u;
+            case 16: return ReadBigEndian16(Row + X * 2);
+            default: return Row[X];
+        }
+    };
+
+    const EPSDColorMode ColorMode     = Planes.ColorMode;
+    const int32         ColorChannels = Planes.ColorChannels;
+    for (int64 Y = 0; Y < Planes.Height; ++Y)
+    {
+        for (int64 X = 0; X < Planes.Width; ++X)
+        {
+            uint32 Channel[4] = { 0, 0, 0, 0 };
+            for (int32 Index = 0; Index < ColorChannels; ++Index)
+            {
+                Channel[Index] = GetSample(Index, X, Y);
+            }
+
+            uint32 Alpha = Max;
+            if (Planes.bAlphaChannel)
+            {
+                Alpha = GetSample(ColorChannels, X, Y);
+            }
+
+            // Photoshop mattes the composite against white, Lab's a and b against neutral: (stored - white (1 - a)) / a
+            for (int32 Index = 0; Index < ColorChannels && Planes.bAlphaChannel && Planes.bMatted; ++Index)
+            {
+                const int64 Background = ColorMode == EPSDColorMode::Lab && Index > 0 ? int64(Max + 1) / 2 : int64(Max);
+                const int64 Numerator  = int64(Channel[Index]) * Max - Background * (int64(Max) - Alpha);
+                Channel[Index] = Alpha == 0 || Numerator <= 0 ? 0u : static_cast<uint32>(Math::Min<int64>((Numerator + Alpha / 2) / Alpha, Max));
+            }
+
+            uint32 RGB[3] = { 0, 0, 0 };
+            switch (ColorMode)
+            {
+                case EPSDColorMode::Indexed:
+                {
+                    const uint32 Index = Channel[0];
+                    RGB[0] = Planes.Palette[Index];
+                    RGB[1] = Planes.Palette[256 + Index];
+                    RGB[2] = Planes.Palette[512 + Index];
+                    Alpha  = int32(Index) == Planes.TransparentIndex ? 0u : Max;
+                    break;
+                }
+
+                case EPSDColorMode::CMYK:
+                {
+                    // Inverted ink, as Photoshop stores it: each colour the product of its ink and K
+                    for (int32 Index = 0; Index < 3; ++Index)
+                    {
+                        RGB[Index] = static_cast<uint32>((uint64(Channel[Index]) * Channel[3] + Max / 2) / Max);
+                    }
+
+                    break;
+                }
+
+                case EPSDColorMode::Lab:
+                {
+                    const double Scale = double(Max);
+                    double       Color[3];
+                    ConvertLab(Channel[0] * 100.0 / Scale, Channel[1] * 255.0 / Scale - 128.0, Channel[2] * 255.0 / Scale - 128.0, Color);
+                    for (int32 Index = 0; Index < 3; ++Index)
+                    {
+                        RGB[Index] = static_cast<uint32>(std::floor(Color[Index] * Scale + 0.5));
+                    }
+
+                    break;
+                }
+
+                default:
+                {
+                    RGB[0] = Channel[0];
+                    RGB[1] = ColorChannels == 1 ? Channel[0] : Channel[1];
+                    RGB[2] = ColorChannels == 1 ? Channel[0] : Channel[2];
+                    break;
+                }
+            }
+
+            const int64 At = (Y * Planes.Width + X) * 4;
+            if (Depth == 16)
+            {
+                uint16* Out = OutImage.Samples.Data() + At;
+                Out[0] = static_cast<uint16>(RGB[0]);
+                Out[1] = static_cast<uint16>(RGB[1]);
+                Out[2] = static_cast<uint16>(RGB[2]);
+                Out[3] = static_cast<uint16>(Alpha);
+            }
+            else
+            {
+                uint8* Out = OutImage.Pixels.Data() + At;
+                Out[0] = static_cast<uint8>(RGB[0]);
+                Out[1] = static_cast<uint8>(RGB[1]);
+                Out[2] = static_cast<uint8>(RGB[2]);
+                Out[3] = static_cast<uint8>(Alpha);
+            }
+        }
+    }
+}
+
+// A layer on the document's canvas, its colour and transparency where it reaches and transparent black elsewhere; its opacity, masks and
+// blending aren't applied
+static bool ReadLayer(const uint8* Data, bool bDecode, int32 LayerIndex, const TArray<TArray<FLayerChannel>>& LayerChannels, FPSDImage& OutImage, FString& OutError)
+{
+    const EPSDColorMode ColorMode = OutImage.ColorMode;
+    if (ColorMode == EPSDColorMode::Bitmap || ColorMode == EPSDColorMode::Indexed || ColorMode == EPSDColorMode::Multichannel)
+    {
+        OutError = FString::Printf(TEXT("it's a %s document, which Photoshop keeps no layers in"), GetModeName(ColorMode));
+        return false;
+    }
+
+    if (LayerIndex >= OutImage.Layers.Size() || LayerIndex >= LayerChannels.Size())
+    {
+        OutError = FString::Printf(TEXT("it has %d layers, so no layer %d"), OutImage.Layers.Size(), LayerIndex);
+        return false;
+    }
+
+    const FPSDLayer& Layer       = OutImage.Layers[LayerIndex];
+    const int64      LayerWidth  = int64(Layer.Right) - Layer.Left;
+    const int64      LayerHeight = int64(Layer.Bottom) - Layer.Top;
+    const int32      MaxSide     = OutImage.bLargeDocument ? MaxPSBSide : MaxPSDSide;
+    if (Layer.bGroup)
+    {
+        OutError = FString::Printf(TEXT("its layer '%s' is a group's start or end, which has no pixels of its own"), *Layer.Name);
+        return false;
+    }
+
+    if (LayerWidth < 0 || LayerHeight < 0 || LayerWidth > MaxSide || LayerHeight > MaxSide)
+    {
+        OutError = FString::Printf(TEXT("its layer '%s' is %lld x %lld, outside the 0 to %d a layer can be"), *Layer.Name, LayerWidth, LayerHeight, MaxSide);
+        return false;
+    }
+
+    // Where the layer reaches the canvas
+    const int64 Width   = OutImage.Width;
+    const int64 Height  = OutImage.Height;
+    const int64 Left    = Math::Clamp<int64>(Layer.Left, 0, Width);
+    const int64 Right   = Math::Clamp<int64>(Layer.Right, 0, Width);
+    const int64 Top     = Math::Clamp<int64>(Layer.Top, 0, Height);
+    const int64 Bottom  = Math::Clamp<int64>(Layer.Bottom, 0, Height);
+    const bool  bCovers = Left == 0 && Top == 0 && Right == Width && Bottom == Height;
+    const bool  bGrey   = ColorMode == EPSDColorMode::Grey || ColorMode == EPSDColorMode::Duotone;
+    OutImage.bTransparent = Layer.bTransparent || !bCovers;
+    OutImage.NumChannels  = (bGrey ? 1 : 3) + (OutImage.bTransparent ? 1 : 0);
+    if (!bDecode)
+    {
+        return true;
+    }
+
+    // Its colour channels and transparency onto planes the canvas's size; masks and channels past the colour ones are left out
+    const int32  Depth         = OutImage.Depth;
+    const int64  SampleBytes   = Depth / 8;
+    const int32  ColorChannels = GetColorChannels(ColorMode, 0);
+    const int64  RowBytes      = Width * SampleBytes;
+    const int64  PlaneBytes    = RowBytes * Height;
+    TArray64<uint8> Planes;
+    Planes.Reset(PlaneBytes * (ColorChannels + 1), uint8(0));
+    TArray64<uint8> Rows;
+    bool            bComplete = true;
+    for (const FLayerChannel& Channel : LayerChannels[LayerIndex])
+    {
+        if (Channel.Id < ChannelTransparency || Channel.Id >= ColorChannels)
+        {
+            continue;
+        }
+
+        bool bChannelComplete = true;
+        if (!DecodeLayerChannel(Data, Channel, LayerWidth, LayerHeight, Depth, OutImage.bLargeDocument, Rows, bChannelComplete))
+        {
+            OutError = FString::Printf(TEXT("its layer '%s' has a channel compressed as %u, which PSD doesn't have"), *Layer.Name, ReadBigEndian16(Data + Channel.At));
+            return false;
+        }
+
+        bComplete = bComplete && bChannelComplete;
+        const int64 Plane = Channel.Id == ChannelTransparency ? ColorChannels : Channel.Id;
+        for (int64 Y = Top; Y < Bottom; ++Y)
+        {
+            const uint8* Source = Rows.Data() + ((Y - Layer.Top) * LayerWidth + (Left - Layer.Left)) * SampleBytes;
+            Memory::Memcpy(Planes.Data() + Plane * PlaneBytes + Y * RowBytes + Left * SampleBytes, Source, (Right - Left) * SampleBytes);
+        }
+    }
+
+    // A layer without a transparency channel, a background, is solid where it reaches
+    static constexpr uint8 Solid[4] = { 0x3F, 0x80, 0x00, 0x00 };
+    for (int64 Y = Top; Y < Bottom && !Layer.bTransparent; ++Y)
+    {
+        for (int64 X = Left; X < Right; ++X)
+        {
+            uint8* Sample = Planes.Data() + ColorChannels * PlaneBytes + Y * RowBytes + X * SampleBytes;
+            for (int64 Byte = 0; Byte < SampleBytes; ++Byte)
+            {
+                Sample[Byte] = Depth == 32 ? Solid[Byte] : 0xFF;
+            }
+        }
+    }
+
+    if (!bComplete)
+    {
+        OutImage.Warnings.Add(FString::Printf(TEXT("Its layer '%s' is cut short or damaged, so what's missing is left black"), *Layer.Name));
+    }
+
+    FPlanes Layout;
+    Layout.Data          = Planes.Data();
+    Layout.Width         = Width;
+    Layout.Height        = Height;
+    Layout.RowBytes      = RowBytes;
+    Layout.PlaneBytes    = PlaneBytes;
+    Layout.Depth         = Depth;
+    Layout.ColorMode     = ColorMode;
+    Layout.ColorChannels = ColorChannels;
+    Layout.bAlphaChannel = true;
+    ConvertPlanes(Layout, OutImage);
+
+    // Transparent black where it doesn't reach, whatever colour no samples make
+    for (int64 Y = 0; Y < Height; ++Y)
+    {
+        for (int64 X = 0; X < Width; ++X)
+        {
+            const int64 At = (Y * Width + X) * 4;
+            if (Y >= Top && Y < Bottom && X >= Left && X < Right)
+            {
+                continue;
+            }
+
+            for (int64 Index = At; Index < At + 4; ++Index)
+            {
+                if (Depth == 32)
+                {
+                    OutImage.Colors[Index] = 0.0f;
+                }
+                else if (Depth == 16)
+                {
+                    OutImage.Samples[Index] = 0;
+                }
+                else
+                {
+                    OutImage.Pixels[Index] = 0;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
 bool PSD::IsPSD(const uint8* Data, uint64 Size)
 {
     return Size >= 6 && Memory::Memcmp(Data, "8BPS", 4) == 0 && Data[4] == 0 && (Data[5] == 1 || Data[5] == 2);
 }
 
-bool PSD::Read(const uint8* Data, uint64 Size, bool bDecode, FPSDImage& OutImage, FString& OutError)
+// The topmost layer of the name that isn't a group's start or end, a warning added when others have it too; -1 with the reason when none has
+static int32 FindNamedLayer(FPSDImage& Image, const FString& Name, FString& OutError)
+{
+    int32   Found    = -1;
+    int32   NumNamed = 0;
+    FString Names;
+    for (int32 Index = 0; Index < Image.Layers.Size(); ++Index)
+    {
+        const FPSDLayer& Layer = Image.Layers[Index];
+        if (!Layer.bGroup)
+        {
+            Names    += (Names.IsEmpty() ? TEXT("'") : TEXT(", '")) + Layer.Name + TEXT("'");
+            Found     = Layer.Name == Name ? Index : Found;
+            NumNamed += Layer.Name == Name ? 1 : 0;
+        }
+    }
+
+    if (Found < 0)
+    {
+        OutError = Names.IsEmpty() ? FString::Printf(TEXT("it has no layers, so none named '%s'"), *Name) : FString::Printf(TEXT("it has no layer named '%s', only %s"), *Name, *Names);
+    }
+    else if (NumNamed > 1)
+    {
+        Image.Warnings.Add(FString::Printf(TEXT("It has %d layers named '%s', of which the topmost is read"), NumNamed, *Name));
+    }
+
+    return Found;
+}
+
+static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage& OutImage, FString& OutError, int32 LayerIndex, const FString& LayerName)
 {
     TRACE_SCOPE(TEXT("PSD: read"));
 
     OutImage = FPSDImage();
-    if (!IsPSD(Data, Size))
+    if (!PSD::IsPSD(Data, Size))
     {
         OutError = FString(TEXT("it doesn't start with \"8BPS\" and version 1 or 2"));
         return false;
@@ -327,7 +903,9 @@ bool PSD::Read(const uint8* Data, uint64 Size, bool bDecode, FPSDImage& OutImage
         return false;
     }
 
-    // The layer count, from the layer section, or a 16 or 32-bit document's Lr16 or Lr32 block after it
+    // The layer records and their count, from the layer section, or a 16 or 32-bit document's Lr16 or Lr32 block after it
+    uint64       RecordsAt   = 0;
+    uint64       RecordsEnd  = 0;
     const uint64 SectionSize = bLarge ? ReadBigEndian64(Data + Position) : ReadBigEndian32(Data + Position);
     const uint64 SectionAt   = Position + (bLarge ? 8 : 4);
     const uint64 SectionEnd  = SectionAt + SectionSize;
@@ -344,6 +922,8 @@ bool PSD::Read(const uint8* Data, uint64 Size, bool bDecode, FPSDImage& OutImage
         if (InfoSize >= 2 && InfoAt + 2 <= SectionEnd)
         {
             OutImage.LayerCount = static_cast<int16>(ReadBigEndian16(Data + InfoAt));
+            RecordsAt           = InfoAt;
+            RecordsEnd          = Math::Min(InfoAt + InfoSize, SectionEnd);
         }
 
         uint64 At = InfoAt + InfoSize;
@@ -368,10 +948,28 @@ bool PSD::Read(const uint8* Data, uint64 Size, bool bDecode, FPSDImage& OutImage
             if (bLayers && OutImage.LayerCount == 0 && BlockSize >= 2 && BlockAt + 2 <= SectionEnd)
             {
                 OutImage.LayerCount = static_cast<int16>(ReadBigEndian16(Data + BlockAt));
+                RecordsAt           = BlockAt;
+                RecordsEnd          = Math::Min(BlockAt + BlockSize, SectionEnd);
             }
 
             At = BlockAt + BlockSize;
         }
+    }
+
+    // Damaged records only matter to a layer asked for; the composite is read without them
+    TArray<TArray<FLayerChannel>> LayerChannels;
+    FString                       LayersError;
+    const bool bLayers = RecordsEnd <= RecordsAt || ReadLayerRecords(Data, RecordsAt, RecordsEnd, bLarge, OutImage.Layers, LayerChannels, LayersError);
+    if (LayerIndex >= 0 || !LayerName.IsEmpty())
+    {
+        if (!bLayers)
+        {
+            OutError = ::Move(LayersError);
+            return false;
+        }
+
+        const int32 Picked = LayerName.IsEmpty() ? LayerIndex : FindNamedLayer(OutImage, LayerName, OutError);
+        return Picked >= 0 && ReadLayer(Data, bDecode, Picked, LayerChannels, OutImage, OutError);
     }
 
     Position = SectionEnd;
@@ -483,148 +1081,29 @@ bool PSD::Read(const uint8* Data, uint64 Size, bool bDecode, FPSDImage& OutImage
         OutImage.Warnings.Add(FString(TEXT("Its image data is cut short or damaged, so what's missing is left black")));
     }
 
-    const int64 NumPixels = Width * Height;
-    if (Depth == 32)
-    {
-        // Linear floats: a transparent composite matted against white is (stored - (1 - a)) / a
-        OutImage.Colors.ResizeUninitialized(NumPixels * 4);
-        for (int64 Pixel = 0; Pixel < NumPixels; ++Pixel)
-        {
-            float Channel[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-            for (int32 Index = 0; Index < Needed; ++Index)
-            {
-                Channel[Index == ColorChannels ? 3 : Index] = ReadBigEndianFloat(Planes.Data() + Index * PlaneBytes + Pixel * 4);
-            }
-
-            if (bAlphaChannel)
-            {
-                const float Alpha = Channel[3];
-                for (int32 Index = 0; Index < ColorChannels; ++Index)
-                {
-                    Channel[Index] = Alpha > 0.0f ? (Channel[Index] - (1.0f - Alpha)) / Alpha : 0.0f;
-                }
-            }
-
-            float* Out = OutImage.Colors.Data() + Pixel * 4;
-            Out[0] = Channel[0];
-            Out[1] = ColorChannels == 1 ? Channel[0] : Channel[1];
-            Out[2] = ColorChannels == 1 ? Channel[0] : Channel[2];
-            Out[3] = Channel[3];
-        }
-
-        return true;
-    }
-
-    // Integer samples, 0 to Max, into RGBA at the document's depth: 8-bit (and 1-bit) as bytes, 16-bit as samples
-    const uint32 Max = Depth == 16 ? 65535u : 255u;
-    if (Depth == 16)
-    {
-        OutImage.Samples.ResizeUninitialized(NumPixels * 4);
-    }
-    else
-    {
-        OutImage.Pixels.ResizeUninitialized(NumPixels * 4);
-    }
-
-    auto GetSample = [&](int32 Index, int64 X, int64 Y) -> uint32
-    {
-        const uint8* Row = Planes.Data() + Index * PlaneBytes + Y * RowBytes;
-        switch (Depth)
-        {
-            case 1:  return (Row[X / 8] >> (7 - X % 8)) & 1 ? 0u : 255u;
-            case 16: return ReadBigEndian16(Row + X * 2);
-            default: return Row[X];
-        }
-    };
-
-    for (int64 Y = 0; Y < Height; ++Y)
-    {
-        for (int64 X = 0; X < Width; ++X)
-        {
-            uint32 Channel[4] = { 0, 0, 0, 0 };
-            for (int32 Index = 0; Index < ColorChannels; ++Index)
-            {
-                Channel[Index] = GetSample(Index, X, Y);
-            }
-
-            uint32 Alpha = Max;
-            if (bAlphaChannel)
-            {
-                // Photoshop mattes the composite against white, Lab's a and b against neutral: (stored - white (1 - a)) / a
-                Alpha = GetSample(ColorChannels, X, Y);
-                for (int32 Index = 0; Index < ColorChannels; ++Index)
-                {
-                    const int64 Background = ColorMode == EPSDColorMode::Lab && Index > 0 ? int64(Max + 1) / 2 : int64(Max);
-                    const int64 Numerator  = int64(Channel[Index]) * Max - Background * (int64(Max) - Alpha);
-                    Channel[Index] = Alpha == 0 || Numerator <= 0 ? 0u : static_cast<uint32>(Math::Min<int64>((Numerator + Alpha / 2) / Alpha, Max));
-                }
-            }
-
-            uint32 RGB[3] = { 0, 0, 0 };
-            switch (ColorMode)
-            {
-                case EPSDColorMode::Indexed:
-                {
-                    const uint32 Index = Channel[0];
-                    RGB[0] = Palette[Index];
-                    RGB[1] = Palette[256 + Index];
-                    RGB[2] = Palette[512 + Index];
-                    Alpha  = int32(Index) == TransparentIndex ? 0u : Max;
-                    break;
-                }
-
-                case EPSDColorMode::CMYK:
-                {
-                    // Inverted ink, as Photoshop stores it: each colour the product of its ink and K
-                    for (int32 Index = 0; Index < 3; ++Index)
-                    {
-                        RGB[Index] = static_cast<uint32>((uint64(Channel[Index]) * Channel[3] + Max / 2) / Max);
-                    }
-
-                    break;
-                }
-
-                case EPSDColorMode::Lab:
-                {
-                    const double Scale = double(Max);
-                    double       Color[3];
-                    ConvertLab(Channel[0] * 100.0 / Scale, Channel[1] * 255.0 / Scale - 128.0, Channel[2] * 255.0 / Scale - 128.0, Color);
-                    for (int32 Index = 0; Index < 3; ++Index)
-                    {
-                        RGB[Index] = static_cast<uint32>(std::floor(Color[Index] * Scale + 0.5));
-                    }
-
-                    break;
-                }
-
-                default:
-                {
-                    RGB[0] = Channel[0];
-                    RGB[1] = ColorChannels == 1 ? Channel[0] : Channel[1];
-                    RGB[2] = ColorChannels == 1 ? Channel[0] : Channel[2];
-                    break;
-                }
-            }
-
-            const int64 At = (Y * Width + X) * 4;
-            if (Depth == 16)
-            {
-                uint16* Out = OutImage.Samples.Data() + At;
-                Out[0] = static_cast<uint16>(RGB[0]);
-                Out[1] = static_cast<uint16>(RGB[1]);
-                Out[2] = static_cast<uint16>(RGB[2]);
-                Out[3] = static_cast<uint16>(Alpha);
-            }
-            else
-            {
-                uint8* Out = OutImage.Pixels.Data() + At;
-                Out[0] = static_cast<uint8>(RGB[0]);
-                Out[1] = static_cast<uint8>(RGB[1]);
-                Out[2] = static_cast<uint8>(RGB[2]);
-                Out[3] = static_cast<uint8>(Alpha);
-            }
-        }
-    }
-
+    FPlanes Layout;
+    Layout.Data             = Planes.Data();
+    Layout.Width            = Width;
+    Layout.Height           = Height;
+    Layout.RowBytes         = RowBytes;
+    Layout.PlaneBytes       = PlaneBytes;
+    Layout.Depth            = Depth;
+    Layout.ColorMode        = ColorMode;
+    Layout.ColorChannels    = ColorChannels;
+    Layout.Palette          = Palette;
+    Layout.TransparentIndex = TransparentIndex;
+    Layout.bAlphaChannel    = bAlphaChannel;
+    Layout.bMatted          = true;
+    ConvertPlanes(Layout, OutImage);
     return true;
+}
+
+bool PSD::Read(const uint8* Data, uint64 Size, bool bDecode, FPSDImage& OutImage, FString& OutError, int32 LayerIndex)
+{
+    return ReadDocument(Data, Size, bDecode, OutImage, OutError, LayerIndex, FString());
+}
+
+bool PSD::Read(const uint8* Data, uint64 Size, bool bDecode, FPSDImage& OutImage, FString& OutError, const FString& LayerName)
+{
+    return ReadDocument(Data, Size, bDecode, OutImage, OutError, -1, LayerName);
 }

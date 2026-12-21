@@ -16,6 +16,15 @@ struct ITextureBlockCompressor
     virtual bool Compress(ETextureFormat SourceFormat, const TArray<FTextureMip>& Mips, ETextureFormat Format, TArray<FTextureMip>& OutMips, FString& OutError) = 0;
 };
 
+enum class ETextureSourceAlpha : uint8
+{
+    /** @brief As the source says: OpenEXR's and a DDS of the premultiplied alpha mode premultiplied, and the rest straight */
+    Source = 0,
+
+    Straight      = 1,
+    Premultiplied = 2,
+};
+
 struct FTextureImportSettings
 {
     ETextureUsage Usage = ETextureUsage::Color;
@@ -43,12 +52,34 @@ struct FTextureImportSettings
 
     /**
      * @brief The picture to take from an OpenEXR file with several: a layer's name, such as "diffuse", its part's name, or both joined by a
-     * dot. Empty takes the default view's unnamed R, G, B channels, or else its first picture
+     * dot. Empty takes the default view's unnamed R, G, B channels, or else its first picture. In a Photoshop document, a layer by its
+     * name, the topmost of several; empty takes the composite
      */
     FString Layer;
 
     /** @brief The frame to take from an animated GIF, its canvas composed up to it as browsers compose it; 0 takes the first */
     int32 Frame = 0;
+
+    /** @brief The view to take from a stereo or multi-view OpenEXR file, by name, or empty for its default view */
+    FString View;
+
+    /** @brief The page to take from a TIFF of several, counting full-resolution pages from 0 */
+    int32 Page = 0;
+
+    /**
+     * @brief The layer to take from a DDS array or cube map, six to a cube, faces +X, -X, +Y, -Y, +Z, -Z; -1 takes an array's first and
+     * leaves a cube map to the environment import
+     */
+    int32 ArrayLayer = -1;
+
+    /** @brief How the source's colour stands to its alpha; premultiplied colour is divided by alpha, as the asset holds straight alpha */
+    ETextureSourceAlpha SourceAlpha = ETextureSourceAlpha::Source;
+
+    /** @brief Drop the alpha channel: the texture is opaque, its alpha 1 everywhere, so it compresses with every bit on its colour */
+    bool bIgnoreAlpha = false;
+
+    /** @brief Turn the green channel over, as converting a normal map between green-up and green-down does */
+    bool bFlipGreen = false;
 
     /**
      * @brief The value at which a masked material alpha-tests AlphaCutoffChannel, from 0 to 1, or 0 when it isn't alpha-tested. Each mip

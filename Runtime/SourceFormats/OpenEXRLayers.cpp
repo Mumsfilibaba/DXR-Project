@@ -299,29 +299,41 @@ static void ConvertSubsampledChroma(const FEXRImage& Image, const FEXRLayer& Lay
 
 ENABLE_FAST_FLOAT_MATH
 
-TArray<FEXRLayer> OpenEXR::FindLayers(const FEXRFile& File)
+TArray<FString> OpenEXR::GetViews(const FEXRFile& File)
 {
-    // The default view is the first a part lists, or else the first part's own
-    FString DefaultView;
+    TArray<FString> Views;
     for (const FEXRImage& Part : File.Parts)
     {
-        if (!Part.Header.Views.IsEmpty())
+        for (const FString& View : Part.Header.Views)
         {
-            DefaultView = Part.Header.Views[0];
-            break;
+            Views.AddUnique(View);
         }
     }
 
-    if (DefaultView.IsEmpty() && !File.Parts.IsEmpty())
+    for (const FEXRImage& Part : File.Parts)
     {
-        DefaultView = File.Parts[0].Header.View;
+        if (!Part.Header.View.IsEmpty())
+        {
+            Views.AddUnique(Part.Header.View);
+        }
     }
+
+    return Views;
+}
+
+TArray<FEXRLayer> OpenEXR::FindLayers(const FEXRFile& File, const FString& View)
+{
+    // The default view is the first a part lists, or else the first part's own; the view asked for is it unless another is named
+    const TArray<FString> Views       = GetViews(File);
+    const FString         DefaultView = Views.IsEmpty() ? FString() : Views[0];
+    const FString         Chosen      = View.IsEmpty() ? DefaultView : View;
+    const bool            bDefault    = Chosen.Equals(DefaultView);
 
     TArray<FEXRLayer> Found;
     for (int32 PartIndex = 0; PartIndex < File.Parts.Size(); ++PartIndex)
     {
         const FEXRHeader& Header = File.Parts[PartIndex].Header;
-        if (!Header.View.IsEmpty() && !Header.View.Equals(DefaultView))
+        if (!Header.View.IsEmpty() && !Header.View.Equals(Chosen))
         {
             continue;
         }
@@ -334,20 +346,21 @@ TArray<FEXRLayer> OpenEXR::FindLayers(const FEXRFile& File)
             FString        Prefix  = LastDot == FString::InvalidIndex ? FString() : Name.SubString(0, LastDot);
             const FString  Base    = LastDot == FString::InvalidIndex ? Name : Name.SubString(LastDot + 1, Name.Length() - LastDot - 1);
 
-            // In a multi-view part, a view's name second to last puts the channel in that view
-            if (!Header.Views.IsEmpty() && LastDot != FString::InvalidIndex)
+            // In a multi-view part, a view's name second to last puts the channel in that view, and a channel without one is the default view's
+            const int32   ViewDot     = Prefix.FindLast(TEXT("."));
+            const FString ChannelView = LastDot == FString::InvalidIndex ? FString() : ViewDot == FString::InvalidIndex ? Prefix : Prefix.SubString(ViewDot + 1, Prefix.Length() - ViewDot - 1);
+            if (!Header.Views.IsEmpty() && Header.Views.Contains(ChannelView))
             {
-                const int32   ViewDot = Prefix.FindLast(TEXT("."));
-                const FString View    = ViewDot == FString::InvalidIndex ? Prefix : Prefix.SubString(ViewDot + 1, Prefix.Length() - ViewDot - 1);
-                if (Header.Views.Contains(View))
+                if (!ChannelView.Equals(Chosen))
                 {
-                    if (!View.Equals(DefaultView))
-                    {
-                        continue;
-                    }
-
-                    Prefix = ViewDot == FString::InvalidIndex ? FString() : Prefix.SubString(0, ViewDot);
+                    continue;
                 }
+
+                Prefix = ViewDot == FString::InvalidIndex ? FString() : Prefix.SubString(0, ViewDot);
+            }
+            else if (!Header.Views.IsEmpty() && !bDefault)
+            {
+                continue;
             }
 
             FEXRLayer* Layer = nullptr;

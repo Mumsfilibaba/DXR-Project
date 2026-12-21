@@ -228,11 +228,24 @@ static FString GetEXRLayerName(const FEXRFile& File, const FEXRLayer& Layer)
     return Layer.Name.IsEmpty() ? File.Parts[Layer.PartIndex].Header.Name : Layer.Name;
 }
 
-// The picture to import: the one the Layer setting names, by its name, its part's or both joined by a dot, or else the first with unnamed
-// channels, or else the first of all
-static bool FindEXRLayer(const FEXRFile& File, const FString& Name, FEXRLayer& OutLayer, FString& OutError)
+// The picture to import, in the view the View setting names or else the default one: the one the Layer setting names, by its name, its
+// part's or both joined by a dot, or else the first with unnamed channels, or else the first of all
+static bool FindEXRLayer(const FEXRFile& File, const FString& View, const FString& Name, FEXRLayer& OutLayer, FString& OutError)
 {
-    const TArray<FEXRLayer> Layers = OpenEXR::FindLayers(File);
+    const TArray<FString> Views = OpenEXR::GetViews(File);
+    if (!View.IsEmpty() && !Views.Contains(View))
+    {
+        FString Names;
+        for (const FString& Known : Views)
+        {
+            Names += (Names.IsEmpty() ? TEXT("") : TEXT(", ")) + Known;
+        }
+
+        OutError = Views.IsEmpty() ? FString::Printf(TEXT("it has no view named '%s', being of one view"), *View) : FString::Printf(TEXT("it has no view named '%s', only %s"), *View, *Names);
+        return false;
+    }
+
+    const TArray<FEXRLayer> Layers = OpenEXR::FindLayers(File, View);
     if (Layers.IsEmpty())
     {
         OutError = FString(TEXT("it has no R, G, B or Y channels"));
@@ -299,9 +312,10 @@ static void GetEXRDisplaySize(const FEXRHeader& Header, int32& OutWidth, int32& 
     OutHeight = static_cast<int32>(Math::Min<int64>(int64(Header.DisplayWindow.MaxY) - Header.DisplayWindow.MinY + 1, TNumericLimits<int32>::Max()));
 }
 
-// An EXR layer's colour in one level, in Rec. 709's primaries and divided by its alpha, since OpenEXR premultiplies and textures don't. The
-// full-size level is framed by the display window, transparent black where the data window doesn't reach
-static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, int32& OutWidth, int32& OutHeight, TArray64<float>& OutColors)
+// An EXR layer's colour in one level, in Rec. 709's primaries and divided by its alpha, since OpenEXR premultiplies and textures don't,
+// unless the settings say it's straight. The full-size level is framed by the display window, transparent black where the data window
+// doesn't reach
+static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, bool bUnpremultiply, int32& OutWidth, int32& OutHeight, TArray64<float>& OutColors)
 {
     const FEXRImage& Part  = File.Parts[Layer.PartIndex];
     const FEXRLevel& Level = Part.Levels[LevelIndex];
@@ -352,7 +366,7 @@ static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 
             Color[2] = Converted.Z;
         }
 
-        for (int32 Channel = 0; Channel < 3 && Layer.Alpha >= 0 && Color[3] > 0.0f; ++Channel)
+        for (int32 Channel = 0; Channel < 3 && bUnpremultiply && Layer.Alpha >= 0 && Color[3] > 0.0f; ++Channel)
         {
             Color[Channel] /= Color[3];
         }
@@ -361,10 +375,10 @@ static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 
 
 // An EXR level as the factory's float image for HDR use, or quantized to 8 bits like any other source, through the sRGB curve when it's
 // stored as sRGB
-static void DecodeEXR(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, bool bFloat, bool bSRGB, FImageLevel& OutLevel)
+static void DecodeEXR(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, bool bFloat, bool bSRGB, bool bUnpremultiply, FImageLevel& OutLevel)
 {
     TArray64<float> Colors;
-    DecodeEXRColors(File, Layer, LevelIndex, OutLevel.Width, OutLevel.Height, Colors);
+    DecodeEXRColors(File, Layer, LevelIndex, bUnpremultiply, OutLevel.Width, OutLevel.Height, Colors);
 
     if (bFloat)
     {
@@ -858,6 +872,41 @@ static void UnpremultiplyColors(TArray64<float>& InOutColors, bool bSRGB, bool b
             Value = bHDR ? Value : Math::Min(Value, 1.0f);
             InOutColors[Texel + Channel] = bSRGB ? LinearToSRGB(Value) : Value;
         }
+    }
+}
+
+// What the settings change of a decoded level: premultiplied colour divided by alpha, in linear terms for sRGB, alpha made 1, green turned over
+static void ApplySourceSettings(FImageLevel& Level, bool bUnpremultiply, bool bSRGB, bool bIgnoreAlpha, bool bFlipGreen)
+{
+    if (!Level.Colors.IsEmpty())
+    {
+        if (bUnpremultiply)
+        {
+            UnpremultiplyColors(Level.Colors, false, true);
+        }
+
+        for (int64 Texel = 0; Texel + 3 < Level.Colors.Size(); Texel += 4)
+        {
+            Level.Colors[Texel + 1] = bFlipGreen ? 1.0f - Level.Colors[Texel + 1] : Level.Colors[Texel + 1];
+            Level.Colors[Texel + 3] = bIgnoreAlpha ? 1.0f : Level.Colors[Texel + 3];
+        }
+
+        return;
+    }
+
+    for (int64 Texel = 0; Texel + 3 < Level.Pixels.Size(); Texel += 4)
+    {
+        uint8* const Pixel = &Level.Pixels[Texel];
+        const float  Alpha = Pixel[3] / 255.0f;
+        for (int32 Channel = 0; Channel < 3 && bUnpremultiply && Alpha > 0.0f; ++Channel)
+        {
+            const float Value    = Pixel[Channel] / 255.0f;
+            const float Straight = Math::Min((bSRGB ? LinearizeSRGB(Value) : Value) / Alpha, 1.0f);
+            Pixel[Channel] = static_cast<uint8>(Math::Clamp(static_cast<int32>((bSRGB ? LinearToSRGB(Straight) : Straight) * 255.0f + 0.5f), 0, 255));
+        }
+
+        Pixel[1] = bFlipGreen ? static_cast<uint8>(255 - Pixel[1]) : Pixel[1];
+        Pixel[3] = bIgnoreAlpha ? 255 : Pixel[3];
     }
 }
 
@@ -1894,7 +1943,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
             FlattenEXRDeepParts(EXR);
         }
 
-        if (!bRead || !FindEXRLayer(EXR, FString(), EXRLayer, Job.Error))
+        if (!bRead || !FindEXRLayer(EXR, FString(), FString(), EXRLayer, Job.Error))
         {
             Job.Error = FString::Printf(TEXT("'%s' isn't an OpenEXR image that can be read: %s"), *Job.SourcePath, *Job.Error);
             return false;
@@ -1911,15 +1960,8 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
             return false;
         }
 
-        // A texture is one 2D image; an environment is a 2D panorama or one cube map
+        // An environment's cube map is unwrapped into a panorama; whether the rest is one image waits for the ArrayLayer setting
         const bool bCube = DDSFile.bCube && DDSFile.ArraySize == 1 && Job.bPanorama;
-        if (DDSFile.Dimension != EDDSDimension::Texture2D || DDSFile.ArraySize > 1 || (DDSFile.bCube && !bCube))
-        {
-            Job.Error = FString::Printf(TEXT("'%s' is %s, which %s"), *Job.SourcePath, *DescribeDDSShape(DDSFile),
-                Job.bPanorama ? TEXT("an environment can't be made from") : (DDSFile.bCube && DDSFile.ArraySize == 1 ? TEXT("imports as an environment, not a texture") : TEXT("a texture can't hold")));
-            return false;
-        }
-
         Width    = bCube ? DDSFile.Width * 4 : DDSFile.Width;
         Height   = bCube ? DDSFile.Width * 2 : DDSFile.Height;
         Channels = DDS::GetNumChannels(DDSFile);
@@ -1990,9 +2032,18 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
     else if (bPSD)
     {
-        if (!PSD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, PSDImage, Job.Error))
+        // The composite, or the layer the Layer setting names, which is taken ahead of the other settings as its channels guide them
+        const FJsonValue* LayerSetting = Job.Settings.IsObject() ? Job.Settings.Find(TEXT("Layer")) : nullptr;
+        FString           PSDLayer;
+        if (LayerSetting && !LayerSetting->TryGetString(PSDLayer))
         {
-            Job.Error = FString::Printf(TEXT("'%s' isn't a Photoshop document that can be read: %s"), *Job.SourcePath, *Job.Error);
+            PSDLayer.Clear();
+        }
+
+        if (!PSD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, PSDImage, Job.Error, PSDLayer))
+        {
+            Job.Error = PSDLayer.IsEmpty() ? FString::Printf(TEXT("'%s' isn't a Photoshop document that can be read: %s"), *Job.SourcePath, *Job.Error)
+                                           : FString::Printf(TEXT("The layer '%s' of '%s' can't be read: %s"), *PSDLayer, *Job.SourcePath, *Job.Error);
             return false;
         }
 
@@ -2074,9 +2125,69 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         return false;
     }
 
-    if (bEXR && !Settings.Layer.IsEmpty())
+    // A texture is one 2D image, a layer of an array or a cube map's face as the ArrayLayer setting picks, an array's first without it; an
+    // environment is a 2D panorama or one cube map
+    int32 DDSLayer = 0;
+    if (bDDS)
     {
-        if (!FindEXRLayer(EXR, Settings.Layer, EXRLayer, Job.Error))
+        const bool  bCube     = DDSFile.bCube && DDSFile.ArraySize == 1 && Job.bPanorama;
+        const bool  bLayer    = !Job.bPanorama && (Settings.ArrayLayer >= 0 || (DDSFile.ArraySize > 1 && !DDSFile.bCube));
+        const int32 NumLayers = DDS::GetNumLayers(DDSFile);
+        if (DDSFile.Dimension != EDDSDimension::Texture2D || (!bCube && !bLayer && (DDSFile.ArraySize > 1 || DDSFile.bCube)))
+        {
+            Job.Error = FString::Printf(TEXT("'%s' is %s, which %s"), *Job.SourcePath, *DescribeDDSShape(DDSFile),
+                Job.bPanorama ? TEXT("an environment can't be made from") : (DDSFile.bCube && DDSFile.ArraySize == 1 ? TEXT("imports as an environment, not a texture, unless an ArrayLayer setting picks a face") : TEXT("a texture can't hold")));
+            return false;
+        }
+
+        if (bLayer && Settings.ArrayLayer >= NumLayers)
+        {
+            Job.Error = FString::Printf(TEXT("The settings for '%s' aren't valid: it's %s, of %d layers, so it has no layer %d"), *Job.SourcePath, *DescribeDDSShape(DDSFile), NumLayers, Settings.ArrayLayer);
+            return false;
+        }
+
+        if (bLayer && Settings.ArrayLayer < 0 && NumLayers > 1)
+        {
+            Job.Warnings.Add(FString::Printf(TEXT("'%s' is %s, of which the import takes the first, as no ArrayLayer setting picks another"), *Job.SourcePath, *DescribeDDSShape(DDSFile)));
+        }
+
+        DDSLayer = bLayer ? Math::Max(Settings.ArrayLayer, 0) : 0;
+
+        // The settings can say the colour is straight or premultiplied whatever the header says
+        if (Settings.SourceAlpha != ETextureSourceAlpha::Source)
+        {
+            DDSFile.AlphaMode = Settings.SourceAlpha == ETextureSourceAlpha::Premultiplied ? EDDSAlphaMode::Premultiplied : EDDSAlphaMode::Straight;
+        }
+    }
+
+    // A TIFF's page as the Page setting picks it, its size read again when it's another than the first
+    if (bTIFF && Settings.Page != 0)
+    {
+        if (!TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, TIFFImage, Job.Error, Settings.Page))
+        {
+            Job.Error = FString::Printf(TEXT("The settings for '%s' aren't valid: %s"), *Job.SourcePath, *Job.Error);
+            return false;
+        }
+
+        Width    = TIFFImage.Width;
+        Height   = TIFFImage.Height;
+        Channels = TIFFImage.NumChannels;
+    }
+    else if (bTIFF && TIFFImage.NumPages > 1)
+    {
+        Job.Warnings.Add(FString::Printf(TEXT("'%s' has %d pages, of which the import takes the first, as no Page setting picks another"), *Job.SourcePath, TIFFImage.NumPages));
+    }
+
+    // An EXR's view and layer as the settings pick them; a file of several views takes its default one, which is said
+    if (bEXR && Settings.View.IsEmpty() && OpenEXR::GetViews(EXR).Size() > 1)
+    {
+        Job.Warnings.Add(FString::Printf(TEXT("'%s' has %d views, of which the import takes its default, '%s', as no View setting picks another"), *Job.SourcePath,
+                                         OpenEXR::GetViews(EXR).Size(), *OpenEXR::GetViews(EXR)[0]));
+    }
+
+    if (bEXR && (!Settings.Layer.IsEmpty() || !Settings.View.IsEmpty()))
+    {
+        if (!FindEXRLayer(EXR, Settings.View, Settings.Layer, EXRLayer, Job.Error))
         {
             Job.Error = FString::Printf(TEXT("The settings for '%s' aren't valid: %s"), *Job.SourcePath, *Job.Error);
             return false;
@@ -2089,10 +2200,11 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
             return false;
         }
     }
-    else if (bEXR && OpenEXR::FindLayers(EXR).Size() > 1)
+
+    if (bEXR && Settings.Layer.IsEmpty() && OpenEXR::FindLayers(EXR, Settings.View).Size() > 1)
     {
         const FString Imported = GetEXRLayerName(EXR, EXRLayer);
-        Job.Warnings.Add(FString::Printf(TEXT("'%s' has %d layers, of which the import takes %s, as no Layer setting picks another"), *Job.SourcePath, OpenEXR::FindLayers(EXR).Size(),
+        Job.Warnings.Add(FString::Printf(TEXT("'%s' has %d layers, of which the import takes %s, as no Layer setting picks another"), *Job.SourcePath, OpenEXR::FindLayers(EXR, Settings.View).Size(),
                                          Imported.IsEmpty() ? TEXT("the unnamed one") : *(FString(TEXT("'")) + Imported + TEXT("'"))));
     }
 
@@ -2148,6 +2260,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     const bool            bDDSBC3        = bDDS && (DDSFile.Format == 77 || DDSFile.Format == 78);
     const bool            bPremultiplied = bDDS && DDSFile.AlphaMode == EDDSAlphaMode::Premultiplied;
     const bool bKeepBlocks = DDSBlockFormat != ETextureFormat::Unknown && !DDSSwizzle.bSwizzled && !bPremultiplied && CanKeepDDSBlocks(DDSBlockFormat, Settings.Usage) && Settings.bCompress && Settings.bUseSourceMips &&
+        DDSLayer == 0 && !Settings.bIgnoreAlpha && !Settings.bFlipGreen &&
         bWholeChain && FirstMip < DDSFile.NumMips && ((DDSFile.Width >> FirstMip) % TextureAssets::BlockSize) == 0 && ((DDSFile.Height >> FirstMip) % TextureAssets::BlockSize) == 0;
 
     // Two channels are red and green in a DDS or an OpenEXR, but grey and alpha in a DDS of luminance and in the other formats
@@ -2180,13 +2293,13 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
             const int32 NumMips = Settings.bGenerateMips && Settings.bUseSourceMips && bWholeChain ? DDSFile.NumMips : 1;
             for (int32 Mip = 0; Mip < NumMips; ++Mip)
             {
-                DecodeDDSLevel(DDSFile, 0, Mip, bFloat, Levels.Emplace());
+                DecodeDDSLevel(DDSFile, DDSLayer, Mip, bFloat, Levels.Emplace());
             }
         }
     }
     else if (bTIFF)
     {
-        bDecoded = TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, TIFFImage, Job.Error);
+        bDecoded = TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, TIFFImage, Job.Error, Settings.Page);
         if (bDecoded)
         {
             if (!TIFFImage.Warning.IsEmpty())
@@ -2203,7 +2316,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     {
         for (int32 LevelIndex : EXRLevels)
         {
-            DecodeEXR(EXR, EXRLayer, LevelIndex, bFloat, Settings.bSRGB, Levels.Emplace());
+            DecodeEXR(EXR, EXRLayer, LevelIndex, bFloat, Settings.bSRGB, Settings.SourceAlpha != ETextureSourceAlpha::Straight, Levels.Emplace());
         }
 
         // An environment's cube map becomes the panorama the environment bakes from
@@ -2274,7 +2387,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
     else if (bPSD)
     {
-        bDecoded = PSD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, PSDImage, Job.Error);
+        bDecoded = PSD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, PSDImage, Job.Error, Settings.Layer);
         FileBytes.Clear(true);
         Job.SourceBytes.Clear(true);
         if (bDecoded)
@@ -2380,6 +2493,17 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     {
         Job.Warnings.Add(FString::Printf(TEXT("'%s' is %dx%d rather than twice as wide as it's tall, so the sky is stretched to fit"), *Job.SourcePath, Job.SourceWidth,
                                          Job.SourceHeight));
+    }
+
+    // What the settings change of the image: colour a source of straight alpha by its format stores premultiplied divided by alpha, as
+    // OpenEXR's and a DDS's were as they were read; alpha dropped; and green turned over
+    if (!bKeepBlocks && (Settings.SourceAlpha == ETextureSourceAlpha::Premultiplied || Settings.bIgnoreAlpha || Settings.bFlipGreen))
+    {
+        const bool bUnpremultiply = Settings.SourceAlpha == ETextureSourceAlpha::Premultiplied && !bEXR && !bDDS;
+        for (FImageLevel& Level : Levels)
+        {
+            ApplySourceSettings(Level, bUnpremultiply, Settings.bSRGB, Settings.bIgnoreAlpha, Settings.bFlipGreen);
+        }
     }
 
     // How much of the channel an opacity reads is neither nearly clear nor nearly solid, for a model telling a mask from a blend
@@ -2746,6 +2870,59 @@ bool FTextureAssetFactory::ReadSettings(const FJsonValue& Value, ETextureUsage D
         Settings.Frame = static_cast<int32>(Number);
     }
 
+    if (const FJsonValue* View = Value.IsObject() ? Value.Find(TEXT("View")) : nullptr)
+    {
+        if (!View->TryGetString(Settings.View))
+        {
+            OutError = FString(TEXT("View isn't a string"));
+            return false;
+        }
+    }
+
+    // A page from 0, and an array layer from 0 or -1 for the default
+    const CHAR_T* const IndexNames[] = { TEXT("Page"), TEXT("ArrayLayer") };
+    int32* const        Indices[]    = { &Settings.Page, &Settings.ArrayLayer };
+    for (int32 Index = 0; Index < 2; ++Index)
+    {
+        const FJsonValue* Number = Value.IsObject() ? Value.Find(IndexNames[Index]) : nullptr;
+        int64             Read   = 0;
+        if (Number && (!Number->TryGetInt64(Read) || Read < (Index == 0 ? 0 : -1) || Read > TNumericLimits<int32>::Max()))
+        {
+            OutError = Index == 0 ? FString(TEXT("Page isn't a page number, 0 for the first")) : FString(TEXT("ArrayLayer isn't a layer number, or -1 for the first of an array"));
+            return false;
+        }
+
+        *Indices[Index] = Number ? static_cast<int32>(Read) : *Indices[Index];
+    }
+
+    if (const FJsonValue* SourceAlpha = Value.IsObject() ? Value.Find(TEXT("SourceAlpha")) : nullptr)
+    {
+        FString Name;
+        const bool bString = SourceAlpha->TryGetString(Name);
+        if (bString && Name.Equals(TEXT("Source"), EStringCaseType::NoCase))
+        {
+            Settings.SourceAlpha = ETextureSourceAlpha::Source;
+        }
+        else if (bString && Name.Equals(TEXT("Straight"), EStringCaseType::NoCase))
+        {
+            Settings.SourceAlpha = ETextureSourceAlpha::Straight;
+        }
+        else if (bString && Name.Equals(TEXT("Premultiplied"), EStringCaseType::NoCase))
+        {
+            Settings.SourceAlpha = ETextureSourceAlpha::Premultiplied;
+        }
+        else
+        {
+            OutError = FString(TEXT("SourceAlpha isn't Source, Straight or Premultiplied"));
+            return false;
+        }
+    }
+
+    if (!ReadBool(Value, TEXT("IgnoreAlpha"), Settings.bIgnoreAlpha, OutError) || !ReadBool(Value, TEXT("FlipGreen"), Settings.bFlipGreen, OutError))
+    {
+        return false;
+    }
+
     if (const FJsonValue* AlphaCutoff = Value.IsObject() ? Value.Find(TEXT("AlphaCutoff")) : nullptr)
     {
         double Cutoff = 0.0;
@@ -2808,10 +2985,40 @@ FJsonValue FTextureAssetFactory::WriteSettings(const FTextureImportSettings& Set
     Value.AddMember(TEXT("UseSourceMips"), FJsonValue(Settings.bUseSourceMips));
     Value.AddMember(TEXT("Layer"), FJsonValue(Settings.Layer));
 
-    // Written only when it picks a later frame, so a texture from any other source keeps the settings it had
+    // Written only when it picks a later frame, so a texture from any other source keeps the settings it had, as are the rest below
     if (Settings.Frame != 0)
     {
         Value.AddMember(TEXT("Frame"), FJsonValue(Settings.Frame));
+    }
+
+    if (!Settings.View.IsEmpty())
+    {
+        Value.AddMember(TEXT("View"), FJsonValue(Settings.View));
+    }
+
+    if (Settings.Page != 0)
+    {
+        Value.AddMember(TEXT("Page"), FJsonValue(Settings.Page));
+    }
+
+    if (Settings.ArrayLayer >= 0)
+    {
+        Value.AddMember(TEXT("ArrayLayer"), FJsonValue(Settings.ArrayLayer));
+    }
+
+    if (Settings.SourceAlpha != ETextureSourceAlpha::Source)
+    {
+        Value.AddMember(TEXT("SourceAlpha"), FJsonValue(Settings.SourceAlpha == ETextureSourceAlpha::Straight ? TEXT("Straight") : TEXT("Premultiplied")));
+    }
+
+    if (Settings.bIgnoreAlpha)
+    {
+        Value.AddMember(TEXT("IgnoreAlpha"), FJsonValue(true));
+    }
+
+    if (Settings.bFlipGreen)
+    {
+        Value.AddMember(TEXT("FlipGreen"), FJsonValue(true));
     }
 
     // Written only for an alpha-tested texture, likewise

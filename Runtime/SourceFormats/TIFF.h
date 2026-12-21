@@ -7,6 +7,9 @@ struct FTIFFImage
     int32 Width  = 0;
     int32 Height = 0;
 
+    /** @brief The full-resolution pages the file has, of which one is read; reduced-resolution ones, thumbnails and previews, aren't counted */
+    int32 NumPages = 0;
+
     /** @brief The colour channels it holds: 1 grey, 2 grey and alpha, 3 RGB, 4 RGBA */
     int32 NumChannels = 0;
 
@@ -35,9 +38,10 @@ struct SOURCEFORMATS_API TIFF
     NODISCARD static bool IsTIFF(const uint8* Data, uint64 Size);
 
     /**
-     * @brief Read a TIFF's first full-resolution page into RGBA, oriented as its Orientation says. What it doesn't read is refused with the
+     * @brief Read one of a TIFF's full-resolution pages into RGBA, oriented as its Orientation says. What it doesn't read is refused with the
      * feature named in OutError
      * @param bDecode Decode the pixels; without it only the size, channels and sample kind are read
+     * @param PageIndex The full-resolution page to read, the first 0, passing over reduced-resolution ones
      */
-    static bool Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutImage, FString& OutError);
+    static bool Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutImage, FString& OutError, int32 PageIndex = 0);
 };

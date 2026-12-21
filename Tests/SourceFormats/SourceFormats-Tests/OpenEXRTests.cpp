@@ -1129,15 +1129,46 @@ bool OpenEXR_Test()
         TEST_EXPECT(ReadFixtureFile(TEXT("multiview_single.exr"), File, Error) && File.Parts.Size() == 1);
         TEST_EXPECT(File.Parts.Size() == 1 && File.Parts[0].Header.Views.Size() == 2 && File.Parts[0].Header.Views[0].Equals(TEXT("left")));
 
+        // The unnamed layer's picture 0, albedo's 5 (the default view's alone) and spec's 3
         const TArray<FEXRLayer> Layers = OpenEXR::FindLayers(File);
-        TEST_EXPECT(Layers.Size() == 2 && Layers[0].Name.IsEmpty() && Layers[1].Name.Equals(TEXT("spec")));
+        TEST_EXPECT(Layers.Size() == 3 && Layers[0].Name.IsEmpty() && Layers[1].Name.Equals(TEXT("albedo")) && Layers[2].Name.Equals(TEXT("spec")));
 
         TArray64<float> Colors;
-        for (int32 Index = 0; Index < Layers.Size(); ++Index)
+        const int32     Pictures[] = { 0, 5, 3 };
+        for (int32 Index = 0; Index < Layers.Size() && Layers.Size() == 3; ++Index)
         {
             OpenEXR::GetLayerColors(File, Layers[Index], 0, Colors);
-            TEST_EXPECT(MatchesStructurePicture(Colors, 20, 12, Index == 0 ? 0 : 3));
+            TEST_EXPECT(MatchesStructurePicture(Colors, 20, 12, Pictures[Index]));
         }
+    }
+
+    TEST_SECTION(TEXT("Another view's pictures: its own part, or its channels named with it, beside a part of no view, and not the default view's channels"));
+    {
+        FEXRFile Parts;
+        FEXRFile Single;
+        FString  Error;
+        TEST_EXPECT(ReadFixtureFile(TEXT("multipart_views.exr"), Parts, Error) && ReadFixtureFile(TEXT("multiview_single.exr"), Single, Error));
+        TEST_EXPECT(OpenEXR::GetViews(Parts) == TArray<FString>({ FString(TEXT("left")), FString(TEXT("right")) }) && OpenEXR::GetViews(Single).Size() == 2);
+
+        // multipart_views: the right part's picture 1 and diffuse's 2; multiview_single: right.R, G, B's 1 and spec.right's 4, without the
+        // default view's albedo
+        const TArray<FEXRLayer> PartLayers   = OpenEXR::FindLayers(Parts, FString(TEXT("right")));
+        const TArray<FEXRLayer> SingleLayers = OpenEXR::FindLayers(Single, FString(TEXT("right")));
+        TEST_EXPECT(PartLayers.Size() == 2 && PartLayers[0].PartIndex == 1 && PartLayers[1].Name.Equals(TEXT("diffuse")));
+        TEST_EXPECT(SingleLayers.Size() == 2 && SingleLayers[0].Name.IsEmpty() && SingleLayers[1].Name.Equals(TEXT("spec")));
+        TArray64<float> Colors;
+        const int32     PartPictures[]   = { 1, 2 };
+        const int32     SinglePictures[] = { 1, 4 };
+        for (int32 Index = 0; Index < 2 && PartLayers.Size() == 2 && SingleLayers.Size() == 2; ++Index)
+        {
+            OpenEXR::GetLayerColors(Parts, PartLayers[Index], 0, Colors);
+            TEST_EXPECT(MatchesStructurePicture(Colors, 20, 12, PartPictures[Index]));
+            OpenEXR::GetLayerColors(Single, SingleLayers[Index], 0, Colors);
+            TEST_EXPECT(MatchesStructurePicture(Colors, 20, 12, SinglePictures[Index]));
+        }
+
+        // Asking for the default view by name finds what not naming one does
+        TEST_EXPECT(OpenEXR::FindLayers(Single, FString(TEXT("left"))).Size() == OpenEXR::FindLayers(Single).Size());
     }
 
     TEST_SECTION(TEXT("Luminance with chroma at half resolution becomes RGB exactly as OpenEXR's RGBA reader makes it, alpha and primaries included"));

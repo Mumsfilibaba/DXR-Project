@@ -5,6 +5,8 @@
 # Photoshop writes it. OpenImageIO 3.1 reads the opaque grey, RGB, CMYK, multichannel, bitmap, PackBits and PSB ones too, and must give
 # the same colours (it reads no Lab, duotone or ZIP document, reads indexed ones wrongly, takes a multichannel document's fourth channel as
 # alpha where its channels are all inks, and handles a matted composite its own way).
+# Layered documents too, and psd_layers.json with each layer record's name, whether it's a group or hidden, and what a pixel layer must read
+# as on the canvas; OpenImageIO, which gives each layer record as a subimage after the composite, must read the same layers.
 # Run with Blender 5.2's Python, which has OpenImageIO and numpy: python -I write_psd_fixtures.py <fixture folder>
 import sys, os, json, zlib, struct
 import numpy as np
@@ -296,4 +298,214 @@ def main():
     print(len(FIXTURES), 'fixtures')
 
 
+def layer_planes(channels, depth, seed, width, height):
+    """A layer's planes, its own size, varying as samples() does"""
+    rng = np.random.default_rng(seed)
+    y, x = np.meshgrid(np.arange(height), np.arange(width), indexing='ij')
+    planes = []
+    for c in range(channels):
+        if depth == 32:
+            planes.append(((x * (0.05 + 0.03 * c) + y * 0.04 + c * 0.2) + rng.normal(0, 0.01, (height, width))).astype(np.float32))
+            continue
+        maximum = 255 if depth == 8 else 65535
+        plane = ((x * (13 + c * 5) + y * (31 + c * 3)) * (1 if depth == 8 else 257) + rng.integers(0, 3 if depth == 8 else 700, (height, width))) % (maximum + 1)
+        if height > 1:
+            plane[1, :] = ((c * 50 + 20) % 256) * (1 if depth == 8 else 257)
+        planes.append(plane.astype(np.int64))
+    return planes
+
+
+def channel_data(plane, depth, compression, psb):
+    """A layer channel as stored: its compression, then its rows"""
+    rows = [row_bytes(plane[y], depth) for y in range(plane.shape[0])]
+    if compression == 0:
+        return struct.pack('>H', 0) + b''.join(rows)
+    if compression == 1:
+        packed = [packbits(r) for r in rows]
+        return struct.pack('>H', 1) + b''.join(struct.pack('>I' if psb else '>H', len(p)) for p in packed) + b''.join(packed)
+    return struct.pack('>H', compression) + zlib.compress(b''.join(predict(r, depth) if compression == 3 else r for r in rows))
+
+
+def layer_record(name, rect, channels, psb, unicode=None, section=None, flags=0, opacity=255, mask=None):
+    """A layer record: channels is [(id, stored bytes)]; unicode adds a luni block, section an lsct one, mask a layer mask's rect"""
+    top, left, bottom, right = rect
+    record = struct.pack('>iiiiH', top, left, bottom, right, len(channels))
+    for ident, data in channels:
+        record += struct.pack('>h', ident) + struct.pack('>Q' if psb else '>I', len(data))
+    record += b'8BIMnorm' + bytes([opacity, 0, flags, 0])
+    extra = struct.pack('>I', 0) if mask is None else struct.pack('>I', 20) + struct.pack('>iiii', *mask) + bytes([255, 0, 0, 0])
+    extra += struct.pack('>I', 0)
+    pascal = name.encode('latin-1')
+    pascal = bytes([len(pascal)]) + pascal
+    extra += pascal + b'\x00' * ((-len(pascal)) % 4)
+    if unicode is not None:
+        units = unicode.encode('utf-16-be')
+        body = struct.pack('>I', len(units) // 2) + units
+        body += b'\x00' * ((-len(body)) % 4)
+        extra += b'8BIMluni' + struct.pack('>I', len(body)) + body
+    if section is not None:
+        extra += b'8BIMlsct' + struct.pack('>I', 4) + struct.pack('>I', section)
+    return record + struct.pack('>I', len(extra)) + extra
+
+
+def layered(mode, depth, composite_planes, layers, psb=False, block=None, composite=True, compression=1):
+    """A document of the layers given, bottom first, each (record, [stored channel bytes]), with the layer info in the section or in
+    block (Lr16 or Lr32) as Photoshop writes 16 and 32-bit documents"""
+    size = '>Q' if psb else '>I'
+    info = struct.pack('>h', len(layers)) + b''.join(r for r, _ in layers) + b''.join(b''.join(c) for _, c in layers)
+    info += b'\x00' * ((-len(info)) % 4)
+    if block is None:
+        section = struct.pack(size, len(info)) + info + struct.pack('>I', 0)
+    else:
+        section = struct.pack(size, 0) + struct.pack('>I', 0) + b'8BIM' + block.encode() + struct.pack(size, len(info)) + info
+    header = b'8BPS' + struct.pack('>H6xHIIHH', 2 if psb else 1, len(composite_planes), H, W, depth, MODES[mode])
+    out = header + struct.pack('>I', 0) + resources(composite) + struct.pack(size, len(section)) + section
+    rows = [row_bytes(plane[y], depth) for plane in composite_planes for y in range(H)]
+    if compression == 1:
+        packed = [packbits(r) for r in rows]
+        return out + struct.pack('>H', 1) + b''.join(struct.pack('>I' if psb else '>H', len(p)) for p in packed) + b''.join(packed)
+    return out + struct.pack('>H', 0) + b''.join(rows)
+
+
+def pixel_layer(mode, depth, name, rect, seed, compressions, psb, alpha=True, unicode=None, mask=None, flags=0, opacity=255):
+    """A layer of colour (and transparency) over rect, with what it must read as on the canvas: RGBA at the depth's range, transparent
+    black where it doesn't reach"""
+    top, left, bottom, right = rect
+    width, height = right - left, bottom - top
+    colours = {'rgb': 3, 'grey': 1, 'cmyk': 4, 'lab': 3}[mode]
+    planes = layer_planes(colours + (1 if alpha else 0), depth, seed, width, height)
+    ids = ([-1] if alpha else []) + list(range(colours))
+    stored = ([planes[colours]] if alpha else []) + planes[:colours]
+    channels = [(ident, channel_data(plane, depth, compressions[i % len(compressions)], psb)) for i, (ident, plane) in enumerate(zip(ids, stored))]
+    if mask is not None:
+        mask_plane = layer_planes(1, 8, seed + 1, mask[3] - mask[1], mask[2] - mask[0])[0]
+        channels.append((-2, channel_data(mask_plane, 8, 1, psb)))
+    maximum = 1.0 if depth == 32 else (255 if depth == 8 else 65535)
+    if mode == 'cmyk':
+        rgb = [(planes[i] * planes[3] + maximum // 2) // maximum for i in range(3)]
+    elif mode == 'lab':
+        converted = lab_to_srgb(planes[0] * 100.0 / maximum, planes[1] * 255.0 / maximum - 128, planes[2] * 255.0 / maximum - 128)
+        rgb = [np.floor(c * maximum + 0.5).astype(np.int64) for c in converted]
+    elif mode == 'grey':
+        rgb = [planes[0]] * 3
+    else:
+        rgb = planes[:3]
+    dtype = np.float32 if depth == 32 else np.int64
+    canvas = np.zeros((H, W, 4), dtype=dtype)
+    a = planes[colours] if alpha else np.full((height, width), maximum, dtype=dtype)
+    ys, xs = max(top, 0), max(left, 0)
+    ye, xe = min(bottom, H), min(right, W)
+    if ye > ys and xe > xs:
+        for c in range(3):
+            canvas[ys:ye, xs:xe, c] = rgb[c][ys - top:ye - top, xs - left:xe - left]
+        canvas[ys:ye, xs:xe, 3] = a[ys - top:ye - top, xs - left:xe - left]
+    return (layer_record(name, rect, channels, psb, unicode=unicode, mask=mask, flags=flags, opacity=opacity), [c for _, c in channels]), canvas
+
+
+def group_layer(name, section, psb):
+    return (layer_record(name, (0, 0, 0, 0), [(ident, struct.pack('>H', 0)) for ident in (-1, 0, 1, 2)], psb, section=section), [struct.pack('>H', 0)] * 4), None
+
+
+LAYER_FIXTURES = {}
+
+
+def save_layered(name, data, depth, entries, oiio_layers=True, tolerance=0):
+    """entries: [(name, canvas or None for a group, visible)] bottom first, as the records are; with a tolerance each layer's canvas is
+    written beside the document as a reference to be within it of, rather than a CRC-32"""
+    path = os.path.join(OUT, name)
+    with open(path, 'wb') as f:
+        f.write(data)
+    dtype = np.float32 if depth == 32 else ('<u2' if depth == 16 else np.uint8)
+    layers = []
+    for index, (layer_name, canvas, visible) in enumerate(entries):
+        entry = {'name': layer_name, 'group': canvas is None, 'visible': visible}
+        if canvas is not None and tolerance:
+            entry['ref'] = f'{name}.{index}.ref'
+            entry['tolerance'] = tolerance
+            with open(os.path.join(OUT, entry['ref']), 'wb') as f:
+                f.write(np.ascontiguousarray(canvas).astype(dtype).tobytes())
+        elif canvas is not None:
+            entry['crc'] = zlib.crc32(np.ascontiguousarray(canvas).astype(dtype).tobytes()) & 0xFFFFFFFF
+        layers.append(entry)
+    if oiio_layers:
+        check_oiio_layers(path, depth, [canvas for _, canvas, _ in entries])
+    LAYER_FIXTURES[name] = {'depth': depth, 'layers': layers}
+
+
+def check_oiio_layers(path, depth, canvases):
+    """OpenImageIO gives the composite as subimage 0 and each layer record after it, bottom first, a group's empty, at the layer's own
+    data window: each must hold the colours and transparency written where the layer reaches the canvas"""
+    config = oiio.ImageSpec()
+    config.attribute('oiio:UnassociatedAlpha', 1)
+    inp = oiio.ImageInput.open(path, config)
+    if not inp:
+        raise RuntimeError(f'{path}: OpenImageIO can\'t open it: {oiio.geterror()}')
+    maximum = 1.0 if depth == 32 else (65535.0 if depth == 16 else 255.0)
+    for index, canvas in enumerate(canvases):
+        if not inp.seek_subimage(index + 1, 0):
+            raise RuntimeError(f'{path}: OpenImageIO has no subimage {index + 1}')
+        spec = inp.spec()
+        if canvas is None:
+            if spec.width * spec.height != 0:
+                raise RuntimeError(f'{path}: OpenImageIO gives group {index} pixels')
+            continue
+        px = inp.read_image(index + 1, 0, 0, spec.nchannels, 'float')
+        if spec.nchannels != 4:
+            px = np.concatenate([px[..., :1].repeat(3, axis=-1) if spec.nchannels < 3 else px[..., :3], np.ones(px.shape[:2] + (1,))], axis=-1)
+        mine = canvas.astype(np.float64) / maximum
+        for y in range(spec.height):
+            for x in range(spec.width):
+                cy, cx = y + spec.y, x + spec.x
+                if 0 <= cy < H and 0 <= cx < W:
+                    theirs = px[y, x]
+                    want = mine[cy, cx]
+                    if not np.allclose(theirs, want, atol=1e-6):
+                        raise RuntimeError(f'{path}: OpenImageIO reads layer {index} at {cx},{cy} as {theirs}, not {want}')
+    inp.close()
+
+
+def main_layers():
+    # RGB 8-bit, bottom first: a background, a group holding a layer that runs off the canvas with a layer mask, a hidden layer named in
+    # Unicode, and a second layer of the first's name; channels raw, PackBits, ZIP and ZIP with prediction
+    for psb in (False, True):
+        back, back_canvas = pixel_layer('rgb', 8, 'Background', (0, 0, H, W), 200, (1,), psb, alpha=False)
+        end, _ = group_layer('</Layer group>', 3, psb)
+        paint, paint_canvas = pixel_layer('rgb', 8, 'Paint', (2, -3, 10, 15), 201, (2, 3, 0, 1), psb, mask=(3, 0, 8, 9))
+        folder, _ = group_layer('Folder', 1, psb)
+        hidden, hidden_canvas = pixel_layer('rgb', 8, 'Unicode', (5, 6, 12, 22), 202, (0,), psb, unicode='Ünïcödé 名前', flags=2, opacity=128)
+        again, again_canvas = pixel_layer('rgb', 8, 'Paint', (-2, 20, 4, 30), 203, (1,), psb)
+        composite = samples(3, 8, 210)
+        save_layered('layers_rgb8.psb' if psb else 'layers_rgb8.psd', layered('rgb', 8, composite, [back, end, paint, folder, hidden, again], psb=psb), 8,
+                     [('Background', back_canvas, True), ('</Layer group>', None, True), ('Paint', paint_canvas, True), ('Folder', None, True),
+                      ('Ünïcödé 名前', hidden_canvas, False), ('Paint', again_canvas, True)])
+
+    # 16 and 32-bit, their layers in an Lr16 or Lr32 block, ZIP with prediction, PackBits and raw; plain ZIP apart, as OpenImageIO 3.1
+    # leaves a layer's plain ZIP samples in their stored byte order, those without transparency; grey, CMYK and Lab, which OpenImageIO 3.1
+    # doesn't read (it takes a grey
+    # layer as four channels and can crash on it), the grey one without transparency short of the canvas; a document saved without a
+    # composite
+    for depth, block in ((16, 'Lr16'), (32, 'Lr32')):
+        one, one_canvas = pixel_layer('rgb', depth, 'Lower', (1, 1, 12, 20), 220 + depth, (3, 0), False)
+        two, two_canvas = pixel_layer('rgb', depth, 'Upper', (4, 8, 9, 23), 221 + depth, (0, 3) if depth == 32 else (1, 3), False)
+        save_layered(f'layers_rgb{depth}.psd', layered('rgb', depth, samples(3, depth, 230 + depth), [one, two], block=block, compression=0), depth,
+                     [('Lower', one_canvas, True), ('Upper', two_canvas, True)])
+        zipped, zipped_canvas = pixel_layer('rgb', depth, 'Zipped', (0, 0, H, W), 225 + depth, (2,), False, alpha=False)
+        save_layered(f'layers_rgb{depth}_zip.psd', layered('rgb', depth, samples(3, depth, 235 + depth), [zipped], block=block, compression=0), depth,
+                     [('Zipped', zipped_canvas, True)], oiio_layers=False)
+    grey, grey_canvas = pixel_layer('grey', 8, 'Ink', (0, 2, 13, 21), 240, (1, 2), False, alpha=False)
+    save_layered('layers_grey8.psd', layered('grey', 8, samples(1, 8, 241), [grey]), 8, [('Ink', grey_canvas, True)], oiio_layers=False)
+    cmyk, cmyk_canvas = pixel_layer('cmyk', 8, 'Ink', (3, 0, 13, 23), 242, (1, 0, 2), False)
+    save_layered('layers_cmyk8.psd', layered('cmyk', 8, samples(4, 8, 243), [cmyk]), 8, [('Ink', cmyk_canvas, True)], oiio_layers=False)
+    lab, lab_canvas = pixel_layer('lab', 8, 'Ink', (2, 4, 11, 18), 246, (1,), False)
+    save_layered('layers_lab8.psd', layered('lab', 8, samples(3, 8, 247), [lab]), 8, [('Ink', lab_canvas, True)], oiio_layers=False, tolerance=1)
+    only, only_canvas = pixel_layer('rgb', 8, 'Only', (0, 0, 7, 11), 244, (1,), False)
+    save_layered('layers_nocomposite.psd', layered('rgb', 8, samples(3, 8, 245), [only], composite=False), 8, [('Only', only_canvas, True)], oiio_layers=False)
+
+    with open(os.path.join(OUT, 'psd_layers.json'), 'w', newline='\n', encoding='utf-8') as f:
+        json.dump(LAYER_FIXTURES, f, indent=1, sort_keys=True, ensure_ascii=False)
+        f.write('\n')
+    print(len(LAYER_FIXTURES), 'layered fixtures')
+
+
 main()
+main_layers()

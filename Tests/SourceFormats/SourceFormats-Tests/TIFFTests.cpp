@@ -439,6 +439,21 @@ bool TIFF_Test()
         TEST_EXPECT(TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, Image, Error) && Image.Width == FixtureWidth && Image.NumChannels == 4 && Image.Pixels.IsEmpty());
     }
 
+    TEST_SECTION(TEXT("A page by its number among the full-resolution ones, a reduced-resolution one between them passed over, and one past them refused"));
+    {
+        FTestPage Reduced = MakePage(1, 1, 1, 1, { 50 });
+        SetField(Reduced, MakeField(254, { 1 }, TypeLong));
+        const TArray<uint8> Bytes = FTIFFWriter(false).Write({ MakePage(1, 1, 1, 1, { 10 }), Reduced, MakePage(1, 1, 1, 1, { 200 }) });
+
+        FTIFFImage First;
+        FTIFFImage Second;
+        FTIFFImage Third;
+        FString    Error;
+        TEST_EXPECT(TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, First, Error) && First.NumPages == 2 && HasPixel(First, 0, 10, 10, 10, 255));
+        TEST_EXPECT(TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, Second, Error, 1) && Second.NumPages == 2 && HasPixel(Second, 0, 200, 200, 200, 255));
+        TEST_EXPECT(!TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, Third, Error, 2) && Error.Contains(TEXT("2 full-resolution pages")));
+    }
+
     TEST_SECTION(TEXT("Either byte order, MinIsWhite, a missing photometric field, thumbnails before the image, and extra samples past alpha"));
     {
         FTIFFImage Image;

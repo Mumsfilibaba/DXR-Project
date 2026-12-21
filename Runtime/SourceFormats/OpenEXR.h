@@ -225,11 +225,16 @@ struct SOURCEFORMATS_API OpenEXR
     static void Flatten(const FEXRImage& Deep, FEXRImage& OutFlat);
 
     /**
-     * @return Returns the pictures in the file's default view, every part's in order: the first view a part lists, or else the first part's
-     * own. In a multi-view part a channel whose name has the view second to last, such as right.R or diffuse.right.R, belongs to that view,
-     * and one with none to them all. A layer needs R, G, B or Y, named by letter or word in either case
+     * @return Returns the pictures in a view, every part's in order: View, or when it's empty the file's default view, the first view a part
+     * lists, or else the first part's own. A part of another view is left out, and one of none is in every view. In a multi-view part a
+     * channel whose name has the view second to last, such as right.R or diffuse.right.R, belongs to that view, and one with none, such as R
+     * or diffuse.R, to the default view, as OpenEXR names the default view's channels. A layer needs R, G, B or Y, named by letter or word
+     * in either case
      */
-    NODISCARD static TArray<FEXRLayer> FindLayers(const FEXRFile& File);
+    NODISCARD static TArray<FEXRLayer> FindLayers(const FEXRFile& File, const FString& View = FString());
+
+    /** @return Returns the views the file has: those its parts list, and the parts' own, the default first, or none in a file of one view */
+    NODISCARD static TArray<FString> GetViews(const FEXRFile& File);
 
     /**
      * @brief Convert a layer in one level to RGBA floats over the level, as OpenEXR's own RGBA reader does: Y alone becomes grey, Y with RY

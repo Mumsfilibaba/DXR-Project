@@ -17,6 +17,7 @@
 #include <Core/Threading/ScopedLock.h>
 #include <SourceFormats/GIF.h>
 #include <SourceFormats/JPEG.h>
+#include <SourceFormats/PSD.h>
 
 #include "TestCommon/TestMacros.h"
 
@@ -618,6 +619,43 @@ static bool HaveSameMips(const FTextureAssetData& A, const FTextureAssetData& B)
     }
 
     return true;
+}
+
+// A little-endian TIFF of grey pages one row high, one strip each, chained in order
+static TArray<uint8> MakeGreyPages(const TArray<TArray<uint8>>& Rows)
+{
+    TArray<uint8> Bytes = { 'I', 'I', 42, 0 };
+    AppendUInt32(Bytes, 8);
+    for (int32 Page = 0; Page < Rows.Size(); ++Page)
+    {
+        // Seven entries of 12 bytes after their count, the next page's offset, then the row, padded to a word
+        const uint32 Start  = static_cast<uint32>(Bytes.Size());
+        const uint32 Sample = Start + 2 + 7 * 12 + 4;
+        const uint32 Width  = static_cast<uint32>(Rows[Page].Size());
+        const uint16 Tags[7]   = { 256, 257, 258, 262, 273, 277, 279 };
+        const uint32 Fields[7] = { Width, 1, 8, 1, Sample, 1, Width };
+        Bytes.Add(7);
+        Bytes.Add(0);
+        for (int32 Entry = 0; Entry < 7; ++Entry)
+        {
+            Bytes.Add(static_cast<uint8>(Tags[Entry]));
+            Bytes.Add(static_cast<uint8>(Tags[Entry] >> 8));
+            Bytes.Add(Tags[Entry] == 273 || Tags[Entry] == 279 ? 4 : 3);
+            Bytes.Add(0);
+            AppendUInt32(Bytes, 1);
+            AppendUInt32(Bytes, Fields[Entry]);
+        }
+
+        const uint32 Padded = (Width + 3) & ~3u;
+        AppendUInt32(Bytes, Page + 1 < Rows.Size() ? Sample + Padded : 0);
+        Bytes.Append(Rows[Page]);
+        for (uint32 Pad = Width; Pad < Padded; ++Pad)
+        {
+            Bytes.Add(0);
+        }
+    }
+
+    return Bytes;
 }
 
 static bool ReadTextureAsset(const FString& DiskPath, FTextureAssetData& OutTexture, FAssetMetadata& OutMetadata, TArray<uint8>& OutThumbnail)
@@ -1777,6 +1815,242 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         TEST_EXPECT(Read.AlphaCutoff == 0.3125f && Read.AlphaCutoffChannel == 1 && Read.bAlphaCutoffWhenClean);
         TEST_EXPECT(!FTextureAssetFactory::ReadSettings(MakeSettings(TEXT("AlphaCutoff"), FJsonValue(1.5f)), ETextureUsage::Color, false, Read, Error) && Error.Contains(TEXT("AlphaCutoff")));
         TEST_EXPECT(!FTextureAssetFactory::ReadSettings(MakeSettings(TEXT("AlphaCutoffChannel"), FJsonValue(4)), ETextureUsage::Color, false, Read, Error) && Error.Contains(TEXT("AlphaCutoffChannel")));
+
+        // The image a file of several gives and what's changed of it, each written only when it isn't the default
+        FTextureImportSettings Picked;
+        Picked.View         = TEXT("right");
+        Picked.Page         = 2;
+        Picked.ArrayLayer   = 5;
+        Picked.SourceAlpha  = ETextureSourceAlpha::Premultiplied;
+        Picked.bIgnoreAlpha = true;
+        Picked.bFlipGreen   = true;
+        TEST_EXPECT(FTextureAssetFactory::ReadSettings(FTextureAssetFactory::WriteSettings(Picked), ETextureUsage::Color, false, Read, Error) && Read.View == TEXT("right") && Read.Page == 2 &&
+                    Read.ArrayLayer == 5 && Read.SourceAlpha == ETextureSourceAlpha::Premultiplied && Read.bIgnoreAlpha && Read.bFlipGreen);
+        const FJsonValue Defaults = FTextureAssetFactory::WriteSettings(FTextureImportSettings());
+        TEST_EXPECT(!Defaults.Find(TEXT("View")) && !Defaults.Find(TEXT("Page")) && !Defaults.Find(TEXT("ArrayLayer")) && !Defaults.Find(TEXT("SourceAlpha")) && !Defaults.Find(TEXT("IgnoreAlpha")));
+        TEST_EXPECT(!FTextureAssetFactory::ReadSettings(MakeSettings(TEXT("SourceAlpha"), FJsonValue(TEXT("Halfway"))), ETextureUsage::Color, false, Read, Error) && Error.Contains(TEXT("SourceAlpha")));
+        TEST_EXPECT(!FTextureAssetFactory::ReadSettings(MakeSettings(TEXT("ArrayLayer"), FJsonValue(-2)), ETextureUsage::Color, false, Read, Error) && Error.Contains(TEXT("ArrayLayer")));
+        TEST_EXPECT(!FTextureAssetFactory::ReadSettings(MakeSettings(TEXT("Page"), FJsonValue(-1)), ETextureUsage::Color, false, Read, Error) && Error.Contains(TEXT("Page")));
+
+        // The first layer asked for by name is kept apart from no layer asked for, as it picks a cube map's face
+        FTextureImportSettings FirstLayer;
+        FirstLayer.ArrayLayer = 0;
+        TEST_EXPECT(FTextureAssetFactory::ReadSettings(FTextureAssetFactory::WriteSettings(FirstLayer), ETextureUsage::Color, false, Read, Error) && Read.ArrayLayer == 0);
+    }
+
+    TEST_SECTION(TEXT("Ignore alpha makes an image of alpha opaque, flip green turns its green over, and colour the settings say is premultiplied is divided by its alpha (3.26d)"));
+    {
+        FTextureAssetFactory Factory;
+        const TArray<uint8>  Pixels = { 200, 100, 50, 128, 10, 20, 30, 255, 64, 32, 16, 0, 255, 255, 255, 64 };
+        TEST_EXPECT(WritePng(Sources + TEXT("/Painted.png"), 2, 2, Pixels));
+        const auto Build = [&](const CHAR_T* Name, const FJsonValue& Value, FTextureAssetData& OutTexture)
+        {
+            FJsonValue Settings = MakeSettings(TEXT("Compress"), FJsonValue(false));
+            Settings.AddMember(TEXT("GenerateMips"), FJsonValue(false));
+            Settings.AddMember(Name, FJsonValue(Value));
+            return BuildOne(Factory, Sources + TEXT("/Painted.png"), Settings, OutTexture) && OutTexture.Format == ETextureFormat::R8G8B8A8_UNorm && OutTexture.Mips.Size() == 1;
+        };
+
+        FTextureAssetData Plain;
+        FTextureAssetData Opaque;
+        FTextureAssetData Flipped;
+        FTextureAssetData Divided;
+        FTextureAssetData Straight;
+        TEST_EXPECT(Build(TEXT("SourceAlpha"), FJsonValue(TEXT("Source")), Plain) && HasBytes(Plain.Mips[0], Pixels, 0));
+        TEST_EXPECT(Build(TEXT("IgnoreAlpha"), FJsonValue(true), Opaque) && Build(TEXT("FlipGreen"), FJsonValue(true), Flipped) && Build(TEXT("SourceAlpha"), FJsonValue(TEXT("Premultiplied")), Divided));
+        TEST_EXPECT(Build(TEXT("SourceAlpha"), FJsonValue(TEXT("Straight")), Straight) && HasBytes(Straight.Mips[0], Pixels, 0));
+        for (int32 Texel = 0; Texel < 4 && Opaque.Mips.Size() == 1 && Flipped.Mips.Size() == 1 && Divided.Mips.Size() == 1; ++Texel)
+        {
+            const uint8* Source = &Pixels[Texel * 4];
+            const uint8* Solid  = &Opaque.Mips[0].Data[Texel * 4];
+            const uint8* Turned = &Flipped.Mips[0].Data[Texel * 4];
+            const uint8* Shared = &Divided.Mips[0].Data[Texel * 4];
+            TEST_EXPECT(Solid[0] == Source[0] && Solid[1] == Source[1] && Solid[2] == Source[2] && Solid[3] == 255);
+            TEST_EXPECT(Turned[0] == Source[0] && Turned[1] == 255 - Source[1] && Turned[2] == Source[2] && Turned[3] == Source[3]);
+
+            // Divided in linear light, as sRGB colour is premultiplied in it; colour of no alpha stays as it is
+            for (int32 Channel = 0; Channel < 3; ++Channel)
+            {
+                const float Alpha = Source[3] / 255.0f;
+                const float Value = Source[Channel] / 255.0f;
+                const float Light = Math::Min((Value <= 0.04045f ? Value / 12.92f : Math::Pow((Value + 0.055f) / 1.055f, 2.4f)) / Math::Max(Alpha, 1.0e-6f), 1.0f);
+                const float Want  = Alpha > 0.0f ? (Light <= 0.0031308f ? Light * 12.92f : 1.055f * Math::Pow(Light, 1.0f / 2.4f) - 0.055f) * 255.0f : Source[Channel];
+                TEST_EXPECT(Math::Abs(Shared[Channel] - Want) <= 1.0f && Shared[3] == Source[3]);
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("An OpenEXR's colour, which OpenEXR premultiplies, is divided by its alpha unless the settings say it's straight (3.26d)"));
+    {
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Divided;
+        FTextureAssetData    Straight;
+        const FString        Source = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/EXR/rgba_float_none.exr");
+        FJsonValue           Settings = MakeSettings(TEXT("Compress"), FJsonValue(false));
+        Settings.AddMember(TEXT("GenerateMips"), FJsonValue(false));
+        TEST_EXPECT(BuildOne(Factory, Source, Settings, Divided));
+        Settings.AddMember(TEXT("SourceAlpha"), FJsonValue(TEXT("Straight")));
+        TEST_EXPECT(BuildOne(Factory, Source, Settings, Straight));
+        int32 NumPartial = 0;
+        bool  bKept      = Divided.Format == ETextureFormat::R16G16B16A16_Float && Straight.Format == Divided.Format && Divided.Mips.Size() == 1 && Straight.Mips.Size() == 1;
+        for (int64 Texel = 0; bKept && Texel * 8 < Divided.Mips[0].Data.Size(); ++Texel)
+        {
+            FFloat16 Values[2][4];
+            Memory::Memcpy(Values[0], &Divided.Mips[0].Data[Texel * 8], 8);
+            Memory::Memcpy(Values[1], &Straight.Mips[0].Data[Texel * 8], 8);
+            const float Alpha = Values[1][3].GetFloat();
+            for (int32 Channel = 0; Channel < 3 && Alpha > 0.05f && Alpha < 0.95f; ++Channel)
+            {
+                const float Stored = Values[1][Channel].GetFloat();
+                bKept = Math::Abs(Values[0][Channel].GetFloat() * Alpha - Stored) <= 2.0e-3f * Math::Max(1.0f, Math::Abs(Stored));
+            }
+
+            NumPartial += Alpha > 0.05f && Alpha < 0.95f ? 1 : 0;
+        }
+
+        TEST_EXPECT(bKept && NumPartial > 0);
+
+        // Floats have their alpha made 1 and their green turned over as bytes do
+        FTextureAssetData Changed;
+        Settings.AddMember(TEXT("IgnoreAlpha"), FJsonValue(true));
+        Settings.AddMember(TEXT("FlipGreen"), FJsonValue(true));
+        TEST_EXPECT(BuildOne(Factory, Source, Settings, Changed) && Changed.Format == Straight.Format && Changed.Mips.Size() == 1 && Changed.Mips[0].Data.Size() == Straight.Mips[0].Data.Size());
+        bool bChanged = Changed.Mips.Size() == 1 && Straight.Mips.Size() == 1;
+        for (int64 Texel = 0; bChanged && Texel * 8 < Changed.Mips[0].Data.Size(); ++Texel)
+        {
+            FFloat16 Values[2][4];
+            Memory::Memcpy(Values[0], &Straight.Mips[0].Data[Texel * 8], 8);
+            Memory::Memcpy(Values[1], &Changed.Mips[0].Data[Texel * 8], 8);
+            bChanged = Values[1][0].GetFloat() == Values[0][0].GetFloat() && Math::Abs(Values[1][1].GetFloat() - (1.0f - Values[0][1].GetFloat())) <= 2.0e-3f && Values[1][3].GetFloat() == 1.0f;
+        }
+
+        TEST_EXPECT(bChanged);
+    }
+
+    TEST_SECTION(TEXT("A DDS array's layer as ArrayLayer picks it, its first said of without the setting, a cube map's face only when asked for, and a layer past them refused (3.26d)"));
+    {
+        FTextureAssetFactory Factory;
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Array.dds"), MakeDDS(28, 1, 1, 1, false, 2, { 1, 2, 3, 255, 4, 5, 6, 255 })));
+        TArray<uint8> Faces;
+        for (uint8 Face = 0; Face < 6; ++Face)
+        {
+            Faces.Append({ static_cast<uint8>(Face * 10), 0, 0, 255 });
+        }
+
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Cube.dds"), MakeDDS(28, 1, 1, 1, true, 1, Faces)));
+        const auto FirstTexelIs = [](const TArray<FTextureMip>& Mips, const TArray<uint8>& Texel)
+        {
+            return Mips.Size() > 0 && Mips[0].Data.Size() >= 4 && Memory::Memcmp(Mips[0].Data.Data(), Texel.Data(), 4) == 0;
+        };
+
+        const auto WithLayer = [](int32 Layer)
+        {
+            FJsonValue Settings = MakeSettings(TEXT("Compress"), FJsonValue(false));
+            Settings.AddMember(TEXT("ArrayLayer"), FJsonValue(Layer));
+            return Settings;
+        };
+
+        FTextureAssetData First;
+        FTextureAssetData Second;
+        FTextureAssetData Face;
+        FTextureAssetData Missing;
+        FString           Error;
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Array.dds"), MakeSettings(TEXT("Compress"), FJsonValue(false)), First) && HasBytes(First.Mips[0], { 1, 2, 3, 255 }, 0));
+        TEST_EXPECT(HasWarning(BuildWarnings(Factory, Sources + TEXT("/Array.dds"), FJsonValue()), TEXT("an array of 2 textures"), TEXT("no ArrayLayer setting")));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Array.dds"), WithLayer(1), Second) && HasBytes(Second.Mips[0], { 4, 5, 6, 255 }, 0));
+        TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Array.dds"), WithLayer(2), Missing, &Error) && Error.Contains(TEXT("no layer 2")));
+        TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Cube.dds"), FJsonValue(), Missing, &Error) && Error.Contains(TEXT("imports as an environment")));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Cube.dds"), WithLayer(3), Face) && HasBytes(Face.Mips[0], { 30, 0, 0, 255 }, 0));
+
+        // The settings overrule a header's alpha mode either way, colour divided once
+        const TArray<uint8> Stored = { 128, 64, 0, 128, 0, 0, 0, 0, 255, 255, 255, 255, 10, 20, 30, 40 };
+        FTextureAssetData   Kept;
+        FTextureAssetData   Divided;
+        FJsonValue          Straight = MakeSettings(TEXT("Compress"), FJsonValue(false));
+        FJsonValue          Shared   = MakeSettings(TEXT("Compress"), FJsonValue(false));
+        Straight.AddMember(TEXT("SourceAlpha"), FJsonValue(TEXT("Straight")));
+        Shared.AddMember(TEXT("SourceAlpha"), FJsonValue(TEXT("Premultiplied")));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/SaysPremultiplied.dds"), MakeDDS(28, 2, 2, 1, false, 1, Stored, 2)) && WriteBytes(Sources + TEXT("/SaysStraight.dds"), MakeDDS(28, 2, 2, 1, false, 1, Stored, 1)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/SaysPremultiplied.dds"), Straight, Kept) && HasBytes(Kept.Mips[0], Stored, 0));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/SaysStraight.dds"), Shared, Divided) && Divided.Mips[0].Data[0] == 255 && Divided.Mips[0].Data[1] == 128 && Divided.Mips[0].Data[12] == 64 && Divided.Mips[0].Data[15] == 40);
+
+        // Blocks are kept only as the file has them: another layer, alpha ignored or green turned over is decoded and compressed again
+        TSharedPtr<FTestBlockCompressor> Compressor = MakeSharedPtr<FTestBlockCompressor>();
+        FTextureAssetFactory             Compressing(Compressor);
+        TArray<uint8>                    Layers;
+        for (int32 Block = 0; Block < 6; ++Block)
+        {
+            // Each layer's whole chain, three blocks of red and then three of blue
+            Layers.Append(Block < 3 ? TArray<uint8>{ 0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0 } : TArray<uint8>{ 0x1F, 0x00, 0x1F, 0x00, 0, 0, 0, 0 });
+        }
+
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Blocks.dds"), MakeDDS(71, 4, 4, 3, false, 2, Layers)));
+        FTextureAssetData Built;
+        FJsonValue        Ignored = MakeSettings(TEXT("IgnoreAlpha"), FJsonValue(true));
+        FJsonValue        Turned  = MakeSettings(TEXT("FlipGreen"), FJsonValue(true));
+        TEST_EXPECT(BuildOne(Compressing, Sources + TEXT("/Blocks.dds"), FJsonValue(), Built) && Built.Format == ETextureFormat::BC1_UNorm && HasBytes(Built.Mips[0], Layers, 0) && Compressor->Calls.IsEmpty());
+        TEST_EXPECT(BuildOne(Compressing, Sources + TEXT("/Blocks.dds"), MakeSettings(TEXT("ArrayLayer"), FJsonValue(1)), Built) && Compressor->Calls.Size() == 1 && Compressor->LastMips.Size() > 0);
+        TEST_EXPECT(FirstTexelIs(Compressor->LastMips, { 0, 0, 255, 255 }));
+        TEST_EXPECT(BuildOne(Compressing, Sources + TEXT("/Blocks.dds"), Ignored, Built) && Compressor->Calls.Size() == 2);
+        TEST_EXPECT(BuildOne(Compressing, Sources + TEXT("/Blocks.dds"), Turned, Built) && Compressor->Calls.Size() == 3 && FirstTexelIs(Compressor->LastMips, { 255, 255, 0, 255 }));
+    }
+
+    TEST_SECTION(TEXT("A TIFF's page and an OpenEXR's view as the settings pick them, the first page and default view said of without them (3.26d)"));
+    {
+        FTextureAssetFactory Factory;
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Pages.tif"), MakeGreyPages({ { 10 }, { 200, 100 } })));
+        FTextureAssetData First;
+        FTextureAssetData Second;
+        FTextureAssetData Missing;
+        FString           Error;
+        FJsonValue        Settings = MakeSettings(TEXT("Compress"), FJsonValue(false));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Pages.tif"), Settings, First) && First.Mips.Size() > 0 && First.Mips[0].Data[0] == 10);
+        TEST_EXPECT(HasWarning(BuildWarnings(Factory, Sources + TEXT("/Pages.tif"), FJsonValue()), TEXT("has 2 pages"), TEXT("no Page setting")));
+        Settings.AddMember(TEXT("Page"), FJsonValue(1));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Pages.tif"), Settings, Second) && Second.Mips.Size() > 0 && Second.Mips[0].Width == 2 && Second.Mips[0].Data[0] == 200);
+        TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Pages.tif"), MakeSettings(TEXT("Page"), FJsonValue(2)), Missing, &Error) && Error.Contains(TEXT("no page 2")));
+
+        // The page's own size, not the first's, is what the import measures: past the import cap, it's said to be shrunk
+        TArray<uint8> Wide;
+        Wide.Reset(16385, uint8(7));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/WidePage.tif"), MakeGreyPages({ { 10 }, Wide })));
+        TEST_EXPECT(HasWarning(BuildWarnings(Factory, Sources + TEXT("/WidePage.tif"), MakeSettings(TEXT("Page"), FJsonValue(1))), TEXT("16385x1"), TEXT("shrunk to fit")));
+
+        // multipart_views: the right view is its own part, picture 1, beside the left's 0
+        const FString     Views = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/EXR/multipart_views.exr");
+        FTextureAssetData Left;
+        FTextureAssetData Right;
+        TEST_EXPECT(BuildOne(Factory, Views, MakeSettings(TEXT("Compress"), FJsonValue(false)), Left) && BuildOne(Factory, Views, MakeSettings(TEXT("View"), FJsonValue(TEXT("right"))), Right));
+        TEST_EXPECT(!HaveSameMips(Left, Right) && HasWarning(BuildWarnings(Factory, Views, FJsonValue()), TEXT("has 2 views"), TEXT("'left'")));
+        TEST_EXPECT(!BuildOne(Factory, Views, MakeSettings(TEXT("View"), FJsonValue(TEXT("middle"))), Missing, &Error) && Error.Contains(TEXT("no view named 'middle'")));
+    }
+
+    TEST_SECTION(TEXT("A Photoshop document's layer as the Layer setting names it, with its transparency, from a document without a composite too, and a name none has refused (3.26d)"));
+    {
+        FTextureAssetFactory Factory;
+        const FString        Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/PSD/");
+        FTextureAssetData    Composite;
+        FTextureAssetData    Layer;
+        FTextureAssetData    Missing;
+        FString              Error;
+        FJsonValue           Settings = MakeSettings(TEXT("Compress"), FJsonValue(false));
+        Settings.AddMember(TEXT("GenerateMips"), FJsonValue(false));
+        TEST_EXPECT(BuildOne(Factory, Fixtures + TEXT("layers_rgb8.psd"), Settings, Composite) && Composite.Format == ETextureFormat::R8G8B8A8_UNorm);
+
+        // Paint runs off the canvas, so its transparency is kept; the reader's own pixels, as the RGBA texture keeps them
+        FPSDImage               Expected;
+        TArray64<uint8>         Bytes;
+        TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Fixtures + TEXT("layers_rgb8.psd"));
+        TEST_EXPECT(Handle && File::ReadFile(Handle.Get(), Bytes) && PSD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, Expected, Error, FString(TEXT("Paint"))));
+        Settings.AddMember(TEXT("Layer"), FJsonValue(TEXT("Paint")));
+        TEST_EXPECT(BuildOne(Factory, Fixtures + TEXT("layers_rgb8.psd"), Settings, Layer) && Layer.Mips.Size() == 1 && Layer.Mips[0].Data.Size() == Expected.Pixels.Size());
+        TEST_EXPECT(Layer.Mips.Size() == 1 && Memory::Memcmp(Layer.Mips[0].Data.Data(), Expected.Pixels.Data(), Expected.Pixels.Size()) == 0 && !HaveSameMips(Layer, Composite));
+        TEST_EXPECT(HasWarning(BuildWarnings(Factory, Fixtures + TEXT("layers_rgb8.psd"), MakeSettings(TEXT("Layer"), FJsonValue(TEXT("Paint")))), TEXT("2 layers named 'Paint'"), TEXT("topmost")));
+        TEST_EXPECT(!BuildOne(Factory, Fixtures + TEXT("layers_rgb8.psd"), MakeSettings(TEXT("Layer"), FJsonValue(TEXT("Smoke"))), Missing, &Error) && Error.Contains(TEXT("The layer 'Smoke'")) && Error.Contains(TEXT("only 'Background'")));
+
+        FTextureAssetData Only;
+        TEST_EXPECT(!BuildOne(Factory, Fixtures + TEXT("layers_nocomposite.psd"), FJsonValue(), Missing, &Error) && Error.Contains(TEXT("Maximize Compatibility")));
+        TEST_EXPECT(BuildOne(Factory, Fixtures + TEXT("layers_nocomposite.psd"), MakeSettings(TEXT("Layer"), FJsonValue(TEXT("Only"))), Only));
     }
 
     TEST_SECTION(TEXT("Settings that aren't valid fail the import, naming the source"));

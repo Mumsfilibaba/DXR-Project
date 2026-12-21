@@ -21,9 +21,9 @@ static bool ReadPSDFixture(const FString& Name, TArray64<uint8>& OutBytes)
     return Handle && File::ReadFile(Handle.Get(), OutBytes);
 }
 
-static bool ReadPSD(const TArray64<uint8>& Bytes, FPSDImage& OutImage, FString& OutError, bool bDecode = true)
+static bool ReadPSD(const TArray64<uint8>& Bytes, FPSDImage& OutImage, FString& OutError, bool bDecode = true, int32 LayerIndex = -1)
 {
-    return PSD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), bDecode, OutImage, OutError);
+    return PSD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), bDecode, OutImage, OutError, LayerIndex);
 }
 
 // The decode as write_psd_fixtures.py takes its bytes: RGBA bytes, 16-bit samples or floats, little-endian as they're held
@@ -177,6 +177,128 @@ bool PSD_Test()
         Wide[20] = 0x75;
         Wide[21] = 0x31;
         TEST_EXPECT(RefusesWith(Wide, TEXT("30000")) && !RefusesWith(MakePSD(1, 3, 8, 3, {}, { 0, 0, 1, 2, 3, 4, 5, 6 }), TEXT("")));
+    }
+
+    TEST_SECTION(TEXT("Every layered fixture's records, groups and hidden layers among them, and each layer on the canvas as written: raw, PackBits, ZIP with and without prediction, a layer mask left out, Lr16 and Lr32 blocks, PSB, grey, CMYK and Lab"));
+    {
+        FJsonValue Fixtures;
+        TEST_EXPECT(Json::LoadFromFile(GetPSDFixturePath(TEXT("psd_layers.json")), Fixtures) && Fixtures.NumMembers() == 10);
+        for (int32 Index = 0; Index < Fixtures.NumMembers(); ++Index)
+        {
+            const FString&    Name   = Fixtures.GetMemberName(Index);
+            const FJsonValue* Layers = Fixtures.GetMemberValue(Index).Find(TEXT("layers"));
+
+            // The header pass for its first pixel layer, as one without a composite can only be read for a layer, lists the records, bottom first
+            int32 First = 0;
+            while (Layers && First < Layers->Num() && (*Layers)[First].Find(TEXT("group"))->GetBoolOr(false))
+            {
+                ++First;
+            }
+
+            TArray64<uint8> Bytes;
+            FPSDImage       Header;
+            FString         Error;
+            bool bMatches = Layers && ReadPSDFixture(Name, Bytes) && ReadPSD(Bytes, Header, Error, false, First) && Header.Layers.Size() == Layers->Num();
+            if (!bMatches)
+            {
+                LOG_ERROR("'%s' lists %d layers rather than %d: %s", *Name, Header.Layers.Size(), Layers ? Layers->Num() : -1, *Error);
+            }
+            for (int32 Layer = 0; bMatches && Layer < Layers->Num(); ++Layer)
+            {
+                const FJsonValue& Expect = (*Layers)[Layer];
+                const FPSDLayer&  Record = Header.Layers[Layer];
+                bMatches = Record.Name == Expect.Find(TEXT("name"))->GetStringOr(TEXT("")) && Record.bGroup == Expect.Find(TEXT("group"))->GetBoolOr(false)
+                    && Record.bVisible == Expect.Find(TEXT("visible"))->GetBoolOr(true);
+                if (!bMatches)
+                {
+                    LOG_ERROR("'%s' layer %d reads as '%s', group %d, visible %d", *Name, Layer, *Record.Name, Record.bGroup, Record.bVisible);
+                }
+
+                // A group has no pixels; a layer reads as its canvas
+                FPSDImage Image;
+                if (bMatches && Record.bGroup)
+                {
+                    bMatches = !ReadPSD(Bytes, Image, Error, true, Layer) && Error.Contains(TEXT("group"));
+                }
+                else if (bMatches)
+                {
+                    uint64 Size = 0;
+                    bMatches = ReadPSD(Bytes, Image, Error, true, Layer) && Image.Width == Header.Width && Image.Height == Header.Height && Image.Warnings.IsEmpty()
+                        && Image.Layers.Size() == Header.Layers.Size();
+                    const uint8*      Decoded   = bMatches ? GetDecodeBytes(Image, Size) : nullptr;
+                    const FJsonValue* Reference = Expect.Find(TEXT("ref"));
+                    if (bMatches && Reference)
+                    {
+                        // Lab, 8-bit, within the tolerance of the script's own conversion, transparent black beyond the layer
+                        TArray64<uint8> Bytes8;
+                        const int64     Tolerance = Expect.Find(TEXT("tolerance"))->GetInt64Or(0);
+                        bMatches = ReadPSDFixture(Reference->GetStringOr(TEXT("")), Bytes8) && uint64(Bytes8.Size()) == Size;
+                        for (uint64 Sample = 0; bMatches && Sample < Size; ++Sample)
+                        {
+                            bMatches = Math::Abs(int64(Decoded[Sample]) - int64(Bytes8[Sample])) <= Tolerance;
+                        }
+                    }
+                    else
+                    {
+                        bMatches = bMatches && CRC32::Generate(Decoded, Size) == static_cast<uint32>(Expect.Find(TEXT("crc"))->GetInt64Or(-1));
+                    }
+                    if (!bMatches)
+                    {
+                        LOG_ERROR("'%s' layer %d ('%s') doesn't read as written: %s", *Name, Layer, *Record.Name, *Error);
+                    }
+                }
+            }
+
+            TEST_EXPECT(bMatches);
+        }
+    }
+
+    TEST_SECTION(TEXT("A layer's channels and transparency in the header pass, the composite still read beside layers, and a layer read from a document without a composite"));
+    {
+        TArray64<uint8> Bytes;
+        FPSDImage       Image;
+        FString         Error;
+
+        // layers_rgb8: a background without transparency over the whole canvas, Paint with it, and the composite, read as before
+        TEST_EXPECT(ReadPSDFixture(TEXT("layers_rgb8.psd"), Bytes) && ReadPSD(Bytes, Image, Error, false, 0) && Image.NumChannels == 3 && !Image.bTransparent);
+        TEST_EXPECT(ReadPSD(Bytes, Image, Error, false, 2) && Image.NumChannels == 4 && Image.bTransparent && Image.Layers[2].bTransparent);
+        TEST_EXPECT(ReadPSD(Bytes, Image, Error) && Image.NumChannels == 3 && Image.Pixels.Size() == int64(Image.Width) * Image.Height * 4 && Image.Layers.Size() == 6);
+        TEST_EXPECT(Image.Layers[2].Left == -3 && Image.Layers[2].Top == 2 && Image.Layers[2].Right == 15 && Image.Layers[2].Bottom == 10 && Image.Layers[4].Opacity == 128);
+
+        // A grey layer is grey, transparent where it doesn't reach though it has no transparency channel; a layer past the last is refused
+        TEST_EXPECT(ReadPSDFixture(TEXT("layers_grey8.psd"), Bytes) && ReadPSD(Bytes, Image, Error, false, 0) && Image.NumChannels == 2 && Image.bTransparent);
+        TEST_EXPECT(Image.Layers.Size() == 1 && !Image.Layers[0].bTransparent);
+        TEST_EXPECT(!ReadPSD(Bytes, Image, Error, true, 1) && Error.Contains(TEXT("no layer 1")));
+
+        // A negative layer count, marking the composite's transparency, still counts its records
+        TEST_EXPECT(ReadPSDFixture(TEXT("rgba8_c1.psd"), Bytes) && ReadPSD(Bytes, Image, Error, false) && Image.LayerCount == -1 && Image.Layers.Size() == 1);
+
+        // Without a composite only a layer can be read
+        TEST_EXPECT(ReadPSDFixture(TEXT("layers_nocomposite.psd"), Bytes) && !ReadPSD(Bytes, Image, Error) && Error.Contains(TEXT("Maximize Compatibility")));
+        TEST_EXPECT(ReadPSD(Bytes, Image, Error, true, 0) && !Image.Pixels.IsEmpty());
+        TEST_EXPECT(PSD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, Image, Error, FString(TEXT("Only"))) && !Image.Pixels.IsEmpty());
+    }
+
+    TEST_SECTION(TEXT("A layer picked by its name: the topmost of several, said of, a group's name passed over, a name none has refused listing them, and an empty one the composite"));
+    {
+        TArray64<uint8> Bytes;
+        FPSDImage       ByName;
+        FPSDImage       ByIndex;
+        FString         Error;
+        const auto Named = [&](const CHAR_T* Name, FPSDImage& OutImage)
+        {
+            return PSD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, OutImage, Error, FString(Name));
+        };
+
+        // layers_rgb8: Paint at 2 and again at 5, the topmost
+        TEST_EXPECT(ReadPSDFixture(TEXT("layers_rgb8.psd"), Bytes) && Named(TEXT("Paint"), ByName) && ReadPSD(Bytes, ByIndex, Error, true, 5));
+        TEST_EXPECT(ByName.Pixels == ByIndex.Pixels && ByName.Warnings.Size() == 1 && ByName.Warnings[0].Contains(TEXT("2 layers named 'Paint'")));
+        TEST_EXPECT(Named(TEXT("Background"), ByName) && ReadPSD(Bytes, ByIndex, Error, true, 0) && ByName.Pixels == ByIndex.Pixels && ByName.Warnings.IsEmpty());
+        TEST_EXPECT(!Named(TEXT("Folder"), ByName) && Error.Contains(TEXT("no layer named 'Folder', only 'Background', 'Paint'")) && !Error.Contains(TEXT("Layer group")));
+        TEST_EXPECT(Named(TEXT(""), ByName) && ReadPSD(Bytes, ByIndex, Error) && ByName.Pixels == ByIndex.Pixels);
+
+        // A document without layers says so
+        TEST_EXPECT(ReadPSDFixture(TEXT("rgb8_c1.psd"), Bytes) && !Named(TEXT("Paint"), ByName) && Error.Contains(TEXT("no layers")));
     }
 
     TEST_END();

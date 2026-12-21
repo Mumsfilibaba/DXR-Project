@@ -292,34 +292,48 @@ static bool ReadShared(const FTIFFFile& File, const TArray<FTIFFField>& Fields, 
     return true;
 }
 
-// The first full-resolution page: a reduced-resolution one, a thumbnail or preview, is passed over
-static bool FindPage(const FTIFFFile& File, uint64 FirstOffset, TArray<FTIFFField>& OutFields, FString& OutError)
+// A full-resolution page by its number among them, and how many there are: a reduced-resolution one, a thumbnail or preview, is passed over
+static bool FindPage(const FTIFFFile& File, uint64 FirstOffset, int32 Wanted, TArray<FTIFFField>& OutFields, int32& OutNumPages, FString& OutError)
 {
-    uint64 Offset = FirstOffset;
+    TArray<FTIFFField> Fields;
+    uint64             Offset = FirstOffset;
+    OutNumPages = 0;
     for (int32 Page = 0; Page < MaxPages && Offset != 0; ++Page)
     {
-        uint64 Next = 0;
-        if (!ReadDirectory(File, Offset, OutFields, Next, OutError))
-        {
-            return false;
-        }
-
+        // A broken directory past the page read ends the count rather than the read
+        uint64 Next        = 0;
         uint64 SubfileType = 0;
-        if (!ReadShared(File, OutFields, TagNewSubfileType, 0, SubfileType, OutError))
+        if (!ReadDirectory(File, Offset, Fields, Next, OutError) || !ReadShared(File, Fields, TagNewSubfileType, 0, SubfileType, OutError))
         {
+            if (OutNumPages > Wanted)
+            {
+                OutError.Clear();
+                return true;
+            }
+
             return false;
         }
 
         if ((SubfileType & 1) == 0)
         {
-            return true;
+            if (OutNumPages == Wanted)
+            {
+                OutFields = Fields;
+            }
+
+            ++OutNumPages;
         }
 
         Offset = Next;
     }
 
-    OutError = FString(TEXT("it has no full-resolution image"));
-    return false;
+    if (OutNumPages <= Wanted)
+    {
+        OutError = OutNumPages == 0 ? FString(TEXT("it has no full-resolution image")) : FString::Printf(TEXT("it has %d full-resolution pages, so no page %d"), OutNumPages, Wanted);
+        return false;
+    }
+
+    return true;
 }
 
 static bool ReadPage(const FTIFFFile& File, const TArray<FTIFFField>& Fields, FTIFFPage& OutPage, FString& OutError)
@@ -1088,7 +1102,7 @@ bool TIFF::IsTIFF(const uint8* Data, uint64 Size)
     return bLittle || bBig;
 }
 
-bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutImage, FString& OutError)
+bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutImage, FString& OutError, int32 PageIndex)
 {
     TRACE_SCOPE(TEXT("TIFF: read"));
     OutImage = FTIFFImage();
@@ -1114,7 +1128,7 @@ bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutIma
     TArray<FTIFFField> Fields;
     FTIFFPage          Page;
     const uint64       FirstPage = File.bBigTIFF ? ReadUnsigned(File, 8, 8) : ReadUnsigned(File, 4, 4);
-    if (!FindPage(File, FirstPage, Fields, OutError) || !ReadPage(File, Fields, Page, OutError) || !CheckSupported(Page, OutError))
+    if (!FindPage(File, FirstPage, PageIndex, Fields, OutImage.NumPages, OutError) || !ReadPage(File, Fields, Page, OutError) || !CheckSupported(Page, OutError))
     {
         return false;
     }

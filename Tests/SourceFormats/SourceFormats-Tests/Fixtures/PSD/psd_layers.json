@@ -1,0 +1,181 @@
+{
+ "layers_cmyk8.psd": {
+  "depth": 8,
+  "layers": [
+   {
+    "crc": 174951297,
+    "group": false,
+    "name": "Ink",
+    "visible": true
+   }
+  ]
+ },
+ "layers_grey8.psd": {
+  "depth": 8,
+  "layers": [
+   {
+    "crc": 488270767,
+    "group": false,
+    "name": "Ink",
+    "visible": true
+   }
+  ]
+ },
+ "layers_lab8.psd": {
+  "depth": 8,
+  "layers": [
+   {
+    "group": false,
+    "name": "Ink",
+    "ref": "layers_lab8.psd.0.ref",
+    "tolerance": 1,
+    "visible": true
+   }
+  ]
+ },
+ "layers_nocomposite.psd": {
+  "depth": 8,
+  "layers": [
+   {
+    "crc": 2079388762,
+    "group": false,
+    "name": "Only",
+    "visible": true
+   }
+  ]
+ },
+ "layers_rgb16.psd": {
+  "depth": 16,
+  "layers": [
+   {
+    "crc": 3256152107,
+    "group": false,
+    "name": "Lower",
+    "visible": true
+   },
+   {
+    "crc": 2066789793,
+    "group": false,
+    "name": "Upper",
+    "visible": true
+   }
+  ]
+ },
+ "layers_rgb16_zip.psd": {
+  "depth": 16,
+  "layers": [
+   {
+    "crc": 1665839955,
+    "group": false,
+    "name": "Zipped",
+    "visible": true
+   }
+  ]
+ },
+ "layers_rgb32.psd": {
+  "depth": 32,
+  "layers": [
+   {
+    "crc": 4276683666,
+    "group": false,
+    "name": "Lower",
+    "visible": true
+   },
+   {
+    "crc": 427071772,
+    "group": false,
+    "name": "Upper",
+    "visible": true
+   }
+  ]
+ },
+ "layers_rgb32_zip.psd": {
+  "depth": 32,
+  "layers": [
+   {
+    "crc": 1734631900,
+    "group": false,
+    "name": "Zipped",
+    "visible": true
+   }
+  ]
+ },
+ "layers_rgb8.psb": {
+  "depth": 8,
+  "layers": [
+   {
+    "crc": 1861220693,
+    "group": false,
+    "name": "Background",
+    "visible": true
+   },
+   {
+    "group": true,
+    "name": "</Layer group>",
+    "visible": true
+   },
+   {
+    "crc": 3430414506,
+    "group": false,
+    "name": "Paint",
+    "visible": true
+   },
+   {
+    "group": true,
+    "name": "Folder",
+    "visible": true
+   },
+   {
+    "crc": 216021310,
+    "group": false,
+    "name": "Ünïcödé 名前",
+    "visible": false
+   },
+   {
+    "crc": 1829566340,
+    "group": false,
+    "name": "Paint",
+    "visible": true
+   }
+  ]
+ },
+ "layers_rgb8.psd": {
+  "depth": 8,
+  "layers": [
+   {
+    "crc": 1861220693,
+    "group": false,
+    "name": "Background",
+    "visible": true
+   },
+   {
+    "group": true,
+    "name": "</Layer group>",
+    "visible": true
+   },
+   {
+    "crc": 3430414506,
+    "group": false,
+    "name": "Paint",
+    "visible": true
+   },
+   {
+    "group": true,
+    "name": "Folder",
+    "visible": true
+   },
+   {
+    "crc": 216021310,
+    "group": false,
+    "name": "Ünïcödé 名前",
+    "visible": false
+   },
+   {
+    "crc": 1829566340,
+    "group": false,
+    "name": "Paint",
+    "visible": true
+   }
+  ]
+ }
+}

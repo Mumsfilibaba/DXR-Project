@@ -14,6 +14,30 @@ enum class EPSDColorMode : uint8
     Lab          = 9,
 };
 
+struct FPSDLayer
+{
+    /** @brief Its Unicode name when it has one, else the one its record holds */
+    FString Name;
+
+    /** @brief Its bounds on the canvas, which they can run past: top and left in it, bottom and right just past it */
+    int32 Top    = 0;
+    int32 Left   = 0;
+    int32 Bottom = 0;
+    int32 Right  = 0;
+
+    /** @brief Its opacity, 0 to 255, which reading it doesn't apply */
+    uint8 Opacity = 255;
+
+    /** @brief It's shown, not hidden */
+    bool bVisible = true;
+
+    /** @brief The start or end of a group, which has no pixels of its own */
+    bool bGroup = false;
+
+    /** @brief It has a transparency channel */
+    bool bTransparent = false;
+};
+
 struct FPSDImage
 {
     int32         Width     = 0;
@@ -35,8 +59,11 @@ struct FPSDImage
     /** @brief The layer count, negative when the composite's first extra channel is its transparency, as Photoshop marks it */
     int32 LayerCount = 0;
 
-    /** @brief The composite has alpha: its transparency channel, or an indexed image's transparent index */
+    /** @brief The image read has alpha: the composite's transparency channel or an indexed image's transparent index, or a layer's */
     bool bTransparent = false;
+
+    /** @brief The layers, bottom first as the document has them, groups' starts and ends among them */
+    TArray<FPSDLayer> Layers;
 
     /** @brief The channels the image has, counted as stb_image counts them: 1 grey, 2 grey and alpha, 3 colour, 4 colour and alpha */
     int32 NumChannels = 0;
@@ -69,8 +96,17 @@ struct SOURCEFORMATS_API PSD
      * blocks, as Photoshop marks it; Photoshop mattes a transparent composite against white, which is undone. CMYK is inverted ink as
      * Photoshop stores it, Lab is taken from D50 to sRGB, duotone is its grey image, and multichannel is its first channel as grey or its
      * first three as RGB. A document saved without a composite, "Maximize Compatibility" off, is refused naming it, as are others that can't
-     * be read, with the reason in OutError
-     * @param bDecode Decode the composite; without it only the header and sections before it are read
+     * be read, with the reason in OutError. The layer records are read into Layers, from the layer section or a 16 or 32-bit document's
+     * Lr16 or Lr32 block
+     * @param bDecode Decode the image; without it only the header and sections before the composite are read
+     * @param LayerIndex A layer to read instead of the composite, by its place in Layers: its colour and transparency on the canvas, raw,
+     * PackBits or ZIP with or without prediction, transparent black where it doesn't reach; its opacity, masks and blending aren't applied
      */
-    static bool Read(const uint8* Data, uint64 Size, bool bDecode, FPSDImage& OutImage, FString& OutError);
+    static bool Read(const uint8* Data, uint64 Size, bool bDecode, FPSDImage& OutImage, FString& OutError, int32 LayerIndex = -1);
+
+    /**
+     * @brief Read as above, a layer picked by its name instead: the topmost of the layers that aren't groups' starts or ends, a warning
+     * added when others have the name too, refused listing the names when none has it; an empty name reads the composite
+     */
+    static bool Read(const uint8* Data, uint64 Size, bool bDecode, FPSDImage& OutImage, FString& OutError, const FString& LayerName);
 };
