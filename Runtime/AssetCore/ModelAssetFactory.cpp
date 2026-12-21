@@ -471,6 +471,26 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         }
     }
 
+    if (const FJsonValue* Textures = Value.IsObject() ? Value.Find(TEXT("TextureSettings")) : nullptr)
+    {
+        if (!Textures->IsObject())
+        {
+            OutError = FString(TEXT("TextureSettings isn't an object of texture names and their settings"));
+            return false;
+        }
+
+        for (int32 Index = 0; Index < Textures->NumMembers(); ++Index)
+        {
+            if (!Textures->GetMemberValue(Index).IsObject())
+            {
+                OutError = FString::Printf(TEXT("TextureSettings.%s isn't an object of texture settings"), *Textures->GetMemberName(Index));
+                return false;
+            }
+
+            Settings.TextureSettings.Add(Textures->GetMemberName(Index), Textures->GetMemberValue(Index));
+        }
+    }
+
     if (const FJsonValue* BlendMode = Value.IsObject() ? Value.Find(TEXT("BlendMode")) : nullptr)
     {
         FString Name;
@@ -560,6 +580,22 @@ FJsonValue FModelAssetFactory::WriteSettings(const FModelImportSettings& Setting
     }
 
     Value.AddMember(TEXT("MaterialNormalMapConventions"), ::Move(Conventions));
+
+    // In name order, as the variant selections are
+    TArray<FString> TextureNames;
+    for (const TPair<const FString&, const FJsonValue&>& Texture : Settings.TextureSettings)
+    {
+        TextureNames.Add(Texture.First);
+    }
+
+    TextureNames.SortWithPredicate([](const FString& Left, const FString& Right) { return Left.Compare(Right) < 0; });
+    FJsonValue Textures = FJsonValue::MakeObject();
+    for (const FString& Name : TextureNames)
+    {
+        Textures.AddMember(*Name, FJsonValue(*Settings.TextureSettings.Find(Name)));
+    }
+
+    Value.AddMember(TEXT("TextureSettings"), ::Move(Textures));
     Value.AddMember(TEXT("BlendMode"), FJsonValue(Settings.BlendMode == EModelBlendMode::Mask ? TEXT("Mask") : Settings.BlendMode == EModelBlendMode::Translucent ? TEXT("Translucent") : TEXT("Auto")));
     Value.AddMember(TEXT("BlendAsMask"), FJsonValue(Settings.bBlendAsMask));
     Value.AddMember(TEXT("BlendMaskCutoff"), FJsonValue(double(Settings.BlendMaskCutoff)));
@@ -1031,6 +1067,8 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
     TArray<int32>            JobTextures;
     TArray<FTextureBuildJob> Jobs;
+    TArray<FString>          JobNames;
+    TArray<FString>          OverriddenTextures;
 
     for (int32 TextureIndex = 0; TextureIndex < Scene.Textures.Size(); ++TextureIndex)
     {
@@ -1059,6 +1097,27 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Job.Settings     = FTextureAssetFactory::WriteSettings(TextureSettings);
         Job.AlphaChannel = AlphaChannels[TextureIndex];
         JobTextures.Add(TextureIndex);
+
+        // Named before it's built, so the settings given to it by name replace the ones the import gives it
+        JobNames.Add(Names.Add(TextureFolder, File::ExtractFilenameWithoutExtension(Job.SourcePath)));
+        if (const FJsonValue* Override = Settings.TextureSettings.Find(JobNames.Last()))
+        {
+            for (int32 Member = 0; Member < Override->NumMembers(); ++Member)
+            {
+                Job.Settings.AddMember(*Override->GetMemberName(Member), FJsonValue(Override->GetMemberValue(Member)));
+            }
+
+            OverriddenTextures.Add(JobNames.Last());
+        }
+    }
+
+    // Settings for a texture the import doesn't write are kept, for a reimport that writes it again
+    for (const TPair<const FString&, FJsonValue&>& Texture : Settings.TextureSettings)
+    {
+        if (!OverriddenTextures.Contains(Texture.First))
+        {
+            Context.AddWarning(FString::Printf(TEXT("TextureSettings names '%s', which the import doesn't write, so they're kept for a reimport that does"), *Texture.First));
+        }
     }
 
     // Each texture becomes an asset as soon as it's built, and is written then, so the payloads don't wait for the rest
@@ -1087,7 +1146,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             }
 
             FImportedAsset& Asset = OutAssets.Emplace();
-            Asset.Name      = Names.Add(TextureFolder, File::ExtractFilenameWithoutExtension(Job.SourcePath));
+            Asset.Name      = JobNames[JobIndex];
             Asset.Type      = EAssetType::Texture;
             Asset.Guid      = Context.GetGuid(Asset.Name, Asset.Type);
             Asset.Data      = ::Move(Job.Data);

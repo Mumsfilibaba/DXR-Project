@@ -286,6 +286,51 @@ bool ModelAsset_Test()
         TEST_EXPECT(MaterialAssets::LoadFromFile(WoodFile, Kept, Error) && Kept.Info.Roughness == 1.0f && Kept.Guid == WoodMaterial.Guid);
     }
 
+    TEST_SECTION(TEXT("A texture's own settings, by its name in the model's settings, replace the ones the import gives it and survive the model's reimport"));
+    {
+        FAssetImportOptions Options;
+        Options.Settings = FJsonValue::MakeObject();
+        FJsonValue Textures = FJsonValue::MakeObject();
+        FJsonValue Wood     = FJsonValue::MakeObject();
+        Wood.AddMember(TEXT("MaxResolution"), FJsonValue(4));
+        Wood.AddMember(TEXT("GenerateMips"), FJsonValue(false));
+        Textures.AddMember(TEXT("Textures/wood"), ::Move(Wood));
+        Textures.AddMember(TEXT("Textures/gone"), FJsonValue::MakeObject());
+        Options.Settings.AddMember(TEXT("TextureSettings"), ::Move(Textures));
+
+        const FAssetImportResult Result = Importer.ImportFile(Sources + TEXT("/Crate.obj"), TEXT("/Project/Tuned"), Options);
+        TEST_EXPECT(Result.Error == EAssetImportError::None);
+        TEST_EXPECT(Result.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("TextureSettings names 'Textures/gone', which the import doesn't write")); }));
+
+        // Wood keeps four texels and no mips, as its settings say; metal, given none, keeps its eight and their chain
+        const auto CheckSizes = [&]()
+        {
+            FTextureAssetData Wood;
+            FTextureAssetData Metal;
+            FGuid             Guid;
+            return ReadTexture(Content + TEXT("/Tuned/Textures/wood.dxrasset"), Wood, Guid) && ReadTexture(Content + TEXT("/Tuned/Textures/metal.dxrasset"), Metal, Guid) &&
+                   Wood.Mips.Size() == 1 && Wood.Mips[0].Width == 4 && Metal.Mips.Size() == 4 && Metal.Mips[0].Width == 8;
+        };
+
+        TEST_EXPECT(CheckSizes());
+
+        // The model's reimport reads its settings from META, texture settings and all
+        FAssetMetadata Metadata;
+        FString        Error;
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Tuned/Meshes/Lid.dxrasset"), Metadata, Error) && Metadata.ImportSettings.Find(TEXT("TextureSettings")));
+        TEST_EXPECT(Metadata.ImportSettings.Find(TEXT("TextureSettings")) && Metadata.ImportSettings.Find(TEXT("TextureSettings"))->Find(TEXT("Textures/wood")));
+        TEST_EXPECT(Importer.Reimport(TEXT("/Project/Tuned/Textures/metal.dxrasset")).Error == EAssetImportError::None && CheckSizes());
+
+        // A texture's settings that aren't an object are refused
+        FAssetImportOptions Broken;
+        Broken.Settings = FJsonValue::MakeObject();
+        FJsonValue BrokenTextures = FJsonValue::MakeObject();
+        BrokenTextures.AddMember(TEXT("Textures/wood"), FJsonValue(5));
+        Broken.Settings.AddMember(TEXT("TextureSettings"), ::Move(BrokenTextures));
+        const FAssetImportResult Refused = Importer.ImportFile(Sources + TEXT("/Crate.obj"), TEXT("/Project/Untuned"), Broken);
+        TEST_EXPECT(Refused.Error == EAssetImportError::ImportFailed && Refused.Message.Contains(TEXT("TextureSettings.Textures/wood isn't an object")));
+    }
+
     TEST_SECTION(TEXT("Only the selected nodes are imported, with the materials and textures they use"));
     {
         FAssetImportOptions Options;

@@ -80,6 +80,12 @@ struct FModelImportSettings
     /** @brief The largest width or height a texture keeps, or 0 for its source's size */
     int32 MaxTextureResolution = 0;
 
+    /**
+     * @brief Settings for single textures by asset name, such as "Textures/Brick", each an object of the texture factory's settings that
+     * replace the ones the import gives that texture, so a texture's own settings survive the model's reimport
+     */
+    TMap<FString, FJsonValue> TextureSettings;
+
     /** @brief How the materials the source alpha-blends are imported; BlendAsMask, kept from before, makes them masks whatever BlendMode says */
     /** @brief Which way the normal maps' green points, for every material, and for materials by name over it */
     ENormalMapConvention                  NormalMapConvention = ENormalMapConvention::Source;
