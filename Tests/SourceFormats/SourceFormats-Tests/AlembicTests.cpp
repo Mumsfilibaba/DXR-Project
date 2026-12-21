@@ -1470,7 +1470,7 @@ bool AlembicSamples_Test()
 
     TEST_SECTION(TEXT("Every stored sample of Blender's exports as write_alembic_fixtures.py reads it: keys, data blocks, values, strings and dimensions"));
     {
-        const CHAR_T* const Names[] = { TEXT("blender_scene"), TEXT("blender_subframes"), TEXT("blender_still"), TEXT("blender_return") };
+        const CHAR_T* const Names[] = { TEXT("blender_scene"), TEXT("blender_subframes"), TEXT("blender_still"), TEXT("blender_return"), TEXT("blender_changing_sets") };
         for (const CHAR_T* Name : Names)
         {
             FJsonValue      Expected;

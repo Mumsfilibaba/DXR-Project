@@ -444,18 +444,71 @@ static bool ReadSurface(const FAlembicArchive& Archive, int32 Object, const FAle
     }
 }
 
+// The slot each face of a frame of a changing topology takes: its face set's at the frame's own time, the sets numbered as the first frame's
+// SlotObjects numbers them. A face in none takes the slot for such faces, or, where the first frame had every face in a set, the first, as
+// Blender reads it, since Blender writes face sets once however its topology changes
+static void ReadFrameSlots(const FAlembicArchive& Archive, int32 Object, double Time, const TArray<int32>& SlotObjects, TArray<int32>& OutFaceSlots, TArray<FString>& OutWarnings)
+{
+    const FAlembicSampleSelector Selector = FAlembicSampleSelector::AtTime(Time, EAlembicSampleSelect::Near);
+    FString     Error;
+    int32       NumFaces = 0;
+    const int32 Counts   = Archive.FindProperty(AlembicSchemas::GetSchemaCompound(Archive, Object), FString(TEXT(".faceCounts")));
+    if (Counts >= 0 && Archive.GetProperty(Counts).NumSamples > 0)
+    {
+        TArray<uint64> Dimensions;
+        TArray<int32>  Values;
+        if (Archive.ReadValues(Counts, AlembicSchemas::GetSample(Archive, Counts, Selector), Values, Dimensions, Error))
+        {
+            NumFaces = Values.Size();
+        }
+    }
+
+    TArray<FAlembicFaceSet> FaceSets;
+    if (!AlembicSchemas::ReadFaceSets(Archive, Object, Selector, FaceSets, Error))
+    {
+        FaceSets.Clear();
+    }
+
+    OutFaceSlots.Reset(NumFaces, -1);
+    for (const FAlembicFaceSet& Set : FaceSets)
+    {
+        const int32 Slot = SlotObjects.Find(Set.Object);
+        for (int32 Face : Set.Faces)
+        {
+            if (Slot >= 0 && Face >= 0 && Face < NumFaces && OutFaceSlots[Face] < 0)
+            {
+                OutFaceSlots[Face] = Slot;
+            }
+        }
+    }
+
+    const int32 RestSlot    = SlotObjects.Find(Object);
+    bool        bUnassigned = false;
+    for (int32& Slot : OutFaceSlots)
+    {
+        bUnassigned = bUnassigned || (Slot < 0 && RestSlot < 0);
+        Slot        = Slot >= 0 ? Slot : Math::Max(RestSlot, 0);
+    }
+
+    if (bUnassigned)
+    {
+        OutWarnings.Add(FString::Printf(TEXT("its faces in no face set at %g s, where every face of its first frame is in one, take its first material"), Time));
+    }
+}
+
 // A deforming mesh's frames for its geometry cache, read from the archive when the factory writes the cache; a cache of one topology keeps
-// the first frame's triangles for every frame, as its faces don't change
+// the first frame's triangles for every frame, as its faces don't change, and one that changes reads its face sets every frame
 class FAlembicFrameSource final : public IGeometryCacheFrameSource
 {
 public:
     FAlembicFrameSource(const TSharedPtr<FAlembicArchive>& InArchive, int32 InObject, const FModelImportOptions& InOptions, const FAlembicSpace& InSpace, const TArray<int32>& InFaceSlots,
-                        const TArray<double>& InTimes, bool bInConstantTopology)
+                        const TArray<int32>& InSlotObjects, const TArray<double>& InTimes, bool bInConstantTopology)
         : Archive(InArchive)
         , Object(InObject)
         , Options(InOptions)
         , Space(InSpace)
         , FaceSlots(InFaceSlots)
+        , SlotObjects(InSlotObjects)
         , Times(InTimes)
         , bConstantTopology(bInConstantTopology)
     {
@@ -466,8 +519,14 @@ public:
         TRACE_SCOPE(TEXT("Alembic: read frame"));
         FAlembicSurface Surface;
         TArray<FString> Warnings;
+        TArray<int32>   FrameSlots;
+        if (Index >= 0 && Index < Times.Size() && !bConstantTopology && !FaceSlots.IsEmpty())
+        {
+            ReadFrameSlots(*Archive, Object, Times[Index], SlotObjects, FrameSlots, Warnings);
+        }
+
         if (Index < 0 || Index >= Times.Size() ||
-            !ReadSurface(*Archive, Object, FAlembicSampleSelector::AtTime(Times[Index], EAlembicSampleSelect::Near), Options, FaceSlots, Surface, Warnings, OutError, false))
+            !ReadSurface(*Archive, Object, FAlembicSampleSelector::AtTime(Times[Index], EAlembicSampleSelect::Near), Options, FrameSlots.IsEmpty() ? FaceSlots : FrameSlots, Surface, Warnings, OutError, false))
         {
             OutError = OutError.IsEmpty() ? FString::Printf(TEXT("there's no frame %d"), Index) : OutError;
             return false;
@@ -488,6 +547,7 @@ private:
     FModelImportOptions         Options;
     FAlembicSpace               Space;
     TArray<int32>               FaceSlots;
+    TArray<int32>               SlotObjects;
     TArray<double>              Times;
     bool                        bConstantTopology;
     TArray<int32>               Corners;
@@ -754,7 +814,7 @@ private:
             Cache.Desc.SlotNames.Add(Material >= 0 ? Scene.Materials[Material].Name : FString());
         }
 
-        Cache.Source = MakeSharedPtr<FAlembicFrameSource>(Archive, Object, Options, Space, FaceSlots, Times, Cache.Desc.bConstantTopology);
+        Cache.Source = MakeSharedPtr<FAlembicFrameSource>(Archive, Object, Options, Space, FaceSlots, SlotObjects, Times, Cache.Desc.bConstantTopology);
         CacheOfMesh[MeshIndex]                   = Scene.GeometryCaches.Size() - 1;
         Scene.Nodes[NodeIndex].GeometryCache     = CacheOfMesh[MeshIndex];
         ++NumCaches;

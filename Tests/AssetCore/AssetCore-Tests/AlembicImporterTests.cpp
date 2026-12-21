@@ -365,6 +365,35 @@ bool AlembicImporter_Test()
                 TEST_EXPECT(Cache.Source->ReadFrame(Index, Frame, Error) && Frame.FaceCounts.Size() == 12 * (Index + 1) && Frame.Positions.Size() == 8 * 3 * (Index + 1));
             }
         }
+
+        // Its face sets, which Blender writes once, cover only the first frame's faces: each later frame's slots read at its own time, the
+        // faces it adds in none taking the first material, as Blender's importer reads them back
+        FImportScene ChangingSets;
+        FJsonValue   Expected;
+        TEST_EXPECT(Json::LoadFromFile(GetFixturePath(TEXT("blender_changing_sets.json")), Expected) && Expected.Find(TEXT("scene")));
+        const FJsonValue* ReadBack = Expected.Find(TEXT("scene")) ? Expected.Find(TEXT("scene"))->Find(TEXT("read_back_materials")) : nullptr;
+        TEST_EXPECT(ReadBack && ReadBack->Num() == 4);
+        TEST_EXPECT(Import(Importer, GetFixturePath(TEXT("blender_changing_sets.abc")), EMeshImportFlags::Default, ChangingSets, Error) && ChangingSets.GeometryCaches.Size() == 1);
+        if (ChangingSets.GeometryCaches.Size() == 1 && ReadBack && ReadBack->Num() == 4)
+        {
+            const FImportGeometryCache& Cache = ChangingSets.GeometryCaches[0];
+            TEST_EXPECT(Cache.Desc.SlotNames.Size() == 2 && Cache.Desc.SlotNames[0] == TEXT("Even") && Cache.Desc.SlotNames[1] == TEXT("Odd"));
+            for (int32 Index = 0; Index < 4 && Cache.Desc.SlotNames.Size() == 2; ++Index)
+            {
+                // Each quad is two triangles, in the faces' order
+                FGeometryCacheSourceFrame Frame;
+                const FJsonValue&         Faces = (*ReadBack)[Index];
+                TEST_EXPECT(Cache.Source->ReadFrame(Index, Frame, Error) && Frame.FaceSlots.Size() == Faces.Num() * 2);
+                int32 NumOff = 0;
+                for (int32 Triangle = 0; Triangle < Frame.FaceSlots.Size() && Triangle / 2 < Faces.Num(); ++Triangle)
+                {
+                    const int32 Slot = Frame.FaceSlots[Triangle];
+                    NumOff += Slot >= 0 && Slot < 2 && Cache.Desc.SlotNames[Slot] == Faces[Triangle / 2].GetStringOr(TEXT("")) ? 0 : 1;
+                }
+
+                TEST_EXPECT(NumOff == 0);
+            }
+        }
     }
 
     TEST_SECTION(TEXT("Through the factory: the grid's cache written as an asset read back frame by frame, its mesh, the stub animation, no payload file left, the smooth sphere's corners welded, and a combined import keeping the first frame"));
