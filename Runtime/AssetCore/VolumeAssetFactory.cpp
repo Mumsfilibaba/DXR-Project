@@ -63,6 +63,33 @@ static FString GetDisplayName(const FString& UniqueName)
     return UniqueName.SubString(0, Separator) + TEXT("[") + UniqueName.SubString(Separator + 1, UniqueName.Length() - Separator - 1) + TEXT("]");
 }
 
+// The Grids setting's names, the grids an import takes, none for every grid
+static bool ReadGridNames(const FJsonValue& Settings, TArray<FString>& OutNames, FString& OutError)
+{
+    OutNames.Clear();
+    const FJsonValue* Grids  = Settings.IsObject() ? Settings.Find(TEXT("Grids")) : nullptr;
+    bool              bNames = !Grids || Grids->IsArray();
+    for (int32 Index = 0; bNames && Grids && Index < Grids->Num(); ++Index)
+    {
+        FString Name;
+        bNames = (*Grids)[Index].TryGetString(Name) && !Name.IsEmpty();
+        OutNames.AddUnique(Name);
+    }
+
+    if (!bNames)
+    {
+        OutError = FString(TEXT("Grids isn't a list of grid names"));
+    }
+
+    return bNames;
+}
+
+// A grid the Grids setting takes: every grid when it names none, else each it names, by its name or, one of several of a name, as "name[1]"
+static bool IsGridTaken(const FOpenVDBGridInfo& Grid, const TArray<FString>& Names)
+{
+    return Names.IsEmpty() || Names.Contains(Grid.Name) || Names.Contains(GetDisplayName(Grid.UniqueName));
+}
+
 // A grid as the volume asset records it: its class, value type and vector type, and its active voxels and their bounds counted from its
 // tree, a grid that shares another's tree counting that one
 static FVolumeGridDesc MakeGridDesc(const FOpenVDBGridInfo& Grid, const FOpenVDBTree& Tree)
@@ -94,14 +121,17 @@ static EVolumeGridKind GetGridKind(const FOpenVDBGridInfo& Grid)
     return ValueType == TEXT("ptdataidx32") ? EVolumeGridKind::Points : ValueType == TEXT("ptidx32") ? EVolumeGridKind::PointIndices : EVolumeGridKind::Voxels;
 }
 
-// The assets a file imports as: a volume for its voxel grids, or for a file of no grids, and a point cloud for its point grids; false for a
-// file that can't be opened
-static bool FindAssetKinds(const FString& SourcePath, bool& bOutVolume, bool& bOutPoints)
+// The assets a file imports as: a volume for the voxel grids it takes, or for a file of none, and a point cloud for its point grids; which
+// of the Grids setting's names a grid of it has, and the grids it has, for a name none has to be said of; false for a file that can't be
+// opened
+static bool FindAssetKinds(const FString& SourcePath, const TArray<FString>& Names, bool& bOutVolume, bool& bOutPoints, TArray<bool>& OutFound, FString& OutGrids)
 {
     FOpenVDBFile Source;
     FString      Error;
     bOutVolume = false;
     bOutPoints = false;
+    OutFound.Reset(Names.Size(), false);
+    OutGrids.Clear();
     if (!Source.Open(SourcePath, Error))
     {
         return false;
@@ -109,8 +139,15 @@ static bool FindAssetKinds(const FString& SourcePath, bool& bOutVolume, bool& bO
 
     for (const FOpenVDBGridInfo& Grid : Source.GetGrids())
     {
-        bOutVolume = bOutVolume || GetGridKind(Grid) == EVolumeGridKind::Voxels;
-        bOutPoints = bOutPoints || GetGridKind(Grid) == EVolumeGridKind::Points;
+        const FString Display = GetDisplayName(Grid.UniqueName);
+        OutGrids += (OutGrids.IsEmpty() ? TEXT("'") : TEXT(", '")) + Display + TEXT("'");
+        for (int32 Index = 0; Index < Names.Size(); ++Index)
+        {
+            OutFound[Index] = OutFound[Index] || Names[Index] == Grid.Name || Names[Index] == Display;
+        }
+
+        bOutVolume = bOutVolume || (IsGridTaken(Grid, Names) && GetGridKind(Grid) == EVolumeGridKind::Voxels);
+        bOutPoints = bOutPoints || (IsGridTaken(Grid, Names) && GetGridKind(Grid) == EVolumeGridKind::Points);
     }
 
     bOutVolume = bOutVolume || !bOutPoints;
@@ -489,11 +526,11 @@ static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloud
 }
 
 // An OpenVDB file written as a volume asset's payload to VolumeFile and a point cloud asset's to PointsFile, either left out when empty: each
-// voxel grid read whole and written as a NanoVDB grid, and each point grid as a cloud, one at a time, so only one grid's values are held. A
-// grid that can't be read, or that its asset can't hold, such as a voxel grid with a frustum transform, is left out with the reason in
-// OutWarnings. It touches nothing shared, so frames of a sequence import at once
-static bool ImportFile(const FString& SourcePath, const FString& VolumeFile, const FString& PointsFile, const FNanoVDBOptions& Options, FJsonValue& OutVolumeDetails, FJsonValue& OutPointsDetails,
-                       TArray<FString>& OutWarnings, FString& OutError)
+// voxel grid the Grids setting's Names take read whole and written as a NanoVDB grid, and each point grid as a cloud, one at a time, so only
+// one grid's values are held. A grid that can't be read, or that its asset can't hold, such as a voxel grid with a frustum transform, is
+// left out with the reason in OutWarnings. It touches nothing shared, so frames of a sequence import at once
+static bool ImportFile(const FString& SourcePath, const FString& VolumeFile, const FString& PointsFile, const FNanoVDBOptions& Options, const TArray<FString>& Names,
+                       FJsonValue& OutVolumeDetails, FJsonValue& OutPointsDetails, TArray<FString>& OutWarnings, FString& OutError)
 {
     TRACE_SCOPE(TEXT("Volume: file"));
     FOpenVDBFile Source;
@@ -514,7 +551,7 @@ static bool ImportFile(const FString& SourcePath, const FString& VolumeFile, con
         FOpenVDBTree      Tree;
         TArray64<uint8>   Buffer;
         const EVolumeGridKind Kind = GetGridKind(Grids[Index]);
-        if (Kind == EVolumeGridKind::Points && !PointsFile.IsEmpty())
+        if ((Kind == EVolumeGridKind::Points && !PointsFile.IsEmpty()) || !IsGridTaken(Grids[Index], Names))
         {
             continue;
         }
@@ -538,8 +575,11 @@ static bool ImportFile(const FString& SourcePath, const FString& VolumeFile, con
             continue;
         }
 
-        FVolumeGridDesc Desc = MakeGridDesc(Grids[Index], Tree);
-        Desc.SharedWith = Grids[Index].InstanceParent.IsEmpty() ? FString() : GetDisplayName(Grids[Index].InstanceParent);
+        // The grid it shares a tree with, when the import takes that one too
+        const FString& Parent = Grids[Index].InstanceParent;
+        const bool     bTaken = Names.IsEmpty() || Grids.ContainsWithPredicate([&](const FOpenVDBGridInfo& Other) { return Other.UniqueName == Parent && IsGridTaken(Other, Names); });
+        FVolumeGridDesc Desc  = MakeGridDesc(Grids[Index], Tree);
+        Desc.SharedWith = Parent.IsEmpty() || !bTaken ? FString() : GetDisplayName(Parent);
         if (!Source.ReadValues(Index, Tree, Error) || !NanoVDB::WriteGrid(Grids[Index].Name, Desc.GridClass, Transform, Tree, Options, Buffer, Error))
         {
             OutWarnings.Add(FString::Printf(TEXT("'%s' is left out: %s"), *GetDisplayName(Grids[Index].UniqueName), *Error));
@@ -572,7 +612,7 @@ static bool ImportFile(const FString& SourcePath, const FString& VolumeFile, con
     bWritten = File::CreateDirectoryTree(File::GetDirectoryOf(PointsFile)) && Clouds.Begin(PointsFile, Error);
     for (int32 Index = 0; bWritten && Index < Grids.Size(); ++Index)
     {
-        if (GetGridKind(Grids[Index]) != EVolumeGridKind::Points)
+        if (GetGridKind(Grids[Index]) != EVolumeGridKind::Points || !IsGridTaken(Grids[Index], Names))
         {
             continue;
         }
@@ -707,8 +747,9 @@ void FVolumeAssetFactory::GetCompanionFiles(const FString& SourcePath, TArray<FS
 bool FVolumeAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAsset>& OutAssets, FJsonValue& OutSettings, FString& OutError)
 {
     FNanoVDBOptions Options;
+    TArray<FString> Names;
     FString         Error;
-    if (!ReadSettings(Context.GetSettings(), Options, Error))
+    if (!ReadSettings(Context.GetSettings(), Options, Error) || !ReadGridNames(Context.GetSettings(), Names, Error))
     {
         OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Context.GetSourcePath(), *Error);
         return false;
@@ -731,6 +772,16 @@ bool FVolumeAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedA
     OutSettings.AddMember(TEXT("Tolerance"), FJsonValue(static_cast<double>(Options.Tolerance)));
     OutSettings.AddMember(TEXT("Sequence"), FJsonValue(bSequence));
     OutSettings.AddMember(TEXT("FrameRate"), FJsonValue(FrameRate));
+    if (!Names.IsEmpty())
+    {
+        FJsonValue Grids = FJsonValue::MakeArray();
+        for (const FString& Name : Names)
+        {
+            Grids.Add(FJsonValue(Name));
+        }
+
+        OutSettings.AddMember(TEXT("Grids"), ::Move(Grids));
+    }
 
     FString         Prefix;
     TArray<FString> Files;
@@ -759,19 +810,31 @@ bool FVolumeAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedA
 
     // Unused is never written, as a file left out writes no details
     FJsonValue Unused;
-    const auto ImportInto = [&OutAssets, &Options, &Unused](const FString& SourcePath, int32 Volume, int32 Points, TArray<FString>& OutWarnings, FString& OutFileError)
+    const auto ImportInto = [&OutAssets, &Options, &Names, &Unused](const FString& SourcePath, int32 Volume, int32 Points, TArray<FString>& OutWarnings, FString& OutFileError)
     {
-        return ImportFile(SourcePath, Volume >= 0 ? OutAssets[Volume].DataFile : FString(), Points >= 0 ? OutAssets[Points].DataFile : FString(), Options,
+        return ImportFile(SourcePath, Volume >= 0 ? OutAssets[Volume].DataFile : FString(), Points >= 0 ? OutAssets[Points].DataFile : FString(), Options, Names,
                           Volume >= 0 ? OutAssets[Volume].Details : Unused, Points >= 0 ? OutAssets[Points].Details : Unused, OutWarnings, OutFileError);
     };
 
     if (!bSequence || !FindSequence(Context.GetSourcePath(), Prefix, Files, Frames))
     {
-        bool  bVolume = false;
-        bool  bPoints = false;
-        int32 Volume  = -1;
-        int32 Points  = -1;
-        bVolume = !FindAssetKinds(Context.GetSourcePath(), bVolume, bPoints) || bVolume;
+        bool         bVolume = false;
+        bool         bPoints = false;
+        int32        Volume  = -1;
+        int32        Points  = -1;
+        TArray<bool> Found;
+        FString      Available;
+        const bool   bOpened = FindAssetKinds(Context.GetSourcePath(), Names, bVolume, bPoints, Found, Available);
+        bVolume = !bOpened || bVolume;
+        for (int32 Index = 0; bOpened && Index < Names.Size(); ++Index)
+        {
+            if (!Found[Index])
+            {
+                Context.AddWarning(Available.IsEmpty() ? FString::Printf(TEXT("'%s' has no grids, so none named '%s' for the Grids setting to take"), *Context.GetSourcePath(), *Names[Index])
+                                                       : FString::Printf(TEXT("'%s' has no grid named '%s' for the Grids setting to take, only %s"), *Context.GetSourcePath(), *Names[Index], *Available));
+            }
+        }
+
         AddAssets(Context.GetImportName(), bVolume, bPoints, Volume, Points);
         TArray<FString> Warnings;
         const bool      bImported = ImportInto(Context.GetSourcePath(), Volume, Points, Warnings, OutError);
@@ -791,15 +854,27 @@ bool FVolumeAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedA
         Context.AddCompanionFile(Frame);
     }
 
-    TArray<int32> Kinds;
+    TArray<int32>        Kinds;
+    TArray<TArray<bool>> FoundByFrame;
     Kinds.Resize(Files.Size());
+    FoundByFrame.Resize(Files.Size());
     Tasks::ParallelFor(Files.Size(), [&](int32 Index)
     {
-        bool bFrameVolume = false;
-        bool bFramePoints = false;
-        bFrameVolume = !FindAssetKinds(Files[Index], bFrameVolume, bFramePoints) || bFrameVolume;
+        bool    bFrameVolume = false;
+        bool    bFramePoints = false;
+        FString Available;
+        bFrameVolume = !FindAssetKinds(Files[Index], Names, bFrameVolume, bFramePoints, FoundByFrame[Index], Available) || bFrameVolume;
         Kinds[Index] = (bFrameVolume ? 1 : 0) | (bFramePoints ? 2 : 0);
     });
+
+    // A grid may come and go over a sequence, so only a name no frame has is said of
+    for (int32 Name = 0; Name < Names.Size(); ++Name)
+    {
+        if (!FoundByFrame.ContainsWithPredicate([Name](const TArray<bool>& Found) { return Found.Size() > Name && Found[Name]; }))
+        {
+            Context.AddWarning(FString::Printf(TEXT("No frame of '%s' has a grid named '%s' for the Grids setting to take"), *Prefix, *Names[Name]));
+        }
+    }
 
     bool bVolume = false;
     bool bPoints = false;

@@ -930,16 +930,17 @@ static void DecodeDDSLevel(const FDDSFile& File, int32 Layer, int32 Mip, bool bF
     ConvertDDSColors(::Move(Colors), Surface.Width, Surface.Height, bFloat, File.bSRGB, DDS::IsSigned(File), OutLevel);
 }
 
-// A DDS cube map, its faces +X, -X, +Y, -Y, +Z, -Z as Direct3D samples them, as the engine's latitude-longitude panorama, four faces across
-// and two down. Each panorama pixel's direction, as the environment bake reads it (u = atan2(x, z) / 2pi, v = acos(y) / pi), picks its face
-// and place by the cube map face selection Direct3D and OpenGL share, in the engine's own space, which the faces are made for
-static void UnwrapDDSCube(const FDDSFile& File, FImageLevel& OutPanorama)
+// A DDS cube map, the Cube one of an array, its faces +X, -X, +Y, -Y, +Z, -Z as Direct3D samples them, as the engine's latitude-longitude
+// panorama, four faces across and two down. Each panorama pixel's direction, as the environment bake reads it (u = atan2(x, z) / 2pi,
+// v = acos(y) / pi), picks its face and place by the cube map face selection Direct3D and OpenGL share, in the engine's own space, which the
+// faces are made for
+static void UnwrapDDSCube(const FDDSFile& File, int32 Cube, FImageLevel& OutPanorama)
 {
     const int32 FaceSize = File.Width;
     TArray64<float> Faces[6];
     for (int32 Face = 0; Face < 6; ++Face)
     {
-        DecodeDDSColors(File, DDS::GetSurfaceIndex(File, Face, 0), Faces[Face]);
+        DecodeDDSColors(File, DDS::GetSurfaceIndex(File, Cube * 6 + Face, 0), Faces[Face]);
         for (int64 Index = 0; File.bSRGB && Index < Faces[Face].Size(); ++Index)
         {
             Faces[Face][Index] = (Index % 4) == 3 ? Faces[Face][Index] : LinearizeSRGB(Faces[Face][Index]);
@@ -1960,8 +1961,9 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
             return false;
         }
 
-        // An environment's cube map is unwrapped into a panorama; whether the rest is one image waits for the ArrayLayer setting
-        const bool bCube = DDSFile.bCube && DDSFile.ArraySize == 1 && Job.bPanorama;
+        // An environment's cube map, or a cube map array's that the ArrayLayer setting picks, is unwrapped into a panorama; whether the rest
+        // is one image waits for that setting
+        const bool bCube = DDSFile.bCube && Job.bPanorama;
         Width    = bCube ? DDSFile.Width * 4 : DDSFile.Width;
         Height   = bCube ? DDSFile.Width * 2 : DDSFile.Height;
         Channels = DDS::GetNumChannels(DDSFile);
@@ -2126,13 +2128,13 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     // A texture is one 2D image, a layer of an array or a cube map's face as the ArrayLayer setting picks, an array's first without it; an
-    // environment is a 2D panorama or one cube map
+    // environment is a 2D panorama or a cube map, an array's that the setting picks, its first without it
     int32 DDSLayer = 0;
     if (bDDS)
     {
-        const bool  bCube     = DDSFile.bCube && DDSFile.ArraySize == 1 && Job.bPanorama;
-        const bool  bLayer    = !Job.bPanorama && (Settings.ArrayLayer >= 0 || (DDSFile.ArraySize > 1 && !DDSFile.bCube));
-        const int32 NumLayers = DDS::GetNumLayers(DDSFile);
+        const bool  bCube     = DDSFile.bCube && Job.bPanorama;
+        const bool  bLayer    = Job.bPanorama ? DDSFile.ArraySize > 1 || Settings.ArrayLayer >= 0 : Settings.ArrayLayer >= 0 || (DDSFile.ArraySize > 1 && !DDSFile.bCube);
+        const int32 NumLayers = Job.bPanorama ? static_cast<int32>(DDSFile.ArraySize) : DDS::GetNumLayers(DDSFile);
         if (DDSFile.Dimension != EDDSDimension::Texture2D || (!bCube && !bLayer && (DDSFile.ArraySize > 1 || DDSFile.bCube)))
         {
             Job.Error = FString::Printf(TEXT("'%s' is %s, which %s"), *Job.SourcePath, *DescribeDDSShape(DDSFile),
@@ -2142,7 +2144,8 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
 
         if (bLayer && Settings.ArrayLayer >= NumLayers)
         {
-            Job.Error = FString::Printf(TEXT("The settings for '%s' aren't valid: it's %s, of %d layers, so it has no layer %d"), *Job.SourcePath, *DescribeDDSShape(DDSFile), NumLayers, Settings.ArrayLayer);
+            Job.Error = FString::Printf(TEXT("The settings for '%s' aren't valid: it's %s, of %d %s, so it has no %s %d"), *Job.SourcePath, *DescribeDDSShape(DDSFile), NumLayers,
+                                       bCube ? TEXT("cube maps") : TEXT("layers"), bCube ? TEXT("cube map") : TEXT("layer"), Settings.ArrayLayer);
             return false;
         }
 
@@ -2286,7 +2289,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     {
         if (Job.bPanorama && DDSFile.bCube)
         {
-            UnwrapDDSCube(DDSFile, Levels.Emplace());
+            UnwrapDDSCube(DDSFile, DDSLayer, Levels.Emplace());
         }
         else
         {

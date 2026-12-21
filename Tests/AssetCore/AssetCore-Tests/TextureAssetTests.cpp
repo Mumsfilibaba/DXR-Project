@@ -447,11 +447,12 @@ static TArray<uint8> InsertPNGChunk(const TArray<uint8>& PNG, const char* Type, 
     return Bytes;
 }
 
-static TArray<FString> BuildWarnings(const FTextureAssetFactory& Factory, const FString& SourcePath, const FJsonValue& Settings)
+static TArray<FString> BuildWarnings(const FTextureAssetFactory& Factory, const FString& SourcePath, const FJsonValue& Settings, bool bPanorama = false)
 {
     TArray<FTextureBuildJob> Jobs;
     Jobs.Emplace().SourcePath = SourcePath;
-    Jobs[0].Settings = Settings;
+    Jobs[0].Settings  = Settings;
+    Jobs[0].bPanorama = bPanorama;
     Factory.BuildTextures(Jobs);
     return Jobs[0].Error.IsEmpty() ? Jobs[0].Warnings : TArray<FString>({ FString(TEXT("ERROR ")) + Jobs[0].Error });
 }
@@ -1342,7 +1343,7 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Bump.dds"), MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color"))), Texture) && Texture.Mips[0].Data.Size() == 4);
         TEST_EXPECT(Texture.Mips[0].Data.Size() == 4 && Texture.Mips[0].Data[0] == 0 && Texture.Mips[0].Data[1] == 255);
 
-        // A cube map of half floats, each face's red (face + 1) / 8, refused as a texture, and an array refused either way
+        // A cube map of half floats, each face's red (face + 1) / 8, refused as a texture
         TArray<uint8> Faces;
         for (int32 Face = 0; Face < 6; ++Face)
         {
@@ -1362,7 +1363,6 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
 
         FString Error;
         TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Sky.dds"), FJsonValue(), Texture, &Error) && Error.Contains(TEXT("a cube map")) && Error.Contains(TEXT("environment")));
-        TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Layers.dds"), FJsonValue(), Texture, &Error, true) && Error.Contains(TEXT("an array of 2 textures")));
 
         // As a panorama: +Y along the top, -Y along the bottom, and around the middle +Z at the edges, +X a quarter in, -Z at the centre and
         // -X three quarters in, the engine's own space
@@ -1376,6 +1376,54 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
 
         TEST_EXPECT(FaceRed(4, 0) == 3.0f / 8.0f && FaceRed(4, 3) == 4.0f / 8.0f);
         TEST_EXPECT(FaceRed(0, 1) == 5.0f / 8.0f && FaceRed(7, 2) == 5.0f / 8.0f && FaceRed(2, 1) == 1.0f / 8.0f && FaceRed(4, 2) == 6.0f / 8.0f && FaceRed(6, 1) == 2.0f / 8.0f);
+    }
+
+    TEST_SECTION(TEXT("An environment from a DDS cube map array's cube or an array's panorama as ArrayLayer picks it, the first said of without it, and one past the last refused (3.26e)"));
+    {
+        // Two cubes of half floats, cube c's face f red (6c + f + 1) / 16; +Y, face 2, along the panorama's top
+        FTextureAssetFactory Factory;
+        TArray<uint8>        Cubes;
+        for (int32 Face = 0; Face < 12; ++Face)
+        {
+            for (int32 Texel = 0; Texel < 4; ++Texel)
+            {
+                for (const float Channel : { float(Face + 1) / 16.0f, 0.0f, 0.0f, 1.0f })
+                {
+                    const uint16 Bits = FFloat16(Channel).Encoded;
+                    Cubes.Add(static_cast<uint8>(Bits));
+                    Cubes.Add(static_cast<uint8>(Bits >> 8));
+                }
+            }
+        }
+
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Skies.dds"), MakeDDS(10, 2, 2, 1, true, 2, Cubes)));
+        FTextureAssetData First;
+        FTextureAssetData Second;
+        FTextureAssetData Missing;
+        FString           Error;
+        const auto TopRed = [](const FTextureAssetData& Sky)
+        {
+            return Sky.Mips.IsEmpty() || Sky.Mips[0].Width != 8 ? -1.0f : ReadHalfFloat(Sky.Mips[0], 4 * 4);
+        };
+
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Skies.dds"), FJsonValue(), First, nullptr, true) && TopRed(First) == 3.0f / 16.0f);
+        TEST_EXPECT(HasWarning(BuildWarnings(Factory, Sources + TEXT("/Skies.dds"), FJsonValue(), true), TEXT("of which the import takes the first"), TEXT("ArrayLayer")));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Skies.dds"), MakeSettings(TEXT("ArrayLayer"), FJsonValue(1)), Second, nullptr, true) && TopRed(Second) == 9.0f / 16.0f);
+        TEST_EXPECT(!HasWarning(BuildWarnings(Factory, Sources + TEXT("/Skies.dds"), MakeSettings(TEXT("ArrayLayer"), FJsonValue(1)), true), TEXT("twice as wide"), TEXT("")));
+        TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Skies.dds"), MakeSettings(TEXT("ArrayLayer"), FJsonValue(2)), Missing, &Error, true) && Error.Contains(TEXT("of 2 cube maps, so it has no cube map 2")));
+
+        // An array of two 1 x 1 panoramas, each its own colour
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Panoramas.dds"), MakeDDS(28, 1, 1, 1, false, 2, { 1, 2, 3, 4, 5, 6, 7, 8 })));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Panoramas.dds"), FJsonValue(), First, nullptr, true) && First.Mips.Size() == 1 && First.Mips[0].Data[0] == 1);
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Panoramas.dds"), MakeSettings(TEXT("ArrayLayer"), FJsonValue(1)), Second, nullptr, true) && Second.Mips.Size() == 1 && Second.Mips[0].Data[0] == 5);
+        TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Panoramas.dds"), MakeSettings(TEXT("ArrayLayer"), FJsonValue(2)), Missing, &Error, true) && Error.Contains(TEXT("of 2 layers, so it has no layer 2")));
+
+        // An OpenEXR's view reaches a panorama as it does a texture
+        const FString     Views = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/EXR/multipart_views.exr");
+        FTextureAssetData Left;
+        FTextureAssetData Right;
+        TEST_EXPECT(BuildOne(Factory, Views, FJsonValue(), Left, nullptr, true) && BuildOne(Factory, Views, MakeSettings(TEXT("View"), FJsonValue(TEXT("right"))), Right, nullptr, true));
+        TEST_EXPECT(!HaveSameMips(Left, Right));
     }
 
     TEST_SECTION(TEXT("A TIFF imports as its pixels, its usage guessed from its channels"));

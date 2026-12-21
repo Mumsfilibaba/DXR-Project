@@ -3,6 +3,7 @@
 #include <AssetCore/AssetFile.h>
 #include <AssetCore/AssetImporter.h>
 #include <AssetCore/AssetMetadata.h>
+#include <AssetCore/PointCloudAsset.h>
 #include <AssetCore/VolumeAsset.h>
 #include <AssetCore/VolumeAssetFactory.h>
 #include <AssetCore/ModelAssetFactory.h>
@@ -300,6 +301,74 @@ bool VolumeAsset_Test()
         Stopped.Settings.AddMember(TEXT("FrameRate"), FJsonValue(0.0));
         const FAssetImportResult Refused = AssetImporter.ImportFile(Sources + TEXT("/smoke.0003.vdb"), TEXT("/Project/Stopped"), Stopped);
         TEST_EXPECT(Refused.Error != EAssetImportError::None && Refused.Message.Contains(TEXT("isn't above 0")));
+    }
+
+    TEST_SECTION(TEXT("The grids the Grids setting names, by name or as name[1], a grid shared only with one taken, a name no grid has said of, the setting kept, and one that isn't a list of names refused (3.26e)"));
+    {
+        const FString Content = Root + TEXT("/Picked/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(MakeSharedPtr<FVolumeAssetFactory>());
+        const auto Pick = [&AssetImporter](const TArray<FString>& Names, const CHAR_T* Folder)
+        {
+            FAssetImportOptions Options;
+            FJsonValue          Grids = FJsonValue::MakeArray();
+            for (const FString& Name : Names)
+            {
+                Grids.Add(FJsonValue(Name));
+            }
+
+            Options.Settings = FJsonValue::MakeObject();
+            Options.Settings.AddMember(TEXT("Grids"), ::Move(Grids));
+            return AssetImporter.ImportFile(GetVolumeFixturePath(TEXT("grids.vdb")), Folder, Options);
+        };
+
+        // grids.vdb's two grids named dup: by its name both, as dup[1] only the second
+        const FAssetImportResult Picked = Pick({ FString(TEXT("density_instance")), FString(TEXT("dup[1]")), FString(TEXT("velocity")), FString(TEXT("smoke")) }, TEXT("/Project/Picked"));
+        FVolumeReader            Reader;
+        FString                  Error;
+        TEST_EXPECT(Picked.Error == EAssetImportError::None && Reader.OpenAsset(Content + TEXT("/Picked/grids.dxrasset"), Error) && Reader.GetGrids().Size() == 3);
+        TEST_EXPECT(Reader.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("density_instance") && Grid.SharedWith.IsEmpty(); }));
+        TEST_EXPECT(Reader.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("dup"); }) && !Reader.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("density"); }));
+        TEST_EXPECT(Picked.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("no grid named 'smoke'")) && Warning.Contains(TEXT("'dup[1]'")); }));
+
+        FAssetMetadata Metadata;
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Picked/grids.dxrasset"), Metadata, Error) && Metadata.ImportSettings.Find(TEXT("Grids")) && Metadata.ImportSettings.Find(TEXT("Grids"))->Num() == 4);
+
+        // A grid shares its tree with one taken too; dup by its name takes both
+        FVolumeReader Shared;
+        TEST_EXPECT(Pick({ FString(TEXT("density")), FString(TEXT("density_instance")), FString(TEXT("dup")) }, TEXT("/Project/Shared")).Error == EAssetImportError::None);
+        TEST_EXPECT(Shared.OpenAsset(Content + TEXT("/Shared/grids.dxrasset"), Error) && Shared.GetGrids().Size() == 4);
+        TEST_EXPECT(Shared.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("density_instance") && Grid.SharedWith == TEXT("density"); }));
+
+        // points_openvdb holds three point grids and the voxel grid density: a kind none taken of makes no asset, and naming nothing
+        // leaves an empty volume, as a file of no grids does
+        const auto PickMixed = [&AssetImporter](const CHAR_T* Name, const CHAR_T* Folder)
+        {
+            FAssetImportOptions Options;
+            Options.Settings = FJsonValue::MakeObject();
+            Options.Settings.AddMember(TEXT("Grids"), FJsonValue::MakeArray());
+            Options.Settings.Find(TEXT("Grids"))->Add(FJsonValue(Name));
+            return AssetImporter.ImportFile(Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/OpenVDB/points_openvdb.vdb"), Folder, Options);
+        };
+
+        const FAssetImportResult Paged   = PickMixed(TEXT("paged"), TEXT("/Project/Paged"));
+        const FAssetImportResult Density = PickMixed(TEXT("density"), TEXT("/Project/Density"));
+        const FAssetImportResult Nothing = PickMixed(TEXT("smoke"), TEXT("/Project/Nothing"));
+        FPointCloudReader        Clouds;
+        FVolumeReader            Voxels;
+        FVolumeReader            Empty;
+        TEST_EXPECT(Paged.Error == EAssetImportError::None && Paged.WrittenAssets.Size() == 1 && Clouds.OpenAsset(Content + TEXT("/Paged/points_openvdb.dxrasset"), Error) && Clouds.GetClouds().Size() == 1);
+        TEST_EXPECT(Density.Error == EAssetImportError::None && Density.WrittenAssets.Size() == 1 && Voxels.OpenAsset(Content + TEXT("/Density/points_openvdb.dxrasset"), Error) && Voxels.GetGrids().Size() == 1);
+        TEST_EXPECT(Nothing.Error == EAssetImportError::None && Nothing.WrittenAssets.Size() == 1 && Empty.OpenAsset(Content + TEXT("/Nothing/points_openvdb.dxrasset"), Error) && Empty.GetGrids().IsEmpty());
+
+        FAssetImportOptions NotNames;
+        NotNames.Settings = FJsonValue::MakeObject();
+        NotNames.Settings.AddMember(TEXT("Grids"), FJsonValue(TEXT("density")));
+        const FAssetImportResult Refused = AssetImporter.ImportFile(GetVolumeFixturePath(TEXT("grids.vdb")), TEXT("/Project/Refused"), NotNames);
+        TEST_EXPECT(Refused.Error != EAssetImportError::None && Refused.Message.Contains(TEXT("Grids isn't a list of grid names")));
     }
 
     TEST_SECTION(TEXT("Volumes a USD scene places: each file its fields read imported once as a volume asset beside the model's, and a field with a file per time sample a sequence at the scene's times playing its grid"));

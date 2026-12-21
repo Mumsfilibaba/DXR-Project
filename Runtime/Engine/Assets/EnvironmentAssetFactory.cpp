@@ -292,6 +292,34 @@ bool FEnvironmentAssetFactory::ReadSettings(const FJsonValue& Value, FEnvironmen
         }
     }
 
+    // The picture a file of several gives, as a texture's settings pick it
+    const CHAR_T* const NameKeys[] = { TEXT("Layer"), TEXT("View") };
+    FString* const      Names[]    = { &Settings.Layer, &Settings.View };
+    for (int32 Index = 0; Index < 2; ++Index)
+    {
+        const FJsonValue* Name = Value.IsObject() ? Value.Find(NameKeys[Index]) : nullptr;
+        if (Name && !Name->TryGetString(*Names[Index]))
+        {
+            OutError = FString::Printf(TEXT("%s isn't a string"), NameKeys[Index]);
+            return false;
+        }
+    }
+
+    const CHAR_T* const IndexKeys[] = { TEXT("Page"), TEXT("ArrayLayer") };
+    int32* const        Indices[]   = { &Settings.Page, &Settings.ArrayLayer };
+    for (int32 Index = 0; Index < 2; ++Index)
+    {
+        const FJsonValue* Number = Value.IsObject() ? Value.Find(IndexKeys[Index]) : nullptr;
+        int64             Read   = 0;
+        if (Number && (!Number->TryGetInt64(Read) || Read < (Index == 0 ? 0 : -1) || Read > TNumericLimits<int32>::Max()))
+        {
+            OutError = Index == 0 ? FString(TEXT("Page isn't a page number, 0 for the first")) : FString(TEXT("ArrayLayer isn't a cube map or layer number, or -1 for the first"));
+            return false;
+        }
+
+        *Indices[Index] = Number ? static_cast<int32>(Read) : *Indices[Index];
+    }
+
     OutSettings = Settings;
     return true;
 }
@@ -301,7 +329,43 @@ FJsonValue FEnvironmentAssetFactory::WriteSettings(const FEnvironmentImportSetti
     FJsonValue Value = FJsonValue::MakeObject();
     Value.AddMember(TEXT("SkySize"), FJsonValue(Settings.SkySize));
     Value.AddMember(TEXT("Compress"), FJsonValue(Settings.bCompress));
+
+    // Written only when they pick another picture than a file's first, so an environment from any other source keeps the settings it had
+    if (!Settings.Layer.IsEmpty())
+    {
+        Value.AddMember(TEXT("Layer"), FJsonValue(Settings.Layer));
+    }
+
+    if (!Settings.View.IsEmpty())
+    {
+        Value.AddMember(TEXT("View"), FJsonValue(Settings.View));
+    }
+
+    if (Settings.Page != 0)
+    {
+        Value.AddMember(TEXT("Page"), FJsonValue(Settings.Page));
+    }
+
+    if (Settings.ArrayLayer >= 0)
+    {
+        Value.AddMember(TEXT("ArrayLayer"), FJsonValue(Settings.ArrayLayer));
+    }
+
     return Value;
+}
+
+FTextureImportSettings FEnvironmentAssetFactory::MakePanoramaSettings(const FEnvironmentImportSettings& Settings)
+{
+    FTextureImportSettings Panorama;
+    Panorama.Usage         = ETextureUsage::HDR;
+    Panorama.bSRGB         = false;
+    Panorama.bCompress     = false;
+    Panorama.bGenerateMips = false;
+    Panorama.Layer         = Settings.Layer;
+    Panorama.View          = Settings.View;
+    Panorama.Page          = Settings.Page;
+    Panorama.ArrayLayer    = Settings.ArrayLayer;
+    return Panorama;
 }
 
 TSharedPtr<FEnvironment> FEnvironmentAssetFactory::CreateFromPanorama(FRHITexture* Panorama, int32 SkySize, FString& OutError)
@@ -405,16 +469,10 @@ bool FEnvironmentAssetFactory::Import(FAssetImportContext& Context, TArray<FImpo
         return false;
     }
 
-    FTextureImportSettings PanoramaSettings;
-    PanoramaSettings.Usage         = ETextureUsage::HDR;
-    PanoramaSettings.bSRGB         = false;
-    PanoramaSettings.bCompress     = false;
-    PanoramaSettings.bGenerateMips = false;
-
     TArray<FTextureBuildJob> Jobs;
     FTextureBuildJob& Job = Jobs.Emplace();
     Job.SourcePath = Context.GetSourcePath();
-    Job.Settings   = FTextureAssetFactory::WriteSettings(PanoramaSettings);
+    Job.Settings   = FTextureAssetFactory::WriteSettings(MakePanoramaSettings(Settings));
     Job.bPanorama  = true;
 
     // Four texels of panorama for each of the sky's at its widest, around the horizon, is all the sky cube samples; a wider panorama is

@@ -12,6 +12,18 @@ struct FEnvironmentImportSettings
 
     /** @brief Compress the cubes to BC6H */
     bool bCompress = true;
+
+    /** @brief The picture of an OpenEXR or the layer of a Photoshop document the sky comes from, by name, as a texture's Layer takes it */
+    FString Layer;
+
+    /** @brief The view of a multi-view OpenEXR, or empty for its default one */
+    FString View;
+
+    /** @brief The page of a TIFF, counting full-resolution pages from 0 */
+    int32 Page = 0;
+
+    /** @brief The cube map of a DDS cube map array, or the panorama of a DDS array, from 0; -1 takes the first */
+    int32 ArrayLayer = -1;
 };
 
 class ENGINE_API FEnvironmentAssetFactory final : public IAssetFactory
@@ -28,6 +40,9 @@ public:
     static bool ReadSettings(const FJsonValue& Value, FEnvironmentImportSettings& OutSettings, FString& OutError);
 
     NODISCARD static FJsonValue WriteSettings(const FEnvironmentImportSettings& Settings);
+
+    /** @brief The settings the panorama is decoded with: a float image, uncompressed and without mips, from the picture the settings pick */
+    NODISCARD static FTextureImportSettings MakePanoramaSettings(const FEnvironmentImportSettings& Settings);
 
     /** @brief Load an environment asset into an FEnvironment, as the loader FAssetLoader calls for environments, rebuilding it first when its bake is stale */
     static TSharedPtr<FEnvironment> Load(const FAssetData& Asset, const FString& DiskPath, FString& OutError);

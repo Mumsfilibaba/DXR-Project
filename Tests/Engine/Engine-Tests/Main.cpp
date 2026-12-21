@@ -8,6 +8,7 @@
 #include "LaunchProgram/ProgramEntry.h"
 
 #include "EngineContentTests.h"
+#include "EnvironmentImportSettingsTests.h"
 #include "ImportSceneBakingTests.h"
 #include "MeshStreamLayoutTests.h"
 #include "PrimitiveShapeTests.h"
@@ -27,6 +28,7 @@ static int32 RunEngineTests()
     LOG_INFO("=== Engine Tests ===");
 
     RUN_TEST(TEXT("EngineContent"), EngineContent_Test());
+    RUN_TEST(TEXT("EnvironmentImportSettings"), EnvironmentImportSettings_Test());
     RUN_TEST(TEXT("ImportSceneBaking"), ImportSceneBaking_Test());
     RUN_TEST(TEXT("MeshStreamLayouts"), MeshStreamLayouts_Test());
     RUN_TEST(TEXT("PrimitiveShapes"), PrimitiveShapes_Test());
