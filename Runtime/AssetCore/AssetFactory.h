@@ -1,4 +1,5 @@
 #pragma once
+#include "AssetCore/AssetRef.h"
 #include "AssetCore/AssetType.h"
 #include "Core/Containers/Array.h"
 #include "Core/Containers/Function.h"
@@ -44,6 +45,14 @@ struct FImportedAsset
      * place once the whole import can be written, and deleted otherwise
      */
     FString StagedFile;
+
+    /**
+     * @brief What the asset was built from on its own, so another import of the same file with the same settings can use it rather than
+     * build its own (see FAssetImportContext::FindBuiltAsset): an object of File, the file on disk, which the import's source or companions
+     * name, Settings, the settings it was built with, and Measured, what the build found that a user of the asset reads, such as a texture's
+     * alpha. META adds the file's hash. Null for none
+     */
+    FJsonValue BuiltFrom;
 };
 
 class ASSETCORE_API FAssetImportContext : public FNonCopyable
@@ -87,6 +96,16 @@ public:
 
     /** @brief How FinishAsset writes an asset ahead of the importer, given the declared settings; without one, it writes nothing */
     void SetAssetStager(TFunction<void(FImportedAsset&, const FJsonValue&)>&& InAssetStager);
+
+    /**
+     * @brief Find an asset of Type that an import built from File on its own with BuildSettings, File unchanged since, to use rather than build it
+     * again: OutAsset references it and OutMeasured holds what its build measured. Never one of this import's own, which a reimport writes
+     * again
+     */
+    bool FindBuiltAsset(EAssetType Type, const FString& File, const FJsonValue& BuildSettings, FAssetRef& OutAsset, FJsonValue& OutMeasured);
+
+    /** @brief How FindBuiltAsset finds an asset; without one, it finds none */
+    void SetBuiltAssetFinder(TFunction<bool(EAssetType, const FString&, const FJsonValue&, FAssetRef&, FJsonValue&)>&& InBuiltAssetFinder);
 
     FORCEINLINE const TArray<FString>& GetWarnings() const
     {
@@ -151,6 +170,7 @@ private:
     FJsonValue           UsedSettings;
 
     TFunction<void(FImportedAsset&, const FJsonValue&)> AssetStager;
+    TFunction<bool(EAssetType, const FString&, const FJsonValue&, FAssetRef&, FJsonValue&)> BuiltAssetFinder;
 };
 
 struct IAssetFactory

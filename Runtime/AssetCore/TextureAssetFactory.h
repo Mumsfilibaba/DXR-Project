@@ -141,6 +141,15 @@ public:
      */
     static void ReportBuild(FAssetImportContext& Context, const FTextureBuildJob& Job, FImportedAsset& InOutAsset);
 
+    /**
+     * @return Returns the settings a texture is built with in the one form any two of the same settings share, with the alpha channel the
+     * build measures, which a built texture is found by (see FAssetImportContext::FindBuiltAsset); null where they can't be read
+     */
+    NODISCARD static FJsonValue MakeBuildKey(const FJsonValue& Settings, int32 AlphaChannel);
+
+    /** @return Returns what a finished build of Key's settings was built from, for its asset's BuiltFrom: its file, Key, and the alpha it measured */
+    NODISCARD static FJsonValue MakeBuiltFrom(const FTextureBuildJob& Job, const FJsonValue& Key);
+
     /** @param InCompressor Encodes compressed textures; without one, every texture is stored uncompressed */
     explicit FTextureAssetFactory(const TSharedPtr<ITextureBlockCompressor>& InCompressor = nullptr);
     ~FTextureAssetFactory();

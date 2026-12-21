@@ -112,6 +112,11 @@ FJsonValue AssetMetadata::ToJson(const FAssetMetadata& Metadata)
         Value.AddMember(TEXT("Details"), FJsonValue(Metadata.Details));
     }
 
+    if (Metadata.BuiltFrom.IsObject())
+    {
+        Value.AddMember(TEXT("BuiltFrom"), FJsonValue(Metadata.BuiltFrom));
+    }
+
     return Value;
 }
 
@@ -151,6 +156,14 @@ bool AssetMetadata::FromJson(const FJsonValue& Value, FAssetMetadata& OutMetadat
     }
 
     Metadata.Details = Details ? *Details : FJsonValue();
+    const FJsonValue* BuiltFrom = Value.Find(TEXT("BuiltFrom"));
+    if (BuiltFrom && !BuiltFrom->IsObject())
+    {
+        OutError = FString(TEXT("BuiltFrom isn't an object"));
+        return false;
+    }
+
+    Metadata.BuiltFrom = BuiltFrom ? *BuiltFrom : FJsonValue();
     OutMetadata = ::Move(Metadata);
     return true;
 }

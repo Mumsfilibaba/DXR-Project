@@ -16,6 +16,7 @@ FAssetImportContext::FAssetImportContext(const FString& InSourcePath, const FStr
     , CompanionFiles()
     , UsedSettings()
     , AssetStager()
+    , BuiltAssetFinder()
 {
 }
 
@@ -37,6 +38,16 @@ void FAssetImportContext::FinishAsset(FImportedAsset& Asset)
 void FAssetImportContext::SetAssetStager(TFunction<void(FImportedAsset&, const FJsonValue&)>&& InAssetStager)
 {
     AssetStager = ::Move(InAssetStager);
+}
+
+bool FAssetImportContext::FindBuiltAsset(EAssetType Type, const FString& File, const FJsonValue& BuildSettings, FAssetRef& OutAsset, FJsonValue& OutMeasured)
+{
+    return BuiltAssetFinder && BuiltAssetFinder(Type, File, BuildSettings, OutAsset, OutMeasured);
+}
+
+void FAssetImportContext::SetBuiltAssetFinder(TFunction<bool(EAssetType, const FString&, const FJsonValue&, FAssetRef&, FJsonValue&)>&& InBuiltAssetFinder)
+{
+    BuiltAssetFinder = ::Move(InBuiltAssetFinder);
 }
 
 FGuid FAssetImportContext::GetGuid(const FString& Name, EAssetType Type)

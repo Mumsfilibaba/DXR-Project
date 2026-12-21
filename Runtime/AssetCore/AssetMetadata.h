@@ -47,6 +47,13 @@ struct FAssetMetadata
 
     /** @brief What a stub asset records in place of a payload, a JSON object such as an animation's stacks, or null for none */
     FJsonValue Details;
+
+    /**
+     * @brief What the asset was built from on its own, such as a model's texture from its image, so another import of that file with the
+     * same settings can use it: an object of File, recorded as SourceFile is, Hash, Settings and Measured (see FImportedAsset::BuiltFrom),
+     * or null for none
+     */
+    FJsonValue BuiltFrom;
 };
 
 struct ASSETCORE_API AssetMetadata

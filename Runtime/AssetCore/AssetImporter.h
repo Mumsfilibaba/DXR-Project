@@ -96,6 +96,7 @@ struct FAssetSourceStatus
     TArray<FString> ChangedFiles;
 };
 
+struct FAssetMetadata;
 struct FAssetSourceFile;
 
 class ASSETCORE_API FAssetImporter : public FNonCopyable
@@ -155,6 +156,9 @@ public:
 private:
     /** @brief Hash Files, on the task graph's workers when it runs, and record each as META does; false, naming the file, if one can't be read */
     bool RecordCompanionFiles(const TArray<FString>& Files, TArray<FAssetSourceFile>& OutFiles, FString& OutError) const;
+
+    /** @return Returns an asset's BuiltFrom as META records it, its File recorded as a source is, with the hash Metadata gives that file */
+    NODISCARD FJsonValue RecordBuiltFrom(const FJsonValue& BuiltFrom, const FAssetMetadata& Metadata) const;
 
     FAssetImportResult CopyToContentSources(IAssetFactory& Factory, const FString& SourcePath, const FString& DestinationFolder, FString& OutCopiedSource) const;
     FAssetImportResult RunImport(IAssetFactory& Factory, const FString& SourcePath, const FString& DestinationFolder, const FJsonValue& Settings, const FString& ImportName, bool bReplaceExisting, bool bOverwriteEditedAssets, const TMap<FString, FGuid>& RequestedGuids) const;

@@ -1068,7 +1068,14 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     TArray<int32>            JobTextures;
     TArray<FTextureBuildJob> Jobs;
     TArray<FString>          JobNames;
+    TArray<FJsonValue>       JobKeys;
     TArray<FString>          OverriddenTextures;
+    TArray<FAssetRef>        TextureRefs;
+    TArray<float>            PartialAlphas;
+    TArray<float>            ClearAlphas;
+    TextureRefs.Resize(Scene.Textures.Size());
+    PartialAlphas.Reset(Scene.Textures.Size(), -1.0f);
+    ClearAlphas.Reset(Scene.Textures.Size(), -1.0f);
 
     for (int32 TextureIndex = 0; TextureIndex < Scene.Textures.Size(); ++TextureIndex)
     {
@@ -1091,24 +1098,41 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             TextureSettings.bAlphaCutoffWhenClean = Test.bWhenClean;
         }
 
-        FTextureBuildJob& Job = Jobs.Emplace();
-        Job.SourcePath  = Scene.Textures[TextureIndex].SourcePath;
-        Job.SourceBytes = Scene.Textures[TextureIndex].EmbeddedData;
-        Job.Settings     = FTextureAssetFactory::WriteSettings(TextureSettings);
-        Job.AlphaChannel = AlphaChannels[TextureIndex];
-        JobTextures.Add(TextureIndex);
-
         // Named before it's built, so the settings given to it by name replace the ones the import gives it
-        JobNames.Add(Names.Add(TextureFolder, File::ExtractFilenameWithoutExtension(Job.SourcePath)));
-        if (const FJsonValue* Override = Settings.TextureSettings.Find(JobNames.Last()))
+        const FImportTexture& Texture     = Scene.Textures[TextureIndex];
+        FJsonValue            JobSettings = FTextureAssetFactory::WriteSettings(TextureSettings);
+        const FString         Name        = Names.Add(TextureFolder, File::ExtractFilenameWithoutExtension(Texture.SourcePath));
+        if (const FJsonValue* Override = Settings.TextureSettings.Find(Name))
         {
             for (int32 Member = 0; Member < Override->NumMembers(); ++Member)
             {
-                Job.Settings.AddMember(*Override->GetMemberName(Member), FJsonValue(Override->GetMemberValue(Member)));
+                JobSettings.AddMember(*Override->GetMemberName(Member), FJsonValue(Override->GetMemberValue(Member)));
             }
 
-            OverriddenTextures.Add(JobNames.Last());
+            OverriddenTextures.Add(Name);
         }
+
+        // A texture another import built from the same file with the same settings, the file unchanged since, is used rather than built
+        // again, with the alpha its build measured
+        const FJsonValue Key = Texture.EmbeddedData.IsEmpty() ? FTextureAssetFactory::MakeBuildKey(JobSettings, AlphaChannels[TextureIndex]) : FJsonValue();
+        FJsonValue       Measured;
+        if (Key.IsObject() && Context.FindBuiltAsset(EAssetType::Texture, Texture.SourcePath, Key, TextureRefs[TextureIndex], Measured))
+        {
+            const FJsonValue* PartialAlpha = Measured.IsObject() ? Measured.Find(TEXT("PartialAlpha")) : nullptr;
+            const FJsonValue* ClearAlpha   = Measured.IsObject() ? Measured.Find(TEXT("ClearAlpha")) : nullptr;
+            PartialAlphas[TextureIndex] = PartialAlpha ? static_cast<float>(PartialAlpha->GetDoubleOr(-1.0)) : -1.0f;
+            ClearAlphas[TextureIndex]   = ClearAlpha ? static_cast<float>(ClearAlpha->GetDoubleOr(-1.0)) : -1.0f;
+            continue;
+        }
+
+        FTextureBuildJob& Job = Jobs.Emplace();
+        Job.SourcePath   = Texture.SourcePath;
+        Job.SourceBytes  = Texture.EmbeddedData;
+        Job.Settings     = ::Move(JobSettings);
+        Job.AlphaChannel = AlphaChannels[TextureIndex];
+        JobTextures.Add(TextureIndex);
+        JobNames.Add(Name);
+        JobKeys.Add(Key);
     }
 
     // Settings for a texture the import doesn't write are kept, for a reimport that writes it again
@@ -1121,12 +1145,6 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     }
 
     // Each texture becomes an asset as soon as it's built, and is written then, so the payloads don't wait for the rest
-    TArray<FAssetRef> TextureRefs;
-    TArray<float>     PartialAlphas;
-    TArray<float>     ClearAlphas;
-    TextureRefs.Resize(Scene.Textures.Size());
-    PartialAlphas.Reset(Scene.Textures.Size(), -1.0f);
-    ClearAlphas.Reset(Scene.Textures.Size(), -1.0f);
     {
         TRACE_SCOPE(TEXT("Model: textures"));
         TextureFactory->BuildTextures(Jobs, [&](int32 JobIndex)
@@ -1151,6 +1169,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             Asset.Guid      = Context.GetGuid(Asset.Name, Asset.Type);
             Asset.Data      = ::Move(Job.Data);
             Asset.Thumbnail = ::Move(Job.Thumbnail);
+            Asset.BuiltFrom = FTextureAssetFactory::MakeBuiltFrom(Job, JobKeys[JobIndex]);
             FTextureAssetFactory::ReportBuild(Context, Job, Asset);
 
             TextureRefs[JobTextures[JobIndex]] = FAssetRef(Asset.Guid, Context.GetAssetPath(Asset.Name, Asset.Type));
@@ -1516,11 +1535,6 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
                 continue;
             }
 
-            FImportedAsset& Asset = OutAssets.Emplace();
-            Asset.Name         = Names.Add(MeshFolder, Result.Name);
-            Asset.Type         = EAssetType::Mesh;
-            Asset.Guid         = Context.GetGuid(Asset.Name, Asset.Type);
-            Asset.Dependencies = ::Move(Result.Dependencies);
             if (!Result.bWritten)
             {
                 OutError = Result.Error;

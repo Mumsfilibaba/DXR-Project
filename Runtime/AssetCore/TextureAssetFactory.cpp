@@ -2878,6 +2878,39 @@ void FTextureAssetFactory::ReportBuild(FAssetImportContext& Context, const FText
     InOutAsset.Details.AddMember(TEXT("Uncompressed"), FJsonValue(Job.Uncompressed));
 }
 
+FJsonValue FTextureAssetFactory::MakeBuildKey(const FJsonValue& Settings, int32 AlphaChannel)
+{
+    // Read and written again, every setting is there in one order, whether given or left to its default
+    FTextureImportSettings Read;
+    FString                Error;
+    if (!ReadSettings(Settings, ETextureUsage::Color, false, Read, Error))
+    {
+        return FJsonValue();
+    }
+
+    FJsonValue Key = WriteSettings(Read);
+    Key.AddMember(TEXT("AlphaChannel"), FJsonValue(AlphaChannel));
+    return Key;
+}
+
+FJsonValue FTextureAssetFactory::MakeBuiltFrom(const FTextureBuildJob& Job, const FJsonValue& Key)
+{
+    if (!Key.IsObject() || !Job.SourceBytes.IsEmpty())
+    {
+        return FJsonValue();
+    }
+
+    FJsonValue Measured = FJsonValue::MakeObject();
+    Measured.AddMember(TEXT("PartialAlpha"), FJsonValue(double(Job.PartialAlpha)));
+    Measured.AddMember(TEXT("ClearAlpha"), FJsonValue(double(Job.ClearAlpha)));
+
+    FJsonValue BuiltFrom = FJsonValue::MakeObject();
+    BuiltFrom.AddMember(TEXT("File"), FJsonValue(Job.SourcePath));
+    BuiltFrom.AddMember(TEXT("Settings"), FJsonValue(Key));
+    BuiltFrom.AddMember(TEXT("Measured"), ::Move(Measured));
+    return BuiltFrom;
+}
+
 bool FTextureAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAsset>& OutAssets, FJsonValue& OutSettings, FString& OutError)
 {
     TArray<FTextureBuildJob> Jobs;
@@ -2903,6 +2936,7 @@ bool FTextureAssetFactory::Import(FAssetImportContext& Context, TArray<FImported
     Asset.Guid      = Context.GetGuid(Asset.Name, Asset.Type);
     Asset.Data      = ::Move(Jobs[0].Data);
     Asset.Thumbnail = ::Move(Jobs[0].Thumbnail);
+    Asset.BuiltFrom = MakeBuiltFrom(Jobs[0], MakeBuildKey(Jobs[0].UsedSettings, Jobs[0].AlphaChannel));
     ReportBuild(Context, Jobs[0], Asset);
 
     OutSettings = ::Move(Jobs[0].UsedSettings);

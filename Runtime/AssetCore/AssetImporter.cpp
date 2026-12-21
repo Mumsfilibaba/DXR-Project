@@ -182,6 +182,60 @@ static void ComputeSourceHashes(const TArray<FString>& Files, TArray<FString>& O
     });
 }
 
+// An asset an import built from a file on its own, as its META records it, the file resolved to the disk
+struct FBuiltAssetEntry
+{
+    EAssetType Type = EAssetType::Unknown;
+    FString    File;
+    FString    Hash;
+    FJsonValue Settings;
+    FJsonValue Measured;
+    FAssetRef  Asset;
+};
+
+// Every asset under the mounts that an import built from a file on its own, but this import's own, which it writes again: those of its source
+// and name in its destination, as the same source imported into another folder is another import
+static void IndexBuiltAssets(const FAssetImporter& Importer, const FContentMounts& Mounts, const FString& OwnSource, const FString& ImportName, const FString& DestinationDirectory,
+                             TArray<FBuiltAssetEntry>& OutEntries)
+{
+    TRACE_SCOPE(TEXT("Import: index built assets"));
+    for (const FContentMount& Mount : Mounts.GetMounts())
+    {
+        File::IterateDirectoryTree(Mount.Directory, [&](const FString& Path, bool bIsDirectory)
+        {
+            FAssetFileReader Reader;
+            FJsonValue       Value;
+            FAssetMetadata   Metadata;
+            FString          Error;
+            if (bIsDirectory || !Path.EndsWith(FAssetFile::FileExtension, EStringCaseType::NoCase) || !Reader.Open(Path, Error) || !Reader.ReadMetadata(Value, Error) ||
+                !AssetMetadata::FromJson(Value, Metadata, Error) || !Metadata.BuiltFrom.IsObject())
+            {
+                return true;
+            }
+
+            FString VirtualPath;
+            const FJsonValue* BuiltFile = Metadata.BuiltFrom.Find(TEXT("File"));
+            const FJsonValue* Hash      = Metadata.BuiltFrom.Find(TEXT("Hash"));
+            const FJsonValue* Settings  = Metadata.BuiltFrom.Find(TEXT("Settings"));
+            const FJsonValue* Measured  = Metadata.BuiltFrom.Find(TEXT("Measured"));
+            const bool        bOwn      = Metadata.SourceFile.Equals(OwnSource) && Metadata.ImportName.Equals(ImportName) && File::IsUnderDirectory(Path, DestinationDirectory);
+            if (bOwn || !BuiltFile || !Hash || !Settings || !Mounts.ToVirtualPath(Path, VirtualPath))
+            {
+                return true;
+            }
+
+            FBuiltAssetEntry& Entry = OutEntries.Emplace();
+            Entry.Type     = Reader.GetType();
+            Entry.File     = Importer.ResolveSourcePath(BuiltFile->GetStringOr(TEXT("")));
+            Entry.Hash     = Hash->GetStringOr(TEXT(""));
+            Entry.Settings = *Settings;
+            Entry.Measured = Measured ? *Measured : FJsonValue::MakeObject();
+            Entry.Asset    = FAssetRef(Reader.GetGuid(), VirtualPath);
+            return true;
+        });
+    }
+}
+
 static const CHAR_T* GetFileExtension(EAssetType Type)
 {
     const CHAR_T* TextExtension = AssetTypes::GetTextExtension(Type);
@@ -397,6 +451,34 @@ bool FAssetImporter::CheckSource(const FString& AssetPath, FAssetSourceStatus& O
 
     OutStatus.State = !OutStatus.MissingFiles.IsEmpty() ? EAssetSourceState::Missing : !OutStatus.ChangedFiles.IsEmpty() ? EAssetSourceState::Changed : EAssetSourceState::Unchanged;
     return true;
+}
+
+FJsonValue FAssetImporter::RecordBuiltFrom(const FJsonValue& BuiltFrom, const FAssetMetadata& Metadata) const
+{
+    const FJsonValue* BuiltFile = BuiltFrom.IsObject() ? BuiltFrom.Find(TEXT("File")) : nullptr;
+    FString           Path;
+    if (!BuiltFile || !BuiltFile->TryGetString(Path))
+    {
+        return FJsonValue();
+    }
+
+    // The file is the source or one of its companions, whose hash the import has read already; one that's neither isn't recorded
+    const FString RecordedFile = MakeSourcePath(Path);
+    FString       Hash         = RecordedFile.Equals(Metadata.SourceFile) ? Metadata.SourceHash : FString();
+    for (const FAssetSourceFile& Companion : Metadata.CompanionFiles)
+    {
+        Hash = Hash.IsEmpty() && Companion.File.Equals(RecordedFile) ? Companion.Hash : Hash;
+    }
+
+    if (Hash.IsEmpty())
+    {
+        return FJsonValue();
+    }
+
+    FJsonValue Recorded = BuiltFrom;
+    Recorded.AddMember(TEXT("File"), FJsonValue(RecordedFile));
+    Recorded.AddMember(TEXT("Hash"), FJsonValue(Hash));
+    return Recorded;
 }
 
 bool FAssetImporter::RecordCompanionFiles(const TArray<FString>& Files, TArray<FAssetSourceFile>& OutFiles, FString& OutError) const
@@ -680,6 +762,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         Metadata.Name           = Asset.Name;
         Metadata.Dependencies   = Asset.Dependencies;
         Metadata.Details        = Asset.Details;
+        Metadata.BuiltFrom      = RecordBuiltFrom(Asset.BuiltFrom, Metadata);
 
         // The payload, and a payload file, are the write's now, so an asset that can't be written ahead fails the import
         TSharedPtr<FStagedWrite> Write = MakeSharedPtr<FStagedWrite>();
@@ -698,6 +781,36 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         Asset.DataFile   = FString();
         Asset.StagedFile = Write->StagedFile;
         StagedNames.Add(FileName);
+    });
+
+    // Assets other imports built from a file on their own, which a factory can use rather than build again, indexed from the mounts the
+    // first time it asks
+    TArray<FBuiltAssetEntry> BuiltAssets;
+    bool                     bBuiltAssetsIndexed = false;
+    const FString            OwnSource = MakeSourcePath(SourcePath);
+    Context.SetBuiltAssetFinder([&](EAssetType Type, const FString& BuiltFile, const FJsonValue& Settings, FAssetRef& OutAsset, FJsonValue& OutMeasured)
+    {
+        if (!bBuiltAssetsIndexed)
+        {
+            bBuiltAssetsIndexed = true;
+            IndexBuiltAssets(*this, Mounts, OwnSource, ImportName, DestinationDirectory, BuiltAssets);
+        }
+
+        // The file is hashed only once an asset built from it with the settings is found, to tell whether it changed since
+        const FString Normalized = File::NormalizePath(File::MakeAbsolute(BuiltFile));
+        FString       Hash;
+        for (const FBuiltAssetEntry& Entry : BuiltAssets)
+        {
+            if (Entry.Type == Type && Entry.File.Equals(Normalized, EStringCaseType::NoCase) && Entry.Settings.Equals(Settings) &&
+                (!Hash.IsEmpty() || ComputeSourceHash(Normalized, Hash)) && Entry.Hash.Equals(Hash))
+            {
+                OutAsset    = Entry.Asset;
+                OutMeasured = Entry.Measured;
+                return true;
+            }
+        }
+
+        return false;
     });
 
     bool bImported = false;
@@ -845,6 +958,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         Metadata.Name         = Asset.Name;
         Metadata.Dependencies = Asset.Dependencies;
         Metadata.Details      = Asset.Details;
+        Metadata.BuiltFrom    = RecordBuiltFrom(Asset.BuiltFrom, Metadata);
 
         TRACE_SCOPE(TEXT("Import: write asset"));
         FAssetFileWriter Writer(Asset.Guid, Asset.Type);

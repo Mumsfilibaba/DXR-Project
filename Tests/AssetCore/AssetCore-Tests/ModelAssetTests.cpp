@@ -42,12 +42,13 @@ static bool WriteBytes(const FString& Filename, const TArray<uint8>& Bytes)
     return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
 }
 
-static bool WritePng(const FString& Filename)
+// An 8x8 gradient, its green Shade, so images of different shades differ, every texel half clear where bHalfClear
+static bool WritePng(const FString& Filename, uint8 Shade = 128, bool bHalfClear = false)
 {
     TArray<uint8> Pixels;
     for (int32 Index = 0; Index < 8 * 8; ++Index)
     {
-        Pixels.Append({ static_cast<uint8>(Index * 4), 128, static_cast<uint8>(255 - Index * 4), 255 });
+        Pixels.Append({ static_cast<uint8>(Index * 4), Shade, static_cast<uint8>(255 - Index * 4), static_cast<uint8>(bHalfClear ? 128 : 255) });
     }
 
     File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
@@ -170,11 +171,13 @@ bool ModelAsset_Test()
     TEST_SECTION(TEXT("What an OBJ import leaves out is said: MTL content it doesn't read, a second material of a name, a bump map it can't inspect, a texture nothing reads and one read two ways"));
     {
         // Tf of white and sharpness of 60 change nothing, so they go unsaid, and so does a map given again with the same file, as Sponza
-        // gives map_bump and bump, where one given again with another file is said
+        // gives map_bump and bump, where one given again with another file is said. Copies of the crate's textures, so the crate builds its own
         TEST_EXPECT(WriteText(Sources + TEXT("/Textures/opaque.tif"), TEXT("not an image")));
+        TEST_EXPECT(FPlatformFile::CopyFile(*(Sources + TEXT("/Textures/wood.png")), *(Sources + TEXT("/Textures/grain.png")), true));
+        TEST_EXPECT(FPlatformFile::CopyFile(*(Sources + TEXT("/Textures/metal.png")), *(Sources + TEXT("/Textures/steel.png")), true));
         TEST_EXPECT(WriteText(Sources + TEXT("/Said.mtl"),
-            TEXT("newmtl Shiny\nKd 1 1 1\nTf 1 1 1\nsharpness 60\nPs 0.5\nillum 7\nmap_Kd -mm 0 2 Textures/wood.png\nmap_Ks Textures/metal.png\nmap_Ps Textures/metal_n.png\nbump Textures/opaque.tif\nmap_bump Textures/opaque.tif\nmap_Ke Textures/wood.png\nmap_Ke Textures/metal.png\n\n")
-            TEXT("newmtl Plain\nPm 1\nmap_Pm Textures/wood.png\n\n")
+            TEXT("newmtl Shiny\nKd 1 1 1\nTf 1 1 1\nsharpness 60\nPs 0.5\nillum 7\nmap_Kd -mm 0 2 Textures/grain.png\nmap_Ks Textures/steel.png\nmap_Ps Textures/metal_n.png\nbump Textures/opaque.tif\nmap_bump Textures/opaque.tif\nmap_Ke Textures/grain.png\nmap_Ke Textures/steel.png\n\n")
+            TEXT("newmtl Plain\nPm 1\nmap_Pm Textures/grain.png\n\n")
             TEXT("newmtl Shiny\nKd 0 0 0\n")));
         TEST_EXPECT(WriteText(Sources + TEXT("/Said.obj"),
             TEXT("mtllib Said.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvt 1 1\nusemtl Shiny\nf 1/1 2/2 3/3\nusemtl Plain\nf 2/2 4/4 3/3\n")));
@@ -189,14 +192,14 @@ bool ModelAsset_Test()
         TEST_EXPECT(!Said(TEXT("bump,"), TEXT("doesn't read")) && !Said(TEXT(", bump"), TEXT("doesn't read")));
         TEST_EXPECT(Said(TEXT("'Shiny' is defined more than once"), TEXT("usemtl takes the first")));
         TEST_EXPECT(Said(TEXT("the bump map"), TEXT("opaque.tif' can't be inspected here")));
-        TEST_EXPECT(Said(TEXT("'Shiny''s specular texture"), TEXT("metal.png' feeds nothing the material reads")));
-        TEST_EXPECT(Said(TEXT("wood.png' is read as Color and as Single"), TEXT("so it's built as Color")));
+        TEST_EXPECT(Said(TEXT("'Shiny''s specular texture"), TEXT("steel.png' feeds nothing the material reads")));
+        TEST_EXPECT(Said(TEXT("grain.png' is read as Color and as Single"), TEXT("so it's built as Color")));
 
         // The texture nothing reads isn't built, so it isn't a file the import read
         FAssetMetadata Metadata;
         FString        MetadataError;
-        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Said/Textures/wood.dxrasset"), Metadata, MetadataError) && !Metadata.CompanionFiles.IsEmpty());
-        TEST_EXPECT(!Metadata.CompanionFiles.ContainsWithPredicate([](const FAssetSourceFile& File) { return File.File.EndsWith(TEXT("metal.png")); }));
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Said/Textures/grain.dxrasset"), Metadata, MetadataError) && !Metadata.CompanionFiles.IsEmpty());
+        TEST_EXPECT(!Metadata.CompanionFiles.ContainsWithPredicate([](const FAssetSourceFile& File) { return File.File.EndsWith(TEXT("steel.png")); }));
     }
 
     TEST_SECTION(TEXT("A model imports into meshes with material slots, materials and textures with the usage the materials give them"));
@@ -286,6 +289,85 @@ bool ModelAsset_Test()
         TEST_EXPECT(MaterialAssets::LoadFromFile(WoodFile, Kept, Error) && Kept.Info.Roughness == 1.0f && Kept.Guid == WoodMaterial.Guid);
     }
 
+    TEST_SECTION(TEXT("A texture another import built from the same file with the same settings is used rather than built again; other settings, a changed file or another alpha measured build their own"));
+    {
+        // A model of one material reading Map, imported into Folder with Settings
+        const auto ImportOne = [&](const CHAR_T* Name, const FString& Material, const FString& Folder, const FJsonValue& Settings)
+        {
+            WriteText(Sources + TEXT("/") + Name + TEXT(".mtl"), FString(TEXT("newmtl One\n")) + Material);
+            WriteText(Sources + TEXT("/") + Name + TEXT(".obj"), FString(TEXT("mtllib ")) + Name + TEXT(".mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl One\nf 1/1 2/2 3/3\n"));
+            FAssetImportOptions Options;
+            Options.Settings = Settings;
+            return Importer.ImportFile(Sources + TEXT("/") + Name + TEXT(".obj"), Folder, Options);
+        };
+
+        const auto BaseColorOf = [&](const FString& Folder)
+        {
+            FMaterialAssetData Material;
+            FString            Error;
+            return MaterialAssets::LoadFromFile(Content + Folder.SubString(8, Folder.Length() - 8) + TEXT("/Materials/One.dxrmaterial"), Material, Error) ?
+                   Material.Textures[EMaterialTextureSlot::BaseColor].GetPath() : FString();
+        };
+
+        // The crate's wood, built the same way, is used, and its META says what it was built from
+        const FAssetImportResult Barrel = ImportOne(TEXT("Barrel"), TEXT("map_Kd Textures/wood.png\n"), TEXT("/Project/Barrel"), FJsonValue());
+        TEST_EXPECT(Barrel.Error == EAssetImportError::None && Barrel.WrittenAssets.Size() == 2 && BaseColorOf(TEXT("/Project/Barrel")).Equals(TEXT("/Project/Crate/Textures/wood.dxrasset")));
+
+        FAssetMetadata Metadata;
+        FString        Error;
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Crate/Textures/wood.dxrasset"), Metadata, Error) && Metadata.BuiltFrom.IsObject());
+        TEST_EXPECT(Metadata.BuiltFrom.IsObject() && Metadata.BuiltFrom.Find(TEXT("File"))->GetStringOr(TEXT("")).Equals(TEXT("Project:Sources/Textures/wood.png")));
+        TEST_EXPECT(Metadata.BuiltFrom.IsObject() && Metadata.BuiltFrom.Find(TEXT("Hash"))->GetStringOr(TEXT("")).Length() == 16 && Metadata.BuiltFrom.Find(TEXT("Settings"))->IsObject());
+
+        // Other settings build their own
+        const FAssetImportResult Small = ImportOne(TEXT("Small"), TEXT("map_Kd Textures/wood.png\n"), TEXT("/Project/Small"), MakeSettings(TEXT("MaxTextureResolution"), FJsonValue(4)));
+        TEST_EXPECT(Small.Error == EAssetImportError::None && BaseColorOf(TEXT("/Project/Small")).Equals(TEXT("/Project/Small/Textures/wood.dxrasset")));
+
+        // A file changed since builds its own
+        TEST_EXPECT(FPlatformFile::CopyFile(*(Sources + TEXT("/Textures/wood.png")), *(Sources + TEXT("/Textures/oak.png")), true));
+        TEST_EXPECT(ImportOne(TEXT("First"), TEXT("map_Kd Textures/oak.png\n"), TEXT("/Project/First"), FJsonValue()).Error == EAssetImportError::None);
+        TEST_EXPECT(WritePng(Sources + TEXT("/Textures/oak.png"), 40));
+        TEST_EXPECT(ImportOne(TEXT("Second"), TEXT("map_Kd Textures/oak.png\n"), TEXT("/Project/Second"), FJsonValue()).Error == EAssetImportError::None);
+        TEST_EXPECT(BaseColorOf(TEXT("/Project/Second")).Equals(TEXT("/Project/Second/Textures/oak.dxrasset")));
+
+        // A blended material measures its base colour's alpha, so its texture is another build, which the next such import uses with the alpha
+        // it measured, blending as the first does
+        const FAssetImportResult Glass  = ImportOne(TEXT("Glass"), TEXT("d 0.5\nmap_Kd Textures/wood.png\n"), TEXT("/Project/Glass"), FJsonValue());
+        const FAssetImportResult Glass2 = ImportOne(TEXT("Glass2"), TEXT("d 0.5\nmap_Kd Textures/wood.png\n"), TEXT("/Project/Glass2"), FJsonValue());
+        TEST_EXPECT(Glass.Error == EAssetImportError::None && BaseColorOf(TEXT("/Project/Glass")).Equals(TEXT("/Project/Glass/Textures/wood.dxrasset")));
+        TEST_EXPECT(Glass2.Error == EAssetImportError::None && BaseColorOf(TEXT("/Project/Glass2")).Equals(TEXT("/Project/Glass/Textures/wood.dxrasset")));
+        FMaterialAssetData GlassMaterial;
+        FMaterialAssetData Glass2Material;
+        TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/Glass/Materials/One.dxrmaterial"), GlassMaterial, Error) && MaterialAssets::LoadFromFile(Content + TEXT("/Glass2/Materials/One.dxrmaterial"), Glass2Material, Error));
+        TEST_EXPECT(GlassMaterial.Info.MaterialFlags == Glass2Material.Info.MaterialFlags && GlassMaterial.Info.Opacity == Glass2Material.Info.Opacity);
+
+        // An opacity of half-clear alpha blends under the Auto blend mode, as its build measures, where one not measured would be a mask; the
+        // next import uses the texture and the alpha it measured, and blends alike
+        TEST_EXPECT(WritePng(Sources + TEXT("/Textures/leaf.png"), 128, true));
+        const FAssetImportResult Leaf  = ImportOne(TEXT("Leaf"), TEXT("map_Kd Textures/leaf.png\nmap_d -imfchan m Textures/leaf.png\n"), TEXT("/Project/Leaf"), FJsonValue());
+        const FAssetImportResult Leaf2 = ImportOne(TEXT("Leaf2"), TEXT("map_Kd Textures/leaf.png\nmap_d -imfchan m Textures/leaf.png\n"), TEXT("/Project/Leaf2"), FJsonValue());
+        TEST_EXPECT(Leaf2.Error == EAssetImportError::None && BaseColorOf(TEXT("/Project/Leaf2")).Equals(TEXT("/Project/Leaf/Textures/leaf.dxrasset")));
+        FMaterialAssetData LeafMaterial;
+        FMaterialAssetData Leaf2Material;
+        TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/Leaf/Materials/One.dxrmaterial"), LeafMaterial, Error) && MaterialAssets::LoadFromFile(Content + TEXT("/Leaf2/Materials/One.dxrmaterial"), Leaf2Material, Error));
+        TEST_EXPECT(IsEnumFlagSet(LeafMaterial.Info.MaterialFlags, EMaterialFlags::Translucent) && !IsEnumFlagSet(LeafMaterial.Info.MaterialFlags, EMaterialFlags::EnableAlpha));
+        TEST_EXPECT(LeafMaterial.Info.MaterialFlags == Leaf2Material.Info.MaterialFlags);
+
+        // Settings are compared as the texture factory reads them, so a usage spelt in lower case is the crate's
+        FJsonValue Spelled = FJsonValue::MakeObject();
+        FJsonValue Usage   = FJsonValue::MakeObject();
+        Usage.AddMember(TEXT("Usage"), FJsonValue(TEXT("color")));
+        Spelled.AddMember(TEXT("Textures/wood"), ::Move(Usage));
+        TEST_EXPECT(ImportOne(TEXT("Spelled"), TEXT("map_Kd Textures/wood.png\n"), TEXT("/Project/Spelled"), MakeSettings(TEXT("TextureSettings"), ::Move(Spelled))).Error == EAssetImportError::None);
+        TEST_EXPECT(BaseColorOf(TEXT("/Project/Spelled")).Equals(TEXT("/Project/Crate/Textures/wood.dxrasset")));
+
+        // A texture imported on its own is used by a model that would build it alike
+        TEST_EXPECT(FPlatformFile::CopyFile(*(Sources + TEXT("/Textures/wood.png")), *(Sources + TEXT("/Textures/loose.png")), true));
+        TEST_EXPECT(Importer.ImportFile(Sources + TEXT("/Textures/loose.png"), TEXT("/Project/Loose")).Error == EAssetImportError::None);
+        TEST_EXPECT(ImportOne(TEXT("Tied"), TEXT("map_Kd Textures/loose.png\n"), TEXT("/Project/Tied"), FJsonValue()).Error == EAssetImportError::None);
+        TEST_EXPECT(BaseColorOf(TEXT("/Project/Tied")).Equals(TEXT("/Project/Loose/loose.dxrasset")));
+    }
+
     TEST_SECTION(TEXT("A texture's own settings, by its name in the model's settings, replace the ones the import gives it and survive the model's reimport"));
     {
         FAssetImportOptions Options;
@@ -302,14 +384,15 @@ bool ModelAsset_Test()
         TEST_EXPECT(Result.Error == EAssetImportError::None);
         TEST_EXPECT(Result.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("TextureSettings names 'Textures/gone', which the import doesn't write")); }));
 
-        // Wood keeps four texels and no mips, as its settings say; metal, given none, keeps its eight and their chain
+        // Wood keeps four texels and no mips, as its settings say; metal, given none, is the crate's, built as this import would build it
         const auto CheckSizes = [&]()
         {
             FTextureAssetData Wood;
             FTextureAssetData Metal;
             FGuid             Guid;
-            return ReadTexture(Content + TEXT("/Tuned/Textures/wood.dxrasset"), Wood, Guid) && ReadTexture(Content + TEXT("/Tuned/Textures/metal.dxrasset"), Metal, Guid) &&
-                   Wood.Mips.Size() == 1 && Wood.Mips[0].Width == 4 && Metal.Mips.Size() == 4 && Metal.Mips[0].Width == 8;
+            return ReadTexture(Content + TEXT("/Tuned/Textures/wood.dxrasset"), Wood, Guid) && ReadTexture(Content + TEXT("/Crate/Textures/metal.dxrasset"), Metal, Guid) &&
+                   Wood.Mips.Size() == 1 && Wood.Mips[0].Width == 4 && Metal.Mips.Size() == 4 && Metal.Mips[0].Width == 8 &&
+                   !FPlatformFile::IsFile(*(Content + TEXT("/Tuned/Textures/metal.dxrasset")));
         };
 
         TEST_EXPECT(CheckSizes());
@@ -319,7 +402,7 @@ bool ModelAsset_Test()
         FString        Error;
         TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Tuned/Meshes/Lid.dxrasset"), Metadata, Error) && Metadata.ImportSettings.Find(TEXT("TextureSettings")));
         TEST_EXPECT(Metadata.ImportSettings.Find(TEXT("TextureSettings")) && Metadata.ImportSettings.Find(TEXT("TextureSettings"))->Find(TEXT("Textures/wood")));
-        TEST_EXPECT(Importer.Reimport(TEXT("/Project/Tuned/Textures/metal.dxrasset")).Error == EAssetImportError::None && CheckSizes());
+        TEST_EXPECT(Importer.Reimport(TEXT("/Project/Tuned/Textures/wood.dxrasset")).Error == EAssetImportError::None && CheckSizes());
 
         // A texture's settings that aren't an object are refused
         FAssetImportOptions Broken;
@@ -364,7 +447,7 @@ bool ModelAsset_Test()
         TEST_EXPECT(Importer.CheckSource(Folder + TEXT("/Meshes/Lid.dxrasset"), Status, Error) && Status.State == EAssetSourceState::Unchanged);
     }
 
-    TEST_SECTION(TEXT("Only the selected nodes are imported, with the materials and textures they use"));
+    TEST_SECTION(TEXT("Only the selected nodes are imported, with the materials they use, the textures those read being the crate's, built as they'd be built here"));
     {
         FAssetImportOptions Options;
         Options.Settings = FJsonValue::MakeObject();
@@ -374,9 +457,14 @@ bool ModelAsset_Test()
         Options.Settings.AddMember(TEXT("Nodes"), ::Move(Nodes));
 
         const FAssetImportResult Result = Importer.ImportFile(Sources + TEXT("/Crate.obj"), TEXT("/Project/LidOnly"), Options);
-        TEST_EXPECT(Result.Error == EAssetImportError::None && Result.WrittenAssets.Size() == 3);
+        TEST_EXPECT(Result.Error == EAssetImportError::None && Result.WrittenAssets.Size() == 2);
         TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/LidOnly/Meshes/Lid.dxrasset"))) && !FPlatformFile::IsFile(*(Content + TEXT("/LidOnly/Meshes/Crate.dxrasset"))));
         TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/LidOnly/Materials/Wood.dxrmaterial"))));
+
+        FMaterialAssetData LidWood;
+        FString            LidError;
+        TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/LidOnly/Materials/Wood.dxrmaterial"), LidWood, LidError));
+        TEST_EXPECT(LidWood.Textures[EMaterialTextureSlot::BaseColor].GetPath().Equals(TEXT("/Project/Crate/Textures/wood.dxrasset")));
 
         FJsonValue Unknown = FJsonValue::MakeArray();
         Unknown.Add(FJsonValue(TEXT("Crate/Handle")));
@@ -392,7 +480,7 @@ bool ModelAsset_Test()
         Options.Settings = MakeSettings(TEXT("Mode"), FJsonValue(TEXT("Combine")));
 
         const FAssetImportResult Result = Importer.ImportFile(Sources + TEXT("/Crate.obj"), TEXT("/Project/Combined"), Options);
-        TEST_EXPECT(Result.Error == EAssetImportError::None && Result.WrittenAssets.Size() == 6);
+        TEST_EXPECT(Result.Error == EAssetImportError::None && Result.WrittenAssets.Size() == 3);
 
         FMeshAssetData Combined;
         FGuid          CombinedGuid;
