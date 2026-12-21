@@ -2,6 +2,7 @@
 #include "Core/Containers/UniquePtr.h"
 #include "Core/Filesystem/File.h"
 #include "Core/Json/Json.h"
+#include "Core/Misc/CRC.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Tasks/TaskGraph.h"
@@ -1177,7 +1178,9 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         });
     }
 
-    TArray<FAssetRef> MaterialRefs;
+    // Materials alike in their name and in everything they hold, as a USD stage that authors one for each prototype gives, are written once
+    TArray<FAssetRef>    MaterialRefs;
+    TMap<FString, int32> MaterialsByContent;
     MaterialRefs.Resize(Scene.Materials.Size());
 
     for (int32 MaterialIndex = 0; MaterialIndex < Scene.Materials.Size(); ++MaterialIndex)
@@ -1351,6 +1354,14 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             Material.Info.MaterialFlags |= EMaterialFlags::EnableAlpha;
         }
 
+        const FString Content = Source.Name + TEXT("\n") + Json::ToString(MaterialAssets::ToJson(Material), EJsonWriteFlags::None);
+        if (const int32* Alike = MaterialsByContent.Find(Content))
+        {
+            MaterialRefs[MaterialIndex] = MaterialRefs[*Alike];
+            continue;
+        }
+
+        MaterialsByContent.Add(Content, MaterialIndex);
         FImportedAsset& Asset = OutAssets.Emplace();
         Asset.Name    = Names.Add(MaterialFolder, Source.Name);
         Asset.Type    = EAssetType::Material;
@@ -1510,6 +1521,9 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         }
     };
 
+    // A prototype another instancer baked byte for byte alike is written once, as instancers referencing one asset each convert their own copy:
+    // told apart by its payload's size and two CRC-32s, its whole's and its first half's, as the payload holds no name
+    TMap<FString, FAssetRef> WrittenPrototypes;
     int32 Job = 0;
     for (int32 InstancerIndex = 0; InstancerIndex < Scene.Instancers.Size(); ++InstancerIndex)
     {
@@ -1542,11 +1556,26 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
                 return false;
             }
 
-            Asset.Data = ::Move(Result.Payload);
+            const FString Fingerprint = FString::Printf(TEXT("%lld:%08x:%08x"), Result.Payload.Size(), CRC32::GenerateParallel(Result.Payload.Data(), uint64(Result.Payload.Size())),
+                                                        CRC32::Generate(Result.Payload.Data(), uint64(Result.Payload.Size()) / 2));
+            if (const FAssetRef* Written = WrittenPrototypes.Find(Fingerprint))
+            {
+                List.Prototypes.Add(*Written);
+                Baked[Job].Reset();
+                continue;
+            }
+
+            FImportedAsset& Asset = OutAssets.Emplace();
+            Asset.Name         = Names.Add(MeshFolder, Result.Name);
+            Asset.Type         = EAssetType::Mesh;
+            Asset.Guid         = Context.GetGuid(Asset.Name, Asset.Type);
+            Asset.Dependencies = ::Move(Result.Dependencies);
+            Asset.Data         = ::Move(Result.Payload);
             Baked[Job].Reset();
             Context.FinishAsset(Asset);
 
             List.Prototypes.Add(FAssetRef(Asset.Guid, Context.GetAssetPath(Asset.Name, Asset.Type)));
+            WrittenPrototypes.Add(Fingerprint, List.Prototypes.Last());
         }
 
         List.ProtoIndices = Instancer.ProtoIndices;

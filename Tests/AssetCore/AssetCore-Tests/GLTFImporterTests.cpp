@@ -3,7 +3,9 @@
 #include <AssetCore/AssetFile.h>
 #include <AssetCore/AssetImporter.h>
 #include <AssetCore/AssetMetadata.h>
+#include <AssetCore/InstanceListAsset.h>
 #include <AssetCore/MaterialAsset.h>
+#include <AssetCore/MeshAsset.h>
 #include <AssetCore/ModelAssetFactory.h>
 #include <AssetCore/TextureAsset.h>
 #include <AssetCore/TextureAssetFactory.h>
@@ -828,6 +830,84 @@ bool GLTFImporter_Test()
         TEST_EXPECT(Said(TEXT("Image 1 of")) && Said(TEXT("has neither a URI nor a buffer view, so it's left out")));
         TEST_EXPECT(Said(TEXT("'Bare' has a primitive of a textured material without texture coordinates")));
         TEST_EXPECT(Said(TEXT("'Bare' has a primitive of 4 indices, not whole triangles, so its last 1 are left out")));
+    }
+
+    TEST_SECTION(TEXT("Materials alike in name and in all they hold are written once, as are prototypes two instancers bake alike; a material of the name that differs, or alike but named otherwise, is its own, as is a prototype of its"));
+    {
+        TArray<uint8> Buffer;
+        AppendFloats(Buffer, { 0, 0, 0,  1, 0, 0,  0, 1, 0 });
+        AppendFloats(Buffer, { 0, 0, 0,  5, 0, 0 });
+        TEST_EXPECT(WriteBytes(Root + TEXT("/Alike/alike.bin"), Buffer));
+        TEST_EXPECT(WriteText(Root + TEXT("/Alike/alike.gltf"), FString(TEXT(R"({
+            "asset": { "version": "2.0" },
+            "extensionsUsed": [ "EXT_mesh_gpu_instancing" ],
+            "scenes": [ { "nodes": [ 0, 1, 2, 3, 4 ] } ],
+            "nodes": [ { "name": "Second", "mesh": 1 }, { "name": "Third", "mesh": 2 },
+                       { "name": "CrowdA", "mesh": 0, "extensions": { "EXT_mesh_gpu_instancing": { "attributes": { "TRANSLATION": 1 } } } },
+                       { "name": "CrowdB", "mesh": 0, "extensions": { "EXT_mesh_gpu_instancing": { "attributes": { "TRANSLATION": 1 } } } },
+                       { "name": "CrowdC", "mesh": 3, "extensions": { "EXT_mesh_gpu_instancing": { "attributes": { "TRANSLATION": 1 } } } } ],
+            "meshes": [ { "name": "First", "primitives": [ { "attributes": { "POSITION": 0 }, "material": 0 } ] },
+                        { "name": "Second", "primitives": [ { "attributes": { "POSITION": 0 }, "material": 1 } ] },
+                        { "name": "Third", "primitives": [ { "attributes": { "POSITION": 0 }, "material": 2 } ] },
+                        { "name": "Fourth", "primitives": [ { "attributes": { "POSITION": 0 }, "material": 3 } ] } ],
+            "materials": [ { "name": "Leaf", "pbrMetallicRoughness": { "baseColorFactor": [ 1, 0, 0, 1 ] } },
+                           { "name": "Leaf", "pbrMetallicRoughness": { "baseColorFactor": [ 1, 0, 0, 1 ] } },
+                           { "name": "Leaf", "pbrMetallicRoughness": { "baseColorFactor": [ 0, 1, 0, 1 ] } },
+                           { "name": "Bark", "pbrMetallicRoughness": { "baseColorFactor": [ 1, 0, 0, 1 ] } } ],
+            "buffers": [ { "uri": "alike.bin", "byteLength": 60 } ],
+            "bufferViews": [ { "buffer": 0, "byteOffset": 0, "byteLength": 36 }, { "buffer": 0, "byteOffset": 36, "byteLength": 24 } ],
+            "accessors": [ { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [ 0, 0, 0 ], "max": [ 1, 1, 0 ] },
+                           { "bufferView": 1, "componentType": 5126, "count": 2, "type": "VEC3" } ]
+        })"))));
+
+        const FString Content = Root + TEXT("/AlikeGame/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(MakeSharedPtr<FModelAssetFactory>(TextureFactory));
+        const FAssetImportResult Result = AssetImporter.ImportFile(Root + TEXT("/Alike/alike.gltf"), TEXT("/Project/Alike"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None);
+
+        int32 NumMaterials  = 0;
+        int32 NumPrototypes = 0;
+        for (const FString& Written : Result.WrittenAssets)
+        {
+            NumMaterials  += Written.StartsWith(TEXT("/Project/Alike/Materials/")) ? 1 : 0;
+            NumPrototypes += Written.StartsWith(TEXT("/Project/Alike/Meshes/Crowd")) ? 1 : 0;
+        }
+
+        // Bark, alike to the first Leaf but named otherwise, is its own, and so is the prototype of it, as long as the first's but not alike
+        TEST_EXPECT(NumMaterials == 3 && NumPrototypes == 2);
+
+        // The second mesh's slot is the first's material, the third's the other Leaf
+        const auto ReadPayload = [](const FString& DiskPath, TArray64<uint8>& OutData)
+        {
+            FAssetFileReader Reader;
+            FString          Error;
+            return Reader.Open(DiskPath, Error) && Reader.ReadChunk(AssetChunk::Data, OutData, Error);
+        };
+
+        TArray64<uint8> Data;
+        FMeshAssetData  Second;
+        FMeshAssetData  Third;
+        FString         Error;
+        TEST_EXPECT(ReadPayload(Content + TEXT("/Alike/Meshes/Second.dxrasset"), Data) && MeshAssets::Read(Data, Second, Error) && Second.MaterialSlots.Size() == 1);
+        TEST_EXPECT(ReadPayload(Content + TEXT("/Alike/Meshes/Third.dxrasset"), Data) && MeshAssets::Read(Data, Third, Error) && Third.MaterialSlots.Size() == 1);
+        TEST_EXPECT(Second.MaterialSlots.Size() == 1 && Second.MaterialSlots[0].Material.GetPath().Equals(TEXT("/Project/Alike/Materials/Leaf.dxrmaterial")));
+        TEST_EXPECT(Third.MaterialSlots.Size() == 1 && Third.MaterialSlots[0].Material.GetPath().Equals(TEXT("/Project/Alike/Materials/Leaf_2.dxrmaterial")));
+
+        // Both instance lists place the one prototype
+        FInstanceListAssetData CrowdA;
+        FInstanceListAssetData CrowdB;
+        TEST_EXPECT(ReadPayload(Content + TEXT("/Alike/Instances/CrowdA.dxrasset"), Data) && InstanceListAssets::Read(Data, CrowdA, Error) && CrowdA.Prototypes.Size() == 1);
+        TEST_EXPECT(ReadPayload(Content + TEXT("/Alike/Instances/CrowdB.dxrasset"), Data) && InstanceListAssets::Read(Data, CrowdB, Error) && CrowdB.Prototypes.Size() == 1);
+        TEST_EXPECT(CrowdA.Prototypes.Size() == 1 && CrowdB.Prototypes.Size() == 1 && CrowdA.Prototypes[0].GetGuid() == CrowdB.Prototypes[0].GetGuid() && CrowdA.Prototypes[0].GetGuid().IsValid());
+        FInstanceListAssetData CrowdC;
+        TEST_EXPECT(ReadPayload(Content + TEXT("/Alike/Instances/CrowdC.dxrasset"), Data) && InstanceListAssets::Read(Data, CrowdC, Error) && CrowdC.Prototypes.Size() == 1);
+        TEST_EXPECT(CrowdC.Prototypes.Size() == 1 && CrowdA.Prototypes.Size() == 1 && !(CrowdC.Prototypes[0].GetGuid() == CrowdA.Prototypes[0].GetGuid()));
     }
 
     TEST_SECTION(TEXT("The Khronos samples under DXR_GLTF_SAMPLES import as Blender reads them, by write_khronos_references.py, and MeshoptCubeTest as the uncompressed fallback gltfpack wrote"));
