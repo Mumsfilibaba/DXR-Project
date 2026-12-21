@@ -11,6 +11,7 @@
 #include <Core/Filesystem/File.h>
 #include <Core/Image/PngWriter.h>
 #include <Core/Math/Math.h>
+#include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 
 #include "TestCommon/TestMacros.h"
@@ -579,6 +580,59 @@ bool GLTFImporter_Test()
             // Turned a quarter about Z, doubled and moved, (1, 0, 0) stands at (1, 4, 3)
             const FVector3 Placed = ImportScenes::GetWorldTransform(Scene, 0).TransformCoord(FVector3(1.0f, 0.0f, 0.0f));
             TEST_EXPECT((Placed - FVector3(1.0f, 4.0f, 3.0f)).GetLength() < 1.0e-5f);
+        }
+    }
+
+    TEST_SECTION(TEXT("Blender's EXT and KHR meshopt exports import as its uncompressed export does, the same triangles and coordinates, positions and normals within the filter's precision"));
+    {
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/GLTF/");
+        FImportScene  Plain;
+        FString       Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("meshopt_plain.glb")), EMeshImportFlags::None, Plain, Error) && Plain.Meshes.Size() == 2);
+        for (const CHAR_T* Name : { TEXT("meshopt_ext.glb"), TEXT("meshopt_khr.glb") })
+        {
+            FImportScene Compressed;
+            TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + Name), EMeshImportFlags::None, Compressed, Error) && Compressed.Meshes.Size() == Plain.Meshes.Size());
+            bool bWarned = false;
+            for (const FString& Warning : Compressed.Warnings)
+            {
+                bWarned = bWarned || Warning.Contains(TEXT("quaternions a stride of 16"));
+            }
+
+            TEST_EXPECT(bWarned);
+            for (int32 Mesh = 0; Mesh < Compressed.Meshes.Size() && Mesh < Plain.Meshes.Size(); ++Mesh)
+            {
+                const FMeshData& A = Plain.Meshes[Mesh];
+                const FMeshData& B = Compressed.Meshes[Mesh];
+                // meshopt's triangle codec may start a triangle at another corner, keeping its winding, so each is compared in any rotation
+                const auto IsSame = [](const FSourceVertex& P, const FSourceVertex& Q)
+                {
+                    return (P.Position - Q.Position).GetLength() < 1.0e-2f && (P.Normal - Q.Normal).GetLength() < 1.0e-2f && P.TexCoord == Q.TexCoord;
+                };
+
+                bool  bMatches = A.Indices.Size() == B.Indices.Size() && A.Vertices.Size() == B.Vertices.Size();
+                int32 Triangle = 0;
+                for (; bMatches && Triangle < A.Indices.Size() / 3; ++Triangle)
+                {
+                    bool bRotated = false;
+                    for (int32 Rotation = 0; Rotation < 3 && !bRotated; ++Rotation)
+                    {
+                        bRotated = true;
+                        for (int32 Corner = 0; Corner < 3; ++Corner)
+                        {
+                            bRotated = bRotated && IsSame(A.Vertices[A.Indices[Triangle * 3 + Corner]], B.Vertices[B.Indices[Triangle * 3 + (Corner + Rotation) % 3]]);
+                        }
+                    }
+
+                    bMatches = bRotated;
+                }
+
+                TEST_EXPECT(bMatches);
+                if (!bMatches)
+                {
+                    LOG_ERROR("[GLTFImporterTests]: %s's mesh '%s' differs at triangle %d", Name, *B.Name, Triangle - 1);
+                }
+            }
         }
     }
 

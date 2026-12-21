@@ -3,8 +3,12 @@
 #include <Core/Containers/StringConversion.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Memory/Memory.h>
+#include <Core/Json/Json.h>
+#include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
+#include <SourceFormats/Base64.h>
 #include <SourceFormats/GLTF.h>
+#include <SourceFormats/Meshopt.h>
 
 #include "TestCommon/TestMacros.h"
 
@@ -308,7 +312,9 @@ bool GLTF_Test()
             TEST_EXPECT(Handle && Handle->Write(Far, 8) == 8);
         }
 
-        TEST_EXPECT(GLTF::LoadBuffers(Document, Root, Error) && Document.Buffers[1].bLoaded && Document.Buffers[1].Data[7] == 8);
+        // Its meshopt view's three bytes aren't a stream, which loading the buffers refuses once they're read
+        TEST_EXPECT(!GLTF::LoadBuffers(Document, Root, Error) && Error.Contains(TEXT("buffer view 1 can't be decoded: its attribute header is 0x01")));
+        TEST_EXPECT(Document.Buffers[1].bLoaded && Document.Buffers[1].Data[7] == 8);
         TEST_EXPECT(GLTF::GetBufferViewData(Document, 0) != nullptr && GLTF::GetBufferViewData(Document, 1) == nullptr);
         FGLTFDocument Missing;
         TEST_EXPECT(ReadText(SceneJson, Missing, Error) && !GLTF::LoadBuffers(Missing, Root + TEXT("/nowhere"), Error) && Error.Contains(TEXT("buffer 1's file")));
@@ -346,6 +352,129 @@ bool GLTF_Test()
         FGLTFDocument         Document;
         FString               Error;
         TEST_EXPECT(!GLTF::Read(Version3.Data(), Version3.Size(), Document, Error) && Error.Contains(TEXT("its binary header says version 3")));
+    }
+
+    TEST_SECTION(TEXT("Every meshopt view of Blender's EXT and KHR exports, of each mode and filter, decodes as Blender's own importer decodes it"));
+    {
+        const FString Folder = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/GLTF/");
+        FJsonValue    Expected;
+        TEST_EXPECT(Json::LoadFromFile(Folder + TEXT("meshopt_views.json"), Expected) && Expected.NumMembers() == 2);
+        for (int32 File = 0; File < Expected.NumMembers(); ++File)
+        {
+            TArray64<uint8>         Bytes;
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Folder + Expected.GetMemberName(File));
+            FGLTFDocument           Document;
+            FString                 Error;
+            const bool bLoaded = Handle && File::ReadFile(Handle.Get(), Bytes) && GLTF::Read(Bytes.Data(), Bytes.Size(), Document, Error) && GLTF::LoadBuffers(Document, Folder, Error);
+            TEST_EXPECT(bLoaded);
+            if (!bLoaded)
+            {
+                LOG_ERROR("[GLTFTests]: %s can't be loaded: %s", *Expected.GetMemberName(File), *Error);
+            }
+
+            // Blender writes its animation's rotations as quaternions in a view of 16-byte elements, which is read with a warning
+            const FJsonValue& Views = Expected.GetMemberValue(File);
+            TEST_EXPECT(Views.Num() == 17 && Document.Warnings.Size() == 1 && Document.Warnings[0].Contains(TEXT("a stride of 16")));
+            for (int32 Index = 0; Index < Views.Num(); ++Index)
+            {
+                const FJsonValue& View     = Views[Index];
+                const int32       ViewIndex = static_cast<int32>(View.Find(TEXT("view"))->GetInt64Or(-1));
+                const FString     Base64    = View.Find(TEXT("decoded"))->GetStringOr(TEXT(""));
+                const bool        bQuaternion = View.Find(TEXT("filter"))->GetStringOr(TEXT("")) == TEXT("QUATERNION");
+                const TStringConversion<ANSICHAR, CHAR_T> Text = StringCast<ANSICHAR>(Base64);
+                TArray64<uint8> Want;
+                FBase64Decoder  Decoder;
+                Decoder.Decode(reinterpret_cast<const uint8*>(Text.Get()), Text.Length(), Want);
+
+                const uint8* Have   = ViewIndex >= 0 && ViewIndex < Document.BufferViews.Size() ? GLTF::GetBufferViewData(Document, ViewIndex) : nullptr;
+                bool         bSame  = Have && Document.BufferViews[ViewIndex].ByteLength == Want.Size();
+
+                // A quaternion's components may differ by one, as the specification allows its filters
+                for (int64 Offset = 0; bSame && Offset < Want.Size(); Offset += bQuaternion ? 2 : 1)
+                {
+                    if (bQuaternion)
+                    {
+                        int16 A;
+                        int16 B;
+                        Memory::Memcpy(&A, Have + Offset, 2);
+                        Memory::Memcpy(&B, Want.Data() + Offset, 2);
+                        bSame = A - B >= -1 && A - B <= 1;
+                    }
+                    else
+                    {
+                        bSame = Have[Offset] == Want[Offset];
+                    }
+                }
+
+                TEST_EXPECT(bSame);
+                if (!bSame)
+                {
+                    LOG_ERROR("[GLTFTests]: %s's view %d (%s, %s) doesn't decode as Blender's importer does", *Expected.GetMemberName(File), ViewIndex,
+                              *View.Find(TEXT("mode"))->GetStringOr(TEXT("")), *View.Find(TEXT("filter"))->GetStringOr(TEXT("")));
+                }
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("Streams made here: a version 1 channel of rotated XOR read through literal planes, both index codecs, every filter, and what isn't a stream refused"));
+    {
+        // Elements 0x12345678 and 0x9abcdef0 from a zero baseline, each the rotation left by 4 of its XOR with the one before
+        const uint8 Vertex[] = { 0xA1, 0xFF, 0x81, 0x88, 0x67, 0x88, 0x45, 0x88, 0x23, 0x88, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x42 };
+        uint32      Values[2] = {};
+        FString     Error;
+        TEST_EXPECT(Meshopt::DecodeVertexBuffer(reinterpret_cast<uint8*>(Values), 2, 4, Vertex, sizeof(Vertex), Error) && Values[0] == 0x12345678u && Values[1] == 0x9ABCDEF0u);
+        TEST_EXPECT(!Meshopt::DecodeVertexBuffer(reinterpret_cast<uint8*>(Values), 1, 4, Vertex, sizeof(Vertex), Error) && Error.Contains(TEXT("ends 4 bytes before its tail")));
+        uint8 Corrupt[sizeof(Vertex)];
+        Memory::Memcpy(Corrupt, Vertex, sizeof(Vertex));
+        Corrupt[sizeof(Vertex) - 1] = 0x13;
+        TEST_EXPECT(!Meshopt::DecodeVertexBuffer(reinterpret_cast<uint8*>(Values), 2, 4, Corrupt, sizeof(Corrupt), Error) && Error.Contains(TEXT("mode byte 0x13")));
+        Corrupt[0] = 0xA2;
+        TEST_EXPECT(!Meshopt::DecodeVertexBuffer(reinterpret_cast<uint8*>(Values), 2, 4, Corrupt, sizeof(Corrupt), Error) && Error.Contains(TEXT("header is 0xa2")));
+
+        // A sequence of deltas from two baselines: 5, 6, 7, 100 and 4 from the first, then 1000 from the second and 5 from the first
+        const uint8 Sequence[] = { 0xD1, 0x14, 0x04, 0x04, 0xF4, 0x02, 0xFE, 0x02, 0xA1, 0x1F, 0x04, 0, 0, 0, 0 };
+        uint32      Indices[7] = {};
+        TEST_EXPECT(Meshopt::DecodeIndexSequence(reinterpret_cast<uint8*>(Indices), 7, 4, Sequence, sizeof(Sequence), Error));
+        TEST_EXPECT(Indices[0] == 5 && Indices[1] == 6 && Indices[2] == 7 && Indices[3] == 100 && Indices[4] == 4 && Indices[5] == 1000 && Indices[6] == 5);
+        uint16 Shorts[7] = {};
+        TEST_EXPECT(Meshopt::DecodeIndexSequence(reinterpret_cast<uint8*>(Shorts), 7, 2, Sequence, sizeof(Sequence), Error) && Shorts[5] == 1000);
+        TEST_EXPECT(!Meshopt::DecodeIndexSequence(reinterpret_cast<uint8*>(Indices), 6, 4, Sequence, sizeof(Sequence), Error) && Error.Contains(TEXT("ends 1 bytes before its tail")));
+
+        // Three new vertices after a reset, (0, 1, 2); the newest edge and a new vertex, (0, 2, 3); the oldest edge, (1, 0), and the second
+        // newest vertex, (1, 0, 2); and a reset again, (0, 1, 2). An edge never pushed is refused
+        uint8  Triangles[1 + 4 + 2 + 16] = { 0xE1, 0xFE, 0x00, 0x41, 0xFE, 0x00, 0x00 };
+        uint32 Corners[12] = {};
+        const uint32 Expected[12] = { 0, 1, 2, 0, 2, 3, 1, 0, 2, 0, 1, 2 };
+        TEST_EXPECT(Meshopt::DecodeIndexBuffer(reinterpret_cast<uint8*>(Corners), 12, 4, Triangles, sizeof(Triangles), Error) && Memory::Memcmp(Corners, Expected, sizeof(Expected)) == 0);
+        Triangles[1] = 0x10;
+        TEST_EXPECT(!Meshopt::DecodeIndexBuffer(reinterpret_cast<uint8*>(Corners), 12, 4, Triangles, sizeof(Triangles), Error) && Error.Contains(TEXT("FIFO entry never written")));
+
+        // Octahedral: the pole, and points past the equator folded back, either side; the fourth component kept
+        int8 Octahedral[12] = { 0, 0, 127, 5, 100, 100, 127, -3, -100, 100, 127, 7 };
+        TEST_EXPECT(Meshopt::ApplyFilter(TEXT("OCTAHEDRAL"), reinterpret_cast<uint8*>(Octahedral), 3, 4, Error));
+        TEST_EXPECT(Octahedral[0] == 0 && Octahedral[1] == 0 && Octahedral[2] == 127 && Octahedral[3] == 5 && Octahedral[4] == 42 && Octahedral[5] == 42 && Octahedral[6] == -113 && Octahedral[7] == -3);
+        TEST_EXPECT(Octahedral[8] == -42 && Octahedral[9] == 42 && Octahedral[10] == -113 && Octahedral[11] == 7);
+
+        // Quaternion: the identity, its largest component w at index 3
+        int16 Quaternion[4] = { 0, 0, 0, static_cast<int16>(32767) };
+        TEST_EXPECT(Meshopt::ApplyFilter(TEXT("QUATERNION"), reinterpret_cast<uint8*>(Quaternion), 1, 8, Error));
+        TEST_EXPECT(Quaternion[0] == 0 && Quaternion[1] == 0 && Quaternion[2] == 0 && Quaternion[3] == 32767);
+
+        // Exponential: 3 times 2 to the -2, and -5 times 2
+        uint32 Exponential[2] = { 0xFE000003u, 0x01FFFFFBu };
+        TEST_EXPECT(Meshopt::ApplyFilter(TEXT("EXPONENTIAL"), reinterpret_cast<uint8*>(Exponential), 1, 8, Error));
+        float Floats[2];
+        Memory::Memcpy(Floats, Exponential, sizeof(Floats));
+        TEST_EXPECT(Floats[0] == 0.75f && Floats[1] == -10.0f);
+
+        // Colour: YCoCg of 8 bits, and of 4 bits scaled to 8, one with a negative orange and an alpha of 3 bits widened to 4
+        uint8 Color[12] = { 100, 10, 0xFB, 0xFF, 8, 2, 0xFF, 15, 8, 0xFE, 1, 10 };
+        TEST_EXPECT(Meshopt::ApplyFilter(TEXT("COLOR"), Color, 3, 4, Error));
+        TEST_EXPECT(Color[0] == 115 && Color[1] == 95 && Color[2] == 95 && Color[3] == 255 && Color[4] == 187 && Color[5] == 119 && Color[6] == 119 && Color[7] == 255);
+        TEST_EXPECT(Color[8] == 85 && Color[9] == 153 && Color[10] == 153 && Color[11] == 68);
+        uint8 Transparent[4] = { 1, 0, 0, 0 };
+        TEST_EXPECT(!Meshopt::ApplyFilter(TEXT("COLOR"), Transparent, 1, 4, Error) && Error.Contains(TEXT("alpha is 0")));
+        TEST_EXPECT(!Meshopt::ApplyFilter(TEXT("QUATERNION"), Transparent, 1, 4, Error) && Error.Contains(TEXT("doesn't apply to a stride of 4")));
     }
 
     TEST_END();

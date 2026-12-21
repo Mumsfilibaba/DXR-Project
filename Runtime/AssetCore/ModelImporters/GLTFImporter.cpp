@@ -20,13 +20,13 @@ static constexpr const ANSICHAR* SupportedRequiredExtensions[] =
     "KHR_materials_unlit",
     "KHR_materials_transmission",
     "KHR_materials_ior",
+    "EXT_meshopt_compression",
+    "KHR_meshopt_compression",
 };
 
 static constexpr const ANSICHAR* CompressedGeometryExtensions[] =
 {
     "KHR_draco_mesh_compression",
-    "EXT_meshopt_compression",
-    "KHR_meshopt_compression",
 };
 
 // GL's wrap modes, as samplers give them
@@ -843,6 +843,11 @@ bool FGLTFImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFla
     {
         OutError = FString::Printf(TEXT("'%s' can't be read: %s"), *Filename, *Error);
         return false;
+    }
+
+    for (const FString& Warning : Data.Warnings)
+    {
+        OutScene.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Filename, *Warning));
     }
 
     FGLTFConverter Converter(Data, Filename, Flags, OutScene);

@@ -62,6 +62,9 @@ struct FGLTFBuffer
     /** @brief Its bytes, once read from its data URI, the binary chunk, or its file by GLTF::LoadBuffers */
     TArray64<uint8> Data;
     bool            bLoaded = false;
+
+    /** @brief A meshopt fallback, which only compressed views name and which a decoder doesn't need: it's never loaded */
+    bool bFallback = false;
 };
 
 // EXT_meshopt_compression's or KHR_meshopt_compression's buffer view, which decodes from its own buffer into the view
@@ -89,6 +92,10 @@ struct FGLTFBufferView
 
     bool                    bMeshopt = false;
     FGLTFMeshoptCompression Meshopt;
+
+    /** @brief A compressed view's bytes once GLTF::LoadBuffers decodes them */
+    TArray64<uint8> Decoded;
+    bool            bDecoded = false;
 };
 
 struct FGLTFSparse
@@ -452,6 +459,9 @@ struct FGLTFDocument
     /** @brief The extensions used that aren't read, which a reader can list in one warning */
     TArray<FString> UnknownExtensions;
 
+    /** @brief What the file does that the specification doesn't allow but that's read anyway, as the reference decoders read it */
+    TArray<FString> Warnings;
+
     FJsonValue Extras;
 };
 
@@ -468,7 +478,10 @@ struct SOURCEFORMATS_API GLTF
      */
     static bool Read(const uint8* Data, int64 Size, FGLTFDocument& OutDocument, FString& OutError);
 
-    /** @brief Read the buffers whose URIs name files, relative to Directory with their percent escapes decoded */
+    /**
+     * @brief Read the buffers whose URIs name files, relative to Directory with their percent escapes decoded, but meshopt's fallbacks; then
+     * decode every EXT_meshopt_compression and KHR_meshopt_compression view, which reads its own bytes from then on
+     */
     static bool LoadBuffers(FGLTFDocument& Document, const FString& Directory, FString& OutError);
 
     /** @brief A URI with its percent escapes decoded, as a relative file path */
@@ -477,7 +490,7 @@ struct SOURCEFORMATS_API GLTF
     /** @brief A data URI's bytes, which must be base64; false where they aren't */
     static bool DecodeDataUri(const FString& Uri, TArray64<uint8>& OutBytes, FString* OutMimeType = nullptr);
 
-    /** @return Returns the bytes a buffer view covers, or nullptr where its buffer isn't loaded or doesn't hold it */
+    /** @return Returns the bytes a buffer view covers, a compressed one's decoded, or nullptr where they aren't loaded or decoded */
     NODISCARD static const uint8* GetBufferViewData(const FGLTFDocument& Document, int32 BufferView);
 
     /** @return Returns the number of components of an accessor's type */

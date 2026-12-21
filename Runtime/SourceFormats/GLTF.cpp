@@ -7,6 +7,7 @@
 #include "Core/Platform/PlatformFile.h"
 #include "SourceFormats/Base64.h"
 #include "SourceFormats/GLTF.h"
+#include "SourceFormats/Meshopt.h"
 
 // After the glTF 2.0 specification and the Khronos registry's KHR_ and EXT_ extensions
 
@@ -433,6 +434,9 @@ private:
         Out.Name       = GetString(Buffer, TEXT("name"));
         Out.Uri        = GetString(Buffer, TEXT("uri"));
         Out.ByteLength = GetInteger(Buffer, TEXT("byteLength"), -1);
+        const FJsonValue* Fallback = Find(Buffer, TEXT("extensions"), TEXT("EXT_meshopt_compression"));
+        Fallback = Fallback ? Fallback : Find(Buffer, TEXT("extensions"), TEXT("KHR_meshopt_compression"));
+        Out.bFallback = Fallback && GetBool(*Fallback, TEXT("fallback"), false);
         if (Out.ByteLength < 0)
         {
             Fail(FString(TEXT("a buffer has no byteLength")));
@@ -1003,9 +1007,9 @@ bool GLTF::Read(const uint8* Data, int64 Size, FGLTFDocument& OutDocument, FStri
 
             Buffer.bLoaded = true;
         }
-        else if (Buffer.Uri.IsEmpty())
+        else if (Buffer.Uri.IsEmpty() && !Buffer.bFallback)
         {
-            OutError = FString::Printf(TEXT("buffer %d has no URI, and isn't a binary file's chunk"), Index);
+            OutError = FString::Printf(TEXT("buffer %d has no URI, and isn't a binary file's chunk or a meshopt fallback"), Index);
             return false;
         }
     }
@@ -1018,7 +1022,7 @@ bool GLTF::LoadBuffers(FGLTFDocument& Document, const FString& Directory, FStrin
     for (int32 Index = 0; Index < Document.Buffers.Size(); ++Index)
     {
         FGLTFBuffer& Buffer = Document.Buffers[Index];
-        if (Buffer.bLoaded)
+        if (Buffer.bLoaded || Buffer.bFallback)
         {
             continue;
         }
@@ -1032,6 +1036,59 @@ bool GLTF::LoadBuffers(FGLTFDocument& Document, const FString& Directory, FStrin
         }
 
         Buffer.bLoaded = true;
+    }
+
+    // Each compressed view decodes from its own buffer, its byte length the decoded elements'
+    for (int32 Index = 0; Index < Document.BufferViews.Size(); ++Index)
+    {
+        FGLTFBufferView&               View        = Document.BufferViews[Index];
+        const FGLTFMeshoptCompression& Compression = View.Meshopt;
+        if (!View.bMeshopt || View.bDecoded)
+        {
+            continue;
+        }
+
+        const FGLTFBuffer* Source = Compression.Buffer >= 0 ? &Document.Buffers[Compression.Buffer] : nullptr;
+        if (!Source || !Source->bLoaded || Compression.ByteOffset < 0 || Compression.ByteLength < 0 || Compression.ByteOffset + Compression.ByteLength > Source->Data.Size() ||
+            Compression.Count < 0 || Compression.ByteStride <= 0 || static_cast<int64>(Compression.Count) * Compression.ByteStride != View.ByteLength)
+        {
+            OutError = FString::Printf(TEXT("buffer view %d's meshopt buffer, range, count %d or stride %d isn't one its buffers hold"), Index, Compression.Count, Compression.ByteStride);
+            return false;
+        }
+
+        FString      Error;
+        const uint8* Bytes = Source->Data.Data() + Compression.ByteOffset;
+        View.Decoded.Reset(View.ByteLength, 0);
+        bool bDecoded = false;
+        if (Compression.Mode == TEXT("ATTRIBUTES"))
+        {
+            // Blender 5.2 writes animation rotations of 8 bytes a quaternion in a view of 16-byte elements, which meshoptimizer decodes
+            if (Compression.Filter == TEXT("QUATERNION") && Compression.ByteStride != 8)
+            {
+                Document.Warnings.Add(FString::Printf(TEXT("buffer view %d gives quaternions a stride of %d, where the specification allows 8; they're read as 8-byte elements from its start, as meshoptimizer reads them"),
+                                                      Index, Compression.ByteStride));
+            }
+
+            bDecoded = Meshopt::DecodeVertexBuffer(View.Decoded.Data(), Compression.Count, Compression.ByteStride, Bytes, Compression.ByteLength, Error) &&
+                       Meshopt::ApplyFilter(Compression.Filter, View.Decoded.Data(), Compression.Count, Compression.ByteStride, Error);
+        }
+        else if ((Compression.Mode == TEXT("TRIANGLES") || Compression.Mode == TEXT("INDICES")) && (Compression.Filter.IsEmpty() || Compression.Filter == TEXT("NONE")))
+        {
+            bDecoded = Compression.Mode == TEXT("TRIANGLES") ? Meshopt::DecodeIndexBuffer(View.Decoded.Data(), Compression.Count, Compression.ByteStride, Bytes, Compression.ByteLength, Error)
+                                                            : Meshopt::DecodeIndexSequence(View.Decoded.Data(), Compression.Count, Compression.ByteStride, Bytes, Compression.ByteLength, Error);
+        }
+        else
+        {
+            Error = FString::Printf(TEXT("mode %s with filter %s isn't meshopt's"), *Compression.Mode, *Compression.Filter);
+        }
+
+        if (!bDecoded)
+        {
+            OutError = FString::Printf(TEXT("buffer view %d can't be decoded: %s"), Index, *Error);
+            return false;
+        }
+
+        View.bDecoded = true;
     }
 
     return true;
@@ -1099,7 +1156,12 @@ const uint8* GLTF::GetBufferViewData(const FGLTFDocument& Document, int32 Buffer
 
     const FGLTFBufferView& View   = Document.BufferViews[BufferView];
     const FGLTFBuffer&     Buffer = Document.Buffers[View.Buffer];
-    if (!Buffer.bLoaded || View.bMeshopt || View.ByteOffset + View.ByteLength > Buffer.Data.Size())
+    if (View.bMeshopt)
+    {
+        return View.bDecoded ? View.Decoded.Data() : nullptr;
+    }
+
+    if (!Buffer.bLoaded || View.ByteOffset + View.ByteLength > Buffer.Data.Size())
     {
         return nullptr;
     }
