@@ -14,5 +14,8 @@ struct ASSETCORE_API FGLTFImporter : public IModelImporter
      * extension the importer doesn't support, such as compressed geometry, fails with the extension named.
      */
     virtual bool ImportFromFile(const FStringView& Filename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError) override final;
+
+    /** @brief Import the scene the options name, by its name or index, rather than the default */
+    virtual bool ImportFromFile(const FStringView& Filename, const FModelImportOptions& Options, FImportScene& OutScene, FString& OutError) override final;
     virtual bool MatchExtenstion(const FStringView& FileName) override final;
 };

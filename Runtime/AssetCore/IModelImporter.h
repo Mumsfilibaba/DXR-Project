@@ -3,6 +3,7 @@
 #include "Core/Containers/Map.h"
 #include "Core/Containers/String.h"
 #include "Core/Containers/SharedPtr.h"
+#include "Core/Templates/NumericLimits.h"
 
 struct FImportScene;
 
@@ -19,7 +20,14 @@ enum class EMeshImportFlags : uint32
     FindCompanionMaps   = BIT(5),
 
     /** Keep what the source marks as a proxy or a guide, such as USD's proxy and guide purposes, which are otherwise left out */
-    KeepProxiesAndGuides = BIT(6),
+    KeepProxies         = BIT(6),
+    KeepGuides          = BIT(19),
+
+    /** Leave out what the source marks for final renders, such as USD's render purpose, as an import of proxies alone does */
+    ExcludeRenderPurpose = BIT(20),
+
+    /** Leave out what the source loads on demand, such as USD's payloads, which aren't composed or read */
+    ExcludePayloads     = BIT(21),
 
     /** Keep what the source marks invisible, which is otherwise left out */
     KeepInvisible       = BIT(7),
@@ -61,6 +69,16 @@ struct FModelImportOptions
     /** @brief How many times subdivision surfaces are refined where the source doesn't author a level, or their cages imported instead */
     int32 SubdivisionLevel  = 2;
     bool  bSubdivisionCages = false;
+
+    /** @brief The glTF scene to import, by its name or its index, or empty for the default scene, or the first */
+    FString GLTFScene;
+
+    /** @brief The FBX animation stacks to import, by name, or empty for every one */
+    TArray<FString> FBXAnimationStacks;
+
+    /** @brief The time an Alembic import spans, in seconds: its first frame at the start, and its caches' and animations' frames within */
+    double AlembicStartTime = TNumericLimits<double>::Lowest();
+    double AlembicEndTime   = TNumericLimits<double>::Max();
 };
 
 struct IModelImporter

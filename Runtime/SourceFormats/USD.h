@@ -365,6 +365,9 @@ struct FUSDComposeOptions
 
     /** @brief The selections to try in turn for a variant set nothing selects, as UsdStage's global variant fallbacks */
     TMap<FString, TArray<FString>> VariantFallbacks;
+
+    /** @brief Compose payloads, as a stage opened with UsdStage::LoadAll does; without them, as with LoadNone, they're neither composed nor read */
+    bool bLoadPayloads = true;
 };
 
 struct FUSDCompositionInfo

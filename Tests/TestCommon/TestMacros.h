@@ -69,14 +69,17 @@
     } while (false)
 
 /**
- * @brief Run a test expression, record the result with the harness and log it.
+ * @brief Run a test expression, record the result with the harness and log it, unless TESTS_FILTER leaves the test out.
  * @param Name A string literal naming the test.
  * @param Expr An expression evaluating to bool (true == passed).
  */
 #define RUN_TEST(Name, Expr) \
     do \
     { \
-        if (Expr) \
+        if (!TestHarness::IsSelected(Name)) \
+        { \
+        } \
+        else if (Expr) \
         { \
             TestHarness::AddPass(); \
             LOG_INFO("[ OK ] %s", Name); \

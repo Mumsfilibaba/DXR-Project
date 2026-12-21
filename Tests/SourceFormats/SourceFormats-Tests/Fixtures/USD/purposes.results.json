@@ -1,37 +1,56 @@
 {
  "Guide": {
+  "effective": false,
+  "purpose": "guide",
+  "shown": false
+ },
+ "GuideShown": {
+  "effective": true,
   "purpose": "guide",
   "shown": false
  },
  "HiddenBody": {
+  "effective": false,
   "purpose": "default",
   "shown": false
  },
  "Plain": {
+  "effective": true,
   "purpose": "default",
   "shown": true
  },
  "ProxyBody": {
+  "effective": true,
+  "purpose": "proxy",
+  "shown": false
+ },
+ "ProxyHiddenBody": {
+  "effective": false,
   "purpose": "proxy",
   "shown": false
  },
  "RenderBody": {
+  "effective": true,
   "purpose": "render",
   "shown": true
  },
  "RenderHiddenBody": {
+  "effective": false,
   "purpose": "render",
   "shown": false
  },
  "RenderInsideProxy": {
+  "effective": true,
   "purpose": "render",
   "shown": true
  },
  "RenderShownAgain": {
+  "effective": true,
   "purpose": "render",
   "shown": true
  },
  "UnderUntyped": {
+  "effective": true,
   "purpose": "default",
   "shown": true
  }

@@ -68,9 +68,19 @@ struct FModelImportSettings
     bool bImportInstancers    = true;
     bool bImportVolumes       = true;
 
-    /** @brief Keep what the source marks as a proxy or a guide, such as USD's proxy and guide purposes, and what it marks invisible */
-    bool bKeepProxiesAndGuides = false;
-    bool bKeepInvisible        = false;
+    /**
+     * @brief The purposes imported, such as USD's: what's for final renders, proxies and guides, what has no purpose always; each left out
+     * isn't warned of, but proxies and guides are, as they're left out unless asked for
+     */
+    bool bImportRenderPurpose = true;
+    bool bImportProxyPurpose  = false;
+    bool bImportGuidePurpose  = false;
+
+    /** @brief Import what the source loads on demand, such as USD's payloads, which otherwise aren't composed or read */
+    bool bImportPayloads = true;
+
+    /** @brief Keep what the source marks invisible */
+    bool bKeepInvisible = false;
 
     /** @brief An FBX material's specular map holds occlusion, roughness and metalness in red, green and blue, as Lumberyard and Unreal exports pack them */
     bool bSpecularMapIsORM = true;
@@ -83,6 +93,16 @@ struct FModelImportSettings
 
     /** @brief A selection for each variant set by its name, which wins over the source's own, for formats with variant sets such as USD */
     TMap<FString, FString> VariantSelections;
+
+    /** @brief The glTF scene imported, by its name or index, or empty for its default scene, or else its first */
+    FString GLTFScene;
+
+    /** @brief The FBX animation stacks imported, by name, or empty for every one */
+    TArray<FString> FBXAnimationStacks;
+
+    /** @brief The time an Alembic import spans, in seconds, each end the archive's own where it isn't given */
+    double AlembicStartTime = TNumericLimits<double>::Lowest();
+    double AlembicEndTime   = TNumericLimits<double>::Max();
 
     /** @brief How many times subdivision surfaces are refined, from 1 to 6, where the source doesn't author a level of its own */
     int32 SubdivisionLevel = 2;

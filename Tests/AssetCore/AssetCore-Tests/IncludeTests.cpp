@@ -2,7 +2,9 @@
 
 #include <AssetCore/AssetFile.h>
 #include <AssetCore/AssetImporter.h>
+#include <AssetCore/AssetMetadata.h>
 #include <AssetCore/ContentMounts.h>
+#include <AssetCore/GeometryCacheAsset.h>
 #include <AssetCore/MaterialAsset.h>
 #include <AssetCore/MeshAsset.h>
 #include <AssetCore/ModelAssetFactory.h>
@@ -108,6 +110,11 @@ public:
         Importer.RegisterFactory(VolumeFactory);
     }
 
+    const FString& GetContent() const
+    {
+        return Content;
+    }
+
     // Into the same folder each time, replacing what's there, so the assets keep their GUIDs and their payloads compare
     bool Import(const FString& Source, const FJsonValue& Settings, FIncludedImport& OutImport)
     {
@@ -176,6 +183,22 @@ static FJsonValue MakeIncludes(std::initializer_list<const CHAR_T*> LeftOut)
     }
 
     return Settings;
+}
+
+// The meshes an import wrote, by name
+static TArray<FString> GetMeshNames(const FIncludedImport& Import)
+{
+    TArray<FString> Names;
+    for (const TPair<const FString&, const FIncludedAsset&>& Pair : Import.Assets)
+    {
+        if (Pair.Second.Type == EAssetType::Mesh)
+        {
+            Names.Add(File::ExtractFilenameWithoutExtension(Pair.First));
+        }
+    }
+
+    Names.SortWithPredicate([](const FString& Left, const FString& Right) { return Left.Compare(Right) < 0; });
+    return Names;
 }
 
 static FString GetAssetName(const FString& Path)
@@ -769,6 +792,233 @@ def Xform "Yard"
         TEST_EXPECT(!Project.Import(Library + TEXT("/library.mtlx"), MakeIncludes({ TEXT("ImportMaterials") }), None) && None.Result.Message.Contains(TEXT("nothing a model import writes")));
     }
 
+    TEST_SECTION(TEXT("USD's purposes one by one through the settings, as OpenUSD shows them, and the older KeepProxiesAndGuides read as proxies and guides"));
+    {
+        const FString Purposes = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/purposes.usda");
+        FJsonValue    Expected;
+        TEST_EXPECT(Json::LoadFromFile(File::GetDirectoryOf(Purposes) + TEXT("/purposes.results.json"), Expected));
+
+        FIncludeProject Project(Root + TEXT("/PurposesGame/Content"));
+        for (int32 Combination = 0; Combination < 8; ++Combination)
+        {
+            const bool bRender = (Combination & 1) != 0;
+            const bool bProxy  = (Combination & 2) != 0;
+            const bool bGuide  = (Combination & 4) != 0;
+            FJsonValue Settings = FJsonValue::MakeObject();
+            Settings.AddMember(TEXT("ImportRenderPurpose"), FJsonValue(bRender));
+            Settings.AddMember(TEXT("ImportProxyPurpose"), FJsonValue(bProxy));
+            Settings.AddMember(TEXT("ImportGuidePurpose"), FJsonValue(bGuide));
+
+            TArray<FString> Shown;
+            for (int32 Member = 0; Member < Expected.NumMembers(); ++Member)
+            {
+                const FString Purpose = Expected.GetMemberValue(Member).Find(TEXT("purpose"))->GetStringOr(TEXT(""));
+                const bool    bKept   = Purpose == TEXT("default") || (Purpose == TEXT("render") && bRender) || (Purpose == TEXT("proxy") && bProxy) || (Purpose == TEXT("guide") && bGuide);
+                if (bKept && Expected.GetMemberValue(Member).Find(TEXT("effective"))->GetBoolOr(false))
+                {
+                    Shown.Add(Expected.GetMemberName(Member));
+                }
+            }
+
+            Shown.SortWithPredicate([](const FString& Left, const FString& Right) { return Left.Compare(Right) < 0; });
+            FIncludedImport Import;
+            TEST_EXPECT(Project.Import(Purposes, Settings, Import) && GetMeshNames(Import) == Shown);
+        }
+
+        FJsonValue Old = FJsonValue::MakeObject();
+        Old.AddMember(TEXT("KeepProxiesAndGuides"), FJsonValue(true));
+        FJsonValue New = FJsonValue::MakeObject();
+        New.AddMember(TEXT("ImportProxyPurpose"), FJsonValue(true));
+        New.AddMember(TEXT("ImportGuidePurpose"), FJsonValue(true));
+        FIncludedImport OldImport;
+        FIncludedImport NewImport;
+        TEST_EXPECT(Project.Import(Purposes, Old, OldImport) && Project.Import(Purposes, New, NewImport) && GetMeshNames(OldImport) == GetMeshNames(NewImport));
+        TEST_EXPECT(GetMeshNames(OldImport).Contains(FString(TEXT("ProxyBody"))) && GetMeshNames(OldImport).Contains(FString(TEXT("GuideShown"))));
+    }
+
+    TEST_SECTION(TEXT("USD's payloads left out are neither composed nor read, so a payload's file isn't one the import depends on"));
+    {
+        const FString Stage = Root + TEXT("/Payloads");
+        TEST_EXPECT(File::CreateDirectoryTree(Stage));
+        TEST_EXPECT(WriteText(Stage + TEXT("/statue.usda"), TEXT(R"(#usda 1.0
+(
+    defaultPrim = "Statue"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Statue"
+{
+    def Mesh "Body"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        uniform token subdivisionScheme = "none"
+    }
+}
+)")));
+        TEST_EXPECT(WriteText(Stage + TEXT("/garden.usda"), TEXT(R"(#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Garden"
+{
+    def Mesh "Lawn"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (5, 0, 0), (0, 0, 5)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Xform "Statue" (
+        payload = @./statue.usda@
+    )
+    {
+    }
+}
+)")));
+        FIncludeProject Project(Root + TEXT("/PayloadsGame/Content"));
+        FIncludedImport Loaded;
+        FIncludedImport Unloaded;
+        TEST_EXPECT(Project.Import(Stage + TEXT("/garden.usda"), FJsonValue::MakeObject(), Loaded) && GetMeshNames(Loaded) == TArray<FString>({ FString(TEXT("Body")), FString(TEXT("Lawn")) }));
+        TEST_EXPECT(Project.Import(Stage + TEXT("/garden.usda"), MakeIncludes({ TEXT("ImportPayloads") }), Unloaded) && GetMeshNames(Unloaded) == TArray<FString>({ FString(TEXT("Lawn")) }));
+
+        FAssetMetadata Metadata;
+        FString        Error;
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Project.GetContent() + TEXT("/Model/Meshes/Lawn.dxrasset"), Metadata, Error));
+        TEST_EXPECT(!Metadata.CompanionFiles.ContainsWithPredicate([](const FAssetSourceFile& Companion) { return Companion.File.EndsWith(TEXT("statue.usda")); }));
+    }
+
+    TEST_SECTION(TEXT("A glTF's scene by its name or index, said of only when the default is taken, and one the file hasn't refused"));
+    {
+        TEST_EXPECT(WriteText(Extras + TEXT("/sky.gltf"), FString(TEXT(R"({
+            "asset": { "version": "2.0" },
+            "scene": 0,
+            "scenes": [ { "name": "Day", "nodes": [ 0 ] }, { "name": "Night", "nodes": [ 1 ] } ],
+            "nodes": [ { "name": "Sun", "mesh": 0 }, { "name": "Moon", "mesh": 1 } ],
+            "meshes": [ { "name": "Sun", "primitives": [ { "attributes": { "POSITION": 0 } } ] }, { "name": "Moon", "primitives": [ { "attributes": { "POSITION": 0 } } ] } ],
+            "buffers": [ { "uri": "data:application/octet-stream;base64,)")) + FString(Buffer) + FString(TEXT(R"(", "byteLength": 60 } ],
+            "bufferViews": [ { "buffer": 0, "byteOffset": 0, "byteLength": 36 } ],
+            "accessors": [ { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [ 0, 0, 0 ], "max": [ 1, 1, 0 ] } ]
+        })"))));
+        FIncludeProject Project(Root + TEXT("/SkyGame/Content"));
+        const auto WithScene = [](const CHAR_T* Scene)
+        {
+            FJsonValue Settings = FJsonValue::MakeObject();
+            Settings.AddMember(TEXT("GLTFScene"), FJsonValue(Scene));
+            return Settings;
+        };
+
+        FIncludedImport Day;
+        FIncludedImport Night;
+        FIncludedImport Numbered;
+        FIncludedImport Dusk;
+        TEST_EXPECT(Project.Import(Extras + TEXT("/sky.gltf"), FJsonValue::MakeObject(), Day) && GetMeshNames(Day) == TArray<FString>({ FString(TEXT("Sun")) }) && HasWarning(Day.Result, TEXT("has 2 scenes")));
+        TEST_EXPECT(Project.Import(Extras + TEXT("/sky.gltf"), WithScene(TEXT("Night")), Night) && GetMeshNames(Night) == TArray<FString>({ FString(TEXT("Moon")) }) && !HasWarning(Night.Result, TEXT("scenes")));
+        TEST_EXPECT(Project.Import(Extras + TEXT("/sky.gltf"), WithScene(TEXT("1")), Numbered) && GetMeshNames(Numbered) == TArray<FString>({ FString(TEXT("Moon")) }));
+        TEST_EXPECT(!Project.Import(Extras + TEXT("/sky.gltf"), WithScene(TEXT("Dusk")), Dusk) && Dusk.Result.Message.Contains(TEXT("'Dusk'")));
+    }
+
+    TEST_SECTION(TEXT("An FBX's animation stacks by name, one the file hasn't refused unless animations are left out"));
+    {
+        FFBXImporter  FBX;
+        FImportScene  Every;
+        FString       Error;
+        const FString Source = GetIncludeFixture(TEXT("includes.fbx"));
+        // Blender writes each action once for every object that can play it: the crate's for the crate and the rig, and the rig's
+        TEST_EXPECT(FBX.ImportFromFile(FStringView(Source), EMeshImportFlags::Default, Every, Error) && Every.Animations.Size() == 3);
+
+        FModelImportOptions Options;
+        FImportScene        Chosen;
+        Options.FBXAnimationStacks.Add(Every.Animations.Size() == 3 ? Every.Animations[1].Name : FString());
+        TEST_EXPECT(FBX.ImportFromFile(FStringView(Source), Options, Chosen, Error) && Chosen.Animations.Size() == 1 && Every.Animations.Size() == 3 && Chosen.Animations[0].Name == Every.Animations[1].Name);
+
+        FImportScene Missing;
+        Options.FBXAnimationStacks = { FString(TEXT("Nope")) };
+        TEST_EXPECT(!FBX.ImportFromFile(FStringView(Source), Options, Missing, Error) && Error.Contains(TEXT("'Nope'")));
+        Options.Flags |= EMeshImportFlags::ExcludeAnimations;
+        TEST_EXPECT(FBX.ImportFromFile(FStringView(Source), Options, Missing, Error) && Missing.Animations.IsEmpty());
+
+        // Through the settings
+        FIncludeProject Project(Root + TEXT("/StacksGame/Content"));
+        FJsonValue      Settings = FJsonValue::MakeObject();
+        FJsonValue      Stacks   = FJsonValue::MakeArray();
+        Stacks.Add(FJsonValue(Every.Animations.Size() == 3 ? Every.Animations[0].Name : FString()));
+        Settings.AddMember(TEXT("FBXAnimationStacks"), ::Move(Stacks));
+        FIncludedImport Import;
+        int32           NumAnimations = 0;
+        TEST_EXPECT(Project.Import(Source, Settings, Import));
+        for (const TPair<const FString&, FIncludedAsset&>& Pair : Import.Assets)
+        {
+            NumAnimations += Pair.Second.Type == EAssetType::Animation ? 1 : 0;
+        }
+
+        TEST_EXPECT(NumAnimations == 1);
+    }
+
+    TEST_SECTION(TEXT("An Alembic's time range bounds its first frame, its caches' frames and its animations, and one outside the archive is refused"));
+    {
+        FAlembicImporter Alembic;
+        const FString    Source = GetIncludeFixture(TEXT("includes.abc"));
+        FImportScene     Whole;
+        FString          Error;
+        TEST_EXPECT(Alembic.ImportFromFile(FStringView(Source), EMeshImportFlags::Default, Whole, Error) && !Whole.GeometryCaches.IsEmpty() && !Whole.Animations.IsEmpty());
+
+        // Blender writes frame f at f / 24 s; from 3 to 6 are four frames, and a start between frames starts at the next
+        FModelImportOptions Options;
+        Options.AlembicStartTime = 3.0 / 24.0;
+        Options.AlembicEndTime   = 6.0 / 24.0;
+        FImportScene Range;
+        TEST_EXPECT(Alembic.ImportFromFile(FStringView(Source), Options, Range, Error) && !Range.GeometryCaches.IsEmpty() && !Range.Animations.IsEmpty());
+        for (const FImportGeometryCache& Cache : Range.GeometryCaches)
+        {
+            TEST_EXPECT(Cache.Desc.NumFrames == 4);
+        }
+
+        TEST_EXPECT(!Range.Animations.IsEmpty() && Math::Abs(Range.Animations[0].StartTime - 3.0 / 24.0) < 1.0e-9 && Math::Abs(Range.Animations[0].EndTime - 6.0 / 24.0) < 1.0e-9);
+
+        FImportScene Between;
+        Options.AlembicStartTime = 2.4 / 24.0;
+        TEST_EXPECT(Alembic.ImportFromFile(FStringView(Source), Options, Between, Error));
+        const auto FindWave = [](const FImportScene& Scene) -> const FMeshData*
+        {
+            for (const FImportNode& Node : Scene.Nodes)
+            {
+                if (Node.Name == TEXT("Wave") && Node.Mesh >= 0)
+                {
+                    return &Scene.Meshes[Node.Mesh];
+                }
+            }
+
+            return nullptr;
+        };
+
+        const FMeshData* WaveWhole   = FindWave(Whole);
+        const FMeshData* WaveRange   = FindWave(Range);
+        const FMeshData* WaveBetween = FindWave(Between);
+        TEST_EXPECT(WaveWhole && WaveRange && WaveBetween);
+        TEST_EXPECT(WaveRange && WaveBetween && WaveRange->Vertices.Size() == WaveBetween->Vertices.Size() && Memory::Memcmp(WaveRange->Vertices.Data(), WaveBetween->Vertices.Data(), WaveRange->Vertices.Size() * sizeof(FSourceVertex)) == 0);
+        TEST_EXPECT(WaveWhole && WaveRange && (WaveWhole->Vertices.Size() != WaveRange->Vertices.Size() || Memory::Memcmp(WaveWhole->Vertices.Data(), WaveRange->Vertices.Data(), WaveRange->Vertices.Size() * sizeof(FSourceVertex)) != 0));
+
+        FImportScene Outside;
+        Options.AlembicStartTime = 100.0;
+        Options.AlembicEndTime   = 200.0;
+        TEST_EXPECT(!Alembic.ImportFromFile(FStringView(Source), Options, Outside, Error) && Error.Contains(TEXT("outside the archive")));
+
+        // Through the settings, the caches written hold the frames within
+        FIncludeProject Project(Root + TEXT("/TimeGame/Content"));
+        FJsonValue      Settings = FJsonValue::MakeObject();
+        Settings.AddMember(TEXT("AlembicStartTime"), FJsonValue(3.0 / 24.0));
+        Settings.AddMember(TEXT("AlembicEndTime"), FJsonValue(6.0 / 24.0));
+        FIncludedImport      Import;
+        FGeometryCacheReader Reader;
+        TEST_EXPECT(Project.Import(Source, Settings, Import) && Reader.OpenAsset(Project.GetContent() + TEXT("/Model/GeometryCaches/Wave.dxrasset"), Error) && Reader.GetNumFrames() == 4);
+    }
+
     TEST_SECTION(TEXT("The include settings are read and written, each true unless it says otherwise"));
     {
         FModelImportSettings Settings;
@@ -783,6 +1033,26 @@ def Xform "Yard"
         FJsonValue Wrong = FJsonValue::MakeObject();
         Wrong.AddMember(TEXT("ImportLights"), FJsonValue(TEXT("no")));
         TEST_EXPECT(!FModelAssetFactory::ReadSettings(Wrong, Settings, Error) && Error.Contains(TEXT("ImportLights")));
+
+        // Each format's own: the purposes, payloads, a glTF's scene, an FBX's stacks and an Alembic's time, unbounded written as null
+        FModelImportSettings Own;
+        Own.bImportRenderPurpose = false;
+        Own.bImportGuidePurpose  = true;
+        Own.bImportPayloads      = false;
+        Own.GLTFScene            = TEXT("Night");
+        Own.FBXAnimationStacks   = { FString(TEXT("Walk")), FString(TEXT("Run")) };
+        Own.AlembicStartTime     = 0.5;
+        FModelImportSettings OwnRead;
+        const FJsonValue     Written = FModelAssetFactory::WriteSettings(Own);
+        TEST_EXPECT(Written.Find(TEXT("AlembicEndTime")) && Written.Find(TEXT("AlembicEndTime"))->IsNull());
+        TEST_EXPECT(FModelAssetFactory::ReadSettings(Written, OwnRead, Error) && !OwnRead.bImportRenderPurpose && !OwnRead.bImportProxyPurpose && OwnRead.bImportGuidePurpose &&
+                    !OwnRead.bImportPayloads && OwnRead.GLTFScene == TEXT("Night") && OwnRead.FBXAnimationStacks.Size() == 2 && OwnRead.AlembicStartTime == 0.5 &&
+                    OwnRead.AlembicEndTime == TNumericLimits<double>::Max());
+
+        FJsonValue Backwards = FJsonValue::MakeObject();
+        Backwards.AddMember(TEXT("AlembicStartTime"), FJsonValue(2.0));
+        Backwards.AddMember(TEXT("AlembicEndTime"), FJsonValue(1.0));
+        TEST_EXPECT(!FModelAssetFactory::ReadSettings(Backwards, Settings, Error) && Error.Contains(TEXT("after")));
     }
 
     File::DeleteDirectoryTree(Root);

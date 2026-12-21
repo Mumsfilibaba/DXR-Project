@@ -642,7 +642,7 @@ public:
     {
     }
 
-    void Convert()
+    bool Convert(FString& OutError)
     {
         // Maya writes its working units, centimetres by default, and records itself as the application; other writers work in metres
         const FAlembicArchiveInfo Info = Archive->GetInfo();
@@ -654,13 +654,19 @@ public:
 
         Space.bMirrorZ = (Options.Flags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None;
         Space.bMirrorX = (Options.Flags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None;
-        if (!Archive->GetStartAndEndTime(StartTime, EndTime))
+        // The time the options give, within the archive's own; an archive that doesn't change has no time to keep within. Given a start, the
+        // first frame is the first sample at or after it, as a cache's first frame is
+        const bool bTimed = Archive->GetStartAndEndTime(StartTime, EndTime);
+        const bool bStart = Options.AlembicStartTime > TNumericLimits<double>::Lowest();
+        StartTime = bTimed ? Math::Max(StartTime, Options.AlembicStartTime) : 0.0;
+        EndTime   = bTimed ? Math::Min(EndTime, Options.AlembicEndTime) : 0.0;
+        if (StartTime > EndTime)
         {
-            StartTime = 0.0;
-            EndTime   = 0.0;
+            OutError = FString::Printf(TEXT("the settings' time from %g to %g s is outside the archive's"), Options.AlembicStartTime, Options.AlembicEndTime);
+            return false;
         }
 
-        Selector = FAlembicSampleSelector::AtTime(StartTime, EAlembicSampleSelect::Near);
+        Selector = FAlembicSampleSelector::AtTime(StartTime, bTimed && bStart ? EAlembicSampleSelect::Ceil : EAlembicSampleSelect::Near);
         for (const FString& Warning : Archive->GetWarnings())
         {
             AddWarningOnce(Scene, Warning);
@@ -673,6 +679,7 @@ public:
         }
 
         Summarize();
+        return true;
     }
 
 private:
@@ -867,7 +874,17 @@ private:
         TArray<double> Times;
         for (uint32 Sample = 0; Sample < Property.NumSamples; ++Sample)
         {
-            Times.Add(Sampling.GetSampleTime(Sample));
+            const double Time = Sampling.GetSampleTime(Sample);
+            if (Time >= StartTime - FAlembicTimeSampling::TimeTolerance && Time <= EndTime + FAlembicTimeSampling::TimeTolerance)
+            {
+                Times.Add(Time);
+            }
+        }
+
+        // A cache of one frame within the time is its first frame alone
+        if (Times.Size() < 2)
+        {
+            return;
         }
 
         FImportGeometryCache& Cache = Scene.GeometryCaches.Emplace();
@@ -1218,7 +1235,12 @@ bool FAlembicImporter::ImportFromFile(const FStringView& InFilename, const FMode
     }
 
     FAlembicConverter Converter(Archive, Filename, Options, OutScene);
-    Converter.Convert();
+    if (!Converter.Convert(Error))
+    {
+        OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Filename, *Error);
+        return false;
+    }
+
     return true;
 }
 

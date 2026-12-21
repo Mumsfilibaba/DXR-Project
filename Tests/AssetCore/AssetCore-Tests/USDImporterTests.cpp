@@ -1280,7 +1280,7 @@ def Xform "Rig"
     {
         const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/");
         FJsonValue    Expected;
-        TEST_EXPECT(Json::LoadFromFile(Fixtures + TEXT("purposes.results.json"), Expected) && Expected.NumMembers() == 9);
+        TEST_EXPECT(Json::LoadFromFile(Fixtures + TEXT("purposes.results.json"), Expected) && Expected.NumMembers() == 11);
 
         FImportScene Scene;
         FString      Error;
@@ -1304,8 +1304,36 @@ def Xform "Rig"
         TEST_EXPECT(Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("invisible")); }));
 
         FImportScene Kept;
-        TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("purposes.usda")), EMeshImportFlags::Default | EMeshImportFlags::KeepProxiesAndGuides | EMeshImportFlags::KeepInvisible, Kept, Error));
-        TEST_EXPECT(Kept.Meshes.Size() == 9);
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("purposes.usda")), EMeshImportFlags::Default | EMeshImportFlags::KeepProxies | EMeshImportFlags::KeepGuides | EMeshImportFlags::KeepInvisible, Kept, Error));
+        TEST_EXPECT(Kept.Meshes.Size() == 11);
+
+        // Each purpose kept or left out on its own: a prim of no purpose shows by its visibility, and one of a purpose kept by that purpose's
+        // effective visibility, as OpenUSD computes both; a guide shows only where its guide visibility says so
+        for (int32 Combination = 0; Combination < 8; ++Combination)
+        {
+            const bool       bRender = (Combination & 1) != 0;
+            const bool       bProxy  = (Combination & 2) != 0;
+            const bool       bGuide  = (Combination & 4) != 0;
+            EMeshImportFlags Flags   = EMeshImportFlags::Default | (bRender ? EMeshImportFlags::None : EMeshImportFlags::ExcludeRenderPurpose);
+            Flags |= (bProxy ? EMeshImportFlags::KeepProxies : EMeshImportFlags::None) | (bGuide ? EMeshImportFlags::KeepGuides : EMeshImportFlags::None);
+
+            FImportScene Purposes;
+            TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("purposes.usda")), Flags, Purposes, Error));
+            for (int32 Member = 0; Member < Expected.NumMembers(); ++Member)
+            {
+                const FJsonValue& Mesh       = Expected.GetMemberValue(Member);
+                const FString     Purpose    = Mesh.Find(TEXT("purpose"))->GetStringOr(TEXT(""));
+                const bool        bEffective = Mesh.Find(TEXT("effective"))->GetBoolOr(false);
+                const bool        bIncluded  = Purpose == TEXT("default") || (Purpose == TEXT("render") && bRender) || (Purpose == TEXT("proxy") && bProxy) || (Purpose == TEXT("guide") && bGuide);
+                const int32       Node       = FindNode(Purposes, *Expected.GetMemberName(Member));
+                const bool        bShown     = Node >= 0 && Purposes.Nodes[Node].Mesh >= 0;
+                TEST_EXPECT(bShown == (bIncluded && bEffective));
+                if (bShown != (bIncluded && bEffective))
+                {
+                    LOG_ERROR("Keeping render %d, proxy %d and guide %d, %s is %s", bRender, bProxy, bGuide, *Expected.GetMemberName(Member), bShown ? TEXT("shown") : TEXT("left out"));
+                }
+            }
+        }
     }
 
     TEST_SECTION(TEXT("Native instances: each prototype imported once and its instances placed through an instance list, a sheared one copied"));

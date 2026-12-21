@@ -133,12 +133,14 @@ static FMatrix4 ToMatrix4(const FDoubleMatrix& Matrix)
 class FFBXSceneConverter
 {
 public:
-    FFBXSceneConverter(const FFBXScene& InSource, const FString& InFilename, EMeshImportFlags InFlags, bool bInBlenderFile, FImportScene& InScene)
+    FFBXSceneConverter(const FFBXScene& InSource, const FString& InFilename, const FModelImportOptions& InOptions, bool bInBlenderFile, FImportScene& InScene)
         : Source(InSource)
         , Directory(ExtractPath(InFilename))
         , SourceFilename(InFilename)
+        , ChosenStacks(InOptions.FBXAnimationStacks)
         , Scene(InScene)
     {
+        const EMeshImportFlags InFlags = InOptions.Flags;
         const FFBXGlobalSettings& Settings = Source.GetGlobalSettings();
         bApplyScaleFactor    = (InFlags & EMeshImportFlags::ApplyScaleFactor) != EMeshImportFlags::None;
         bInvertAxisX         = (InFlags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None;
@@ -737,7 +739,8 @@ private:
         }
     }
 
-    // Each animation stack as a stub animation over its local span, or else the span its take gives, naming the models it moves
+    // Each animation stack the options name, or each one, as a stub animation over its local span, or else the span its take gives, naming
+    // the models it moves
     void ConvertAnimationStacks(const FString& Filename)
     {
         TRACE_SCOPE(TEXT("FBX: animation stacks"));
@@ -750,6 +753,11 @@ private:
         {
             const FFBXObject&        Object = Source.GetObjectAt(Stack);
             const FFBXAnimationStack Data   = Source.ReadAnimationStack(Stack);
+            if (!ChosenStacks.IsEmpty() && !ChosenStacks.Contains(Object.Name))
+            {
+                continue;
+            }
+
             int64 Start = Data.LocalStart;
             int64 Stop  = Data.LocalStop;
             for (int32 Take = Takes >= 0 && Start == 0 && Stop == 0 ? Document.GetNode(Takes).FirstChild : -1; Take >= 0; Take = Document.GetNode(Take).NextSibling)
@@ -1416,6 +1424,7 @@ private:
     const FFBXScene& Source;
     FString          Directory;
     FString          SourceFilename;
+    TArray<FString>  ChosenStacks;
     FImportScene&    Scene;
     bool             bApplyScaleFactor    = false;
     bool             bReverseHandedness   = false;
@@ -1480,6 +1489,13 @@ static FString GetApplicationName(const FFBXDocument& Document)
 
 bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags InFlags, FImportScene& OutScene, FString& OutError)
 {
+    FModelImportOptions Options;
+    Options.Flags = InFlags;
+    return ImportFromFile(InFilename, Options, OutScene, OutError);
+}
+
+bool FFBXImporter::ImportFromFile(const FStringView& InFilename, const FModelImportOptions& Options, FImportScene& OutScene, FString& OutError)
+{
     TRACE_SCOPE(TEXT("FBX: import"));
     const FString Filename = FString(InFilename);
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
@@ -1499,11 +1515,23 @@ bool FFBXImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         return false;
     }
 
+    // The stacks the options name must be the file's, unless animations are left out
+    TArray<int32> Stacks;
+    Source.GetAnimationStacks(Stacks);
+    for (const FString& Name : (Options.Flags & EMeshImportFlags::ExcludeAnimations) == EMeshImportFlags::None ? Options.FBXAnimationStacks : TArray<FString>())
+    {
+        if (!Stacks.ContainsWithPredicate([&Source, &Name](int32 Stack) { return Source.GetObjectAt(Stack).Name == Name; }))
+        {
+            OutError = FString::Printf(TEXT("'%s' has no animation stack '%s', which the settings name"), *Filename, *Name);
+            return false;
+        }
+    }
+
     // Blender writes its materials by conventions of its own, and its normal maps green-up
     const bool bBlender = GetApplicationName(Document).StartsWith(TEXT("Blender"));
 
     FImportScene       Scene;
-    FFBXSceneConverter Converter(Source, Filename, InFlags, bBlender, Scene);
+    FFBXSceneConverter Converter(Source, Filename, Options, bBlender, Scene);
     Converter.Convert(Filename);
 
     // Normal maps are green-down unless Blender wrote the file, as it renders them green-up alone; the application saving a file doesn't

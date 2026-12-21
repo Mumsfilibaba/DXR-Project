@@ -102,4 +102,30 @@ def Xform "Asset"
             point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
         }
     }
+
+    def Mesh "GuideShown" (
+        prepend apiSchemas = ["VisibilityAPI"]
+    )
+    {
+        uniform token purpose = "guide"
+        uniform token guideVisibility = "visible"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+
+    def Xform "ProxyHidden" (
+        prepend apiSchemas = ["VisibilityAPI"]
+    )
+    {
+        uniform token purpose = "proxy"
+        uniform token proxyVisibility = "invisible"
+
+        def Mesh "ProxyHiddenBody"
+        {
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        }
+    }
 }

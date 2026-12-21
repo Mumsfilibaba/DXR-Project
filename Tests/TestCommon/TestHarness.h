@@ -16,6 +16,9 @@ public:
     static int32 GetNumPassed();
     static int32 GetNumFailed();
 
+    /** @return Returns whether a test runs: every one, or only those TESTS_FILTER names, separated by commas */
+    static bool IsSelected(const CHAR_T* Name);
+
     static int32 Report();
 
 private:

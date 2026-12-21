@@ -1,7 +1,7 @@
 # Include fixtures: one scene written by Blender 5.2's OBJ, FBX, glTF, USD and Alembic exporters, for the model import's include checkboxes.
 # Crate is a cube whose material Painted has a base colour and an emissive texture, moved over ten frames; Floor a plane of the untextured
-# Plain; Arm a cylinder skinned to the two bones of Rig; Lamp a point light; Eye a camera; and Wave a grid a Wave modifier deforms over the
-# frames, which Alembic and USD write as points that change
+# Plain; Arm a cylinder skinned to the two bones of Rig, whose lower bone bends over the frames, which FBX writes as an animation stack beside the crate's for each of the two; Lamp a point
+# light; Eye a camera; and Wave a grid a Wave modifier deforms over the frames, which Alembic and USD write as points that change
 # Run with Blender: blender -b --factory-startup --python write_include_fixtures.py -- <this folder>
 import bpy, os, sys
 
@@ -78,6 +78,10 @@ def build():
     modifier.object = rig
     arm.parent = rig
     arm.matrix_parent_inverse = rig.matrix_world.inverted()
+    bend = rig.pose.bones['Lower']
+    bend.keyframe_insert('rotation_quaternion', frame=1)
+    bend.rotation_quaternion = (0.92388, 0.38268, 0.0, 0.0)
+    bend.keyframe_insert('rotation_quaternion', frame=10)
 
     lamp = bpy.data.objects.new('Lamp', bpy.data.lights.new('Lamp', 'POINT'))
     lamp.location = (0, 3, 3)

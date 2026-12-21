@@ -423,6 +423,15 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         }
     }
 
+    // KeepProxiesAndGuides, from before the purposes were apart, gives both, and their own settings win over it
+    bool bProxiesAndGuides = false;
+    if (!ReadBool(Value, TEXT("KeepProxiesAndGuides"), bProxiesAndGuides, OutError))
+    {
+        return false;
+    }
+
+    Settings.bImportProxyPurpose = bProxiesAndGuides;
+    Settings.bImportGuidePurpose = bProxiesAndGuides;
     if (!ReadBool(Value, TEXT("ImportMeshes"), Settings.bImportMeshes, OutError) ||
         !ReadBool(Value, TEXT("ImportSkinnedMeshes"), Settings.bImportSkinnedMeshes, OutError) ||
         !ReadBool(Value, TEXT("ImportMaterials"), Settings.bImportMaterials, OutError) ||
@@ -432,12 +441,15 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         !ReadBool(Value, TEXT("ImportAnimations"), Settings.bImportAnimations, OutError) ||
         !ReadBool(Value, TEXT("ImportInstancers"), Settings.bImportInstancers, OutError) ||
         !ReadBool(Value, TEXT("ImportVolumes"), Settings.bImportVolumes, OutError) ||
+        !ReadBool(Value, TEXT("ImportRenderPurpose"), Settings.bImportRenderPurpose, OutError) ||
+        !ReadBool(Value, TEXT("ImportProxyPurpose"), Settings.bImportProxyPurpose, OutError) ||
+        !ReadBool(Value, TEXT("ImportGuidePurpose"), Settings.bImportGuidePurpose, OutError) ||
+        !ReadBool(Value, TEXT("ImportPayloads"), Settings.bImportPayloads, OutError) ||
         !ReadBool(Value, TEXT("ForceLeftHanded"), Settings.bForceLeftHanded, OutError) ||
         !ReadBool(Value, TEXT("InvertAxisX"), Settings.bInvertAxisX, OutError) ||
         !ReadBool(Value, TEXT("ApplyScaleFactor"), Settings.bApplyScaleFactor, OutError) ||
         !ReadBool(Value, TEXT("RecalculateTangents"), Settings.bRecalculateTangents, OutError) ||
         !ReadBool(Value, TEXT("FindCompanionMaps"), Settings.bFindCompanionMaps, OutError) ||
-        !ReadBool(Value, TEXT("KeepProxiesAndGuides"), Settings.bKeepProxiesAndGuides, OutError) ||
         !ReadBool(Value, TEXT("KeepInvisible"), Settings.bKeepInvisible, OutError) ||
         !ReadBool(Value, TEXT("SpecularMapIsORM"), Settings.bSpecularMapIsORM, OutError) ||
         !ReadBool(Value, TEXT("OBJSponzaConvention"), Settings.bOBJSponzaConvention, OutError) ||
@@ -579,6 +591,55 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         Settings.BlendMaskCutoff = static_cast<float>(CutoffValue);
     }
 
+    if (const FJsonValue* Scene = Value.IsObject() ? Value.Find(TEXT("GLTFScene")) : nullptr)
+    {
+        if (!Scene->TryGetString(Settings.GLTFScene))
+        {
+            OutError = FString(TEXT("GLTFScene isn't a scene's name or index"));
+            return false;
+        }
+    }
+
+    if (const FJsonValue* Stacks = Value.IsObject() ? Value.Find(TEXT("FBXAnimationStacks")) : nullptr)
+    {
+        if (!Stacks->IsArray())
+        {
+            OutError = FString(TEXT("FBXAnimationStacks isn't an array of stack names"));
+            return false;
+        }
+
+        for (int32 Index = 0; Index < Stacks->Num(); ++Index)
+        {
+            FString Name;
+            if (!(*Stacks)[Index].TryGetString(Name))
+            {
+                OutError = FString::Printf(TEXT("FBXAnimationStacks[%d] isn't a stack's name"), Index);
+                return false;
+            }
+
+            Settings.FBXAnimationStacks.Add(Name);
+        }
+    }
+
+    // Each end a time in seconds, or null for the archive's own
+    const CHAR_T* const TimeNames[] = { TEXT("AlembicStartTime"), TEXT("AlembicEndTime") };
+    double* const       Times[]     = { &Settings.AlembicStartTime, &Settings.AlembicEndTime };
+    for (int32 Index = 0; Index < 2; ++Index)
+    {
+        const FJsonValue* Time = Value.IsObject() ? Value.Find(TimeNames[Index]) : nullptr;
+        if (Time && !Time->IsNull() && !Time->TryGetDouble(*Times[Index]))
+        {
+            OutError = FString::Printf(TEXT("%s isn't a time in seconds, or null"), TimeNames[Index]);
+            return false;
+        }
+    }
+
+    if (Settings.AlembicStartTime > Settings.AlembicEndTime)
+    {
+        OutError = FString(TEXT("AlembicStartTime is after AlembicEndTime"));
+        return false;
+    }
+
     OutSettings = ::Move(Settings);
     return true;
 }
@@ -622,12 +683,25 @@ FJsonValue FModelAssetFactory::WriteSettings(const FModelImportSettings& Setting
     Value.AddMember(TEXT("ApplyScaleFactor"), FJsonValue(Settings.bApplyScaleFactor));
     Value.AddMember(TEXT("RecalculateTangents"), FJsonValue(Settings.bRecalculateTangents));
     Value.AddMember(TEXT("FindCompanionMaps"), FJsonValue(Settings.bFindCompanionMaps));
-    Value.AddMember(TEXT("KeepProxiesAndGuides"), FJsonValue(Settings.bKeepProxiesAndGuides));
+    Value.AddMember(TEXT("ImportRenderPurpose"), FJsonValue(Settings.bImportRenderPurpose));
+    Value.AddMember(TEXT("ImportProxyPurpose"), FJsonValue(Settings.bImportProxyPurpose));
+    Value.AddMember(TEXT("ImportGuidePurpose"), FJsonValue(Settings.bImportGuidePurpose));
+    Value.AddMember(TEXT("ImportPayloads"), FJsonValue(Settings.bImportPayloads));
     Value.AddMember(TEXT("KeepInvisible"), FJsonValue(Settings.bKeepInvisible));
     Value.AddMember(TEXT("SpecularMapIsORM"), FJsonValue(Settings.bSpecularMapIsORM));
     Value.AddMember(TEXT("OBJSponzaConvention"), FJsonValue(Settings.bOBJSponzaConvention));
     Value.AddMember(TEXT("AlphaFromBaseColor"), FJsonValue(Settings.bAlphaFromBaseColor));
     Value.AddMember(TEXT("VariantSelections"), ::Move(Selections));
+    FJsonValue Stacks = FJsonValue::MakeArray();
+    for (const FString& Stack : Settings.FBXAnimationStacks)
+    {
+        Stacks.Add(FJsonValue(Stack));
+    }
+
+    Value.AddMember(TEXT("GLTFScene"), FJsonValue(Settings.GLTFScene));
+    Value.AddMember(TEXT("FBXAnimationStacks"), ::Move(Stacks));
+    Value.AddMember(TEXT("AlembicStartTime"), Settings.AlembicStartTime == TNumericLimits<double>::Lowest() ? FJsonValue() : FJsonValue(Settings.AlembicStartTime));
+    Value.AddMember(TEXT("AlembicEndTime"), Settings.AlembicEndTime == TNumericLimits<double>::Max() ? FJsonValue() : FJsonValue(Settings.AlembicEndTime));
     Value.AddMember(TEXT("SubdivisionLevel"), FJsonValue(Settings.SubdivisionLevel));
     Value.AddMember(TEXT("SubdivisionCages"), FJsonValue(Settings.bSubdivisionCages));
     Value.AddMember(TEXT("CompressTextures"), FJsonValue(Settings.bCompressTextures));
@@ -800,9 +874,14 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Flags |= EMeshImportFlags::FindCompanionMaps;
     }
 
-    if (Settings.bKeepProxiesAndGuides)
+    if (Settings.bImportProxyPurpose)
     {
-        Flags |= EMeshImportFlags::KeepProxiesAndGuides;
+        Flags |= EMeshImportFlags::KeepProxies;
+    }
+
+    if (Settings.bImportGuidePurpose)
+    {
+        Flags |= EMeshImportFlags::KeepGuides;
     }
 
     if (Settings.bKeepInvisible)
@@ -839,6 +918,8 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         { Settings.bImportAnimations,    EMeshImportFlags::ExcludeAnimations    },
         { Settings.bImportInstancers,    EMeshImportFlags::ExcludeInstancers    },
         { Settings.bImportVolumes,       EMeshImportFlags::ExcludeVolumes       },
+        { Settings.bImportRenderPurpose, EMeshImportFlags::ExcludeRenderPurpose },
+        { Settings.bImportPayloads,      EMeshImportFlags::ExcludePayloads      },
     };
 
     for (const FExclusion& Exclusion : Exclusions)
@@ -847,10 +928,14 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     }
 
     FModelImportOptions Options;
-    Options.Flags             = Flags;
-    Options.VariantSelections = Settings.VariantSelections;
-    Options.SubdivisionLevel  = Settings.SubdivisionLevel;
-    Options.bSubdivisionCages = Settings.bSubdivisionCages;
+    Options.Flags              = Flags;
+    Options.VariantSelections  = Settings.VariantSelections;
+    Options.SubdivisionLevel   = Settings.SubdivisionLevel;
+    Options.bSubdivisionCages  = Settings.bSubdivisionCages;
+    Options.GLTFScene          = Settings.GLTFScene;
+    Options.FBXAnimationStacks = Settings.FBXAnimationStacks;
+    Options.AlembicStartTime   = Settings.AlembicStartTime;
+    Options.AlembicEndTime     = Settings.AlembicEndTime;
 
     FImportScene Scene;
     FString      ImportError;

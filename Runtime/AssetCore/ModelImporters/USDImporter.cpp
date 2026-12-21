@@ -1813,14 +1813,21 @@ private:
             return true;
         }
 
+        // A purpose kept shows by its own visibility, as UsdGeomImageable::ComputeEffectiveVisibility has it; proxies and guides left out are
+        // counted, as they're left out unless asked for, and the render purpose left out isn't
         const FString Purpose = ComputePurpose(Path);
+        const bool    bProxy  = Purpose == TEXT("proxy");
+        const bool    bGuide  = Purpose == TEXT("guide");
+        const bool    bRender = Purpose == TEXT("render");
+        const bool    bKept   = bProxy ? (Flags & EMeshImportFlags::KeepProxies) != EMeshImportFlags::None : bGuide ? (Flags & EMeshImportFlags::KeepGuides) != EMeshImportFlags::None :
+                                !bRender || IsIncluded(EMeshImportFlags::ExcludeRenderPurpose);
         bool bShown = true;
-        if ((Purpose == TEXT("proxy") || Purpose == TEXT("guide")) && (Flags & EMeshImportFlags::KeepProxiesAndGuides) == EMeshImportFlags::None)
+        if (!bKept)
         {
-            ++NumProxiesAndGuides;
+            NumProxiesAndGuides += bProxy || bGuide ? 1 : 0;
             bShown = false;
         }
-        else if (Purpose == TEXT("render") && !bKeepInvisible && ComputePurposeVisibility(Path, Purpose) == TEXT("invisible"))
+        else if ((bProxy || bGuide || bRender) && !bKeepInvisible && ComputePurposeVisibility(Path, Purpose) == TEXT("invisible"))
         {
             ++NumInvisible;
             bShown = false;
@@ -6018,8 +6025,9 @@ bool FUSDImporter::ImportFromFile(const FStringView& InFilename, const FModelImp
     TRACE_SCOPE(TEXT("USD: import"));
     const FString Filename = File::NormalizePath(FString(InFilename));
     FUSDComposeOptions ComposeOptions;
-    ComposeOptions.MaterialXLibrary = FMaterialXMaterialConverter::GetStandardLibrary();
+    ComposeOptions.MaterialXLibrary  = FMaterialXMaterialConverter::GetStandardLibrary();
     ComposeOptions.VariantSelections = Options.VariantSelections;
+    ComposeOptions.bLoadPayloads     = (Options.Flags & EMeshImportFlags::ExcludePayloads) == EMeshImportFlags::None;
 
     TSharedPtr<FUSDComposedStage> Composed = MakeSharedPtr<FUSDComposedStage>();
     TArray<FString>               Warnings;

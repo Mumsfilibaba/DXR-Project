@@ -145,11 +145,12 @@ static bool HasSameCoordinates(const FGLTFTextureInfo& First, const FGLTFTexture
 class FGLTFConverter : public FNonCopyable
 {
 public:
-    FGLTFConverter(const FGLTFDocument& InData, const FString& InFilename, EMeshImportFlags InFlags, FImportScene& InScene)
+    FGLTFConverter(const FGLTFDocument& InData, const FString& InFilename, const FModelImportOptions& InOptions, FImportScene& InScene)
         : Data(InData)
         , Filename(InFilename)
         , Directory(File::GetDirectoryOf(InFilename))
-        , Flags(InFlags)
+        , Flags(InOptions.Flags)
+        , SceneName(InOptions.GLTFScene)
         , Scene(InScene)
     {
         SceneTextures.Reset(Data.Images.Size(), -2);
@@ -190,8 +191,28 @@ public:
             ConvertCamera(Data.Cameras[Index], Index);
         }
 
-        // The default scene's roots, or every node without a parent when the file names no scene
-        const FGLTFScene* DefaultScene = Data.Scene >= 0 ? &Data.Scenes[Data.Scene] : (Data.Scenes.IsEmpty() ? nullptr : &Data.Scenes[0]);
+        // The roots of the scene the options name, by its name or else its index, or the default scene's, or every node without a parent when
+        // the file names no scene
+        const FGLTFScene* Named = nullptr;
+        for (int32 Index = 0; Index < Data.Scenes.Size() && !SceneName.IsEmpty() && !Named; ++Index)
+        {
+            Named = Data.Scenes[Index].Name == SceneName ? &Data.Scenes[Index] : nullptr;
+        }
+
+        CHAR_T*     End    = nullptr;
+        const int32 Number = SceneName.IsEmpty() ? -1 : CString::Strtoi(*SceneName, &End, 10);
+        if (!Named && !SceneName.IsEmpty() && End == *SceneName + SceneName.Length() && Number >= 0 && Number < Data.Scenes.Size())
+        {
+            Named = &Data.Scenes[Number];
+        }
+
+        if (!SceneName.IsEmpty() && !Named)
+        {
+            OutError = FString::Printf(TEXT("the settings name the scene '%s', which isn't one of its %d scenes"), *SceneName, Data.Scenes.Size());
+            return false;
+        }
+
+        const FGLTFScene* DefaultScene = Named ? Named : Data.Scene >= 0 ? &Data.Scenes[Data.Scene] : (Data.Scenes.IsEmpty() ? nullptr : &Data.Scenes[0]);
         if (DefaultScene)
         {
             for (int32 Node : DefaultScene->Nodes)
@@ -209,7 +230,7 @@ public:
                 NumOutside += Data.Nodes[Index].Parent < 0 && !DefaultScene->Nodes.Contains(Index) ? 1 : 0;
             }
 
-            if (NumOutside > 0)
+            if (NumOutside > 0 && !Named)
             {
                 AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has %d scenes, of which the import takes the %s, so %d root nodes outside it are left out"), *Filename, Data.Scenes.Size(),
                                                       Data.Scene >= 0 ? TEXT("default") : TEXT("first"), NumOutside));
@@ -1018,6 +1039,7 @@ private:
     FString              Filename;
     FString              Directory;
     EMeshImportFlags     Flags;
+    FString              SceneName;
     FImportScene&        Scene;
 
     // Per glTF image, material and mesh: the scene's, -1 for none, and for images -2 until converted
@@ -1030,6 +1052,13 @@ private:
 };
 
 bool FGLTFImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError)
+{
+    FModelImportOptions Options;
+    Options.Flags = Flags;
+    return ImportFromFile(InFilename, Options, OutScene, OutError);
+}
+
+bool FGLTFImporter::ImportFromFile(const FStringView& InFilename, const FModelImportOptions& Options, FImportScene& OutScene, FString& OutError)
 {
     TRACE_SCOPE(TEXT("glTF: import"));
     const FString Filename = File::NormalizePath(FString(InFilename));
@@ -1094,7 +1123,7 @@ bool FGLTFImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFla
         OutScene.Warnings.Add(FString::Printf(TEXT("'%s' uses extensions the import leaves out: %s"), *Filename, *LeftOut));
     }
 
-    FGLTFConverter Converter(Data, Filename, Flags, OutScene);
+    FGLTFConverter Converter(Data, Filename, Options, OutScene);
     if (!Converter.Convert(OutError))
     {
         OutError = FString::Printf(TEXT("'%s' can't be imported: %s"), *Filename, *OutError);

@@ -2486,9 +2486,10 @@ private:
                                 Add(Layer, Asset);
                             }
                         }
-                        else if (Field.Name == TEXT("references") || Field.Name == TEXT("payload"))
+                        else if (Field.Name == TEXT("references") || (Field.Name == TEXT("payload") && Options.bLoadPayloads))
                         {
-                            // A list op's parts hold references or payloads, each with its asset path first; an old layer's payload is one
+                            // A list op's parts hold references or payloads, each with its asset path first; an old layer's payload is one.
+                            // Payloads that aren't loaded aren't read
                             if (Field.Value.Type == EUSDValueType::Payload && !Field.Value.Strings.IsEmpty())
                             {
                                 Add(Layer, Field.Value.Strings[0]);
@@ -3650,8 +3651,9 @@ private:
     // of the layer authoring it and the ratio of their rates
     void EvalRefOrPayloadArcs(FUSDIndexer& Indexer, int32 NodeIndex, EUSDArc Arc)
     {
+        // A payload that isn't loaded isn't composed, as Pcp leaves out a payload whose prim isn't in the stage's load set
         const FUSDNode Node = Indexer.Graph->Nodes[NodeIndex];
-        if (!CanContributeSpecs(Node))
+        if (!CanContributeSpecs(Node) || (Arc == EUSDArc::Payload && !Options.bLoadPayloads))
         {
             return;
         }
