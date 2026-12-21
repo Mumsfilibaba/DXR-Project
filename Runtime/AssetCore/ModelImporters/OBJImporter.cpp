@@ -133,6 +133,9 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
                 continue;
             }
 
+            // A library read is one the import depends on, even one it can't parse, as fixing that changes the import
+            Scene.CompanionFiles.AddUnique(File::NormalizePath(Path));
+
             if (!OBJ::ReadMaterials(reinterpret_cast<const ANSICHAR*>(Text.Data()), Text.Size(), Read, Warnings, Error))
             {
                 Scene.Warnings.Add(FString::Printf(TEXT("'%s' can't be read, so its materials are left out: %s"), *Path, *Error));

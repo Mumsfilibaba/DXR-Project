@@ -5842,6 +5842,16 @@ bool FUSDImporter::ImportFromFile(const FStringView& InFilename, const FModelImp
         return false;
     }
 
+    // The layers, packages and MaterialX files composition read besides the root, which a reimport watches
+    const FString RootFile = File::NormalizePath(File::MakeAbsolute(Filename));
+    for (const FString& Path : Composed->Composition.Files)
+    {
+        if (!Path.Equals(RootFile, EStringCaseType::NoCase))
+        {
+            OutScene.CompanionFiles.AddUnique(Path);
+        }
+    }
+
     return true;
 }
 

@@ -33,6 +33,38 @@ static bool ReadGuidArray(const FJsonValue* Value, TArray<FGuid>& OutGuids, FStr
     return true;
 }
 
+static bool ReadCompanionFiles(const FJsonValue* Value, TArray<FAssetSourceFile>& OutFiles, FString& OutError)
+{
+    OutFiles.Clear();
+    if (!Value)
+    {
+        return true;
+    }
+
+    if (!Value->IsArray())
+    {
+        OutError = FString(TEXT("CompanionFiles isn't an array"));
+        return false;
+    }
+
+    for (int32 Index = 0; Index < Value->Num(); ++Index)
+    {
+        const FJsonValue& Entry = (*Value)[Index];
+        const FJsonValue* File  = Entry.IsObject() ? Entry.Find(TEXT("File")) : nullptr;
+        const FJsonValue* Hash  = Entry.IsObject() ? Entry.Find(TEXT("Hash")) : nullptr;
+        FAssetSourceFile  Companion;
+        if (!File || !Hash || !File->TryGetString(Companion.File) || !Hash->TryGetString(Companion.Hash))
+        {
+            OutError = FString::Printf(TEXT("CompanionFiles[%d] isn't an object of a File and a Hash"), Index);
+            return false;
+        }
+
+        OutFiles.Add(::Move(Companion));
+    }
+
+    return true;
+}
+
 static bool ReadOptionalString(const FJsonValue& Object, const CHAR_T* Name, FString& OutValue, FString& OutError)
 {
     const FJsonValue* Value = Object.Find(Name);
@@ -58,6 +90,20 @@ FJsonValue AssetMetadata::ToJson(const FAssetMetadata& Metadata)
     Value.AddMember(TEXT("ImportName"), FJsonValue(Metadata.ImportName));
     Value.AddMember(TEXT("SourceFile"), FJsonValue(Metadata.SourceFile));
     Value.AddMember(TEXT("SourceHash"), FJsonValue(Metadata.SourceHash));
+    if (!Metadata.CompanionFiles.IsEmpty())
+    {
+        FJsonValue Companions = FJsonValue::MakeArray();
+        for (const FAssetSourceFile& Companion : Metadata.CompanionFiles)
+        {
+            FJsonValue Entry = FJsonValue::MakeObject();
+            Entry.AddMember(TEXT("File"), FJsonValue(Companion.File));
+            Entry.AddMember(TEXT("Hash"), FJsonValue(Companion.Hash));
+            Companions.Add(::Move(Entry));
+        }
+
+        Value.AddMember(TEXT("CompanionFiles"), ::Move(Companions));
+    }
+
     Value.AddMember(TEXT("Factory"), FJsonValue(Metadata.Factory));
     Value.AddMember(TEXT("ImportSettings"), Metadata.ImportSettings.IsObject() ? FJsonValue(Metadata.ImportSettings) : FJsonValue::MakeObject());
     Value.AddMember(TEXT("Dependencies"), ::Move(Dependencies));
@@ -82,6 +128,7 @@ bool AssetMetadata::FromJson(const FJsonValue& Value, FAssetMetadata& OutMetadat
         !ReadOptionalString(Value, TEXT("ImportName"), Metadata.ImportName, OutError) ||
         !ReadOptionalString(Value, TEXT("SourceFile"), Metadata.SourceFile, OutError) ||
         !ReadOptionalString(Value, TEXT("SourceHash"), Metadata.SourceHash, OutError) ||
+        !ReadCompanionFiles(Value.Find(TEXT("CompanionFiles")), Metadata.CompanionFiles, OutError) ||
         !ReadOptionalString(Value, TEXT("Factory"), Metadata.Factory, OutError) ||
         !ReadGuidArray(Value.Find(TEXT("Dependencies")), Metadata.Dependencies, OutError))
     {

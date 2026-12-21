@@ -781,7 +781,12 @@ bool FVolumeAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedA
 
     // A sequence: each frame a volume asset, a point cloud or both, as any frame has voxel or point grids, in a folder named after the
     // sequence and imported at once, then the sequence listing them in order. The names and GUIDs come first, as the context isn't shared
-    // between threads
+    // between threads. Every frame is a file the import reads, which a reimport watches
+    for (const FString& Frame : Files)
+    {
+        Context.AddCompanionFile(Frame);
+    }
+
     TArray<int32> Kinds;
     Kinds.Resize(Files.Size());
     Tasks::ParallelFor(Files.Size(), [&](int32 Index)

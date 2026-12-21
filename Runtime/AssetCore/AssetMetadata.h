@@ -5,6 +5,15 @@
 #include "Core/Json/JsonValue.h"
 #include "Core/Misc/Guid.h"
 
+struct FAssetSourceFile
+{
+    /** @brief Recorded as SourceFile is: "Project:" or "Engine:" and a path under that root, or an absolute path */
+    FString File;
+
+    /** @brief Its hash when it was imported (see FAssetImporter::ComputeSourceHash) */
+    FString Hash;
+};
+
 struct FAssetMetadata
 {
     FString Name;
@@ -20,6 +29,12 @@ struct FAssetMetadata
 
     /** @brief The source file's hash when it was imported, to tell whether it changed since (see FAssetImporter::ComputeSourceHash) */
     FString SourceHash;
+
+    /**
+     * @brief The other files the import read, such as a glTF's buffers, a model's textures or a USD stage's layers, each with its hash
+     * then, so a change to one makes the asset stale as a change to the source does
+     */
+    TArray<FAssetSourceFile> CompanionFiles;
 
     /** @brief The name of the factory that imported it */
     FString Factory;

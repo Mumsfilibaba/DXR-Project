@@ -262,6 +262,12 @@ bool VolumeAsset_Test()
         TEST_EXPECT(Smoke.Error == EAssetImportError::None && Smoke.WrittenAssets.Size() == 4 && Smoke.WrittenAssets.Contains(FString(TEXT("/Project/Smoke/smoke.dxrvolumeseq"))));
         TEST_EXPECT(Smoke.WrittenAssets.Contains(FString(TEXT("/Project/Smoke/smoke/smoke.0010.dxrasset"))) && Smoke.WrittenAssets.Contains(FString(TEXT("/Project/Smoke/smoke/smoke.0002.dxrasset"))));
 
+        // Each frame's asset records the sequence's other files, so a frame changed on disk makes every one stale
+        FAssetMetadata FrameMetadata;
+        FString        FrameError;
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Smoke/smoke/smoke.0002.dxrasset"), FrameMetadata, FrameError) && FrameMetadata.CompanionFiles.Size() == 2);
+        TEST_EXPECT(FrameMetadata.CompanionFiles.Size() == 2 && FrameMetadata.CompanionFiles[0].File.EndsWith(TEXT("smoke.0003.vdb")) && FrameMetadata.CompanionFiles[1].File.EndsWith(TEXT("smoke.0010.vdb")));
+
         FJsonValue               Document;
         FVolumeSequenceAssetData Sequence;
         FString                  Error;

@@ -1538,6 +1538,9 @@ def Xform "Rig"
         TEST_EXPECT(Scene.Materials[0].Textures[EMaterialTexture::Diffuse] == 0 && FindNode(Scene, TEXT("Attached")) >= 0);
         TEST_EXPECT(IsNear(Scene.Nodes[FindNode(Scene, TEXT("Attached"))].LocalTransform.GetTranslation().Z, -2.0f));
 
+        // Its layers are read from the package, which is the source, so nothing else is
+        TEST_EXPECT(Scene.CompanionFiles.IsEmpty());
+
         TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/missing.usdz")), EMeshImportFlags::Default, Scene, Error));
         TEST_EXPECT(Importer.MatchExtenstion(FStringView(FString(TEXT("a.usdc")))) && Importer.MatchExtenstion(FStringView(FString(TEXT("b.USD")))) && !Importer.MatchExtenstion(FStringView(FString(TEXT("c.fbx")))));
     }
@@ -2146,6 +2149,21 @@ def SkelRoot "Character"
         const FJsonValue* Joints   = Skeleton ? Skeleton->Find(TEXT("Joints")) : nullptr;
         const FJsonValue* Skinned  = Metadata.Details.IsObject() ? Metadata.Details.Find(TEXT("SkinnedNodes")) : nullptr;
         TEST_EXPECT(Joints && Joints->Num() == 2 && Skinned && Skinned->Num() == 1 && Skeleton->Find(TEXT("Path"))->GetStringOr(TEXT("")) == TEXT("/Character/Skel"));
+    }
+
+    TEST_SECTION(TEXT("The layers composition read besides the root, a sublayer's, a reference's and a MaterialX layer's with what it includes, once each, are the scene's companion files"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Layered/root.usda"), TEXT("#usda 1.0\n(\n    subLayers = [@./layer.usda@, @./looks.mtlx@]\n)\n\ndef Xform \"A\" (\n    references = @parts/part.usda@\n)\n{\n}\n\ndef Xform \"B\" (\n    references = @parts/part.usda@\n)\n{\n}\n")));
+        TEST_EXPECT(WriteText(Root + TEXT("/Layered/layer.usda"), TEXT("#usda 1.0\n\nover \"A\"\n{\n}\n")));
+        TEST_EXPECT(WriteText(Root + TEXT("/Layered/looks.mtlx"), TEXT("<?xml version=\"1.0\"?>\n<materialx version=\"1.38\" xmlns:xi=\"http://www.w3.org/2001/XInclude\">\n  <xi:include href=\"shared/common.mtlx\" />\n</materialx>\n")));
+        TEST_EXPECT(WriteText(Root + TEXT("/Layered/shared/common.mtlx"), TEXT("<?xml version=\"1.0\"?>\n<materialx version=\"1.38\">\n</materialx>\n")));
+        TEST_EXPECT(WriteText(Root + TEXT("/Layered/parts/part.usda"), TEXT("#usda 1.0\n(\n    defaultPrim = \"Part\"\n)\n\ndef Mesh \"Part\"\n{\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n    int[] faceVertexCounts = [3]\n    int[] faceVertexIndices = [0, 1, 2]\n}\n")));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/root.usda")), EMeshImportFlags::None, Scene, Error) && Scene.CompanionFiles.Size() == 4);
+        TEST_EXPECT(Scene.CompanionFiles.Contains(File::NormalizePath(Root + TEXT("/Layered/layer.usda"))) && Scene.CompanionFiles.Contains(File::NormalizePath(Root + TEXT("/Layered/parts/part.usda"))));
+        TEST_EXPECT(Scene.CompanionFiles.Contains(File::NormalizePath(Root + TEXT("/Layered/looks.mtlx"))) && Scene.CompanionFiles.Contains(File::NormalizePath(Root + TEXT("/Layered/shared/common.mtlx"))));
     }
 
     File::DeleteDirectoryTree(Root);

@@ -2414,6 +2414,11 @@ private:
             FMaterialXDocument Document;
             bRead = bPackaged ? FMaterialXDocument::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), TArray<FString>(), Document, LayerError)
                               : FMaterialXDocument::ReadFile(Normalized, TArray<FString>(), Document, LayerError);
+            for (const FString& Included : Document.GetIncludedFiles())
+            {
+                IncludedFiles.AddUnique(File::NormalizePath(File::MakeAbsolute(Included)));
+            }
+
             if (bRead)
             {
                 Document.FlattenFilenames();
@@ -6143,6 +6148,7 @@ private:
     FString                   Error;
 
     TArray<FString>                         LayerPaths;
+    TArray<FString>                         IncludedFiles;
     TArray<TSharedPtr<FUSDLayer>>           Layers;
     TMap<FString, TSharedPtr<FUSDZPackage>> Packages;
     TMap<FString, int32>                    LayerIndices;
@@ -6194,6 +6200,23 @@ bool FUSDComposer::Compose(const FString& RootPath, FString& OutError)
     }
 
     AddRequiredFields(Stage);
+
+    // A layer in a package is read from the package's file
+    if (Info)
+    {
+        for (const FString& LayerPath : LayerPaths)
+        {
+            FString Package;
+            FString Inner;
+            Info->Files.AddUnique(USD::SplitPackagePath(LayerPath, Package, Inner) ? Package : LayerPath);
+        }
+
+        for (const FString& Included : IncludedFiles)
+        {
+            Info->Files.AddUnique(Included);
+        }
+    }
+
     return true;
 }
 

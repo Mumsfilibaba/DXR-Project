@@ -6,6 +6,7 @@
 #include "Core/Json/Json.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Platform/PlatformFile.h"
+#include "Core/Tasks/ParallelFor.h"
 #include "Core/Tasks/TaskGraph.h"
 #include "Core/Tasks/Tasks.h"
 #include "Core/Templates/Utility/NonCopyable.h"
@@ -170,6 +171,17 @@ static bool IsValidAssetName(const FString& Name)
     return !Wrapped.Contains(TEXT("/./")) && !Wrapped.Contains(TEXT("/../"));
 }
 
+// Each file's hash, read on the task graph's workers when it runs, as a model's textures can add up to gigabytes; Readable says which could be
+static void ComputeSourceHashes(const TArray<FString>& Files, TArray<FString>& OutHashes, TArray<bool>& OutReadable)
+{
+    OutHashes.Reset(Files.Size(), FString());
+    OutReadable.Reset(Files.Size(), false);
+    Tasks::ParallelFor(Files.Size(), [&Files, &OutHashes, &OutReadable](int32 Index)
+    {
+        OutReadable[Index] = FAssetImporter::ComputeSourceHash(Files[Index], OutHashes[Index]);
+    });
+}
+
 static const CHAR_T* GetFileExtension(EAssetType Type)
 {
     const CHAR_T* TextExtension = AssetTypes::GetTextExtension(Type);
@@ -326,6 +338,88 @@ FString FAssetImporter::ResolveSourcePath(const FString& SourcePath) const
 
     // Not one of the roots, so it was recorded absolute, which may start with a drive such as "C:"
     return File::NormalizePath(SourcePath);
+}
+
+bool FAssetImporter::CheckSource(const FString& AssetPath, FAssetSourceStatus& OutStatus, FString& OutError) const
+{
+    FString AssetFile;
+    if (!Mounts.ToDiskPath(AssetPath, AssetFile))
+    {
+        OutError = FString::Printf(TEXT("'%s' isn't under /Engine/, /Project/ or another mount"), *AssetPath);
+        return false;
+    }
+
+    FAssetMetadata Metadata;
+    if (!AssetMetadata::ReadFromFile(AssetFile, Metadata, OutError))
+    {
+        return false;
+    }
+
+    if (Metadata.SourceFile.IsEmpty())
+    {
+        OutError = FString::Printf(TEXT("'%s' records no source, so it wasn't imported"), *AssetPath);
+        return false;
+    }
+
+    TArray<FString> Recorded;
+    TArray<FString> RecordedHashes;
+    Recorded.Add(Metadata.SourceFile);
+    RecordedHashes.Add(Metadata.SourceHash);
+    for (const FAssetSourceFile& Companion : Metadata.CompanionFiles)
+    {
+        Recorded.Add(Companion.File);
+        RecordedHashes.Add(Companion.Hash);
+    }
+
+    TArray<FString> DiskPaths;
+    for (const FString& Path : Recorded)
+    {
+        DiskPaths.Add(ResolveSourcePath(Path));
+    }
+
+    TArray<FString> Hashes;
+    TArray<bool>    Readable;
+    ComputeSourceHashes(DiskPaths, Hashes, Readable);
+
+    // A file that's there but can't be read is counted changed, as it can't be shown to be the same
+    OutStatus = FAssetSourceStatus();
+    for (int32 Index = 0; Index < Recorded.Size(); ++Index)
+    {
+        if (!Readable[Index] && !FPlatformFile::IsFile(*DiskPaths[Index]))
+        {
+            OutStatus.MissingFiles.Add(Recorded[Index]);
+        }
+        else if (!Readable[Index] || !Hashes[Index].Equals(RecordedHashes[Index]))
+        {
+            OutStatus.ChangedFiles.Add(Recorded[Index]);
+        }
+    }
+
+    OutStatus.State = !OutStatus.MissingFiles.IsEmpty() ? EAssetSourceState::Missing : !OutStatus.ChangedFiles.IsEmpty() ? EAssetSourceState::Changed : EAssetSourceState::Unchanged;
+    return true;
+}
+
+bool FAssetImporter::RecordCompanionFiles(const TArray<FString>& Files, TArray<FAssetSourceFile>& OutFiles, FString& OutError) const
+{
+    TArray<FString> Hashes;
+    TArray<bool>    Readable;
+    ComputeSourceHashes(Files, Hashes, Readable);
+
+    OutFiles.Clear();
+    for (int32 Index = 0; Index < Files.Size(); ++Index)
+    {
+        if (!Readable[Index])
+        {
+            OutError = FString::Printf(TEXT("Could not read '%s'"), *Files[Index]);
+            return false;
+        }
+
+        FAssetSourceFile& Companion = OutFiles.Emplace();
+        Companion.File = MakeSourcePath(Files[Index]);
+        Companion.Hash = Hashes[Index];
+    }
+
+    return true;
 }
 
 FAssetImportResult FAssetImporter::ImportFile(const FString& SourcePath, const FString& DestinationFolder, const FAssetImportOptions& Options)
@@ -532,6 +626,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
     FStagedWrites            StagedWrites;
     bool                     bStagingHashed = false;
     bool                     bStagingHashRead = false;
+    int32                    NumStagedCompanions = 0;
     Context.SetAssetStager([&](FImportedAsset& Asset, const FJsonValue& DeclaredSettings)
     {
         const FString FileName  = Asset.Name + GetFileExtension(Asset.Type);
@@ -546,8 +641,10 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
 
         if (!bStagingHashed)
         {
+            FString Unread;
             bStagingHashed            = true;
-            bStagingHashRead          = ComputeSourceHash(SourcePath, StagedMetadata.SourceHash);
+            bStagingHashRead          = ComputeSourceHash(SourcePath, StagedMetadata.SourceHash) && RecordCompanionFiles(Context.GetCompanionFiles(), StagedMetadata.CompanionFiles, Unread);
+            NumStagedCompanions       = Context.GetCompanionFiles().Size();
             StagedMetadata.ImportName = ImportName;
             StagedMetadata.SourceFile = MakeSourcePath(SourcePath);
             StagedMetadata.Factory    = Factory.GetName();
@@ -610,6 +707,11 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         return MakeError(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory returned other settings than it declared, which its assets were written with"), Factory.GetName()));
     }
 
+    if (!StagedNames.IsEmpty() && Context.GetCompanionFiles().Size() != NumStagedCompanions)
+    {
+        return MakeError(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory named files it read after writing assets ahead, whose metadata doesn't list them"), Factory.GetName()));
+    }
+
     if (Assets.IsEmpty())
     {
         FAssetImportResult Result = MakeError(EAssetImportError::NothingToImport, FString::Printf(TEXT("The %s factory found nothing to import in '%s'"), Factory.GetName(), *SourcePath));
@@ -668,10 +770,16 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
     Metadata.Factory        = Factory.GetName();
     Metadata.ImportSettings = UsedSettings.IsObject() ? UsedSettings : Settings;
     Metadata.SourceHash     = StagedMetadata.SourceHash;
+    Metadata.CompanionFiles = StagedMetadata.CompanionFiles;
 
     if (!bStagingHashRead && !ComputeSourceHash(SourcePath, Metadata.SourceHash))
     {
         return MakeError(EAssetImportError::WriteFailed, FString::Printf(TEXT("Could not read '%s'"), *SourcePath));
+    }
+
+    if (!bStagingHashRead && !RecordCompanionFiles(Context.GetCompanionFiles(), Metadata.CompanionFiles, Error))
+    {
+        return MakeError(EAssetImportError::WriteFailed, Error);
     }
 
     FAssetImportResult Result;

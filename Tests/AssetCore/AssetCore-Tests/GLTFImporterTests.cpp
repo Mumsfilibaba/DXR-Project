@@ -2,6 +2,7 @@
 
 #include <AssetCore/AssetFile.h>
 #include <AssetCore/AssetImporter.h>
+#include <AssetCore/AssetMetadata.h>
 #include <AssetCore/MaterialAsset.h>
 #include <AssetCore/ModelAssetFactory.h>
 #include <AssetCore/TextureAsset.h>
@@ -550,6 +551,11 @@ bool GLTFImporter_Test()
         FJsonValue        Settings = FJsonValue::MakeObject();
         Settings.AddMember(TEXT("Usage"), FJsonValue(TEXT("Color")));
         TEST_EXPECT(ReadTextureData(Content + TEXT("/Plant/Textures/leaf mask.dxrasset"), Imported) && BuildTextureData(Root + TEXT("/Plant/leaf mask.png"), Settings, Plain));
+
+        // The import read the buffer and the texture besides the file, which its assets record
+        FAssetMetadata PlantMetadata;
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Plant/Textures/leaf mask.dxrasset"), PlantMetadata, Error) && PlantMetadata.CompanionFiles.Size() == 2);
+        TEST_EXPECT(PlantMetadata.CompanionFiles.Size() == 2 && PlantMetadata.CompanionFiles[0].File.EndsWith(TEXT("/Plant/plant.bin")) && PlantMetadata.CompanionFiles[1].File.EndsWith(TEXT("/Plant/leaf mask.png")));
         Settings.AddMember(TEXT("AlphaCutoff"), FJsonValue(0.25f / 0.8f));
         TEST_EXPECT(BuildTextureData(Root + TEXT("/Plant/leaf mask.png"), Settings, Tested));
         TEST_EXPECT(HaveSameMips(Imported, Tested) && !HaveSameMips(Imported, Plain));

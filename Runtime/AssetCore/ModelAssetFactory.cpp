@@ -620,39 +620,6 @@ void FModelAssetFactory::GetCompanionFiles(const FString& SourcePath, TArray<FSt
         return;
     }
 
-    if (File::ExtractExtension(SourcePath).Equals(TEXT(".obj"), EStringCaseType::NoCase))
-    {
-        TArray<CHAR_T>          Text;
-        TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(SourcePath);
-
-        if (FileHandle && File::ReadTextFile(FileHandle.Get(), Text))
-        {
-            const FString Contents(Text.Data());
-
-            int32 LineStart = 0;
-            while (LineStart < Contents.Length())
-            {
-                int32 LineEnd = Contents.FindChar('\n', LineStart);
-                if (LineEnd == FString::InvalidIndex)
-                {
-                    LineEnd = Contents.Length();
-                }
-
-                const FString Line = Contents.SubString(LineStart, LineEnd - LineStart).Trim();
-                if (Line.StartsWith(TEXT("mtllib ")))
-                {
-                    const FString MaterialFile = File::CombinePath(File::GetDirectoryOf(SourcePath), Line.SubString(7, Line.Length() - 7).Trim());
-                    if (FPlatformFile::IsFile(*MaterialFile))
-                    {
-                        OutFiles.AddUnique(MaterialFile);
-                    }
-                }
-
-                LineStart = LineEnd + 1;
-            }
-        }
-    }
-
     FImportScene Scene;
     FString      Error;
     if (Importer->ImportFromFile(FStringView(SourcePath), EMeshImportFlags::Default, Scene, Error))
@@ -760,6 +727,20 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     for (const FString& Warning : Scene.Warnings)
     {
         Context.AddWarning(Warning);
+    }
+
+    // The files read besides the source, named before any asset is finished, as one written ahead records them
+    for (const FString& Companion : Scene.CompanionFiles)
+    {
+        Context.AddCompanionFile(Companion);
+    }
+
+    for (const FImportTexture& Texture : Scene.Textures)
+    {
+        if (Texture.EmbeddedData.IsEmpty() && FPlatformFile::IsFile(*Texture.SourcePath))
+        {
+            Context.AddCompanionFile(Texture.SourcePath);
+        }
     }
 
     TArray<bool> SelectedNodes;

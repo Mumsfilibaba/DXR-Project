@@ -381,6 +381,12 @@ struct FUSDCompositionInfo
      */
     TMap<FString, int32> InstancePrototypes;
     int32                NumPrototypes = 0;
+
+    /**
+     * @brief Every file composition read, as a normalized absolute path in the order it was first read: the root layer, every layer an
+     * arc or clip reached, a package once for the layers in it, and the files a MaterialX layer includes
+     */
+    TArray<FString> Files;
 };
 
 struct SOURCEFORMATS_API USD

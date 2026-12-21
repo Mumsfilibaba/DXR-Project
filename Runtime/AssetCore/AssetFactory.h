@@ -68,6 +68,13 @@ public:
     /** @brief Report something the import left out or worked around, such as a texture that couldn't be read */
     void AddWarning(const FString& Warning);
 
+    /**
+     * @brief Name a file besides the source that the import reads, such as a glTF's buffers, a model's textures or a USD stage's layers,
+     * before finishing any asset: META records it with its hash, so a change to it makes the import's assets stale (see
+     * FAssetImporter::CheckSource). The source itself, and a file named before, are left out
+     */
+    void AddCompanionFile(const FString& DiskPath);
+
     /** @brief Declare the settings the import uses, as the factory will return them, which lets FinishAsset write each asset as it's finished */
     void SetUsedSettings(const FJsonValue& InUsedSettings);
 
@@ -84,6 +91,12 @@ public:
     FORCEINLINE const TArray<FString>& GetWarnings() const
     {
         return Warnings;
+    }
+
+    /** @return Returns the files AddCompanionFile named, as normalized absolute paths, in the order they were named */
+    FORCEINLINE const TArray<FString>& GetCompanionFiles() const
+    {
+        return CompanionFiles;
     }
 
     /**
@@ -134,6 +147,7 @@ private:
     TMap<FString, FGuid> Guids;
     TMap<FString, FGuid> RequestedGuids;
     TArray<FString>      Warnings;
+    TArray<FString>      CompanionFiles;
     FJsonValue           UsedSettings;
 
     TFunction<void(FImportedAsset&, const FJsonValue&)> AssetStager;

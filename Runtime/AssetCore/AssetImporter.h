@@ -73,6 +73,30 @@ struct FAssetImportResult
     TArray<FString> Warnings;
 };
 
+enum class EAssetSourceState : uint8
+{
+    /** @brief The source and every other file the import read are as they were */
+    Unchanged,
+
+    /** @brief The source or another file the import read changed since, so a reimport would give other assets */
+    Changed,
+
+    /** @brief The source or another file the import read is gone; a reimport can be given the source's new location */
+    Missing,
+};
+
+struct FAssetSourceStatus
+{
+    /** @brief Missing when any file is, otherwise Changed when any file is */
+    EAssetSourceState State = EAssetSourceState::Unchanged;
+
+    /** @brief The files missing, then the files changed, as their META records them */
+    TArray<FString> MissingFiles;
+    TArray<FString> ChangedFiles;
+};
+
+struct FAssetSourceFile;
+
 class ASSETCORE_API FAssetImporter : public FNonCopyable
 {
 public:
@@ -120,7 +144,17 @@ public:
     /** @return Returns the file a recorded source path names */
     NODISCARD FString ResolveSourcePath(const FString& SourcePath) const;
 
+    /**
+     * @brief Tell whether an imported asset is stale: its source and every other file its import read, hashed again against the hashes
+     * its META records. Every asset of an import records the same files
+     * @return Returns false and says why if the asset can't be found or read, or wasn't imported
+     */
+    bool CheckSource(const FString& AssetPath, FAssetSourceStatus& OutStatus, FString& OutError) const;
+
 private:
+    /** @brief Hash Files, on the task graph's workers when it runs, and record each as META does; false, naming the file, if one can't be read */
+    bool RecordCompanionFiles(const TArray<FString>& Files, TArray<FAssetSourceFile>& OutFiles, FString& OutError) const;
+
     FAssetImportResult CopyToContentSources(IAssetFactory& Factory, const FString& SourcePath, const FString& DestinationFolder, FString& OutCopiedSource) const;
     FAssetImportResult RunImport(IAssetFactory& Factory, const FString& SourcePath, const FString& DestinationFolder, const FJsonValue& Settings, const FString& ImportName, bool bReplaceExisting, bool bOverwriteEditedAssets, const TMap<FString, FGuid>& RequestedGuids) const;
 

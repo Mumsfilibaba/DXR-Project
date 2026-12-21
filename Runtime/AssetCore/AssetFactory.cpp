@@ -13,6 +13,7 @@ FAssetImportContext::FAssetImportContext(const FString& InSourcePath, const FStr
     , Guids()
     , RequestedGuids()
     , Warnings()
+    , CompanionFiles()
     , UsedSettings()
     , AssetStager()
 {
@@ -105,4 +106,15 @@ FString FAssetImportContext::GetAssetPath(const FString& Name, EAssetType Type) 
 void FAssetImportContext::AddWarning(const FString& Warning)
 {
     Warnings.Add(Warning);
+}
+
+void FAssetImportContext::AddCompanionFile(const FString& DiskPath)
+{
+    const FString Normalized = File::NormalizePath(File::MakeAbsolute(DiskPath));
+    const bool    bKnown     = Normalized.Equals(File::NormalizePath(File::MakeAbsolute(SourcePath)), EStringCaseType::NoCase) ||
+                               CompanionFiles.ContainsWithPredicate([&Normalized](const FString& Known) { return Known.Equals(Normalized, EStringCaseType::NoCase); });
+    if (!bKnown)
+    {
+        CompanionFiles.Add(Normalized);
+    }
 }

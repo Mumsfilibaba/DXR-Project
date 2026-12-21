@@ -2,6 +2,7 @@
 
 #include <AssetCore/AssetFile.h>
 #include <AssetCore/AssetImporter.h>
+#include <AssetCore/AssetMetadata.h>
 #include <AssetCore/TextureAssetFactory.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Image/PngWriter.h>
@@ -136,6 +137,20 @@ bool ModelAsset_Test()
         TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Crate/Meshes/Lid.dxrasset"))));
         const TArray<FString> Warnings = GetWarningsBesidesCompression(Result.Warnings);
         TEST_EXPECT(Warnings.Size() == 1 && Warnings[0].Contains(TEXT("missing.png")));
+
+        // Every asset of the import records the library and the textures it read with their hashes, so changing one makes them stale
+        FAssetMetadata Metadata;
+        FString        MetadataError;
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Crate/Meshes/Lid.dxrasset"), Metadata, MetadataError) && Metadata.CompanionFiles.Size() == 4);
+        for (const CHAR_T* Companion : { TEXT("Project:Sources/Crate.mtl"), TEXT("Project:Sources/Textures/wood.png"), TEXT("Project:Sources/Textures/metal.png"), TEXT("Project:Sources/Textures/metal_n.png") })
+        {
+            FString Hash;
+            TEST_EXPECT(FAssetImporter::ComputeSourceHash(ProjectDir + TEXT("/") + FString(Companion + 8), Hash));
+            TEST_EXPECT(Metadata.CompanionFiles.ContainsWithPredicate([Companion, &Hash](const FAssetSourceFile& File) { return File.File.Equals(Companion) && File.Hash.Equals(Hash); }));
+        }
+
+        FAssetSourceStatus Status;
+        TEST_EXPECT(Importer.CheckSource(TEXT("/Project/Crate/Textures/metal.dxrasset"), Status, MetadataError) && Status.State == EAssetSourceState::Unchanged);
 
         FTextureAssetData Wood;
         FTextureAssetData Metal;

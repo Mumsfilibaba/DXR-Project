@@ -61,6 +61,16 @@ public:
         OutSettings = FJsonValue::MakeObject();
         OutSettings.AddMember(TEXT("Scale"), FJsonValue(Scale));
 
+        TArray<FString> Companions;
+        GetCompanionFiles(Context.GetSourcePath(), Companions);
+        for (const FString& Companion : Companions)
+        {
+            if (FPlatformFile::IsFile(*Companion))
+            {
+                Context.AddCompanionFile(Companion);
+            }
+        }
+
         FImportedAsset& Image = OutAssets.Emplace();
         Image.Name = Context.GetImportName();
         Image.Type = EAssetType::Texture;
@@ -242,12 +252,34 @@ public:
         const FString FirstName  = Context.GetImportName() + TEXT("_A");
         const FString SecondName = Lines.Contains(FString(TEXT("duplicate"))) ? FirstName : Context.GetImportName() + TEXT("_B");
 
+        for (const FString& Line : Lines)
+        {
+            if (Line.StartsWith(TEXT("uses ")))
+            {
+                Context.AddCompanionFile(File::CombinePath(File::GetDirectoryOf(Context.GetSourcePath()), Line.SubString(5, Line.Length() - 5)));
+            }
+        }
+
         FImportedAsset& First = OutAssets.Emplace();
         First.Name = FirstName;
         First.Type = EAssetType::Texture;
         First.Data = { 4, 5, 6 };
         Context.FinishAsset(First);
         bFirstStaged = First.Data.IsEmpty() && First.StagedFile.EndsWith(TEXT(".staged"));
+
+        if (Lines.Contains(FString(TEXT("late"))))
+        {
+            Context.AddCompanionFile(File::CombinePath(File::GetDirectoryOf(Context.GetSourcePath()), TEXT("Late Companion.txt")));
+        }
+
+        // One left for the importer to write rather than finished
+        if (Lines.Contains(FString(TEXT("unfinished"))))
+        {
+            FImportedAsset& Unfinished = OutAssets.Emplace();
+            Unfinished.Name = Context.GetImportName() + TEXT("_C");
+            Unfinished.Type = EAssetType::Texture;
+            Unfinished.Data = { 8 };
+        }
 
         FImportedAsset& Second = OutAssets.Emplace();
         Second.Name = SecondName;
@@ -550,9 +582,12 @@ bool AssetImporter_Test()
         TEST_EXPECT(ReadAsset(Staged + TEXT("/Crate_B.dxrasset"), Guid, Metadata, Data) && Data.Size() == 1 && Data[0] == 7 && Metadata.Name == TEXT("Crate_B"));
         TEST_EXPECT(!FPlatformFile::IsFile(*(Staged + TEXT("/Crate_A.dxrasset.staged"))) && !FPlatformFile::IsFile(*(Staged + TEXT("/Crate_B.dxrasset.staged"))));
 
-        // Failing after its assets were written ahead, returning other settings than it declared, or naming two assets alike leaves nothing
+        // Failing after its assets were written ahead, returning other settings than it declared, naming two assets alike, or naming a file
+        // it read once an asset recording the others was written leaves nothing
+        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/Late Companion.txt"), TEXT("late")));
         using FCase = TPair<const CHAR_T*, const CHAR_T*>;
-        const FCase Cases[] = { FCase(TEXT("fail"), TEXT("BrokenFail")), FCase(TEXT("other settings"), TEXT("BrokenSettings")), FCase(TEXT("duplicate"), TEXT("BrokenDuplicate")) };
+        const FCase Cases[] = { FCase(TEXT("fail"), TEXT("BrokenFail")), FCase(TEXT("other settings"), TEXT("BrokenSettings")), FCase(TEXT("duplicate"), TEXT("BrokenDuplicate")),
+                                FCase(TEXT("late"), TEXT("BrokenLate")) };
         for (const FCase& Case : Cases)
         {
             const FString Name = Case.Second;
@@ -562,6 +597,72 @@ bool AssetImporter_Test()
             TEST_EXPECT(!FPlatformFile::IsFile(*(Staged + TEXT("/") + Name + TEXT("_A.dxrasset"))) && !FPlatformFile::IsFile(*(Staged + TEXT("/") + Name + TEXT("_A.dxrasset.staged"))));
             TEST_EXPECT(!FPlatformFile::IsFile(*(Staged + TEXT("/") + Name + TEXT("_B.dxrasset"))) && !FPlatformFile::IsFile(*(Staged + TEXT("/") + Name + TEXT("_B.dxrasset.staged"))));
         }
+    }
+
+    TEST_SECTION(TEXT("An import records the other files it read with their hashes, written ahead or not, and CheckSource tells which changed or went missing"));
+    {
+        const FString Sources = Root + TEXT("/Watched");
+        TEST_EXPECT(WriteText(Sources + TEXT("/Slate.testimage"), TEXT("slate\nuses Slate Detail.txt\nuses Slate Detail.txt\nuses Slate.testimage\n")));
+        TEST_EXPECT(WriteText(Sources + TEXT("/Slate Detail.txt"), TEXT("detail")));
+        TEST_EXPECT(Importer.ImportFile(Sources + TEXT("/Slate.testimage"), TEXT("/Project/Watched")).Error == EAssetImportError::None);
+
+        // Named twice, and the source named as its own companion, the detail is recorded once, absolute as it's outside the roots
+        FGuid           Guid;
+        FAssetMetadata  Metadata;
+        TArray64<uint8> Data;
+        FString         Hash;
+        TEST_EXPECT(ReadAsset(ProjectDir + TEXT("/Content/Watched/Slate.dxrasset"), Guid, Metadata, Data) && FAssetImporter::ComputeSourceHash(Sources + TEXT("/Slate Detail.txt"), Hash));
+        TEST_EXPECT(Metadata.CompanionFiles.Size() == 1 && Metadata.CompanionFiles[0].File.Equals(Sources + TEXT("/Slate Detail.txt")) && Metadata.CompanionFiles[0].Hash.Equals(Hash));
+
+        // A change to the companion, then to the source, makes it stale, and a missing file outranks a changed one
+        FAssetSourceStatus Status;
+        FString            Error;
+        const FString      Slate = TEXT("/Project/Watched/Slate.dxrasset");
+        TEST_EXPECT(Importer.CheckSource(Slate, Status, Error) && Status.State == EAssetSourceState::Unchanged && Status.ChangedFiles.IsEmpty() && Status.MissingFiles.IsEmpty());
+        TEST_EXPECT(WriteText(Sources + TEXT("/Slate Detail.txt"), TEXT("detail, sharpened")));
+        TEST_EXPECT(Importer.CheckSource(Slate, Status, Error) && Status.State == EAssetSourceState::Changed && Status.ChangedFiles.Size() == 1);
+        TEST_EXPECT(Status.ChangedFiles.Size() == 1 && Status.ChangedFiles[0].Equals(Sources + TEXT("/Slate Detail.txt")) && Status.MissingFiles.IsEmpty());
+        TEST_EXPECT(WriteText(Sources + TEXT("/Slate.testimage"), TEXT("slate, recut\nuses Slate Detail.txt\n")));
+        TEST_EXPECT(Importer.CheckSource(Slate, Status, Error) && Status.State == EAssetSourceState::Changed && Status.ChangedFiles.Size() == 2);
+        TEST_EXPECT(Status.ChangedFiles.Size() == 2 && Status.ChangedFiles[0].Equals(Metadata.SourceFile));
+        TEST_EXPECT(FPlatformFile::DeleteFile(*(Sources + TEXT("/Slate Detail.txt"))));
+        TEST_EXPECT(Importer.CheckSource(Slate, Status, Error) && Status.State == EAssetSourceState::Missing && Status.ChangedFiles.Size() == 1);
+        TEST_EXPECT(Status.MissingFiles.Size() == 1 && Status.MissingFiles[0].Equals(Sources + TEXT("/Slate Detail.txt")));
+
+        // A reimport reads them again and records them as they are now
+        TEST_EXPECT(WriteText(Sources + TEXT("/Slate Detail.txt"), TEXT("detail, again")));
+        TEST_EXPECT(Importer.Reimport(Slate).Error == EAssetImportError::None);
+        TEST_EXPECT(Importer.CheckSource(Slate, Status, Error) && Status.State == EAssetSourceState::Unchanged);
+
+        // An asset under no mount, or not there, can't be checked
+        TEST_EXPECT(!Importer.CheckSource(TEXT("/Nowhere/Slate.dxrasset"), Status, Error) && Error.Contains(TEXT("isn't under")));
+        TEST_EXPECT(!Importer.CheckSource(TEXT("/Project/Watched/Gone.dxrasset"), Status, Error));
+
+        // Written ahead or not, each asset records the files named before the first was finished
+        TEST_EXPECT(WriteText(Sources + TEXT("/Barrel.teststaged"), TEXT("barrel\nuses Slate Detail.txt\nunfinished\n")));
+        FTestStagedFactory::bFirstStaged = false;
+        TEST_EXPECT(Importer.ImportFile(Sources + TEXT("/Barrel.teststaged"), TEXT("/Project/Watched")).Error == EAssetImportError::None && FTestStagedFactory::bFirstStaged);
+        for (const CHAR_T* Name : { TEXT("/Barrel_A.dxrasset"), TEXT("/Barrel_B.dxrasset"), TEXT("/Barrel_C.dxrasset") })
+        {
+            TEST_EXPECT(ReadAsset(ProjectDir + TEXT("/Content/Watched") + Name, Guid, Metadata, Data) && Metadata.CompanionFiles.Size() == 1);
+            TEST_EXPECT(Metadata.CompanionFiles.Size() == 1 && Metadata.CompanionFiles[0].File.Equals(Sources + TEXT("/Slate Detail.txt")));
+        }
+
+        // META round trips them, and refuses an entry without a hash
+        FAssetMetadata RoundTrip;
+        TEST_EXPECT(AssetMetadata::FromJson(AssetMetadata::ToJson(Metadata), RoundTrip, Error) && RoundTrip.CompanionFiles.Size() == 1);
+        TEST_EXPECT(RoundTrip.CompanionFiles.Size() == 1 && RoundTrip.CompanionFiles[0].File.Equals(Metadata.CompanionFiles[0].File) && RoundTrip.CompanionFiles[0].Hash.Equals(Metadata.CompanionFiles[0].Hash));
+        FJsonValue  Broken     = AssetMetadata::ToJson(Metadata);
+        FJsonValue* BrokenList = Broken.Find(TEXT("CompanionFiles"));
+        TEST_EXPECT(BrokenList && BrokenList->Num() == 1);
+        if (BrokenList && BrokenList->Num() == 1)
+        {
+            (*BrokenList)[0].RemoveMember(TEXT("Hash"));
+            TEST_EXPECT(!AssetMetadata::FromJson(Broken, RoundTrip, Error) && Error.Contains(TEXT("CompanionFiles[0]")));
+        }
+
+        // An import that read nothing else writes no list
+        TEST_EXPECT(!AssetMetadata::ToJson(FAssetMetadata()).Find(TEXT("CompanionFiles")));
     }
 
     TEST_SECTION(TEXT("An import writes text assets and assets in folders, and a reimport keeps the text assets edited since"));
