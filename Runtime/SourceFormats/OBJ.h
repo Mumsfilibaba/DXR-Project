@@ -167,6 +167,9 @@ struct SOURCEFORMATS_API OBJ
      */
     static bool Read(const ANSICHAR* Text, int64 Size, FOBJModel& OutModel, FString& OutError);
 
+    /** @brief Read an OBJ file as Read does, in pieces of whole lines of about ChunkSize bytes rather than all at once */
+    static bool ReadFile(const FString& Filename, FOBJModel& OutModel, FString& OutError, uint64 ChunkSize = uint64(64) << 20);
+
     /**
      * @brief Read an MTL file's materials from its UTF-8 text: every classic statement, the PBR extension, and every map with its options.
      * Statements before the first newmtl, and ones not known, are listed in OutWarnings

@@ -2,6 +2,9 @@
 
 #include <AssetCore/ModelImporters/OBJImporter.h>
 #include <Core/Filesystem/File.h>
+#include <Core/Json/Json.h>
+#include <Core/Math/Math.h>
+#include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 
 #include "TestCommon/TestMacros.h"
@@ -13,6 +16,31 @@ static bool WriteText(const FString& Filename, const FString& Text)
     File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
     return FileHandle && File::WriteTextFile(FileHandle.Get(), Text);
+}
+
+// Whether a material's slot holds the texture of an image file, by its name without its extension
+static bool HasImage(const FImportScene& Scene, const FImportMaterial& Material, EMaterialTexture::Type Slot, const FString& Image)
+{
+    const int32 Texture = Material.Textures[Slot];
+    return Texture >= 0 && File::ExtractFilenameWithoutExtension(Scene.Textures[Texture].SourcePath) == Image;
+}
+
+static bool IsNearValue(float Value, const FJsonValue& Expected)
+{
+    return Math::Abs(Value - static_cast<float>(Expected.GetDoubleOr(-100.0))) < 1.0e-4f;
+}
+
+static bool IsNearColor(const FVector3& Value, const FJsonValue& Expected)
+{
+    return Expected.IsArray() && Expected.Num() >= 3 && Math::Abs(Value.X - static_cast<float>(Expected[0].GetDoubleOr(-100.0))) < 1.0e-4f &&
+           Math::Abs(Value.Y - static_cast<float>(Expected[1].GetDoubleOr(-100.0))) < 1.0e-4f && Math::Abs(Value.Z - static_cast<float>(Expected[2].GetDoubleOr(-100.0))) < 1.0e-4f;
+}
+
+// A scalar Blender reads as a value, which the material holds without a texture, or as an image, which the slot holds at a factor of 1
+static bool MatchesScalar(const FImportScene& Scene, const FImportMaterial& Material, EMaterialTexture::Type Slot, float Factor, const FJsonValue& Expected)
+{
+    const FJsonValue* Image = Expected.IsObject() ? Expected.Find(TEXT("image")) : nullptr;
+    return Image ? HasImage(Scene, Material, Slot, Image->GetStringOr(TEXT(""))) && Factor == 1.0f : Material.Textures[Slot] < 0 && IsNearValue(Factor, Expected);
 }
 
 // The OBJ importer on files written here: a triangle imported as it is, mirrored to left-handed and with its X axis inverted
@@ -136,6 +164,124 @@ bool OBJImporter_Test()
         FImportScene Scene;
         FString      Error;
         TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/broken.obj")), EMeshImportFlags::None, Scene, Error) && Error.Contains(TEXT("line 3: '0' isn't a corner")));
+    }
+
+    TEST_SECTION(TEXT("A library's textures are found beside it, an absolute path that isn't there by its name beside it, and -imfchan picks a map's channel"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Nested/materials/lib.mtl"), TEXT("newmtl Near\nmap_Kd wood.png\nmap_d -imfchan g mask.png\n")
+                                                                         TEXT("newmtl Far\nmap_Kd C:/Somewhere/Else/stone.png\nmap_d -imfchan m stone.png\n")));
+        TEST_EXPECT(WriteText(Root + TEXT("/Nested/materials/stone.png"), TEXT("not decoded here")));
+        TEST_EXPECT(WriteText(Root + TEXT("/Nested/model.obj"), TEXT("mtllib materials/lib.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Near\nf 1 2 3\nusemtl Far\nf 1 2 3\n")));
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Nested/model.obj")), EMeshImportFlags::None, Scene, Error) && Scene.Materials.Size() == 2);
+        if (Scene.Materials.Size() == 2)
+        {
+            const FImportMaterial& Near = Scene.Materials[0];
+            const FImportMaterial& Far  = Scene.Materials[1];
+            TEST_EXPECT(Scene.Textures[Near.Textures[EMaterialTexture::Diffuse]].SourcePath == Root + TEXT("/Nested/materials/wood.png"));
+            TEST_EXPECT(Near.Routes[EMaterialScalar::Opacity].Texture == EMaterialTexture::AlphaMask && Near.Routes[EMaterialScalar::Opacity].Channel == ETextureChannel::G);
+            TEST_EXPECT(Scene.Textures[Far.Textures[EMaterialTexture::Diffuse]].SourcePath == Root + TEXT("/Nested/materials/stone.png"));
+            TEST_EXPECT(Far.Routes[EMaterialScalar::Opacity].Texture == EMaterialTexture::Diffuse && Far.Routes[EMaterialScalar::Opacity].Channel == ETextureChannel::A);
+        }
+
+        bool bWarned = false;
+        for (const FString& Warning : Scene.Warnings)
+        {
+            bWarned = bWarned || Warning.Contains(TEXT("names the texture 'C:/Somewhere/Else/stone.png', which isn't there, so the one beside it is used"));
+        }
+
+        TEST_EXPECT(bWarned);
+    }
+
+    TEST_SECTION(TEXT("MTL's classic statements and PBR extension, and Blender's own export, import as Blender reads them, but for what the importer reads that Blender doesn't"));
+    {
+        const FString Folder = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/OBJ/");
+        FJsonValue    Expected;
+        TEST_EXPECT(Json::LoadFromFile(Folder + TEXT("obj_materials.json"), Expected) && Expected.NumMembers() == 2);
+        for (int32 File = 0; File < Expected.NumMembers(); ++File)
+        {
+            FImportScene Scene;
+            FString      Error;
+            TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + Expected.GetMemberName(File)), EMeshImportFlags::Default, Scene, Error));
+            const FJsonValue& Materials = Expected.GetMemberValue(File);
+            for (int32 Index = 0; Index < Materials.NumMembers(); ++Index)
+            {
+                const FString&         Name     = Materials.GetMemberName(Index);
+                const FJsonValue&      Reading  = Materials.GetMemberValue(Index);
+                const FImportMaterial* Material = nullptr;
+                for (const FImportMaterial& Candidate : Scene.Materials)
+                {
+                    Material = Candidate.Name == Name ? &Candidate : Material;
+                }
+
+                TEST_EXPECT(Material != nullptr);
+                if (!Material)
+                {
+                    continue;
+                }
+
+                // A base colour map replaces Kd, as Blender reads it
+                const FJsonValue& Base      = *Reading.Find(TEXT("Base Color"));
+                const bool        bBase     = Base.IsObject() ? HasImage(Scene, *Material, EMaterialTexture::Diffuse, Base.Find(TEXT("image"))->GetStringOr(TEXT(""))) && Material->Diffuse == FVector3(1.0f, 1.0f, 1.0f)
+                                                              : Material->Textures[EMaterialTexture::Diffuse] < 0 && IsNearColor(Material->Diffuse, Base);
+                const bool        bRough    = MatchesScalar(Scene, *Material, EMaterialTexture::Roughness, Material->Roughness, *Reading.Find(TEXT("Roughness")));
+                const bool        bMetal    = MatchesScalar(Scene, *Material, EMaterialTexture::Metallic, Material->Metallic, *Reading.Find(TEXT("Metallic")));
+                const bool        bIor      = IsNearValue(Material->IndexOfRefraction, *Reading.Find(TEXT("IOR")));
+                const FJsonValue& Emission  = *Reading.Find(TEXT("Emission Color"));
+                const bool        bEmission = Emission.IsObject() ? HasImage(Scene, *Material, EMaterialTexture::Emissive, Emission.Find(TEXT("image"))->GetStringOr(TEXT("")))
+                                            : Reading.Find(TEXT("Emission Strength"))->GetDoubleOr(0.0) == 0.0 ? Material->EmissiveColor == FVector3(0.0f, 0.0f, 0.0f) : IsNearColor(Material->EmissiveColor, Emission);
+
+                // Blender reads no Tr, a separate map_d image's alpha rather than its red, no norm, no map_Ka and no disp, and a grey bump map as a normal map
+                const FJsonValue& Alpha  = *Reading.Find(TEXT("Alpha"));
+                const bool bAlpha = Name == TEXT("Transparent") ? Math::Abs(Material->Opacity - 0.75f) < 1.0e-6f
+                                  : Alpha.IsObject() ? HasImage(Scene, *Material, EMaterialTexture::AlphaMask, Alpha.Find(TEXT("image"))->GetStringOr(TEXT(""))) &&
+                                                       Material->Routes[EMaterialScalar::Opacity].Texture == EMaterialTexture::AlphaMask && Material->Routes[EMaterialScalar::Opacity].Channel == ETextureChannel::R
+                                                     : IsNearValue(Material->Opacity, Alpha);
+                const FJsonValue* Normal  = Reading.Find(TEXT("Normal"));
+                const bool bNormal = Name == TEXT("Extension") ? HasImage(Scene, *Material, EMaterialTexture::Normal, TEXT("normal_map")) && Material->NormalScale == 1.0f
+                                   : Name == TEXT("Bumpy") ? Material->Textures[EMaterialTexture::Normal] < 0 && HasImage(Scene, *Material, EMaterialTexture::Height, TEXT("grey_bump")) &&
+                                                             HasImage(Scene, *Material, EMaterialTexture::AmbientOcclusion, TEXT("ambient"))
+                                   : Name == TEXT("Displaced") ? HasImage(Scene, *Material, EMaterialTexture::Height, TEXT("height"))
+                                   : Normal ? HasImage(Scene, *Material, EMaterialTexture::Normal, Normal->Find(TEXT("image"))->GetStringOr(TEXT(""))) &&
+                                              Math::Abs(Material->NormalScale - static_cast<float>(Normal->Find(TEXT("strength"))->GetDoubleOr(-1.0))) < 1.0e-6f
+                                   : Material->Textures[EMaterialTexture::Normal] < 0;
+
+                const bool bMatches = bBase && bRough && bMetal && bIor && bEmission && bAlpha && bNormal;
+                TEST_EXPECT(bMatches);
+                if (!bMatches)
+                {
+                    LOG_ERROR("[OBJImporterTests]: %s's '%s' doesn't import as Blender reads it: base %d roughness %d metallic %d ior %d emission %d alpha %d normal %d",
+                              *Expected.GetMemberName(File), *Name, bBase, bRough, bMetal, bIor, bEmission, bAlpha, bNormal);
+                }
+            }
+
+            // Mapped's -s 2 3 and -o 0.5 0.25 scale and move the coordinates before v turns down: (1, 0) reads (2.5, 0.75)
+            if (Expected.GetMemberName(File) == TEXT("classic.obj"))
+            {
+                bool bMoved = false;
+                for (const FMeshData& Mesh : Scene.Meshes)
+                {
+                    for (const FSubMesh& SubMesh : Mesh.SubMeshes)
+                    {
+                        const FImportNode& Node = Scene.Nodes[0];
+                        const bool bMapped = SubMesh.MaterialIndex >= 0 && Scene.Materials[Node.Materials[SubMesh.MaterialIndex]].Name == TEXT("Mapped");
+                        for (uint32 Vertex = SubMesh.BaseVertex; bMapped && Vertex < SubMesh.BaseVertex + SubMesh.VertexCount; ++Vertex)
+                        {
+                            bMoved = bMoved || (Mesh.Vertices[Vertex].Position == FVector3(1.0f, 0.0f, 0.0f) && Mesh.Vertices[Vertex].TexCoord == FVector2(2.5f, 0.75f));
+                        }
+                    }
+                }
+
+                TEST_EXPECT(bMoved);
+            }
+        }
+
+        // The Sponza convention reads Blender's Ka 1 1 1 as metalness, which is why classic Phong reads by default
+        FImportScene Sponza;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("blender_materials.obj")), EMeshImportFlags::Default | EMeshImportFlags::OBJSponzaConvention, Sponza, Error));
+        TEST_EXPECT(Sponza.Materials.Size() == 4 && Sponza.Materials[0].Metallic == 1.0f);
     }
 
     File::DeleteDirectoryTree(Root);

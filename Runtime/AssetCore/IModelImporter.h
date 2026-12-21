@@ -27,6 +27,9 @@ enum class EMeshImportFlags : uint16
     /** An FBX material's specular map holds occlusion, roughness and metalness in red, green and blue, as Lumberyard and Unreal exports pack them */
     SpecularMapIsORM    = BIT(8),
 
+    /** An OBJ material's map_Ka and Ka are its metalness and its Kd multiplies its base colour map, as Crytek's PBR Sponza writes them, rather than classic Phong */
+    OBJSponzaConvention = BIT(9),
+
     Default = ApplyScaleFactor | ForceLeftHanded | FindCompanionMaps | SpecularMapIsORM
 };
 

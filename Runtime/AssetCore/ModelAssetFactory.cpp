@@ -369,6 +369,7 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         !ReadBool(Value, TEXT("KeepProxiesAndGuides"), Settings.bKeepProxiesAndGuides, OutError) ||
         !ReadBool(Value, TEXT("KeepInvisible"), Settings.bKeepInvisible, OutError) ||
         !ReadBool(Value, TEXT("SpecularMapIsORM"), Settings.bSpecularMapIsORM, OutError) ||
+        !ReadBool(Value, TEXT("OBJSponzaConvention"), Settings.bOBJSponzaConvention, OutError) ||
         !ReadBool(Value, TEXT("AlphaFromBaseColor"), Settings.bAlphaFromBaseColor, OutError) ||
         !ReadBool(Value, TEXT("SubdivisionCages"), Settings.bSubdivisionCages, OutError) ||
         !ReadBool(Value, TEXT("CompressTextures"), Settings.bCompressTextures, OutError))
@@ -524,6 +525,7 @@ FJsonValue FModelAssetFactory::WriteSettings(const FModelImportSettings& Setting
     Value.AddMember(TEXT("KeepProxiesAndGuides"), FJsonValue(Settings.bKeepProxiesAndGuides));
     Value.AddMember(TEXT("KeepInvisible"), FJsonValue(Settings.bKeepInvisible));
     Value.AddMember(TEXT("SpecularMapIsORM"), FJsonValue(Settings.bSpecularMapIsORM));
+    Value.AddMember(TEXT("OBJSponzaConvention"), FJsonValue(Settings.bOBJSponzaConvention));
     Value.AddMember(TEXT("AlphaFromBaseColor"), FJsonValue(Settings.bAlphaFromBaseColor));
     Value.AddMember(TEXT("VariantSelections"), ::Move(Selections));
     Value.AddMember(TEXT("SubdivisionLevel"), FJsonValue(Settings.SubdivisionLevel));
@@ -728,6 +730,11 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     if (Settings.bSpecularMapIsORM)
     {
         Flags |= EMeshImportFlags::SpecularMapIsORM;
+    }
+
+    if (Settings.bOBJSponzaConvention)
+    {
+        Flags |= EMeshImportFlags::OBJSponzaConvention;
     }
 
     FModelImportOptions Options;
@@ -1081,6 +1088,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Material.WrapV                 = Source.WrapV;
         Material.EmissiveColor         = FFloatColor(Source.EmissiveColor.X, Source.EmissiveColor.Y, Source.EmissiveColor.Z, 1.0f);
         Material.EmissiveIntensity     = Source.EmissiveIntensity;
+        Material.NormalScale           = Source.NormalScale;
 
         // Light passing through is a translucent surface refracting the sky behind it by what it doesn't cover; a transmission texture
         // routes opacity inverted, so its factor stays

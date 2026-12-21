@@ -1,6 +1,7 @@
 #include "Core/Containers/StringConversion.h"
 #include "Core/Math/Math.h"
 #include "Core/Misc/FrameProfiler.h"
+#include "SourceFormats/FileBlockReader.h"
 #include "SourceFormats/OBJ.h"
 
 #include <charconv>
@@ -160,12 +161,13 @@ private:
 class FOBJLineReader
 {
 public:
-    FOBJLineReader(const ANSICHAR* InText, int64 InSize)
+    FOBJLineReader(const ANSICHAR* InText, int64 InSize, int32 InLineNumber = 0)
         : Cursor(InText)
         , End(InText + InSize)
+        , LineNumber(InLineNumber)
     {
-        // A UTF-8 byte order mark is passed over
-        if (InSize >= 3 && static_cast<uint8>(InText[0]) == 0xEF && static_cast<uint8>(InText[1]) == 0xBB && static_cast<uint8>(InText[2]) == 0xBF)
+        // A UTF-8 byte order mark at the start of the file is passed over
+        if (InLineNumber == 0 && InSize >= 3 && static_cast<uint8>(InText[0]) == 0xEF && static_cast<uint8>(InText[1]) == 0xBB && static_cast<uint8>(InText[2]) == 0xBF)
         {
             Cursor += 3;
         }
@@ -258,7 +260,7 @@ private:
 
     const ANSICHAR* Cursor;
     const ANSICHAR* End;
-    int32           LineNumber = 0;
+    int32           LineNumber;
     std::string     Joined;
 };
 
@@ -271,9 +273,10 @@ public:
     {
     }
 
-    bool Read(const ANSICHAR* Text, int64 Size, FString& OutError)
+    // Whole lines of the file, the first piece starting it; the line numbers carry on from piece to piece
+    bool Feed(const ANSICHAR* Text, int64 Size, FString& OutError)
     {
-        FOBJLineReader Lines(Text, Size);
+        FOBJLineReader Lines(Text, Size, LineNumber);
         const ANSICHAR* Begin = nullptr;
         const ANSICHAR* End   = nullptr;
         while (Lines.Next(Begin, End))
@@ -294,7 +297,13 @@ public:
             }
         }
 
-        // Faces may name what comes after them, so every index is checked once the file is read
+        LineNumber = Lines.GetLineNumber();
+        return true;
+    }
+
+    // Faces may name what comes after them, so every index is checked once the file is read
+    bool Finish(FString& OutError)
+    {
         const int64 NumPositions = Model.Positions.Size() / 3;
         const int64 NumTexCoords = Model.TexCoords.Size() / 3;
         const int64 NumNormals   = Model.Normals.Size() / 3;
@@ -600,6 +609,7 @@ private:
     }
 
     FOBJModel&      Model;
+    int32           LineNumber = 0;
     FString         PendingShapeName;
     bool            bShapeStarted   = false;
     bool            bWeights        = false;
@@ -978,7 +988,79 @@ bool OBJ::Read(const ANSICHAR* Text, int64 Size, FOBJModel& OutModel, FString& O
     TRACE_SCOPE(TEXT("OBJ: read"));
     OutModel = FOBJModel();
     FOBJModelReader Reader(OutModel);
-    return Reader.Read(Text, Size, OutError);
+    return Reader.Feed(Text, Size, OutError) && Reader.Finish(OutError);
+}
+
+// Where a piece of the file can be cut: after its last line break whose line doesn't continue onto the next, or 0 where there's none
+static int64 FindLastWholeLine(const ANSICHAR* Text, int64 Size)
+{
+    for (int64 Cut = Size; Cut > 0;)
+    {
+        while (Cut > 0 && Text[Cut - 1] != '\n')
+        {
+            --Cut;
+        }
+
+        if (Cut == 0)
+        {
+            return 0;
+        }
+
+        int64 LineEnd = Cut - 1;
+        while (LineEnd > 0 && (Text[LineEnd - 1] == '\r' || IsBlank(Text[LineEnd - 1])))
+        {
+            --LineEnd;
+        }
+
+        if (LineEnd == 0 || Text[LineEnd - 1] != '\\')
+        {
+            return Cut;
+        }
+
+        Cut = LineEnd - 1;
+    }
+
+    return 0;
+}
+
+bool OBJ::ReadFile(const FString& Filename, FOBJModel& OutModel, FString& OutError, uint64 ChunkSize)
+{
+    TRACE_SCOPE(TEXT("OBJ: read file"));
+    OutModel = FOBJModel();
+    FFileBlockReader File;
+    if (!File.Open(Filename))
+    {
+        OutError = FString(TEXT("it can't be opened"));
+        return false;
+    }
+
+    // Pieces of whole lines, each one's unfinished last line carried to the front of the next
+    FOBJModelReader  Reader(OutModel);
+    TArray64<ANSICHAR> Piece;
+    int64            Carried = 0;
+    for (uint64 Offset = 0; Offset < File.GetSize();)
+    {
+        const uint64 Count = Math::Min(Math::Max<uint64>(ChunkSize, 1), File.GetSize() - Offset);
+        Piece.Resize(Carried + static_cast<int64>(Count));
+        if (!File.Read(Offset, Piece.Data() + Carried, Count))
+        {
+            OutError = FString::Printf(TEXT("it can't be read past byte %llu"), Offset);
+            return false;
+        }
+
+        Offset += Count;
+        const bool  bLast = Offset >= File.GetSize();
+        const int64 Cut   = bLast ? Piece.Size() : FindLastWholeLine(Piece.Data(), Piece.Size());
+        if (Cut > 0 && !Reader.Feed(Piece.Data(), Cut, OutError))
+        {
+            return false;
+        }
+
+        Carried = Piece.Size() - Cut;
+        Memory::Memmove(Piece.Data(), Piece.Data() + Cut, Carried);
+    }
+
+    return Reader.Finish(OutError);
 }
 
 bool OBJ::ReadMaterials(const ANSICHAR* Text, int64 Size, TArray<FOBJMaterial>& OutMaterials, TArray<FString>& OutWarnings, FString& OutError)

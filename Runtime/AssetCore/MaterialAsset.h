@@ -30,6 +30,9 @@ struct ASSETCORE_API FMaterialAssetData
     float               EmissiveIntensity    = 1.0f;
     FAssetRef EmissiveTexture;
 
+    /** @brief How strongly the normal texture bends the surface, read and written but not yet rendered */
+    float               NormalScale          = 1.0f;
+
     /** @brief Light let through a thin surface such as a leaf, read and written but not yet rendered */
     FAssetRef TranslucencyTexture;
     bool                bMultiplyVertexColor = false;

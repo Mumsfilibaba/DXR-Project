@@ -101,7 +101,7 @@ bool ModelAsset_Test()
     TEST_EXPECT(WritePng(Sources + TEXT("/Textures/metal_n.png")));
     TEST_EXPECT(WriteText(Sources + TEXT("/Crate.mtl"),
         TEXT("newmtl Wood\nKd 0.5 0.4 0.3\nmap_Kd Textures/wood.png\nmap_Ns Textures/missing.png\n\n")
-        TEXT("newmtl Metal\nKa 1 1 1\nmap_Kd Textures/wood.png\nmap_Ka Textures/metal.png\nmap_bump Textures/metal_n.png\n")));
+        TEXT("newmtl Metal\nPm 1\nmap_Kd Textures/wood.png\nmap_Pm Textures/metal.png\nmap_bump Textures/metal_n.png\n")));
     TEST_EXPECT(WriteText(Sources + TEXT("/Crate.obj"),
         TEXT("mtllib Crate.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvt 1 1\n")
         TEXT("o Crate\nusemtl Wood\nf 1/1 2/2 3/3\nusemtl Metal\nf 2/2 4/4 3/3\n")
@@ -159,7 +159,7 @@ bool ModelAsset_Test()
         TEST_EXPECT(WoodMaterial.Textures[EMaterialTextureSlot::BaseColor].GetGuid() == WoodGuid);
         TEST_EXPECT(WoodMaterial.Textures[EMaterialTextureSlot::BaseColor].GetPath().Equals(TEXT("/Project/Crate/Textures/wood.dxrasset")));
         TEST_EXPECT(!WoodMaterial.Textures[EMaterialTextureSlot::MaskA].IsSet() && !WoodMaterial.Info.Routes[EMaterialScalar::Roughness].IsRouted());
-        TEST_EXPECT(WoodMaterial.Info.Albedo == FFloatColor(0.5f, 0.4f, 0.3f, 1.0f));
+        TEST_EXPECT(WoodMaterial.Info.Albedo == FFloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 
         TEST_EXPECT(MetalMaterial.Textures[EMaterialTextureSlot::BaseColor].GetGuid() == WoodGuid);
         TEST_EXPECT(MetalMaterial.Textures[EMaterialTextureSlot::Normal].GetGuid() == MetalNormalGuid);

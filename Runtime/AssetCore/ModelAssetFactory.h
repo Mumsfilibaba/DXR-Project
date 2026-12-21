@@ -59,6 +59,9 @@ struct FModelImportSettings
     /** @brief An FBX material's specular map holds occlusion, roughness and metalness in red, green and blue, as Lumberyard and Unreal exports pack them */
     bool bSpecularMapIsORM = true;
 
+    /** @brief An OBJ material's map_Ka and Ka are its metalness and its Kd multiplies its base colour map, as Crytek's PBR Sponza writes them */
+    bool bOBJSponzaConvention = false;
+
     /** @brief A material whose source declares no transparency blends with its base colour's alpha when enough of it is clear, as BlendMode says */
     bool bAlphaFromBaseColor = true;
 

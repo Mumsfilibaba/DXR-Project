@@ -128,7 +128,8 @@ void FSandbox::Tick(float)
 bool FSandbox::CreateSponza(FWorld* InWorld)
 {
     // Load Scene
-    TSharedPtr<FModel> Sponza = FAssetManager::Get().LoadModel(Paths::GetAssetDir() + TEXT("/Scenes/Sponza/Sponza.obj"));
+    // Crytek's PBR Sponza keeps its metalness in map_Ka, which classic Phong reads as ambient occlusion
+    TSharedPtr<FModel> Sponza = FAssetManager::Get().LoadModel(Paths::GetAssetDir() + TEXT("/Scenes/Sponza/Sponza.obj"), EMeshImportFlags::Default | EMeshImportFlags::OBJSponzaConvention);
     if (!Sponza)
     {
         return false;

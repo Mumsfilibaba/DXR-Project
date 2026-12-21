@@ -99,6 +99,9 @@ struct FImportMaterial
     /** @brief Light the surface gives off: the colour, linear, times the intensity, times the emissive texture where it has one */
     FVector3             EmissiveColor;
     float                EmissiveIntensity;
+
+    /** @brief How strongly the normal texture bends the surface, 1 as it's written */
+    float                NormalScale;
     /** @brief How much light passes through the surface, refracted by IndexOfRefraction, from 0 to 1; a transmission texture's route is opacity's */
     float                Transmission;
     float                IndexOfRefraction;

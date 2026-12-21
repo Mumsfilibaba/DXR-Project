@@ -94,8 +94,13 @@ bool ImportScene_Test()
             TEST_EXPECT(Wood.Name.Equals(TEXT("Wood")) && Metal.Name.Equals(TEXT("Metal")));
             TEST_EXPECT(Wood.Textures[EMaterialTexture::Diffuse] == 0 && Wood.Textures[EMaterialTexture::Normal] == -1);
             TEST_EXPECT(Metal.Textures[EMaterialTexture::Diffuse] == 0 && Metal.Textures[EMaterialTexture::Normal] == 1);
-            TEST_EXPECT(IsNear(Wood.Diffuse, FVector3(0.5f, 0.4f, 0.3f)));
+            TEST_EXPECT(IsNear(Wood.Diffuse, FVector3(1.0f, 1.0f, 1.0f)));
         }
+
+        // A base colour map replaces Kd, as Blender reads it, unless the Sponza convention multiplies the map by it
+        FImportScene Sponza;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Crate.obj")), EMeshImportFlags::Default | EMeshImportFlags::OBJSponzaConvention, Sponza, Error));
+        TEST_EXPECT(Sponza.Materials.Size() == 2 && IsNear(Sponza.Materials[0].Diffuse, FVector3(0.5f, 0.4f, 0.3f)));
 
         File::DeleteDirectoryTree(Root);
     }

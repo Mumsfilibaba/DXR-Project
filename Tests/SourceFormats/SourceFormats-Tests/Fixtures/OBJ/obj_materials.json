@@ -1,0 +1,268 @@
+{
+ "classic.obj": {
+  "Bumpy": {
+   "Base Color": [
+    0.800000011920929,
+    0.800000011920929,
+    0.800000011920929
+   ],
+   "Roughness": 1.0,
+   "Metallic": 0.0,
+   "IOR": 1.5,
+   "Alpha": 1.0,
+   "Emission Color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "Emission Strength": 0.0,
+   "Normal": {
+    "strength": 0.0,
+    "image": "grey_bump",
+    "socket": "Normal"
+   }
+  },
+  "Classic": {
+   "Base Color": [
+    0.800000011920929,
+    0.4000000059604645,
+    0.20000000298023224
+   ],
+   "Roughness": 0.5,
+   "Metallic": 0.0,
+   "IOR": 1.4500000476837158,
+   "Alpha": 0.75,
+   "Emission Color": [
+    0.10000000149011612,
+    0.20000000298023224,
+    0.30000001192092896
+   ],
+   "Emission Strength": 1.0
+  },
+  "Displaced": {
+   "Base Color": [
+    0.800000011920929,
+    0.800000011920929,
+    0.800000011920929
+   ],
+   "Roughness": 1.0,
+   "Metallic": 0.0,
+   "IOR": 1.5,
+   "Alpha": 1.0,
+   "Emission Color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "Emission Strength": 0.0
+  },
+  "Empty": {
+   "Base Color": [
+    0.800000011920929,
+    0.800000011920929,
+    0.800000011920929
+   ],
+   "Roughness": 1.0,
+   "Metallic": 0.0,
+   "IOR": 1.5,
+   "Alpha": 1.0,
+   "Emission Color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "Emission Strength": 0.0
+  },
+  "Extension": {
+   "Base Color": [
+    0.800000011920929,
+    0.800000011920929,
+    0.800000011920929
+   ],
+   "Roughness": {
+    "image": "pr",
+    "socket": "Color"
+   },
+   "Metallic": {
+    "image": "pm",
+    "socket": "Color"
+   },
+   "IOR": 1.5,
+   "Alpha": {
+    "image": "mask",
+    "socket": "Alpha"
+   },
+   "Emission Color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "Emission Strength": 0.0
+  },
+  "Mapped": {
+   "Base Color": {
+    "image": "base",
+    "socket": "Color",
+    "offset": [
+     0.5,
+     0.25
+    ],
+    "scale": [
+     2.0,
+     3.0
+    ]
+   },
+   "Roughness": {
+    "image": "rough",
+    "socket": "Color"
+   },
+   "Metallic": {
+    "image": "metal",
+    "socket": "Color"
+   },
+   "IOR": 1.5,
+   "Alpha": 1.0,
+   "Emission Color": {
+    "image": "emit",
+    "socket": "Color"
+   },
+   "Emission Strength": 1.0,
+   "Normal": {
+    "strength": 0.5,
+    "image": "tangent_space",
+    "socket": "Normal"
+   }
+  },
+  "Mirror": {
+   "Base Color": [
+    0.5,
+    0.5,
+    0.5
+   ],
+   "Roughness": 1.0,
+   "Metallic": 1.0,
+   "IOR": 1.5,
+   "Alpha": 1.0,
+   "Emission Color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "Emission Strength": 0.0
+  },
+  "Pbr": {
+   "Base Color": [
+    0.30000001192092896,
+    0.6000000238418579,
+    0.8999999761581421
+   ],
+   "Roughness": 0.3499999940395355,
+   "Metallic": 0.800000011920929,
+   "IOR": 1.5,
+   "Alpha": 1.0,
+   "Emission Color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "Emission Strength": 0.0
+  },
+  "Transparent": {
+   "Base Color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "Roughness": 1.0,
+   "Metallic": 0.0,
+   "IOR": 1.5,
+   "Alpha": 1.0,
+   "Emission Color": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "Emission Strength": 0.0
+  }
+ },
+ "blender_materials.obj": {
+  "Glassy": {
+   "Base Color": [
+    0.8999999761581421,
+    0.8999999761581421,
+    1.0
+   ],
+   "Roughness": 0.050000011920928955,
+   "Metallic": 0.0,
+   "IOR": 1.5,
+   "Alpha": 0.4000000059604645,
+   "Emission Color": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "Emission Strength": 1.0
+  },
+  "Painted": {
+   "Base Color": [
+    0.6000000238418579,
+    0.30000001192092896,
+    0.10000000149011612
+   ],
+   "Roughness": 0.3999999761581421,
+   "Metallic": 0.0,
+   "IOR": 1.4500000476837158,
+   "Alpha": 1.0,
+   "Emission Color": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "Emission Strength": 1.0
+  },
+  "Steel": {
+   "Base Color": [
+    0.699999988079071,
+    0.699999988079071,
+    0.75
+   ],
+   "Roughness": 0.19999998807907104,
+   "Metallic": 1.0,
+   "IOR": 1.5,
+   "Alpha": 1.0,
+   "Emission Color": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "Emission Strength": 1.0
+  },
+  "Textured": {
+   "Base Color": {
+    "image": "base",
+    "socket": "Color"
+   },
+   "Roughness": {
+    "image": "rough",
+    "socket": "Color"
+   },
+   "Metallic": {
+    "image": "metal",
+    "socket": "Color"
+   },
+   "IOR": 1.5,
+   "Alpha": 1.0,
+   "Emission Color": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "Emission Strength": 1.0,
+   "Normal": {
+    "strength": 0.699999988079071,
+    "image": "tangent_space",
+    "socket": "Normal"
+   }
+  }
+ }
+}

@@ -1,0 +1,38 @@
+newmtl Classic
+Ka 0.2 0.2 0.2
+Kd 0.8 0.4 0.2
+Ks 0.5 0.5 0.5
+Ns 250
+Ni 1.45
+d 0.75
+illum 2
+Ke 0.1 0.2 0.3
+newmtl Transparent
+Kd 1 1 1
+Tr 0.25
+newmtl Pbr
+Kd 0.3 0.6 0.9
+Pr 0.35
+Pm 0.8
+newmtl Mirror
+Kd 0.5 0.5 0.5
+illum 3
+newmtl Mapped
+Kd 0.4 0.4 0.4
+map_Kd -s 2 3 1 -o 0.5 0.25 0 images/base.png
+map_Ks images/spec.png
+map_Ns images/rough.png
+map_refl images/metal.png
+map_Ke images/emit.png
+map_Bump -bm 0.5 images/tangent_space.png
+newmtl Extension
+map_Pr images/pr.png
+map_Pm images/pm.png
+map_d images/mask.png
+norm images/normal_map.png
+newmtl Bumpy
+map_Bump images/grey_bump.png
+map_Ka images/ambient.png
+newmtl Displaced
+disp images/height.png
+newmtl Empty

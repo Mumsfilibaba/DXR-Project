@@ -7,6 +7,8 @@
 #include "Core/Misc/OutputDeviceManager.h"
 #include "AssetCore/VertexWelder.h"
 #include "AssetCore/ModelImporters/OBJImporter.h"
+#include "SourceFormats/FileBlockReader.h"
+#include "SourceFormats/ImageFile.h"
 #include "SourceFormats/OBJ.h"
 
 // A file's bytes, or false where it can't be read
@@ -71,16 +73,9 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
     const FString Directory           = File::GetDirectoryOf(Filename);
     const FString FilenameWithoutPath = File::ExtractFilenameWithoutExtension(Filename);
 
-    TArray64<uint8> Bytes;
-    if (!ReadBytes(Filename, Bytes))
-    {
-        OutError = FString::Printf(TEXT("'%s' can't be opened"), *Filename);
-        return false;
-    }
-
     FOBJModel Model;
     FString   Error;
-    if (!OBJ::Read(reinterpret_cast<const ANSICHAR*>(Bytes.Data()), Bytes.Size(), Model, Error))
+    if (!OBJ::ReadFile(Filename, Model, Error))
     {
         OutError = FString::Printf(TEXT("'%s' can't be read: %s"), *Filename, *Error);
         return false;
@@ -88,8 +83,10 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
 
     // Normal maps are green-down unless Blender wrote the file, which its first comment says, as it renders them green-up alone
     static constexpr ANSICHAR BlenderComment[] = "# Blender";
-    const bool bBlender = Bytes.Size() >= static_cast<int64>(sizeof(BlenderComment) - 1) && Memory::Memcmp(Bytes.Data(), BlenderComment, sizeof(BlenderComment) - 1) == 0;
-    Bytes.Clear();
+    ANSICHAR         Start[sizeof(BlenderComment) - 1] = {};
+    FFileBlockReader Head;
+    const bool bBlender = Head.Open(Filename) && Head.Read(0, Start, sizeof(Start)) && Memory::Memcmp(Start, BlenderComment, sizeof(Start)) == 0;
+    const bool bSponza  = (Flags & EMeshImportFlags::OBJSponzaConvention) != EMeshImportFlags::None;
 
     FImportScene Scene;
     for (const FString& Warning : Model.Warnings)
@@ -105,6 +102,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
 
     // Each mtllib names one file, or several split at spaces; every one found is read, its materials after the ones before it
     TArray<FOBJMaterial> Materials;
+    TArray<FString>      MaterialDirectories;
     TArray<FString>      LoadedLibraries;
     for (const FString& Statement : Model.MaterialLibraries)
     {
@@ -150,21 +148,32 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
             for (FOBJMaterial& Material : Read)
             {
                 Materials.Add(::Move(Material));
+                MaterialDirectories.Add(File::GetDirectoryOf(Path));
             }
         }
     }
 
-    // A texture's path is beside the OBJ file
+    // A texture's path is relative to its library's folder; an absolute one that isn't there is looked for by its name in that folder
     TMap<FString, int32> TextureIndices;
-    const auto AddTexture = [&](const FOBJTextureMap* Map) -> int32
+    const auto AddTexture = [&](const FOBJTextureMap* Map, const FString& LibraryDirectory) -> int32
     {
         if (!Map || Map->Path.IsEmpty())
         {
             return -1;
         }
 
-        FString TexturePath = Directory + '/' + Map->Path;
+        FString TexturePath = Map->Path;
         TexturePath.ReplaceAll('\\', '/');
+        if (!File::IsAbsolutePath(TexturePath))
+        {
+            TexturePath = LibraryDirectory + '/' + TexturePath;
+        }
+        else if (!FPlatformFile::IsFile(*TexturePath) && FPlatformFile::IsFile(*(LibraryDirectory + '/' + File::ExtractFilename(TexturePath))))
+        {
+            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' names the texture '%s', which isn't there, so the one beside it is used"), *Filename, *Map->Path));
+            TexturePath = LibraryDirectory + '/' + File::ExtractFilename(TexturePath);
+        }
+
         if (const int32* ExistingIndex = TextureIndices.Find(TexturePath))
         {
             return *ExistingIndex;
@@ -176,41 +185,162 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         return TextureIndex;
     };
 
-    // The maps' slots as the Sponza convention has them: map_Ka metalness and map_Ns roughness
-    struct FMapSlot
+    // A bump map of grey is a height map, and one of colour a normal map; one named a normal map is taken as one without being read, and
+    // what can't be decoded here is taken as a normal map
+    TMap<FString, bool> GreyImages;
+    const auto IsGrey = [&](int32 Texture)
     {
-        EMaterialTexture::Type Slot;
-        const CHAR_T*          Statement;
+        const FString& Path = Scene.Textures[Texture].SourcePath;
+        const FString  Name = File::ExtractFilenameWithoutExtension(Path).ToLower();
+        if (Name.Contains(TEXT("normal")) || Name.Contains(TEXT("nrm")))
+        {
+            return false;
+        }
+
+        if (const bool* Known = GreyImages.Find(Path))
+        {
+            return *Known;
+        }
+
+        TArray64<uint8> Bytes;
+        FDecodedImage   Image;
+        FString         ImageError;
+        bool            bGrey = ReadBytes(Path, Bytes) && ImageFile::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), Image, ImageError);
+        if (bGrey && Image.NumChannels >= 3)
+        {
+            const int64 NumPixels = static_cast<int64>(Image.Width) * Image.Height;
+            for (int64 Pixel = 0; bGrey && Pixel < NumPixels; ++Pixel)
+            {
+                if (Image.SampleType == EImageSampleType::Bytes)
+                {
+                    const uint8* Color = &Image.Pixels[Pixel * 4];
+                    bGrey = Color[0] == Color[1] && Color[1] == Color[2];
+                }
+                else if (Image.SampleType == EImageSampleType::Shorts)
+                {
+                    const uint16* Color = &Image.Samples[Pixel * 4];
+                    bGrey = Color[0] == Color[1] && Color[1] == Color[2];
+                }
+                else
+                {
+                    const float* Color = &Image.Colors[Pixel * 4];
+                    bGrey = Color[0] == Color[1] && Color[1] == Color[2];
+                }
+            }
+        }
+
+        GreyImages.Add(Path, bGrey);
+        return bGrey;
     };
 
-    static const FMapSlot MapSlots[] =
+    // A map's -imfchan names the channel a scalar reads; without it, red, or alpha where the map is the base colour's image
+    const auto GetChannel = [](const FOBJTextureMap& Map, ETextureChannel Default) -> ETextureChannel
     {
-        { EMaterialTexture::Metallic, TEXT("map_ka") }, { EMaterialTexture::Diffuse, TEXT("map_kd") }, { EMaterialTexture::Roughness, TEXT("map_ns") },
-        { EMaterialTexture::Normal, TEXT("bump") }, { EMaterialTexture::AlphaMask, TEXT("map_d") }, { EMaterialTexture::Emissive, TEXT("map_ke") },
-        { EMaterialTexture::Height, TEXT("disp") },
+        switch (Map.Channel)
+        {
+            case 'r': return ETextureChannel::R;
+            case 'g': return ETextureChannel::G;
+            case 'b': return ETextureChannel::B;
+            case 'm': return ETextureChannel::A;
+            case 'l':
+            case 'z': return ETextureChannel::R;
+            default:  return Default;
+        }
     };
 
-    // A material's name finds the first of that name
+    // Each material's -s and -o, which the meshes' coordinates take: its base colour map's, or the first map's that has them
+    struct FUVTransform
+    {
+        float Scale[2]  = { 1.0f, 1.0f };
+        float Offset[2] = { 0.0f, 0.0f };
+    };
+
+    TArray<FUVTransform> UVTransforms;
+
+    // The default reading is classic Phong with the PBR extension, after Blender's: Kd, which a base colour map replaces, Ns as roughness
+    // 1 - sqrt(Ns / 1000) unless Pr gives it, Pm or illum 3 as metalness, Ni, d or else 1 - Tr, Ke; map_Kd, map_Ks, map_Ka as ambient
+    // occlusion, map_Ns and map_Pr as roughness, map_refl and map_Pm as metalness, map_d, map_Ke, norm and bump as normal or, grey, height
+    // maps, disp as height. The Sponza convention reads map_Ka and Ka's red as metalness and multiplies the base colour map by Kd, as
+    // Crytek's PBR Sponza is written, and doesn't read map_Ks or map_Ka otherwise
     TMap<FString, int32> MaterialsByName;
     for (int32 Index = 0; Index < Materials.Size(); ++Index)
     {
         const FOBJMaterial& Mat          = Materials[Index];
+        const FString&      Library      = MaterialDirectories[Index];
         FImportMaterial&    MaterialData = Scene.Materials.Emplace();
         if (!MaterialsByName.Find(Mat.Name))
         {
             MaterialsByName.Add(Mat.Name, Index);
         }
 
-        for (const FMapSlot& MapSlot : MapSlots)
-        {
-            const FOBJTextureMap* Map = Mat.FindMap(MapSlot.Statement);
-            MaterialData.Textures[MapSlot.Slot] = AddTexture(Map);
+        const FOBJTextureMap* BaseMap      = Mat.FindMap(TEXT("map_kd"));
+        const FOBJTextureMap* RoughnessMap = bSponza ? Mat.FindMap(TEXT("map_ns")) : (Mat.FindMap(TEXT("map_pr")) ? Mat.FindMap(TEXT("map_pr")) : Mat.FindMap(TEXT("map_ns")));
+        const FOBJTextureMap* MetallicMap  = bSponza ? Mat.FindMap(TEXT("map_ka")) : (Mat.FindMap(TEXT("map_pm")) ? Mat.FindMap(TEXT("map_pm")) : Mat.FindMap(TEXT("refl")));
+        const FOBJTextureMap* AlphaMap     = Mat.FindMap(TEXT("map_d"));
+        const FOBJTextureMap* BumpMap      = Mat.FindMap(TEXT("bump"));
+        const FOBJTextureMap* NormalMap    = Mat.FindMap(TEXT("norm"));
+        const FOBJTextureMap* HeightMap    = Mat.FindMap(TEXT("disp"));
 
-            // A map's -clamp on clamps it both ways
-            const EMaterialTextureWrap Wrap = Map && Map->bClamp ? EMaterialTextureWrap::Clamp : EMaterialTextureWrap::Repeat;
-            if (MaterialData.Textures[MapSlot.Slot] >= 0 && !ImportScenes::SetTextureWrap(MaterialData, MapSlot.Slot, Wrap, Wrap))
+        MaterialData.Textures[EMaterialTexture::Diffuse]   = AddTexture(BaseMap, Library);
+        MaterialData.Textures[EMaterialTexture::Roughness] = AddTexture(RoughnessMap, Library);
+        MaterialData.Textures[EMaterialTexture::Metallic]  = AddTexture(MetallicMap, Library);
+        MaterialData.Textures[EMaterialTexture::AlphaMask] = AddTexture(AlphaMap, Library);
+        MaterialData.Textures[EMaterialTexture::Emissive]  = AddTexture(Mat.FindMap(TEXT("map_ke")), Library);
+        MaterialData.Textures[EMaterialTexture::Height]    = AddTexture(HeightMap, Library);
+        if (!bSponza)
+        {
+            MaterialData.Textures[EMaterialTexture::Specular]         = AddTexture(Mat.FindMap(TEXT("map_ks")), Library);
+            MaterialData.Textures[EMaterialTexture::AmbientOcclusion] = AddTexture(Mat.FindMap(TEXT("map_ka")), Library);
+            MaterialData.Routes[EMaterialScalar::Occlusion]           = FMaterialSourceRoute(EMaterialTexture::AmbientOcclusion, ETextureChannel::R);
+        }
+
+        // norm is a normal map; a bump map is one too unless it's grey, when it's a height map where disp gives none
+        const int32 Bump = AddTexture(BumpMap, Library);
+        const bool  bGreyBump = Bump >= 0 && IsGrey(Bump);
+        const FOBJTextureMap* UsedNormal = NormalMap ? NormalMap : (Bump >= 0 && !bGreyBump ? BumpMap : nullptr);
+        MaterialData.Textures[EMaterialTexture::Normal] = AddTexture(UsedNormal, Library);
+        MaterialData.NormalScale = UsedNormal ? static_cast<float>(UsedNormal->BumpMultiplier) : 1.0f;
+        if (bGreyBump && MaterialData.Textures[EMaterialTexture::Height] < 0)
+        {
+            MaterialData.Textures[EMaterialTexture::Height] = Bump;
+        }
+        else if (Bump >= 0 && UsedNormal != BumpMap)
+        {
+            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s''s bump map is left out, as its norm or disp map is used"), *Mat.Name));
+        }
+
+        // A map's -clamp on clamps it both ways
+        const EMaterialTexture::Type Slots[] = { EMaterialTexture::Diffuse, EMaterialTexture::Roughness, EMaterialTexture::Metallic, EMaterialTexture::AlphaMask,
+                                                 EMaterialTexture::Emissive, EMaterialTexture::Height, EMaterialTexture::Specular, EMaterialTexture::AmbientOcclusion,
+                                                 EMaterialTexture::Normal };
+        const FOBJTextureMap* SlotMaps[] = { BaseMap, RoughnessMap, MetallicMap, AlphaMap, Mat.FindMap(TEXT("map_ke")), HeightMap ? HeightMap : (bGreyBump ? BumpMap : nullptr),
+                                             bSponza ? nullptr : Mat.FindMap(TEXT("map_ks")), bSponza ? nullptr : Mat.FindMap(TEXT("map_ka")), UsedNormal };
+        FUVTransform& UV       = UVTransforms.Emplace();
+        bool          bHasUV   = false;
+        for (int32 Slot = 0; Slot < static_cast<int32>(sizeof(Slots) / sizeof(Slots[0])); ++Slot)
+        {
+            const FOBJTextureMap* Map = SlotMaps[Slot];
+            if (!Map || MaterialData.Textures[Slots[Slot]] < 0)
+            {
+                continue;
+            }
+
+            const EMaterialTextureWrap Wrap = Map->bClamp ? EMaterialTextureWrap::Clamp : EMaterialTextureWrap::Repeat;
+            if (!ImportScenes::SetTextureWrap(MaterialData, Slots[Slot], Wrap, Wrap))
             {
                 Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Mat.Name));
+            }
+
+            const FUVTransform Transform = { { static_cast<float>(Map->Scale[0]), static_cast<float>(Map->Scale[1]) }, { static_cast<float>(Map->Offset[0]), static_cast<float>(Map->Offset[1]) } };
+            const bool bSame = Transform.Scale[0] == UV.Scale[0] && Transform.Scale[1] == UV.Scale[1] && Transform.Offset[0] == UV.Offset[0] && Transform.Offset[1] == UV.Offset[1];
+            if (!bHasUV)
+            {
+                UV     = Transform;
+                bHasUV = true;
+            }
+            else if (!bSame)
+            {
+                Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s''s maps scale or offset their coordinates differently, so all of them take its first map's"), *Mat.Name));
             }
         }
 
@@ -219,38 +349,47 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         const bool      bEmissiveMapAlone = MaterialData.Textures[EMaterialTexture::Emissive] >= 0 && Emission.Red == 0.0 && Emission.Green == 0.0 && Emission.Blue == 0.0;
         MaterialData.EmissiveColor = bEmissiveMapAlone ? FVector3(1.0f, 1.0f, 1.0f) : FVector3(static_cast<float>(Emission.Red), static_cast<float>(Emission.Green), static_cast<float>(Emission.Blue));
 
-        MaterialData.Routes[EMaterialScalar::Roughness] = FMaterialSourceRoute(EMaterialTexture::Roughness, ETextureChannel::R);
-        MaterialData.Routes[EMaterialScalar::Metallic]  = FMaterialSourceRoute(EMaterialTexture::Metallic, ETextureChannel::R);
+        MaterialData.Routes[EMaterialScalar::Roughness] = FMaterialSourceRoute(EMaterialTexture::Roughness, RoughnessMap ? GetChannel(*RoughnessMap, ETextureChannel::R) : ETextureChannel::R);
+        MaterialData.Routes[EMaterialScalar::Metallic]  = FMaterialSourceRoute(EMaterialTexture::Metallic, MetallicMap ? GetChannel(*MetallicMap, ETextureChannel::R) : ETextureChannel::R);
 
-        // d, or else 1 - Tr, and map_d blend; the blend mode decides whether a map's material is a mask. A map_d that's the base colour's
-        // image is its alpha, and one of its own its red, as a grayscale mask is. Ni is the index of refraction
+        // A map_d that's the base colour's image is its alpha, and one of its own its red, as a grayscale mask is, unless -imfchan says
         if (MaterialData.Textures[EMaterialTexture::AlphaMask] >= 0 && MaterialData.Textures[EMaterialTexture::AlphaMask] == MaterialData.Textures[EMaterialTexture::Diffuse])
         {
             MaterialData.Textures[EMaterialTexture::AlphaMask] = -1;
-            MaterialData.Routes[EMaterialScalar::Opacity]      = FMaterialSourceRoute(EMaterialTexture::Diffuse, ETextureChannel::A);
+            MaterialData.Routes[EMaterialScalar::Opacity]      = FMaterialSourceRoute(EMaterialTexture::Diffuse, GetChannel(*AlphaMap, ETextureChannel::A));
         }
         else if (MaterialData.Textures[EMaterialTexture::AlphaMask] >= 0)
         {
-            MaterialData.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute(EMaterialTexture::AlphaMask, ETextureChannel::R);
+            MaterialData.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute(EMaterialTexture::AlphaMask, GetChannel(*AlphaMap, ETextureChannel::R));
         }
 
+        // d, or else 1 - Tr, which Blender doesn't read but many writers give alone
         const float Dissolve = Mat.Dissolve.HasValue() ? static_cast<float>(Mat.Dissolve.GetValue())
                              : Mat.Transparency.HasValue() ? 1.0f - static_cast<float>(Mat.Transparency.GetValue()) : 1.0f;
         MaterialData.Opacity     = Math::Clamp(Dissolve, 0.0f, 1.0f);
-        MaterialData.bAlphaBlend = MaterialData.Opacity < 1.0f || Mat.FindMap(TEXT("map_d")) != nullptr;
+        MaterialData.bAlphaBlend = MaterialData.Opacity < 1.0f || AlphaMap != nullptr;
 
-        // A missing Ni is 1, and a missing Kd black, or 0.6 grey under a map_Kd, as tinyobjloader read them
-        const float IndexOfRefraction = static_cast<float>(Mat.IndexOfRefraction.GetValueOrDefault(1.0));
+        const float IndexOfRefraction = static_cast<float>(Mat.IndexOfRefraction.GetValueOrDefault(1.5));
         MaterialData.IndexOfRefraction = IndexOfRefraction > 0.0f ? IndexOfRefraction : 1.5f;
+        MaterialData.AmbientFactor     = 1.0f;
+        MaterialData.MaterialFlags     = bBlender ? EMaterialFlags::NormalMapPositiveY : EMaterialFlags::None;
+        MaterialData.Name              = Mat.Name.IsEmpty() ? FString::Printf(TEXT("%s_material_%d"), *FilenameWithoutPath, Index) : Mat.Name;
 
-        const double    Missing = Mat.FindMap(TEXT("map_kd")) ? static_cast<double>(0.6f) : 0.0;
-        const FOBJColor Diffuse = Mat.Diffuse.GetValueOrDefault(FOBJColor{ Missing, Missing, Missing });
-        MaterialData.Diffuse       = FVector3(static_cast<float>(Diffuse.Red), static_cast<float>(Diffuse.Green), static_cast<float>(Diffuse.Blue));
-        MaterialData.Metallic      = static_cast<float>(Mat.Ambient.GetValueOrDefault(FOBJColor()).Red);
-        MaterialData.AmbientFactor = 1.0f;
-        MaterialData.Roughness     = 1.0f;
-        MaterialData.MaterialFlags = bBlender ? EMaterialFlags::NormalMapPositiveY : EMaterialFlags::None;
-        MaterialData.Name          = Mat.Name.IsEmpty() ? FString::Printf(TEXT("%s_material_%d"), *FilenameWithoutPath, Index) : Mat.Name;
+        const FOBJColor Grey    = { 0.8, 0.8, 0.8 };
+        const FOBJColor Diffuse = Mat.Diffuse.GetValueOrDefault(Grey);
+        if (bSponza)
+        {
+            MaterialData.Diffuse   = FVector3(static_cast<float>(Diffuse.Red), static_cast<float>(Diffuse.Green), static_cast<float>(Diffuse.Blue));
+            MaterialData.Metallic  = static_cast<float>(Mat.Ambient.GetValueOrDefault(FOBJColor()).Red);
+            MaterialData.Roughness = 1.0f;
+        }
+        else
+        {
+            const double Shininess = Math::Clamp(Mat.SpecularExponent.GetValueOrDefault(0.0), 0.0, 1000.0);
+            MaterialData.Diffuse   = BaseMap ? FVector3(1.0f, 1.0f, 1.0f) : FVector3(static_cast<float>(Diffuse.Red), static_cast<float>(Diffuse.Green), static_cast<float>(Diffuse.Blue));
+            MaterialData.Roughness = RoughnessMap ? 1.0f : static_cast<float>(Mat.Roughness.GetValueOrDefault(1.0 - std::sqrt(Shininess / 1000.0)));
+            MaterialData.Metallic  = MetallicMap ? 1.0f : static_cast<float>(Mat.Metallic.GetValueOrDefault(Mat.Illumination.GetValueOrDefault(0) == 3 ? 1.0 : 0.0));
+        }
     }
 
     // Each usemtl name's material, or none for a name no library gives
@@ -424,9 +563,16 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
                         Vertex.Normal = FoldNegativeZero((Smooth ? *Smooth : FaceNormals[Triangle]).GetNormalized());
                     }
 
+                    // A material's -s and -o scale and move the coordinates, which then turn v downwards
                     if (Index.TexCoord >= 0)
                     {
-                        Vertex.TexCoord = FVector2(static_cast<float>(Model.TexCoords[Index.TexCoord * 3]), 1.0f - static_cast<float>(Model.TexCoords[Index.TexCoord * 3 + 1]));
+                        const FUVTransform UV = MaterialID >= 0 ? UVTransforms[MaterialID] : FUVTransform();
+                        const bool bMoved = UV.Scale[0] != 1.0f || UV.Scale[1] != 1.0f || UV.Offset[0] != 0.0f || UV.Offset[1] != 0.0f;
+                        float      U      = static_cast<float>(Model.TexCoords[Index.TexCoord * 3]);
+                        float      V      = static_cast<float>(Model.TexCoords[Index.TexCoord * 3 + 1]);
+                        U = bMoved ? U * UV.Scale[0] + UV.Offset[0] : U;
+                        V = bMoved ? V * UV.Scale[1] + UV.Offset[1] : V;
+                        Vertex.TexCoord = FVector2(U, 1.0f - V);
                     }
 
                     MeshData.Indices.Add(Welder.Weld(MeshData.Vertices, Vertex));

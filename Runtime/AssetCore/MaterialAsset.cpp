@@ -218,6 +218,7 @@ void FMaterialAssetData::Serialize(FJsonArchive& Archive)
     Archive.Field(TEXT("EmissiveColor"), EmissiveColor, FFloatColor(0.0f, 0.0f, 0.0f, 1.0f));
     Archive.Field(TEXT("EmissiveIntensity"), EmissiveIntensity, 1.0f);
     Archive.Field(TEXT("EmissiveTexture"), EmissiveTexture);
+    Archive.Field(TEXT("NormalScale"), NormalScale, 1.0f);
     Archive.Field(TEXT("TranslucencyTexture"), TranslucencyTexture);
     Archive.Field(TEXT("MultiplyVertexColor"), bMultiplyVertexColor, false);
     Archive.Field(TEXT("WrapU"), WrapU, EMaterialTextureWrap::Repeat);

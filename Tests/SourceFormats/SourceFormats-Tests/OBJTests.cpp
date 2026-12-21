@@ -1,6 +1,8 @@
 #include "SourceFormatsTests.h"
 
+#include <Core/Filesystem/File.h>
 #include <Core/Math/Math.h>
+#include <Core/Platform/PlatformFile.h>
 #include <SourceFormats/OBJ.h>
 
 #include "TestCommon/TestMacros.h"
@@ -187,6 +189,39 @@ bool OBJ_Test()
         TEST_EXPECT(Material.FindMap(TEXT("map_d")) && Material.FindMap(TEXT("map_d"))->Path == TEXT("-file.png"));
 
         TEST_EXPECT(MTLRefusesWith("newmtl a\nmap_Kd -clamp on\n", TEXT("'map_Kd' names no file")));
+    }
+
+    TEST_SECTION(TEXT("A file read in pieces of a few bytes reads as it does whole, its lines, line breaks and continuations split across them"));
+    {
+        const char Text[] = "# made here\r\nv 0 0 0\r\nv 1 0 0 \\\r\n  # never a comment\nv 0 1 0\nvt 0.5 0.25\ng first \\\n second\nf 1/1 2/1 3/1\nf -3 -2 \\\r\n-1\nusemtl last";
+        const FString Path = File::MakeAbsolute(TEXT("OBJTests.Pieces.obj"));
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Path);
+            TEST_EXPECT(Handle && Handle->Write(reinterpret_cast<const uint8*>(Text), static_cast<uint32>(std::strlen(Text))) == static_cast<int32>(std::strlen(Text)));
+        }
+
+        FOBJModel Whole;
+        FString   Error;
+        TEST_EXPECT(ReadOBJ(Text, Whole, Error) && Whole.Positions.Size() == 9 && Whole.Faces.Size() == 2 && Whole.Shapes.Size() == 1 && Whole.MaterialNames.Size() == 1);
+        for (uint64 ChunkSize : { uint64(1), uint64(3), uint64(7), uint64(16), uint64(1000) })
+        {
+            FOBJModel Pieces;
+            const bool bRead = OBJ::ReadFile(Path, Pieces, Error, ChunkSize);
+            TEST_EXPECT(bRead && Pieces.Positions == Whole.Positions && Pieces.TexCoords == Whole.TexCoords && Pieces.Faces.Size() == 2 && Pieces.Corners.Size() == 6);
+            TEST_EXPECT(Pieces.Shapes.Size() == 1 && Pieces.Shapes[0].Name == TEXT("first second") && Pieces.MaterialNames.Size() == 1 && Pieces.MaterialNames[0] == TEXT("last"));
+        }
+
+        // An error's line counts every line before it, across pieces
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Path);
+            const char Broken[] = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 0\n";
+            TEST_EXPECT(Handle && Handle->Write(reinterpret_cast<const uint8*>(Broken), static_cast<uint32>(std::strlen(Broken))) == static_cast<int32>(std::strlen(Broken)));
+        }
+
+        FOBJModel Broken;
+        TEST_EXPECT(!OBJ::ReadFile(Path, Broken, Error, 5) && Error.Contains(TEXT("line 4: '0' isn't a corner")));
+        FPlatformFile::DeleteFile(*Path);
+        TEST_EXPECT(!OBJ::ReadFile(Path, Broken, Error) && Error.Contains(TEXT("it can't be opened")));
     }
 
     TEST_SECTION(TEXT("An mtllib statement's files split at spaces, a backslash keeping the space after it"));
