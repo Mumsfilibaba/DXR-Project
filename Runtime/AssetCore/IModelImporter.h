@@ -29,6 +29,9 @@ enum class EMeshImportFlags : uint32
     /** Leave out what the source loads on demand, such as USD's payloads, which aren't composed or read */
     ExcludePayloads     = BIT(21),
 
+    /** Make the meshes' normals from the source's smoothing groups rather than its normals, computing them where a mesh has none */
+    NormalsFromSmoothingGroups = BIT(22),
+
     /** Keep what the source marks invisible, which is otherwise left out */
     KeepInvisible       = BIT(7),
 
@@ -69,6 +72,9 @@ struct FModelImportOptions
     /** @brief How many times subdivision surfaces are refined where the source doesn't author a level, or their cages imported instead */
     int32 SubdivisionLevel  = 2;
     bool  bSubdivisionCages = false;
+
+    /** @brief The angle in degrees normals computed where smoothing groups are wanted but a mesh has none stay smooth to */
+    float NormalSmoothingAngle = 60.0f;
 
     /** @brief The glTF scene to import, by its name or its index, or empty for the default scene, or the first */
     FString GLTFScene;

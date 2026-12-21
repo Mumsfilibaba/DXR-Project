@@ -40,6 +40,51 @@ FImportMaterial::FImportMaterial()
     Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute(EMaterialTexture::Diffuse, ETextureChannel::A);
 }
 
+// Three floats a value through a basis: points by all of it, directions by its turn alone and kept unit
+static void TransformValues(TArray<float>& InOutValues, const FMatrix4& Basis, bool bPoints)
+{
+    for (int32 Value = 0; Value + 2 < InOutValues.Size(); Value += 3)
+    {
+        const FVector3 Input(InOutValues[Value], InOutValues[Value + 1], InOutValues[Value + 2]);
+        const FVector3 Output = bPoints ? Basis.TransformCoord(Input) : FoldNegativeZero(Basis.TransformNormal(Input));
+        InOutValues[Value]     = Output.X;
+        InOutValues[Value + 1] = Output.Y;
+        InOutValues[Value + 2] = Output.Z;
+    }
+}
+
+// A deforming mesh's frames changed as the scene they belong to was, each as it's read
+class FBasisFrameSource final : public IGeometryCacheFrameSource
+{
+public:
+    FBasisFrameSource(const TSharedPtr<IGeometryCacheFrameSource>& InSource, const FMatrix4& InBasis, const FMatrix4& InTurn)
+        : Source(InSource)
+        , Basis(InBasis)
+        , Turn(InTurn)
+    {
+    }
+
+    virtual bool ReadFrame(int32 Index, FGeometryCacheSourceFrame& OutFrame, TArray<FString>& OutWarnings, FString& OutError) override
+    {
+        if (!Source->ReadFrame(Index, OutFrame, OutWarnings, OutError))
+        {
+            return false;
+        }
+
+        TransformValues(OutFrame.Positions, Basis, true);
+        TransformValues(OutFrame.Normals, Turn, false);
+
+        // Velocities are distances a second, scaled and turned as positions are
+        TransformValues(OutFrame.Velocities, Basis, true);
+        return true;
+    }
+
+private:
+    TSharedPtr<IGeometryCacheFrameSource> Source;
+    FMatrix4                              Basis;
+    FMatrix4                              Turn;
+};
+
 FMatrix4 ImportScenes::GetWorldTransform(const FImportScene& Scene, int32 NodeIndex)
 {
     FMatrix4 World = Scene.Nodes[NodeIndex].LocalTransform;
@@ -63,6 +108,82 @@ FMatrix4 ImportScenes::MirrorTransform(const FMatrix4& Transform, int32 Axis)
     }
 
     return Result;
+}
+
+void ImportScenes::ChangeBasis(FImportScene& Scene, const FMatrix4& Basis)
+{
+    TRACE_SCOPE(TEXT("Model: change basis"));
+
+    // The turn alone, the basis without its uniform scale, which a turn between axes keeps a signed permutation
+    const float Scale = FVector3(Basis.M[0][0], Basis.M[0][1], Basis.M[0][2]).GetLength();
+    FMatrix4    Turn  = FMatrix4::Identity();
+    for (int32 Row = 0; Row < 3; ++Row)
+    {
+        for (int32 Column = 0; Column < 3; ++Column)
+        {
+            Turn.M[Row][Column] = Basis.M[Row][Column] / Scale;
+        }
+    }
+
+    const FMatrix4 Inverse = Basis.GetInverse();
+    for (FMeshData& Mesh : Scene.Meshes)
+    {
+        for (FSourceVertex& Vertex : Mesh.Vertices)
+        {
+            Vertex.Position = Basis.TransformCoord(Vertex.Position);
+            Vertex.Normal   = FoldNegativeZero(Turn.TransformNormal(Vertex.Normal));
+            Vertex.Tangent  = FoldNegativeZero(Turn.TransformNormal(Vertex.Tangent));
+        }
+    }
+
+    // Each space's transform from its parent's: B^-1 T B, so a point in any space lands at its old world position through the basis
+    for (FImportNode& Node : Scene.Nodes)
+    {
+        Node.LocalTransform = Inverse * Node.LocalTransform * Basis;
+    }
+
+    // An instance's orientation is a turn about an axis, which turns with the space; its scales go with the axes they scale
+    for (FImportInstancer& Instancer : Scene.Instancers)
+    {
+        for (FVector3& Position : Instancer.Positions)
+        {
+            Position = Basis.TransformCoord(Position);
+        }
+
+        for (FVector4& Orientation : Instancer.Orientations)
+        {
+            const FVector3 Axis = FoldNegativeZero(Turn.TransformNormal(FVector3(Orientation.X, Orientation.Y, Orientation.Z)));
+            Orientation = FVector4(Axis.X, Axis.Y, Axis.Z, Orientation.W);
+        }
+
+        for (FVector3& InstanceScale : Instancer.Scales)
+        {
+            const float Values[3] = { InstanceScale.X, InstanceScale.Y, InstanceScale.Z };
+            float       Swapped[3] = { 0.0f, 0.0f, 0.0f };
+            for (int32 Row = 0; Row < 3; ++Row)
+            {
+                for (int32 Column = 0; Column < 3; ++Column)
+                {
+                    Swapped[Column] += Math::Abs(Turn.M[Row][Column]) * Values[Row];
+                }
+            }
+
+            InstanceScale = FVector3(Swapped[0], Swapped[1], Swapped[2]);
+        }
+    }
+
+    for (FImportEnvironment& Environment : Scene.Environments)
+    {
+        Environment.Orientation = Environment.Orientation * Turn;
+    }
+
+    for (FImportGeometryCache& Cache : Scene.GeometryCaches)
+    {
+        if (Cache.Source)
+        {
+            Cache.Source = MakeSharedPtr<FBasisFrameSource>(Cache.Source, Basis, Turn);
+        }
+    }
 }
 
 bool ImportScenes::SetTextureWrap(FImportMaterial& Material, EMaterialTexture::Type Texture, EMaterialTextureWrap WrapU, EMaterialTextureWrap WrapV)

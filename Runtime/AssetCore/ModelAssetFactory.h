@@ -28,6 +28,27 @@ enum class ENormalMapConvention : uint8
     NegativeY = 2,
 };
 
+enum class EModelUpAxis : uint8
+{
+    /** @brief The axis the source says is up, such as an FBX's or a USD stage's, or Y where it says none, as OBJ, glTF and Alembic don't */
+    Source = 0,
+
+    Y = 1,
+    Z = 2,
+};
+
+enum class EModelNormals : uint8
+{
+    /** @brief As the source gives them, and where it gives none as its format makes them */
+    Import = 0,
+
+    /** @brief From the faces, smooth across edges where they turn by at most NormalSmoothingAngle degrees */
+    Compute = 1,
+
+    /** @brief From the source's smoothing groups, such as OBJ's s and FBX's smoothing; a source without them computes them */
+    SmoothingGroups = 2,
+};
+
 enum class EModelImportMode : uint8
 {
     /** @brief A mesh asset for each mesh the selected nodes place, in its own space, with the first such node's materials as its defaults */
@@ -51,6 +72,14 @@ struct FModelImportSettings
 
     /** @brief Look beside each material's base colour for maps the source doesn't name, such as a _Translucency map */
     bool bFindCompanionMaps = true;
+
+    /** @brief A scale over the source's units, and the axis its content has up, which the import turns to the engine's +Y */
+    float        Scale  = 1.0f;
+    EModelUpAxis UpAxis = EModelUpAxis::Source;
+
+    /** @brief The meshes' normals, and the angle computed ones stay smooth to; computed normals take computed tangents */
+    EModelNormals Normals              = EModelNormals::Import;
+    float         NormalSmoothingAngle = 60.0f;
 
     /**
      * @brief What the import includes, each left out completely when off, its warnings with it: meshes, those the source skins apart, which

@@ -349,6 +349,15 @@ struct FImportScene
 
     /** @brief Files besides the source and its textures that the import read, such as a glTF's buffers, which a reimport watches */
     TArray<FString>         CompanionFiles;
+
+    /**
+     * @brief The turn the importer gave the source's space to stand it up in the engine's, before mirroring it, for row vectors: its up
+     * axis to +Y, such as an FBX's axes or a Z-up USD stage's; identity for a source taken as Y-up
+     */
+    FMatrix4                SourceBasis = FMatrix4::Identity();
+
+    /** @brief The importer made the meshes' normals from their smoothing groups, as NormalsFromSmoothingGroups asks */
+    bool                    bSmoothingGroups = false;
 };
 
 struct ASSETCORE_API ImportScenes
@@ -375,6 +384,13 @@ struct ASSETCORE_API ImportScenes
      * such as by FMeshData::ReverseHandedness, so the mirrored scene places them where the original did, mirrored
      */
     NODISCARD static FMatrix4 MirrorTransform(const FMatrix4& Transform, int32 Axis);
+
+    /**
+     * @brief Change every space of the scene by a basis for row vectors, a turn between axes times a uniform scale: points and translations
+     * by it, directions by its turn, transforms conjugated, instances' orientations turned and scales swapped with their axes, skies' turns
+     * and geometry caches' frames as they're read. Lights and cameras keep the -Z their nodes aim them down, as yet
+     */
+    static void ChangeBasis(FImportScene& Scene, const FMatrix4& Basis);
 
     /**
      * @return Returns the mesh the node places, named after the node, with the node's transform relative to the scene applied and

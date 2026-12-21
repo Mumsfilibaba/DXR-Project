@@ -189,20 +189,6 @@ bool FFBXScene::ReadMesh(int32 Geometry, FFBXMesh& OutMesh, FString& OutError, c
     }
 
     Polygons.Reset();
-    if (!Elements)
-    {
-        ReadInts(Node, TEXT("Edges"), OutMesh.Edges);
-    }
-
-    for (int32 Index = 0; Index < OutMesh.Edges.Size(); ++Index)
-    {
-        if (OutMesh.Edges[Index] < 0 || OutMesh.Edges[Index] >= OutMesh.PolygonVertices.Size())
-        {
-            OutError = FString::Printf(TEXT("the mesh '%s' has edge %d at polygon vertex %d, past its %d polygon vertices"), *Object.Name, Index, OutMesh.Edges[Index], OutMesh.PolygonVertices.Size());
-            return false;
-        }
-    }
-
     for (int32 Child = Node >= 0 ? Document->GetNode(Node).FirstChild : -1; Child >= 0; Child = Document->GetNode(Child).NextSibling)
     {
         const FFBXNode& ChildNode = Document->GetNode(Child);
@@ -294,6 +280,27 @@ bool FFBXScene::ReadMesh(int32 Geometry, FFBXMesh& OutMesh, FString& OutError, c
                 OutError = FString::Printf(TEXT("the mesh '%s' has a %s whose index %d is %d, past its %d values"), *Object.Name, *Element.Type, Index, Element.Indices[Index], NumValues);
                 return false;
             }
+        }
+    }
+
+    // The edges, where every element is read or one that is maps by edge
+    bool bEdges = !Elements;
+    for (const FFBXLayerElement& Element : OutMesh.Elements)
+    {
+        bEdges = bEdges || Element.Mapping == EFBXMapping::ByEdge;
+    }
+
+    if (bEdges)
+    {
+        ReadInts(Node, TEXT("Edges"), OutMesh.Edges);
+    }
+
+    for (int32 Index = 0; Index < OutMesh.Edges.Size(); ++Index)
+    {
+        if (OutMesh.Edges[Index] < 0 || OutMesh.Edges[Index] >= OutMesh.PolygonVertices.Size())
+        {
+            OutError = FString::Printf(TEXT("the mesh '%s' has edge %d at polygon vertex %d, past its %d polygon vertices"), *Object.Name, Index, OutMesh.Edges[Index], OutMesh.PolygonVertices.Size());
+            return false;
         }
     }
 

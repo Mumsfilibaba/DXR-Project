@@ -37,6 +37,12 @@ struct ASSETCORE_API FMeshData
 
     void CalculateHardNormals();
     void CalculateSoftNormals();
+
+    /**
+     * @brief Each corner's normal from the faces around its position, each weighted by its angle there, of those turning from its own face
+     * by at most SmoothingAngle degrees, so sharper edges stay hard; the vertices welded again, each submesh's apart, without tangents
+     */
+    void ComputeNormals(float SmoothingAngle);
     void CalculateTangents();
     void CalculateTangentSigns();
     void SplitTangentSeams();

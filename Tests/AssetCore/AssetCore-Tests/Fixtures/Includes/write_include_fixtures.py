@@ -1,7 +1,8 @@
 # Include fixtures: one scene written by Blender 5.2's OBJ, FBX, glTF, USD and Alembic exporters, for the model import's include checkboxes.
 # Crate is a cube whose material Painted has a base colour and an emissive texture, moved over ten frames; Floor a plane of the untextured
 # Plain; Arm a cylinder skinned to the two bones of Rig, whose lower bone bends over the frames, which FBX writes as an animation stack beside the crate's for each of the two; Lamp a point
-# light; Eye a camera; and Wave a grid a Wave modifier deforms over the frames, which Alembic and USD write as points that change
+# light; Eye a camera; and Wave a grid a Wave modifier deforms over the frames, which Alembic and USD write as points that change. The FBX
+# is written Y-up and again Z-up, its axes saying so
 # Run with Blender: blender -b --factory-startup --python write_include_fixtures.py -- <this folder>
 import bpy, os, sys
 
@@ -100,6 +101,8 @@ build()
 bpy.ops.wm.obj_export(filepath=os.path.join(folder, 'includes.obj'), export_materials=True, path_mode='RELATIVE')
 build()
 bpy.ops.export_scene.fbx(filepath=os.path.join(folder, 'includes.fbx'), path_mode='RELATIVE', bake_anim=True)
+build()
+bpy.ops.export_scene.fbx(filepath=os.path.join(folder, 'includes_zup.fbx'), path_mode='RELATIVE', bake_anim=False, axis_forward='Y', axis_up='Z')
 build()
 bpy.ops.export_scene.gltf(filepath=os.path.join(folder, 'includes.glb'), export_format='GLB', export_cameras=True, export_lights=True)
 build()

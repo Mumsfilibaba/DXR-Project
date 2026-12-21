@@ -5848,6 +5848,7 @@ void FUSDConverter::ReadStageSettings()
 bool FUSDConverter::Convert(FString& OutError)
 {
     ReadStageSettings();
+    Scene.SourceBasis = ToMatrix4(UpRotation);
 
     if (const FUSDValue* Children = GetPrimField(FString(TEXT("/")), TEXT("primChildren")))
     {

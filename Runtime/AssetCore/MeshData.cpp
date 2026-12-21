@@ -4,6 +4,8 @@
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Misc/OutputDeviceManager.h"
 
+#include <cmath>
+
 // Below this a tangent is treated as collapsed, since normalizing it in a shader would produce NaN.
 constexpr float TangentLengthSquaredEpsilon = 1.0e-12f;
 
@@ -224,6 +226,128 @@ void FMeshData::CalculateSoftNormals()
         Vertex2.Normal = (Vertex2.Normal + Normal) * 0.5f;
         Vertex2.Normal.Normalize();
     }
+}
+
+void FMeshData::ComputeNormals(float SmoothingAngle)
+{
+    TRACE_SCOPE(TEXT("Mesh: computed normals"));
+    CHECK(Indices.Size() % 3 == 0);
+
+    // Each face's direction, out of its front as the importers wind triangles, and each corner's angle, which weighs the face there, so a
+    // polygon gives a corner its normal alike however it was split into triangles
+    const int32      NumTriangles = Indices.Size() / 3;
+    TArray<FVector3> FaceDirections;
+    TArray<float>    CornerAngles;
+    FaceDirections.Reserve(NumTriangles);
+    CornerAngles.Reserve(Indices.Size());
+    for (int32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
+    {
+        const FVector3 Positions[3] = { Vertices[Indices[Triangle * 3]].Position, Vertices[Indices[Triangle * 3 + 1]].Position, Vertices[Indices[Triangle * 3 + 2]].Position };
+        const FVector3 Normal       = (Positions[1] - Positions[0]).CrossProduct(Positions[2] - Positions[0]);
+        const float    Length       = Normal.GetLength();
+        FaceDirections.Add(Length > 0.0f ? Normal / Length : FVector3(0.0f, 0.0f, 0.0f));
+        for (int32 Corner = 0; Corner < 3; ++Corner)
+        {
+            const FVector3 First  = (Positions[(Corner + 1) % 3] - Positions[Corner]).GetNormalized();
+            const FVector3 Second = (Positions[(Corner + 2) % 3] - Positions[Corner]).GetNormalized();
+            CornerAngles.Add(Length > 0.0f ? std::acos(Math::Clamp(First.DotProduct(Second), -1.0f, 1.0f)) : 0.0f);
+        }
+    }
+
+    // The corners in order of their positions' bits, so those at one position are a run
+    TArray<int32> Corners;
+    Corners.Reserve(Indices.Size());
+    for (int32 Corner = 0; Corner < Indices.Size(); ++Corner)
+    {
+        Corners.Add(Corner);
+    }
+
+    const auto GetKey = [this](int32 Corner, int32 Axis)
+    {
+        const FVector3& Position = Vertices[Indices[Corner]].Position;
+        return GetWeldBits(Axis == 0 ? Position.X : Axis == 1 ? Position.Y : Position.Z);
+    };
+
+    Corners.SortWithPredicate([&GetKey](int32 Left, int32 Right)
+    {
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        {
+            if (GetKey(Left, Axis) != GetKey(Right, Axis))
+            {
+                return GetKey(Left, Axis) < GetKey(Right, Axis);
+            }
+        }
+
+        return Left < Right;
+    });
+
+    // A corner's normal: its face's and those of the faces at its position within the angle of it
+    const float      MinCosine = std::cos(Math::Clamp(SmoothingAngle, 0.0f, 180.0f) * (3.14159265358979323846f / 180.0f)) - 1.0e-6f;
+    TArray<FVector3> CornerNormals;
+    CornerNormals.Resize(Indices.Size());
+    for (int32 Start = 0; Start < Corners.Size();)
+    {
+        int32 End = Start + 1;
+        while (End < Corners.Size() && GetKey(Corners[End], 0) == GetKey(Corners[Start], 0) && GetKey(Corners[End], 1) == GetKey(Corners[Start], 1) &&
+               GetKey(Corners[End], 2) == GetKey(Corners[Start], 2))
+        {
+            ++End;
+        }
+
+        for (int32 Index = Start; Index < End; ++Index)
+        {
+            const int32 Face = Corners[Index] / 3;
+            FVector3    Sum  = FaceDirections[Face] * CornerAngles[Corners[Index]];
+            for (int32 Other = Start; Other < End; ++Other)
+            {
+                const int32 OtherFace = Corners[Other] / 3;
+                if (OtherFace != Face && FaceDirections[Face].DotProduct(FaceDirections[OtherFace]) >= MinCosine)
+                {
+                    Sum += FaceDirections[OtherFace] * CornerAngles[Corners[Other]];
+                }
+            }
+
+            const float Length = Sum.GetLength();
+            CornerNormals[Corners[Index]] = Length > 0.0f ? FoldNegativeZero(Sum / Length) : FVector3(0.0f, 1.0f, 0.0f);
+        }
+
+        Start = End;
+    }
+
+    // Welded again in the corners' order, each submesh on its own, so its indices stay inside the vertices its range gives
+    TArray<FSourceVertex> Welded;
+    TArray<uint32>        WeldedIndices;
+    FVertexWelder         Welder;
+    Welded.Reserve(Vertices.Size());
+    WeldedIndices.Reserve(Indices.Size());
+    int32 SubMesh = 0;
+    for (int32 Corner = 0; Corner < Indices.Size(); ++Corner)
+    {
+        for (; SubMesh < SubMeshes.Size() && static_cast<uint32>(Corner) >= SubMeshes[SubMesh].StartIndex + SubMeshes[SubMesh].IndexCount; ++SubMesh)
+        {
+            SubMeshes[SubMesh].VertexCount = static_cast<uint32>(Welded.Size()) - SubMeshes[SubMesh].BaseVertex;
+        }
+
+        if (SubMesh < SubMeshes.Size() && static_cast<uint32>(Corner) == SubMeshes[SubMesh].StartIndex)
+        {
+            SubMeshes[SubMesh].BaseVertex = static_cast<uint32>(Welded.Size());
+            Welder.Reset();
+        }
+
+        FSourceVertex Vertex = Vertices[Indices[Corner]];
+        Vertex.Normal      = CornerNormals[Corner];
+        Vertex.Tangent     = FVector3(0.0f, 0.0f, 0.0f);
+        Vertex.TangentSign = 1.0f;
+        WeldedIndices.Add(Welder.Weld(Welded, Vertex));
+    }
+
+    for (; SubMesh < SubMeshes.Size(); ++SubMesh)
+    {
+        SubMeshes[SubMesh].VertexCount = static_cast<uint32>(Welded.Size()) - SubMeshes[SubMesh].BaseVertex;
+    }
+
+    Vertices = ::Move(Welded);
+    Indices  = ::Move(WeldedIndices);
 }
 
 void FMeshData::CalculateTangents()

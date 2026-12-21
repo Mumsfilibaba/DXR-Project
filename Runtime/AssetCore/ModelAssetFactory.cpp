@@ -19,6 +19,8 @@
 #include "AssetCore/ModelAssetFactory.h"
 #include "AssetCore/VolumeAsset.h"
 
+#include <cmath>
+
 static constexpr const CHAR_T* MeshFolder      = TEXT("Meshes/");
 static constexpr const CHAR_T* MaterialFolder  = TEXT("Materials/");
 static constexpr const CHAR_T* TextureFolder   = TEXT("Textures/");
@@ -111,6 +113,51 @@ static bool ReadBool(const FJsonValue& Object, const CHAR_T* Name, bool& OutValu
     }
 
     return true;
+}
+
+// The names an enum setting takes, in the enum's order
+static constexpr const CHAR_T* UpAxisNames[]  = { TEXT("Source"), TEXT("Y"), TEXT("Z") };
+static constexpr const CHAR_T* NormalsNames[] = { TEXT("Import"), TEXT("Compute"), TEXT("SmoothingGroups") };
+
+// An enum setting by one of its names, ignoring case
+template<typename EnumType, int32 NumNames>
+static bool ReadName(const FJsonValue& Object, const CHAR_T* Name, const CHAR_T* const (&Names)[NumNames], EnumType& OutValue, FString& OutError)
+{
+    const FJsonValue* Value = Object.IsObject() ? Object.Find(Name) : nullptr;
+    FString           Text;
+    if (!Value)
+    {
+        return true;
+    }
+
+    for (int32 Index = 0; Index < NumNames && Value->TryGetString(Text); ++Index)
+    {
+        if (Text.Equals(Names[Index], EStringCaseType::NoCase))
+        {
+            OutValue = static_cast<EnumType>(Index);
+            return true;
+        }
+    }
+
+    FString List;
+    for (int32 Index = 0; Index < NumNames; ++Index)
+    {
+        List += FString::Printf(TEXT("%s%s"), Index == 0 ? TEXT("") : Index + 1 == NumNames ? TEXT(" or ") : TEXT(", "), Names[Index]);
+    }
+
+    OutError = FString::Printf(TEXT("%s isn't %s"), Name, *List);
+    return false;
+}
+
+// The turn standing a Z-up space up, for row vectors: its +Z to +Y and its +Y to -Z, as OpenUSD and FBX turn a Z-up file
+static FMatrix4 MakeZUpTurn()
+{
+    FMatrix4 Turn = FMatrix4::Identity();
+    Turn.M[1][1] = 0.0f;
+    Turn.M[1][2] = -1.0f;
+    Turn.M[2][1] = 1.0f;
+    Turn.M[2][2] = 0.0f;
+    return Turn;
 }
 
 // A material's source texture slots, as warnings name them
@@ -640,6 +687,32 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         return false;
     }
 
+    if (!ReadName(Value, TEXT("UpAxis"), UpAxisNames, Settings.UpAxis, OutError) || !ReadName(Value, TEXT("Normals"), NormalsNames, Settings.Normals, OutError))
+    {
+        return false;
+    }
+
+    // A scale above 0, and an angle from 0, flat, to 180, smooth over every edge
+    const CHAR_T* const NumberNames[] = { TEXT("Scale"), TEXT("NormalSmoothingAngle") };
+    float* const        Numbers[]     = { &Settings.Scale, &Settings.NormalSmoothingAngle };
+    for (int32 Index = 0; Index < 2; ++Index)
+    {
+        const FJsonValue* Number = Value.IsObject() ? Value.Find(NumberNames[Index]) : nullptr;
+        double            Read   = 0.0;
+        if (!Number)
+        {
+            continue;
+        }
+
+        if (!Number->TryGetDouble(Read) || !std::isfinite(Read) || (Index == 0 ? Read <= 0.0 : (Read < 0.0 || Read > 180.0)))
+        {
+            OutError = Index == 0 ? FString(TEXT("Scale isn't a number above 0")) : FString(TEXT("NormalSmoothingAngle isn't an angle from 0 to 180 degrees"));
+            return false;
+        }
+
+        *Numbers[Index] = static_cast<float>(Read);
+    }
+
     OutSettings = ::Move(Settings);
     return true;
 }
@@ -683,6 +756,10 @@ FJsonValue FModelAssetFactory::WriteSettings(const FModelImportSettings& Setting
     Value.AddMember(TEXT("ApplyScaleFactor"), FJsonValue(Settings.bApplyScaleFactor));
     Value.AddMember(TEXT("RecalculateTangents"), FJsonValue(Settings.bRecalculateTangents));
     Value.AddMember(TEXT("FindCompanionMaps"), FJsonValue(Settings.bFindCompanionMaps));
+    Value.AddMember(TEXT("Scale"), FJsonValue(static_cast<double>(Settings.Scale)));
+    Value.AddMember(TEXT("UpAxis"), FJsonValue(UpAxisNames[static_cast<int32>(Settings.UpAxis)]));
+    Value.AddMember(TEXT("Normals"), FJsonValue(NormalsNames[static_cast<int32>(Settings.Normals)]));
+    Value.AddMember(TEXT("NormalSmoothingAngle"), FJsonValue(static_cast<double>(Settings.NormalSmoothingAngle)));
     Value.AddMember(TEXT("ImportRenderPurpose"), FJsonValue(Settings.bImportRenderPurpose));
     Value.AddMember(TEXT("ImportProxyPurpose"), FJsonValue(Settings.bImportProxyPurpose));
     Value.AddMember(TEXT("ImportGuidePurpose"), FJsonValue(Settings.bImportGuidePurpose));
@@ -874,6 +951,11 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Flags |= EMeshImportFlags::FindCompanionMaps;
     }
 
+    if (Settings.Normals == EModelNormals::SmoothingGroups)
+    {
+        Flags |= EMeshImportFlags::NormalsFromSmoothingGroups;
+    }
+
     if (Settings.bImportProxyPurpose)
     {
         Flags |= EMeshImportFlags::KeepProxies;
@@ -928,14 +1010,15 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     }
 
     FModelImportOptions Options;
-    Options.Flags              = Flags;
-    Options.VariantSelections  = Settings.VariantSelections;
-    Options.SubdivisionLevel   = Settings.SubdivisionLevel;
-    Options.bSubdivisionCages  = Settings.bSubdivisionCages;
-    Options.GLTFScene          = Settings.GLTFScene;
-    Options.FBXAnimationStacks = Settings.FBXAnimationStacks;
-    Options.AlembicStartTime   = Settings.AlembicStartTime;
-    Options.AlembicEndTime     = Settings.AlembicEndTime;
+    Options.Flags                = Flags;
+    Options.VariantSelections    = Settings.VariantSelections;
+    Options.SubdivisionLevel     = Settings.SubdivisionLevel;
+    Options.bSubdivisionCages    = Settings.bSubdivisionCages;
+    Options.GLTFScene            = Settings.GLTFScene;
+    Options.FBXAnimationStacks   = Settings.FBXAnimationStacks;
+    Options.AlembicStartTime     = Settings.AlembicStartTime;
+    Options.AlembicEndTime       = Settings.AlembicEndTime;
+    Options.NormalSmoothingAngle = Settings.NormalSmoothingAngle;
 
     FImportScene Scene;
     FString      ImportError;
@@ -961,6 +1044,51 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     for (const FString& Companion : Scene.CompanionFiles)
     {
         Context.AddCompanionFile(Companion);
+    }
+
+    // Normals computed from the faces, as asked or where smoothing groups are asked for but the source has none, take tangents computed
+    // from them; a geometry cache's frames keep theirs
+    const bool bNoGroups = Settings.Normals == EModelNormals::SmoothingGroups && !Scene.bSmoothingGroups;
+    if (bNoGroups && !Scene.Meshes.IsEmpty())
+    {
+        Context.AddWarning(FString::Printf(TEXT("it has no smoothing groups, so its normals are computed from the faces, smooth to %g degrees"), Settings.NormalSmoothingAngle));
+    }
+
+    if (Settings.Normals == EModelNormals::Compute || bNoGroups)
+    {
+        for (FMeshData& Mesh : Scene.Meshes)
+        {
+            Mesh.ComputeNormals(Settings.NormalSmoothingAngle);
+            Mesh.CalculateTangents();
+        }
+    }
+
+    // The basis the settings give: the turn from the up axis the importer stood the source up by to the one they name, in the engine's
+    // mirrored space, times the scale. One that would mirror, as an FBX of left-handed axes would ask, is left out
+    FMatrix4 Basis = FMatrix4::Identity();
+    if (Settings.UpAxis != EModelUpAxis::Source)
+    {
+        FMatrix4 Mirror = FMatrix4::Identity();
+        Mirror.M[2][2] = Settings.bForceLeftHanded ? -1.0f : 1.0f;
+        Mirror.M[0][0] = Settings.bInvertAxisX ? -1.0f : 1.0f;
+        Basis = Mirror * Scene.SourceBasis.GetInverse() * (Settings.UpAxis == EModelUpAxis::Z ? MakeZUpTurn() : FMatrix4::Identity()) * Mirror;
+    }
+
+    for (int32 Row = 0; Row < 3; ++Row)
+    {
+        for (int32 Column = 0; Column < 3; ++Column)
+        {
+            Basis.M[Row][Column] *= Settings.Scale;
+        }
+    }
+
+    if (Basis.GetDeterminant() < 0.0f)
+    {
+        Context.AddWarning(FString::Printf(TEXT("UpAxis %s would mirror the axes it stands up by, so they're kept"), UpAxisNames[static_cast<int32>(Settings.UpAxis)]));
+    }
+    else if (!(Basis == FMatrix4::Identity()))
+    {
+        ImportScenes::ChangeBasis(Scene, Basis);
     }
 
     TArray<bool> SelectedNodes;

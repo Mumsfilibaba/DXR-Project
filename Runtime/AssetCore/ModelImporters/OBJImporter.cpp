@@ -169,6 +169,13 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
     const bool bMaterials = (Flags & EMeshImportFlags::ExcludeMaterials) == EMeshImportFlags::None;
     const bool bTextures  = bMaterials && (Flags & EMeshImportFlags::ExcludeTextures) == EMeshImportFlags::None;
 
+    // Normals from the smoothing groups, as asked, where the file has any; the factory computes them for one without
+    bool bGroups = false;
+    for (int32 Face = 0; Face < Model.Faces.Size() && (Flags & EMeshImportFlags::NormalsFromSmoothingGroups) != EMeshImportFlags::None && !bGroups; ++Face)
+    {
+        bGroups = Model.Faces[Face].SmoothingGroup != 0;
+    }
+
     FImportScene     Scene;
     TArray<FString>  Unheard;
     TArray<FString>& MaterialWarnings = bMaterials ? Scene.Warnings : Unheard;
@@ -616,7 +623,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         // other the faces of that group around the same point, each weighted by its area
         TArray<FVector3>       FaceNormals;
         TMap<uint64, FVector3> SmoothNormals;
-        bool bGenerated = false;
+        bool bGenerated = bGroups;
         for (int32 Corner = 0; Corner < Triangles.Size() && !bGenerated; ++Corner)
         {
             bGenerated = Triangles[Corner].Normal < 0;
@@ -673,7 +680,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
                         Vertex.Color = FSourceVertex::MakeEncodedColor(Color[0], Color[1], Color[2], Color[3]);
                     }
 
-                    if (Index.Normal >= 0)
+                    if (Index.Normal >= 0 && !bGroups)
                     {
                         Vertex.Normal = FVector3(static_cast<float>(Model.Normals[Index.Normal * 3]), static_cast<float>(Model.Normals[Index.Normal * 3 + 1]),
                                                  static_cast<float>(Model.Normals[Index.Normal * 3 + 2]));
@@ -726,6 +733,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         Scene.Meshes.Add(::Move(MeshData));
     }
 
+    Scene.bSmoothingGroups = bGroups;
     LOG_INFO("[FOBJImporter]: Loaded Model '%s' which contains %d models and %d materials", *Filename, Scene.Meshes.Size(), Scene.Materials.Size());
     OutScene = ::Move(Scene);
     return true;

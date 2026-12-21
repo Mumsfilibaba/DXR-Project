@@ -153,6 +153,9 @@ public:
         bLights              = (InFlags & EMeshImportFlags::ExcludeLights) == EMeshImportFlags::None;
         bCameras             = (InFlags & EMeshImportFlags::ExcludeCameras) == EMeshImportFlags::None;
         bAnimations          = (InFlags & EMeshImportFlags::ExcludeAnimations) == EMeshImportFlags::None;
+        bSmoothingGroups     = (InFlags & EMeshImportFlags::NormalsFromSmoothingGroups) != EMeshImportFlags::None;
+        SmoothingAngle       = InOptions.NormalSmoothingAngle;
+        Scene.bSmoothingGroups = bSmoothingGroups;
         bBlenderFile         = bInBlenderFile;
         MetresPerUnit        = bApplyScaleFactor ? static_cast<float>(Settings.UnitScaleFactor) / CentimetresPerMetre : 1.0f;
         bReverseHandedness   = (InFlags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None;
@@ -183,6 +186,8 @@ public:
             Scene.Warnings.Add(FString::Printf(TEXT("'%s' names axes that aren't three different ones (up %d, front %d, side %d), so it's taken as Y-up"), *InFilename,
                 Settings.UpAxis, Settings.FrontAxis, Settings.CoordAxis));
         }
+
+        Scene.SourceBasis = AxisConversion;
     }
 
     // Every mesh, light and camera; what can't be read is left out with a warning rather than failing the import
@@ -218,6 +223,7 @@ public:
         AddListWarning(MeshesWithoutMaterial, TEXT("meshes with polygons that name no material, which import without one"));
         AddListWarning(EmptyMeshes, TEXT("meshes with no polygon of three or more corners, which are left out"));
         AddListWarning(UnreadableLayers, TEXT("layers that can't be read, which the meshes go without"));
+        AddListWarning(MeshesWithoutSmoothing, TEXT("meshes without smoothing groups, whose normals are computed from their faces"));
         if (NumShortPolygons > 0)
         {
             Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d polygons of fewer than three corners, lines and points, which are left out"), *Filename, NumShortPolygons));
@@ -689,6 +695,143 @@ private:
         }
 
         return Local;
+    }
+
+    // Each polygon vertex's normal from the smoothing groups: polygons sharing a group's bit smooth together, one of none staying flat, or
+    // corners at a point smooth across the soft edges between their polygons; each polygon's normal weighted by its area, as Newell's
+    // method gives it. False where the element maps otherwise
+    bool ComputeGroupNormals(const FFBXMesh& Mesh, const FFBXLayerElement& Element, TArray<FVector3>& OutNormals) const
+    {
+        const int32    NumPolygons = Mesh.PolygonStarts.Size() - 1;
+        const int32    NumCorners  = Mesh.PolygonVertices.Size();
+        TArray<double> Values;
+        FString        Error;
+        if (!(Element.Mapping == EFBXMapping::ByPolygon || Element.Mapping == EFBXMapping::ByEdge) || !FFBXScene::ResolveElement(Mesh, Element, Element.Mapping, Values, Error))
+        {
+            return false;
+        }
+
+        TArray<FVector3> PolygonNormals;
+        TArray<int32>    PolygonOf;
+        PolygonNormals.Reset(NumPolygons, FVector3(0.0f, 0.0f, 0.0f));
+        PolygonOf.Resize(NumCorners);
+        for (int32 Polygon = 0; Polygon < NumPolygons; ++Polygon)
+        {
+            const int32 First = Mesh.PolygonStarts[Polygon];
+            const int32 Count = Mesh.PolygonStarts[Polygon + 1] - First;
+            double      Sum[3] = {};
+            for (int32 Corner = 0; Corner < Count; ++Corner)
+            {
+                const double* Current = &Mesh.Points[Mesh.PolygonVertices[First + Corner] * 3];
+                const double* Next    = &Mesh.Points[Mesh.PolygonVertices[First + (Corner + 1 < Count ? Corner + 1 : 0)] * 3];
+                Sum[0] += (Current[1] - Next[1]) * (Current[2] + Next[2]);
+                Sum[1] += (Current[2] - Next[2]) * (Current[0] + Next[0]);
+                Sum[2] += (Current[0] - Next[0]) * (Current[1] + Next[1]);
+                PolygonOf[First + Corner] = Polygon;
+            }
+
+            PolygonNormals[Polygon] = FVector3(static_cast<float>(Sum[0]), static_cast<float>(Sum[1]), static_cast<float>(Sum[2]));
+        }
+
+        // Corners smoothing together are joined into sets, each at one point
+        TArray<int32> Sets;
+        Sets.Resize(NumCorners);
+        for (int32 Corner = 0; Corner < NumCorners; ++Corner)
+        {
+            Sets[Corner] = Corner;
+        }
+
+        const auto Find = [&Sets](int32 Corner)
+        {
+            while (Sets[Corner] != Corner)
+            {
+                Sets[Corner] = Sets[Sets[Corner]];
+                Corner       = Sets[Corner];
+            }
+
+            return Corner;
+        };
+
+        const auto Join = [&Sets, &Find](int32 First, int32 Second)
+        {
+            Sets[Find(First)] = Find(Second);
+        };
+
+        const auto GetNext = [&Mesh, &PolygonOf](int32 Corner)
+        {
+            const int32 First = Mesh.PolygonStarts[PolygonOf[Corner]];
+            const int32 Count = Mesh.PolygonStarts[PolygonOf[Corner] + 1] - First;
+            return First + (Corner - First + 1) % Count;
+        };
+
+        if (Element.Mapping == EFBXMapping::ByPolygon)
+        {
+            // The corners at each point, which join where their polygons share a group
+            TArray<TArray<int32>> PointCorners;
+            PointCorners.Resize(Mesh.Points.Size() / 3);
+            for (int32 Corner = 0; Corner < NumCorners; ++Corner)
+            {
+                PointCorners[Mesh.PolygonVertices[Corner]].Add(Corner);
+            }
+
+            for (const TArray<int32>& Corners : PointCorners)
+            {
+                for (int32 First = 0; First < Corners.Size(); ++First)
+                {
+                    for (int32 Second = First + 1; Second < Corners.Size(); ++Second)
+                    {
+                        const uint64 Groups = static_cast<uint64>(Values[PolygonOf[Corners[First]]]) & static_cast<uint64>(Values[PolygonOf[Corners[Second]]]);
+                        if (Groups != 0)
+                        {
+                            Join(Corners[First], Corners[Second]);
+                        }
+                    }
+                }
+            }
+        }
+        else
+        {
+            // Each soft edge joins, at each of its two points, the corners of every polygon running along it
+            TMap<uint64, TArray<int32>> HalfEdges;
+            for (int32 Corner = 0; Corner < NumCorners; ++Corner)
+            {
+                const uint32 Start = static_cast<uint32>(Mesh.PolygonVertices[Corner]);
+                const uint32 End   = static_cast<uint32>(Mesh.PolygonVertices[GetNext(Corner)]);
+                HalfEdges.FindOrAdd((static_cast<uint64>(Math::Min(Start, End)) << 32) | Math::Max(Start, End)).Add(Corner);
+            }
+
+            for (int32 Edge = 0; Edge < Mesh.Edges.Size(); ++Edge)
+            {
+                int32 First  = 0;
+                int32 Second = 0;
+                FFBXScene::GetEdgePoints(Mesh, Edge, First, Second);
+                const TArray<int32>* Along = HalfEdges.Find((static_cast<uint64>(Math::Min<uint32>(First, Second)) << 32) | Math::Max<uint32>(First, Second));
+                for (int32 Index = 1; Along && Values[Edge] != 0.0 && Index < Along->Size(); ++Index)
+                {
+                    const int32 Left  = (*Along)[0];
+                    const int32 Right = (*Along)[Index];
+                    for (const int32 Point : { First, Second })
+                    {
+                        Join(Mesh.PolygonVertices[Left] == Point ? Left : GetNext(Left), Mesh.PolygonVertices[Right] == Point ? Right : GetNext(Right));
+                    }
+                }
+            }
+        }
+
+        TArray<FVector3> SetNormals;
+        SetNormals.Reset(NumCorners, FVector3(0.0f, 0.0f, 0.0f));
+        for (int32 Corner = 0; Corner < NumCorners; ++Corner)
+        {
+            SetNormals[Find(Corner)] += PolygonNormals[PolygonOf[Corner]];
+        }
+
+        OutNormals.Resize(NumCorners);
+        for (int32 Corner = 0; Corner < NumCorners; ++Corner)
+        {
+            OutNormals[Corner] = FoldNegativeZero(SetNormals[Find(Corner)].GetNormalized());
+        }
+
+        return true;
     }
 
     // A skinned mesh placed where its bind pose puts it: its matrix in the bind pose, or else its first cluster's Transform, which is the
@@ -1166,11 +1309,12 @@ private:
         const FSharedGeometry* Shared    = UniqueGeometries.Find(SharedKey);
 
         // Only the layer elements the mesh is made from are read
-        static const TArray<FString> MeshElements = { TEXT("LayerElementNormal"), TEXT("LayerElementTangent"), TEXT("LayerElementUV"), TEXT("LayerElementColor"), TEXT("LayerElementMaterial") };
+        static const TArray<FString> MeshElements     = { TEXT("LayerElementNormal"), TEXT("LayerElementTangent"), TEXT("LayerElementUV"), TEXT("LayerElementColor"), TEXT("LayerElementMaterial") };
+        static const TArray<FString> SmoothedElements = { TEXT("LayerElementUV"), TEXT("LayerElementColor"), TEXT("LayerElementMaterial"), TEXT("LayerElementSmoothing") };
         const FString& Name = Source.GetObjectAt(Model).Name;
         FFBXMesh       Mesh;
         FString        Error;
-        if (!Shared && !Source.ReadMesh(Geometry, Mesh, Error, &MeshElements))
+        if (!Shared && !Source.ReadMesh(Geometry, Mesh, Error, bSmoothingGroups ? &SmoothedElements : &MeshElements))
         {
             Scene.Warnings.Add(FString::Printf(TEXT("'%s': the mesh '%s' can't be read, so it's left out: %s"), *SourceFilename, *Name, *Error));
             return;
@@ -1274,6 +1418,14 @@ private:
         const FFBXLayerElement* ColorElement   = CheckLayer(Mesh, FindElement(Mesh, TEXT("LayerElementColor"), 0), TEXT("colours"), Name);
         const bool              bTangents      = TangentElement != nullptr;
 
+        // From the smoothing groups, as asked, the file's normals and tangents not read; a mesh without groups has its normals computed
+        const FFBXLayerElement* SmoothingElement = bSmoothingGroups ? FindElement(Mesh, TEXT("LayerElementSmoothing"), -1) : nullptr;
+        TArray<FVector3>        GroupNormals;
+        if (SmoothingElement && !ComputeGroupNormals(Mesh, *SmoothingElement, GroupNormals))
+        {
+            UnreadableLayers.Add(FString::Printf(TEXT("the smoothing groups of '%s'"), *Name));
+        }
+
         // Without normals, each control point's is smooth over the polygons around it, each weighted by its area
         TArray<FVector3> PointNormals;
         if (!NormalElement)
@@ -1334,7 +1486,11 @@ private:
                         FSourceVertex Vertex;
                         const FVector3 Position(static_cast<float>(Mesh.Points[Point * 3]), static_cast<float>(Mesh.Points[Point * 3 + 1]), static_cast<float>(Mesh.Points[Point * 3 + 2]));
                         Vertex.Position = Geometric.Transform(Position) * MetresPerUnit;
-                        if (NormalElement)
+                        if (!GroupNormals.IsEmpty())
+                        {
+                            Vertex.Normal = Geometric.TransformNormal(GroupNormals[Corner]);
+                        }
+                        else if (NormalElement)
                         {
                             const FFBXLayerElement& Element = *NormalElement;
                             Vertex.Normal = Geometric.TransformNormal(FVector3(GetCornerComponent(Mesh, Element, Corner, Polygon, 0), GetCornerComponent(Mesh, Element, Corner, Polygon, 1), GetCornerComponent(Mesh, Element, Corner, Polygon, 2)));
@@ -1388,6 +1544,12 @@ private:
             Data.InvertAxisX();
         }
 
+        if (bSmoothingGroups && GroupNormals.IsEmpty() && !Data.Indices.IsEmpty())
+        {
+            MeshesWithoutSmoothing.Add(FString::Printf(TEXT("'%s'"), *Name));
+            Data.ComputeNormals(SmoothingAngle);
+        }
+
         if (!bTangents || bRecalculateTangents)
         {
             Data.CalculateTangents();
@@ -1438,6 +1600,8 @@ private:
     bool             bLights              = true;
     bool             bCameras             = true;
     bool             bAnimations          = true;
+    bool             bSmoothingGroups     = false;
+    float            SmoothingAngle       = 60.0f;
     bool             bBlenderFile         = false;
     int32            NumSkinned           = 0;
     int32            NumTargeted          = 0;
@@ -1447,6 +1611,7 @@ private:
     TArray<FString> MeshesWithoutMaterial;
     TArray<FString> EmptyMeshes;
     TArray<FString> UnreadableLayers;
+    TArray<FString> MeshesWithoutSmoothing;
 
     // Metres in one of the file's units, from its UnitScaleFactor in centimetres, or 1 to keep its own units; and its axes as the engine's
     float    MetresPerUnit = 1.0f;
