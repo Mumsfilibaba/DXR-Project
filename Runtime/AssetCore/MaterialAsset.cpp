@@ -45,6 +45,11 @@ JSON_ENUM_NAMES_BEGIN(EMaterialTextureWrap)
     JSON_ENUM_NAME(EMaterialTextureWrap, Border)
 JSON_ENUM_NAMES_END()
 
+JSON_ENUM_NAMES_BEGIN(EMaterialTextureFilter)
+    JSON_ENUM_NAME(EMaterialTextureFilter, Linear)
+    JSON_ENUM_NAME(EMaterialTextureFilter, Nearest)
+JSON_ENUM_NAMES_END()
+
 JSON_ENUM_NAMES_BEGIN(ETextureChannel)
     JSON_ENUM_NAME(ETextureChannel, R)
     JSON_ENUM_NAME(ETextureChannel, G)
@@ -219,6 +224,11 @@ void FMaterialAssetData::Serialize(FJsonArchive& Archive)
     Archive.Field(TEXT("EmissiveIntensity"), EmissiveIntensity, 1.0f);
     Archive.Field(TEXT("EmissiveTexture"), EmissiveTexture);
     Archive.Field(TEXT("NormalScale"), NormalScale, 1.0f);
+    Archive.Field(TEXT("OcclusionStrength"), OcclusionStrength, 1.0f);
+    Archive.Field(TEXT("Thickness"), Thickness, 0.0f);
+    Archive.Field(TEXT("AttenuationDistance"), AttenuationDistance, 0.0f);
+    Archive.Field(TEXT("AttenuationColor"), AttenuationColor, FFloatColor(1.0f, 1.0f, 1.0f, 1.0f));
+    Archive.Field(TEXT("Filter"), Filter, EMaterialTextureFilter::Linear);
     Archive.Field(TEXT("TranslucencyTexture"), TranslucencyTexture);
     Archive.Field(TEXT("MultiplyVertexColor"), bMultiplyVertexColor, false);
     Archive.Field(TEXT("WrapU"), WrapU, EMaterialTextureWrap::Repeat);

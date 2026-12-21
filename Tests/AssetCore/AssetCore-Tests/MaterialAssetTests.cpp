@@ -71,6 +71,12 @@ static FMaterialAssetData MakeFullMaterial()
 
     Material.EmissiveColor        = FFloatColor(1.0f, 0.5f, 0.0f, 1.0f);
     Material.EmissiveIntensity    = 4.0f;
+    Material.NormalScale          = 0.5f;
+    Material.OcclusionStrength    = 0.25f;
+    Material.Thickness            = 0.75f;
+    Material.AttenuationDistance  = 2.0f;
+    Material.AttenuationColor     = FFloatColor(0.5f, 0.25f, 1.0f, 1.0f);
+    Material.Filter               = EMaterialTextureFilter::Nearest;
     Material.EmissiveTexture      = FAssetRef(MakeGuid(TEXT("44444444000000010000000100000001")), TEXT("/Project/Textures/Glow.dxrasset"));
     Material.bMultiplyVertexColor = true;
     return Material;
@@ -113,11 +119,14 @@ bool MaterialAsset_Test()
         }
 
         TEST_EXPECT(Read.EmissiveColor == Material.EmissiveColor && Read.EmissiveIntensity == 4.0f && Read.bMultiplyVertexColor);
+        TEST_EXPECT(Read.NormalScale == 0.5f && Read.OcclusionStrength == 0.25f && Read.Thickness == 0.75f && Read.AttenuationDistance == 2.0f);
+        TEST_EXPECT(Read.AttenuationColor == Material.AttenuationColor && Read.Filter == EMaterialTextureFilter::Nearest);
         TEST_EXPECT(Read.EmissiveTexture == Material.EmissiveTexture);
 
         TEST_EXPECT(Text.Contains(TEXT("\"EnableNormalMapping\"")) && Text.Contains(TEXT("\"DoubleSided\"")));
         TEST_EXPECT(Text.Contains(TEXT("\"Slot\": \"MaskB\"")) && Text.Contains(TEXT("\"Channel\": \"G\"")) && Text.Contains(TEXT("\"Invert\": true")));
         TEST_EXPECT(Text.Contains(TEXT("\"Slot\": \"None\"")));
+        TEST_EXPECT(Text.Contains(TEXT("\"Filter\": \"Nearest\"")));
         TEST_EXPECT(!Text.Contains(TEXT("\"Metallic\"")) && !Text.Contains(TEXT("\"Occlusion\"")) && !Text.Contains(TEXT("\"Height\"")));
         TEST_EXPECT(!Text.Contains(TEXT("\"ParallaxHeightScale\"")) && !Text.Contains(TEXT("\"RefractionStrength\"")));
 

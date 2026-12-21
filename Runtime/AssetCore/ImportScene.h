@@ -100,8 +100,17 @@ struct FImportMaterial
     FVector3             EmissiveColor;
     float                EmissiveIntensity;
 
-    /** @brief How strongly the normal texture bends the surface, 1 as it's written */
+    /** @brief How strongly the normal texture bends the surface, 1 as it's written, and how much the occlusion texture darkens it */
     float                NormalScale;
+    float                OcclusionStrength;
+
+    /** @brief A volume's thickness, in the mesh's units, and the distance its light travels before it's the attenuation colour, 0 for no limit */
+    float                Thickness;
+    float                AttenuationDistance;
+    FVector3             AttenuationColor;
+
+    /** @brief How the textures are filtered when magnified, as the base colour's sampler, or else the first, filters */
+    EMaterialTextureFilter Filter;
     /** @brief How much light passes through the surface, refracted by IndexOfRefraction, from 0 to 1; a transmission texture's route is opacity's */
     float                Transmission;
     float                IndexOfRefraction;

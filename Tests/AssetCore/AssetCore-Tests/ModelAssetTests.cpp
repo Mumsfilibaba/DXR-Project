@@ -160,6 +160,9 @@ bool ModelAsset_Test()
         TEST_EXPECT(WoodMaterial.Textures[EMaterialTextureSlot::BaseColor].GetPath().Equals(TEXT("/Project/Crate/Textures/wood.dxrasset")));
         TEST_EXPECT(!WoodMaterial.Textures[EMaterialTextureSlot::MaskA].IsSet() && !WoodMaterial.Info.Routes[EMaterialScalar::Roughness].IsRouted());
         TEST_EXPECT(WoodMaterial.Info.Albedo == FFloatColor(1.0f, 1.0f, 1.0f, 1.0f));
+        // OBJ says nothing of these, so they keep the defaults that change nothing
+        TEST_EXPECT(WoodMaterial.NormalScale == 1.0f && WoodMaterial.OcclusionStrength == 1.0f && WoodMaterial.Thickness == 0.0f && WoodMaterial.AttenuationDistance == 0.0f);
+        TEST_EXPECT(WoodMaterial.AttenuationColor == FFloatColor(1.0f, 1.0f, 1.0f, 1.0f) && WoodMaterial.Filter == EMaterialTextureFilter::Linear);
 
         TEST_EXPECT(MetalMaterial.Textures[EMaterialTextureSlot::BaseColor].GetGuid() == WoodGuid);
         TEST_EXPECT(MetalMaterial.Textures[EMaterialTextureSlot::Normal].GetGuid() == MetalNormalGuid);

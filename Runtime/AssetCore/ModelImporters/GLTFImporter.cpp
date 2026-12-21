@@ -29,6 +29,18 @@ static constexpr const ANSICHAR* CompressedGeometryExtensions[] =
     "KHR_draco_mesh_compression",
 };
 
+// The extensions whose content the import applies, or warns of on its own; the others a file uses are named in one warning
+static const CHAR_T* const ImportedExtensions[] =
+{
+    TEXT("KHR_mesh_quantization"), TEXT("KHR_texture_transform"), TEXT("KHR_lights_punctual"), TEXT("KHR_materials_pbrSpecularGlossiness"),
+    TEXT("KHR_materials_emissive_strength"), TEXT("KHR_materials_unlit"), TEXT("KHR_materials_transmission"), TEXT("KHR_materials_ior"),
+    TEXT("KHR_materials_volume"), TEXT("EXT_meshopt_compression"), TEXT("KHR_meshopt_compression"), TEXT("EXT_mesh_gpu_instancing"),
+    TEXT("KHR_texture_basisu"), TEXT("EXT_texture_webp"),
+};
+
+// GL's magnification filter that picks the nearest texel
+static constexpr int32 NearestFilter = 9728;
+
 // GL's wrap modes, as samplers give them
 static constexpr int32 ClampToEdge    = 33071;
 static constexpr int32 MirroredRepeat = 33648;
@@ -328,8 +340,8 @@ private:
             }
         }
 
-        // KHR_materials_transmission's light passes through refracted by KHR_materials_ior's index; its texture's red is opacity's,
-        // inverted, which approximates a factor below 1 with it
+        // KHR_materials_transmission's light passes through refracted by KHR_materials_ior's index; on an opaque material its texture's
+        // red is opacity's, inverted, which approximates a factor below 1 with it, where a masked or blended one keeps its base colour's alpha
         Material.IndexOfRefraction = Source.bIor ? Source.Ior : 1.5f;
         if (Source.bTransmission && Source.TransmissionFactor > 0.0f)
         {
@@ -337,7 +349,11 @@ private:
             if (Source.TransmissionTexture.Texture >= 0)
             {
                 Material.Textures[EMaterialTexture::Transmission] = GetSceneTexture(Source.TransmissionTexture.Texture);
-                Material.Routes[EMaterialScalar::Opacity]         = FMaterialSourceRoute(EMaterialTexture::Transmission, ETextureChannel::R, true);
+                if (Source.AlphaMode == EGLTFAlphaMode::Opaque)
+                {
+                    Material.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute(EMaterialTexture::Transmission, ETextureChannel::R, true);
+                }
+
                 Views[5] = &Source.TransmissionTexture;
                 if (Material.Transmission < 1.0f)
                 {
@@ -372,23 +388,63 @@ private:
             AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is unlit in the source, which the engine doesn't have, so it's lit"), *Material.Name));
         }
 
-        // The first texture picks the coordinates; the others are expected to read the same
-        const FGLTFTextureInfo* First = nullptr;
-        for (const FGLTFTextureInfo* View : Views)
+        Material.NormalScale       = Source.NormalTexture.Texture >= 0 ? Source.NormalTexture.Scale : 1.0f;
+        Material.OcclusionStrength = Source.OcclusionTexture.Texture >= 0 ? Source.OcclusionTexture.Scale : 1.0f;
+        if (Source.bVolume)
         {
-            if (!View || View->Texture < 0)
+            Material.Thickness           = Source.ThicknessFactor;
+            Material.AttenuationDistance = Source.AttenuationDistance;
+            Material.AttenuationColor    = FVector3(Source.AttenuationColor[0], Source.AttenuationColor[1], Source.AttenuationColor[2]);
+            if (Source.ThicknessTexture.Texture >= 0)
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has a thickness texture, which is left out, so its thickness is its factor"), *Material.Name));
+            }
+        }
+
+        // The first texture picks the coordinates, and its sampler how they're filtered; one on another set of coordinates, which the engine's
+        // one set can't give, is left out, and one through another transform reads the first's
+        static const CHAR_T* const ViewNames[NumMaterialTextureViews] = { TEXT("base colour"), TEXT("normal"), TEXT("roughness"), TEXT("occlusion"), TEXT("emissive"), TEXT("transmission") };
+        const EMaterialTexture::Type ViewTextures[NumMaterialTextureViews] = { EMaterialTexture::Diffuse, EMaterialTexture::Normal, Source.bSpecularGlossiness ? EMaterialTexture::Specular : EMaterialTexture::Roughness,
+                                                                               EMaterialTexture::AmbientOcclusion, EMaterialTexture::Emissive, EMaterialTexture::Transmission };
+        const FGLTFTextureInfo* First = nullptr;
+        for (int32 View = 0; View < NumMaterialTextureViews; ++View)
+        {
+            if (!Views[View] || Views[View]->Texture < 0)
             {
                 continue;
             }
 
             if (!First)
             {
-                First = View;
-                Coordinates[MaterialIndex] = GetCoordinates(*View);
+                First = Views[View];
+                Coordinates[MaterialIndex] = GetCoordinates(*First);
+                const int32 Sampler = Data.Textures[First->Texture].Sampler;
+                Material.Filter = Sampler >= 0 && Data.Samplers[Sampler].MagFilter == NearestFilter ? EMaterialTextureFilter::Nearest : EMaterialTextureFilter::Linear;
             }
-            else if (!HasSameCoordinates(*First, *View))
+            else if (GetCoordinates(*Views[View]).Set != Coordinates[MaterialIndex].Set)
             {
-                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' reads its textures through different texture coordinates or transforms, so all of them use its base colour's"), *Material.Name));
+                // Emission and transmission go with their texture, as their factor alone would light or clear all of a surface the texture marks parts of
+                static const CHAR_T* const LeftOutWith[NumMaterialTextureViews] = { TEXT(""), TEXT(""), TEXT(""), TEXT(""), TEXT(", and so is the light it gives off"), TEXT(", and so is the light it lets through") };
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' reads its %s texture through texture coordinates %d, where its first reads %d, which the engine's one set of coordinates can't, so it's left out%s"),
+                                                      *Material.Name, ViewNames[View], GetCoordinates(*Views[View]).Set, Coordinates[MaterialIndex].Set, LeftOutWith[View]));
+                Material.Textures[ViewTextures[View]] = -1;
+                for (FMaterialSourceRoute& Route : Material.Routes)
+                {
+                    Route = Route.Texture == ViewTextures[View] ? FMaterialSourceRoute() : Route;
+                }
+
+                if (ViewTextures[View] == EMaterialTexture::Emissive)
+                {
+                    Material.EmissiveColor = FVector3(0.0f, 0.0f, 0.0f);
+                }
+                else if (ViewTextures[View] == EMaterialTexture::Transmission)
+                {
+                    Material.Transmission = 0.0f;
+                }
+            }
+            else if (!HasSameCoordinates(*First, *Views[View]))
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' transforms its textures' coordinates in different ways, so all of them take its first's"), *Material.Name));
             }
         }
 
@@ -503,7 +559,7 @@ private:
             }
 
             // A mesh of points or lines alone is left out, and its node kept for its children
-            if (SceneMeshes[MeshIndex] >= 0)
+            if (SceneMeshes[MeshIndex] >= 0 && !Source.bGpuInstancing)
             {
                 Node.Mesh      = SceneMeshes[MeshIndex];
                 Node.Materials = MeshSlots[MeshIndex];
@@ -515,12 +571,11 @@ private:
             AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has skinned meshes, which are imported in their bind pose without their skeletons"), *Filename));
         }
 
-        if (Source.bGpuInstancing)
-        {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' instances meshes with EXT_mesh_gpu_instancing, which is left out, so each is placed once"), *Filename));
-        }
-
         Scene.Nodes.Add(::Move(Node));
+        if (Source.bGpuInstancing && Source.Mesh >= 0 && SceneMeshes[Source.Mesh] >= 0 && !ConvertInstances(Source, NodeIndex, OutError))
+        {
+            return false;
+        }
 
         for (int32 Child : Source.Children)
         {
@@ -528,6 +583,75 @@ private:
             {
                 return false;
             }
+        }
+
+        return true;
+    }
+
+    // EXT_mesh_gpu_instancing's instances of a node's mesh, an instancer of the node whose prototype is a child placing the mesh; each
+    // instance's translation, rotation and scale are in the node's space, mirrored as the scene is
+    bool ConvertInstances(const FGLTFNode& Source, int32 NodeIndex, FString& OutError)
+    {
+        int32 Accessors[3] = { -1, -1, -1 };
+        static const CHAR_T* const Names[3] = { TEXT("TRANSLATION"), TEXT("ROTATION"), TEXT("SCALE") };
+        int32 NumInstances = -1;
+        for (const FGLTFAttribute& Attribute : Source.InstancingAttributes)
+        {
+            for (int32 Index = 0; Index < 3; ++Index)
+            {
+                Accessors[Index] = Attribute.Name == Names[Index] ? Attribute.Accessor : Accessors[Index];
+            }
+
+            NumInstances = Math::Max(NumInstances, Data.Accessors[Attribute.Accessor].Count);
+        }
+
+        TArray<float> Values[3];
+        const int32   Components[3] = { 3, 4, 3 };
+        for (int32 Index = 0; Index < 3; ++Index)
+        {
+            if (Accessors[Index] >= 0 && (!ReadFloats(Accessors[Index], Components[Index], Values[Index], OutError) || Data.Accessors[Accessors[Index]].Count != NumInstances))
+            {
+                OutError = OutError.IsEmpty() ? FString::Printf(TEXT("'%s''s instances have attributes of different counts"), *Scene.Nodes[NodeIndex].Name) : OutError;
+                return false;
+            }
+        }
+
+        FImportNode Prototype;
+        Prototype.Name      = Scene.Meshes[SceneMeshes[Source.Mesh]].Name;
+        Prototype.Parent    = NodeIndex;
+        Prototype.Mesh      = SceneMeshes[Source.Mesh];
+        Prototype.Materials = MeshSlots[Source.Mesh];
+
+        FImportInstancer& Instancer = Scene.Instancers.Emplace();
+        Instancer.Name = Scene.Nodes[NodeIndex].Name;
+        Instancer.Node = NodeIndex;
+        Instancer.Prototypes.Add(Scene.Nodes.Size());
+        Scene.Nodes.Add(::Move(Prototype));
+
+        // Mirroring a space along an axis negates that coordinate and the rotation's other two axes
+        const bool bMirrorZ = (Flags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None;
+        const bool bMirrorX = (Flags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None;
+        for (int32 Instance = 0; Instance < Math::Max(NumInstances, 0); ++Instance)
+        {
+            FVector3 Position = Values[0].IsEmpty() ? FVector3(0.0f, 0.0f, 0.0f) : FVector3(Values[0][Instance * 3], Values[0][Instance * 3 + 1], Values[0][Instance * 3 + 2]);
+            FVector4 Rotation = Values[1].IsEmpty() ? FVector4(0.0f, 0.0f, 0.0f, 1.0f) : FVector4(Values[1][Instance * 4], Values[1][Instance * 4 + 1], Values[1][Instance * 4 + 2], Values[1][Instance * 4 + 3]);
+            const FVector3 Scale = Values[2].IsEmpty() ? FVector3(1.0f, 1.0f, 1.0f) : FVector3(Values[2][Instance * 3], Values[2][Instance * 3 + 1], Values[2][Instance * 3 + 2]);
+            if (bMirrorZ)
+            {
+                Position.Z = -Position.Z;
+                Rotation   = FVector4(-Rotation.X, -Rotation.Y, Rotation.Z, Rotation.W);
+            }
+
+            if (bMirrorX)
+            {
+                Position.X = -Position.X;
+                Rotation   = FVector4(Rotation.X, -Rotation.Y, -Rotation.Z, Rotation.W);
+            }
+
+            Instancer.ProtoIndices.Add(0);
+            Instancer.Positions.Add(Position);
+            Instancer.Orientations.Add(Rotation);
+            Instancer.Scales.Add(Scale);
         }
 
         return true;
@@ -848,6 +972,23 @@ bool FGLTFImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFla
     for (const FString& Warning : Data.Warnings)
     {
         OutScene.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Filename, *Warning));
+    }
+
+    FString LeftOut;
+    for (const FString& Extension : Data.ExtensionsUsed)
+    {
+        bool bImported = false;
+        for (const CHAR_T* Imported : ImportedExtensions)
+        {
+            bImported = bImported || Extension == Imported;
+        }
+
+        LeftOut += bImported ? FString() : FString::Printf(TEXT("%s%s"), LeftOut.IsEmpty() ? TEXT("") : TEXT(", "), *Extension);
+    }
+
+    if (!LeftOut.IsEmpty())
+    {
+        OutScene.Warnings.Add(FString::Printf(TEXT("'%s' uses extensions the import leaves out: %s"), *Filename, *LeftOut));
     }
 
     FGLTFConverter Converter(Data, Filename, Flags, OutScene);

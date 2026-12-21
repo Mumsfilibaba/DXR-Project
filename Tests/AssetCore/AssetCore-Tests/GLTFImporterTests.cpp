@@ -10,9 +10,11 @@
 #include <Core/Containers/StringConversion.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Image/PngWriter.h>
+#include <Core/Json/Json.h>
 #include <Core/Math/Math.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
+#include <Core/Platform/PlatformMisc.h>
 
 #include "TestCommon/TestMacros.h"
 
@@ -163,6 +165,29 @@ static TArray<uint8> MakeGlb(const FString& Json, TArray<uint8> Binary)
     Glb.Append(reinterpret_cast<const uint8*>(BinaryHeader), sizeof(BinaryHeader));
     Glb.Append(Binary);
     return Glb;
+}
+
+// A Khronos glTF-Sample-Assets model under DXR_GLTF_SAMPLES, laid out as the repository's Models/<Name>/<Variant>/<Name>.gltf or as <Name>/<Variant>/<Name>.gltf
+static FString FindKhronosSample(const FString& Samples, const CHAR_T* Name, const CHAR_T* Variant)
+{
+    for (const FString& Folder : { Samples + TEXT("/Models/"), Samples + TEXT("/") })
+    {
+        const FString Path = FString::Printf(TEXT("%s%s/%s/%s.gltf"), *Folder, Name, Variant, Name);
+        if (FPlatformFile::IsFile(*Path))
+        {
+            return Path;
+        }
+    }
+
+    return FString();
+}
+
+// A quaternion's turn of a vector, v + 2w(u x v) + u x 2(u x v)
+static FVector3 RotateByQuaternion(const FVector4& Quaternion, const FVector3& Vector)
+{
+    const FVector3 Axis(Quaternion.X, Quaternion.Y, Quaternion.Z);
+    const FVector3 Twice = Axis.CrossProduct(Vector) * 2.0f;
+    return Vector + Twice * Quaternion.W + Axis.CrossProduct(Twice);
 }
 
 static bool IsNear(float Value, float Expected)
@@ -631,6 +656,293 @@ bool GLTFImporter_Test()
                 if (!bMatches)
                 {
                     LOG_ERROR("[GLTFImporterTests]: %s's mesh '%s' differs at triangle %d", Name, *B.Name, Triangle - 1);
+                }
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("Normal scale, occlusion strength, volume and a sampler's filter are kept; a texture on a second set of coordinates and extensions not imported are warned of; GPU instances become an instancer"));
+    {
+        TArray<uint8> Buffer;
+        AppendFloats(Buffer, { 0, 0, 0,  1, 0, 0,  0, 1, 0 });
+        AppendFloats(Buffer, { 0, 0,  1, 0,  0, 1 });
+        AppendFloats(Buffer, { 0.5f, 0.5f,  0.75f, 0.5f,  0.5f, 0.75f });
+        AppendFloats(Buffer, { 1, 2, 3,  4, 5, 6 });
+        AppendFloats(Buffer, { 0, 0, 0, 1,  0.5f, 0.5f, 0.5f, 0.5f });
+        AppendFloats(Buffer, { 1, 1, 1,  2, 2, 2 });
+        TEST_EXPECT(WriteBytes(Root + TEXT("/Layered/layered.bin"), Buffer));
+        TEST_EXPECT(WriteText(Root + TEXT("/Layered/layered.gltf"), FString(TEXT(R"({
+            "asset": { "version": "2.0" },
+            "extensionsUsed": [ "EXT_mesh_gpu_instancing", "KHR_materials_volume", "KHR_materials_transmission", "KHR_materials_clearcoat", "VENDOR_thing" ],
+            "scenes": [ { "nodes": [ 0, 1 ] } ],
+            "nodes": [ { "name": "Plain", "mesh": 0 },
+                       { "name": "Crowd", "mesh": 0, "translation": [ 10, 0, 0 ], "extensions": { "EXT_mesh_gpu_instancing": { "attributes": { "TRANSLATION": 3, "ROTATION": 4, "SCALE": 5 } } } } ],
+            "meshes": [ { "name": "Tri", "primitives": [ { "attributes": { "POSITION": 0, "TEXCOORD_0": 1, "TEXCOORD_1": 2 }, "material": 0 } ] } ],
+            "materials": [ { "name": "Layered", "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } }, "normalTexture": { "index": 0, "scale": 0.5 },
+                             "occlusionTexture": { "index": 0, "texCoord": 1, "strength": 0.25 },
+                             "extensions": { "KHR_materials_volume": { "thicknessFactor": 0.5, "attenuationDistance": 2, "attenuationColor": [ 0.5, 0.25, 1 ], "thicknessTexture": { "index": 0 } },
+                                             "KHR_materials_transmission": { "transmissionFactor": 1, "transmissionTexture": { "index": 0, "texCoord": 1 } },
+                                             "KHR_materials_clearcoat": { "clearcoatFactor": 1 } } } ],
+            "textures": [ { "source": 0, "sampler": 0 } ],
+            "images": [ { "uri": "tex.png" } ],
+            "samplers": [ { "magFilter": 9728 } ],
+            "buffers": [ { "uri": "layered.bin", "byteLength": 164 } ],
+            "bufferViews": [ { "buffer": 0, "byteOffset": 0, "byteLength": 36 }, { "buffer": 0, "byteOffset": 36, "byteLength": 24 }, { "buffer": 0, "byteOffset": 60, "byteLength": 24 },
+                             { "buffer": 0, "byteOffset": 84, "byteLength": 24 }, { "buffer": 0, "byteOffset": 108, "byteLength": 32 }, { "buffer": 0, "byteOffset": 140, "byteLength": 24 } ],
+            "accessors": [ { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [ 0, 0, 0 ], "max": [ 1, 1, 0 ] },
+                           { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2" }, { "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2" },
+                           { "bufferView": 3, "componentType": 5126, "count": 2, "type": "VEC3" }, { "bufferView": 4, "componentType": 5126, "count": 2, "type": "VEC4" },
+                           { "bufferView": 5, "componentType": 5126, "count": 2, "type": "VEC3" } ]
+        })"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/layered.gltf")), EMeshImportFlags::None, Scene, Error) && Scene.Materials.Size() == 1);
+        if (Scene.Materials.Size() == 1)
+        {
+            const FImportMaterial& Layered = Scene.Materials[0];
+            TEST_EXPECT(Layered.NormalScale == 0.5f && Layered.OcclusionStrength == 0.25f && Layered.Textures[EMaterialTexture::Normal] >= 0 && Layered.Textures[EMaterialTexture::AmbientOcclusion] < 0);
+            TEST_EXPECT(!Layered.Routes[EMaterialScalar::Occlusion].IsRouted() && Layered.Filter == EMaterialTextureFilter::Nearest);
+            TEST_EXPECT(Layered.Thickness == 0.5f && Layered.AttenuationDistance == 2.0f && Layered.AttenuationColor == FVector3(0.5f, 0.25f, 1.0f));
+            TEST_EXPECT(Layered.Textures[EMaterialTexture::Transmission] < 0 && Layered.Transmission == 0.0f && !Layered.Routes[EMaterialScalar::Opacity].IsRouted());
+        }
+
+        int32 NumWarned = 0;
+        for (const FString& Warning : Scene.Warnings)
+        {
+            NumWarned += Warning.Contains(TEXT("reads its occlusion texture through texture coordinates 1, where its first reads 0")) ? 1 : 0;
+            NumWarned += Warning.Contains(TEXT("has a thickness texture, which is left out")) ? 1 : 0;
+            NumWarned += Warning.Contains(TEXT("reads its transmission texture through texture coordinates 1, where its first reads 0, which the engine's one set of coordinates can't, so it's left out, and so is the light it lets through")) ? 1 : 0;
+            NumWarned += Warning.Contains(TEXT("uses extensions the import leaves out: KHR_materials_clearcoat, VENDOR_thing")) ? 1 : 0;
+        }
+
+        TEST_EXPECT(NumWarned == 4);
+
+        // The instanced node places its mesh through an instancer of a child prototype; the plain one places it itself
+        TEST_EXPECT(Scene.Nodes.Size() == 3 && Scene.Instancers.Size() == 1);
+        if (Scene.Nodes.Size() == 3 && Scene.Instancers.Size() == 1)
+        {
+            const FImportInstancer& Crowd = Scene.Instancers[0];
+            TEST_EXPECT(Scene.Nodes[0].Mesh == 0 && Scene.Nodes[1].Mesh == -1 && Crowd.Node == 1 && Crowd.Prototypes.Size() == 1 && Crowd.Prototypes[0] == 2);
+            TEST_EXPECT(Scene.Nodes[2].Parent == 1 && Scene.Nodes[2].Mesh == 0 && Scene.Nodes[2].LocalTransform == FMatrix4::Identity() && Scene.Nodes[2].Materials.Size() == 1);
+            TEST_EXPECT(Crowd.ProtoIndices.Size() == 2 && Crowd.Positions[1] == FVector3(4.0f, 5.0f, 6.0f) && Crowd.Scales[1] == FVector3(2.0f, 2.0f, 2.0f));
+            TEST_EXPECT(Crowd.Orientations.Size() == 2 && Crowd.Orientations[0] == FVector4(0.0f, 0.0f, 0.0f, 1.0f) && Crowd.Orientations[1] == FVector4(0.5f, 0.5f, 0.5f, 0.5f));
+        }
+
+        // Mirrored to left-handed, an instance's Z and its rotation's X and Y turn over; along X, its X and its rotation's Y and Z
+        FImportScene Mirrored;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/layered.gltf")), EMeshImportFlags::ForceLeftHanded, Mirrored, Error) && Mirrored.Instancers.Size() == 1);
+        if (Mirrored.Instancers.Size() == 1 && Mirrored.Instancers[0].Positions.Size() == 2)
+        {
+            TEST_EXPECT(Mirrored.Instancers[0].Positions[0] == FVector3(1.0f, 2.0f, -3.0f) && Mirrored.Instancers[0].Orientations[1] == FVector4(-0.5f, -0.5f, 0.5f, 0.5f));
+        }
+
+        FImportScene MirroredX;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/layered.gltf")), EMeshImportFlags::InvertAxisX, MirroredX, Error) && MirroredX.Instancers.Size() == 1);
+        if (MirroredX.Instancers.Size() == 1 && MirroredX.Instancers[0].Positions.Size() == 2)
+        {
+            TEST_EXPECT(MirroredX.Instancers[0].Positions[0] == FVector3(-1.0f, 2.0f, 3.0f) && MirroredX.Instancers[0].Orientations[1] == FVector4(0.5f, -0.5f, -0.5f, 0.5f));
+        }
+
+        // Masked, its transmission texture on the first coordinates is kept, and the alpha test still reads the base colour's alpha
+        FString Masked;
+        TEST_EXPECT(ReadText(Root + TEXT("/Layered/layered.gltf"), Masked));
+        TEST_EXPECT(ReplaceFirst(Masked, TEXT(R"("name": "Layered",)"), TEXT(R"("name": "Layered", "alphaMode": "MASK",)")));
+        TEST_EXPECT(ReplaceFirst(Masked, TEXT(R"("transmissionTexture": { "index": 0, "texCoord": 1 })"), TEXT(R"("transmissionTexture": { "index": 0 })")));
+        TEST_EXPECT(WriteText(Root + TEXT("/Layered/masked.gltf"), Masked));
+        FImportScene MaskedScene;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/masked.gltf")), EMeshImportFlags::None, MaskedScene, Error) && MaskedScene.Materials.Size() == 1);
+        if (MaskedScene.Materials.Size() == 1)
+        {
+            const FImportMaterial& Material = MaskedScene.Materials[0];
+            TEST_EXPECT(Material.Textures[EMaterialTexture::Transmission] >= 0 && Material.Transmission == 1.0f && IsEnumFlagSet(Material.MaterialFlags, EMaterialFlags::EnableAlpha));
+            TEST_EXPECT(Material.Routes[EMaterialScalar::Opacity].Texture == EMaterialTexture::Diffuse && Material.Routes[EMaterialScalar::Opacity].Channel == ETextureChannel::A);
+        }
+
+        // Instances whose attributes count differently are refused
+        FString Uneven;
+        TEST_EXPECT(ReadText(Root + TEXT("/Layered/layered.gltf"), Uneven) && ReplaceFirst(Uneven, TEXT(R"("SCALE": 5)"), TEXT(R"("SCALE": 0)")));
+        TEST_EXPECT(WriteText(Root + TEXT("/Layered/uneven.gltf"), Uneven));
+        FImportScene UnevenScene;
+        FString      UnevenError;
+        TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/uneven.gltf")), EMeshImportFlags::None, UnevenScene, UnevenError) && UnevenError.Contains(TEXT("instances have attributes of different counts")));
+
+        // Imported as assets, the material asset keeps them
+        const FString Content = Root + TEXT("/LayeredGame/Content");
+        TEST_EXPECT(WritePng(Root + TEXT("/Layered/tex.png")) && File::CreateDirectoryTree(Content));
+
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(MakeSharedPtr<FModelAssetFactory>(TextureFactory));
+        TEST_EXPECT(AssetImporter.ImportFile(Root + TEXT("/Layered/layered.gltf"), TEXT("/Project/Layered")).Error == EAssetImportError::None);
+
+        FMaterialAssetData LayeredAsset;
+        TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/Layered/Materials/Layered.dxrmaterial"), LayeredAsset, Error));
+        TEST_EXPECT(LayeredAsset.NormalScale == 0.5f && LayeredAsset.OcclusionStrength == 0.25f && LayeredAsset.Thickness == 0.5f && LayeredAsset.AttenuationDistance == 2.0f);
+        TEST_EXPECT(LayeredAsset.AttenuationColor == FFloatColor(0.5f, 0.25f, 1.0f, 1.0f) && LayeredAsset.Filter == EMaterialTextureFilter::Nearest);
+    }
+
+    TEST_SECTION(TEXT("The Khronos samples under DXR_GLTF_SAMPLES import as Blender reads them, by write_khronos_references.py, and MeshoptCubeTest as the uncompressed fallback gltfpack wrote"));
+    {
+        FString    Samples;
+        FJsonValue References;
+        if (!FPlatformMisc::GetEnvironmentVariable(TEXT("DXR_GLTF_SAMPLES"), Samples) || Samples.IsEmpty())
+        {
+            LOG_INFO("[GLTFImporterTests] Skipped the Khronos samples: DXR_GLTF_SAMPLES names no folder");
+        }
+        else
+        {
+            TEST_EXPECT(Json::LoadFromFile(Samples + TEXT("/khronos_references.json"), References) && References.IsObject());
+
+            // Each of Blender's readings is one of the materials of its name: transmission or its texture, the index of refraction, a mask's
+            // cutoff on the base colour's alpha, emission and a base colour texture
+            FImportScene Transmission;
+            FString      Error;
+            TEST_EXPECT(Importer.ImportFromFile(FStringView(FindKhronosSample(Samples, TEXT("TransmissionTest"), TEXT("glTF"))), EMeshImportFlags::None, Transmission, Error));
+            const FJsonValue* Readings = References.Find(TEXT("TransmissionTest"));
+            TEST_EXPECT(Readings && Readings->IsArray() && Readings->Num() == Transmission.Materials.Size());
+            TArray<bool> bMatched(Transmission.Materials.Size(), false);
+            for (int32 Index = 0; Readings && Readings->IsArray() && Index < Readings->Num(); ++Index)
+            {
+                const FJsonValue& Reading = (*Readings)[Index];
+                const FString     Name    = Reading.Find(TEXT("name"))->GetStringOr(TEXT(""));
+                bool bFound = false;
+                for (int32 MaterialIndex = 0; MaterialIndex < Transmission.Materials.Size() && !bFound; ++MaterialIndex)
+                {
+                    const FImportMaterial& Material = Transmission.Materials[MaterialIndex];
+                    const FJsonValue&      Light    = *Reading.Find(TEXT("transmission"));
+                    const FJsonValue&      Cutoff   = *Reading.Find(TEXT("mask_cutoff"));
+                    const FJsonValue&      Emission = *Reading.Find(TEXT("emission"));
+                    const FVector3         Emitted  = Material.EmissiveColor * Material.EmissiveIntensity;
+                    const bool bMasked = IsEnumFlagSet(Material.MaterialFlags, EMaterialFlags::EnableAlpha);
+                    const bool bSame   = !bMatched[MaterialIndex] && Material.Name == Name && IsNear(Material.IndexOfRefraction, static_cast<float>(Reading.Find(TEXT("ior"))->GetDoubleOr(0.0)))
+                        && (Light.IsString() ? Material.Textures[EMaterialTexture::Transmission] >= 0 && Material.Transmission == 1.0f
+                                             : Material.Textures[EMaterialTexture::Transmission] < 0 && IsNear(Material.Transmission, static_cast<float>(Light.GetDoubleOr(-1.0))))
+                        && (Cutoff.IsNull() ? !bMasked
+                                            : bMasked && IsNear(0.5f / Material.Opacity, static_cast<float>(Cutoff.GetDoubleOr(0.0))) && Material.Routes[EMaterialScalar::Opacity].Texture == EMaterialTexture::Diffuse)
+                        && (Emission.IsString() ? Material.Textures[EMaterialTexture::Emissive] >= 0
+                                                : Material.Textures[EMaterialTexture::Emissive] < 0 && Emission.IsArray() && Emission.Num() == 3 && IsNear(Emitted.X, static_cast<float>(Emission[0].GetDoubleOr(-1.0)))
+                                                  && IsNear(Emitted.Y, static_cast<float>(Emission[1].GetDoubleOr(-1.0))) && IsNear(Emitted.Z, static_cast<float>(Emission[2].GetDoubleOr(-1.0))))
+                        && (Material.Textures[EMaterialTexture::Diffuse] >= 0) == Reading.Find(TEXT("base_colour_texture"))->GetBoolOr(false);
+                    bMatched[MaterialIndex] = bMatched[MaterialIndex] || bSame;
+                    bFound = bSame;
+                }
+
+                TEST_EXPECT(bFound);
+                if (!bFound)
+                {
+                    LOG_ERROR("[GLTFImporterTests]: TransmissionTest has no '%s' as Blender reads it, %s", *Name, *Json::ToString(Reading, EJsonWriteFlags::None));
+                }
+            }
+
+            // Blender reads the base colour through the first coordinates and the emission through the second, which the import leaves out
+            // with its light, as the engine has one set
+            FImportScene MultiUV;
+            TEST_EXPECT(Importer.ImportFromFile(FStringView(FindKhronosSample(Samples, TEXT("MultiUVTest"), TEXT("glTF"))), EMeshImportFlags::None, MultiUV, Error) && MultiUV.Materials.Size() == 1);
+            const FJsonValue* Coordinates = References.Find(TEXT("MultiUVTest"));
+            const FJsonValue* Sets        = Coordinates ? Coordinates->Find(TEXT("Material")) : nullptr;
+            TEST_EXPECT(Sets && Sets->Find(TEXT("Base Color")) && Sets->Find(TEXT("Emission Color")));
+            if (MultiUV.Materials.Size() == 1 && Sets && Sets->Find(TEXT("Base Color")) && Sets->Find(TEXT("Emission Color")))
+            {
+                const FImportMaterial& Material = MultiUV.Materials[0];
+                TEST_EXPECT(Sets->Find(TEXT("Base Color"))->GetInt64Or(-1) == 0 && Material.Textures[EMaterialTexture::Diffuse] >= 0);
+                TEST_EXPECT(Sets->Find(TEXT("Emission Color"))->GetInt64Or(-1) == 1 && Material.Textures[EMaterialTexture::Emissive] < 0 && Material.EmissiveColor == FVector3(0.0f, 0.0f, 0.0f));
+                bool bWarned = false;
+                for (const FString& Warning : MultiUV.Warnings)
+                {
+                    bWarned = bWarned || Warning.Contains(TEXT("reads its emissive texture through texture coordinates 1, where its first reads 0, which the engine's one set of coordinates can't, so it's left out, and so is the light it gives off"));
+                }
+
+                TEST_EXPECT(bWarned);
+            }
+
+            // Every instance stands where Blender places it: a point goes through the prototype, the instance's scale, turn and move, then the node
+            FImportScene Instancing;
+            TEST_EXPECT(Importer.ImportFromFile(FStringView(FindKhronosSample(Samples, TEXT("SimpleInstancing"), TEXT("glTF"))), EMeshImportFlags::None, Instancing, Error) && Instancing.Instancers.Size() == 1);
+            const FJsonValue* Placements = References.Find(TEXT("SimpleInstancing"));
+            if (Instancing.Instancers.Size() == 1 && Placements && Placements->IsArray())
+            {
+                const FImportInstancer& Instancer = Instancing.Instancers[0];
+                TEST_EXPECT(Instancer.Positions.Size() == Placements->Num() && Instancer.Prototypes.Size() == 1);
+                const FMatrix4 NodeWorld = ImportScenes::GetWorldTransform(Instancing, Instancer.Node);
+                const FMatrix4 Prototype = Instancer.Prototypes.Size() == 1 ? Instancing.Nodes[Instancer.Prototypes[0]].LocalTransform : FMatrix4::Identity();
+                int32 NumOff = 0;
+                for (int32 Instance = 0; Instance < Instancer.Positions.Size() && Instance < Placements->Num(); ++Instance)
+                {
+                    const FJsonValue& Placement = (*Placements)[Instance];
+                    for (const FVector3& Point : { FVector3(0.0f, 0.0f, 0.0f), FVector3(1.0f, 0.0f, 0.0f), FVector3(0.0f, 1.0f, 0.0f), FVector3(0.0f, 0.0f, 1.0f) })
+                    {
+                        const FVector3 Ours = NodeWorld.TransformCoord(Instancer.Positions[Instance] + RotateByQuaternion(Instancer.Orientations[Instance], Instancer.Scales[Instance] * Prototype.TransformCoord(Point)));
+                        float Theirs[3];
+                        for (int32 Row = 0; Row < 3; ++Row)
+                        {
+                            Theirs[Row] = static_cast<float>(Placement[Row * 4 + 0].GetDoubleOr(0.0) * Point.X + Placement[Row * 4 + 1].GetDoubleOr(0.0) * Point.Y + Placement[Row * 4 + 2].GetDoubleOr(0.0) * Point.Z + Placement[Row * 4 + 3].GetDoubleOr(0.0));
+                        }
+
+                        NumOff += (Ours - FVector3(Theirs[0], Theirs[1], Theirs[2])).GetLength() < 1.0e-4f ? 0 : 1;
+                    }
+                }
+
+                TEST_EXPECT(NumOff == 0);
+            }
+
+            // The fallback buffer holds what the compressed views decode to: without the extension on its views and buffers, the views read it
+            const FString Compressed   = FindKhronosSample(Samples, TEXT("MeshoptCubeTest"), TEXT("glTF-Meshopt"));
+            const FString WithFallback = FindKhronosSample(Samples, TEXT("MeshoptCubeTest"), TEXT("glTF"));
+            FJsonValue    Document;
+            TEST_EXPECT(Json::LoadFromFile(WithFallback, Document) && Document.Find(TEXT("bufferViews")) && Document.Find(TEXT("buffers")));
+            if (Document.Find(TEXT("bufferViews")) && Document.Find(TEXT("buffers")))
+            {
+                for (const CHAR_T* Array : { TEXT("bufferViews"), TEXT("buffers") })
+                {
+                    FJsonValue& Entries = *Document.Find(Array);
+                    for (int32 Entry = 0; Entry < Entries.Num(); ++Entry)
+                    {
+                        Entries[Entry].RemoveMember(TEXT("extensions"));
+                    }
+                }
+
+                const FString Folder = File::GetDirectoryOf(WithFallback);
+                TEST_EXPECT(File::CreateDirectoryTree(Root + TEXT("/Khronos")) && Json::SaveToFile(Root + TEXT("/Khronos/MeshoptCubeTest.gltf"), Document));
+                TEST_EXPECT(FPlatformFile::CopyFile(*(Folder + TEXT("/MeshoptCubeTest.bin")), *(Root + TEXT("/Khronos/MeshoptCubeTest.bin")), true));
+                TEST_EXPECT(FPlatformFile::CopyFile(*(Folder + TEXT("/MeshoptCubeTestFallback.bin")), *(Root + TEXT("/Khronos/MeshoptCubeTestFallback.bin")), true));
+            }
+
+            FImportScene Plain;
+            FImportScene Decoded;
+            TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Khronos/MeshoptCubeTest.gltf")), EMeshImportFlags::None, Plain, Error) && Plain.Meshes.Size() > 0);
+            TEST_EXPECT(Importer.ImportFromFile(FStringView(Compressed), EMeshImportFlags::None, Decoded, Error) && Decoded.Meshes.Size() == Plain.Meshes.Size());
+            for (int32 Mesh = 0; Mesh < Plain.Meshes.Size() && Mesh < Decoded.Meshes.Size(); ++Mesh)
+            {
+                // The triangle codec may start a triangle at another corner, keeping its winding
+                const FMeshData& A = Plain.Meshes[Mesh];
+                const FMeshData& B = Decoded.Meshes[Mesh];
+                bool bMatches = A.Indices.Size() == B.Indices.Size() && A.Vertices.Size() == B.Vertices.Size();
+                for (int32 Triangle = 0; bMatches && Triangle < A.Indices.Size() / 3; ++Triangle)
+                {
+                    bool bRotated = false;
+                    for (int32 Rotation = 0; Rotation < 3 && !bRotated; ++Rotation)
+                    {
+                        bRotated = true;
+                        for (int32 Corner = 0; Corner < 3; ++Corner)
+                        {
+                            const FSourceVertex& P = A.Vertices[A.Indices[Triangle * 3 + Corner]];
+                            const FSourceVertex& Q = B.Vertices[B.Indices[Triangle * 3 + (Corner + Rotation) % 3]];
+                            bRotated = bRotated && P.Position == Q.Position && P.Normal == Q.Normal && P.TexCoord == Q.TexCoord;
+                        }
+                    }
+
+                    bMatches = bRotated;
+                }
+
+                TEST_EXPECT(bMatches);
+                if (!bMatches)
+                {
+                    LOG_ERROR("[GLTFImporterTests]: MeshoptCubeTest's mesh '%s' decodes otherwise than its fallback", *B.Name);
                 }
             }
         }

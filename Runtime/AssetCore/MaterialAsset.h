@@ -30,8 +30,17 @@ struct ASSETCORE_API FMaterialAssetData
     float               EmissiveIntensity    = 1.0f;
     FAssetRef EmissiveTexture;
 
-    /** @brief How strongly the normal texture bends the surface, read and written but not yet rendered */
+    /** @brief How strongly the normal texture bends the surface and the occlusion texture darkens it, read and written but not yet rendered */
     float               NormalScale          = 1.0f;
+    float               OcclusionStrength    = 1.0f;
+
+    /** @brief A volume's thickness and the distance and colour its light attenuates to, 0 for no limit, read and written but not yet rendered */
+    float               Thickness            = 0.0f;
+    float               AttenuationDistance  = 0.0f;
+    FFloatColor         AttenuationColor     = FFloatColor(1.0f, 1.0f, 1.0f, 1.0f);
+
+    /** @brief How the textures are filtered when magnified, read and written but not yet sampled by */
+    EMaterialTextureFilter Filter = EMaterialTextureFilter::Linear;
 
     /** @brief Light let through a thin surface such as a leaf, read and written but not yet rendered */
     FAssetRef TranslucencyTexture;

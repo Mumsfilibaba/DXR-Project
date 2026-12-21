@@ -67,6 +67,13 @@ enum class EMaterialTextureWrap : uint8
     Border,
 };
 
+// How a material's textures are filtered when magnified: smoothly, or each texel a square, as pixel art is
+enum class EMaterialTextureFilter : uint8
+{
+    Linear = 0,
+    Nearest,
+};
+
 enum class ETextureChannel : uint8
 {
     R = 0,

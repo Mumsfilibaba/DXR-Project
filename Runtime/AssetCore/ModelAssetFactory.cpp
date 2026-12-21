@@ -1089,6 +1089,11 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Material.EmissiveColor         = FFloatColor(Source.EmissiveColor.X, Source.EmissiveColor.Y, Source.EmissiveColor.Z, 1.0f);
         Material.EmissiveIntensity     = Source.EmissiveIntensity;
         Material.NormalScale           = Source.NormalScale;
+        Material.OcclusionStrength     = Source.OcclusionStrength;
+        Material.Thickness             = Source.Thickness;
+        Material.AttenuationDistance   = Source.AttenuationDistance;
+        Material.AttenuationColor      = FFloatColor(Source.AttenuationColor.X, Source.AttenuationColor.Y, Source.AttenuationColor.Z, 1.0f);
+        Material.Filter                = Source.Filter;
 
         // Light passing through is a translucent surface refracting the sky behind it by what it doesn't cover; a transmission texture
         // routes opacity inverted, so its factor stays
