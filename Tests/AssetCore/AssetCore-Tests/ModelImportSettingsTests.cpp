@@ -156,7 +156,9 @@ public:
                     return false;
                 }
 
+                // Compared as a binary asset's payload is, without the record of its import
                 Document.RemoveMember(FAssetImporter::ImportHashMember);
+                Document.RemoveMember(AssetMetadata::TextMember);
                 Asset.Text = Json::ToString(Document);
                 for (uint32 Type = 1; Type <= static_cast<uint32>(EAssetType::PointCloud); ++Type)
                 {

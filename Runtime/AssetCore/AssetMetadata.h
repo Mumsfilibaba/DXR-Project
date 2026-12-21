@@ -58,12 +58,15 @@ struct FAssetMetadata
 
 struct ASSETCORE_API AssetMetadata
 {
+    /** @brief The member an imported text asset records its import in, as a .dxrasset's META records it */
+    static constexpr const CHAR_T* TextMember = TEXT("Import");
+
     NODISCARD static FJsonValue ToJson(const FAssetMetadata& Metadata);
 
     /** @return Returns false and says why if Value isn't an object, or a field has the wrong type */
     static bool FromJson(const FJsonValue& Value, FAssetMetadata& OutMetadata, FString& OutError);
 
-    /** @brief Read the META chunk of a .dxrasset */
+    /** @brief Read the META chunk of a .dxrasset, or the Import member of a text asset (.dxrmaterial, .dxrmodel, ...) an import wrote */
     static bool ReadFromFile(const FString& DiskPath, FAssetMetadata& OutMetadata, FString& OutError);
 
     /**

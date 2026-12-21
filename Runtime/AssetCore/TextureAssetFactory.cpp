@@ -3063,6 +3063,13 @@ TArray<FString> FTextureAssetFactory::GetExtensions() const
         FString(TEXT(".dds")),
         FString(TEXT(".tif")),
         FString(TEXT(".tiff")),
+        FString(TEXT(".pic")),
+        FString(TEXT(".pbm")),
+        FString(TEXT(".pgm")),
+        FString(TEXT(".ppm")),
+        FString(TEXT(".pnm")),
+        FString(TEXT(".pam")),
+        FString(TEXT(".pfm")),
     };
 }
 

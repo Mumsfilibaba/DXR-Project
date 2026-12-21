@@ -31,6 +31,7 @@
 #include "VertexWelderTests.h"
 #include "VertexColorTests.h"
 #include "ModelImportSettingsTests.h"
+#include "ImportSettingsRoundTripTests.h"
 #include "EmissiveTests.h"
 #include "BlendingTests.h"
 #include "HeightTests.h"
@@ -90,6 +91,7 @@ static int32 RunAssetCoreTests()
     RUN_TEST(TEXT("VertexColor"), VertexColor_Test());
     RUN_TEST(TEXT("Emissive"), Emissive_Test());
     RUN_TEST(TEXT("ModelImportSettings"), ModelImportSettings_Test());
+    RUN_TEST(TEXT("ImportSettingsRoundTrip"), ImportSettingsRoundTrip_Test());
     RUN_TEST(TEXT("Blending"), Blending_Test());
     RUN_TEST(TEXT("Height"), Height_Test());
     RUN_TEST(TEXT("NormalMap"), NormalMap_Test());

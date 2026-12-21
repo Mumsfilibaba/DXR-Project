@@ -571,8 +571,8 @@ FAssetImportResult FAssetImporter::Reimport(const FString& AssetPath, const FStr
         return MakeError(EAssetImportError::NoFactory, FString::Printf(TEXT("No factory named '%s' imports '%s' files, such as '%s'"), *Metadata.Factory, *File::ExtractExtension(SourcePath), *SourcePath));
     }
 
-    // The asset's name can hold folders under the import's destination, such as "Textures/Brick"
-    const FString NamedPath = FString(TEXT("/")) + Metadata.Name + FAssetFile::FileExtension;
+    // The asset's name can hold folders under the import's destination, such as "Textures/Brick"; a text asset has its type's extension
+    const FString NamedPath = FString(TEXT("/")) + Metadata.Name + File::ExtractExtension(AssetPath);
     if (Metadata.Name.IsEmpty() || !AssetPath.EndsWith(NamedPath, EStringCaseType::NoCase))
     {
         return MakeError(EAssetImportError::InvalidDestination, FString::Printf(TEXT("'%s' records the name '%s', which isn't where it is"), *AssetPath, *Metadata.Name));
@@ -893,8 +893,6 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
                 return FailWithWarnings(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory returned '%s', which isn't a JSON object"), Factory.GetName(), *FileName));
             }
 
-            TextDocuments[Index].RemoveMember(ImportHashMember);
-            TextDocuments[Index].AddMember(ImportHashMember, FJsonValue(ComputeImportHash(TextDocuments[Index])));
         }
     }
 
@@ -945,6 +943,17 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
                 Result.KeptAssets.Add(VirtualPath);
                 continue;
             }
+
+            // It records its import as a .dxrasset's META does, so an import of text assets alone is reimported from any of them; its own
+            // Dependencies field lists what it references
+            Metadata.Name         = Asset.Name;
+            Metadata.Dependencies = TArray<FGuid>();
+            Metadata.Details      = FJsonValue();
+            Metadata.BuiltFrom    = FJsonValue();
+            TextDocuments[Index].RemoveMember(AssetMetadata::TextMember);
+            TextDocuments[Index].RemoveMember(ImportHashMember);
+            TextDocuments[Index].AddMember(AssetMetadata::TextMember, AssetMetadata::ToJson(Metadata));
+            TextDocuments[Index].AddMember(ImportHashMember, FJsonValue(ComputeImportHash(TextDocuments[Index])));
 
             if (!File::CreateDirectoryTree(File::GetDirectoryOf(AssetFile)) || !Json::SaveToFile(AssetFile, TextDocuments[Index]))
             {

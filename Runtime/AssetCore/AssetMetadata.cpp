@@ -173,7 +173,19 @@ bool AssetMetadata::ReadFromFile(const FString& DiskPath, FAssetMetadata& OutMet
     FAssetFileReader Reader;
     FJsonValue       Value;
 
-    if (!Reader.Open(DiskPath, OutError) || !Reader.ReadMetadata(Value, OutError))
+    if (AssetTypes::FindByTextExtension(File::ExtractExtension(DiskPath)) != EAssetType::Unknown)
+    {
+        FJsonValue        Document;
+        const FJsonValue* Import = Json::LoadFromFile(DiskPath, Document) && Document.IsObject() ? Document.Find(TextMember) : nullptr;
+        if (!Import)
+        {
+            OutError = FString::Printf(TEXT("'%s' can't be read, or records no import"), *DiskPath);
+            return false;
+        }
+
+        Value = *Import;
+    }
+    else if (!Reader.Open(DiskPath, OutError) || !Reader.ReadMetadata(Value, OutError))
     {
         return false;
     }

@@ -1,6 +1,7 @@
 #include "SampleSweepTests.h"
 
 #include <AssetCore/AssetFile.h>
+#include <AssetCore/AssetMetadata.h>
 #include <AssetCore/AssetImporter.h>
 #include <AssetCore/GeometryCacheAsset.h>
 #include <AssetCore/ImportScene.h>
@@ -569,6 +570,7 @@ bool SampleSweep_Test()
                 if (Asset.bText && Json::LoadFromFile(Disk, Document))
                 {
                     Document.RemoveMember(FAssetImporter::ImportHashMember);
+                    Document.RemoveMember(AssetMetadata::TextMember);
                     ReplaceGuidText(Document, Known);
                     const FString Text = Json::ToString(Document);
                     Asset.StableCRC = CRC32::Generate(*Text, static_cast<uint64>(Text.Length()) * sizeof(CHAR_T));
