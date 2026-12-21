@@ -33,6 +33,9 @@ static constexpr EMaterialFlags ImportedMaterialFlags = EMaterialFlags::EnableHe
 // How much of a constant-topology cache's frames the weld pass keeps for the write pass, which reads the rest again
 static constexpr int64 KeptCacheFramesBudget = int64(1) << 30;
 
+// How many caches' weld passes read ahead of the one being written when every source reads on its own, each keeping up to the budget above
+static constexpr int32 MaxWeldPassesAhead = 2;
+
 // How much memory the prototypes baked ahead of the one being written may take
 static constexpr int64 PrototypeBakeBudget = int64(1) << 30;
 
@@ -2068,10 +2071,30 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     }
 
     // A cache that keeps one topology passes over its frames twice: first to find the normals and UVs that never differ, which its corners
-    // then share as vertices. The frames that fit the budget are kept from the first pass, and the rest read again. While a cache whose frames
-    // were all kept is written, which reads no source, the next one's first pass reads its frames on a worker
-    TUniquePtr<FCacheWeldPass> NextPass;
-    FTaskHandle                NextTask;
+    // then share as vertices. The frames that fit the budget are kept from the first pass, and the rest read again. While a cache is written,
+    // the next ones' first passes read their frames on workers: as many as MaxWeldPassesAhead when every source reads on its own, else the
+    // next one alone and only while the cache written reads no source, as its frames were all kept
+    struct FPassAhead
+    {
+        TUniquePtr<FCacheWeldPass> Pass;
+        FTaskHandle                Task;
+    };
+
+    TArray<FPassAhead> Ahead;
+    bool               bIndependent = true;
+    for (const TPair<int32, int32>& Item : CachesToWrite)
+    {
+        bIndependent = bIndependent && Scene.GeometryCaches[Item.First].Source->IsIndependent();
+    }
+
+    const auto WaitAhead = [&Ahead]()
+    {
+        for (FPassAhead& Pending : Ahead)
+        {
+            Pending.Task.Wait();
+        }
+    };
+
     for (int32 Item = 0; Item < CachesToWrite.Size(); ++Item)
     {
         const int32                 CacheIndex = CachesToWrite[Item].First;
@@ -2086,11 +2109,11 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         File::CreateDirectoryTree(File::GetDirectoryOf(Asset.DataFile));
 
         TUniquePtr<FCacheWeldPass> Pass;
-        if (NextPass)
+        if (!Ahead.IsEmpty())
         {
-            NextTask.Wait();
-            NextTask = FTaskHandle();
-            Pass     = ::Move(NextPass);
+            Ahead[0].Task.Wait();
+            Pass = ::Move(Ahead[0].Pass);
+            Ahead.RemoveAt(0);
         }
         else
         {
@@ -2098,13 +2121,15 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             ReadWeldPass(Cache, *Pass);
         }
 
-        const bool bAllKept = Cache.Desc.bConstantTopology && Pass->bRead && Pass->KeptFrames.Size() == static_cast<int32>(Cache.Desc.NumFrames);
-        if (bAllKept && Item + 1 < CachesToWrite.Size() && FTaskGraph::IsInitialized())
+        const bool  bAllKept  = Cache.Desc.bConstantTopology && Pass->bRead && Pass->KeptFrames.Size() == static_cast<int32>(Cache.Desc.NumFrames);
+        const int32 NumAhead  = !FTaskGraph::IsInitialized() ? 0 : bIndependent ? MaxWeldPassesAhead : bAllKept ? 1 : 0;
+        while (Ahead.Size() < NumAhead && Item + 1 + Ahead.Size() < CachesToWrite.Size())
         {
-            NextPass = MakeUniquePtr<FCacheWeldPass>();
-            FCacheWeldPass* const             Out       = NextPass.Get();
-            const FImportGeometryCache* const NextCache = &Scene.GeometryCaches[CachesToWrite[Item + 1].First];
-            NextTask = Tasks::Launch(TEXT("Cache: weld pass"), [NextCache, Out]()
+            FPassAhead& Pending = Ahead.Emplace();
+            Pending.Pass = MakeUniquePtr<FCacheWeldPass>();
+            FCacheWeldPass* const             Out       = Pending.Pass.Get();
+            const FImportGeometryCache* const NextCache = &Scene.GeometryCaches[CachesToWrite[Item + 1 + Ahead.Size() - 1].First];
+            Pending.Task = Tasks::Launch(TEXT("Cache: weld pass"), [NextCache, Out]()
             {
                 ReadWeldPass(*NextCache, *Out);
             });
@@ -2145,7 +2170,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         if (!bWritten || !Writer.End(FrameError))
         {
             OutError = FString::Printf(TEXT("'%s''s frames can't be written: %s"), *Cache.Name, *FrameError);
-            NextTask.Wait();
+            WaitAhead();
             return false;
         }
 
@@ -2216,6 +2241,11 @@ void FModelAssetFactory::SetVolumeFactory(const TSharedPtr<IAssetFactory>& InVol
 void FModelAssetFactory::SetEnvironmentFactory(const TSharedPtr<IAssetFactory>& InEnvironmentFactory)
 {
     EnvironmentFactory = InEnvironmentFactory;
+}
+
+void FModelAssetFactory::RegisterImporter(const TSharedPtr<IModelImporter>& Importer)
+{
+    Importers.Insert(0, Importer);
 }
 
 IModelImporter* FModelAssetFactory::FindImporter(const FString& SourcePath) const

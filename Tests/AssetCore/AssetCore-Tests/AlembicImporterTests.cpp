@@ -329,6 +329,12 @@ bool AlembicImporter_Test()
             const FImportGeometryCache& Cache = Scene.GeometryCaches[0];
             TEST_EXPECT(Cache.Desc.NumFrames == 9 && Cache.Desc.bConstantTopology && Cache.Desc.bNormals && Cache.Desc.bUVs && Cache.Desc.SlotNames.Size() == 1);
 
+            // Its frames come through the archive every cache of the import shares, so none is read alongside another, its basis changed too
+            TEST_EXPECT(!Cache.Source->IsIndependent());
+            FImportScene Turned = Scene;
+            ImportScenes::ChangeBasis(Turned, FMatrix4::Scale(2.0f));
+            TEST_EXPECT(Turned.GeometryCaches.Size() == 1 && !Turned.GeometryCaches[0].Source->IsIndependent());
+
             // Frame 0 is the placed mesh: the same points; at its fifth frame the last point is raised 0.25 times the point count
             FGeometryCacheSourceFrame Frame;
             TEST_EXPECT(Cache.Source->ReadFrame(0, Frame, FrameWarnings, Error) && Frame.Time == 1.0 / 24.0);

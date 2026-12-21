@@ -2407,6 +2407,132 @@ def Scope "Looks"
         TEST_EXPECT(Scene.CompanionFiles.Contains(File::NormalizePath(Root + TEXT("/Layered/looks.mtlx"))) && Scene.CompanionFiles.Contains(File::NormalizePath(Root + TEXT("/Layered/shared/common.mtlx"))));
     }
 
+
+    TEST_SECTION(TEXT("A USD's geometry caches read on their own, so several are read at once: each cache's asset holds its own mesh's frames, four of them of three to six corners (3.27b)"));
+    {
+        // Four polygons of 3 to 6 corners, each rising a tenth a frame over three
+        FString Text = TEXT("#usda 1.0\n(\n    startTimeCode = 1\n    endTimeCode = 3\n    timeCodesPerSecond = 24\n    upAxis = \"Y\"\n)\n\ndef Xform \"Root\"\n{\n");
+        for (int32 Corners = 3; Corners <= 6; ++Corners)
+        {
+            FString Indices;
+            for (int32 Corner = 0; Corner < Corners; ++Corner)
+            {
+                Indices += FString::Printf(TEXT("%s%d"), Corner ? TEXT(", ") : TEXT(""), Corner);
+            }
+
+            Text += FString::Printf(TEXT("    def Mesh \"Poly%d\"\n    {\n        int[] faceVertexCounts = [%d]\n        int[] faceVertexIndices = [%s]\n        uniform token subdivisionScheme = \"none\"\n        point3f[] points.timeSamples = {\n"), Corners, Corners, *Indices);
+            for (int32 Frame = 1; Frame <= 3; ++Frame)
+            {
+                Text += FString::Printf(TEXT("            %d: ["), Frame);
+                for (int32 Corner = 0; Corner < Corners; ++Corner)
+                {
+                    const double Angle = 6.283185307179586 * Corner / Corners;
+                    Text += FString::Printf(TEXT("%s(%.6f, %.6f, %.6f)"), Corner ? TEXT(", ") : TEXT(""), std::cos(Angle) * Corners, std::sin(Angle) * Corners, 0.1 * Frame);
+                }
+
+                Text += TEXT("],\n");
+            }
+
+            Text += TEXT("        }\n    }\n");
+        }
+
+        Text += TEXT("}\n");
+        TEST_EXPECT(WriteText(Root + TEXT("/Polygons/polygons.usda"), Text));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Polygons/polygons.usda")), EMeshImportFlags::None, Scene, Error) && Scene.GeometryCaches.Size() == 4);
+        TEST_EXPECT(!Scene.GeometryCaches.IsEmpty() && Scene.GeometryCaches[0].Source->IsIndependent());
+        FImportScene Turned = Scene;
+        ImportScenes::ChangeBasis(Turned, FMatrix4::Scale(2.0f));
+        TEST_EXPECT(!Turned.GeometryCaches.IsEmpty() && Turned.GeometryCaches[0].Source->IsIndependent());
+
+        const FString Content = Root + TEXT("/Polygons/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        TSharedPtr<FModelAssetFactory>   ModelFactory   = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+        FAssetImporter                   AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(ModelFactory);
+        TEST_EXPECT(AssetImporter.ImportFile(Root + TEXT("/Polygons/polygons.usda"), TEXT("/Project/Polygons")).Error == EAssetImportError::None);
+
+        // Each cache's corners as its polygon has them: its widest extent the polygon's, at the one scale the stage's units give every cache
+        float Scale = 0.0f;
+        for (int32 Corners = 3; Corners <= 6; ++Corners)
+        {
+            float Low[2]  = { 1.0e9f, 1.0e9f };
+            float High[2] = { -1.0e9f, -1.0e9f };
+            for (int32 Corner = 0; Corner < Corners; ++Corner)
+            {
+                const double Angle    = 6.283185307179586 * Corner / Corners;
+                const float  Point[2] = { static_cast<float>(std::cos(Angle) * Corners), static_cast<float>(std::sin(Angle) * Corners) };
+                for (int32 Axis = 0; Axis < 2; ++Axis)
+                {
+                    Low[Axis]  = Math::Min(Low[Axis], Point[Axis]);
+                    High[Axis] = Math::Max(High[Axis], Point[Axis]);
+                }
+            }
+
+            const float Expected = Math::Max(High[0] - Low[0], High[1] - Low[1]);
+
+            FGeometryCacheReader Reader;
+            FGeometryCacheFrame  Frame;
+            const bool bOpened = Reader.OpenAsset(Content + FString::Printf(TEXT("/Polygons/GeometryCaches/Poly%d.dxrasset"), Corners), Error) && Reader.GetNumFrames() == 3;
+            TEST_EXPECT(bOpened && Reader.GetNumVertices(0) == static_cast<uint32>(Corners) && Reader.ReadFrame(2, Frame, Error));
+            float Widest = 0.0f;
+            for (int32 Axis = 0; Axis < 3; ++Axis)
+            {
+                Widest = Math::Max(Widest, Frame.BoundsMax[Axis] - Frame.BoundsMin[Axis]);
+            }
+
+            Scale = Scale > 0.0f ? Scale : Widest / Expected;
+            TEST_EXPECT(bOpened && Scale > 0.0f && Math::Abs(Widest / Expected - Scale) < 1.0e-3f * Scale);
+        }
+    }
+
+
+    TEST_SECTION(TEXT("A subdivision surface refining texture coordinates and colours together hands each out as its own: its colours as a twin refining colours alone has them (3.27b)"));
+    {
+        // Two copies of one cage with a colour per point, the first with texture coordinates per corner too
+        FString Text = TEXT("#usda 1.0\n\n");
+        for (int32 Twin = 0; Twin < 2; ++Twin)
+        {
+            Text += FString::Printf(TEXT("def Mesh \"Cage%d\"\n{\n    int[] faceVertexCounts = [4, 4]\n    int[] faceVertexIndices = [0, 1, 4, 3, 1, 2, 5, 4]\n"), Twin);
+            Text += TEXT("    point3f[] points = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 1, 0), (1, 1, 0.5), (2, 1, 0)]\n");
+            Text += TEXT("    color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (0, 1, 1), (1, 0, 1)] (\n        interpolation = \"vertex\"\n    )\n");
+            if (Twin == 0)
+            {
+                Text += TEXT("    texCoord2f[] primvars:st = [(0, 0), (0.5, 0), (0.5, 1), (0, 1), (0.5, 0), (1, 0), (1, 1), (0.5, 1)] (\n        interpolation = \"faceVarying\"\n    )\n");
+            }
+
+            Text += TEXT("}\n\n");
+        }
+
+        TEST_EXPECT(WriteText(Root + TEXT("/Twins/twins.usda"), Text));
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Twins/twins.usda")), EMeshImportFlags::None, Scene, Error) && Scene.Meshes.Size() == 2);
+
+        // Every vertex of the first has a vertex of the second at its position, of its colour
+        const int32 First  = Scene.Nodes.FindWithPredicate([](const FImportNode& Node) { return Node.Name == TEXT("Cage0"); });
+        const int32 Second = Scene.Nodes.FindWithPredicate([](const FImportNode& Node) { return Node.Name == TEXT("Cage1"); });
+        bool bSame = First >= 0 && Second >= 0 && Scene.Nodes[First].Mesh >= 0 && Scene.Nodes[Second].Mesh >= 0;
+        if (bSame)
+        {
+            const FMeshData& WithTexCoords = Scene.Meshes[Scene.Nodes[First].Mesh];
+            const FMeshData& ColoursAlone  = Scene.Meshes[Scene.Nodes[Second].Mesh];
+            bSame = !WithTexCoords.Vertices.IsEmpty() && WithTexCoords.Vertices.Size() >= ColoursAlone.Vertices.Size();
+            for (const FSourceVertex& Vertex : WithTexCoords.Vertices)
+            {
+                bSame = bSame && ColoursAlone.Vertices.ContainsWithPredicate([&Vertex](const FSourceVertex& Other) { return Other.Position == Vertex.Position && Other.Color == Vertex.Color; });
+            }
+        }
+
+        TEST_EXPECT(bSame);
+    }
+
     File::DeleteDirectoryTree(Root);
     TEST_END();
 }

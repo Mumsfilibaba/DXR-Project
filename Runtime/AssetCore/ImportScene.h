@@ -308,6 +308,12 @@ public:
 
     /** @brief Read a frame; OutWarnings receives what reading it left out or worked around, which the factory adds to the import once each */
     virtual bool ReadFrame(int32 Index, FGeometryCacheSourceFrame& OutFrame, TArray<FString>& OutWarnings, FString& OutError) = 0;
+
+    /** @return Returns true when reading frames touches nothing another source of the same import reads, so several are read at once */
+    NODISCARD virtual bool IsIndependent() const
+    {
+        return false;
+    }
 };
 
 // A mesh whose points change over time: what its cache holds, its material slots named, and where its frames come from

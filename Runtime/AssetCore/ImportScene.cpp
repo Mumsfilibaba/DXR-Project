@@ -79,6 +79,11 @@ public:
         return true;
     }
 
+    virtual bool IsIndependent() const override
+    {
+        return Source->IsIndependent();
+    }
+
 private:
     TSharedPtr<IGeometryCacheFrameSource> Source;
     FMatrix4                              Basis;

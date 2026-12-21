@@ -189,6 +189,9 @@ public:
     /** @brief The factory a scene's volumes import through, each of their files a volume asset beside the model's */
     void SetVolumeFactory(const TSharedPtr<IAssetFactory>& InVolumeFactory);
 
+    /** @brief Import the files Importer matches with it, ahead of the importers registered before it, such as a format a plugin reads */
+    void RegisterImporter(const TSharedPtr<IModelImporter>& Importer);
+
 private:
     NODISCARD IModelImporter* FindImporter(const FString& SourcePath) const;
 

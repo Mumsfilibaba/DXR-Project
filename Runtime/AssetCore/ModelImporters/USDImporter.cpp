@@ -3551,7 +3551,7 @@ private:
     // Refine a subdivision surface's cage to the settings' level in place: its points, faces, holes and material slots, and each texture
     // coordinate set's UVs per refined face corner. False, with a warning, leaves the cage for a scheme that can't refine it, such as Loop
     // with a face that isn't a triangle
-    bool Subdivide(const FString& Path, const FString& Scheme, const TArray<FUSDRefinedPrimvar>& Primvars, TArray<double>& InOutPoints, TArray<int32>& InOutCounts, TArray<int32>& InOutIndices, TArray<bool>& InOutHoles, TArray<int32>& InOutFaceSlots, TMap<FString, TArray<double>>& OutCornerPrimvars)
+    bool Subdivide(const FString& Path, const FString& Scheme, const TArray<FUSDRefinedPrimvar>& Primvars, TArray<double>& InOutPoints, TArray<int32>& InOutCounts, TArray<int32>& InOutIndices, TArray<bool>& InOutHoles, TArray<int32>& InOutFaceSlots, TMap<FString, int32>& OutCornerPrimvars)
     {
         static const CHAR_T* const LinearTokens[] = { TEXT("none"), TEXT("cornersOnly"), TEXT("cornersPlus1"), TEXT("cornersPlus2"), TEXT("boundaries"), TEXT("all") };
 
@@ -3698,6 +3698,12 @@ private:
             }
 
             Built->Refine(SubdivisionLevel);
+            LastRefined.FaceStarts.Resize(Built->GetNumFaces());
+            for (int32 Face = 0, Start = 0; Face < Built->GetNumFaces(); Start += Built->GetFaceVertexCounts()[Face], ++Face)
+            {
+                LastRefined.FaceStarts[Face] = Start;
+            }
+
             LastRefined.Options       = Options;
             LastRefined.Cage          = Cage;
             LastRefined.ChannelNames  = ::Move(ChannelNames);
@@ -3714,24 +3720,22 @@ private:
             LastRefined.TexCoords.Clear();
         }
 
-        TArray<float> Source;
+        // The points through scratch arrays kept from frame to frame, as a deforming mesh's are refined every frame
+        TArray<float>& Source  = SubdivisionSource;
+        TArray<float>& Refined = SubdivisionRefined;
         Source.Resize(InOutPoints.Size());
         for (int32 Index = 0; Index < InOutPoints.Size(); ++Index)
         {
             Source[Index] = static_cast<float>(InOutPoints[Index]);
         }
 
-        TArray<float> Refined;
         Refiner.InterpolateVertex(Source.Data(), 3, Refined);
 
-        const TArray<int32>& Indices   = Refiner.GetFaceVertexIndices();
-        const TArray<int32>& BaseFaces = Refiner.GetBaseFaces();
-        TArray<int32> FaceStarts;
-        FaceStarts.Resize(Refiner.GetNumFaces());
-        for (int32 Face = 0, Start = 0; Face < Refiner.GetNumFaces(); Start += Refiner.GetFaceVertexCounts()[Face], ++Face)
-        {
-            FaceStarts[Face] = Start;
-        }
+        const TArray<int32>& Indices    = Refiner.GetFaceVertexIndices();
+        const TArray<int32>& BaseFaces  = Refiner.GetBaseFaces();
+        const TArray<int32>& FaceStarts = LastRefined.FaceStarts;
+
+        // Each set refines into one kept with the surface, which the caller reads in place by its index, so none is copied a frame
 
         for (const FUSDRefinedPrimvar& Each : Primvars)
         {
@@ -3745,17 +3749,19 @@ private:
             }
 
             // A set refines to the same corners as long as it reads the same values, as a deforming mesh's unchanging UVs do every frame
-            FRefinedTexCoords* Kept = nullptr;
-            for (FRefinedTexCoords& Candidate : LastRefined.TexCoords)
+            int32 KeptIndex = -1;
+            for (int32 Candidate = 0; Candidate < LastRefined.TexCoords.Size(); ++Candidate)
             {
-                Kept = Candidate.Name == Name ? &Candidate : Kept;
+                KeptIndex = LastRefined.TexCoords[Candidate].Name == Name ? Candidate : KeptIndex;
             }
+
+            FRefinedTexCoords* Kept = KeptIndex >= 0 ? &LastRefined.TexCoords[KeptIndex] : nullptr;
 
             const FUSDBytes& Data = Primvar.Values->Data;
             if (Kept && Kept->Interpolation == Primvar.Interpolation && Kept->Type == Primvar.Values->Type && Kept->Indices == Primvar.Indices && Kept->Data.Size() == Data.Size() &&
                 (Kept->Data.Data() == Data.Data() || Memory::Memcmp(Kept->Data.Data(), Data.Data(), Data.Size()) == 0))
             {
-                OutCornerPrimvars.FindOrAdd(Name) = Kept->Corners;
+                OutCornerPrimvars.FindOrAdd(Name) = KeptIndex;
                 continue;
             }
 
@@ -3786,7 +3792,13 @@ private:
                 Refiner.InterpolateVarying(Values.Data(), Width, RefinedValues);
             }
 
-            TArray<double>& Corners = OutCornerPrimvars.FindOrAdd(Name);
+            if (!Kept)
+            {
+                KeptIndex = LastRefined.TexCoords.Size();
+                Kept      = &LastRefined.TexCoords.Emplace();
+            }
+
+            TArray<double>& Corners = Kept->Corners;
             Corners.Reset(Indices.Size() * Width, 0.0);
             for (int32 Face = 0; Face < Refiner.GetNumFaces(); ++Face)
             {
@@ -3800,13 +3812,12 @@ private:
                 }
             }
 
-            Kept = Kept ? Kept : &LastRefined.TexCoords.Emplace();
             Kept->Name          = Name;
             Kept->Interpolation = Primvar.Interpolation;
             Kept->Type          = Primvar.Values->Type;
             Kept->Data          = Data;
             Kept->Indices       = Primvar.Indices;
-            Kept->Corners       = Corners;
+            OutCornerPrimvars.FindOrAdd(Name) = KeptIndex;
         }
 
         InOutPoints.Resize(Refined.Size());
@@ -4141,7 +4152,13 @@ private:
 
         // A subdivision surface refines to the settings' level with its texture coordinates and colours; its normals, which USD ignores on one,
         // come from the refined faces
-        TMap<FString, TArray<double>> CornerTexCoords;
+        TMap<FString, int32> CornerTexCoords;
+        const auto FindRefined = [this, &CornerTexCoords](const FString& Name) -> const TArray<double>*
+        {
+            const int32* Index = CornerTexCoords.Find(Name);
+            return Index ? &LastRefined.TexCoords[*Index].Corners : nullptr;
+        };
+
         bool bSubdivided = false;
         const FString Scheme = Generated ? FString(TEXT("none")) : GetToken(Path + TEXT(".subdivisionScheme"), TEXT("catmullClark"));
         if (Scheme != TEXT("none") && bSubdivisionCages)
@@ -4362,7 +4379,7 @@ private:
                 PointTexCoords = PointTexCoords ? PointTexCoords : Generated->PointTexCoords.Find(FString());
             }
 
-            const TArray<double>* RefinedTexCoords = bSubdivided ? CornerTexCoords.Find(TexCoordName) : nullptr;
+            const TArray<double>* RefinedTexCoords = bSubdivided ? FindRefined(TexCoordName) : nullptr;
             const FUSDPrimvar     TexCoords        = PointTexCoords || bSubdivided ? FUSDPrimvar() : GetPrimvar(Path + TEXT(".primvars:") + TexCoordName, TEXT("constant"));
             const TArray<double>* Direct           = PointTexCoords ? PointTexCoords : RefinedTexCoords;
             const int32           NumValues        = Direct ? Direct->Size() / 2 : TexCoords.Values ? TexCoords.Count : 0;
@@ -4406,8 +4423,8 @@ private:
         TArray<double> OpacityValues;
         if (bColors)
         {
-            const TArray<double>* RefinedColors    = bSubdivided ? CornerTexCoords.Find(ColorName) : nullptr;
-            const TArray<double>* RefinedOpacities = bSubdivided && OpacityPrimvar.Values ? CornerTexCoords.Find(FString(TEXT("displayOpacity"))) : nullptr;
+            const TArray<double>* RefinedColors    = bSubdivided ? FindRefined(ColorName) : nullptr;
+            const TArray<double>* RefinedOpacities = bSubdivided && OpacityPrimvar.Values ? FindRefined(FString(TEXT("displayOpacity"))) : nullptr;
             if (RefinedColors)
             {
                 ColorValues = *RefinedColors;
@@ -5754,11 +5771,16 @@ private:
         TArray<int32>                   ChannelCounts;
         TArray<FString>                 Channels;
         TUniquePtr<FSubdivisionRefiner> Refiner;
+        TArray<int32>                   FaceStarts;
         TArray<int32>                   CageFaces;
         TArray<FRefinedTexCoords>       TexCoords;
     };
 
     FRefinedSurface LastRefined;
+
+    // A deforming subdivision surface's points as floats and refined, kept from frame to frame
+    TArray<float> SubdivisionSource;
+    TArray<float> SubdivisionRefined;
 
     // A mesh being made on a worker: its place in the scene, its frame's bytes, where it's made, and its task
     struct FPendingMesh
@@ -5996,6 +6018,12 @@ public:
         OutWarnings.Append(Scratch.Warnings);
         Scratch.Warnings.Clear();
         return bRead;
+    }
+
+    // Its converter is its own, and the composed stage it reads is only read
+    virtual bool IsIndependent() const override
+    {
+        return true;
     }
 
 private:

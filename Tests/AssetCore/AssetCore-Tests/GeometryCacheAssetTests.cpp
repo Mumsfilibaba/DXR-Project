@@ -1,7 +1,12 @@
 #include "GeometryCacheAssetTests.h"
 
 #include <AssetCore/AssetFile.h>
+#include <AssetCore/AssetImporter.h>
 #include <AssetCore/GeometryCacheAsset.h>
+#include <AssetCore/IModelImporter.h>
+#include <AssetCore/ImportScene.h>
+#include <AssetCore/ModelAssetFactory.h>
+#include <AssetCore/TextureAssetFactory.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Json/Json.h>
 #include <Core/Memory/Memory.h>
@@ -9,6 +14,9 @@
 #include <Core/Misc/Guid.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
+#include <Core/Platform/PlatformThreadMisc.h>
+#include <Core/Threading/Atomic/AtomicInt.h>
+#include <Core/Threading/ScopedLock.h>
 #include <SourceFormats/Alembic.h>
 #include <SourceFormats/AlembicSchemas.h>
 
@@ -243,6 +251,103 @@ static int32 CountWeldedCorners(const TArray<FGeometryCacheSourceFrame>& Frames,
 
     return Keys.Size();
 }
+
+// How many frames a test import's caches are reading at once, and the most that ever were
+struct FFrameReads
+{
+    TAtomicInt<int32> InFlight;
+    int32             MostAtOnce = 0;
+    FCriticalSection  MostCS;
+};
+
+// A polygon of Corners corners rising a tenth a frame, its reads counted, as reading on its own or not as asked
+class FCountedFrameSource final : public IGeometryCacheFrameSource
+{
+public:
+    FCountedFrameSource(const TSharedPtr<FFrameReads>& InReads, int32 InCorners, bool bInIndependent)
+        : Reads(InReads)
+        , Corners(InCorners)
+        , bIndependent(bInIndependent)
+    {
+    }
+
+    virtual bool ReadFrame(int32 Index, FGeometryCacheSourceFrame& OutFrame, TArray<FString>& OutWarnings, FString& OutError) override
+    {
+        UNREFERENCED_VARIABLE(OutWarnings);
+        UNREFERENCED_VARIABLE(OutError);
+        const int32 Now = Reads->InFlight.Increment();
+        {
+            SCOPED_LOCK(Reads->MostCS);
+            Reads->MostAtOnce = Now > Reads->MostAtOnce ? Now : Reads->MostAtOnce;
+        }
+
+        // Long enough for reads that may overlap to
+        FPlatformThreadMisc::Sleep(FTimespan::Milliseconds(2.0));
+        OutFrame.Time = Index / 24.0;
+        for (int32 Corner = 0; Corner < Corners; ++Corner)
+        {
+            const double Angle = 6.283185307179586 * Corner / Corners;
+            OutFrame.Positions.Append({ static_cast<float>(std::cos(Angle) * Corners), static_cast<float>(std::sin(Angle) * Corners), 0.1f * Index });
+            OutFrame.FaceIndices.Add(Corner);
+        }
+
+        OutFrame.FaceCounts.Add(Corners);
+        OutFrame.FaceSlots.Add(0);
+        Reads->InFlight.Decrement();
+        return true;
+    }
+
+    virtual bool IsIndependent() const override
+    {
+        return bIndependent;
+    }
+
+private:
+    TSharedPtr<FFrameReads> Reads;
+    int32                   Corners;
+    bool                    bIndependent;
+};
+
+// A file named *_cachetest.abc as five such polygons' caches, of 3 to 7 corners, their sources reading on their own when it's named
+// independent_cachetest.abc
+class FCacheTestImporter final : public IModelImporter
+{
+public:
+    explicit FCacheTestImporter(const TSharedPtr<FFrameReads>& InReads)
+        : Reads(InReads)
+    {
+    }
+
+    virtual bool ImportFromFile(const FStringView& Filename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError) override
+    {
+        UNREFERENCED_VARIABLE(Flags);
+        UNREFERENCED_VARIABLE(OutError);
+        const bool bIndependent = FString(Filename).EndsWith(TEXT("independent_cachetest.abc"));
+        for (int32 Corners = 3; Corners <= 7; ++Corners)
+        {
+            FImportNode& Node = OutScene.Nodes.Emplace();
+            Node.Name          = FString::Printf(TEXT("Poly%d"), Corners);
+            Node.GeometryCache = OutScene.GeometryCaches.Size();
+
+            FImportGeometryCache& Cache = OutScene.GeometryCaches.Emplace();
+            Cache.Name                    = Node.Name;
+            Cache.Desc.NumFrames          = 6;
+            Cache.Desc.bConstantTopology  = true;
+            Cache.Desc.SlotNames          = { FString(TEXT("Slot")) };
+            Cache.Source                  = MakeSharedPtr<FCountedFrameSource>(Reads, Corners, bIndependent);
+        }
+
+        return true;
+    }
+
+    virtual bool MatchExtenstion(const FStringView& FileName) override
+    {
+        return FString(FileName).EndsWith(TEXT("_cachetest.abc"));
+    }
+
+private:
+    TSharedPtr<FFrameReads> Reads;
+};
 
 static FGeometryCacheSourceFrame MakeTwoQuads(double Time)
 {
@@ -640,6 +745,44 @@ bool GeometryCacheAsset_Test()
         FAssetFileWriter Missing(FGuid(), EAssetType::GeometryCache);
         Missing.SetChunkFile(AssetChunk::Data, Root + TEXT("/nowhere.dxgc"));
         TEST_EXPECT(!Missing.SaveToFile(Root + TEXT("/missing.dxrasset"), Error) && Error.Contains(TEXT("nowhere.dxgc")));
+    }
+
+    TEST_SECTION(TEXT("Caches' first passes read ahead of the one written: sources that read on their own several at once, each cache's asset its own frames; the others one at a time (3.27b)"));
+    {
+        const FString Content = Root + TEXT("/Scheduled/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+        TSharedPtr<FFrameReads>         Reads          = MakeSharedPtr<FFrameReads>();
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        TSharedPtr<FModelAssetFactory>   ModelFactory   = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+        ModelFactory->RegisterImporter(MakeSharedPtr<FCacheTestImporter>(Reads));
+        FAssetImporter Importer(Mounts);
+        Importer.RegisterFactory(TextureFactory);
+        Importer.RegisterFactory(ModelFactory);
+
+        // Shared sources: never two frames read at once
+        TEST_EXPECT(File::CreateDirectoryTree(Root + TEXT("/Scheduled")));
+        TArray<uint8> Empty = { 0 };
+        for (const CHAR_T* Name : { TEXT("/Scheduled/shared_cachetest.abc"), TEXT("/Scheduled/independent_cachetest.abc") })
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Root + Name);
+            TEST_EXPECT(Handle && Handle->Write(Empty.Data(), 1) == 1);
+        }
+
+        TEST_EXPECT(Importer.ImportFile(Root + TEXT("/Scheduled/shared_cachetest.abc"), TEXT("/Project/Shared")).Error == EAssetImportError::None && Reads->MostAtOnce == 1);
+
+        // Independent ones: each cache's asset its own polygon's corners, however many were read at once
+        Reads->MostAtOnce = 0;
+        TEST_EXPECT(Importer.ImportFile(Root + TEXT("/Scheduled/independent_cachetest.abc"), TEXT("/Project/Independent")).Error == EAssetImportError::None);
+        for (int32 Corners = 3; Corners <= 7; ++Corners)
+        {
+            FGeometryCacheReader Reader;
+            FGeometryCacheFrame  Frame;
+            FString              Error;
+            const bool bOpened = Reader.OpenAsset(Content + FString::Printf(TEXT("/Independent/GeometryCaches/Poly%d.dxrasset"), Corners), Error) && Reader.GetNumFrames() == 6;
+            TEST_EXPECT(bOpened && Reader.GetNumVertices(0) == static_cast<uint32>(Corners) && Reader.ReadFrame(5, Frame, Error) && std::fabs(Frame.Time - 5.0 / 24.0) < 1.0e-9);
+        }
     }
 
     File::DeleteDirectoryTree(Root);
