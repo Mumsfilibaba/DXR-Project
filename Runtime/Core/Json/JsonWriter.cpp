@@ -340,11 +340,12 @@ void FJsonWriter::WriteEscapedString(const FString& Value, FString& Output)
             default: break;
         }
 
-        const uint8 Unsigned = static_cast<uint8>(Character);
+        // A byte of a longer UTF-8 character is negative, so it becomes a large number here
+        const uint32 Unsigned = static_cast<uint32>(Character);
         if (Unsigned < 0x20)
         {
             CHAR_T Buffer[8];
-            CString::Snprintf(Buffer, ARRAY_COUNT(Buffer), TEXT("\\u%04x"), static_cast<uint32>(Unsigned));
+            CString::Snprintf(Buffer, ARRAY_COUNT(Buffer), TEXT("\\u%04x"), Unsigned);
             Output.Append(Buffer);
         }
         else

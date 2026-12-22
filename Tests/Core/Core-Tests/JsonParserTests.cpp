@@ -1,11 +1,18 @@
 #include "JsonParserTests.h"
 
+#include <Core/Containers/StringConversion.h>
 #include <Core/Json/Json.h>
 #include <Core/Containers/String.h>
 #include <Core/Containers/StringView.h>
 #include <Core/Templates/NumericLimits.h>
 
 #include "TestCommon/TestMacros.h"
+
+// Text beyond ASCII, given as UTF-8 so that it says the same in the wide-character build
+static FString FromUtf8(const ANSICHAR* Text)
+{
+    return StringCast<CHAR_T>(Text).ToString();
+}
 
 static bool ParseOk(const CHAR_T* Text, FJsonValue& OutValue, EJsonParseFlags Flags = EJsonParseFlags::None)
 {
@@ -193,11 +200,11 @@ bool JsonParser_Test()
         TEST_EXPECT(ParsesToString(TEXT("\"\\u0041\""), TEXT("A")));
 
         // U+00E9 becomes two bytes, U+20AC three
-        TEST_EXPECT(ParsesToString(TEXT("\"\\u00e9\""), TEXT("\xC3\xA9")));
-        TEST_EXPECT(ParsesToString(TEXT("\"\\u20AC\""), TEXT("\xE2\x82\xAC")));
+        TEST_EXPECT(ParsesToString(TEXT("\"\\u00e9\""), *FromUtf8("\xC3\xA9")));
+        TEST_EXPECT(ParsesToString(TEXT("\"\\u20AC\""), *FromUtf8("\xE2\x82\xAC")));
 
         // U+1F600, written as a surrogate pair, becomes four
-        TEST_EXPECT(ParsesToString(TEXT("\"\\uD83D\\uDE00\""), TEXT("\xF0\x9F\x98\x80")));
+        TEST_EXPECT(ParsesToString(TEXT("\"\\uD83D\\uDE00\""), *FromUtf8("\xF0\x9F\x98\x80")));
 
         TEST_EXPECT(ParseFails(TEXT("\"\\uD83D\"")));
         TEST_EXPECT(ParseFails(TEXT("\"\\uDE00\"")));
@@ -212,9 +219,10 @@ bool JsonParser_Test()
         TEST_EXPECT(ParseFails(TEXT("\"tab\there\"")));
     }
 
-    TEST_SECTION(TEXT("Non-ASCII UTF-8 passes through untouched"));
+    TEST_SECTION(TEXT("Text beyond ASCII passes through untouched, whatever its characters' low bytes are"));
     {
-        TEST_EXPECT(ParsesToString(TEXT("\"Sm\xC3\xB6rg\xC3\xA5sbord\""), TEXT("Sm\xC3\xB6rg\xC3\xA5sbord")));
+        TEST_EXPECT(ParsesToString(*FromUtf8("\"Sm\xC3\xB6rg\xC3\xA5sbord\""), *FromUtf8("Sm\xC3\xB6rg\xC3\xA5sbord")));
+        TEST_EXPECT(ParsesToString(*FromUtf8("\"\xE2\x80\x94 \xC4\x80 \xF0\x9F\x98\x80\""), *FromUtf8("\xE2\x80\x94 \xC4\x80 \xF0\x9F\x98\x80")));
     }
 
     TEST_SECTION(TEXT("Malformed input reports the exact position"));
@@ -291,8 +299,8 @@ bool JsonParser_Test()
     TEST_SECTION(TEXT("A UTF-8 BOM is stripped and does not shift the reported column"));
     {
         FJsonValue Value;
-        TEST_EXPECT(ParseOk(TEXT("\xEF\xBB\xBF{\"a\":1}"), Value) && (Value.NumMembers() == 1));
-        TEST_EXPECT(FailsAt(TEXT("\xEF\xBB\xBF{\"a\" 1}"), 1, 6));
+        TEST_EXPECT(ParseOk(*FromUtf8("\xEF\xBB\xBF{\"a\":1}"), Value) && (Value.NumMembers() == 1));
+        TEST_EXPECT(FailsAt(*FromUtf8("\xEF\xBB\xBF{\"a\" 1}"), 1, 6));
     }
 
     TEST_SECTION(TEXT("CRLF input parses the same as LF"));

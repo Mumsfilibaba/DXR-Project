@@ -1,4 +1,5 @@
 #include "Core/Json/JsonReader.h"
+#include "Core/Containers/StringConversion.h"
 #include "Core/Templates/CString.h"
 
 #include <cstdarg>
@@ -8,6 +9,7 @@ static constexpr int32 GMaxErrorMessageLength = 256;
 
 // No JSON number needs more room than this, and anything longer is malformed anyway
 static constexpr int32  GMaxNumberLength    = 64;
+static constexpr uint32 GByteOrderMark      = 0xFEFF;
 static constexpr uint32 GHighSurrogateFirst = 0xD800;
 static constexpr uint32 GHighSurrogateLast  = 0xDBFF;
 static constexpr uint32 GLowSurrogateFirst  = 0xDC00;
@@ -207,16 +209,11 @@ bool FJsonReader::Parse(const FStringView& Text, FJsonValue& OutValue, FJsonErro
     bHasError       = false;
 
     // A BOM is not part of the document, but editors add one and it must not reach the parser
-    if ((End - Current) >= 3)
+    int32 NumUnits = 0;
+    if (!IsAtEnd() && (FStringConversion::DecodeCodePoint(Current, Text.Length(), NumUnits) == GByteOrderMark))
     {
-        const uint8 First  = static_cast<uint8>(Current[0]);
-        const uint8 Second = static_cast<uint8>(Current[1]);
-        const uint8 Third  = static_cast<uint8>(Current[2]);
-        if ((First == 0xEF) && (Second == 0xBB) && (Third == 0xBF))
-        {
-            Current += 3;
-            LineStartOffset = 3;
-        }
+        Current += NumUnits;
+        LineStartOffset = NumUnits;
     }
 
     FJsonValue Parsed;
@@ -550,30 +547,11 @@ bool FJsonReader::ParseHexQuad(uint32& OutCodePoint)
     return true;
 }
 
-void FJsonReader::AppendUtf8(uint32 CodePoint, FString& OutString)
+void FJsonReader::AppendCodePoint(uint32 CodePoint, FString& OutString)
 {
-    if (CodePoint <= 0x7F)
-    {
-        OutString.Append(static_cast<CHAR_T>(CodePoint));
-    }
-    else if (CodePoint <= 0x7FF)
-    {
-        OutString.Append(static_cast<CHAR_T>(0xC0 | (CodePoint >> 6)));
-        OutString.Append(static_cast<CHAR_T>(0x80 | (CodePoint & 0x3F)));
-    }
-    else if (CodePoint <= 0xFFFF)
-    {
-        OutString.Append(static_cast<CHAR_T>(0xE0 | (CodePoint >> 12)));
-        OutString.Append(static_cast<CHAR_T>(0x80 | ((CodePoint >> 6) & 0x3F)));
-        OutString.Append(static_cast<CHAR_T>(0x80 | (CodePoint & 0x3F)));
-    }
-    else
-    {
-        OutString.Append(static_cast<CHAR_T>(0xF0 | (CodePoint >> 18)));
-        OutString.Append(static_cast<CHAR_T>(0x80 | ((CodePoint >> 12) & 0x3F)));
-        OutString.Append(static_cast<CHAR_T>(0x80 | ((CodePoint >> 6) & 0x3F)));
-        OutString.Append(static_cast<CHAR_T>(0x80 | (CodePoint & 0x3F)));
-    }
+    CHAR_T Encoded[FStringConversion::MaxCodeUnitsPerCodePoint];
+    const int32 NumUnits = FStringConversion::EncodeCodePoint(CodePoint, Encoded);
+    OutString.Append(Encoded, NumUnits);
 }
 
 bool FJsonReader::ParseEscape(FString& OutString)
@@ -636,7 +614,7 @@ bool FJsonReader::ParseEscape(FString& OutString)
         CodePoint = 0x10000 + ((CodePoint - GHighSurrogateFirst) << 10) + (LowSurrogate - GLowSurrogateFirst);
     }
 
-    AppendUtf8(CodePoint, OutString);
+    AppendCodePoint(CodePoint, OutString);
     return true;
 }
 
@@ -674,9 +652,10 @@ bool FJsonReader::ParseString(FString& OutString)
             continue;
         }
 
-        if (static_cast<uint8>(Character) < 0x20)
+        // A byte of a longer UTF-8 character is negative, so it becomes a large number here
+        if (static_cast<uint32>(Character) < 0x20)
         {
-            return Fail(TEXT("control character 0x%02X must be escaped inside a string"), static_cast<uint32>(static_cast<uint8>(Character)));
+            return Fail(TEXT("control character 0x%02X must be escaped inside a string"), static_cast<uint32>(Character));
         }
 
         OutString.Append(Character);

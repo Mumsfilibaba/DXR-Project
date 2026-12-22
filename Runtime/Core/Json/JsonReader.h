@@ -15,7 +15,7 @@ public:
     bool Parse(const FStringView& Text, FJsonValue& OutValue, FJsonError* OutError = nullptr);
 
 private:
-    static void AppendUtf8(uint32 CodePoint, FString& OutString);
+    static void AppendCodePoint(uint32 CodePoint, FString& OutString);
 
     bool ParseValue(FJsonValue& OutValue, int32 Depth);
     bool ParseObject(FJsonValue& OutValue, int32 Depth);
@@ -27,7 +27,7 @@ private:
     // Reads the four hex digits of a \uXXXX escape
     bool ParseHexQuad(uint32& OutCodePoint);
 
-    // Appends a code point to OutString as UTF-8, combining surrogate pairs
+    // Appends a code point to OutString in the encoding strings have, combining surrogate pairs
     bool ParseEscape(FString& OutString);
 
     void SkipWhitespaceAndComments();
