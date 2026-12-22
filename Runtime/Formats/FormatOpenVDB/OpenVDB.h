@@ -230,8 +230,8 @@ struct FORMATOPENVDB_API OpenVDB
     /** @return Returns the log2 size of what a node at Level covers in voxels along an axis, a leaf's its own */
     NODISCARD static int32 GetTotalLog2Dim(const FOpenVDBTree& Tree, int32 Level);
 
-    /** @brief The tree's active voxels, an active tile counted for every voxel it covers, and their bounds, inclusive and inverted for none,
-     *  as OpenVDB's activeVoxelCount and evalActiveVoxelBoundingBox give them */
+    /** @brief The tree's active voxels, an active tile counted for every voxel it covers, up to as many as 64 bits count, and their bounds,
+     *  inclusive and inverted for none, as OpenVDB's activeVoxelCount and evalActiveVoxelBoundingBox give them */
     static void CountActiveVoxels(const FOpenVDBTree& Tree, int64& OutCount, int32 (&OutMin)[3], int32 (&OutMax)[3]);
 
     /** @return Returns the value at an index coordinate, from the leaf or tile that holds it or else the background, with whether it's
@@ -249,10 +249,6 @@ struct FORMATOPENVDB_API OpenVDB
     /** @return Returns the bytes a component of the type takes, 0 for Unknown */
     NODISCARD static int32 GetPointValueTypeSize(EOpenVDBPointValueType Type);
 
-    /** @return Returns the bytes a value takes in an attribute's codec, such as 6 for vec3s in fxpt16, or 0 for a pair OpenVDB doesn't
-     *  register */
-    NODISCARD static int32 GetPointStorageSize(const FOpenVDBPointAttribute& Attribute);
-
     /** @brief A leaf array's values decoded as OpenVDB's codecs decode them, its values per point for each point in turn, a uniform array's
      *  one value for every point: fixed point to floats (positions from -0.5 to 0.5 within their voxel), halves and unit vectors to floats,
      *  everything else as stored. An array without a constant stride decodes its values in all */
@@ -260,6 +256,12 @@ struct FORMATOPENVDB_API OpenVDB
 
     /** @return Returns the string a string attribute's value stands for, "" for 0 or a value the descriptor holds no string for */
     NODISCARD static FString GetPointString(const FOpenVDBPointDescriptor& Descriptor, uint32 Value);
+
+    /** @return Returns whether a node's mask has a bit set */
+    NODISCARD static FORCEINLINE bool IsBitOn(const TArray<uint64>& Mask, int32 Bit)
+    {
+        return (Mask[Bit >> 6] >> (Bit & 63) & 1) != 0;
+    }
 };
 
 // An OpenVDB file: its header, its metadata and its grids' descriptors and metadata, read without the grids' trees
@@ -319,6 +321,10 @@ public:
     }
 
 private:
+    /** @return Returns the grid whose tree a grid reads: itself, or the one its instance parents lead to; null, saying why, where they lead
+     *  nowhere */
+    NODISCARD const FOpenVDBGridInfo* FindTreeOwner(int32 Index, FString& OutError) const;
+
     bool ReadGridInfo(FOpenVDBGridInfo& InOutGrid, FString& OutError);
 
     /** @brief Find where a grid written to a stream has its buffers and ends, by reading its transform, topology and buffers */

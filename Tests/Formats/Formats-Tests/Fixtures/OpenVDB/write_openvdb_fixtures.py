@@ -8,6 +8,8 @@
 #           and a frustum); "tiles", filled over a 128-voxel internal tile, a whole 4096-voxel root tile and a box across nodes;
 #           "half_tiles", a 128-voxel tile and a leaf saved as half floats, whose few tile values Blosc stores raw; and a level-set sphere
 #           of radius 10 with leaves on both sides of its surface
+#   odd     what a NanoVDB grid can't hold as it is: "hot", floats of which two are infinite and one is missing, and a grid whose name is
+#           300 letters long
 # Each JSON holds two readings of its file:
 #   "walk": the file read here by OpenVDB's layout: the header, the file's metadata with each value's type and bytes, and each grid's
 #       descriptor (unique name, type, instance parent and offsets), compression flags and metadata
@@ -213,8 +215,19 @@ def write_trees(folder):
     return path
 
 
+def write_odd(folder):
+    hot = fill(vdb.FloatGrid(0.0), [((0, 0, 0), 1.0), ((0, 0, 1), 3.0), ((0, 1, 0), float('inf')), ((1, 0, 0), float('-inf')), ((1, 1, 1), float('nan'))])
+    hot.name = 'hot'
+    named = fill(vdb.FloatGrid(0.0), [((0, 0, 0), 1.0)])
+    named.name = 'n' * 300
+    path = os.path.join(folder, 'odd.vdb')
+    vdb.write(path, grids=[hot, named])
+    return path
+
+
 if __name__ == '__main__':
     folder = sys.argv[1]
+    write_odd(folder)
     for path in (write_grids(folder), write_trees(folder)):
         with open(os.path.splitext(path)[0] + '.json', 'w') as file:
             json.dump({'walk': walk(path), 'openvdb': read_openvdb(path)}, file, indent=1)

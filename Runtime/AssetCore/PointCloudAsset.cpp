@@ -101,7 +101,8 @@ const CHAR_T* PointCloudAssets::GetTypeName(EPointAttributeType Type)
 
 uint64 PointCloudAssets::GetValuesSize(const FPointAttributeDesc& Desc, int64 NumPoints)
 {
-    return static_cast<uint64>(NumPoints) * static_cast<uint64>(Desc.Stride) * static_cast<uint64>(Desc.Components) * static_cast<uint64>(GetTypeSize(Desc.Type));
+    const uint64 PointSize = static_cast<uint64>(Desc.Stride) * static_cast<uint64>(Desc.Components) * static_cast<uint64>(GetTypeSize(Desc.Type));
+    return PointSize > 0 && static_cast<uint64>(NumPoints) > TNumericLimits<uint64>::Max() / PointSize ? TNumericLimits<uint64>::Max() : static_cast<uint64>(NumPoints) * PointSize;
 }
 
 FPointCloudWriter::FPointCloudWriter() = default;

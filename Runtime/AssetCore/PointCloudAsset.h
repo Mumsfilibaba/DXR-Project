@@ -55,7 +55,7 @@ struct ASSETCORE_API PointCloudAssets
     /** @return Returns the type's name, such as "Float" */
     NODISCARD static const CHAR_T* GetTypeName(EPointAttributeType Type);
 
-    /** @return Returns the bytes an attribute's values take for NumPoints points */
+    /** @return Returns the bytes an attribute's values take for NumPoints points, or the greatest uint64 when they take more than it holds */
     NODISCARD static uint64 GetValuesSize(const FPointAttributeDesc& Desc, int64 NumPoints);
 };
 

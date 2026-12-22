@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/Containers/Map.h"
 #include "Core/Containers/Set.h"
 #include "Core/Containers/UniquePtr.h"
 #include "Core/Memory/Memory.h"
@@ -109,8 +110,16 @@ public:
     }
 
 private:
+    NODISCARD int32 FindKey(const FString& Key) const;
+
+    /** @brief Add a key this doesn't have */
+    void Add(const FString& Key, const FString& Value);
+
     TArray<FString> Keys;
     TArray<FString> Values;
+
+    /** @brief Where each key is, once there are too many to search one by one */
+    TMap<FString, int32> Indices;
 };
 
 // A sample of a time sampling, by its index and its time in seconds
@@ -222,7 +231,6 @@ struct FAlembicProperty
 struct FAlembicObject
 {
     FString          Name;
-    FString          FullName;
     FAlembicMetaData MetaData;
 
     /** @brief Its parent, -1 for the archive's top object, its children, and its top compound property */
@@ -230,8 +238,8 @@ struct FAlembicObject
     TArray<int32> Children;
     int32         Properties = -1;
 
-    /** @brief For an object marked "isInstance", the object its ".instanceSource" names, which it reads in its place; -1 otherwise, or when
-     *  the source can't be found */
+    /** @brief For an object marked "isInstance", the object its ".instanceSource" names, which it reads in its place; -1 otherwise, when
+     *  the source can't be found, and when the source holds the instance */
     int32 InstanceSource = -1;
 
     /** @brief The hashes the writer keeps of its properties and of its children, which only an object one layer has keeps */
@@ -338,8 +346,10 @@ public:
      *  array property is the strongest layer's, and "prune" and "replace" metadata of "1" remove or replace what weaker layers hold */
     bool Open(const TArray<FString>& Filenames, FString& OutError);
 
-    /** @brief An object by its full name, such as "/Cube/CubeShape", a child of an object by name, or a property of a compound by name;
-     *  -1 when there's none */
+    /** @brief An object's full name, such as "/Cube/CubeShape", and "/" for the top one */
+    NODISCARD FString GetFullName(int32 Object) const;
+
+    /** @brief An object by its full name, a child of an object by name, or a property of a compound by name; -1 when there's none */
     NODISCARD int32 FindObject(const FString& FullName) const;
     NODISCARD int32 FindChild(int32 Object, const FString& Name) const;
     NODISCARD int32 FindProperty(int32 Compound, const FString& Name) const;
@@ -474,15 +484,17 @@ public:
     }
 
 private:
+    void AddWarning(FString&& Warning);
     bool ReadLayer(FAlembicLayer& Layer, FString& OutError);
     void MergeLayers();
-    bool ReadObjects(FString& OutError);
-    bool ReadCompound(int32 Compound, const TArray<FAlembicSource>& Sources, FString& OutError);
+    bool ReadObjects(TArray<TSet<uint64>>& InOutVisitedGroups, FString& OutError);
+    bool ReadCompound(int32 Compound, const TArray<FAlembicSource>& Sources, TArray<TSet<uint64>>& InOutVisitedGroups, FString& OutError);
     bool ReadObjectHeaders(const FAlembicSource& Source, TArray<FOgawaChild>& OutGroups, TArray<FAlembicObject>& OutHeaders, FAlembicObject& InOutObject, FString& OutError);
     bool ReadPropertyHeaders(const FAlembicSource& Source, TArray<FOgawaChild>& OutGroups, TArray<FAlembicProperty>& OutHeaders, FString& OutError);
-    bool Visit(const FAlembicSource& Source, FString& OutError);
-    NODISCARD int32 FindInstanceSource(int32 Object, int32 Depth) const;
-    NODISCARD int32 FindInstancePath(const FString& Path, int32 Depth) const;
+    void FindInstances();
+    void CutInstanceCircles();
+    NODISCARD int32 FindInstanceSource(int32 Object, int32 Depth, TArray<int32>& InOutSources) const;
+    NODISCARD int32 FindInstancePath(const FString& Path, int32 Depth, TArray<int32>& InOutSources) const;
     bool FindSampleBlocks(int32 Property, uint32 Sample, FOgawaChild& OutData, FOgawaChild& OutDimensions, FString& OutError) const;
     bool ReadDimensions(int32 Property, const FOgawaChild& Dimensions, uint64 NumValues, TArray<uint64>& OutDimensions, FString& OutError) const;
     NODISCARD FString GetPropertyPath(int32 Property) const;
@@ -494,6 +506,9 @@ private:
     TArray<uint32>               MaxSamples;
     FAlembicMetaData             MetaData;
     int32                        LibraryVersion = 0;
-    TArray<TSet<uint64>>         VisitedGroups;
     TArray<FString>              Warnings;
+    int32                        NumWarnings    = 0;
+
+    /** @brief The children by name of the objects with many */
+    TMap<int32, TMap<FString, int32>> ChildIndices;
 };

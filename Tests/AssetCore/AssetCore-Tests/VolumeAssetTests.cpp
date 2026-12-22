@@ -371,6 +371,25 @@ bool VolumeAsset_Test()
         TEST_EXPECT(Refused.Error != EAssetImportError::None && Refused.Message.Contains(TEXT("Grids isn't a list of grid names")));
     }
 
+    TEST_SECTION(TEXT("What NanoVDB can't hold said of in the import: infinite and missing values under a quantized precision, and the end of a long name"));
+    {
+        const FString Content = Root + TEXT("/Odd/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(MakeSharedPtr<FVolumeAssetFactory>());
+        FAssetImportOptions Options;
+        Options.Settings = FJsonValue::MakeObject();
+        Options.Settings.AddMember(TEXT("Precision"), FJsonValue(TEXT("Fp8")));
+        const FAssetImportResult Quantized = AssetImporter.ImportFile(GetVolumeFixturePath(TEXT("odd.vdb")), TEXT("/Project/Quantized"), Options);
+        const FAssetImportResult Whole     = AssetImporter.ImportFile(GetVolumeFixturePath(TEXT("odd.vdb")), TEXT("/Project/Whole"));
+        const auto               IsCut     = [](const FString& Warning) { return Warning.Contains(TEXT("name is cut to its first 255 bytes")); };
+        TEST_EXPECT(Quantized.Error == EAssetImportError::None && Quantized.Warnings.Size() == 2 && Quantized.Warnings.ContainsWithPredicate(IsCut));
+        TEST_EXPECT(Quantized.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("'hot' has 3 infinite or missing values")); }));
+        TEST_EXPECT(Whole.Error == EAssetImportError::None && Whole.Warnings.Size() == 1 && Whole.Warnings.ContainsWithPredicate(IsCut));
+    }
+
     TEST_SECTION(TEXT("Volumes a USD scene places: each file its fields read imported once as a volume asset beside the model's, and a field with a file per time sample a sequence at the scene's times playing its grid"));
     {
         const FString Stage = Root + TEXT("/Stage");

@@ -20,6 +20,10 @@ static constexpr int32  NurbsSegmentsPerSpan = 8;
 static constexpr double MayaMetersPerUnit    = 0.01;
 static constexpr int32  MaxDepth             = 256;
 
+// What a small file can ask for without holding it: a node for each instance of an instance, and a frame for each sample stored once
+static constexpr int32  MaxNodes             = 1 << 22;
+static constexpr uint32 MaxCacheFrames       = 1u << 20;
+
 static void AddWarningOnce(FImportScene& Scene, const FString& Warning)
 {
     if (!Scene.Warnings.Contains(Warning))
@@ -311,8 +315,6 @@ static void BuildFrame(const FAlembicSurface& Surface, const TArray<int32>& Corn
     }
 }
 
-// A geometry object's surface at a sample, in the source's space: a polygon mesh, a SubD refined or as its cage, or a NURBS patch
-// tessellated, with a slot for each face
 // A surface's vertex colours, of three or four components: its arbitrary parameter Cd, linear as Houdini writes it, or else the first one
 // interpreted as a colour, sRGB-encoded as Blender writes its colour attributes and reads them back, and as Maya's colour sets hold them
 static void ReadColors(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, const TArray<int32>& FaceCounts, const TArray<int32>& FaceIndices,
@@ -353,7 +355,8 @@ static void ReadColors(const FAlembicArchive& Archive, int32 Object, const FAlem
     OutSurface.bEncodedColors = Names[Chosen] != TEXT("Cd");
 }
 
-// A geometry cache's frames leave colours out, as a cache doesn't hold them
+// A geometry object's surface at a sample, in the source's space: a polygon mesh, a SubD refined or as its cage, or a NURBS patch
+// tessellated, with a slot for each face. A geometry cache's frames leave colours out, as a cache doesn't hold them
 static bool ReadSurface(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, const FModelImportOptions& Options, const TArray<int32>& FaceSlots,
                         FAlembicSurface& OutSurface, TArray<FString>& OutWarnings, FString& OutError, bool bWithColors = true)
 {
@@ -562,7 +565,7 @@ public:
         // Named as the import names the mesh's first frame's warnings
         for (const FString& Warning : Warnings)
         {
-            OutWarnings.Add(FString::Printf(TEXT("'%s': %s"), *Archive->GetObjectAt(Object).FullName, *Warning));
+            OutWarnings.Add(FString::Printf(TEXT("'%s': %s"), *Archive->GetFullName(Object), *Warning));
         }
 
         if (!bRead)
@@ -687,9 +690,14 @@ private:
     // differ for an instance
     void ConvertObject(int32 Object, int32 Source, int32 Parent, int32 Depth)
     {
+        if (bFull)
+        {
+            return;
+        }
+
         if (Depth > MaxDepth)
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' nests deeper than %d objects, as instances of their own ancestors do, so what's below is left out"), *Archive->GetObjectAt(Object).FullName, MaxDepth));
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' nests deeper than %d objects, as instances of their own ancestors do, so what's below is left out"), *Archive->GetFullName(Object), MaxDepth));
             return;
         }
 
@@ -707,6 +715,13 @@ private:
         }
 
         const int32 NodeIndex = Scene.Nodes.Size();
+        if (NodeIndex >= MaxNodes)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' places more than %d objects, its instances' own among them, so the rest are left out"), *Filename, MaxNodes));
+            bFull = true;
+            return;
+        }
+
         FImportNode& Node = Scene.Nodes.Emplace();
         Node.Name   = Archive->GetObjectAt(Object).Name;
         Node.Parent = Parent;
@@ -728,12 +743,12 @@ private:
 
                     if (!Xform.bInherits)
                     {
-                        AddWarningOnce(Scene, FString::Printf(TEXT("'%s' doesn't inherit its parent's transform, which the import keeps it under anyway"), *Archive->GetObjectAt(Object).FullName));
+                        AddWarningOnce(Scene, FString::Printf(TEXT("'%s' doesn't inherit its parent's transform, which the import keeps it under anyway"), *Archive->GetFullName(Object)));
                     }
                 }
                 else
                 {
-                    AddWarningOnce(Scene, FString::Printf(TEXT("'%s''s transform can't be read, so it's left in place: %s"), *Archive->GetObjectAt(Object).FullName, *Error));
+                    AddWarningOnce(Scene, FString::Printf(TEXT("'%s''s transform can't be read, so it's left in place: %s"), *Archive->GetFullName(Object), *Error));
                 }
 
                 break;
@@ -766,7 +781,7 @@ private:
                 }
                 else
                 {
-                    AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is a camera that can't be read, so it's left out: %s"), *Archive->GetObjectAt(Object).FullName, *Error));
+                    AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is a camera that can't be read, so it's left out: %s"), *Archive->GetFullName(Object), *Error));
                 }
 
                 break;
@@ -799,7 +814,7 @@ private:
         }
 
         // A mesh left out isn't read, its node keeping the materials its slots would take, read quietly
-        const FString& Path = Archive->GetObjectAt(Object).FullName;
+        const FString   Path = Archive->GetFullName(Object);
         TArray<int32>   FaceSlots;
         TArray<FString> SlotNames;
         TArray<int32>   SlotObjects;
@@ -871,8 +886,16 @@ private:
 
         const FAlembicProperty&     Property = Archive->GetProperty(Points);
         const FAlembicTimeSampling& Sampling = Archive->GetTimeSampling(Property.TimeSampling);
+        const uint32                First    = Sampling.GetFloorSample(StartTime, Property.NumSamples).Index;
+        const uint32                Last     = Sampling.GetCeilSample(EndTime, Property.NumSamples).Index;
+        if (Last - First >= MaxCacheFrames)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has %u samples of its points, more than the %u frames a geometry cache is imported with, so it's imported as its first frame"), *Path, Property.NumSamples, MaxCacheFrames));
+            return;
+        }
+
         TArray<double> Times;
-        for (uint32 Sample = 0; Sample < Property.NumSamples; ++Sample)
+        for (uint32 Sample = First; Sample <= Last; ++Sample)
         {
             const double Time = Sampling.GetSampleTime(Sample);
             if (Time >= StartTime - FAlembicTimeSampling::TimeTolerance && Time <= EndTime + FAlembicTimeSampling::TimeTolerance)
@@ -956,7 +979,7 @@ private:
         const bool bFaceSetsRead = AlembicSchemas::ReadFaceSets(*Archive, Object, Selector, FaceSets, Error);
         if (!bFaceSetsRead)
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s''s face sets can't be read, so its faces share one material slot: %s"), *Archive->GetObjectAt(Object).FullName, *Error));
+            AddWarningOnce(Scene, FString::Printf(TEXT("'%s''s face sets can't be read, so its faces share one material slot: %s"), *Archive->GetFullName(Object), *Error));
         }
 
         if (!bFaceSetsRead || FaceSets.IsEmpty() || NumFaces == 0)
@@ -1213,6 +1236,7 @@ private:
     int32                       NumLights = 0;
     int32                       NumHidden = 0;
     int32                       NumCaches = 0;
+    bool                        bFull     = false;
 };
 
 bool FAlembicImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError)

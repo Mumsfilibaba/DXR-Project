@@ -242,6 +242,19 @@ bool Blosc_Test()
         Chunk[24] = static_cast<uint8>(Chunk[24] - 1);
         TEST_EXPECT(Refuses(Chunk, Data.Size(), TEXT("doesn't decode")));
         TEST_EXPECT(Refuses({ 2, 1 }, Data.Size(), TEXT("too short")));
+
+        // A chunk said to be smaller than its own header, and one whose blocks are far larger than what it holds
+        for (int32 ChunkSize : { 0, 15 })
+        {
+            Chunk = Good;
+            Memory::Memzero(Chunk.Data() + 12, 4);
+            Chunk[12] = static_cast<uint8>(ChunkSize);
+            TEST_EXPECT(Refuses(Chunk, Data.Size(), TEXT("is of another size")));
+        }
+
+        Chunk = Good;
+        Chunk[11] = 0x7F;
+        TEST_EXPECT(Refuses(Chunk, Data.Size(), TEXT("has blocks of 2130706944")));
     }
 
     TEST_END();

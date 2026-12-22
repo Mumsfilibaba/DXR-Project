@@ -9,6 +9,7 @@
 #include <Core/Filesystem/File.h>
 #include <Core/Json/Json.h>
 #include <Core/Memory/Memory.h>
+#include <Core/Misc/CRC.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 
@@ -271,6 +272,31 @@ bool PointCloudAsset_Test()
         TEST_EXPECT(WritePointBytes(Root + TEXT("/magic.dxpc"), Damaged) && WritePointAsset(Root + TEXT("/magic.dxpc"), Root + TEXT("/magic.dxrasset"), EAssetType::PointCloud, Error));
         TEST_EXPECT(!MagicReader.OpenAsset(Root + TEXT("/magic.dxrasset"), Error) && Error.Contains(TEXT("DXPC")));
 
+        // A point count no buffer holds: the bytes its values take don't wrap round to the few there are, written or read
+        FPointAttributeDesc Wide = P;
+        Wide.Components = 16;
+        Wide.Type       = EPointAttributeType::Double;
+        TEST_EXPECT(PointCloudAssets::GetValuesSize(P, 3) == 36 && PointCloudAssets::GetValuesSize(Wide, 1ll << 57) == ~0ull && PointCloudAssets::GetValuesSize(Wide, (1ll << 57) - 1) == ~0ull - 127);
+        FPointCloudDesc Endless;
+        Endless.Name      = TEXT("endless");
+        Endless.NumPoints = 1ll << 62;
+        FPointCloudWriter EndlessWriter;
+        TEST_EXPECT(EndlessWriter.Begin(Root + TEXT("/endless.dxpc"), Error) && EndlessWriter.AddCloud(Endless, Error) && !EndlessWriter.AddAttribute(P, nullptr, 0, Error));
+
+        FPointCloudWriter NoneWriter;
+        FPointCloudReader NoneReader;
+        TEST_EXPECT(NoneWriter.Begin(Root + TEXT("/none.dxpc"), Error) && NoneWriter.AddCloud(Empty, Error) && NoneWriter.AddAttribute(P, nullptr, 0, Error) && NoneWriter.End(Error));
+        TEST_EXPECT(ReadPointBytes(Root + TEXT("/none.dxpc"), Damaged) && WritePointAsset(Root + TEXT("/none.dxpc"), Root + TEXT("/none.dxrasset"), EAssetType::PointCloud, Error) && NoneReader.OpenAsset(Root + TEXT("/none.dxrasset"), Error));
+
+        // The table right after the header, the point count first in it, under the CRC of the header without one and the table
+        TEST_EXPECT(Damaged.Size() > 72 && Damaged[16] == 32);
+        Damaged[32 + 7] = 0x40;
+        Memory::Memzero(Damaged.Data() + 12, 4);
+        const uint32 CRC = CRC32::Generate(Damaged.Data(), static_cast<uint64>(Damaged.Size()));
+        Memory::Memcpy(Damaged.Data() + 12, &CRC, sizeof(CRC));
+        TEST_EXPECT(WritePointBytes(Root + TEXT("/none.dxpc"), Damaged) && WritePointAsset(Root + TEXT("/none.dxpc"), Root + TEXT("/points.dxrasset"), EAssetType::PointCloud, Error));
+        TEST_EXPECT(!NoneReader.OpenAsset(Root + TEXT("/points.dxrasset"), Error) && Error.Contains(TEXT("of a type or size its points don't take")));
+
         FPointCloudReader TypeReader;
         TEST_EXPECT(WritePointAsset(Payload, Root + TEXT("/volume.dxrasset"), EAssetType::Volume, Error) && !TypeReader.OpenAsset(Root + TEXT("/volume.dxrasset"), Error) && Error.Contains(TEXT("isn't a point cloud asset")));
     }
@@ -426,6 +452,38 @@ bool PointCloudAsset_Test()
         FPointCloudReader Reader;
         FString           Error;
         TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Codec/codec.dxrasset"), Error) && Reader.GetClouds().Size() == 2 && Reader.GetClouds()[0].Name == TEXT("mixed"));
+    }
+
+    TEST_SECTION(TEXT("Damaged point grids: a P of no constant stride leaves its grid out, attributes of none, 2^30 or 2^31 values a point left out by themselves, and groups taking their own leaf's points alone, from an array it has"));
+    {
+        const FString Content = Root + TEXT("/Odd/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(MakeSharedPtr<FVolumeAssetFactory>());
+        const FAssetImportResult Result = AssetImporter.ImportFile(GetPointFixturePath(TEXT("points_damaged.vdb")), TEXT("/Project/Odd"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None && Result.Warnings.Size() == 6);
+        for (const CHAR_T* Expected : { TEXT("'loose' is left out: its P isn't one position a point"), TEXT("'wide''s attribute 'weight' is left out: it has 2147483648 values per point"),
+                                        TEXT("'wide''s attribute 'none' is left out: it has 0 values per point"), TEXT("'wide''s attribute 'broad' is left out: its 17179869184 bytes are more"),
+                                        TEXT("'wide''s group 'far' is in an array some leaves don't have") })
+        {
+            TEST_EXPECT(Result.Warnings.ContainsWithPredicate([Expected](const FString& Warning) { return Warning.Contains(Expected); }));
+        }
+
+        FPointCloudReader Reader;
+        FString           Error;
+        TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Odd/points_damaged.dxrasset"), Error) && Reader.GetClouds().Size() == 1);
+        if (Reader.GetClouds().Size() == 1)
+        {
+            const FPointCloudDesc& Wide = Reader.GetClouds()[0];
+            TArray<uint8>          Positions;
+            TArray<uint8>          Near;
+            TArray<uint8>          Far;
+            TEST_EXPECT(Wide.Name == TEXT("wide") && Wide.NumPoints == 4 && Wide.Attributes.Size() == 3 && Wide.Attributes[1].Name == TEXT("near") && Wide.Attributes[2].Name == TEXT("far"));
+            TEST_EXPECT(Reader.ReadAttribute(0, 0, Positions, Error) && Positions == MakePointBytes<float>({ 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 8.0f, 0.0f, 0.0f, 8.0f, 0.0f, 0.0f }));
+            TEST_EXPECT(Reader.ReadAttribute(0, 1, Near, Error) && Near == TArray<uint8>({ 1, 0, 0, 0 }) && Reader.ReadAttribute(0, 2, Far, Error) && Far == TArray<uint8>({ 0, 0, 0, 0 }));
+        }
     }
 
     File::DeleteDirectoryTree(Root);

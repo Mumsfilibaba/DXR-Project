@@ -3,6 +3,7 @@
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
+#include "Core/Templates/Bits.h"
 #include "FormatNanoVDB/NanoVDBWriter.h"
 
 #include <cmath>
@@ -19,6 +20,7 @@ static constexpr uint64 TreeHeaderSize   = 64;
 static constexpr int32  MaxGridName      = 255;
 static constexpr int32  UpperValues      = 32768;
 static constexpr int32  LowerValues      = 4096;
+static constexpr int32  UpperLog2        = 12;
 static constexpr int32  LeafValues       = 512;
 static constexpr uint32 FlagHasBBox      = 1u << 1;
 static constexpr uint32 FlagHasMinMax    = 1u << 2;
@@ -288,16 +290,9 @@ static double GetWrittenScalar(uint32 GridType, const uint8* Value)
 
 // Running statistics as NanoVDB's tools::Stats keeps them: the extreme values by their scalar (a vector's squared length), and the mean and
 // the sum of squared differences of the scalars, a tile counting as many values as the node below it has
-struct FNanoVDBStats
+class FNanoVDBStats
 {
-    uint64        Count = 0;
-    double        Mean  = 0.0;
-    double        Aux   = 0.0;
-    double        MinScalar = std::numeric_limits<double>::max();
-    double        MaxScalar = std::numeric_limits<double>::lowest();
-    TArray<uint8> MinValue;
-    TArray<uint8> MaxValue;
-
+public:
     void Add(uint32 GridType, const uint8* Value, int32 Bytes, uint64 Weight)
     {
         const double Scalar = GetWrittenScalar(GridType, Value);
@@ -350,19 +345,41 @@ struct FNanoVDBStats
     {
         return Count < 2 ? 0.0 : std::sqrt(Aux / static_cast<double>(Count));
     }
+
+    FORCEINLINE uint64 GetCount() const
+    {
+        return Count;
+    }
+
+    FORCEINLINE double GetMean() const
+    {
+        return Mean;
+    }
+
+    FORCEINLINE const TArray<uint8>& GetMinValue() const
+    {
+        return MinValue;
+    }
+
+    FORCEINLINE const TArray<uint8>& GetMaxValue() const
+    {
+        return MaxValue;
+    }
+
+private:
+    uint64        Count     = 0;
+    double        Mean      = 0.0;
+    double        Aux       = 0.0;
+    double        MinScalar = std::numeric_limits<double>::max();
+    double        MaxScalar = std::numeric_limits<double>::lowest();
+    TArray<uint8> MinValue;
+    TArray<uint8> MaxValue;
 };
 
 // The box of active voxels below a node, inclusive and empty while min exceeds max
-struct FNanoVDBBox
+class FNanoVDBBox
 {
-    int32 Min[3] = { std::numeric_limits<int32>::max(), std::numeric_limits<int32>::max(), std::numeric_limits<int32>::max() };
-    int32 Max[3] = { std::numeric_limits<int32>::min(), std::numeric_limits<int32>::min(), std::numeric_limits<int32>::min() };
-
-    bool IsEmpty() const
-    {
-        return Min[0] > Max[0];
-    }
-
+public:
     void Add(const int32 (&First)[3], int32 Width)
     {
         for (int32 Axis = 0; Axis < 3; ++Axis)
@@ -380,6 +397,25 @@ struct FNanoVDBBox
             Add(Other.Max, 1);
         }
     }
+
+    FORCEINLINE bool IsEmpty() const
+    {
+        return Min[0] > Max[0];
+    }
+
+    FORCEINLINE const int32 (&GetMin() const)[3]
+    {
+        return Min;
+    }
+
+    FORCEINLINE const int32 (&GetMax() const)[3]
+    {
+        return Max;
+    }
+
+private:
+    int32 Min[3] = { std::numeric_limits<int32>::max(), std::numeric_limits<int32>::max(), std::numeric_limits<int32>::max() };
+    int32 Max[3] = { std::numeric_limits<int32>::min(), std::numeric_limits<int32>::min(), std::numeric_limits<int32>::min() };
 };
 
 template<typename ValueType>
@@ -388,31 +424,66 @@ static void Put(TArray64<uint8>& Buffer, uint64 Offset, const ValueType& Value)
     Memory::Memcpy(Buffer.Data() + Offset, &Value, sizeof(ValueType));
 }
 
-static bool IsBitOn(const TArray<uint64>& Words, int32 Bit)
-{
-    return (Words[Bit >> 6] >> (Bit & 63) & 1) != 0;
-}
-
 // A node's statistics in the grid type's place for them: extremes as values, mean and deviation as floats, or doubles for int64
 static void PutStats(TArray64<uint8>& Buffer, uint64 Node, uint32 GridType, const FNanoVDBStats& Stats, uint32 MinOffset, uint32 MaxOffset, uint32 AverageOffset, uint32 DeviationOffset)
 {
-    if (!HasStats(GridType) || Stats.Count == 0)
+    if (!HasStats(GridType) || Stats.GetCount() == 0)
     {
         return;
     }
 
-    Memory::Memcpy(Buffer.Data() + Node + MinOffset, Stats.MinValue.Data(), static_cast<uint64>(Stats.MinValue.Size()));
-    Memory::Memcpy(Buffer.Data() + Node + MaxOffset, Stats.MaxValue.Data(), static_cast<uint64>(Stats.MaxValue.Size()));
+    Memory::Memcpy(Buffer.Data() + Node + MinOffset, Stats.GetMinValue().Data(), static_cast<uint64>(Stats.GetMinValue().Size()));
+    Memory::Memcpy(Buffer.Data() + Node + MaxOffset, Stats.GetMaxValue().Data(), static_cast<uint64>(Stats.GetMaxValue().Size()));
     if (GridType == NanoVDB::TypeInt64)
     {
-        Put(Buffer, Node + AverageOffset, Stats.Mean);
+        Put(Buffer, Node + AverageOffset, Stats.GetMean());
         Put(Buffer, Node + DeviationOffset, Stats.GetDeviation());
     }
     else
     {
-        Put(Buffer, Node + AverageOffset, static_cast<float>(Stats.Mean));
+        Put(Buffer, Node + AverageOffset, static_cast<float>(Stats.GetMean()));
         Put(Buffer, Node + DeviationOffset, static_cast<float>(Stats.GetDeviation()));
     }
+}
+
+// A leaf's values as floats for quantizing and their range, which only finite ones no larger than half of a float's range count for, so that
+// the range fits a float; the others, whose count is returned, are brought to the nearest end of it, and what isn't a number to the lower
+static int32 GetLeafFloats(const FOpenVDBTree& Tree, const FSourceValueLayout& SourceLayout, const FOpenVDBNode& Leaf, TArray<float>& OutValues, float& OutMinimum, float& OutMaximum)
+{
+    static constexpr float Largest = std::numeric_limits<float>::max() * 0.5f;
+    const auto IsKept = [](float Value) { return std::isfinite(Value) && std::fabs(Value) <= Largest; };
+    OutValues.Resize(LeafValues);
+    OutMinimum = Largest;
+    OutMaximum = -Largest;
+    int32 NumKept = 0;
+    for (int32 Index = 0; Index < LeafValues; ++Index)
+    {
+        double Components[3] = {};
+        GetComponents(SourceLayout, Leaf.Values.Data() + Index * Tree.ValueSize, Components);
+        OutValues[Index] = static_cast<float>(Components[0]);
+        if (IsKept(OutValues[Index]))
+        {
+            OutMinimum = Math::Min(OutMinimum, OutValues[Index]);
+            OutMaximum = Math::Max(OutMaximum, OutValues[Index]);
+            ++NumKept;
+        }
+    }
+
+    if (NumKept == 0)
+    {
+        OutMinimum = 0.0f;
+        OutMaximum = 0.0f;
+    }
+
+    for (int32 Index = 0; NumKept < LeafValues && Index < LeafValues; ++Index)
+    {
+        if (!IsKept(OutValues[Index]))
+        {
+            OutValues[Index] = !Math::IsNaN(OutValues[Index]) && OutValues[Index] > 0.0f ? OutMaximum : OutMinimum;
+        }
+    }
+
+    return LeafValues - NumKept;
 }
 
 static uint64 GetRootKey(const int32 (&Origin)[3])
@@ -449,7 +520,7 @@ uint32 NanoVDB::GetGridType(const FString& ValueType, const FNanoVDBOptions& Opt
 }
 
 bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOpenVDBTransform& Transform, const FOpenVDBTree& Tree, const FNanoVDBOptions& Options,
-                        TArray64<uint8>& OutBuffer, FString& OutError)
+                        TArray64<uint8>& OutBuffer, FString& OutError, TArray<FString>* OutWarnings)
 {
     TRACE_SCOPE(TEXT("NanoVDB: write grid"));
     OutBuffer.Clear();
@@ -545,24 +616,17 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
     const uint64 UpperOffset = RootOffset + Layout.RootSize + static_cast<uint64>(Entries.Size()) * Layout.RootTileSize;
     const uint64 LowerOffset = UpperOffset + static_cast<uint64>(Uppers.Size()) * Layout.UpperSize;
     const uint64 LeafOffset  = LowerOffset + static_cast<uint64>(Lowers.Size()) * Layout.LowerSize;
-    uint64       End         = LeafOffset;
+    uint64        End        = LeafOffset;
+    int64         NumClamped = 0;
     TArray<float> Values;
-    Values.Resize(LeafValues);
     for (int32 Leaf : Leaves)
     {
         LeafOffsets.Add(End);
         if (IsQuantized(GridType))
         {
-            float Minimum = std::numeric_limits<float>::max();
-            float Maximum = -Minimum;
-            for (int32 Index = 0; Index < LeafValues; ++Index)
-            {
-                double Components[3] = {};
-                GetComponents(SourceLayout, Tree.Nodes[Leaf].Values.Data() + Index * Tree.ValueSize, Components);
-                Values[Index] = static_cast<float>(Components[0]);
-                Minimum = Math::Min(Minimum, Values[Index]);
-                Maximum = Math::Max(Maximum, Values[Index]);
-            }
+            float Minimum = 0.0f;
+            float Maximum = 0.0f;
+            NumClamped += GetLeafFloats(Tree, SourceLayout, Tree.Nodes[Leaf], Values, Minimum, Maximum);
 
             // FpN takes the fewest bits that keep every value within the tolerance, as NanoVDB's AbsDiff oracle chooses them
             uint8 LogBits = GridType == TypeFp4 ? 2 : GridType == TypeFp8 ? 3 : GridType == TypeFp16 ? 4 : 0;
@@ -598,6 +662,11 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
         }
     }
 
+    if (NumClamped > 0 && OutWarnings)
+    {
+        OutWarnings->Add(FString::Printf(TEXT("'%s' has %lld infinite or missing values, which quantized leaves can't hold, so they take the ends of their leaves' ranges"), *Name, NumClamped));
+    }
+
     OutBuffer.Resize(static_cast<int64>(End));
     Memory::Memzero(OutBuffer.Data(), End);
 
@@ -616,8 +685,11 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
         float Quantum = 0.0f;
         if (IsQuantized(GridType))
         {
-            const uint32 Bits = 1u << LeafBits[Index];
-            const uint32 Mask = (1u << Bits) - 1u;
+            const uint32 Bits    = 1u << LeafBits[Index];
+            const uint32 Mask    = (1u << Bits) - 1u;
+            float        Minimum = 0.0f;
+            float        Maximum = 0.0f;
+            GetLeafFloats(Tree, SourceLayout, Node, Values, Minimum, Maximum);
             Quantum = (LeafMaximum[Index] - LeafMinimum[Index]) / static_cast<float>(Mask);
             Put(OutBuffer, Offset + 80, LeafMinimum[Index]);
             Put(OutBuffer, Offset + 84, Quantum);
@@ -626,15 +698,13 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
             const float  Encode   = Quantum > 0.0f ? static_cast<float>(Mask) / (LeafMaximum[Index] - LeafMinimum[Index]) : 0.0f;
             for (int32 Value = 0; Value < LeafValues; ++Value)
             {
-                double Components[3] = {};
-                GetComponents(SourceLayout, Node.Values.Data() + Value * Tree.ValueSize, Components);
-                const float  Exact = static_cast<float>(Components[0]);
+                const float  Exact = Values[Value];
                 const uint32 Code  = Bits == 16 ? static_cast<uint32>(Encode16 * (Exact - LeafMinimum[Index]) + 0.5) : static_cast<uint32>(Encode * (Exact - LeafMinimum[Index]) + 0.5f);
                 const uint64 Bit   = static_cast<uint64>(Value) * Bits;
-                OutBuffer[static_cast<int32>(Offset + 96 + (Bit >> 3))] |= static_cast<uint8>((Code & Mask) << (Bit & 7));
+                OutBuffer[static_cast<int64>(Offset + 96 + (Bit >> 3))] |= static_cast<uint8>((Code & Mask) << (Bit & 7));
                 if (Bits == 16)
                 {
-                    OutBuffer[static_cast<int32>(Offset + 96 + (Bit >> 3) + 1)] = static_cast<uint8>((Code & Mask) >> 8);
+                    OutBuffer[static_cast<int64>(Offset + 96 + (Bit >> 3) + 1)] = static_cast<uint8>((Code & Mask) >> 8);
                 }
             }
         }
@@ -647,7 +717,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
                 ConvertValue(Tree, SourceLayout, Source, GridType, Converted.Data());
                 if (GridType == TypeBoolean && Converted[0] != 0)
                 {
-                    OutBuffer[static_cast<int32>(Offset + Layout.LeafTable + (Value >> 3))] |= static_cast<uint8>(1u << (Value & 7));
+                    OutBuffer[static_cast<int64>(Offset + Layout.LeafTable + (Value >> 3))] |= static_cast<uint8>(1u << (Value & 7));
                 }
             }
             else if (IsQuantized(GridType))
@@ -655,8 +725,8 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
                 // Statistics come from the values as they decode, as NanoVDB's GridStats reads them from the quantized leaf
                 const uint32 Bits = 1u << LeafBits[Index];
                 const uint64 Bit  = static_cast<uint64>(Value) * Bits;
-                uint32 Code = OutBuffer[static_cast<int32>(Offset + 96 + (Bit >> 3))] >> (Bit & 7);
-                Code = Bits == 16 ? Code | static_cast<uint32>(OutBuffer[static_cast<int32>(Offset + 96 + (Bit >> 3) + 1)]) << 8 : Code;
+                uint32 Code = OutBuffer[static_cast<int64>(Offset + 96 + (Bit >> 3))] >> (Bit & 7);
+                Code = Bits == 16 ? Code | static_cast<uint32>(OutBuffer[static_cast<int64>(Offset + 96 + (Bit >> 3) + 1)]) << 8 : Code;
                 const float Decoded = static_cast<float>(Code & ((1u << Bits) - 1u)) * Quantum + LeafMinimum[Index];
                 Memory::Memcpy(Converted.Data(), &Decoded, sizeof(Decoded));
             }
@@ -666,7 +736,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
                 Memory::Memcpy(OutBuffer.Data() + Offset + Layout.LeafTable + static_cast<uint64>(Value) * ValueBytes, Converted.Data(), static_cast<uint64>(ValueBytes));
             }
 
-            if (IsBitOn(Node.ValueMask, Value))
+            if (OpenVDB::IsBitOn(Node.ValueMask, Value))
             {
                 const int32 Voxel[3] = { Node.Origin[0] + (Value >> 6), Node.Origin[1] + ((Value >> 3) & 7), Node.Origin[2] + (Value & 7) };
                 Box.Add(Voxel, 1);
@@ -677,28 +747,27 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
             }
         }
 
-        const int32 BoxMin[3] = { Box.IsEmpty() ? Node.Origin[0] : Box.Min[0], Box.IsEmpty() ? Node.Origin[1] : Box.Min[1], Box.IsEmpty() ? Node.Origin[2] : Box.Min[2] };
-        Memory::Memcpy(OutBuffer.Data() + Offset, BoxMin, sizeof(BoxMin));
+        Memory::Memcpy(OutBuffer.Data() + Offset, Box.IsEmpty() ? Node.Origin : Box.GetMin(), sizeof(Node.Origin));
         for (int32 Axis = 0; Axis < 3 && !Box.IsEmpty(); ++Axis)
         {
-            OutBuffer[static_cast<int32>(Offset + 12 + Axis)] = static_cast<uint8>(Box.Max[Axis] - Box.Min[Axis]);
+            OutBuffer[static_cast<int64>(Offset + 12 + Axis)] = static_cast<uint8>(Box.GetMax()[Axis] - Box.GetMin()[Axis]);
         }
 
         uint8 Flags = Box.IsEmpty() ? 0 : 2;
         Flags |= GridType == TypeFpN ? static_cast<uint8>(LeafBits[Index] << 5) : 0;
-        OutBuffer[static_cast<int32>(Offset + 15)] = Flags;
-        if (IsQuantized(GridType) && Stats.Count > 0)
+        OutBuffer[static_cast<int64>(Offset + 15)] = Flags;
+        if (IsQuantized(GridType) && Stats.GetCount() > 0)
         {
             // A quantized leaf's statistics are themselves quantized against its minimum and quantum, rounded to the nearest step
             const float Minimum  = LeafMinimum[Index];
             const auto  Quantize = [Quantum, Minimum](double Value, bool bDeviation) { return Quantum > 0.0f ? static_cast<uint16>((static_cast<float>(Value) - (bDeviation ? 0.0f : Minimum)) / Quantum + 0.5f) : static_cast<uint16>(0); };
             float MinValue = 0.0f;
             float MaxValue = 0.0f;
-            Memory::Memcpy(&MinValue, Stats.MinValue.Data(), sizeof(MinValue));
-            Memory::Memcpy(&MaxValue, Stats.MaxValue.Data(), sizeof(MaxValue));
+            Memory::Memcpy(&MinValue, Stats.GetMinValue().Data(), sizeof(MinValue));
+            Memory::Memcpy(&MaxValue, Stats.GetMaxValue().Data(), sizeof(MaxValue));
             Put(OutBuffer, Offset + 88, Quantize(MinValue, false));
             Put(OutBuffer, Offset + 90, Quantize(MaxValue, false));
-            Put(OutBuffer, Offset + 92, Quantize(Stats.Mean, false));
+            Put(OutBuffer, Offset + 92, Quantize(Stats.GetMean(), false));
             Put(OutBuffer, Offset + 94, Quantize(Stats.GetDeviation(), true));
         }
         else
@@ -715,7 +784,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
     TArray<FNanoVDBBox>   UpperBoxes;
     const auto WriteInternal = [&](const FOpenVDBNode& Node, uint64 Offset, int32 NumValues, int32 Log2Dim, int32 ChildLog2, uint32 MinOffset, uint32 TableOffset,
                                    const TArray<uint64>& ChildOffsets, const TArray<FNanoVDBStats>& ChildStats, const TArray<FNanoVDBBox>& ChildBoxes, int32 FirstChild,
-                                   int32 ChildValues, FNanoVDBStats& OutStats, FNanoVDBBox& OutBox)
+                                   FNanoVDBStats& OutStats, FNanoVDBBox& OutBox)
     {
         const uint64 MaskBytes = static_cast<uint64>(NumValues) / 8;
         Memory::Memcpy(OutBuffer.Data() + Offset + 32, Node.ValueMask.Data(), MaskBytes);
@@ -725,7 +794,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
         for (int32 Bit = 0; Bit < NumValues; ++Bit)
         {
             const uint64 Slot = Offset + TableOffset + static_cast<uint64>(Bit) * Layout.TableStride;
-            if (IsBitOn(Node.ChildMask, Bit))
+            if (OpenVDB::IsBitOn(Node.ChildMask, Bit))
             {
                 const int32 ChildIndex = FirstChild + Child++;
                 Put(OutBuffer, Slot, static_cast<int64>(ChildOffsets[ChildIndex] - Offset));
@@ -736,20 +805,20 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
 
             ConvertValue(Tree, SourceLayout, Node.Values.Data() + static_cast<int64>(Bit) * Tree.ValueSize, GridType, Converted.Data());
             Memory::Memcpy(OutBuffer.Data() + Slot, Converted.Data(), static_cast<uint64>(ValueBytes));
-            if (IsBitOn(Node.ValueMask, Bit))
+            if (OpenVDB::IsBitOn(Node.ValueMask, Bit))
             {
                 const int32 First[3] = { Node.Origin[0] + (((Bit >> (2 * Log2Dim)) & Mask) << ChildLog2), Node.Origin[1] + (((Bit >> Log2Dim) & Mask) << ChildLog2),
                                          Node.Origin[2] + ((Bit & Mask) << ChildLog2) };
                 OutBox.Add(First, 1 << ChildLog2);
                 if (HasStats(GridType))
                 {
-                    OutStats.Add(GridType, Converted.Data(), ValueBytes, static_cast<uint64>(ChildValues));
+                    OutStats.Add(GridType, Converted.Data(), ValueBytes, 1ull << (3 * ChildLog2));
                 }
             }
         }
 
-        Memory::Memcpy(OutBuffer.Data() + Offset, OutBox.Min, sizeof(OutBox.Min));
-        Memory::Memcpy(OutBuffer.Data() + Offset + 12, OutBox.Max, sizeof(OutBox.Max));
+        Memory::Memcpy(OutBuffer.Data() + Offset, OutBox.GetMin(), sizeof(OutBox.GetMin()));
+        Memory::Memcpy(OutBuffer.Data() + Offset + 12, OutBox.GetMax(), sizeof(OutBox.GetMax()));
         Put(OutBuffer, Offset + 24, static_cast<uint64>(OutBox.IsEmpty() ? 1 : 2));
         PutStats(OutBuffer, Offset, GridType, OutStats, MinOffset, MinOffset + (Layout.UpperMax - Layout.UpperMin), MinOffset + (Layout.UpperAverage - Layout.UpperMin),
                  MinOffset + (Layout.UpperDeviation - Layout.UpperMin));
@@ -765,7 +834,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
     for (int32 Index = 0; Index < Lowers.Size(); ++Index)
     {
         const FOpenVDBNode& Node = Tree.Nodes[Lowers[Index]];
-        WriteInternal(Node, LowerOffsets[Index], LowerValues, 4, 3, Layout.LowerMin, Layout.LowerTable, LeafOffsets, LeafStats, LeafBoxes, FirstLeaf, LeafValues,
+        WriteInternal(Node, LowerOffsets[Index], LowerValues, 4, 3, Layout.LowerMin, Layout.LowerTable, LeafOffsets, LeafStats, LeafBoxes, FirstLeaf,
                       LowerStats.Emplace(), LowerBoxes.Emplace());
         FirstLeaf += Node.Children.Size();
     }
@@ -775,7 +844,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
     {
         const FOpenVDBNode& Node = Tree.Nodes[Uppers[Index]];
         WriteInternal(Node, UpperOffset + static_cast<uint64>(Index) * Layout.UpperSize, UpperValues, 5, 7, Layout.UpperMin, Layout.UpperTable, LowerOffsets, LowerStats,
-                      LowerBoxes, FirstLower, LowerValues, UpperStats.Emplace(), UpperBoxes.Emplace());
+                      LowerBoxes, FirstLower, UpperStats.Emplace(), UpperBoxes.Emplace());
         FirstLower += Node.Children.Size();
     }
 
@@ -805,17 +874,17 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
         if (Source.bActive)
         {
             ++ActiveRootTiles;
-            RootBox.Add(Source.Origin, 4096);
+            RootBox.Add(Source.Origin, 1 << UpperLog2);
             if (HasStats(GridType))
             {
-                RootStats.Add(GridType, Converted.Data(), ValueBytes, static_cast<uint64>(UpperValues));
+                RootStats.Add(GridType, Converted.Data(), ValueBytes, 1ull << (3 * UpperLog2));
             }
         }
     }
 
     ConvertValue(Tree, SourceLayout, Tree.Background.Data(), GridType, Converted.Data());
-    Memory::Memcpy(OutBuffer.Data() + RootOffset, RootBox.Min, sizeof(RootBox.Min));
-    Memory::Memcpy(OutBuffer.Data() + RootOffset + 12, RootBox.Max, sizeof(RootBox.Max));
+    Memory::Memcpy(OutBuffer.Data() + RootOffset, RootBox.GetMin(), sizeof(RootBox.GetMin()));
+    Memory::Memcpy(OutBuffer.Data() + RootOffset + 12, RootBox.GetMax(), sizeof(RootBox.GetMax()));
     Put(OutBuffer, RootOffset + 24, static_cast<uint32>(Entries.Size()));
     Memory::Memcpy(OutBuffer.Data() + RootOffset + Layout.RootBackground, Converted.Data(), static_cast<uint64>(ValueBytes));
     if (Entries.IsEmpty() && HasStats(GridType))
@@ -845,10 +914,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
     {
         for (uint64 Word : Tree.Nodes[Leaf].ValueMask)
         {
-            for (; Word != 0; Word &= Word - 1)
-            {
-                ++VoxelCount;
-            }
+            VoxelCount += Bits::CountAssignedBits(Word);
         }
     }
 
@@ -858,7 +924,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
         {
             for (int32 Bit = 0; Bit < (Level == 0 ? LowerValues : UpperValues); ++Bit)
             {
-                TileCounts[Level] += IsBitOn(Tree.Nodes[Node].ValueMask, Bit) && !IsBitOn(Tree.Nodes[Node].ChildMask, Bit) ? 1 : 0;
+                TileCounts[Level] += OpenVDB::IsBitOn(Tree.Nodes[Node].ValueMask, Bit) && !OpenVDB::IsBitOn(Tree.Nodes[Node].ChildMask, Bit) ? 1 : 0;
             }
         }
     }
@@ -918,8 +984,8 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
     double WorldMax[3] = { -std::numeric_limits<double>::max(), -std::numeric_limits<double>::max(), -std::numeric_limits<double>::max() };
     for (int32 Corner = 0; Corner < 8 && !RootBox.IsEmpty(); ++Corner)
     {
-        const double Index[3] = { static_cast<double>((Corner & 4) ? RootBox.Max[0] + 1 : RootBox.Min[0]), static_cast<double>((Corner & 2) ? RootBox.Max[1] + 1 : RootBox.Min[1]),
-                                  static_cast<double>((Corner & 1) ? RootBox.Max[2] + 1 : RootBox.Min[2]) };
+        const double Index[3] = { (Corner & 4) ? RootBox.GetMax()[0] + 1.0 : RootBox.GetMin()[0], (Corner & 2) ? RootBox.GetMax()[1] + 1.0 : RootBox.GetMin()[1],
+                                  (Corner & 1) ? RootBox.GetMax()[2] + 1.0 : RootBox.GetMin()[2] };
         for (int32 Row = 0; Row < 3; ++Row)
         {
             const double World = std::fma(Index[0], Forward[Row * 3], std::fma(Index[1], Forward[Row * 3 + 1], Index[2] * Forward[Row * 3 + 2])) + M[12 + Row];
@@ -936,8 +1002,21 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
     Put(OutBuffer, 24, 0u);
     Put(OutBuffer, 28, 1u);
     Put(OutBuffer, 32, End);
+
+    // A name too long for its place is cut where a character ends
     const TStringConversion<ANSICHAR, CHAR_T> Utf8 = StringCast<ANSICHAR>(Name);
-    Memory::Memcpy(OutBuffer.Data() + 40, Utf8.Get(), static_cast<uint64>(Math::Min(Utf8.Length(), MaxGridName)));
+    int32 NameLength = Math::Min(Utf8.Length(), MaxGridName);
+    while (NameLength < Utf8.Length() && NameLength > 0 && (static_cast<uint8>(Utf8.Get()[NameLength]) & 0xC0) == 0x80)
+    {
+        --NameLength;
+    }
+
+    if (NameLength < Utf8.Length() && OutWarnings)
+    {
+        OutWarnings->Add(FString::Printf(TEXT("'%s''s name is cut to its first %d bytes, as NanoVDB holds %d"), *Name, NameLength, MaxGridName));
+    }
+
+    Memory::Memcpy(OutBuffer.Data() + 40, Utf8.Get(), static_cast<uint64>(NameLength));
     Memory::Memcpy(OutBuffer.Data() + 560, WorldMin, sizeof(WorldMin));
     Memory::Memcpy(OutBuffer.Data() + 584, WorldMax, sizeof(WorldMax));
     for (int32 Axis = 0; Axis < 3; ++Axis)

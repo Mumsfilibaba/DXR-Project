@@ -11,6 +11,11 @@
 #             id as int64, a uniform age, name as strings, ten groups over two group arrays and weights with a stride of 2
 # points_openvdb.vdb is OpenVDB's own writing of the three grids, under its default Blosc compression with its own page layout, beside a
 # 4x4x4 float grid "density", so a file holds voxels and points both.
+# points_damaged.vdb holds two grids with what no writer writes, left out or warned of by the import, and isn't read back with OpenVDB:
+#   "loose"   3 points whose P has no constant stride, so nothing says which values are whose
+#   "wide"    two leaves of 2 points, the first with weights of 2^31 values a point, "none" of none and "broad" of 2^30, and a group array
+#             of 2 values a point under the groups "near", its first bit, and "far", bit 2^35, in an array the leaf doesn't have; the second
+#             with P alone
 # Run with Blender's Python: <Blender>/5.2/python/bin/python.exe -I write_points_fixture.py <fixture folder>
 import json
 import math
@@ -157,12 +162,12 @@ def half_round(value):
 
 class Array:
     # One leaf's attribute array: its storage bytes (one value when uniform), its point count and stride
-    def __init__(self, storage, size, stride=1, uniform=False):
-        self.storage, self.size, self.stride, self.uniform = storage, size, stride, uniform
+    def __init__(self, storage, size, stride=1, uniform=False, flags=CONSTANT_STRIDE):
+        self.storage, self.size, self.stride, self.uniform, self.flags = storage, size, stride, uniform, flags
 
     def metadata(self, paged):
         serialization = (WRITE_STRIDED if self.stride != 1 else 0) | (WRITE_UNIFORM if self.uniform else 0) | (WRITE_PAGED if paged else 0)
-        out = struct.pack('<QBBI', 2 + 4 + len(self.storage), CONSTANT_STRIDE, serialization, self.size)
+        out = struct.pack('<QBBI', 2 + 4 + len(self.storage), self.flags, serialization, self.size)
         if self.stride != 1:
             out += struct.pack('<I', self.stride)
         return out
@@ -423,6 +428,23 @@ def build_paged():
     return leaves, expected
 
 
+def write_damaged(path):
+    centre = struct.pack('<3f', 0.0, 0.0, 0.0)
+    position = ('P', 'vec3s', 'null')
+    loose = [Leaf((0, 0, 0), {0: 3}, [position], [], [], [Array(centre, 3, uniform=True, flags=0)])]
+    value = struct.pack('<f', 1.0)
+    attributes = [position, ('weight', 'float', 'null'), ('none', 'float', 'null'), ('broad', 'float', 'null'), ('groups', 'uint8', 'grp')]
+    arrays = [Array(centre, 2, uniform=True), Array(value, 2, 1 << 31, uniform=True), Array(value, 2, 0, uniform=True),
+              Array(value, 2, 1 << 30, uniform=True), Array(b'\x01\x00\x01\x01', 2, 2)]
+    wide = [Leaf((0, 0, 0), {0: 2}, attributes, [('near', 0), ('far', 1 << 35)], [], arrays),
+            Leaf((8, 0, 0), {0: 2}, [position], [], [], [Array(centre, 2, uniform=True)])]
+    grids = []
+    for name, leaves in (('loose', loose), ('wide', wide)):
+        data, block = grid_data(name, scale_map(1.0), leaves, COMPRESS_ACTIVE_MASK, shared=False, blosc_offsets=False)
+        grids.append((name, data, block))
+    write_file(path, grids)
+
+
 def build(folder):
     points_leaves, points_expected = build_points()
     points_data, points_block = grid_data('points', scale_map(0.5), points_leaves, COMPRESS_ACTIVE_MASK, shared=True, header_skip=b'skip!')
@@ -445,6 +467,8 @@ def build(folder):
                       'offsets': offsets})
     with open(os.path.join(folder, 'points.json'), 'w') as file:
         json.dump({'points': points_expected + mixed_expected + paged_expected, 'openvdb': grids}, file, indent=1)
+
+    write_damaged(os.path.join(folder, 'points_damaged.vdb'))
 
     density = vdb.FloatGrid()
     density.name = 'density'

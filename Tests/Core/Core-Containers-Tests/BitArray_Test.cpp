@@ -181,6 +181,10 @@ bool TBitArray_Test()
 
         TEST_EXPECT_EQ(Bits.CountAssignedBits(), 3);
         TEST_EXPECT(Bits.HasAnyBitSet());
+
+        // The integers they're counted in: none, all, and the first and last alone
+        TEST_EXPECT(::Bits::CountAssignedBits<uint8>(0) == 0 && ::Bits::CountAssignedBits<uint8>(0xFF) == 8 && ::Bits::CountAssignedBits<uint16>(0x8001) == 2);
+        TEST_EXPECT(::Bits::CountAssignedBits<uint32>(0x80000001u) == 2 && ::Bits::CountAssignedBits<uint64>(~0ull) == 64 && ::Bits::CountAssignedBits<uint64>(0x8000000000000001ull) == 2);
     }
 
     TEST_SECTION(TEXT("MostSignificant / LeastSignificant"));

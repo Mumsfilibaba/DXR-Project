@@ -4,6 +4,7 @@
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
+#include "Core/Templates/Bits.h"
 #include "FormatOpenVDB/Blosc.h"
 #include "FormatOpenVDB/OpenVDB.h"
 
@@ -153,6 +154,9 @@ enum class EOpenVDBMaskCompression : int8
 
 static constexpr int32 MaxTreeDepth = 8;
 
+// The widest a root's child can be for its voxels' coordinates to fit 32 bits; OpenVDB's own trees are 12
+static constexpr int32 MaxTotalLog2Dim = 30;
+
 // The bytes a stream reads of a loaded range at a time, which a test may make small
 static constexpr uint64 DefaultReadWindowSize = 16ull << 20;
 static uint64           ReadWindowSize        = DefaultReadWindowSize;
@@ -214,7 +218,7 @@ public:
     bool ReadBytes(uint64 Count, TArray<uint8>& OutBytes)
     {
         OutBytes.Clear();
-        if (Count > Reader.GetSize() || Position > Reader.GetSize() - Count)
+        if (Count > static_cast<uint64>(std::numeric_limits<int32>::max()) || Count > Reader.GetSize() || Position > Reader.GetSize() - Count)
         {
             return false;
         }
@@ -609,18 +613,10 @@ static int32 CountBits(const TArray<uint64>& Words)
     int32 Count = 0;
     for (uint64 Word : Words)
     {
-        for (; Word != 0; Word &= Word - 1)
-        {
-            ++Count;
-        }
+        Count += static_cast<int32>(Bits::CountAssignedBits(Word));
     }
 
     return Count;
-}
-
-static bool IsBitOn(const TArray<uint64>& Words, int32 Bit)
-{
-    return (Words[Bit >> 6] >> (Bit & 63) & 1) != 0;
 }
 
 static bool ReadMask(FOpenVDBStream& Stream, int32 NumBits, TArray<uint64>& OutWords)
@@ -710,13 +706,24 @@ static void ExpandHalves(const FOpenVDBTree& Tree, const uint8* Halves, int32 Co
 // size that many bytes as they are; otherwise the bytes themselves. Stepped over when Output is null
 static bool ReadDataBlock(FOpenVDBStream& Stream, uint32 Compression, uint64 Size, uint8* Output, FString& OutError)
 {
+    const auto ReadStored = [&](uint64 Bytes)
+    {
+        if (Output ? Stream.Read(Output, Bytes) : Stream.Skip(Bytes))
+        {
+            return true;
+        }
+
+        OutError = FString::Printf(TEXT("a block of %llu bytes is cut short"), Bytes);
+        return false;
+    };
+
     if ((Compression & (OpenVDB::CompressBlosc | OpenVDB::CompressZip)) == 0)
     {
-        return Output ? Stream.Read(Output, Size) : Stream.Skip(Size);
+        return ReadStored(Size);
     }
 
     int64 Written = 0;
-    if (!Stream.Read(Written) || (Written <= 0 && static_cast<uint64>(-Written) != Size))
+    if (!Stream.Read(Written) || (Written <= 0 && 0ull - static_cast<uint64>(Written) != Size))
     {
         OutError = FString::Printf(TEXT("a block of %llu bytes is cut short or stored at another size"), Size);
         return false;
@@ -724,7 +731,7 @@ static bool ReadDataBlock(FOpenVDBStream& Stream, uint32 Compression, uint64 Siz
 
     if (Written <= 0 || !Output)
     {
-        return Output && Written <= 0 ? Stream.Read(Output, Size) : Stream.Skip(static_cast<uint64>(Written > 0 ? Written : -Written));
+        return ReadStored(Written > 0 ? static_cast<uint64>(Written) : Size);
     }
 
     // The compressed bytes where they lie in a loaded range, or else read into scratch
@@ -830,7 +837,7 @@ static bool ReadCompressedValues(FOpenVDBStream& Stream, const FOpenVDBTree& Tre
 
     for (int32 Index = 0, Next = 0; Index < NumValues; ++Index)
     {
-        const uint8* Value = IsBitOn(ValueMask, Index) ? Written + (Next++) * Size : (bSelection && IsBitOn(Selection, Index) ? Inactive1.Data() : Inactive0.Data());
+        const uint8* Value = OpenVDB::IsBitOn(ValueMask, Index) ? Written + (Next++) * Size : (bSelection && OpenVDB::IsBitOn(Selection, Index) ? Inactive1.Data() : Inactive0.Data());
         Memory::Memcpy(OutValues + static_cast<uint64>(Index) * Size, Value, static_cast<uint64>(Size));
     }
 
@@ -884,7 +891,7 @@ static bool ReadNode(FOpenVDBStream& Stream, FOpenVDBTree& Tree, const FOpenVDBG
     const int32 Mask      = (1 << Log2Dim) - 1;
     for (int32 Bit = 0; Bit < NumValues; ++Bit)
     {
-        if (!IsBitOn(ChildMask, Bit))
+        if (!OpenVDB::IsBitOn(ChildMask, Bit))
         {
             continue;
         }
@@ -976,7 +983,7 @@ static bool ReadLeafBuffer(FOpenVDBStream& Stream, FOpenVDBTree& Tree, int32 Lea
             Node.Values.Resize(NumValues);
             for (int32 Index = 0; Index < NumValues; ++Index)
             {
-                Node.Values[Index] = IsBitOn(Values, Index) ? 1 : 0;
+                Node.Values[Index] = OpenVDB::IsBitOn(Values, Index) ? 1 : 0;
             }
         }
 
@@ -1147,7 +1154,8 @@ static bool ReadPointBuffers(FOpenVDBStream& Stream, FOpenVDBTree& Tree, const F
     TArray<TArray<uint8>>  Serialization;
     Bytes.Resize(Nodes.Size());
     Serialization.Resize(Nodes.Size());
-    int32 Shared = -1;
+    int32 Shared  = -1;
+    int32 NumUsed = 0;
     for (int32 Leaf = 0; Leaf < Nodes.Size(); ++Leaf)
     {
         FOpenVDBPointLeaf& PointLeaf = OutPoints.Leaves[Leaf];
@@ -1186,6 +1194,7 @@ static bool ReadPointBuffers(FOpenVDBStream& Stream, FOpenVDBTree& Tree, const F
             return false;
         }
 
+        NumUsed = Math::Max(NumUsed, Descriptor.Attributes.Size());
         for (const FOpenVDBPointAttribute& Attribute : Descriptor.Attributes)
         {
             if (!FindPointType(Attribute))
@@ -1210,15 +1219,15 @@ static bool ReadPointBuffers(FOpenVDBStream& Stream, FOpenVDBTree& Tree, const F
         }
     }
 
-    // The page headers of each attribute's paged arrays
+    // The page headers of each attribute's paged arrays, the passes for attributes no leaf has reading nothing
     TArray<FOpenVDBPagedStream> Paged;
-    Paged.Resize(NumAttributes);
-    for (int32 Attribute = 0; Attribute < NumAttributes; ++Attribute)
+    Paged.Resize(NumUsed);
+    for (int32 Attribute = 0; Attribute < NumUsed; ++Attribute)
     {
         FOpenVDBPagedStream& Pages = Paged[Attribute];
         Pages.LeafPage.Resize(Nodes.Size());
         Pages.LeafOffset.Resize(Nodes.Size());
-        int64 Used = 0;
+        int32 Used = 0;
         for (int32 Leaf = 0; Leaf < Nodes.Size(); ++Leaf)
         {
             Pages.LeafPage[Leaf] = -1;
@@ -1242,14 +1251,15 @@ static bool ReadPointBuffers(FOpenVDBStream& Stream, FOpenVDBTree& Tree, const F
                 Used = 0;
             }
 
-            Pages.LeafPage[Leaf]   = Pages.Compressed.Size() - 1;
-            Pages.LeafOffset[Leaf] = static_cast<int32>(Used);
-            Used += static_cast<int64>(Bytes[Leaf][Attribute]);
-            if (Used > Pages.Uncompressed.Last())
+            if (Bytes[Leaf][Attribute] > static_cast<uint64>(Pages.Uncompressed.Last() - Used))
             {
                 OutError = FString::Printf(TEXT("grid '%s''s attribute %d runs past its page of %d bytes"), *Grid.Name, Attribute, Pages.Uncompressed.Last());
                 return false;
             }
+
+            Pages.LeafPage[Leaf]   = Pages.Compressed.Size() - 1;
+            Pages.LeafOffset[Leaf] = Used;
+            Used += static_cast<int32>(Bytes[Leaf][Attribute]);
         }
     }
 
@@ -1301,7 +1311,7 @@ static bool ReadPointBuffers(FOpenVDBStream& Stream, FOpenVDBTree& Tree, const F
 
     // Each attribute's arrays: a paged one from its page, read as the last is used up and decompressed, otherwise each leaf's own, a byte saying
     // whether it's in Blosc before all but a uniform one
-    for (int32 Attribute = 0; Attribute < NumAttributes; ++Attribute)
+    for (int32 Attribute = 0; Attribute < NumUsed; ++Attribute)
     {
         const FOpenVDBPagedStream& Pages = Paged[Attribute];
         TArray<uint8> Page;
@@ -1455,8 +1465,10 @@ void OpenVDB::CountActiveVoxels(const FOpenVDBTree& Tree, int64& OutCount, int32
     // A box of active voxels, a voxel or a tile, from its first voxel and the log2 of its width
     const auto AddBox = [&](const int32 (&First)[3], int32 Log2Width)
     {
-        const int64 Width = static_cast<int64>(1) << Log2Width;
-        OutCount += Width * Width * Width;
+        static constexpr int64 Most = std::numeric_limits<int64>::max();
+        const int64 Width  = static_cast<int64>(1) << Log2Width;
+        const int64 Voxels = 3 * Log2Width < 63 ? static_cast<int64>(1) << (3 * Log2Width) : Most;
+        OutCount = Voxels < Most - OutCount ? OutCount + Voxels : Most;
         for (int32 Axis = 0; Axis < 3; ++Axis)
         {
             OutMin[Axis] = Math::Min(OutMin[Axis], First[Axis]);
@@ -1533,21 +1545,13 @@ const uint8* OpenVDB::GetValue(const FOpenVDBTree& Tree, const int32 (&Coord)[3]
         const int32         Bit       = (((Coord[0] >> ChildLog2) & Mask) << (2 * Log2Dim)) + (((Coord[1] >> ChildLog2) & Mask) << Log2Dim) + ((Coord[2] >> ChildLog2) & Mask);
         if (Current.Level > 0 && IsBitOn(Current.ChildMask, Bit))
         {
-            int32 Position = 0;
+            uint64 Position = Bits::CountAssignedBits(Current.ChildMask[Bit >> 6] & ((1ull << (Bit & 63)) - 1));
             for (int32 Word = 0; Word < (Bit >> 6); ++Word)
             {
-                for (uint64 Bits = Current.ChildMask[Word]; Bits != 0; Bits &= Bits - 1)
-                {
-                    ++Position;
-                }
+                Position += Bits::CountAssignedBits(Current.ChildMask[Word]);
             }
 
-            for (uint64 Bits = Current.ChildMask[Bit >> 6] & ((1ull << (Bit & 63)) - 1); Bits != 0; Bits &= Bits - 1)
-            {
-                ++Position;
-            }
-
-            Node = Current.Children[Position];
+            Node = Current.Children[static_cast<int32>(Position)];
             continue;
         }
 
@@ -1612,12 +1616,6 @@ int32 OpenVDB::GetPointValueTypeSize(EOpenVDBPointValueType Type)
     }
 }
 
-int32 OpenVDB::GetPointStorageSize(const FOpenVDBPointAttribute& Attribute)
-{
-    const FOpenVDBPointType* Type = FindPointType(Attribute);
-    return Type ? Type->StorageSize : 0;
-}
-
 bool OpenVDB::DecodePointArray(const FOpenVDBPointAttribute& Attribute, const FOpenVDBPointArray& Array, TArray64<uint8>& OutValues, FString& OutError)
 {
     OutValues.Clear();
@@ -1633,7 +1631,7 @@ bool OpenVDB::DecodePointArray(const FOpenVDBPointAttribute& Attribute, const FO
     const uint64 Count     = bConstant ? static_cast<uint64>(Array.Size) * Array.StrideOrTotalSize : Array.StrideOrTotalSize;
     const uint64 Stored    = Array.bUniform ? 1 : Count;
     const int32  ValueSize = GetPointValueTypeSize(Type->Decoded) * Type->Components;
-    if (static_cast<uint64>(Array.Storage.Size()) != Stored * static_cast<uint64>(Type->StorageSize) || Count * ValueSize > static_cast<uint64>(std::numeric_limits<int32>::max()))
+    if (static_cast<uint64>(Array.Storage.Size()) != Stored * static_cast<uint64>(Type->StorageSize) || Count > static_cast<uint64>(std::numeric_limits<int32>::max() / ValueSize))
     {
         OutError = FString::Printf(TEXT("attribute '%s' holds %d bytes where its %llu values need %llu, or decodes to more than can be held"), *Attribute.Name, Array.Storage.Size(), Stored,
                                    Stored * static_cast<uint64>(Type->StorageSize));
@@ -1733,7 +1731,8 @@ static bool ReadTopology(FOpenVDBStream& Stream, const FOpenVDBGridInfo& Owner, 
         return false;
     }
 
-    if (OutTree.Log2Dims.Size() > MaxTreeDepth || OutTree.Log2Dims.ContainsWithPredicate([](int32 Log2Dim) { return Log2Dim < 1 || Log2Dim > 7; }))
+    if (OutTree.Log2Dims.Size() > MaxTreeDepth || OutTree.Log2Dims.ContainsWithPredicate([](int32 Log2Dim) { return Log2Dim < 1 || Log2Dim > 7; }) ||
+        OpenVDB::GetTotalLog2Dim(OutTree, OutTree.Log2Dims.Size() - 1) > MaxTotalLog2Dim)
     {
         OutError = FString::Printf(TEXT("grid '%s''s tree of type %s has nodes of sizes OpenVDB can't build"), *Owner.Name, *Owner.GridType);
         return false;
@@ -1792,6 +1791,7 @@ static bool ReadTopology(FOpenVDBStream& Stream, const FOpenVDBGridInfo& Owner, 
 bool FOpenVDBFile::Open(const FString& Filename, FString& OutError)
 {
     TRACE_SCOPE(TEXT("OpenVDB: open"));
+    OutError.Clear();
     Metadata.Clear();
     Grids.Clear();
     if (!Reader.Open(Filename))
@@ -1906,6 +1906,7 @@ bool FOpenVDBFile::Open(const FString& Filename, FString& OutError)
 bool FOpenVDBFile::ReadGrid(int32 Index, FOpenVDBTransform& OutTransform, FOpenVDBTree& OutTree, FString& OutError) const
 {
     TRACE_SCOPE(TEXT("OpenVDB: read topology"));
+    OutError.Clear();
     OutTree = FOpenVDBTree();
     if (Index < 0 || Index >= Grids.Size())
     {
@@ -1921,29 +1922,20 @@ bool FOpenVDBFile::ReadGrid(int32 Index, FOpenVDBTransform& OutTransform, FOpenV
         return false;
     }
 
-    const FOpenVDBGridInfo* Owner = &Grid;
-    for (int32 Depth = 0; !Owner->InstanceParent.IsEmpty() && Depth < Grids.Size(); ++Depth)
+    const FOpenVDBGridInfo* Owner = FindTreeOwner(Index, OutError);
+    if (!Owner)
     {
-        const int32 Parent = Grids.FindWithPredicate([Owner](const FOpenVDBGridInfo& Other) { return Other.UniqueName == Owner->InstanceParent; });
-        if (Parent < 0)
-        {
-            OutError = FString::Printf(TEXT("grid '%s' shares the tree of '%s', which the file doesn't have"), *Grid.Name, *Owner->InstanceParent);
-            return false;
-        }
+        return false;
+    }
 
+    if (Owner != &Grid)
+    {
         FOpenVDBTransform Unused;
-        Owner = &Grids[Parent];
         Stream.Seek(Owner->TransformOffset);
         if (!ReadTransform(Stream, Unused, Owner->Name, OutError))
         {
             return false;
         }
-    }
-
-    if (!Owner->InstanceParent.IsEmpty())
-    {
-        OutError = FString::Printf(TEXT("grid '%s''s instance parents loop"), *Grid.Name);
-        return false;
     }
 
     const uint64 End = static_cast<uint64>(Owner->BlockOffset);
@@ -1965,23 +1957,17 @@ bool FOpenVDBFile::ReadGrid(int32 Index, FOpenVDBTransform& OutTransform, FOpenV
 bool FOpenVDBFile::ReadValues(int32 Index, FOpenVDBTree& InOutTree, FString& OutError) const
 {
     TRACE_SCOPE(TEXT("OpenVDB: read values"));
+    OutError.Clear();
     if (Index < 0 || Index >= Grids.Size())
     {
         OutError = FString::Printf(TEXT("the file has no grid %d"), Index);
         return false;
     }
 
-    const FOpenVDBGridInfo* Owner = &Grids[Index];
-    for (int32 Depth = 0; !Owner->InstanceParent.IsEmpty() && Depth < Grids.Size(); ++Depth)
+    const FOpenVDBGridInfo* Owner = FindTreeOwner(Index, OutError);
+    if (!Owner)
     {
-        const int32 Parent = Grids.FindWithPredicate([Owner](const FOpenVDBGridInfo& Other) { return Other.UniqueName == Owner->InstanceParent; });
-        if (Parent < 0)
-        {
-            OutError = FString::Printf(TEXT("grid '%s' shares the tree of '%s', which the file doesn't have"), *Grids[Index].Name, *Owner->InstanceParent);
-            return false;
-        }
-
-        Owner = &Grids[Parent];
+        return false;
     }
 
     if (InOutTree.ValueType == TEXT("ptidx32") || InOutTree.ValueType == TEXT("ptdataidx32"))
@@ -2032,6 +2018,7 @@ bool FOpenVDBFile::ReadValues(int32 Index, FOpenVDBTree& InOutTree, FString& Out
 bool FOpenVDBFile::ReadPoints(int32 Index, FOpenVDBTree& InOutTree, FOpenVDBPoints& OutPoints, FString& OutError) const
 {
     TRACE_SCOPE(TEXT("OpenVDB: read points"));
+    OutError.Clear();
     OutPoints = FOpenVDBPoints();
     if (Index < 0 || Index >= Grids.Size())
     {
@@ -2039,17 +2026,10 @@ bool FOpenVDBFile::ReadPoints(int32 Index, FOpenVDBTree& InOutTree, FOpenVDBPoin
         return false;
     }
 
-    const FOpenVDBGridInfo* Owner = &Grids[Index];
-    for (int32 Depth = 0; !Owner->InstanceParent.IsEmpty() && Depth < Grids.Size(); ++Depth)
+    const FOpenVDBGridInfo* Owner = FindTreeOwner(Index, OutError);
+    if (!Owner)
     {
-        const int32 Parent = Grids.FindWithPredicate([Owner](const FOpenVDBGridInfo& Other) { return Other.UniqueName == Owner->InstanceParent; });
-        if (Parent < 0)
-        {
-            OutError = FString::Printf(TEXT("grid '%s' shares the tree of '%s', which the file doesn't have"), *Grids[Index].Name, *Owner->InstanceParent);
-            return false;
-        }
-
-        Owner = &Grids[Parent];
+        return false;
     }
 
     if (InOutTree.ValueType != TEXT("ptdataidx32"))
@@ -2074,10 +2054,35 @@ bool FOpenVDBFile::ReadPoints(int32 Index, FOpenVDBTree& InOutTree, FOpenVDBPoin
     return true;
 }
 
+const FOpenVDBGridInfo* FOpenVDBFile::FindTreeOwner(int32 Index, FString& OutError) const
+{
+    const FOpenVDBGridInfo* Owner = &Grids[Index];
+    for (int32 Depth = 0; !Owner->InstanceParent.IsEmpty() && Depth < Grids.Size(); ++Depth)
+    {
+        const int32 Parent = Grids.FindWithPredicate([Owner](const FOpenVDBGridInfo& Other) { return Other.UniqueName == Owner->InstanceParent; });
+        if (Parent < 0)
+        {
+            OutError = FString::Printf(TEXT("grid '%s' shares the tree of '%s', which the file doesn't have"), *Grids[Index].Name, *Owner->InstanceParent);
+            return nullptr;
+        }
+
+        Owner = &Grids[Parent];
+    }
+
+    if (!Owner->InstanceParent.IsEmpty())
+    {
+        OutError = FString::Printf(TEXT("grid '%s''s instance parents loop"), *Grids[Index].Name);
+        return nullptr;
+    }
+
+    return Owner;
+}
+
 bool FOpenVDBFile::WalkStreamGrid(FOpenVDBGridInfo& InOutGrid, FString& OutError)
 {
     FOpenVDBStream    Stream(Reader, InOutGrid.TransformOffset);
     FOpenVDBTransform Transform;
+    Stream.Load(InOutGrid.TransformOffset, Reader.GetSize());
     if (!ReadTransform(Stream, Transform, InOutGrid.Name, OutError))
     {
         return false;

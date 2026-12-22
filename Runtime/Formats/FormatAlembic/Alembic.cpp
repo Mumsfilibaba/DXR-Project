@@ -23,6 +23,12 @@ static constexpr uint64 MaxIndexedMetaData   = 65536;
 static constexpr uint8  InlineMetaData       = 0xFF;
 static constexpr uint64 HashSize             = 16;
 
+// Lists this long are searched through a set or a map rather than one by one, as a damaged or a very large archive's can be millions long
+static constexpr int32 MaxSearchedNames = 32;
+
+// The most warnings kept, as every object of a damaged archive can have one
+static constexpr int32 MaxWarnings = 100;
+
 // A property header starts with 32 bits of these fields, then the sample counts, the time sampling, the name and inline metadata, each
 // as wide as the size hint says
 static constexpr uint32 PropertyKindMask       = 0x3;
@@ -59,15 +65,8 @@ static FString ToString(const uint8* Bytes, uint64 Count)
 // The first of Character in Text from Start on, or the text's length when there's none
 static int32 FindFrom(const FString& Text, CHAR_T Character, int32 Start)
 {
-    for (int32 Index = Start; Index < Text.Length(); ++Index)
-    {
-        if (Text[Index] == Character)
-        {
-            return Index;
-        }
-    }
-
-    return Text.Length();
+    const int32 Found = Text.FindChar(Character, Start);
+    return Found < 0 ? Text.Length() : Found;
 }
 
 FAlembicMetaData FAlembicMetaData::Parse(const uint8* Bytes, uint64 Size)
@@ -89,10 +88,9 @@ FAlembicMetaData FAlembicMetaData::Parse(const uint8* Bytes, uint64 Size)
         if (Assign < Length)
         {
             const FString Key = Text.SubString(Start, Assign - Start);
-            if (!Result.Find(Key))
+            if (Result.FindKey(Key) < 0)
             {
-                Result.Keys.Add(Key);
-                Result.Values.Add(Text.SubString(Assign + 1, PairEnd - Assign - 1));
+                Result.Add(Key, Text.SubString(Assign + 1, PairEnd - Assign - 1));
             }
         }
 
@@ -109,15 +107,8 @@ FAlembicMetaData FAlembicMetaData::Parse(const uint8* Bytes, uint64 Size)
 
 const FString* FAlembicMetaData::Find(const FString& Key) const
 {
-    for (int32 Index = 0; Index < Keys.Size(); ++Index)
-    {
-        if (Keys[Index] == Key)
-        {
-            return &Values[Index];
-        }
-    }
-
-    return nullptr;
+    const int32 Index = FindKey(Key);
+    return Index >= 0 ? &Values[Index] : nullptr;
 }
 
 FString FAlembicMetaData::Get(const FString& Key) const
@@ -128,28 +119,53 @@ FString FAlembicMetaData::Get(const FString& Key) const
 
 void FAlembicMetaData::Set(const FString& Key, const FString& Value)
 {
-    for (int32 Index = 0; Index < Keys.Size(); ++Index)
+    const int32 Index = FindKey(Key);
+    if (Index >= 0)
     {
-        if (Keys[Index] == Key)
-        {
-            Values[Index] = Value;
-            return;
-        }
+        Values[Index] = Value;
     }
-
-    Keys.Add(Key);
-    Values.Add(Value);
+    else
+    {
+        Add(Key, Value);
+    }
 }
 
 void FAlembicMetaData::AddMissing(const FAlembicMetaData& Other)
 {
     for (int32 Index = 0; Index < Other.Num(); ++Index)
     {
-        if (!Find(Other.Keys[Index]))
+        if (FindKey(Other.Keys[Index]) < 0)
         {
-            Keys.Add(Other.Keys[Index]);
-            Values.Add(Other.Values[Index]);
+            Add(Other.Keys[Index], Other.Values[Index]);
         }
+    }
+}
+
+int32 FAlembicMetaData::FindKey(const FString& Key) const
+{
+    if (!Indices.IsEmpty())
+    {
+        const int32* Index = Indices.Find(Key);
+        return Index ? *Index : -1;
+    }
+
+    return Keys.Find(Key);
+}
+
+void FAlembicMetaData::Add(const FString& Key, const FString& Value)
+{
+    Keys.Add(Key);
+    Values.Add(Value);
+    if (Keys.Size() == MaxSearchedNames + 1)
+    {
+        for (int32 Index = 0; Index < Keys.Size(); ++Index)
+        {
+            Indices.Add(Keys[Index], Index);
+        }
+    }
+    else if (Keys.Size() > MaxSearchedNames)
+    {
+        Indices.Add(Key, Keys.Size() - 1);
     }
 }
 
@@ -460,8 +476,9 @@ bool FAlembicArchive::Open(const TArray<FString>& Filenames, FString& OutError)
     MaxSamples.Clear();
     MetaData       = FAlembicMetaData();
     LibraryVersion = 0;
-    VisitedGroups.Clear();
+    ChildIndices.Clear();
     Warnings.Clear();
+    NumWarnings = 0;
 
     if (Filenames.IsEmpty())
     {
@@ -483,7 +500,21 @@ bool FAlembicArchive::Open(const TArray<FString>& Filenames, FString& OutError)
     }
 
     MergeLayers();
-    return ReadObjects(OutError);
+
+    TArray<TSet<uint64>> VisitedGroups;
+    VisitedGroups.Resize(Layers.Size());
+    if (!ReadObjects(VisitedGroups, OutError))
+    {
+        return false;
+    }
+
+    FindInstances();
+    if (NumWarnings > MaxWarnings)
+    {
+        Warnings.Add(FString::Printf(TEXT("%d more warnings are left out"), NumWarnings - MaxWarnings));
+    }
+
+    return true;
 }
 
 bool FAlembicArchive::ReadLayer(FAlembicLayer& Layer, FString& OutError)
@@ -528,7 +559,7 @@ bool FAlembicArchive::ReadLayer(FAlembicLayer& Layer, FString& OutError)
 
     if (Bytes.Size() != sizeof(int32))
     {
-        OutError = FString::Printf(TEXT("its format version is %d bytes, not 4"), Bytes.Size());
+        OutError = FString::Printf(TEXT("its format version is %lld bytes, not 4"), Bytes.Size());
         return false;
     }
 
@@ -602,7 +633,7 @@ bool FAlembicArchive::ReadLayer(FAlembicLayer& Layer, FString& OutError)
 
     if (static_cast<uint64>(Bytes.Size()) > MaxIndexedMetaData)
     {
-        OutError = FString::Printf(TEXT("its indexed metadata is %d bytes, more than 255 strings of 255 bytes can be"), Bytes.Size());
+        OutError = FString::Printf(TEXT("its indexed metadata is %lld bytes, more than 255 strings of 255 bytes can be"), Bytes.Size());
         return false;
     }
 
@@ -678,14 +709,15 @@ void FAlembicArchive::MergeLayers()
     }
 }
 
-bool FAlembicArchive::Visit(const FAlembicSource& Source, FString& OutError)
+// Note a source's group, false when it was reached before
+static bool Visit(const FAlembicSource& Source, TArray<TSet<uint64>>& InOutVisitedGroups, FString& OutError)
 {
     if (Source.Group.Offset == 0)
     {
         return true;
     }
 
-    TSet<uint64>& Visited = VisitedGroups[Source.Layer];
+    TSet<uint64>& Visited = InOutVisitedGroups[Source.Layer];
     if (Visited.Contains(Source.Group.Offset))
     {
         OutError = FString::Printf(TEXT("the group at offset %llu is reached twice, as only a damaged archive's can be"), Source.Group.Offset);
@@ -905,7 +937,7 @@ bool FAlembicArchive::ReadPropertyHeaders(const FAlembicSource& Source, TArray<F
     return true;
 }
 
-// A child or property merged over layers so far, with where each layer holds it, weakest first
+// A child or property merged over layers so far, with where each layer holds it, weakest first, and nowhere once a layer prunes it
 struct FAlembicMergedObject
 {
     FAlembicObject         Header;
@@ -918,19 +950,27 @@ struct FAlembicMergedProperty
     TArray<FAlembicSource> Sources;
 };
 
+// An instance's source before it's looked up
+static constexpr int32 SourceNotLookedUp = -2;
+
 static bool IsSetTo(const FAlembicMetaData& MetaData, const CHAR_T* Key)
 {
     const FString* Value = MetaData.Find(FString(Key));
     return Value && *Value == TEXT("1");
 }
 
-bool FAlembicArchive::ReadObjects(FString& OutError)
+void FAlembicArchive::AddWarning(FString&& Warning)
 {
-    VisitedGroups.Resize(Layers.Size());
+    if (NumWarnings++ < MaxWarnings)
+    {
+        Warnings.Add(::Move(Warning));
+    }
+}
 
+bool FAlembicArchive::ReadObjects(TArray<TSet<uint64>>& InOutVisitedGroups, FString& OutError)
+{
     FAlembicObject& Top = Objects.Emplace();
     Top.Name     = FString(TEXT("ABC"));
-    Top.FullName = FString(TEXT("/"));
     Top.MetaData = MetaData;
 
     // Objects are read breadth first, each with where every layer that has it holds it, weakest first
@@ -947,9 +987,10 @@ bool FAlembicArchive::ReadObjects(FString& OutError)
 
         TArray<FAlembicSource>       CompoundSources;
         TArray<FAlembicMergedObject> Children;
+        TMap<FString, int32>         Places;
         for (const FAlembicSource& Source : Sources)
         {
-            if (!Visit(Source, OutError))
+            if (!Visit(Source, InOutVisitedGroups, OutError))
             {
                 return false;
             }
@@ -976,31 +1017,27 @@ bool FAlembicArchive::ReadObjects(FString& OutError)
                 CompoundSources.Add({ Source.Layer, Groups[0] });
             }
 
-            TArray<FString> Seen;
+            TSet<FString> Seen;
             for (int32 Index = 0; Index < Headers.Size(); ++Index)
             {
                 FAlembicObject& Header = Headers[Index];
-                if (Seen.Contains(Header.Name))
+                bool            bSeen  = false;
+                Seen.Add(Header.Name, &bSeen);
+                if (bSeen)
                 {
-                    Warnings.Add(FString::Printf(TEXT("'%s' has two children named '%s'; the first is kept"), *Objects[ObjectIndex].FullName, *Header.Name));
+                    AddWarning(FString::Printf(TEXT("'%s' has two children named '%s'; the first is kept"), *GetFullName(ObjectIndex), *Header.Name));
                     continue;
                 }
 
-                Seen.Add(Header.Name);
                 const FAlembicSource Child    = { Source.Layer, Groups[Index + 1] };
                 const bool           bPrune   = IsSetTo(Header.MetaData, TEXT("prune"));
                 const bool           bReplace = IsSetTo(Header.MetaData, TEXT("replace"));
-
-                int32 Existing = 0;
-                while (Existing < Children.Size() && Children[Existing].Header.Name != Header.Name)
-                {
-                    ++Existing;
-                }
-
-                if (Existing == Children.Size())
+                const int32* const   Place    = Places.Find(Header.Name);
+                if (!Place)
                 {
                     if (!bPrune)
                     {
+                        Places.Add(Header.Name, Children.Size());
                         FAlembicMergedObject& Merged = Children.Emplace();
                         Merged.Header = ::Move(Header);
                         Merged.Sources.Add(Child);
@@ -1008,11 +1045,12 @@ bool FAlembicArchive::ReadObjects(FString& OutError)
                 }
                 else if (bPrune)
                 {
-                    Children.RemoveAt(Existing);
+                    Children[*Place].Sources.Clear();
+                    Places.Remove(Header.Name);
                 }
                 else
                 {
-                    FAlembicMergedObject& Merged = Children[Existing];
+                    FAlembicMergedObject& Merged = Children[*Place];
                     if (bReplace)
                     {
                         Merged.Sources.Clear();
@@ -1031,45 +1069,161 @@ bool FAlembicArchive::ReadObjects(FString& OutError)
         TopProperty.Object   = ObjectIndex;
         TopProperty.MetaData = Objects[ObjectIndex].MetaData;
         Objects[ObjectIndex].Properties = Compound;
-        if (!ReadCompound(Compound, CompoundSources, OutError))
+        if (!ReadCompound(Compound, CompoundSources, InOutVisitedGroups, OutError))
         {
             return false;
         }
 
         for (FAlembicMergedObject& Merged : Children)
         {
+            if (Merged.Sources.IsEmpty())
+            {
+                continue;
+            }
+
             const int32 ChildIndex = Objects.Size();
             FAlembicObject& Child = Objects.Emplace();
             Child.Name     = ::Move(Merged.Header.Name);
             Child.MetaData = ::Move(Merged.Header.MetaData);
             Child.Parent   = ObjectIndex;
-            Child.FullName = (ObjectIndex == 0 ? FString() : Objects[ObjectIndex].FullName) + TEXT("/") + Child.Name;
             Objects[ObjectIndex].Children.Add(ChildIndex);
             PendingSources.Add(::Move(Merged.Sources));
         }
-    }
 
-    // An object marked as an instance reads the object its ".instanceSource" names, by a path that may pass through other instances
-    for (int32 Index = 0; Index < Objects.Size(); ++Index)
-    {
-        if (Objects[Index].MetaData.Get(FString(TEXT("isInstance"))) != TEXT("1"))
+        if (Objects[ObjectIndex].Children.Size() > MaxSearchedNames)
         {
-            continue;
-        }
-
-        Objects[Index].InstanceSource = FindInstanceSource(Index, 0);
-        if (Objects[Index].InstanceSource < 0 || Objects[Index].InstanceSource == Index)
-        {
-            Objects[Index].InstanceSource = -1;
-            Warnings.Add(FString::Printf(TEXT("'%s' is an instance whose source can't be found"), *Objects[Index].FullName));
+            TMap<FString, int32>& Indices = ChildIndices.Add(ObjectIndex);
+            for (int32 Child : Objects[ObjectIndex].Children)
+            {
+                Indices.Add(Objects[Child].Name, Child);
+            }
         }
     }
 
     return true;
 }
 
-int32 FAlembicArchive::FindInstanceSource(int32 Object, int32 Depth) const
+// An object marked as an instance reads the object its ".instanceSource" names, by a path that may pass through other instances
+void FAlembicArchive::FindInstances()
 {
+    TArray<int32> Sources;
+    Sources.Reset(Objects.Size(), SourceNotLookedUp);
+    bool bInstances = false;
+    for (int32 Index = 0; Index < Objects.Size(); ++Index)
+    {
+        if (!IsSetTo(Objects[Index].MetaData, TEXT("isInstance")))
+        {
+            continue;
+        }
+
+        const int32 Source = FindInstanceSource(Index, 0, Sources);
+        if (Source < 0 || Source == Index)
+        {
+            AddWarning(FString::Printf(TEXT("'%s' is an instance whose source can't be found"), *GetFullName(Index)));
+            continue;
+        }
+
+        Objects[Index].InstanceSource = Source;
+        bInstances = true;
+    }
+
+    if (bInstances)
+    {
+        CutInstanceCircles();
+    }
+}
+
+// An instance of an object that holds it, itself or through other instances, would hold itself without end, so it loses its source. Those
+// are the instances whose source leads back to them, through children and sources, which Tarjan's algorithm groups them with
+void FAlembicArchive::CutInstanceCircles()
+{
+    struct FStep
+    {
+        int32 Object;
+        int32 Next;
+    };
+
+    TArray<int32> Orders;
+    TArray<int32> Lowest;
+    TArray<int32> Groups;
+    TArray<int32> Ungrouped;
+    TArray<FStep> Steps;
+    Orders.Reset(Objects.Size(), -1);
+    Lowest.Reset(Objects.Size(), 0);
+    Groups.Reset(Objects.Size(), -1);
+
+    int32      NumVisited = 0;
+    const auto Enter      = [&](int32 Object)
+    {
+        Orders[Object] = NumVisited;
+        Lowest[Object] = NumVisited++;
+        Ungrouped.Add(Object);
+        Steps.Add({ Object, 0 });
+    };
+
+    for (int32 First = 0; First < Objects.Size(); ++First)
+    {
+        if (Orders[First] >= 0)
+        {
+            continue;
+        }
+
+        Enter(First);
+        while (!Steps.IsEmpty())
+        {
+            const int32           Current = Steps.Last().Object;
+            const FAlembicObject& Object  = Objects[Current];
+            if (Steps.Last().Next < (Object.InstanceSource >= 0 ? 1 : Object.Children.Size()))
+            {
+                const int32 Next = Object.InstanceSource >= 0 ? Object.InstanceSource : Object.Children[Steps.Last().Next];
+                ++Steps.Last().Next;
+                if (Orders[Next] < 0)
+                {
+                    Enter(Next);
+                }
+                else if (Groups[Next] < 0)
+                {
+                    Lowest[Current] = Math::Min(Lowest[Current], Orders[Next]);
+                }
+
+                continue;
+            }
+
+            Steps.Pop();
+            if (!Steps.IsEmpty())
+            {
+                const int32 Previous = Steps.Last().Object;
+                Lowest[Previous] = Math::Min(Lowest[Previous], Lowest[Current]);
+            }
+
+            for (bool bMore = Lowest[Current] == Orders[Current]; bMore;)
+            {
+                bMore = Ungrouped.Last() != Current;
+                Groups[Ungrouped.Last()] = Current;
+                Ungrouped.Pop();
+            }
+        }
+    }
+
+    for (int32 Index = 0; Index < Objects.Size(); ++Index)
+    {
+        if (Objects[Index].InstanceSource >= 0 && Groups[Objects[Index].InstanceSource] == Groups[Index])
+        {
+            AddWarning(FString::Printf(TEXT("'%s' is an instance of '%s', which holds it, so it's left empty"), *GetFullName(Index), *GetFullName(Objects[Index].InstanceSource)));
+            Objects[Index].InstanceSource = -1;
+        }
+    }
+}
+
+int32 FAlembicArchive::FindInstanceSource(int32 Object, int32 Depth, TArray<int32>& InOutSources) const
+{
+    // Each is looked up once, as paths through instances whose paths pass through instances would take exponential time
+    if (InOutSources[Object] != SourceNotLookedUp)
+    {
+        return InOutSources[Object];
+    }
+
+    InOutSources[Object] = -1;
     const int32 Property = FindProperty(Objects[Object].Properties, FString(TEXT(".instanceSource")));
     if (Property < 0 || Properties[Property].DataType != EAlembicDataType::String || Properties[Property].NumSamples == 0)
     {
@@ -1084,10 +1238,11 @@ int32 FAlembicArchive::FindInstanceSource(int32 Object, int32 Depth) const
         return -1;
     }
 
-    return FindInstancePath(Strings[0], Depth);
+    InOutSources[Object] = FindInstancePath(Strings[0], Depth, InOutSources);
+    return InOutSources[Object];
 }
 
-int32 FAlembicArchive::FindInstancePath(const FString& Path, int32 Depth) const
+int32 FAlembicArchive::FindInstancePath(const FString& Path, int32 Depth, TArray<int32>& InOutSources) const
 {
     static constexpr int32 MaxDepth = 64;
     if (Path.IsEmpty() || Depth > MaxDepth)
@@ -1106,9 +1261,9 @@ int32 FAlembicArchive::FindInstancePath(const FString& Path, int32 Depth) const
         }
 
         // An instance along the way stands for its source
-        if (End < Path.Length() && Objects[Child].MetaData.Get(FString(TEXT("isInstance"))) == TEXT("1"))
+        if (End < Path.Length() && IsSetTo(Objects[Child].MetaData, TEXT("isInstance")))
         {
-            Child = FindInstanceSource(Child, Depth + 1);
+            Child = FindInstanceSource(Child, Depth + 1, InOutSources);
             if (Child < 0)
             {
                 return -1;
@@ -1125,7 +1280,7 @@ int32 FAlembicArchive::FindInstancePath(const FString& Path, int32 Depth) const
     }
 }
 
-bool FAlembicArchive::ReadCompound(int32 Compound, const TArray<FAlembicSource>& Sources, FString& OutError)
+bool FAlembicArchive::ReadCompound(int32 Compound, const TArray<FAlembicSource>& Sources, TArray<TSet<uint64>>& InOutVisitedGroups, FString& OutError)
 {
     // Compounds are read breadth first, each with where every layer that has it holds it, weakest first
     TArray<TPair<int32, TArray<FAlembicSource>>> Pending;
@@ -1136,9 +1291,10 @@ bool FAlembicArchive::ReadCompound(int32 Compound, const TArray<FAlembicSource>&
         const TArray<FAlembicSource> ParentSources  = Pending[Next].Second;
 
         TArray<FAlembicMergedProperty> Merged;
+        TMap<FString, int32>           Places;
         for (const FAlembicSource& Source : ParentSources)
         {
-            if (!Visit(Source, OutError))
+            if (!Visit(Source, InOutVisitedGroups, OutError))
             {
                 return false;
             }
@@ -1150,29 +1306,25 @@ bool FAlembicArchive::ReadCompound(int32 Compound, const TArray<FAlembicSource>&
                 return false;
             }
 
-            TArray<FString> Seen;
+            TSet<FString> Seen;
             for (FAlembicProperty& Header : Headers)
             {
-                if (Seen.Contains(Header.Name))
+                bool bSeen = false;
+                Seen.Add(Header.Name, &bSeen);
+                if (bSeen)
                 {
-                    Warnings.Add(FString::Printf(TEXT("'%s' has two properties named '%s'; the first is kept"), *Objects[Properties[Parent].Object].FullName, *Header.Name));
+                    AddWarning(FString::Printf(TEXT("'%s' has two properties named '%s'; the first is kept"), *GetFullName(Properties[Parent].Object), *Header.Name));
                     continue;
                 }
 
-                Seen.Add(Header.Name);
-                const bool bPrune   = IsSetTo(Header.MetaData, TEXT("prune"));
-                const bool bReplace = IsSetTo(Header.MetaData, TEXT("replace"));
-
-                int32 Existing = 0;
-                while (Existing < Merged.Size() && Merged[Existing].Header.Name != Header.Name)
-                {
-                    ++Existing;
-                }
-
-                if (Existing == Merged.Size())
+                const bool         bPrune   = IsSetTo(Header.MetaData, TEXT("prune"));
+                const bool         bReplace = IsSetTo(Header.MetaData, TEXT("replace"));
+                const int32* const Place    = Places.Find(Header.Name);
+                if (!Place)
                 {
                     if (!bPrune)
                     {
+                        Places.Add(Header.Name, Merged.Size());
                         FAlembicMergedProperty& Added = Merged.Emplace();
                         Added.Sources.Add(Header.Source);
                         Added.Header = ::Move(Header);
@@ -1180,12 +1332,13 @@ bool FAlembicArchive::ReadCompound(int32 Compound, const TArray<FAlembicSource>&
                 }
                 else if (bPrune)
                 {
-                    Merged.RemoveAt(Existing);
+                    Merged[*Place].Sources.Clear();
+                    Places.Remove(Header.Name);
                 }
-                else if (Header.Type == EAlembicPropertyType::Compound && Merged[Existing].Header.Type == EAlembicPropertyType::Compound)
+                else if (Header.Type == EAlembicPropertyType::Compound && Merged[*Place].Header.Type == EAlembicPropertyType::Compound)
                 {
                     // Compounds merge, and the stronger header is kept only if it has metadata, so an empty one doesn't hide a weaker's
-                    FAlembicMergedProperty& Into = Merged[Existing];
+                    FAlembicMergedProperty& Into = Merged[*Place];
                     if (bReplace)
                     {
                         Into.Sources.Clear();
@@ -1200,7 +1353,7 @@ bool FAlembicArchive::ReadCompound(int32 Compound, const TArray<FAlembicSource>&
                 else
                 {
                     // A scalar or array property, or one whose type changes, is the stronger layer's alone
-                    FAlembicMergedProperty& Into = Merged[Existing];
+                    FAlembicMergedProperty& Into = Merged[*Place];
                     Into.Sources.Clear();
                     Into.Sources.Add(Header.Source);
                     Into.Header = ::Move(Header);
@@ -1210,6 +1363,11 @@ bool FAlembicArchive::ReadCompound(int32 Compound, const TArray<FAlembicSource>&
 
         for (FAlembicMergedProperty& Property : Merged)
         {
+            if (Property.Sources.IsEmpty())
+            {
+                continue;
+            }
+
             const int32 Index = Properties.Size();
             FAlembicProperty& Added = Properties.Emplace(::Move(Property.Header));
             Added.Object = Properties[Parent].Object;
@@ -1226,17 +1384,45 @@ bool FAlembicArchive::ReadCompound(int32 Compound, const TArray<FAlembicSource>&
     return true;
 }
 
-int32 FAlembicArchive::FindObject(const FString& FullName) const
+FString FAlembicArchive::GetFullName(int32 Object) const
 {
-    for (int32 Index = 0; Index < Objects.Size(); ++Index)
+    if (Object < 0 || Object >= Objects.Size())
     {
-        if (Objects[Index].FullName == FullName)
-        {
-            return Index;
-        }
+        return FString();
     }
 
-    return -1;
+    TArray<int32> Path;
+    for (int32 Current = Object; Current > 0; Current = Objects[Current].Parent)
+    {
+        Path.Add(Current);
+    }
+
+    FString FullName(Path.IsEmpty() ? TEXT("/") : TEXT(""));
+    for (int32 Index = Path.Size() - 1; Index >= 0; --Index)
+    {
+        FullName += TEXT("/");
+        FullName += Objects[Path[Index]].Name;
+    }
+
+    return FullName;
+}
+
+int32 FAlembicArchive::FindObject(const FString& FullName) const
+{
+    if (Objects.IsEmpty() || FullName.IsEmpty() || FullName[0] != '/')
+    {
+        return -1;
+    }
+
+    int32 Current = 0;
+    for (int32 Start = 1; Current >= 0 && FullName.Length() > 1 && Start <= FullName.Length();)
+    {
+        const int32 End = FindFrom(FullName, '/', Start);
+        Current = FindChild(Current, FullName.SubString(Start, End - Start));
+        Start   = End + 1;
+    }
+
+    return Current;
 }
 
 int32 FAlembicArchive::FindChild(int32 Object, const FString& Name) const
@@ -1244,6 +1430,12 @@ int32 FAlembicArchive::FindChild(int32 Object, const FString& Name) const
     if (Object < 0 || Object >= Objects.Size())
     {
         return -1;
+    }
+
+    if (const TMap<FString, int32>* Indices = ChildIndices.Find(Object))
+    {
+        const int32* Child = Indices->Find(Name);
+        return Child ? *Child : -1;
     }
 
     for (int32 Child : Objects[Object].Children)
@@ -1554,7 +1746,7 @@ FString FAlembicArchive::GetPropertyPath(int32 Property) const
         Path = Properties[Parent].Name + TEXT("/") + Path;
     }
 
-    return Objects[Properties[Property].Object].FullName + TEXT(":") + Path;
+    return GetFullName(Properties[Property].Object) + TEXT(":") + Path;
 }
 
 uint32 FAlembicArchive::GetSampleAt(int32 Property, double Time, EAlembicSampleSelect Select) const
@@ -1883,9 +2075,18 @@ bool FAlembicArchive::ReadStrings(int32 Property, uint32 Sample, TArray<FString>
         FString& String = OutStrings.Emplace();
         if (bWide)
         {
+            // Windows' writers keep UTF-16 in the 32 bits each, so a pair of surrogates is one code point; what isn't one is U+FFFD
             for (int32 Code = Start; Code < Offset; Code += 4)
             {
-                AppendCodePoint(String, LoadValue<uint32>(Bytes.Data() + Code));
+                uint32       CodePoint = LoadValue<uint32>(Bytes.Data() + Code);
+                const uint32 Low       = Code + 4 < Offset ? LoadValue<uint32>(Bytes.Data() + Code + 4) : 0;
+                if (CodePoint >= 0xD800 && CodePoint < 0xDC00 && Low >= 0xDC00 && Low < 0xE000)
+                {
+                    CodePoint = 0x10000 + ((CodePoint - 0xD800) << 10) + (Low - 0xDC00);
+                    Code += 4;
+                }
+
+                AppendCodePoint(String, CodePoint > 0x10FFFF || (CodePoint >= 0xD800 && CodePoint < 0xE000) ? 0xFFFD : CodePoint);
             }
         }
         else

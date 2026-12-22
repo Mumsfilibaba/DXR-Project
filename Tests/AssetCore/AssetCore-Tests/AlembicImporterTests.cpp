@@ -16,6 +16,7 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/AlembicTestArchive.h"
 #include "TestCommon/TestMacros.h"
 
 #include <cmath>
@@ -540,6 +541,99 @@ bool AlembicImporter_Test()
 
         FImportScene Refused;
         TEST_EXPECT(!Import(Importer, GetFixturePath(TEXT("blender_scene.json")), EMeshImportFlags::Default, Refused, Error) && Error.Contains(TEXT("can't be imported")));
+    }
+
+    TEST_SECTION(TEXT("A geometry cache's frames: the samples within the import's time, of 2 stored samples up to 2^20 frames, and past those, up to the 4294967295 a file can claim, the mesh's first frame alone with a warning"));
+    {
+        const TArray<uint8> First  = ToBytes(TArray<float>({ 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f }));
+        const TArray<uint8> Second = ToBytes(TArray<float>({ 0.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f, 1.0f, 0.0f, 0.0f }));
+        const auto WriteFrames = [&](const CHAR_T* Name, uint32 NumSamples, uint32 TimeSampling)
+        {
+            // The first sample, then the second for every one after it
+            FTestArchive Archive = MakeArchive(FString(), NumSamples);
+            Archive.TimesPerCycle.Add(FAlembicTimeSampling::AcyclicTimePerCycle);
+            Archive.Times.Add({ 0.0, 0.1, 0.5, 1.0 });
+            Archive.MaxSamples.Add(4);
+            FTestObject    Mesh   = MakeMesh(TEXT("Mesh"), {}, { 0, 1, 2 }, { 3 });
+            FTestProperty& Points = Mesh.Properties[0].Children[0];
+            Points.NumSamples   = NumSamples;
+            Points.TimeSampling = TimeSampling;
+            Points.SizeHint     = 2;
+            Points.FirstChanged = 1;
+            Points.LastChanged  = 1;
+            Points.Blocks       = { MakeBlock(5, First), {}, MakeBlock(9, Second), {} };
+            Archive.Top.Children.Add(Mesh);
+            const FString Filename = Root + TEXT("/") + Name;
+            return WriteBytes(Filename, WriteArchive(Archive)) ? Filename : FString();
+        };
+
+        const auto CountFrames = [&](const FString& Filename, double StartTime, double EndTime, FImportScene& OutScene)
+        {
+            FModelImportOptions Options;
+            Options.AlembicStartTime = StartTime;
+            Options.AlembicEndTime   = EndTime;
+            FAlembicImporter Importer;
+            FString          Error;
+            if (!Import(Importer, Filename, Options, OutScene, Error) || OutScene.Meshes.Size() != 1)
+            {
+                LOG_ERROR("%s", *Error);
+                return -1;
+            }
+
+            return OutScene.GeometryCaches.IsEmpty() ? 0 : static_cast<int32>(OutScene.GeometryCaches[0].Desc.NumFrames);
+        };
+
+        static constexpr double Always = std::numeric_limits<double>::max();
+        const FString Few = WriteFrames(TEXT("few.abc"), 5, 1);
+        FImportScene  Whole;
+        TEST_EXPECT(CountFrames(Few, -Always, Always, Whole) == 5 && Whole.Warnings.Size() == 1);
+        for (int32 First0 = 0; First0 < 5; ++First0)
+        {
+            for (int32 Last = First0 + 1; Last < 5; ++Last)
+            {
+                FImportScene Scene;
+                TEST_EXPECT(CountFrames(Few, (First0 + 1) / 24.0, (Last + 1) / 24.0, Scene) == Last - First0 + 1);
+            }
+        }
+
+        // Between samples, the frames are the ones inside
+        FImportScene Inside;
+        TEST_EXPECT(CountFrames(Few, 1.5 / 24.0, 4.5 / 24.0, Inside) == 3);
+        const FString Stored = WriteFrames(TEXT("stored.abc"), 4, 2);
+        FImportScene  StoredWhole;
+        FImportScene  StoredInside;
+        TEST_EXPECT(CountFrames(Stored, -Always, Always, StoredWhole) == 4 && CountFrames(Stored, 0.1, 0.5, StoredInside) == 2);
+
+        FImportScene Most;
+        TEST_EXPECT(CountFrames(WriteFrames(TEXT("most.abc"), 1u << 20, 1), -Always, Always, Most) == 1 << 20 && !HasWarning(Most, TEXT("more than the")));
+        for (uint32 NumSamples : { (1u << 20) + 1, 4294967295u })
+        {
+            FImportScene Many;
+            TEST_EXPECT(CountFrames(WriteFrames(TEXT("many.abc"), NumSamples, 1), -Always, Always, Many) == 0 && HasWarning(Many, *FString::Printf(TEXT("has %u samples of its points, more than the 1048576 frames"), NumSamples)));
+            TEST_EXPECT(Many.Meshes.Size() == 1 && Many.Meshes[0].Vertices.Size() == 3 && Many.Nodes.Size() == 1 && Many.Nodes[0].GeometryCache < 0);
+        }
+
+        // A few of its samples are a cache all the same
+        FImportScene Window;
+        TEST_EXPECT(CountFrames(Root + TEXT("/many.abc"), 1000.0 / 24.0, 1009.0 / 24.0, Window) == 10);
+    }
+
+    TEST_SECTION(TEXT("Instances of instances, doubling at every level: 2^22 of the objects they place, the rest left out with a warning"));
+    {
+        FTestArchive Archive = MakeArchive(FString(), 1);
+        for (int32 Level = 0; Level < 23; ++Level)
+        {
+            char Next[8] = {};
+            std::snprintf(Next, sizeof(Next), "/L%d", Level + 1);
+            Archive.Top.Children.Add(MakeObject(FString::Printf(TEXT("L%d"), Level), FString(), { MakeInstance(TEXT("a"), Next), MakeInstance(TEXT("b"), Next) }));
+        }
+
+        Archive.Top.Children.Add(MakeObject(TEXT("L23")));
+        FAlembicImporter Importer;
+        FImportScene     Scene;
+        FString          Error;
+        TEST_EXPECT(WriteBytes(Root + TEXT("/doubling.abc"), WriteArchive(Archive)) && Import(Importer, Root + TEXT("/doubling.abc"), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(Scene.Nodes.Size() == 1 << 22 && Scene.Warnings.Size() == 1 && HasWarning(Scene, TEXT("places more than 4194304 objects")));
     }
 
     File::DeleteDirectoryTree(Root);

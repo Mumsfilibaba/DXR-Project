@@ -271,7 +271,7 @@ struct FAlembicFilmBackOp
 };
 
 // A camera as Alembic's camera keeps it: lengths in millimetres for the focal length and centimetres for the apertures and film offsets,
-// clipping planes and focus distance in scene units, shutter times in frames relative to the sample
+// clipping planes and focus distance in scene units, shutter times in seconds relative to the frame
 struct FAlembicCamera
 {
     double FocalLength          = 35.0;
@@ -377,8 +377,8 @@ struct FORMATALEMBIC_API AlembicSchemas
     /** @brief An object's transform in the archive's space: its transforms and its ancestors' up to one that doesn't inherit */
     static bool ComputeWorldTransform(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector, FDoubleMatrix& OutMatrix, FString& OutError);
 
-    /** @brief An object's own visibility, deferred when not written, and whether it's visible: the nearest visibility that isn't
-     *  deferred, its own or an ancestor's, isn't hidden */
+    /** @brief An object's own visibility, an instance's its source's as Alembic reads it, deferred when not written; and whether it's
+     *  visible: the nearest visibility that isn't deferred, its own or an ancestor's, isn't hidden */
     NODISCARD static EAlembicVisibility GetVisibility(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector);
     NODISCARD static bool IsVisible(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector);
 

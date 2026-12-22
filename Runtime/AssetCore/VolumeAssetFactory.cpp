@@ -183,8 +183,8 @@ struct FPointGridAttribute
 
 // A point data grid as a cloud of a point cloud asset: its leaves' points in buffer order, P in world space through the grid's transform as
 // floats, then each attribute any leaf has, a leaf without one taking its descriptor's default for it or else 0, every leaf's strings
-// gathered into one list, then each group as a bool per point. An attribute whose type, codec or stride differs between leaves, or that has
-// no constant stride, is left out with a warning
+// gathered into one list, then each group as a bool per point. An attribute whose type, codec or stride differs between leaves, that has no
+// constant stride, or whose stride no cloud holds is left out with a warning
 static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloudWriter& Writer, bool& bOutStarted, TArray<FString>& OutWarnings, FString& OutError)
 {
     TRACE_SCOPE(TEXT("Volume: point grid"));
@@ -229,9 +229,10 @@ static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloud
 
             const int32 Found    = Attributes.FindWithPredicate([&Desc](const FPointGridAttribute& Gathered) { return Gathered.Attribute.Name == Desc.Name; });
             const bool  bVaries  = (Array.Flags & OpenVDB::PointArrayConstantStride) == 0;
+            const bool  bHeld    = Array.StrideOrTotalSize > 0 && Array.StrideOrTotalSize <= static_cast<uint32>(std::numeric_limits<int32>::max());
             const bool  bDiffers = Found >= 0 && (Attributes[Found].Attribute.ValueType != Desc.ValueType || Attributes[Found].Attribute.Codec != Desc.Codec ||
                                                   Attributes[Found].Stride != static_cast<int32>(Array.StrideOrTotalSize));
-            if (!bVaries && !bDiffers)
+            if (!bVaries && !bDiffers && bHeld)
             {
                 if (Found < 0)
                 {
@@ -249,8 +250,9 @@ static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloud
                 continue;
             }
 
-            OutWarnings.Add(bVaries ? FString::Printf(TEXT("'%s''s attribute '%s' is left out: its values per point vary, and nothing says which are whose"), *Name, *Desc.Name)
-                                    : FString::Printf(TEXT("'%s''s attribute '%s' is left out: its leaves store it as different types"), *Name, *Desc.Name));
+            OutWarnings.Add(bVaries ? FString::Printf(TEXT("'%s''s attribute '%s' is left out: its values per point vary, and nothing says which are whose"), *Name, *Desc.Name) :
+                            !bHeld  ? FString::Printf(TEXT("'%s''s attribute '%s' is left out: it has %u values per point"), *Name, *Desc.Name, Array.StrideOrTotalSize) :
+                                      FString::Printf(TEXT("'%s''s attribute '%s' is left out: its leaves store it as different types"), *Name, *Desc.Name));
             Dropped.Add(Desc.Name);
             if (Found >= 0)
             {
@@ -287,8 +289,14 @@ static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloud
         TArray64<uint8>                Offsets;
         EOpenVDBPointValueType         Type       = EOpenVDBPointValueType::Unknown;
         int32                          Components = 0;
+        if (P >= 0 && ((Leaf.Arrays[P].Flags & OpenVDB::PointArrayConstantStride) == 0 || Leaf.Arrays[P].StrideOrTotalSize != 1))
+        {
+            OutError = FString(TEXT("its P isn't one position a point"));
+            return false;
+        }
+
         if (P >= 0 && (!OpenVDB::GetPointValueType(Descriptor.Attributes[P], Type, Components) || Type != EOpenVDBPointValueType::Float || Components != 3 ||
-                       Leaf.Arrays[P].StrideOrTotalSize != 1 || !OpenVDB::DecodePointArray(Descriptor.Attributes[P], Leaf.Arrays[P], Offsets, OutError)))
+                       !OpenVDB::DecodePointArray(Descriptor.Attributes[P], Leaf.Arrays[P], Offsets, OutError)))
         {
             OutError = OutError.IsEmpty() ? FString::Printf(TEXT("its P is of the type %s, not three floats a point"), *Descriptor.Attributes[P].ValueType) : OutError;
             return false;
@@ -475,10 +483,12 @@ static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloud
             const FOpenVDBPointLeaf&       Leaf       = Points.Leaves[LeafIndex];
             const FOpenVDBPointDescriptor& Descriptor = Points.Descriptors[Leaf.Descriptor];
             const int32                    Found      = Descriptor.Groups.FindWithPredicate([&Group](const FOpenVDBPointGroup& Other) { return Other.Name == Group; });
+            const int64                    Count      = (LeafIndex + 1 < LeafStart.Size() ? LeafStart[LeafIndex + 1] : NumPoints) - LeafStart[LeafIndex];
             int32                          Array      = -1;
-            for (int32 Attribute = 0, Nth = 0; Found >= 0 && Attribute < Descriptor.Attributes.Size() && Array < 0; ++Attribute)
+            uint64                         Nth        = 0;
+            for (int32 Attribute = 0; Found >= 0 && Attribute < Descriptor.Attributes.Size() && Array < 0; ++Attribute)
             {
-                if (Descriptor.Attributes[Attribute].Codec == TEXT("grp") && Nth++ == static_cast<int32>(Descriptor.Groups[Found].Offset / 8))
+                if (Descriptor.Attributes[Attribute].Codec == TEXT("grp") && Nth++ == Descriptor.Groups[Found].Offset / 8)
                 {
                     Array = Attribute;
                 }
@@ -486,6 +496,11 @@ static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloud
 
             if (Array < 0)
             {
+                if (Found >= 0)
+                {
+                    OutWarnings.AddUnique(FString::Printf(TEXT("'%s''s group '%s' is in an array some leaves don't have, so their points are left out of it"), *Name, *Group));
+                }
+
                 continue;
             }
 
@@ -510,7 +525,7 @@ static bool WritePointCloud(const FOpenVDBFile& Source, int32 Index, FPointCloud
             }
 
             const uint32 Bit = static_cast<uint32>(Descriptor.Groups[Found].Offset % 8);
-            for (int32 Point = 0; Point < Bits.Size() && LeafStart[LeafIndex] + Point < NumPoints; ++Point)
+            for (int32 Point = 0; Point < Math::Min<int64>(Bits.Size(), Count); ++Point)
             {
                 Members[static_cast<int32>(LeafStart[LeafIndex] + Point)] = (Bits[Point] >> Bit) & 1;
             }
@@ -580,7 +595,7 @@ static bool ImportFile(const FString& SourcePath, const FString& VolumeFile, con
         const bool     bTaken = Names.IsEmpty() || Grids.ContainsWithPredicate([&](const FOpenVDBGridInfo& Other) { return Other.UniqueName == Parent && IsGridTaken(Other, Names); });
         FVolumeGridDesc Desc  = MakeGridDesc(Grids[Index], Tree);
         Desc.SharedWith = Parent.IsEmpty() || !bTaken ? FString() : GetDisplayName(Parent);
-        if (!Source.ReadValues(Index, Tree, Error) || !NanoVDB::WriteGrid(Grids[Index].Name, Desc.GridClass, Transform, Tree, Options, Buffer, Error))
+        if (!Source.ReadValues(Index, Tree, Error) || !NanoVDB::WriteGrid(Grids[Index].Name, Desc.GridClass, Transform, Tree, Options, Buffer, Error, &OutWarnings))
         {
             OutWarnings.Add(FString::Printf(TEXT("'%s' is left out: %s"), *GetDisplayName(Grids[Index].UniqueName), *Error));
             continue;

@@ -1,3 +1,5 @@
+#include "Core/Containers/Map.h"
+#include "Core/Containers/Set.h"
 #include "Core/Geometry/NURBS.h"
 #include "Core/Geometry/Subdivision.h"
 #include "Core/Math/Math.h"
@@ -110,7 +112,7 @@ static bool ReadOptional(const FAlembicArchive& Archive, int32 Compound, const C
     {
         if (bRequired)
         {
-            OutError = FString::Printf(TEXT("'%s' has no %s"), *Archive.GetObjectAt(Archive.GetProperty(Compound).Object).FullName, Name);
+            OutError = FString::Printf(TEXT("'%s' has no %s"), *Archive.GetFullName(Archive.GetProperty(Compound).Object), Name);
             return false;
         }
 
@@ -140,7 +142,7 @@ static bool ReadPositions(const FAlembicArchive& Archive, int32 Compound, const 
     const int32 Property = Archive.FindProperty(Compound, FString(TEXT("P")));
     if (Property >= 0 && Archive.GetProperty(Property).Extent != 3)
     {
-        OutError = FString::Printf(TEXT("'%s''s positions have %u values each, not 3"), *Archive.GetObjectAt(Archive.GetProperty(Compound).Object).FullName, static_cast<uint32>(Archive.GetProperty(Property).Extent));
+        OutError = FString::Printf(TEXT("'%s''s positions have %u values each, not 3"), *Archive.GetFullName(Archive.GetProperty(Compound).Object), static_cast<uint32>(Archive.GetProperty(Property).Extent));
         return false;
     }
 
@@ -152,7 +154,7 @@ static bool ReadVectors(const FAlembicArchive& Archive, int32 Compound, const CH
     const int32 Property = Archive.FindProperty(Compound, FString(Name));
     if (Property >= 0 && Archive.GetProperty(Property).Extent != 3)
     {
-        OutError = FString::Printf(TEXT("'%s''s %s have %u values each, not 3"), *Archive.GetObjectAt(Archive.GetProperty(Compound).Object).FullName, Name, static_cast<uint32>(Archive.GetProperty(Property).Extent));
+        OutError = FString::Printf(TEXT("'%s''s %s have %u values each, not 3"), *Archive.GetFullName(Archive.GetProperty(Compound).Object), Name, static_cast<uint32>(Archive.GetProperty(Property).Extent));
         return false;
     }
 
@@ -251,7 +253,7 @@ bool AlembicSchemas::ReadXform(const FAlembicArchive& Archive, int32 Object, con
     OutXform = FAlembicXform();
     if (GetSchema(Archive, Object) != EAlembicSchema::Xform)
     {
-        OutError = FString::Printf(TEXT("'%s' isn't a transform"), Object >= 0 && Object < Archive.GetNumObjects() ? *Archive.GetObjectAt(Object).FullName : TEXT("?"));
+        OutError = FString::Printf(TEXT("'%s' isn't a transform"), *Archive.GetFullName(Object));
         return false;
     }
 
@@ -273,20 +275,17 @@ bool AlembicSchemas::ReadXform(const FAlembicArchive& Archive, int32 Object, con
         return false;
     }
 
-    uint32 NumChannels = 0;
+    uint64 NumChannels = 0;
     for (uint8 Encoded : Ops)
     {
         const uint32 Type = Encoded >> 4;
         if (Type > static_cast<uint32>(EAlembicXformOpType::RotateZ))
         {
-            OutError = FString::Printf(TEXT("'%s' has transform operation %u, which Alembic doesn't have"), *Archive.GetObjectAt(Object).FullName, Type);
+            OutError = FString::Printf(TEXT("'%s' has transform operation %u, which Alembic doesn't have"), *Archive.GetFullName(Object), Type);
             return false;
         }
 
-        FAlembicXformOp& Op = OutXform.Ops.Emplace();
-        Op.Type = static_cast<EAlembicXformOpType>(Type);
-        Op.Hint = static_cast<uint8>(Encoded & 0xF);
-        NumChannels += GetNumChannels(Op.Type);
+        NumChannels += GetNumChannels(static_cast<EAlembicXformOpType>(Type));
     }
 
     if (!ReadOptional(Archive, Compound, TEXT(".vals"), Selector, Values, false, OutError))
@@ -294,15 +293,18 @@ bool AlembicSchemas::ReadXform(const FAlembicArchive& Archive, int32 Object, con
         return false;
     }
 
-    if (!Ops.IsEmpty() && static_cast<uint32>(Values.Size()) < NumChannels)
+    if (static_cast<uint64>(Values.Size()) < NumChannels)
     {
-        OutError = FString::Printf(TEXT("'%s' has %d transform values for operations of %u"), *Archive.GetObjectAt(Object).FullName, Values.Size(), NumChannels);
+        OutError = FString::Printf(TEXT("'%s' has %d transform values for operations of %llu"), *Archive.GetFullName(Object), Values.Size(), NumChannels);
         return false;
     }
 
     int32 Channel = 0;
-    for (FAlembicXformOp& Op : OutXform.Ops)
+    for (uint8 Encoded : Ops)
     {
+        FAlembicXformOp& Op = OutXform.Ops.Emplace();
+        Op.Type = static_cast<EAlembicXformOpType>(Encoded >> 4);
+        Op.Hint = static_cast<uint8>(Encoded & 0xF);
         for (uint32 Index = 0; Index < GetNumChannels(Op.Type); ++Index)
         {
             Op.Values[Index] = Values[Channel++];
@@ -348,9 +350,15 @@ bool AlembicSchemas::ComputeWorldTransform(const FAlembicArchive& Archive, int32
 
 EAlembicVisibility AlembicSchemas::GetVisibility(const FAlembicArchive& Archive, int32 Object, const FAlembicSampleSelector& Selector)
 {
-    FString Error;
-    int8    Visibility = static_cast<int8>(EAlembicVisibility::Deferred);
-    if (Object < 0 || Object >= Archive.GetNumObjects() || !ReadScalar(Archive, Archive.GetObjectAt(Object).Properties, TEXT("visible"), Selector, Visibility, static_cast<int8>(-1), Error))
+    if (Object < 0 || Object >= Archive.GetNumObjects())
+    {
+        return EAlembicVisibility::Deferred;
+    }
+
+    FString     Error;
+    int8        Visibility = static_cast<int8>(EAlembicVisibility::Deferred);
+    const int32 Properties = Archive.GetObjectAt(ResolveInstance(Archive, Object)).Properties;
+    if (!ReadScalar(Archive, Properties, TEXT("visible"), Selector, Visibility, static_cast<int8>(-1), Error))
     {
         return EAlembicVisibility::Deferred;
     }
@@ -475,18 +483,20 @@ EAlembicTopologyVariance AlembicSchemas::GetTopologyVariance(const FAlembicArchi
 static bool CheckFaces(const FAlembicArchive& Archive, int32 Object, const TArray<int32>& FaceIndices, const TArray<int32>& FaceCounts, int32 NumPoints, FString& OutError)
 {
     int64 Corners = 0;
-    for (int32 Count : FaceCounts)
+    for (int32 Face = 0; Face < FaceCounts.Size(); ++Face)
     {
-        Corners += Count < 0 ? -1 : Count;
-        if (Count < 0)
+        if (FaceCounts[Face] < 0)
         {
-            break;
+            OutError = FString::Printf(TEXT("'%s''s face %d has %d corners"), *Archive.GetFullName(Object), Face, FaceCounts[Face]);
+            return false;
         }
+
+        Corners += FaceCounts[Face];
     }
 
     if (Corners != FaceIndices.Size())
     {
-        OutError = FString::Printf(TEXT("'%s''s face counts add up to %lld corners where it has %d"), *Archive.GetObjectAt(Object).FullName, Corners, FaceIndices.Size());
+        OutError = FString::Printf(TEXT("'%s''s face counts add up to %lld corners where it has %d"), *Archive.GetFullName(Object), Corners, FaceIndices.Size());
         return false;
     }
 
@@ -494,7 +504,7 @@ static bool CheckFaces(const FAlembicArchive& Archive, int32 Object, const TArra
     {
         if (Index < 0 || Index >= NumPoints)
         {
-            OutError = FString::Printf(TEXT("'%s' has a face corner on point %d of %d"), *Archive.GetObjectAt(Object).FullName, Index, NumPoints);
+            OutError = FString::Printf(TEXT("'%s' has a face corner on point %d of %d"), *Archive.GetFullName(Object), Index, NumPoints);
             return false;
         }
     }
@@ -506,14 +516,14 @@ static bool CheckSchema(const FAlembicArchive& Archive, int32 Object, EAlembicSc
 {
     if (AlembicSchemas::GetSchema(Archive, Object) != Schema)
     {
-        OutError = FString::Printf(TEXT("'%s' isn't %s"), Object >= 0 && Object < Archive.GetNumObjects() ? *Archive.GetObjectAt(Object).FullName : TEXT("?"), What);
+        OutError = FString::Printf(TEXT("'%s' isn't %s"), *Archive.GetFullName(Object), What);
         return false;
     }
 
     OutCompound = AlembicSchemas::GetSchemaCompound(Archive, Object);
     if (OutCompound < 0)
     {
-        OutError = FString::Printf(TEXT("'%s' has no schema properties"), *Archive.GetObjectAt(Object).FullName);
+        OutError = FString::Printf(TEXT("'%s' has no schema properties"), *Archive.GetFullName(Object));
         return false;
     }
 
@@ -629,7 +639,7 @@ bool AlembicSchemas::ReadCurves(const FAlembicArchive& Archive, int32 Object, co
     {
         if (BasisAndType[0] > static_cast<uint8>(EAlembicCurveType::VariableOrder) || BasisAndType[1] > static_cast<uint8>(EAlembicCurveWrap::Periodic) || BasisAndType[2] > static_cast<uint8>(EAlembicCurveBasis::Power))
         {
-            OutError = FString::Printf(TEXT("'%s' has curve type %u, wrap %u and basis %u, which Alembic doesn't have"), *Archive.GetObjectAt(Object).FullName, BasisAndType[0], BasisAndType[1], BasisAndType[2]);
+            OutError = FString::Printf(TEXT("'%s' has curve type %u, wrap %u and basis %u, which Alembic doesn't have"), *Archive.GetFullName(Object), BasisAndType[0], BasisAndType[1], BasisAndType[2]);
             return false;
         }
 
@@ -639,14 +649,20 @@ bool AlembicSchemas::ReadCurves(const FAlembicArchive& Archive, int32 Object, co
     }
 
     int64 Points = 0;
-    for (int32 Count : OutCurves.NumVertices)
+    for (int32 Curve = 0; Curve < OutCurves.NumVertices.Size(); ++Curve)
     {
-        Points += Count < 0 ? 0 : Count;
+        if (OutCurves.NumVertices[Curve] < 0)
+        {
+            OutError = FString::Printf(TEXT("'%s''s curve %d has %d points"), *Archive.GetFullName(Object), Curve, OutCurves.NumVertices[Curve]);
+            return false;
+        }
+
+        Points += OutCurves.NumVertices[Curve];
     }
 
     if (Points != OutCurves.Positions.Size() / 3)
     {
-        OutError = FString::Printf(TEXT("'%s''s curves have %lld points where it has %d"), *Archive.GetObjectAt(Object).FullName, Points, OutCurves.Positions.Size() / 3);
+        OutError = FString::Printf(TEXT("'%s''s curves have %lld points where it has %d"), *Archive.GetFullName(Object), Points, OutCurves.Positions.Size() / 3);
         return false;
     }
 
@@ -690,7 +706,7 @@ bool AlembicSchemas::ReadNuPatch(const FAlembicArchive& Archive, int32 Object, c
     if (OutPatch.NumU <= 0 || OutPatch.NumV <= 0 || static_cast<int64>(OutPatch.NumU) * OutPatch.NumV != OutPatch.Positions.Size() / 3 ||
         (!OutPatch.Weights.IsEmpty() && OutPatch.Weights.Size() != OutPatch.Positions.Size() / 3))
     {
-        OutError = FString::Printf(TEXT("'%s' is a %d by %d patch with %d points and %d weights, which don't agree"), *Archive.GetObjectAt(Object).FullName, OutPatch.NumU, OutPatch.NumV,
+        OutError = FString::Printf(TEXT("'%s' is a %d by %d patch with %d points and %d weights, which don't agree"), *Archive.GetFullName(Object), OutPatch.NumU, OutPatch.NumV,
                                    OutPatch.Positions.Size() / 3, OutPatch.Weights.Size());
         return false;
     }
@@ -819,7 +835,7 @@ bool AlembicSchemas::RefineSubD(const FAlembicSubD& SubD, int32 Levels, FAlembic
     Cage.Holes             = SubD.Holes;
 
     // Creases are runs of points, each pair along a run an edge, with a sharpness per run or per edge
-    int32 NumEdges = 0;
+    int64 NumEdges = 0;
     for (int32 Length : SubD.CreaseLengths)
     {
         NumEdges += Math::Max(Length - 1, 0);
@@ -828,7 +844,7 @@ bool AlembicSchemas::RefineSubD(const FAlembicSubD& SubD, int32 Levels, FAlembic
     const bool bPerRun = SubD.CreaseSharpnesses.Size() == SubD.CreaseLengths.Size();
     if (!bPerRun && SubD.CreaseSharpnesses.Size() != NumEdges)
     {
-        OutError = FString::Printf(TEXT("a SubD has %d crease sharpnesses for %d creases of %d edges"), SubD.CreaseSharpnesses.Size(), SubD.CreaseLengths.Size(), NumEdges);
+        OutError = FString::Printf(TEXT("a SubD has %d crease sharpnesses for %d creases of %lld edges"), SubD.CreaseSharpnesses.Size(), SubD.CreaseLengths.Size(), NumEdges);
         return false;
     }
 
@@ -837,7 +853,7 @@ bool AlembicSchemas::RefineSubD(const FAlembicSubD& SubD, int32 Levels, FAlembic
     for (int32 Run = 0; Run < SubD.CreaseLengths.Size(); ++Run)
     {
         const int32 Length = SubD.CreaseLengths[Run];
-        if (Length < 0 || Start + Length > SubD.CreaseIndices.Size())
+        if (Length < 0 || Length > SubD.CreaseIndices.Size() - Start)
         {
             OutError = FString::Printf(TEXT("a SubD's crease %d of %d points runs past its %d crease points"), Run, Length, SubD.CreaseIndices.Size());
             return false;
@@ -1016,10 +1032,10 @@ bool AlembicSchemas::TessellateNuPatch(const FAlembicNuPatch& Patch, int32 Segme
                 return false;
             }
 
-            const int32 Count = Patch.TrimNumVertices[Curve];
-            const int32 Order = Patch.TrimOrders[Curve];
-            if (Count <= 0 || Order <= 0 || Knot + Count + Order > Patch.TrimKnots.Size() || Point + Count > Patch.TrimU.Size() || Point + Count > Patch.TrimV.Size() ||
-                (!Patch.TrimW.IsEmpty() && Point + Count > Patch.TrimW.Size()))
+            const int32 Count     = Patch.TrimNumVertices[Curve];
+            const int32 Order     = Patch.TrimOrders[Curve];
+            const int32 NumPoints = Math::Min(Math::Min(Patch.TrimU.Size(), Patch.TrimV.Size()), Patch.TrimW.IsEmpty() ? Patch.TrimV.Size() : Patch.TrimW.Size());
+            if (Count <= 0 || Order <= 0 || static_cast<int64>(Count) + Order > Patch.TrimKnots.Size() - Knot || Count > NumPoints - Point)
             {
                 OutError = FString::Printf(TEXT("a NURBS patch's trim curve %d of %d points and order %d runs past its knots or points"), Curve, Count, Order);
                 return false;
@@ -1130,24 +1146,10 @@ static bool ReadStringList(const FAlembicArchive& Archive, int32 Compound, const
     return Archive.ReadStrings(Property, 0, OutStrings, Dimensions, OutError);
 }
 
-// The first Character in Text from Start on, or -1
-static int32 FindCharacter(const FString& Text, CHAR_T Character, int32 Start)
-{
-    for (int32 Index = Math::Max(Start, 0); Index < Text.Length(); ++Index)
-    {
-        if (Text[Index] == Character)
-        {
-            return Index;
-        }
-    }
-
-    return -1;
-}
-
 // "first.rest" split at its first dot, as Alembic's material names are
 static void SplitAtDot(const FString& Value, FString& OutFirst, FString& OutRest)
 {
-    const int32 Dot = FindCharacter(Value, '.', 0);
+    const int32 Dot = Value.FindChar('.');
     OutFirst = Dot < 0 ? Value : Value.SubString(0, Dot);
     OutRest  = Dot < 0 ? FString() : Value.SubString(Dot + 1, Value.Length() - Dot - 1);
 }
@@ -1160,17 +1162,40 @@ static void AddParameters(const FAlembicArchive& Archive, int32 Compound, TArray
         return;
     }
 
+    TSet<FString> Names;
+    for (int32 Existing : InOutParameters)
+    {
+        Names.Add(Archive.GetProperty(Existing).Name);
+    }
+
     for (int32 Child : Archive.GetProperty(Compound).Children)
     {
         bool bFound = false;
-        for (int32 Existing : InOutParameters)
-        {
-            bFound = bFound || Archive.GetProperty(Existing).Name == Archive.GetProperty(Child).Name;
-        }
-
+        Names.Add(Archive.GetProperty(Child).Name, &bFound);
         if (!bFound)
         {
             InOutParameters.Add(Child);
+        }
+    }
+}
+
+// Add pairs of a name and "node.output", split at its dot, whose names aren't there yet
+static void AddPairs(const TArray<FString>& Pairs, TArray<FString>& InOutNames, TArray<FString>& InOutNodes, TArray<FString>& InOutOutputs)
+{
+    TSet<FString> Known;
+    for (const FString& Name : InOutNames)
+    {
+        Known.Add(Name);
+    }
+
+    for (int32 Index = 0; Index + 1 < Pairs.Size(); Index += 2)
+    {
+        bool bKnown = false;
+        Known.Add(Pairs[Index], &bKnown);
+        if (!bKnown)
+        {
+            InOutNames.Add(Pairs[Index]);
+            SplitAtDot(Pairs[Index + 1], InOutNodes.Emplace(), InOutOutputs.Emplace());
         }
     }
 }
@@ -1200,15 +1225,17 @@ static bool FlattenCompound(const FAlembicArchive& Archive, int32 Compound, FAle
     {
         const FString& Name = Archive.GetProperty(Child).Name;
         if (Archive.GetProperty(Child).Type == EAlembicPropertyType::Compound && Name.Length() > ParamsSuffix.Length() &&
-            Name.SubString(Name.Length() - ParamsSuffix.Length(), ParamsSuffix.Length()) == ParamsSuffix && FindCharacter(Name.SubString(0, Name.Length() - ParamsSuffix.Length()), '.', 0) >= 0)
+            Name.SubString(Name.Length() - ParamsSuffix.Length(), ParamsSuffix.Length()) == ParamsSuffix && Name.FindChar('.') < Name.Length() - ParamsSuffix.Length())
         {
-            const FString Key = Name.SubString(0, Name.Length() - ParamsSuffix.Length());
-            if (!Keys.Contains(Key))
-            {
-                Keys.Add(Key);
-                Names.Add(FString());
-            }
+            Keys.Add(Name.SubString(0, Name.Length() - ParamsSuffix.Length()));
+            Names.Add(FString());
         }
+    }
+
+    TMap<FString, int32> ShaderIndices;
+    for (int32 Index = 0; Index < InOutMaterial.Shaders.Size(); ++Index)
+    {
+        ShaderIndices.Add(InOutMaterial.Shaders[Index].Target + TEXT(".") + InOutMaterial.Shaders[Index].ShaderType, Index);
     }
 
     for (int32 Index = 0; Index < Keys.Size(); ++Index)
@@ -1217,24 +1244,26 @@ static bool FlattenCompound(const FAlembicArchive& Archive, int32 Compound, FAle
         FString ShaderType;
         SplitAtDot(Keys[Index], Target, ShaderType);
 
-        FAlembicShader* Shader = nullptr;
-        for (FAlembicShader& Existing : InOutMaterial.Shaders)
+        const int32 Found = ShaderIndices.FindOrAdd(Target + TEXT(".") + ShaderType, InOutMaterial.Shaders.Size());
+        if (Found == InOutMaterial.Shaders.Size())
         {
-            Shader = (Existing.Target == Target && Existing.ShaderType == ShaderType) ? &Existing : Shader;
+            FAlembicShader& Added = InOutMaterial.Shaders.Emplace();
+            Added.Target     = Target;
+            Added.ShaderType = ShaderType;
         }
 
-        if (!Shader)
-        {
-            Shader = &InOutMaterial.Shaders.Emplace();
-            Shader->Target     = Target;
-            Shader->ShaderType = ShaderType;
-        }
-
-        Shader->Name = Shader->Name.IsEmpty() ? Names[Index] : Shader->Name;
-        AddParameters(Archive, Archive.FindProperty(Compound, Keys[Index] + ParamsSuffix), Shader->Parameters);
+        FAlembicShader& Shader = InOutMaterial.Shaders[Found];
+        Shader.Name = Shader.Name.IsEmpty() ? Names[Index] : Shader.Name;
+        AddParameters(Archive, Archive.FindProperty(Compound, Keys[Index] + ParamsSuffix), Shader.Parameters);
     }
 
     // Network nodes, each a compound of "target", "type", "params" and ".connections" pairs of an input and "node.output"
+    TMap<FString, int32> NodeIndices;
+    for (int32 Index = 0; Index < InOutMaterial.Nodes.Size(); ++Index)
+    {
+        NodeIndices.Add(InOutMaterial.Nodes[Index].Name, Index);
+    }
+
     const int32 Nodes = Archive.FindProperty(Compound, FString(TEXT(".nodes")));
     for (int32 NodeProperty : Nodes >= 0 ? Archive.GetProperty(Nodes).Children : TArray<int32>())
     {
@@ -1243,17 +1272,13 @@ static bool FlattenCompound(const FAlembicArchive& Archive, int32 Compound, FAle
             continue;
         }
 
-        FAlembicMaterialNode* Node = nullptr;
-        for (FAlembicMaterialNode& Existing : InOutMaterial.Nodes)
+        const int32 Found = NodeIndices.FindOrAdd(Archive.GetProperty(NodeProperty).Name, InOutMaterial.Nodes.Size());
+        if (Found == InOutMaterial.Nodes.Size())
         {
-            Node = Existing.Name == Archive.GetProperty(NodeProperty).Name ? &Existing : Node;
+            InOutMaterial.Nodes.Emplace().Name = Archive.GetProperty(NodeProperty).Name;
         }
 
-        if (!Node)
-        {
-            Node = &InOutMaterial.Nodes.Emplace();
-            Node->Name = Archive.GetProperty(NodeProperty).Name;
-        }
+        FAlembicMaterialNode& Node = InOutMaterial.Nodes[Found];
 
         TArray<FString> Target;
         TArray<FString> Type;
@@ -1264,23 +1289,10 @@ static bool FlattenCompound(const FAlembicArchive& Archive, int32 Compound, FAle
             return false;
         }
 
-        Node->Target = Node->Target.IsEmpty() && !Target.IsEmpty() ? Target[0] : Node->Target;
-        Node->Type   = Node->Type.IsEmpty() && !Type.IsEmpty() ? Type[0] : Node->Type;
-        AddParameters(Archive, Archive.FindProperty(NodeProperty, FString(TEXT("params"))), Node->Parameters);
-        for (int32 Index = 0; Index + 1 < Connections.Size(); Index += 2)
-        {
-            if (Node->Inputs.Contains(Connections[Index]))
-            {
-                continue;
-            }
-
-            FString ConnectedNode;
-            FString ConnectedOutput;
-            SplitAtDot(Connections[Index + 1], ConnectedNode, ConnectedOutput);
-            Node->Inputs.Add(Connections[Index]);
-            Node->ConnectedNodes.Add(ConnectedNode);
-            Node->ConnectedOutputs.Add(ConnectedOutput);
-        }
+        Node.Target = Node.Target.IsEmpty() && !Target.IsEmpty() ? Target[0] : Node.Target;
+        Node.Type   = Node.Type.IsEmpty() && !Type.IsEmpty() ? Type[0] : Node.Type;
+        AddParameters(Archive, Archive.FindProperty(NodeProperty, FString(TEXT("params"))), Node.Parameters);
+        AddPairs(Connections, Node.Inputs, Node.ConnectedNodes, Node.ConnectedOutputs);
     }
 
     // Terminals, "target.shaderType" and "node.output", and the interface, a parameter name and "node.parameter"
@@ -1291,32 +1303,12 @@ static bool FlattenCompound(const FAlembicArchive& Archive, int32 Compound, FAle
         return false;
     }
 
-    for (int32 Index = 0; Index + 1 < Terminals.Size(); Index += 2)
-    {
-        if (!InOutMaterial.Terminals.Contains(Terminals[Index]))
-        {
-            FString Node;
-            FString Output;
-            SplitAtDot(Terminals[Index + 1], Node, Output);
-            InOutMaterial.Terminals.Add(Terminals[Index]);
-            InOutMaterial.TerminalNodes.Add(Node);
-            InOutMaterial.TerminalOutputs.Add(Output);
-        }
-    }
-
+    AddPairs(Terminals, InOutMaterial.Terminals, InOutMaterial.TerminalNodes, InOutMaterial.TerminalOutputs);
+    AddPairs(Interface, InOutMaterial.Interface, InOutMaterial.InterfaceNodes, InOutMaterial.InterfaceNodeParameters);
     const int32 InterfaceParams = Archive.FindProperty(Compound, FString(TEXT(".interfaceParams")));
-    for (int32 Index = 0; Index + 1 < Interface.Size(); Index += 2)
+    for (int32 Index = InOutMaterial.InterfaceParameters.Size(); Index < InOutMaterial.Interface.Size(); ++Index)
     {
-        if (!InOutMaterial.Interface.Contains(Interface[Index]))
-        {
-            FString Node;
-            FString Parameter;
-            SplitAtDot(Interface[Index + 1], Node, Parameter);
-            InOutMaterial.Interface.Add(Interface[Index]);
-            InOutMaterial.InterfaceNodes.Add(Node);
-            InOutMaterial.InterfaceNodeParameters.Add(Parameter);
-            InOutMaterial.InterfaceParameters.Add(Archive.FindProperty(InterfaceParams, Interface[Index]));
-        }
+        InOutMaterial.InterfaceParameters.Add(Archive.FindProperty(InterfaceParams, InOutMaterial.Interface[Index]));
     }
 
     return true;
@@ -1327,7 +1319,9 @@ static bool FlattenMaterialObject(const FAlembicArchive& Archive, int32 Object, 
 {
     for (int32 Current = Object; Current >= 0; Current = Archive.GetObjectAt(Current).Parent)
     {
-        if (AlembicSchemas::GetSchema(Archive, Current) == EAlembicSchema::Material && !FlattenCompound(Archive, AlembicSchemas::GetSchemaCompound(Archive, Current), InOutMaterial, OutError))
+        // One without its compound defines nothing
+        const int32 Compound = AlembicSchemas::GetSchema(Archive, Current) == EAlembicSchema::Material ? AlembicSchemas::GetSchemaCompound(Archive, Current) : -1;
+        if (Compound >= 0 && !FlattenCompound(Archive, Compound, InOutMaterial, OutError))
         {
             return false;
         }
@@ -1385,7 +1379,7 @@ bool AlembicSchemas::ReadObjectMaterial(const FAlembicArchive& Archive, int32 Ob
     int32 Current = 0;
     for (int32 Start = 0; Current >= 0 && Start < Path.Length();)
     {
-        int32 End = FindCharacter(Path, '/', Start);
+        int32 End = Path.FindChar('/', Start);
         End = End < 0 ? Path.Length() : End;
         if (End > Start)
         {

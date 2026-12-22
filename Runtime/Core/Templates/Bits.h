@@ -58,15 +58,12 @@ struct Bits
     template<typename T>
     static constexpr T CountAssignedBits(T Element)
     {
+        // Each step clears the lowest set bit
         T NumBits = 0;
         while (Element)
         {
-            if ((Element & 1) == 1)
-            {
-                NumBits++;
-            }
-
-            Element >>= 1;
+            Element = static_cast<T>(Element & (Element - 1));
+            NumBits++;
         }
 
         return NumBits;

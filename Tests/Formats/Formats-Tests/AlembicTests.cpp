@@ -14,6 +14,7 @@
     #include <winioctl.h>
 #endif
 
+#include "TestCommon/AlembicTestArchive.h"
 #include "TestCommon/TestMacros.h"
 
 #include <cmath>
@@ -22,8 +23,6 @@
 
 // Ogawa archives checked against Blender's Alembic export walked by the format's rules in Python (write_alembic_fixtures.py), and against
 // archives built here, damaged ones and one past 4 GB among them
-
-static constexpr uint64 DataFlag = 0x8000000000000000ull;
 
 static FString GetAlembicFixturePath(const FString& Name)
 {
@@ -52,48 +51,6 @@ static bool WriteBytes(const FString& Filename, const TArray<uint8>& Bytes)
     File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
     return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
-}
-
-static void AppendUInt64(TArray<uint8>& Bytes, uint64 Value)
-{
-    for (int32 Byte = 0; Byte < 8; ++Byte)
-    {
-        Bytes.Add(static_cast<uint8>(Value >> (Byte * 8)));
-    }
-}
-
-// An archive's header with its root at RootOffset, as Alembic's Ogawa library writes it, the version big-endian
-static TArray<uint8> MakeHeader(uint64 RootOffset, uint8 FrozenByte = 0xFF, uint16 Version = 1)
-{
-    TArray<uint8> Bytes = { 'O', 'g', 'a', 'w', 'a', FrozenByte, static_cast<uint8>(Version >> 8), static_cast<uint8>(Version) };
-    AppendUInt64(Bytes, RootOffset);
-    return Bytes;
-}
-
-static void SetRoot(TArray<uint8>& Bytes, uint64 RootOffset)
-{
-    Memory::Memcpy(Bytes.Data() + 8, &RootOffset, sizeof(RootOffset));
-}
-
-// A data block appended to the archive, returned as the entry a group lists it by
-static uint64 AppendData(TArray<uint8>& Bytes, const TArray<uint8>& Data)
-{
-    const uint64 Offset = static_cast<uint64>(Bytes.Size());
-    AppendUInt64(Bytes, static_cast<uint64>(Data.Size()));
-    Bytes.Append(Data);
-    return Offset | DataFlag;
-}
-
-static uint64 AppendGroup(TArray<uint8>& Bytes, const TArray<uint64>& Entries)
-{
-    const uint64 Offset = static_cast<uint64>(Bytes.Size());
-    AppendUInt64(Bytes, static_cast<uint64>(Entries.Size()));
-    for (uint64 Entry : Entries)
-    {
-        AppendUInt64(Bytes, Entry);
-    }
-
-    return Offset;
 }
 
 // Each archive gets a file of its own, since the archive opened before it may still hold the last one
@@ -432,7 +389,7 @@ static bool MatchesProperties(const FAlembicArchive& Archive, int32 Compound, co
     const FAlembicProperty& Parent = Archive.GetProperty(Compound);
     if (Parent.Children.Size() != Expected.Num())
     {
-        OutDifference = FString::Printf(TEXT("a compound of '%s' has %d properties where %d are expected"), *Archive.GetObjectAt(Parent.Object).FullName, Parent.Children.Size(), Expected.Num());
+        OutDifference = FString::Printf(TEXT("a compound of '%s' has %d properties where %d are expected"), *Archive.GetFullName(Parent.Object), Parent.Children.Size(), Expected.Num());
         return false;
     }
 
@@ -455,7 +412,7 @@ static bool MatchesProperties(const FAlembicArchive& Archive, int32 Compound, co
 
         if (!bMatches)
         {
-            OutDifference = FString::Printf(TEXT("property '%s' of '%s' differs"), *Property.Name, *Archive.GetObjectAt(Parent.Object).FullName);
+            OutDifference = FString::Printf(TEXT("property '%s' of '%s' differs"), *Property.Name, *Archive.GetFullName(Parent.Object));
             return false;
         }
 
@@ -473,19 +430,19 @@ static bool MatchesObject(const FAlembicArchive& Archive, int32 ObjectIndex, con
     const FAlembicObject& Object   = Archive.GetObjectAt(ObjectIndex);
     const FJsonValue&     Children = *Expected.Find(TEXT("children"));
     const FJsonValue*     Hash     = Expected.Find(TEXT("properties_hash"));
-    const bool bMatches = Object.Name == Expected.Find(TEXT("name"))->GetStringOr(TEXT("")) && Object.FullName == Expected.Find(TEXT("full_name"))->GetStringOr(TEXT("")) &&
+    const bool bMatches = Object.Name == Expected.Find(TEXT("name"))->GetStringOr(TEXT("")) && Archive.GetFullName(ObjectIndex) == Expected.Find(TEXT("full_name"))->GetStringOr(TEXT("")) &&
                           MatchesMetaData(Object.MetaData, *Expected.Find(TEXT("metadata"))) && Object.Children.Size() == Children.Num() && Object.bHashes == (Hash != nullptr) &&
                           (!Hash || (ToHex(Object.PropertiesHash, 16) == Hash->GetStringOr(TEXT("")) && ToHex(Object.ChildrenHash, 16) == Expected.Find(TEXT("children_hash"))->GetStringOr(TEXT(""))));
     if (!bMatches)
     {
-        OutDifference = FString::Printf(TEXT("object '%s' differs"), *Object.FullName);
+        OutDifference = FString::Printf(TEXT("object '%s' differs"), *Archive.GetFullName(ObjectIndex));
         return false;
     }
 
     const FAlembicProperty& Top = Archive.GetProperty(Object.Properties);
     if (Top.Object != ObjectIndex || Top.Parent != -1 || !Top.Name.IsEmpty() || Top.Type != EAlembicPropertyType::Compound || !MatchesProperties(Archive, Object.Properties, *Expected.Find(TEXT("properties")), OutDifference))
     {
-        OutDifference = OutDifference.IsEmpty() ? FString::Printf(TEXT("the top compound of '%s' differs"), *Object.FullName) : OutDifference;
+        OutDifference = OutDifference.IsEmpty() ? FString::Printf(TEXT("the top compound of '%s' differs"), *Archive.GetFullName(ObjectIndex)) : OutDifference;
         return false;
     }
 
@@ -493,7 +450,7 @@ static bool MatchesObject(const FAlembicArchive& Archive, int32 ObjectIndex, con
     {
         if (Archive.GetObjectAt(Object.Children[Index]).Parent != ObjectIndex || !MatchesObject(Archive, Object.Children[Index], Children[Index], OutDifference))
         {
-            OutDifference = OutDifference.IsEmpty() ? FString::Printf(TEXT("a child of '%s' differs"), *Object.FullName) : OutDifference;
+            OutDifference = OutDifference.IsEmpty() ? FString::Printf(TEXT("a child of '%s' differs"), *Archive.GetFullName(ObjectIndex)) : OutDifference;
             return false;
         }
     }
@@ -584,254 +541,6 @@ static FAlembicTimeSampling MakeSampling(double TimePerCycle, TArray<double> Tim
     return Sampling;
 }
 
-static void AppendUInt32(TArray<uint8>& Bytes, uint32 Value)
-{
-    for (int32 Byte = 0; Byte < 4; ++Byte)
-    {
-        Bytes.Add(static_cast<uint8>(Value >> (Byte * 8)));
-    }
-}
-
-static void AppendDouble(TArray<uint8>& Bytes, double Value)
-{
-    uint64 Bits = 0;
-    Memory::Memcpy(&Bits, &Value, sizeof(Bits));
-    AppendUInt64(Bytes, Bits);
-}
-
-static void AppendText(TArray<uint8>& Bytes, const FString& Text)
-{
-    for (int32 Index = 0; Index < Text.Length(); ++Index)
-    {
-        Bytes.Add(static_cast<uint8>(Text[Index]));
-    }
-}
-
-// A value 1, 2 or 4 bytes wide as a size hint of 0, 1 or 2 says; 3, which Alembic doesn't have, writes 4
-static void AppendSized(TArray<uint8>& Bytes, uint32 Value, uint32 SizeHint)
-{
-    const int32 Width = SizeHint == 0 ? 1 : (SizeHint == 1 ? 2 : 4);
-    for (int32 Byte = 0; Byte < Width; ++Byte)
-    {
-        Bytes.Add(static_cast<uint8>(Value >> (Byte * 8)));
-    }
-}
-
-// What the writer below lays out: properties and objects with inline metadata, or indexed metadata by index
-struct FTestProperty
-{
-    FString               Name;
-    EAlembicPropertyType  Type            = EAlembicPropertyType::Compound;
-    uint32                DataType        = static_cast<uint32>(EAlembicDataType::Float32);
-    uint8                 Extent          = 1;
-    FString               MetaData;
-    int32                 IndexedMetaData = -1;
-    uint32                NumSamples      = 0;
-    uint32                TimeSampling    = 0;
-    uint32                SizeHint        = 0;
-    bool                  bNoGroup        = false;
-    TArray<FTestProperty> Children;
-
-    /** @brief The first and last changed samples, written when not negative */
-    int32 FirstChanged = -1;
-    int32 LastChanged  = -1;
-
-    /** @brief The data blocks of a scalar or array property's group, keys included */
-    TArray<TArray<uint8>> Blocks;
-};
-
-struct FTestObject
-{
-    FString               Name;
-    FString               MetaData;
-    int32                 IndexedMetaData = -1;
-    TArray<FTestProperty> Properties;
-    TArray<FTestObject>   Children;
-
-    /** @brief Children named in the headers that have no group */
-    TArray<FString> MissingChildren;
-};
-
-struct FTestArchive
-{
-    FString                MetaData;
-    TArray<double>         TimesPerCycle;
-    TArray<TArray<double>> Times;
-    TArray<uint32>         MaxSamples;
-    TArray<FString>        IndexedMetaData;
-    FTestObject            Top;
-    int32                  FileVersion    = 0;
-    int32                  LibraryVersion = 10803;
-    bool                   bFrozen        = true;
-};
-
-static FTestProperty MakeProperty(const FString& Name, EAlembicPropertyType Type, const FString& MetaData = FString(), uint32 NumSamples = 1, uint32 TimeSampling = 0)
-{
-    FTestProperty Property;
-    Property.Name         = Name;
-    Property.Type         = Type;
-    Property.MetaData     = MetaData;
-    Property.NumSamples   = Type == EAlembicPropertyType::Compound ? 0 : NumSamples;
-    Property.TimeSampling = TimeSampling;
-    return Property;
-}
-
-static FTestObject MakeObject(const FString& Name, const FString& MetaData = FString(), TArray<FTestObject> Children = {})
-{
-    FTestObject Object;
-    Object.Name     = Name;
-    Object.MetaData = MetaData;
-    Object.Children = ::Move(Children);
-    return Object;
-}
-
-static uint64 WriteCompound(TArray<uint8>& Bytes, const TArray<FTestProperty>& Properties)
-{
-    TArray<uint64> Entries;
-    for (const FTestProperty& Property : Properties)
-    {
-        if (!Property.bNoGroup)
-        {
-            TArray<uint64> Blocks;
-            for (const TArray<uint8>& Block : Property.Blocks)
-            {
-                Blocks.Add(AppendData(Bytes, Block));
-            }
-
-            Entries.Add(Property.Type == EAlembicPropertyType::Compound ? WriteCompound(Bytes, Property.Children) : AppendGroup(Bytes, Blocks));
-        }
-    }
-
-    TArray<uint8> Headers;
-    for (const FTestProperty& Property : Properties)
-    {
-        const uint32 Index = Property.IndexedMetaData >= 0 ? static_cast<uint32>(Property.IndexedMetaData) : 0xFF;
-        uint32       Info  = static_cast<uint32>(Property.Type) | (Property.SizeHint << 2) | (Index << 20);
-        if (Property.Type != EAlembicPropertyType::Compound)
-        {
-            Info |= (Property.DataType << 4) | (static_cast<uint32>(Property.Extent) << 12) | (Property.TimeSampling != 0 ? 0x100 : 0) | (Property.FirstChanged >= 0 ? 0x200 : 0);
-        }
-
-        AppendUInt32(Headers, Info);
-        if (Property.Type != EAlembicPropertyType::Compound)
-        {
-            AppendSized(Headers, Property.NumSamples, Property.SizeHint);
-            if (Property.FirstChanged >= 0)
-            {
-                AppendSized(Headers, static_cast<uint32>(Property.FirstChanged), Property.SizeHint);
-                AppendSized(Headers, static_cast<uint32>(Property.LastChanged), Property.SizeHint);
-            }
-
-            if (Property.TimeSampling != 0)
-            {
-                AppendSized(Headers, Property.TimeSampling, Property.SizeHint);
-            }
-        }
-
-        AppendSized(Headers, static_cast<uint32>(Property.Name.Length()), Property.SizeHint);
-        AppendText(Headers, Property.Name);
-        if (Index == 0xFF)
-        {
-            AppendSized(Headers, static_cast<uint32>(Property.MetaData.Length()), Property.SizeHint);
-            AppendText(Headers, Property.MetaData);
-        }
-    }
-
-    Entries.Add(AppendData(Bytes, Headers));
-    return AppendGroup(Bytes, Entries);
-}
-
-static void AppendObjectHeader(TArray<uint8>& Headers, const FString& Name, const FString& MetaData, int32 IndexedMetaData)
-{
-    AppendUInt32(Headers, static_cast<uint32>(Name.Length()));
-    AppendText(Headers, Name);
-    Headers.Add(IndexedMetaData >= 0 ? static_cast<uint8>(IndexedMetaData) : 0xFF);
-    if (IndexedMetaData < 0)
-    {
-        AppendUInt32(Headers, static_cast<uint32>(MetaData.Length()));
-        AppendText(Headers, MetaData);
-    }
-}
-
-// An object's group, whose hashes are the bytes from HashSeed on
-static uint64 WriteObject(TArray<uint8>& Bytes, const FTestObject& Object, uint8 HashSeed)
-{
-    TArray<uint64> Entries;
-    Entries.Add(WriteCompound(Bytes, Object.Properties));
-    for (int32 Index = 0; Index < Object.Children.Size(); ++Index)
-    {
-        Entries.Add(WriteObject(Bytes, Object.Children[Index], static_cast<uint8>(HashSeed * 3 + Index + 1)));
-    }
-
-    TArray<uint8> Headers;
-    for (const FTestObject& Child : Object.Children)
-    {
-        AppendObjectHeader(Headers, Child.Name, Child.MetaData, Child.IndexedMetaData);
-    }
-
-    for (const FString& Missing : Object.MissingChildren)
-    {
-        AppendObjectHeader(Headers, Missing, FString(), -1);
-    }
-
-    for (int32 Byte = 0; Byte < 32; ++Byte)
-    {
-        Headers.Add(static_cast<uint8>(HashSeed + Byte));
-    }
-
-    Entries.Add(AppendData(Bytes, Headers));
-    return AppendGroup(Bytes, Entries);
-}
-
-static TArray<uint8> WriteArchive(const FTestArchive& Archive)
-{
-    TArray<uint8> Bytes = MakeHeader(0, Archive.bFrozen ? 0xFF : 0x00);
-    TArray<uint8> FileVersion;
-    TArray<uint8> LibraryVersion;
-    TArray<uint8> MetaData;
-    TArray<uint8> Samplings;
-    TArray<uint8> Indexed;
-    AppendUInt32(FileVersion, static_cast<uint32>(Archive.FileVersion));
-    AppendUInt32(LibraryVersion, static_cast<uint32>(Archive.LibraryVersion));
-    AppendText(MetaData, Archive.MetaData);
-    for (int32 Index = 0; Index < Archive.Times.Size(); ++Index)
-    {
-        AppendUInt32(Samplings, Archive.MaxSamples[Index]);
-        AppendDouble(Samplings, Archive.TimesPerCycle[Index]);
-        AppendUInt32(Samplings, static_cast<uint32>(Archive.Times[Index].Size()));
-        for (double Time : Archive.Times[Index])
-        {
-            AppendDouble(Samplings, Time);
-        }
-    }
-
-    for (const FString& Text : Archive.IndexedMetaData)
-    {
-        Indexed.Add(static_cast<uint8>(Text.Length()));
-        AppendText(Indexed, Text);
-    }
-
-    const uint64 FileVersionEntry    = AppendData(Bytes, FileVersion);
-    const uint64 LibraryVersionEntry = AppendData(Bytes, LibraryVersion);
-    const uint64 TopEntry            = WriteObject(Bytes, Archive.Top, 1);
-    const uint64 MetaDataEntry       = AppendData(Bytes, MetaData);
-    const uint64 SamplingsEntry      = AppendData(Bytes, Samplings);
-    const uint64 IndexedEntry        = AppendData(Bytes, Indexed);
-    SetRoot(Bytes, AppendGroup(Bytes, { FileVersionEntry, LibraryVersionEntry, TopEntry, MetaDataEntry, SamplingsEntry, IndexedEntry }));
-    return Bytes;
-}
-
-// An archive with the default time sampling and one of 1/24 s from 1/24 s
-static FTestArchive MakeArchive(const FString& MetaData, uint32 MaxSamples)
-{
-    FTestArchive Archive;
-    Archive.MetaData      = MetaData;
-    Archive.TimesPerCycle = { 1.0, 1.0 / 24.0 };
-    Archive.Times         = { { 0.0 }, { 1.0 / 24.0 } };
-    Archive.MaxSamples    = { 1, MaxSamples };
-    return Archive;
-}
-
 static FString WriteLayer(const FString& Filename, const FTestArchive& Archive)
 {
     static int32  Counter = 0;
@@ -843,6 +552,37 @@ static FString WriteLayer(const FString& Filename, const FTestArchive& Archive)
 static bool OpenArchive(const FString& Filename, const FTestArchive& Archive, FAlembicArchive& OutArchive, FString& OutError)
 {
     return OutArchive.Open(WriteLayer(Filename, Archive), OutError);
+}
+
+// An archive whose top object holds a chain of Depth objects named "a", each the parent of the next, written from the last on so that any
+// depth fits the stack
+static TArray<uint8> WriteChain(int32 Depth)
+{
+    TArray<uint8> Bytes = MakeHeader(0);
+    uint64        Entry = 0;
+    for (int32 Level = Depth; Level >= 0; --Level)
+    {
+        TArray<uint8> Headers;
+        if (Level < Depth)
+        {
+            AppendObjectHeader(Headers, TEXT("a"), FString(), -1);
+        }
+
+        Headers.Resize(Headers.Size() + 32);
+        const uint64 HeadersEntry = AppendData(Bytes, Headers);
+        Entry = Level < Depth ? AppendGroup(Bytes, { 0, Entry, HeadersEntry }) : AppendGroup(Bytes, { 0, HeadersEntry });
+    }
+
+    TArray<uint8> Samplings;
+    AppendUInt32(Samplings, 1);
+    AppendDouble(Samplings, 1.0);
+    AppendUInt32(Samplings, 1);
+    AppendDouble(Samplings, 0.0);
+    const uint64 Version = AppendData(Bytes, { 0, 0, 0, 0 });
+    const uint64 Library = AppendData(Bytes, { 0x33, 0x2A, 0, 0 });
+    const uint64 Times   = AppendData(Bytes, Samplings);
+    SetRoot(Bytes, AppendGroup(Bytes, { Version, Library, Entry, DataFlag, Times, DataFlag }));
+    return Bytes;
 }
 
 static TArray<FString> GetChildNames(const FAlembicArchive& Archive, int32 Object)
@@ -909,7 +649,7 @@ bool AlembicArchive_Test()
 
         // Objects are Blender's objects under their parents, each with its mesh data as a child
         const FJsonValue& Meshes = *Expected.Find(TEXT("scene"))->Find(TEXT("meshes"));
-        TEST_EXPECT(Archive.GetObjectAt(0).Name == TEXT("ABC") && Archive.GetObjectAt(0).FullName == TEXT("/") && Archive.FindObject(TEXT("/Camera")) >= 0 && Meshes.NumMembers() == 2);
+        TEST_EXPECT(Archive.GetObjectAt(0).Name == TEXT("ABC") && Archive.GetFullName(0) == TEXT("/") && Archive.FindObject(TEXT("/Camera")) >= 0 && Meshes.NumMembers() == 2);
         for (int32 Index = 0; Index < Meshes.NumMembers(); ++Index)
         {
             const FString Path  = Meshes.GetMemberName(Index) == TEXT("Sphere") ? FString(TEXT("/Cube/Sphere")) : FString(TEXT("/")) + Meshes.GetMemberName(Index);
@@ -1081,6 +821,31 @@ bool AlembicArchive_Test()
         Merged.Set(TEXT("a"), TEXT("7"));
         TEST_EXPECT(Merged.Num() == 3 && Merged.Get(TEXT("a")) == TEXT("7") && Merged.Get(TEXT("b")) == TEXT("2") && Merged.Get(TEXT("c")) == TEXT("3"));
 
+        // Many keys, found through a map past the first few: the first value of a repeated key is kept, set and merged ones find theirs
+        FString Many;
+        for (int32 Key = 0; Key < 200000; ++Key)
+        {
+            Many += FString::Printf(TEXT("k%d=%d;"), Key, Key);
+        }
+
+        Many += TEXT("k5=x;k199999=x;last=1");
+        FAlembicMetaData Large = Parse(reinterpret_cast<const char*>(StringCast<UTF8CHAR>(*Many).Get()));
+        TEST_EXPECT(Large.Num() == 200001 && Large.Get(TEXT("k5")) == TEXT("5") && Large.Get(TEXT("k40")) == TEXT("40") && Large.Get(TEXT("k199999")) == TEXT("199999") && Large.GetKey(200000) == TEXT("last"));
+        TEST_EXPECT(!Large.Find(TEXT("k200000")) && Large.GetKey(32) == TEXT("k32") && Large.GetValue(33) == TEXT("33"));
+        Large.Set(TEXT("k7"), TEXT("seven"));
+        Large.Set(TEXT("new"), TEXT("2"));
+        Large.AddMissing(Parse("k7=7;more=3"));
+        TEST_EXPECT(Large.Num() == 200003 && Large.Get(TEXT("k7")) == TEXT("seven") && Large.Get(TEXT("new")) == TEXT("2") && Large.GetKey(200002) == TEXT("more"));
+
+        // One key more than are searched one by one
+        FAlembicMetaData Mapped;
+        for (int32 Key = 0; Key < 33; ++Key)
+        {
+            Mapped.Set(FString::Printf(TEXT("k%d"), Key), TEXT("1"));
+        }
+
+        TEST_EXPECT(Mapped.Num() == 33 && Mapped.Find(TEXT("k0")) && Mapped.Find(TEXT("k31")) && Mapped.Find(TEXT("k32")) && !Mapped.Find(TEXT("k33")));
+
         // Repeated samples: before the first change they're sample 0, after the last change the last stored one
         const auto Stored = [](uint32 NumSamples, uint32 First, uint32 Last)
         {
@@ -1181,6 +946,22 @@ bool AlembicArchive_Test()
         FAlembicArchive Three;
         TEST_EXPECT(Three.Open(TArray<FString>({ WriteLayer(Root + TEXT("/readd"), Readd), WriteLayer(Root + TEXT("/prune"), Prune), BaseFile }), Error));
         TEST_EXPECT(Three.FindObject(TEXT("/childA/Z")) >= 0 && Three.FindObject(TEXT("/childA/A")) < 0 && Three.FindObject(TEXT("/child/guy/A")) >= 0);
+
+        // What's added back has nothing of what was pruned
+        FTestArchive Old = MakeArchive(FString(), 1);
+        Old.Top.Children = { MakeObject(TEXT("gone"), TEXT("old=1")), MakeObject(TEXT("kept")) };
+        Old.Top.Children[1].Properties = { MakeProperty(TEXT(".arb"), EAlembicPropertyType::Compound, TEXT("old=1")) };
+        FTestArchive Middle = Old;
+        Middle.Top.Children[0].MetaData = TEXT("prune=1");
+        Middle.Top.Children[1].Properties[0].MetaData = TEXT("prune=1");
+        FTestArchive New = Old;
+        New.Top.Children[0].MetaData = FString();
+        New.Top.Children[1].Properties[0].MetaData = FString();
+        TEST_EXPECT(Three.Open(TArray<FString>({ WriteLayer(Root + TEXT("/new"), New), WriteLayer(Root + TEXT("/middle"), Middle), WriteLayer(Root + TEXT("/old"), Old) }), Error));
+        const int32 Gone = Three.FindObject(TEXT("/gone"));
+        const int32 Kept = Three.FindObject(TEXT("/kept"));
+        const int32 Arb  = Kept >= 0 ? Three.FindProperty(Three.GetObjectAt(Kept).Properties, TEXT(".arb")) : -1;
+        TEST_EXPECT(Gone >= 0 && Three.GetObjectAt(Gone).MetaData.IsEmpty() && Arb >= 0 && Three.GetProperty(Arb).MetaData.IsEmpty());
 
         // One file as a layer reads as the file alone, and a layer that can't be read names itself
         FAlembicArchive Single;
@@ -1295,6 +1076,43 @@ bool AlembicArchive_Test()
         TEST_EXPECT(Archive.FindObject(TEXT("/x")) >= 0 && Archive.GetObjectAt(Archive.FindObject(TEXT("/x"))).MetaData.Get(TEXT("second")).IsEmpty());
     }
 
+    TEST_SECTION(TEXT("Large archives: 50000 children and properties of one object, a chain of 50000 objects, and more warnings than are kept"));
+    {
+        // Ten names come twice, the first of each kept
+        FTestArchive Wide = MakeArchive(FString(), 1);
+        Wide.Top.Properties.Reserve(50010);
+        Wide.Top.Children.Reserve(50010);
+        for (int32 Index = 0; Index < 50010; ++Index)
+        {
+            const FString Name = FString::Printf(TEXT("n%d"), Index % 50000);
+            Wide.Top.Children.Add(MakeObject(Name));
+            Wide.Top.Properties.Add(MakeProperty(Name, EAlembicPropertyType::Scalar));
+        }
+
+        FAlembicArchive Archive;
+        FString         Error;
+        TEST_EXPECT(OpenArchive(Root + TEXT("/wide"), Wide, Archive, Error) && Archive.GetNumObjects() == 50001 && Archive.GetWarnings().Size() == 20);
+        const int32 Last = Archive.FindObject(TEXT("/n49999"));
+        TEST_EXPECT(Last == 50000 && Archive.GetFullName(Last) == TEXT("/n49999") && Archive.FindChild(0, TEXT("n40")) == 41 && Archive.FindChild(0, TEXT("n50000")) == -1);
+        TEST_EXPECT(Archive.FindObject(TEXT("/")) == 0 && Archive.FindObject(TEXT("")) == -1 && Archive.FindObject(TEXT("n40")) == -1 && Archive.FindObject(TEXT("xn40")) == -1 && Archive.FindObject(TEXT("/n40/")) == -1 && Archive.FindObject(TEXT("/n40/n41")) == -1);
+        TEST_EXPECT(Archive.GetFullName(0) == TEXT("/") && Archive.GetFullName(-1).IsEmpty() && Archive.GetFullName(50001).IsEmpty());
+
+        const FString Deep = Root + TEXT("/deep.abc");
+        TEST_EXPECT(WriteBytes(Deep, WriteChain(50000)) && Archive.Open(Deep, Error) && Archive.GetNumObjects() == 50001);
+        const FString Name = Archive.GetFullName(50000);
+        TEST_EXPECT(Name.Length() == 100000 && Name.SubString(99996, 4) == TEXT("/a/a") && Archive.FindObject(Name) == 50000);
+
+        FTestArchive Lost = MakeArchive(FString(), 1);
+        for (int32 Index = 0; Index < 150; ++Index)
+        {
+            Lost.Top.Children.Add(MakeObject(FString::Printf(TEXT("lost%d"), Index), TEXT("isInstance=1")));
+        }
+
+        TEST_EXPECT(OpenArchive(Root + TEXT("/lost"), Lost, Archive, Error) && Archive.GetWarnings().Size() == 101 && Archive.GetWarnings()[99].Contains(TEXT("/lost99")) && Archive.GetWarnings()[100] == TEXT("50 more warnings are left out"));
+        Lost.Top.Children.Resize(100);
+        TEST_EXPECT(OpenArchive(Root + TEXT("/lost"), Lost, Archive, Error) && Archive.GetWarnings().Size() == 100);
+    }
+
     File::DeleteDirectoryTree(Root);
     TEST_END();
 }
@@ -1403,41 +1221,6 @@ static bool MatchesObjectSamples(const FAlembicArchive& Archive, int32 ObjectInd
     }
 
     return true;
-}
-
-// A data block of a sample: a key of KeyByte repeated, then the values
-static TArray<uint8> MakeBlock(uint8 KeyByte, const TArray<uint8>& Values)
-{
-    TArray<uint8> Block;
-    for (int32 Byte = 0; Byte < 16; ++Byte)
-    {
-        Block.Add(KeyByte);
-    }
-
-    Block.Append(Values);
-    return Block;
-}
-
-template<typename ValueType>
-static TArray<uint8> ToBytes(const TArray<ValueType>& Values)
-{
-    TArray<uint8> Bytes;
-    Bytes.Resize(Values.Size() * static_cast<int32>(sizeof(ValueType)));
-    if (!Values.IsEmpty())
-    {
-        Memory::Memcpy(Bytes.Data(), Values.Data(), static_cast<uint64>(Bytes.Size()));
-    }
-
-    return Bytes;
-}
-
-static FTestProperty MakeSampled(const FString& Name, EAlembicPropertyType Type, EAlembicDataType DataType, uint8 Extent, uint32 NumSamples, TArray<TArray<uint8>> Blocks, const FString& MetaData = FString())
-{
-    FTestProperty Property = MakeProperty(Name, Type, MetaData, NumSamples);
-    Property.DataType = static_cast<uint32>(DataType);
-    Property.Extent   = Extent;
-    Property.Blocks   = ::Move(Blocks);
-    return Property;
 }
 
 template<typename ValueType, typename ArrayType>
@@ -1658,6 +1441,14 @@ bool AlembicSamples_Test()
         AppendUInt32(Wide, 0x1F600);
         AppendUInt32(Wide, 'x');
         AppendUInt32(Wide, 0);
+
+        // As a Windows writer keeps it, in two surrogates, then ones that aren't a pair and a number past Unicode's
+        TArray<uint8> Surrogates;
+        for (uint32 Unit : { 0xD83Du, 0xDE00u, uint32('x'), 0u, 0xD83Du, uint32('a'), 0xDE00u, 0x110000u, 0xD83Du, 0u })
+        {
+            AppendUInt32(Surrogates, Unit);
+        }
+
         TArray<uint8> Two;
         AppendUInt64(Two, 2);
         TArray<uint8> TwoByThree;
@@ -1669,6 +1460,7 @@ bool AlembicSamples_Test()
         Object.Properties = {
             MakeSampled(TEXT("pair"), EAlembicPropertyType::Scalar, EAlembicDataType::String, 2, 1, { MakeBlock(1, { 'a', 'b', 0, 0 }) }),
             MakeSampled(TEXT("wide"), EAlembicPropertyType::Array, EAlembicDataType::WideString, 1, 1, { MakeBlock(2, Wide), Two }),
+            MakeSampled(TEXT("pairs"), EAlembicPropertyType::Array, EAlembicDataType::WideString, 1, 1, { MakeBlock(2, Surrogates), Two }),
             MakeSampled(TEXT("grid"), EAlembicPropertyType::Array, EAlembicDataType::Float32, 1, 1, { MakeBlock(3, ToBytes(TArray<float>({ 1, 2, 3, 4, 5, 6 }))), TwoByThree }),
             MakeSampled(TEXT("empty"), EAlembicPropertyType::Array, EAlembicDataType::Int32, 1, 1, { {}, {} }),
             MakeSampled(TEXT("steps"), EAlembicPropertyType::Scalar, EAlembicDataType::Int16, 1, 5, { MakeBlock(4, ToBytes(TArray<int16>({ 10 }))), MakeBlock(5, ToBytes(TArray<int16>({ 20 }))), MakeBlock(6, ToBytes(TArray<int16>({ 30 }))) }),
@@ -1702,6 +1494,8 @@ bool AlembicSamples_Test()
         TEST_EXPECT(Top >= 0 && Archive.ReadStrings(Archive.FindProperty(Top, TEXT("pair")), 0, Strings, Dimensions, Error) && Strings == TArray<FString>({ TEXT("ab"), TEXT("") }) && Dimensions == TArray<uint64>({ 1 }));
         TEST_EXPECT(Top >= 0 && Archive.ReadStrings(Archive.FindProperty(Top, TEXT("wide")), 0, Strings, Dimensions, Error) && Strings.Size() == 2 && Dimensions == TArray<uint64>({ 2 }));
         TEST_EXPECT(Strings.Size() == 2 && Strings[0] == FString(reinterpret_cast<const CHAR_T*>(u8"é")) && Strings[1] == FString(reinterpret_cast<const CHAR_T*>(u8"\U0001F600x")));
+        TEST_EXPECT(Top >= 0 && Archive.ReadStrings(Archive.FindProperty(Top, TEXT("pairs")), 0, Strings, Dimensions, Error) && Strings.Size() == 2 && Strings[0] == FString(reinterpret_cast<const CHAR_T*>(u8"\U0001F600x")));
+        TEST_EXPECT(Strings.Size() == 2 && Strings[1] == FString(reinterpret_cast<const CHAR_T*>(u8"\uFFFDa\uFFFD\uFFFD\uFFFD")));
 
         TArray<float> Grid;
         TEST_EXPECT(Top >= 0 && Archive.ReadValues(Archive.FindProperty(Top, TEXT("grid")), 0, Grid, Dimensions, Error) && Grid.Size() == 6 && Dimensions == TArray<uint64>({ 2, 3 }));
@@ -1876,30 +1670,14 @@ static FTestObject MakeXform(const FString& Name, const TArray<uint8>& Ops, cons
     return Object;
 }
 
-// A PolyMesh object of points, face indices and counts
-static FTestObject MakeMesh(const FString& Name, const TArray<float>& Points, const TArray<int32>& Indices, const TArray<int32>& Counts, uint8 PointExtent = 3)
+// Curves of points and a point count each
+static FTestObject MakeCurves(const FString& Name, const TArray<float>& Points, const TArray<int32>& Counts)
 {
-    FTestObject   Object = MakeObject(Name, TEXT("schema=AbcGeom_PolyMesh_v1;schemaBaseType=AbcGeom_GeomBase_v1"));
-    FTestProperty Geom   = MakeProperty(TEXT(".geom"), EAlembicPropertyType::Compound, TEXT("schema=AbcGeom_PolyMesh_v1"));
-    Geom.Children = { MakeSampled(TEXT("P"), EAlembicPropertyType::Array, EAlembicDataType::Float32, PointExtent, 1, { MakeBlock(5, ToBytes(Points)), {} }),
-                      MakeSampled(TEXT(".faceIndices"), EAlembicPropertyType::Array, EAlembicDataType::Int32, 1, 1, { MakeBlock(6, ToBytes(Indices)), {} }),
-                      MakeSampled(TEXT(".faceCounts"), EAlembicPropertyType::Array, EAlembicDataType::Int32, 1, 1, { MakeBlock(7, ToBytes(Counts)), {} }) };
+    FTestObject   Object = MakeObject(Name, TEXT("schema=AbcGeom_Curve_v2;schemaBaseType=AbcGeom_GeomBase_v1"));
+    FTestProperty Geom   = MakeProperty(TEXT(".geom"), EAlembicPropertyType::Compound, TEXT("schema=AbcGeom_Curve_v2"));
+    Geom.Children = { MakeSampled(TEXT("P"), EAlembicPropertyType::Array, EAlembicDataType::Float32, 3, 1, { MakeBlock(5, ToBytes(Points)), {} }),
+                      MakeSampled(TEXT("nVertices"), EAlembicPropertyType::Array, EAlembicDataType::Int32, 1, 1, { MakeBlock(7, ToBytes(Counts)), {} }) };
     Object.Properties.Add(Geom);
-    return Object;
-}
-
-// An object marked as an instance of Source
-static FTestObject MakeInstance(const FString& Name, const char* Source)
-{
-    FTestObject   Object = MakeObject(Name, TEXT("isInstance=1"));
-    TArray<uint8> Path;
-    for (const char* Character = Source; *Character; ++Character)
-    {
-        Path.Add(static_cast<uint8>(*Character));
-    }
-
-    Path.Add(0);
-    Object.Properties.Add(MakeSampled(TEXT(".instanceSource"), EAlembicPropertyType::Scalar, EAlembicDataType::String, 1, 1, { MakeBlock(8, Path) }));
     return Object;
 }
 
@@ -2039,6 +1817,11 @@ bool AlembicSchemas_Test()
         Built.Top.Children = { Parent, MakeXform(TEXT("axes"), EncodeOps({ 0x24, 0x40, 0x50, 0x30 }), { 0, 0, 2, 90, 90, 90, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1 }),
                                MakeXform(TEXT("short"), EncodeOps({ 0x10, 0x30 }), { 1, 2, 3 }), MakeXform(TEXT("strange"), EncodeOps({ 0x70 }), { 1 }), MakeXform(TEXT("bare"), {}, {}) };
 
+        // 16 matrices, whose values are missing
+        FTestObject Valueless = MakeXform(TEXT("valueless"), EncodeOps({ 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30 }), { 1 });
+        Valueless.Properties[0].Children.Resize(1);
+        Built.Top.Children.Add(Valueless);
+
         FAlembicArchive Archive;
         FString         Error;
         FAlembicXform   Xform;
@@ -2065,7 +1848,8 @@ bool AlembicSchemas_Test()
         TEST_EXPECT(AlembicSchemas::IsVisible(Archive, Archive.FindObject(TEXT("/parent/loose")), {}) && AlembicSchemas::IsVisible(Archive, Archive.FindObject(TEXT("/axes")), {}));
         TEST_EXPECT(AlembicSchemas::GetVisibility(Archive, Archive.FindObject(TEXT("/parent/child")), {}) == EAlembicVisibility::Deferred);
 
-        TEST_EXPECT(!AlembicSchemas::ReadXform(Archive, Archive.FindObject(TEXT("/short")), {}, Xform, Error) && Error.Contains(TEXT("3 transform values for operations of 19")));
+        TEST_EXPECT(!AlembicSchemas::ReadXform(Archive, Archive.FindObject(TEXT("/short")), {}, Xform, Error) && Error.Contains(TEXT("3 transform values for operations of 19")) && Xform.Ops.IsEmpty());
+        TEST_EXPECT(!AlembicSchemas::ReadXform(Archive, Archive.FindObject(TEXT("/valueless")), {}, Xform, Error) && Error.Contains(TEXT("0 transform values for operations of 256")));
         TEST_EXPECT(!AlembicSchemas::ReadXform(Archive, Archive.FindObject(TEXT("/strange")), {}, Xform, Error) && Error.Contains(TEXT("operation 7")));
         TEST_EXPECT(AlembicSchemas::ReadXform(Archive, Archive.FindObject(TEXT("/bare")), {}, Xform, Error) && Xform.Ops.IsEmpty() && MovesTo(Xform.Matrix, 1, 2, 3, 1, 2, 3));
     }
@@ -2077,7 +1861,8 @@ bool AlembicSchemas_Test()
         FTestObject  Holder = MakeXform(TEXT("holder"), {}, {}, -1, 2, { MakeInstance(TEXT("copy"), "/group") });
         Built.Top.Children = { Group, Holder, MakeInstance(TEXT("second"), "/holder/copy/tri"), MakeInstance(TEXT("chain"), "/second"), MakeInstance(TEXT("lost"), "/nowhere/tri"),
                                MakeMesh(TEXT("counts"), { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, { 0, 1, 2 }, { 4 }), MakeMesh(TEXT("range"), { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, { 0, 1, 5 }, { 3 }),
-                               MakeMesh(TEXT("flat"), { 0, 0, 1, 0, 0, 1 }, { 0, 1, 2 }, { 3 }, 2) };
+                               MakeMesh(TEXT("flat"), { 0, 0, 1, 0, 0, 1 }, { 0, 1, 2 }, { 3 }, 2), MakeMesh(TEXT("negative"), { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, { 0, 1, 2 }, { 4, -1 }),
+                               MakeCurves(TEXT("hair"), { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, { 2, 1 }), MakeCurves(TEXT("undone"), { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, { 3, -7 }) };
         FTestObject Missing = MakeMesh(TEXT("missing"), { 0, 0, 0 }, {}, {});
         Missing.Properties[0].Children.RemoveAt(1);
         Built.Top.Children.Add(Missing);
@@ -2093,12 +1878,82 @@ bool AlembicSchemas_Test()
         TEST_EXPECT(AlembicSchemas::ReadPolyMesh(Archive, Archive.FindObject(TEXT("/chain")), {}, Mesh, Error) && Mesh.FaceCounts == TArray<int32>({ 3 }) && !Mesh.UVs.bPresent && Mesh.Velocities.IsEmpty());
 
         TEST_EXPECT(!AlembicSchemas::ReadPolyMesh(Archive, Archive.FindObject(TEXT("/counts")), {}, Mesh, Error) && Error.Contains(TEXT("add up to 4 corners where it has 3")));
+        TEST_EXPECT(!AlembicSchemas::ReadPolyMesh(Archive, Archive.FindObject(TEXT("/negative")), {}, Mesh, Error) && Error.Contains(TEXT("face 1 has -1 corners")));
         TEST_EXPECT(!AlembicSchemas::ReadPolyMesh(Archive, Archive.FindObject(TEXT("/range")), {}, Mesh, Error) && Error.Contains(TEXT("point 5 of 3")));
         TEST_EXPECT(!AlembicSchemas::ReadPolyMesh(Archive, Archive.FindObject(TEXT("/flat")), {}, Mesh, Error) && Error.Contains(TEXT("not 3")));
         TEST_EXPECT(!AlembicSchemas::ReadPolyMesh(Archive, Archive.FindObject(TEXT("/missing")), {}, Mesh, Error) && Error.Contains(TEXT("has no .faceIndices")));
         TEST_EXPECT(!AlembicSchemas::ReadPolyMesh(Archive, Archive.FindObject(TEXT("/group")), {}, Mesh, Error) && Error.Contains(TEXT("isn't a polygon mesh")));
         FAlembicCurves Curves;
         TEST_EXPECT(!AlembicSchemas::ReadCurves(Archive, Triangle, {}, Curves, Error) && Error.Contains(TEXT("isn't curves")));
+        TEST_EXPECT(AlembicSchemas::ReadCurves(Archive, Archive.FindObject(TEXT("/hair")), {}, Curves, Error) && Curves.NumVertices == TArray<int32>({ 2, 1 }));
+        TEST_EXPECT(!AlembicSchemas::ReadCurves(Archive, Archive.FindObject(TEXT("/undone")), {}, Curves, Error) && Error.Contains(TEXT("curve 1 has -7 points")));
+    }
+
+    TEST_SECTION(TEXT("Instances that would hold themselves, paths through instances whose paths pass through instances, and an instance of a hidden object"));
+    {
+        // A group holding two instances of itself; two groups each holding an instance of the other; and an instance of a group that holds
+        // one of those, which isn't in the circle and stays
+        FTestArchive Built = MakeArchive(FString(), 1);
+        Built.Top.Children = { MakeObject(TEXT("loop"), FString(), { MakeInstance(TEXT("one"), "/loop"), MakeInstance(TEXT("two"), "/loop"), MakeObject(TEXT("leaf")) }),
+                               MakeObject(TEXT("left"), FString(), { MakeInstance(TEXT("toRight"), "/right") }), MakeObject(TEXT("right"), FString(), { MakeInstance(TEXT("toLeft"), "/left") }),
+                               MakeInstance(TEXT("outside"), "/left"), MakeInstance(TEXT("sheet"), "/loop/leaf"), MakeInstance(TEXT("ping"), "/pong"), MakeInstance(TEXT("pong"), "/ping") };
+
+        FAlembicArchive Archive;
+        FString         Error;
+        const auto SourceOf = [&](const CHAR_T* Path)
+        {
+            const int32 Object = Archive.FindObject(Path);
+            return Object >= 0 ? Archive.GetObjectAt(Object).InstanceSource : -2;
+        };
+
+        TEST_EXPECT(OpenArchive(Root + TEXT("/circles"), Built, Archive, Error) && Archive.GetWarnings().Size() == 6);
+        TEST_EXPECT(SourceOf(TEXT("/loop/one")) == -1 && SourceOf(TEXT("/loop/two")) == -1 && SourceOf(TEXT("/left/toRight")) == -1 && SourceOf(TEXT("/right/toLeft")) == -1 && SourceOf(TEXT("/ping")) == -1 && SourceOf(TEXT("/pong")) == -1);
+        TEST_EXPECT(SourceOf(TEXT("/outside")) == Archive.FindObject(TEXT("/left")) && SourceOf(TEXT("/sheet")) == Archive.FindObject(TEXT("/loop/leaf")));
+        bool bNamed = false;
+        for (const FString& Warning : Archive.GetWarnings())
+        {
+            bNamed = bNamed || Warning.Contains(TEXT("'/loop/one' is an instance of '/loop', which holds it"));
+        }
+
+        TEST_EXPECT(bNamed);
+
+        // Nested groups X8 to X0, each holding an instance of itself by a path that goes 16 times through the instance in the group around it:
+        // every source is found, looked up once each, before the circles they make are cut
+        FString     Prefix;
+        FTestObject Nested;
+        TArray<FTestObject> Groups;
+        for (int32 Level = 8; Level >= 0; --Level)
+        {
+            FString Path = Prefix;
+            for (int32 Repeat = 0; Level < 8 && Repeat < 16; ++Repeat)
+            {
+                Path += FString::Printf(TEXT("/a%d"), Level + 1);
+            }
+
+            Path   += FString::Printf(TEXT("/X%d"), Level);
+            Prefix += FString::Printf(TEXT("/X%d"), Level);
+            Groups.Add(MakeObject(FString::Printf(TEXT("X%d"), Level), FString(), { MakeInstance(FString::Printf(TEXT("a%d"), Level), reinterpret_cast<const char*>(StringCast<UTF8CHAR>(*Path).Get())) }));
+        }
+
+        for (int32 Index = Groups.Size() - 2; Index >= 0; --Index)
+        {
+            Groups[Index].Children.Add(Groups[Index + 1]);
+        }
+
+        Built.Top.Children = { Groups[0] };
+        TEST_EXPECT(OpenArchive(Root + TEXT("/nested"), Built, Archive, Error) && Archive.GetNumObjects() == 19 && Archive.GetWarnings().Size() == 9);
+        for (const FString& Warning : Archive.GetWarnings())
+        {
+            TEST_EXPECT(Warning.Contains(TEXT("which holds it")));
+        }
+
+        // An instance is as visible as its source, whatever it says itself, as Alembic reads it
+        FTestObject Copy = MakeInstance(TEXT("copy"), "/hidden");
+        Copy.Properties.Add(MakeSampled(TEXT("visible"), EAlembicPropertyType::Scalar, EAlembicDataType::Int8, 1, 1, { MakeBlock(4, { 1 }) }));
+        Built.Top.Children = { MakeXform(TEXT("hidden"), {}, {}, -1, 0), MakeXform(TEXT("shown"), {}, {}, -1, 1), Copy, MakeInstance(TEXT("other"), "/shown") };
+        TEST_EXPECT(OpenArchive(Root + TEXT("/hidden"), Built, Archive, Error));
+        TEST_EXPECT(AlembicSchemas::GetVisibility(Archive, Archive.FindObject(TEXT("/copy")), {}) == EAlembicVisibility::Hidden && !AlembicSchemas::IsVisible(Archive, Archive.FindObject(TEXT("/copy")), {}));
+        TEST_EXPECT(AlembicSchemas::GetVisibility(Archive, Archive.FindObject(TEXT("/other")), {}) == EAlembicVisibility::Visible && AlembicSchemas::GetVisibility(Archive, -1, {}) == EAlembicVisibility::Deferred);
     }
 
     File::DeleteDirectoryTree(Root);
@@ -2399,6 +2254,12 @@ bool AlembicSurfaces_Test()
         Creased.CreaseSharpnesses = { 10.0f };
         Creased.CreaseLengths     = { 4 };
         TEST_EXPECT(!AlembicSchemas::RefineSubD(Creased, 1, Refined, Error) && Error.Contains(TEXT("runs past")));
+        Creased.CreaseSharpnesses = { 10.0f, 10.0f };
+        Creased.CreaseLengths     = { 2, 2147483647 };
+        TEST_EXPECT(!AlembicSchemas::RefineSubD(Creased, 1, Refined, Error) && Error.Contains(TEXT("runs past")));
+        Creased.CreaseSharpnesses = { 10.0f };
+        Creased.CreaseLengths     = { 2147483647, 2147483647, 3 };
+        TEST_EXPECT(!AlembicSchemas::RefineSubD(Creased, 1, Refined, Error) && Error.Contains(TEXT("1 crease sharpnesses for 3 creases of 4294967294 edges")));
 
         // UVs per vertex refine with the points; the Loop scheme refuses quads; an unknown scheme refines as Catmull-Clark with a warning
         FAlembicSubD Vertex = MakeGridCage(1, 1);
@@ -2473,6 +2334,16 @@ bool AlembicSurfaces_Test()
 
         FAlembicNuPatch Damaged = Patch;
         Damaged.TrimKnots.RemoveAt(0);
+        TEST_EXPECT(!AlembicSchemas::TessellateNuPatch(Damaged, 4, Mesh, Error) && Error.Contains(TEXT("trim curve 3")));
+        Damaged = Patch;
+        Damaged.TrimNumVertices[1] = 2147483647;
+        TEST_EXPECT(!AlembicSchemas::TessellateNuPatch(Damaged, 4, Mesh, Error) && Error.Contains(TEXT("trim curve 1")));
+        Damaged.TrimOrders[1] = 2147483647;
+        TEST_EXPECT(!AlembicSchemas::TessellateNuPatch(Damaged, 4, Mesh, Error) && Error.Contains(TEXT("trim curve 1")));
+        Damaged.TrimNumVertices[1] = 2;
+        TEST_EXPECT(!AlembicSchemas::TessellateNuPatch(Damaged, 4, Mesh, Error) && Error.Contains(TEXT("trim curve 1")));
+        Damaged = Patch;
+        Damaged.TrimV.RemoveAt(7);
         TEST_EXPECT(!AlembicSchemas::TessellateNuPatch(Damaged, 4, Mesh, Error) && Error.Contains(TEXT("trim curve 3")));
         Damaged = Patch;
         Damaged.TrimNumCurves = {};
@@ -2581,7 +2452,17 @@ bool AlembicMaterials_Test()
         GeoE.Properties = { MakeString(TEXT(".material.assign"), "/materials/missing") };
 
         FTestArchive Built = MakeArchive(FString(), 1);
-        Built.Top.Children = { MakeObject(TEXT("materials"), FString(), { MaterialA }), MakeObject(TEXT("geometry"), FString(), { GeoA, GeoB, GeoC, GeoD, GeoE }) };
+        // A material without its compound, assigned to geoF, and a material under it
+        FTestObject GeoF = MakeObject(TEXT("geoF"));
+        GeoF.Properties = { MakeString(TEXT(".material.assign"), "/materials/bare") };
+        FTestObject Bare = MakeMaterial(TEXT("bare"), {}, { MakeMaterial(TEXT("inner"), { MakeStringArray(TEXT(".shaderNames"), { "prman.surface", "plain", "matte", "whole", "prman.surface", "second" }) }) });
+        Bare.Properties.Clear();
+
+        // Two terminals, one of which the material under it connects to a node of its own, and parameters of no shader
+        FTestObject Outer = MakeMaterial(TEXT("outer"), { MakeStringArray(TEXT(".terminals"), { "arnold.surface", "a.out", "arnold.volume", "v.out" }), MakeCompound(TEXT("loose.params"), { MakeFloat(TEXT("Kd"), 0.5f) }) },
+                                                          { MakeMaterial(TEXT("own"), { MakeStringArray(TEXT(".terminals"), { "arnold.surface", "b.out" }) }) });
+
+        Built.Top.Children = { MakeObject(TEXT("materials"), FString(), { MaterialA, Bare, Outer }), MakeObject(TEXT("geometry"), FString(), { GeoA, GeoB, GeoC, GeoD, GeoE, GeoF }) };
 
         FAlembicArchive Archive;
         FString         Error;
@@ -2633,6 +2514,15 @@ bool AlembicMaterials_Test()
         TEST_EXPECT(AlembicSchemas::ReadObjectMaterial(Archive, Archive.FindObject(TEXT("/geometry/geoE")), Material, Error) && Material.Compounds.IsEmpty() && Material.Shaders.IsEmpty());
         TEST_EXPECT(AlembicSchemas::ReadObjectMaterial(Archive, Archive.FindObject(TEXT("/materials")), Material, Error) && Material.Compounds.IsEmpty());
         TEST_EXPECT(!AlembicSchemas::ReadMaterial(Archive, Archive.FindObject(TEXT("/geometry/geoA")), Material, Error) && Error.Contains(TEXT("isn't a material")));
+        TEST_EXPECT(!AlembicSchemas::ReadMaterial(Archive, Archive.FindObject(TEXT("/materials/bare")), Material, Error) && Error.Contains(TEXT("no schema properties")));
+        TEST_EXPECT(AlembicSchemas::ReadObjectMaterial(Archive, Archive.FindObject(TEXT("/geometry/geoF")), Material, Error) && Material.Compounds.IsEmpty() && Material.Shaders.IsEmpty());
+
+        // Of a target and type named twice the first name is kept; a name without a dot is a target without a type
+        TEST_EXPECT(AlembicSchemas::ReadMaterial(Archive, Archive.FindObject(TEXT("/materials/bare/inner")), Material, Error) && Material.Compounds.Size() == 1 && Material.Shaders.Size() == 2);
+        TEST_EXPECT(Shader(Material, "prman", "surface") && Shader(Material, "prman", "surface")->Name == TEXT("plain") && Shader(Material, "matte", "") && Shader(Material, "matte", "")->Name == TEXT("whole"));
+
+        TEST_EXPECT(AlembicSchemas::ReadMaterial(Archive, Archive.FindObject(TEXT("/materials/outer/own")), Material, Error) && Material.Compounds.Size() == 2 && Material.Shaders.IsEmpty());
+        TEST_EXPECT(Material.Terminals == TArray<FString>({ TEXT("arnold.surface"), TEXT("arnold.volume") }) && Material.TerminalNodes == TArray<FString>({ TEXT("b"), TEXT("v") }));
         TEST_EXPECT(AlembicSchemas::GetSchema(Archive, Archive.FindObject(TEXT("/materials/materialA"))) == EAlembicSchema::Material && AlembicSchemas::GetMaterialAssignment(Archive, Archive.FindObject(TEXT("/materials"))).IsEmpty());
     }
 

@@ -52,8 +52,9 @@ struct FORMATNANOVDB_API NanoVDB
     /**
      * @brief A grid as a NanoVDB grid buffer, NanoVDB 32.9's layout byte for byte: the grid and tree headers, the root and its tiles sorted by
      * key, then the upper, lower and leaf nodes breadth first, each with its bounding box and statistics as NanoVDB's GridStats makes them,
-     * its checksum disabled. False for a tree whose nodes aren't 5-4-3, a frustum transform, or a point grid
+     * its checksum disabled. False for a tree whose nodes aren't 5-4-3, a frustum transform, or a point grid; what a written grid loses, such
+     * as a quantized grid's infinite values, is added to OutWarnings
      */
     static bool WriteGrid(const FString& Name, const FString& GridClass, const FOpenVDBTransform& Transform, const FOpenVDBTree& Tree, const FNanoVDBOptions& Options,
-                          TArray64<uint8>& OutBuffer, FString& OutError);
+                          TArray64<uint8>& OutBuffer, FString& OutError, TArray<FString>* OutWarnings = nullptr);
 };

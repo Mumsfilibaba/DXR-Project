@@ -13,6 +13,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 // OpenVDB files read against Blender's OpenVDB 13 (write_openvdb_fixtures.py): the header, the file's metadata and each grid's descriptor
 // and metadata as the format's walk in Python reads them and as OpenVDB itself does; and files built here, with metadata of every type and
@@ -303,6 +304,50 @@ static TArray<uint8> MakeLeafTopology(const TArray<uint8>& Background, const TAr
 
     Bytes.Append(LeafMask);
     return Bytes;
+}
+
+// A point data grid's tree of 32768 leaves without points, eight nodes of 4096 under one, and its buffers, whose leaves share a descriptor
+// without attributes and store no voxel offsets, as many passes said to follow as Passes
+static void MakeManyLeaves(uint16 Passes, TArray<uint8>& OutTopology, TArray<uint8>& OutBuffers)
+{
+    const auto AppendMasks = [&OutTopology](int32 MaskBytes, int32 Filled)
+    {
+        const int32 Start = OutTopology.Size();
+        OutTopology.Resize(Start + 2 * MaskBytes);
+        Memory::Memzero(OutTopology.Data() + Start, 2 * MaskBytes);
+        Memory::Memset(OutTopology.Data() + Start, 0xFF, Filled);
+        OutTopology.Add(0);
+    };
+
+    AppendVDBString(OutTopology, "UniformScaleMap");
+    for (int32 Field = 0; Field < 15; ++Field)
+    {
+        AppendValue(OutTopology, 1.0);
+    }
+
+    AppendValue(OutTopology, static_cast<int32>(1));
+    for (int32 Value : { 0, 0, 1, 0, 0, 0 })
+    {
+        AppendValue(OutTopology, Value);
+    }
+
+    static constexpr int32 NumLeaves = 32768;
+    AppendMasks(32768 / 8, 1);
+    for (int32 Node = 0; Node < NumLeaves / 4096; ++Node)
+    {
+        AppendMasks(4096 / 8, 4096 / 8);
+        const int32 Start = OutTopology.Size();
+        OutTopology.Resize(Start + 4096 * 64);
+        Memory::Memzero(OutTopology.Data() + Start, 4096 * 64);
+    }
+
+    // The passes, a voxel buffer size for each leaf, a header saying every leaf shares the descriptor, the descriptor's counts of attributes,
+    // groups and metadata, then each leaf's mask and the size of its offsets
+    AppendValue(OutBuffers, Passes);
+    const int32 Start = OutBuffers.Size();
+    OutBuffers.Resize(Start + NumLeaves * 2 + 1 + 8 + 8 + 4 + NumLeaves * (64 + 2));
+    Memory::Memzero(OutBuffers.Data() + Start, OutBuffers.Size() - Start);
+    OutBuffers[Start + NumLeaves * 2] = 1;
 }
 
 // Where a transform takes an index point, as a row vector
@@ -1026,15 +1071,24 @@ bool OpenVDB_Test()
             FOpenVDBTree  Tree;
             TEST_EXPECT(WriteVDBBytes(Filename, Older) && File.Open(Filename, Error) && File.GetFileVersion() == Version && File.GetGrids().Size() == Seekable.GetGrids().Size());
             const int32 Sphere = File.GetGrids().FindWithPredicate([](const FOpenVDBGridInfo& Grid) { return Grid.Name == TEXT("sphere"); });
-            TEST_EXPECT(Sphere >= 0 && File.ReadGrid(Sphere, Transform, Tree, Error) && File.ReadValues(Sphere, Tree, Error) && Tree.Nodes.Size() == 186);
+            TEST_EXPECT(Sphere >= 0 && File.ReadGrid(Sphere, Transform, Tree, Error));
+            Error = TEXT("an error left from before");
+            TEST_EXPECT(Sphere >= 0 && File.ReadValues(Sphere, Tree, Error) && Error.IsEmpty() && Tree.Nodes.Size() == 186);
         }
         FOpenVDBFile Stream;
         TEST_EXPECT(Stream.Open(Root + TEXT("/stream.vdb"), Error) && Stream.GetGrids().Size() == Seekable.GetGrids().Size());
+        FOpenVDBFile Windowed;
+        OpenVDB::SetReadWindowSize(61);
+        TEST_EXPECT(Windowed.Open(Root + TEXT("/stream.vdb"), Error) && Windowed.GetGrids().Size() == Seekable.GetGrids().Size());
+        OpenVDB::SetReadWindowSize(0);
         for (int32 Index = 0; Index < Stream.GetGrids().Size() && Index < Seekable.GetGrids().Size(); ++Index)
         {
             const FOpenVDBGridInfo& Walked   = Stream.GetGrids()[Index];
             const FOpenVDBGridInfo& Expected = Seekable.GetGrids()[Index];
             TEST_EXPECT(Walked.GridOffset == Expected.GridOffset && Walked.BlockOffset == Expected.BlockOffset && Walked.EndOffset == Expected.EndOffset);
+
+            // Walked through windows of a few bytes, it ends in the same places
+            TEST_EXPECT(Index < Windowed.GetGrids().Size() && Windowed.GetGrids()[Index].BlockOffset == Expected.BlockOffset && Windowed.GetGrids()[Index].EndOffset == Expected.EndOffset);
 
             FOpenVDBTransform Transform;
             FOpenVDBTree      WalkedTree;
@@ -1146,6 +1200,85 @@ bool OpenVDB_Test()
         FOpenVDBFile Damaged;
         TEST_EXPECT(WriteVDBBytes(Root + TEXT("/points_unskipped.vdb"), Unskipped) && Damaged.Open(Root + TEXT("/points_unskipped.vdb"), Error) && Damaged.ReadGrid(0, Transform, Tree, Error));
         TEST_EXPECT(!Damaged.ReadPoints(0, Tree, Points, Error) && !Error.IsEmpty());
+    }
+
+    TEST_SECTION(TEXT("Damaged point grids: a paged array of nearly 2^64 bytes refused, far more passes than the attributes need adding nothing, even over 32768 leaves, and values that would decode to 2^64 bytes refused"));
+    {
+        FOpenVDBFile      Seekable;
+        FOpenVDBTransform Transform;
+        FOpenVDBTree      Tree;
+        FOpenVDBPoints    Points;
+        FString           Error;
+        TArray<uint8>     Bytes;
+        TEST_EXPECT(ReadVDBFixture(GetOpenVDBFixturePath(TEXT("points.vdb")), Bytes) && Seekable.Open(GetOpenVDBFixturePath(TEXT("points.vdb")), Error));
+        TEST_EXPECT(Seekable.GetGrids().Size() == 3 && Seekable.ReadGrid(2, Transform, Tree, Error) && Seekable.ReadPoints(2, Tree, Points, Error) && Points.Leaves.Size() == 3);
+
+        // The first leaf's first paged array: its bytes and the 6 of its metadata, its flags, its serialization flags, 8 for paged among them,
+        // and its points
+        const auto FindPaged = [&](const FOpenVDBGridInfo& Grid)
+        {
+            for (int32 Offset = static_cast<int32>(Grid.BlockOffset); Offset + 14 <= static_cast<int32>(Grid.EndOffset); ++Offset)
+            {
+                for (const FOpenVDBPointArray& Array : Points.Leaves[0].Arrays)
+                {
+                    const uint64 Size = static_cast<uint64>(Array.Storage.Size()) + 6;
+                    if (std::memcmp(Bytes.Data() + Offset, &Size, 8) == 0 && Bytes[Offset + 8] == Array.Flags && (Bytes[Offset + 9] & 0x8) != 0 && std::memcmp(Bytes.Data() + Offset + 10, &Array.Size, 4) == 0)
+                    {
+                        return Offset;
+                    }
+                }
+            }
+
+            return -1;
+        };
+
+        const int32 Paged = Points.Leaves.Size() == 3 ? FindPaged(Seekable.GetGrids()[2]) : -1;
+        TEST_EXPECT(Paged > 0);
+        if (Paged > 0)
+        {
+            for (uint64 Size : { ~0ull, 0x80000000ull + 6 })
+            {
+                TArray<uint8> Wide = Bytes;
+                Memory::Memcpy(Wide.Data() + Paged, &Size, sizeof(Size));
+                FOpenVDBFile File;
+                TEST_EXPECT(WriteVDBBytes(Root + TEXT("/points_wide.vdb"), Wide) && File.Open(Root + TEXT("/points_wide.vdb"), Error) && File.ReadGrid(2, Transform, Tree, Error));
+                TEST_EXPECT(!File.ReadPoints(2, Tree, Points, Error) && Error.Contains(TEXT("runs past its page")));
+            }
+        }
+
+        const uint16  Passes = 65534;
+        TArray<uint8> Longer = Bytes;
+        for (const FOpenVDBGridInfo& Grid : Seekable.GetGrids())
+        {
+            Memory::Memcpy(Longer.Data() + Grid.BlockOffset, &Passes, sizeof(Passes));
+        }
+
+        FString Difference;
+        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/points_passes.vdb"), Longer) && MatchesPoints(Root + TEXT("/points_passes.vdb"), Difference));
+        if (!Difference.IsEmpty())
+        {
+            LOG_ERROR("%s", *Difference);
+        }
+
+        // Walked as a stream, which reads no offsets
+        FTestGrid Many = { "many", "Tree_ptdataidx32_5_4_3", "", {}, {}, OpenVDB::CompressActiveMask };
+        MakeManyLeaves(Passes, Many.Topology, Many.Buffers);
+        FOpenVDBFile File;
+        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/points_many.vdb"), MakeVDB({}, { Many }, 225, 0)) && File.Open(Root + TEXT("/points_many.vdb"), Error));
+        TEST_EXPECT(File.GetGrids().Size() == 1 && File.GetGrids()[0].EndOffset - File.GetGrids()[0].BlockOffset == Many.Buffers.Size());
+
+        FOpenVDBPointArray Matrices;
+        Matrices.Flags             = OpenVDB::PointArrayConstantStride;
+        Matrices.Size              = 1u << 26;
+        Matrices.StrideOrTotalSize = 1u << 31;
+        Matrices.bUniform          = true;
+        Matrices.Storage.Resize(128);
+        Memory::Memzero(Matrices.Storage.Data(), 128);
+        TArray64<uint8> Values;
+        TEST_EXPECT(!OpenVDB::DecodePointArray({ TEXT("m"), TEXT("mat4d"), TEXT("null") }, Matrices, Values, Error) && Error.Contains(TEXT("more than can be held")));
+        Matrices.Size              = 3;
+        Matrices.StrideOrTotalSize = 1;
+        TEST_EXPECT(OpenVDB::DecodePointArray({ TEXT("m"), TEXT("mat4d"), TEXT("null") }, Matrices, Values, Error) && Values.Size() == 3 * 128);
     }
 
     TEST_SECTION(TEXT("Index to world through a frustum map, as Blender's OpenVDB 13 maps grid 'frustum' of trees.vdb: bounds (0, 0, 0) to (10, 10, 10), a taper of 0.5 and a depth of 20"));
@@ -1374,6 +1507,66 @@ bool OpenVDB_Test()
 
         const FTestGrid Orphan = { "copy", "Tree_float_5_4_3", "missing", {} };
         TEST_EXPECT(Refuses(MakeVDB({}, { Grid, Orphan }), TEXT("which the file doesn't have")));
+    }
+
+    TEST_SECTION(TEXT("Refused while reading: grids that share each other's trees, for a tree, values and points; nodes wider than 32 bits' coordinates; a buffer cut short, named over an error left from before; and a value of 2 GB"));
+    {
+        // A grid that shares another's tree has only its transform
+        TArray<uint8> Shared = MakeTopology("TranslationMap", { 0.0, 0.0, 0.0 }, 0);
+        Shared.Resize(Shared.Size() - 16);
+        const FTestGrid First  = { "first", "Tree_float_5_4_3", "second", {}, Shared };
+        const FTestGrid Second = { "second", "Tree_float_5_4_3", "first", {}, Shared };
+        FTestGrid       Wide   = { "wide", "Tree_float_7_7_7_7_7", "", {}, MakeTopology("TranslationMap", { 0.0, 0.0, 0.0 }) };
+        FTestGrid       Widest = { "widest", "Tree_float_7_7_7_7_2", "", {}, MakeTopology("TranslationMap", { 0.0, 0.0, 0.0 }) };
+        TArray<uint8>   LeafMask;
+        LeafMask.Resize(64);
+        Memory::Memzero(LeafMask.Data(), 64);
+        LeafMask[0] = 0x3;
+
+        // Two active halves, one of them missing, at the end of the file
+        FTestGrid Short = { "short", "Tree_half_5_4_3", "", {}, MakeLeafTopology(ToBytes<uint16>({ 0 }), LeafMask), OpenVDB::CompressActiveMask, LeafMask };
+        Short.Buffers.Add(0);
+        Short.Buffers.Append(ToBytes<uint16>({ 0x4000 }));
+
+        FOpenVDBFile      File;
+        FOpenVDBTransform Transform;
+        FOpenVDBTree      Tree;
+        FOpenVDBPoints    Points;
+        FString           Error;
+        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/reading.vdb"), MakeVDB({}, { First, Second, Wide, Widest, Short })) && File.Open(Root + TEXT("/reading.vdb"), Error));
+        TEST_EXPECT(!File.ReadGrid(0, Transform, Tree, Error) && Error.Contains(TEXT("grid 'first''s instance parents loop")));
+        TEST_EXPECT(File.ReadGrid(4, Transform, Tree, Error));
+        TEST_EXPECT(!File.ReadValues(1, Tree, Error) && Error.Contains(TEXT("grid 'second''s instance parents loop")));
+        Tree.ValueType = TEXT("ptdataidx32");
+        TEST_EXPECT(!File.ReadPoints(1, Tree, Points, Error) && Error.Contains(TEXT("instance parents loop")));
+        TEST_EXPECT(!File.ReadGrid(2, Transform, Tree, Error) && Error.Contains(TEXT("nodes of sizes OpenVDB can't build")));
+
+        // A tile of 2^30 voxels a side, more in all than 64 bits count
+        int64 Count = 0;
+        int32 Min[3];
+        int32 Max[3];
+        TEST_EXPECT(File.ReadGrid(3, Transform, Tree, Error) && Tree.Tiles.Size() == 1);
+        OpenVDB::CountActiveVoxels(Tree, Count, Min, Max);
+        TEST_EXPECT(Count == std::numeric_limits<int64>::max() && Min[0] == 0 && Max[0] == (1 << 30) - 1);
+
+        TEST_EXPECT(File.ReadGrid(4, Transform, Tree, Error));
+        Error = TEXT("an error left from before");
+        TEST_EXPECT(!File.ReadValues(4, Tree, Error) && Error.Contains(TEXT("a block of 4 bytes is cut short")) && !Error.Contains(TEXT("left from before")));
+
+        // A file larger than the value it holds, whose size a 32-bit integer would take for negative; its bytes past the header are never
+        // written
+        TArray<uint8> Large = MakeVDB({ { "note", "unregistered", {} } }, {});
+        const int32   SizeAt = Large.Size() - 8;
+        const uint32  Size   = 1u << 31;
+        Memory::Memcpy(Large.Data() + SizeAt, &Size, sizeof(Size));
+        const FString LargeName = Root + TEXT("/large.vdb");
+        TEST_EXPECT(WriteVDBBytes(LargeName, Large));
+        {
+            TFileRef<IPlatformFile> LargeFile = FPlatformFile::OpenForWrite(LargeName, false);
+            TEST_EXPECT(LargeFile && LargeFile->Truncate((1ll << 31) + 65536));
+        }
+
+        TEST_EXPECT(!File.Open(LargeName, Error) && Error.Contains(TEXT("cut short at its value 1 of 1")));
     }
 
     File::DeleteDirectoryTree(Root);

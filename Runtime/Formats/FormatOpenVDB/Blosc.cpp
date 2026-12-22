@@ -125,9 +125,9 @@ bool Blosc::Decompress(const uint8* Input, uint64 InputSize, uint8* Output, uint
     const uint32 NumBytes   = ReadBloscUInt32(Input + 4);
     const uint32 BlockSize  = ReadBloscUInt32(Input + 8);
     const uint32 ChunkSize  = ReadBloscUInt32(Input + 12);
-    if (NumBytes != OutputSize || ChunkSize > InputSize)
+    if (NumBytes != OutputSize || ChunkSize > InputSize || ChunkSize < BloscHeaderSize)
     {
-        OutError = FString::Printf(TEXT("a Blosc chunk of %u bytes in %u holds other than the %llu bytes expected, or runs past its %llu"), NumBytes, ChunkSize, OutputSize, InputSize);
+        OutError = FString::Printf(TEXT("a Blosc chunk of %u bytes in %u holds other than the %llu bytes expected, or is of another size than its %llu"), NumBytes, ChunkSize, OutputSize, InputSize);
         return false;
     }
 
@@ -159,6 +159,13 @@ bool Blosc::Decompress(const uint8* Input, uint64 InputSize, uint8* Output, uint
     if (Codec != EBloscCodec::LZ4 && Codec != EBloscCodec::Zlib && Codec != EBloscCodec::Zstd)
     {
         OutError = FString::Printf(TEXT("a Blosc chunk is compressed with %s, which isn't read"), Codec == EBloscCodec::BloscLZ ? TEXT("BloscLZ") : Codec == EBloscCodec::Snappy ? TEXT("Snappy") : TEXT("an unknown codec"));
+        return false;
+    }
+
+    // c-blosc makes a block no larger than its chunk's bytes, but for a copied chunk
+    if (BlockSize > NumBytes)
+    {
+        OutError = FString::Printf(TEXT("a Blosc chunk of %u bytes has blocks of %u"), NumBytes, BlockSize);
         return false;
     }
 
