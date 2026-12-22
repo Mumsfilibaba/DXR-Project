@@ -172,6 +172,49 @@ bool TBitArray_Test()
         TEST_EXPECT(Source != Moved);
     }
 
+    TEST_SECTION(TEXT("Move assignment takes the source's size, to an empty array and to one of another size"));
+    {
+        TBitArray<uint8> Empty;
+        TBitArray<uint8> Source(9, true);
+        Empty = ::Move(Source);
+        TEST_EXPECT_EQ(Source.Size(), 0);
+        TEST_EXPECT_EQ(Empty.Size(), 9);
+        TEST_EXPECT(MakeStringFromBitArray(Empty) == TEXT("111111111"));
+
+        TBitArray<uint8> Larger(100, false);
+        Larger = ::Move(Empty);
+        TEST_EXPECT_EQ(Larger.Size(), 9);
+        TEST_EXPECT(MakeStringFromBitArray(Larger) == TEXT("111111111"));
+
+        Larger.Add(false);
+        TEST_EXPECT(MakeStringFromBitArray(Larger) == TEXT("0111111111"));
+    }
+
+    TEST_SECTION(TEXT("Copy assignment takes the source's size, to an empty array, a smaller one and a larger one"));
+    {
+        const TBitArray<uint8> Source(1000, true);
+        TBitArray<uint8> Empty;
+        Empty = Source;
+        TEST_EXPECT_EQ(Empty.Size(), 1000);
+        TEST_EXPECT(MakeStringFromBitArray(Empty) == MakeStringFromBitArray(Source));
+
+        TBitArray<uint8> Smaller(3, false);
+        Smaller = Source;
+        TEST_EXPECT_EQ(Smaller.Size(), 1000);
+        TEST_EXPECT(MakeStringFromBitArray(Smaller) == MakeStringFromBitArray(Source));
+
+        const TBitArray<uint8> Few(3, true);
+        Smaller = Few;
+        TEST_EXPECT_EQ(Smaller.Size(), 3);
+        TEST_EXPECT(MakeStringFromBitArray(Smaller) == TEXT("111"));
+        TEST_EXPECT_EQ(Source.Size(), 1000);
+
+        Smaller = TBitArray<uint8>();
+        TEST_EXPECT(Smaller.IsEmpty());
+        Empty = Smaller;
+        TEST_EXPECT(Empty.IsEmpty());
+    }
+
     TEST_SECTION(TEXT("operator~ (bitwise not)"));
     {
         TBitArray<uint8> Bits = { false, true, false, true };

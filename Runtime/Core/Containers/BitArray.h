@@ -787,14 +787,24 @@ private:
 
     FORCEINLINE void CopyFrom(const TBitArray& Other)
     {
-        Memory::Memcpy(Allocator.GetAllocation(), Other.Allocator.GetAllocation(), Other.NumElements * sizeof(InIntegerType));
+        if (this != &Other)
+        {
+            InitializeZeroed(Other.NumBits);
+            NumBits = Other.NumBits;
+            Memory::Memcpy(Allocator.GetAllocation(), Other.Allocator.GetAllocation(), CapacityInBytes());
+        }
     }
 
     FORCEINLINE void MoveFrom(TBitArray&& Other)
     {
-        Allocator.MoveFrom(::Move(Other.Allocator));
-        Other.NumBits     = 0;
-        Other.NumElements = 0;
+        if (this != &Other)
+        {
+            Allocator.MoveFrom(::Move(Other.Allocator));
+            NumBits     = Other.NumBits;
+            NumElements = Other.NumElements;
+            Other.NumBits     = 0;
+            Other.NumElements = 0;
+        }
     }
 
     FORCEINLINE void AssignBitUnchecked(SizeType BitPosition, const bool bValue)
