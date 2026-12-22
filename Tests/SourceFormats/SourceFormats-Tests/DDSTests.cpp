@@ -157,6 +157,105 @@ static bool ReadError(const TArray<uint8>& Bytes, FString& OutError)
     return !DDS::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), File, OutError);
 }
 
+// The header of BlueNoise_Vec2_128_RG.dds, R16G16_UNORM of 128 by 128, as tinyddsloader wrote it
+static constexpr uint8 NoiseHeader[148] =
+{
+    0x44, 0x44, 0x53, 0x20, 0x7C, 0x00, 0x00, 0x00, 0x0F, 0x10, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00,
+    0x80, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00,
+    0x04, 0x00, 0x00, 0x00, 0x44, 0x58, 0x31, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x23, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00,
+};
+
+// A file of noise with any format and shape
+static FDDSFile MakeNoiseFile(uint32 Format, EDDSDimension Dimension, int32 Width, int32 Height, int32 Depth, int32 NumMips, int32 ArraySize = 1, bool bCube = false)
+{
+    FDDSFile File;
+    File.Format    = Format;
+    File.Dimension = Dimension;
+    File.Width     = Width;
+    File.Height    = Height;
+    File.Depth     = Depth;
+    File.NumMips   = NumMips;
+    File.ArraySize = ArraySize;
+    File.bCube     = bCube;
+
+    FString Error;
+    DDS::LayOutSurfaces(File, Error);
+    uint32 Noise = Format * 7919u + 1u;
+    for (uint8& Byte : File.Data)
+    {
+        Noise = Noise * 1664525u + 1013904223u;
+        Byte  = static_cast<uint8>(Noise >> 24);
+    }
+
+    return File;
+}
+
+static bool IsSameFile(const FDDSFile& A, const FDDSFile& B)
+{
+    bool bSame = A.Dimension == B.Dimension && A.Width == B.Width && A.Height == B.Height && A.Depth == B.Depth && A.NumMips == B.NumMips && A.ArraySize == B.ArraySize && A.bCube == B.bCube &&
+        A.Format == B.Format && A.Masks.Kind == B.Masks.Kind && A.Masks.BitCount == B.Masks.BitCount && Memory::Memcmp(A.Masks.Masks, B.Masks.Masks, sizeof(A.Masks.Masks)) == 0 &&
+        A.bSRGB == B.bSRGB && A.bNormalMap == B.bNormalMap && A.FourCC == B.FourCC && A.AlphaMode == B.AlphaMode && A.Palette == B.Palette && A.Data == B.Data && A.Surfaces.Size() == B.Surfaces.Size();
+
+    for (int32 Index = 0; bSame && Index < A.Surfaces.Size(); ++Index)
+    {
+        const FDDSSurface& First  = A.Surfaces[Index];
+        const FDDSSurface& Second = B.Surfaces[Index];
+        bSame = First.Width == Second.Width && First.Height == Second.Height && First.Depth == Second.Depth && First.Offset == Second.Offset && First.RowPitch == Second.RowPitch &&
+            First.SlicePitch == Second.SlicePitch;
+    }
+
+    return bSame;
+}
+
+static bool WriteAndRead(const FDDSFile& File, EDDSHeader Header, FDDSFile& OutRead, int64& OutHeaderBytes)
+{
+    TArray64<uint8> Bytes;
+    FString         Error;
+    if (!DDS::Write(File, Bytes, Error, Header) || !DDS::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), OutRead, Error))
+    {
+        return false;
+    }
+
+    OutHeaderBytes = Bytes.Size() - File.Data.Size();
+    return true;
+}
+
+// Whether a written header's numbers are those given, at the offsets of its flags, its pitch or size, and its two capabilities
+static bool HasHeader(const FDDSFile& File, EDDSHeader Header, uint32 Flags, uint32 PitchOrSize, uint32 Caps, uint32 Caps2)
+{
+    TArray64<uint8> Bytes;
+    FString         Error;
+    if (!DDS::Write(File, Bytes, Error, Header))
+    {
+        return false;
+    }
+
+    const uint32 Expected[][2] = { { 8, Flags }, { 20, PitchOrSize }, { 108, Caps }, { 112, Caps2 } };
+    for (const uint32 (&Number)[2] : Expected)
+    {
+        if (Memory::Memcmp(Bytes.Data() + Number[0], &Number[1], sizeof(uint32)) != 0)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static bool WriteError(const FDDSFile& File, EDDSHeader Header, const CHAR_T* Expected)
+{
+    TArray64<uint8> Bytes;
+    FString         Error;
+    return !DDS::Write(File, Bytes, Error, Header) && Bytes.IsEmpty() && Error.Contains(Expected);
+}
+
 bool DDS_Test()
 {
     TEST_BEGIN();
@@ -386,6 +485,226 @@ bool DDS_Test()
         Payload.Reset(63, 0);
         TEST_EXPECT(ReadError(MakeDDS(MakeDX10(61, 8, 8), Payload), Error) && Error.Contains(TEXT("1 bytes short")));
         TEST_EXPECT(ReadError({ 'D', 'D', 'S' }, Error) && !DDS::IsDDS(reinterpret_cast<const uint8*>("PNG "), 4));
+    }
+
+    TEST_SECTION(TEXT("Every DXGI format written with the DX10 header reads back as the same file, and with the legacy one where it can say it as the same colours"));
+    {
+        int32 NumFormats = 0;
+        int32 NumLegacy  = 0;
+        for (uint32 Format = 1; Format < 200; ++Format)
+        {
+            if (Format > 99 && Format != 115 && Format != 191)
+            {
+                continue;
+            }
+
+            ++NumFormats;
+            FDDSFile File = MakeNoiseFile(Format, EDDSDimension::Texture2D, 7, 5, 1, 3);
+            File.bSRGB    = DDS::GetFormatName(File).EndsWith(TEXT("_SRGB"));
+            FDDSFile Read;
+            int64    HeaderBytes = 0;
+            TEST_EXPECT(WriteAndRead(File, EDDSHeader::DX10, Read, HeaderBytes) && HeaderBytes == 148 && IsSameFile(File, Read));
+
+            TEST_EXPECT(WriteAndRead(File, EDDSHeader::LegacyWherePossible, Read, HeaderBytes) && (HeaderBytes == 148 || HeaderBytes == 128) && Read.Data == File.Data && Read.bSRGB == File.bSRGB);
+            NumLegacy += HeaderBytes == 128 ? 1 : 0;
+            for (int32 Surface = 0; Surface < 3; ++Surface)
+            {
+                TArray64<float> Colors;
+                TArray64<float> ReadBack;
+                DDS::DecodeSurface(File, Surface, Colors);
+                DDS::DecodeSurface(Read, Surface, ReadBack);
+                TEST_EXPECT(Colors.Size() == ReadBack.Size() && Memory::Memcmp(Colors.Data(), ReadBack.Data(), static_cast<uint64>(Colors.Size()) * sizeof(float)) == 0);
+            }
+        }
+
+        TEST_EXPECT(NumFormats == 101 && NumLegacy == 25);
+    }
+
+    TEST_SECTION(TEXT("Every shape written reads back: mips, arrays, cube maps, their arrays, volumes and 1D, and the alpha modes"));
+    {
+        const FDDSFile Files[] =
+        {
+            MakeNoiseFile(28, EDDSDimension::Texture2D, 1, 1, 1, 1),
+            MakeNoiseFile(71, EDDSDimension::Texture2D, 13, 6, 1, 4, 3),
+            MakeNoiseFile(98, EDDSDimension::Texture2D, 16, 16, 1, 5, 1, true),
+            MakeNoiseFile(10, EDDSDimension::Texture2D, 4, 4, 1, 2, 2, true),
+            MakeNoiseFile(61, EDDSDimension::Texture3D, 5, 9, 7, 4),
+            MakeNoiseFile(77, EDDSDimension::Texture3D, 9, 5, 3, 2),
+            MakeNoiseFile(41, EDDSDimension::Texture1D, 33, 1, 1, 6),
+            MakeNoiseFile(56, EDDSDimension::Texture1D, 8, 1, 1, 1, 5),
+        };
+
+        for (const FDDSFile& File : Files)
+        {
+            for (const EDDSHeader Header : { EDDSHeader::DX10, EDDSHeader::LegacyWherePossible })
+            {
+                FDDSFile Read;
+                int64    HeaderBytes = 0;
+                TEST_EXPECT(WriteAndRead(File, Header, Read, HeaderBytes) && Read.Dimension == File.Dimension && Read.bCube == File.bCube && Read.ArraySize == File.ArraySize);
+                TEST_EXPECT(Read.Depth == File.Depth && Read.NumMips == File.NumMips && Read.Data == File.Data && (Header != EDDSHeader::DX10 || IsSameFile(File, Read)));
+            }
+        }
+
+        for (const EDDSAlphaMode Mode : { EDDSAlphaMode::Straight, EDDSAlphaMode::Premultiplied, EDDSAlphaMode::Opaque, EDDSAlphaMode::Custom })
+        {
+            FDDSFile File = MakeNoiseFile(77, EDDSDimension::Texture2D, 4, 4, 1, 1);
+            File.AlphaMode = Mode;
+            FDDSFile Read;
+            int64    HeaderBytes = 0;
+            TEST_EXPECT(WriteAndRead(File, EDDSHeader::DX10, Read, HeaderBytes) && IsSameFile(File, Read));
+
+            // DXT4 says premultiplied; no legacy format says the others
+            TEST_EXPECT(WriteAndRead(File, EDDSHeader::LegacyWherePossible, Read, HeaderBytes) && Read.AlphaMode == Mode);
+            TEST_EXPECT(HeaderBytes == (Mode == EDDSAlphaMode::Premultiplied ? 128 : 148));
+        }
+    }
+
+    TEST_SECTION(TEXT("A legacy file written again reads back as itself: masks of every kind, palettes, FourCCs, and NVIDIA's sRGB and normal map marks"));
+    {
+        TArray<uint8> Payload;
+        for (int32 Index = 0; Index < 1024 + 64; ++Index)
+        {
+            Payload.Add(static_cast<uint8>(Index * 37 + Index / 5));
+        }
+
+        TArray<FDDSTestHeader> Headers =
+        {
+            MakeMasked(3, FlagRGB, 24, 0xFF0000, 0xFF00, 0xFF, 0),
+            MakeMasked(3, FlagRGBA, 32, 0xFF0000, 0xFF00, 0xFF, 0xFF000000),
+            MakeMasked(3, FlagRGBA, 32, 0x3FF00000, 0xFFC00, 0x3FF, 0xC0000000),
+            MakeMasked(3, FlagRGBA, 32, 0x3FF, 0xFFC00, 0x3FF00000, 0xC0000000),
+            MakeMasked(3, FlagRGBA, 16, 0x7C00, 0x3E0, 0x1F, 0x8000),
+            MakeMasked(3, FlagLuminance, 8, 0xFF, 0, 0, 0),
+            MakeMasked(3, FlagLuminance | 1, 16, 0xFF, 0, 0, 0xFF00),
+            MakeMasked(3, FlagAlpha, 8, 0, 0, 0, 0xFF),
+            MakeMasked(3, FlagBumpDuDv, 16, 0xFF, 0xFF00, 0, 0),
+            MakeMasked(3, 0x40000, 32, 0xFF, 0xFF00, 0xFF0000, 0),
+            MakeMasked(3, FlagPalette, 8, 0, 0, 0, 0),
+            MakeMasked(3, FlagPalette | 1, 16, 0, 0, 0, 0xFF00),
+        };
+
+        for (const uint32 FourCC : { MakeTestFourCC('D', 'X', 'T', '1'), MakeTestFourCC('D', 'X', 'T', '2'), MakeTestFourCC('D', 'X', 'T', '4'), MakeTestFourCC('x', 'G', 'x', 'R'),
+                                     MakeTestFourCC('A', '2', 'X', 'Y'), MakeTestFourCC('B', 'C', '7', 'L'), 113u })
+        {
+            FDDSTestHeader Header;
+            Header.Width      = 3;
+            Header.PixelFlags = FlagFourCC;
+            Header.FourCC     = FourCC;
+            Headers.Add(Header);
+        }
+
+        FDDSTestHeader Marked = MakeMasked(3, FlagRGBA | 0xC0000000, 32, 0xFF, 0xFF00, 0xFF0000, 0xFF000000);
+        Marked.Reserved9 = MakeTestFourCC('N', 'V', 'T', 'T');
+        Headers.Add(Marked);
+        for (const FDDSTestHeader& Header : Headers)
+        {
+            const TArray<uint8> Bytes = MakeDDS(Header, Payload);
+            FDDSFile            File;
+            FDDSFile            Read;
+            FString             Error;
+            int64               HeaderBytes = 0;
+            TEST_EXPECT(DDS::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), File, Error));
+            TEST_EXPECT(WriteAndRead(File, EDDSHeader::LegacyWherePossible, Read, HeaderBytes) && IsSameFile(File, Read));
+            TEST_EXPECT(HeaderBytes == (File.Palette.IsEmpty() ? 128 : 128 + 1024));
+
+            // The pixel format is the one it was read from, its flags too, which our reader doesn't need all of
+            TArray64<uint8> Written;
+            TEST_EXPECT(DDS::Write(File, Written, Error, EDDSHeader::LegacyWherePossible) && Memory::Memcmp(Written.Data() + 76, Bytes.Data() + 76, 32) == 0);
+        }
+
+        // The sRGB mark becomes an sRGB format in a DX10 header, for a format with one
+        FDDSFile File = MakeNoiseFile(71, EDDSDimension::Texture2D, 4, 4, 1, 1);
+        File.bSRGB = true;
+        FDDSFile Read;
+        int64    HeaderBytes = 0;
+        TEST_EXPECT(WriteAndRead(File, EDDSHeader::DX10, Read, HeaderBytes) && Read.Format == 72 && Read.bSRGB);
+        TEST_EXPECT(WriteAndRead(File, EDDSHeader::LegacyWherePossible, Read, HeaderBytes) && Read.Format == 71 && Read.bSRGB && HeaderBytes == 128);
+        File.Format = 80;
+        TEST_EXPECT(WriteError(File, EDDSHeader::DX10, TEXT("no sRGB format")));
+    }
+
+    TEST_SECTION(TEXT("The header is the one tinyddsloader wrote, rows longer than their pixels are packed, and what a DDS can't hold is refused"));
+    {
+        const FDDSFile  Noise = MakeNoiseFile(35, EDDSDimension::Texture2D, 128, 128, 1, 1);
+        TArray64<uint8> Bytes;
+        FString         Error;
+        TEST_EXPECT(DDS::Write(Noise, Bytes, Error) && Bytes.Size() == 148 + 128 * 128 * 4 && Memory::Memcmp(Bytes.Data(), NoiseHeader, sizeof(NoiseHeader)) == 0);
+
+        // Blocks give the largest mip's size and the rest a row's; mips, layers and volumes are named among the capabilities
+        for (const EDDSHeader Header : { EDDSHeader::DX10, EDDSHeader::LegacyWherePossible })
+        {
+            TEST_EXPECT(HasHeader(MakeNoiseFile(77, EDDSDimension::Texture2D, 30, 18, 1, 1), Header, 0x81007, 8 * 5 * 16, 0x1000, 0));
+            TEST_EXPECT(HasHeader(MakeNoiseFile(71, EDDSDimension::Texture2D, 32, 16, 1, 3), Header, 0xA1007, 8 * 4 * 8, 0x401008, 0));
+            TEST_EXPECT(HasHeader(MakeNoiseFile(28, EDDSDimension::Texture2D, 8, 8, 1, 1, 1, true), Header, 0x100F, 32, 0x1008, 0xFE00));
+            TEST_EXPECT(HasHeader(MakeNoiseFile(28, EDDSDimension::Texture3D, 5, 6, 7, 1), Header, 0x80100F, 20, 0x1008, 0x200000));
+        }
+
+        // The same volume with 5 bytes after each row and a row after each slice
+        const FDDSFile Packed = MakeNoiseFile(49, EDDSDimension::Texture3D, 5, 3, 2, 2);
+        FDDSFile       Padded = Packed;
+        Padded.Data.Clear();
+        for (int32 Index = 0; Index < 2; ++Index)
+        {
+            const FDDSSurface& From = Packed.Surfaces[Index];
+            FDDSSurface&       To   = Padded.Surfaces[Index];
+            To.Offset     = Padded.Data.Size();
+            To.RowPitch   = From.RowPitch + 5;
+            To.SlicePitch = To.RowPitch * (From.Height + 1);
+            for (int32 Row = 0; Row < From.Depth * (From.Height + 1); ++Row)
+            {
+                const int32 Slice = Row / (From.Height + 1);
+                const int32 Y     = Row % (From.Height + 1);
+                for (int64 Byte = 0; Byte < To.RowPitch; ++Byte)
+                {
+                    Padded.Data.Add(Byte < From.RowPitch && Y < From.Height ? Packed.Data[From.Offset + From.SlicePitch * Slice + From.RowPitch * Y + Byte] : uint8(0xCD));
+                }
+            }
+        }
+
+        TArray64<uint8> PackedBytes;
+        TEST_EXPECT(DDS::Write(Packed, PackedBytes, Error) && DDS::Write(Padded, Bytes, Error) && Bytes == PackedBytes);
+
+        // Its last slice's last row may end where its pixels do
+        Padded.Data.Resize(Padded.Data.Size() - (Padded.Surfaces[1].RowPitch + 5));
+        TEST_EXPECT(DDS::Write(Padded, Bytes, Error) && Bytes == PackedBytes);
+        Padded.Data.Resize(Padded.Data.Size() - 1);
+        TEST_EXPECT(WriteError(Padded, EDDSHeader::DX10, TEXT("whole within its data")));
+
+        const auto Changed = [&Packed](auto Change)
+        {
+            FDDSFile File = Packed;
+            Change(File);
+            return File;
+        };
+
+        TEST_EXPECT(WriteError(Changed([](FDDSFile& File) { File.Format = 103; }), EDDSHeader::DX10, TEXT("NV12")));
+        TEST_EXPECT(WriteError(Changed([](FDDSFile& File) { File.Format = 250; }), EDDSHeader::DX10, TEXT("250")));
+        TEST_EXPECT(WriteError(Changed([](FDDSFile& File) { File.Format = 0; }), EDDSHeader::DX10, TEXT("8, 16, 24 or 32 bits")));
+        TEST_EXPECT(WriteError(Changed([](FDDSFile& File) { File.Width = 0; }), EDDSHeader::DX10, TEXT("0 x 3 x 2")));
+        TEST_EXPECT(WriteError(Changed([](FDDSFile& File) { File.NumMips = 4; }), EDDSHeader::DX10, TEXT("4 mips, 1 items isn't a texture")));
+        TEST_EXPECT(WriteError(Changed([](FDDSFile& File) { File.ArraySize = 2; }), EDDSHeader::DX10, TEXT("2 items")));
+        TEST_EXPECT(WriteError(Changed([](FDDSFile& File) { File.Dimension = EDDSDimension::Texture2D; }), EDDSHeader::DX10, TEXT("isn't a texture")));
+        TEST_EXPECT(WriteError(Changed([](FDDSFile& File) { File.Dimension = EDDSDimension::Texture1D; }), EDDSHeader::DX10, TEXT("isn't a texture")));
+        TEST_EXPECT(WriteError(Changed([](FDDSFile& File) { File.Surfaces.Pop(); }), EDDSHeader::DX10, TEXT("its 1 surfaces")));
+        TEST_EXPECT(WriteError(Changed([](FDDSFile& File) { File.Surfaces[0].RowPitch = 9; }), EDDSHeader::DX10, TEXT("whole within")));
+        TEST_EXPECT(WriteError(Changed([](FDDSFile& File) { File.Surfaces[1].Width = 3; }), EDDSHeader::DX10, TEXT("whole within")));
+
+        FDDSFile Tall = MakeNoiseFile(28, EDDSDimension::Texture2D, 4, 3, 1, 1);
+        Tall.Dimension = EDDSDimension::Texture1D;
+        TEST_EXPECT(WriteError(Tall, EDDSHeader::DX10, TEXT("4 x 3 x 1 with 1 mips, 1 items isn't a texture")));
+
+        FDDSFile Masked;
+        Masked.Width     = 2;
+        Masked.Height    = 2;
+        Masked.ArraySize = 2;
+        Masked.Masks     = { EDDSMaskKind::Luminance, 8, { 0xFF, 0, 0, 0 } };
+        TEST_EXPECT(DDS::LayOutSurfaces(Masked, Error) && Masked.Data.Size() == 8 && WriteError(Masked, EDDSHeader::DX10, TEXT("legacy 8-bit luminance")));
+        Masked.ArraySize  = 1;
+        Masked.AlphaMode  = EDDSAlphaMode::Premultiplied;
+        TEST_EXPECT(DDS::LayOutSurfaces(Masked, Error) && WriteError(Masked, EDDSHeader::LegacyWherePossible, TEXT("have an alpha mode")));
+        Masked.AlphaMode  = EDDSAlphaMode::Unknown;
+        Masked.Masks.Kind = EDDSMaskKind::Palette;
+        TEST_EXPECT(!DDS::LayOutSurfaces(Masked, Error) && Error.Contains(TEXT("256 entries, not 0")) && Masked.Surfaces.IsEmpty());
     }
 
     TEST_END();

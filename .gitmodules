@@ -1,6 +1,3 @@
-[submodule "ThirdParty/tinyddsloader"]
-	path = ThirdParty/tinyddsloader
-	url = https://github.com/Mumsfilibaba/tinyddsloader
 [submodule "ThirdParty/ImGui/imgui"]
 	path = ThirdParty/ImGui/imgui
 	url = https://github.com/Mumsfilibaba/imgui

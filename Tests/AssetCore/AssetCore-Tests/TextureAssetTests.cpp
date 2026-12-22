@@ -15,6 +15,7 @@
 #include <Core/Platform/PlatformFile.h>
 #include <Core/Platform/PlatformThreadMisc.h>
 #include <Core/Threading/ScopedLock.h>
+#include <SourceFormats/DDS.h>
 #include <SourceFormats/GIF.h>
 #include <SourceFormats/JPEG.h>
 #include <SourceFormats/PNG.h>
@@ -2706,31 +2707,20 @@ bool TextureLarge_Test()
     File::DeleteDirectoryTree(Root);
     TEST_EXPECT(File::CreateDirectoryTree(Root));
 
-    TEST_SECTION(TEXT("A 16384 by 16384 RGBA32F OpenEXR of 4 GB imports with its mips: the file read, 4 GB of floats decoded, a payload past 2 GB written as an asset and read back (3.20f)"));
+    // Bands of values a half float holds exactly, 128 texels wide and 2048 tall, so each mip's texels can be worked out
+    const auto GetValue = [](int32 X, int32 Y, int32 Channel)
     {
-        // Bands of values a half float holds exactly, 128 texels wide and 2048 tall, so each mip's texels can be worked out
-        const auto GetValue = [](int32 X, int32 Y, int32 Channel)
+        switch (Channel)
         {
-            switch (Channel)
-            {
-                case 0:  return 0.5 + 0.25 * ((X / 128) % 7);
-                case 1:  return 0.25 + 0.5 * ((Y / 2048) % 5);
-                case 2:  return 1.5;
-                default: return 1.0;
-            }
-        };
+            case 0:  return 0.5 + 0.25 * ((X / 128) % 7);
+            case 1:  return 0.25 + 0.5 * ((Y / 2048) % 5);
+            case 2:  return 1.5;
+            default: return 1.0;
+        }
+    };
 
-        const FString Source = Root + TEXT("/Big.exr");
-        TEST_EXPECT(WriteFloatEXR(Source, 16384, 16384, GetValue));
-
-        TArray<FTextureBuildJob> Jobs;
-        Jobs.Emplace().SourcePath = Source;
-        FTextureAssetFactory Factory;
-        FTextureAssetData    Texture;
-        FString              Error;
-        TEST_EXPECT(Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, Texture, Error));
-        TEST_EXPECT(Jobs[0].Data.Size() > (int64(5) << 29) && Texture.Format == ETextureFormat::R16G16B16A16_Float && Texture.Mips.Size() == 15);
-
+    const auto MatchesValues = [&GetValue](const FTextureAssetData& Texture)
+    {
         bool bTexels = Texture.Mips.Size() == 15 && Texture.Mips[0].Width == 16384 && Texture.Mips[0].Data.Size() == (int64(1) << 31);
         for (int32 Mip = 0; bTexels && Mip < 8; ++Mip)
         {
@@ -2749,7 +2739,23 @@ bool TextureLarge_Test()
             }
         }
 
-        TEST_EXPECT(bTexels);
+        return bTexels;
+    };
+
+    TEST_SECTION(TEXT("A 16384 by 16384 RGBA32F OpenEXR of 4 GB imports with its mips: the file read, 4 GB of floats decoded, a payload past 2 GB written as an asset and read back (3.20f)"));
+    {
+        const FString Source = Root + TEXT("/Big.exr");
+        TEST_EXPECT(WriteFloatEXR(Source, 16384, 16384, GetValue));
+
+        TArray<FTextureBuildJob> Jobs;
+        Jobs.Emplace().SourcePath = Source;
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        FString              Error;
+        TEST_EXPECT(Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, Texture, Error));
+        TEST_EXPECT(Jobs[0].Data.Size() > (int64(5) << 29) && Texture.Format == ETextureFormat::R16G16B16A16_Float && Texture.Mips.Size() == 15);
+
+        TEST_EXPECT(MatchesValues(Texture));
 
         const uint32 PayloadCRC = CRC32::GenerateParallel(Jobs[0].Data.Data(), static_cast<uint64>(Jobs[0].Data.Size()));
         const int64  Size       = Jobs[0].Data.Size();
@@ -2763,6 +2769,48 @@ bool TextureLarge_Test()
         TArray64<uint8>  Read;
         TEST_EXPECT(Reader.Open(Root + TEXT("/Big.dxrasset"), Error) && Reader.ReadChunk(AssetChunk::Data, Read, Error));
         TEST_EXPECT(Read.Size() == Size && CRC32::GenerateParallel(Read.Data(), static_cast<uint64>(Read.Size())) == PayloadCRC);
+    }
+
+    TEST_SECTION(TEXT("A 16384 by 16384 RGBA16F DDS with its mips, 2.7 GB, is written and imports with the mips it holds (3.28b)"));
+    {
+        FDDSFile File;
+        FString  Error;
+        File.Width   = 16384;
+        File.Height  = 16384;
+        File.NumMips = 15;
+        File.Format  = 10;
+        TEST_EXPECT(DDS::LayOutSurfaces(File, Error) && File.Surfaces.Size() == 15 && File.Data.Size() > (int64(5) << 29));
+
+        for (int32 Mip = 0; Mip < File.Surfaces.Size(); ++Mip)
+        {
+            // Rows repeat within a band, so each is made once and copied
+            const FDDSSurface& Surface = File.Surfaces[Mip];
+            TArray<uint16>     Row;
+            Row.Resize(Surface.Width * 4);
+            for (int32 Y = 0; Y < Surface.Height; ++Y)
+            {
+                if (Y == 0 || ((Y << Mip) / 2048) != (((Y - 1) << Mip) / 2048))
+                {
+                    for (int32 Index = 0; Index < Row.Size(); ++Index)
+                    {
+                        Row[Index] = FFloat16(static_cast<float>(GetValue((Index / 4) << Mip, Y << Mip, Index % 4))).Encoded;
+                    }
+                }
+
+                Memory::Memcpy(File.Data.Data() + Surface.Offset + Y * Surface.RowPitch, Row.Data(), static_cast<uint64>(Surface.RowPitch));
+            }
+        }
+
+        const FString Source = Root + TEXT("/Big.dds");
+        TEST_EXPECT(DDS::WriteFile(Source, File, Error));
+        File = FDDSFile();
+
+        TArray<FTextureBuildJob> Jobs;
+        Jobs.Emplace().SourcePath = Source;
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        TEST_EXPECT(Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, Texture, Error));
+        TEST_EXPECT(Texture.Format == ETextureFormat::R16G16B16A16_Float && MatchesValues(Texture));
     }
 
     TEST_SECTION(TEXT("Textures of 85 MB are encoded no more than three at once, 256 MB of pixels (3.27d)"));

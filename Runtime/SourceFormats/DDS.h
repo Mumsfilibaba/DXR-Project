@@ -18,6 +18,16 @@ enum class EDDSAlphaMode : uint8
     Custom        = 4,
 };
 
+// The header a file with a DXGI format is written with; a legacy layout, which has none, always has the legacy one
+enum class EDDSHeader : uint8
+{
+    /** @brief The DX10 header, which says everything about any format */
+    DX10 = 0,
+
+    /** @brief The legacy header, which older programs read too, for what it can say and the DX10 one for the rest */
+    LegacyWherePossible = 1,
+};
+
 // How a legacy header without a DXGI format lays out a pixel: its size and the bits each channel takes
 enum class EDDSMaskKind : uint8
 {
@@ -108,6 +118,22 @@ struct SOURCEFORMATS_API DDS
      * OutError, as are cube maps without all six faces
      */
     static bool Read(const uint8* Data, uint64 Size, FDDSFile& OutFile, FString& OutError);
+
+    /**
+     * @brief Write a DDS file that Read reads back as the same file: any DXGI format it reads, and a legacy layout with its masks, FourCC or
+     * palette. A row of the source may be longer than the pixels in it. NVIDIA's normal map mark goes in a legacy header alone
+     * @param OutBytes Receives the file, replacing what it held
+     */
+    static bool Write(const FDDSFile& File, TArray64<uint8>& OutBytes, FString& OutError, EDDSHeader Header = EDDSHeader::DX10);
+
+    /** @brief Write a DDS to a file, creating the directories its path names */
+    static bool WriteFile(const FString& Filename, const FDDSFile& File, FString& OutError, EDDSHeader Header = EDDSHeader::DX10);
+
+    /**
+     * @brief Lay out a file to be written, whose format, dimension and sizes are set: Surfaces as the file stores them, and Data of the size
+     * they take, for the caller to fill
+     */
+    static bool LayOutSurfaces(FDDSFile& File, FString& OutError);
 
     /** @return Returns the surface of a layer, an array item or a cube face counted across the array, and a mip */
     NODISCARD static int32 GetSurfaceIndex(const FDDSFile& File, int32 Layer, int32 Mip);

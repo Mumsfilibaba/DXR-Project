@@ -1,3 +1,4 @@
+#include "Core/Filesystem/File.h"
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
@@ -19,6 +20,10 @@ static constexpr uint32 DX10HeaderSize     = 20;
 static constexpr uint32 PaletteEntries     = 256;
 static constexpr int32  MaxSide            = 65536;
 static constexpr int32  MaxArraySize       = 65536;
+static constexpr uint32 HeaderFlagTexture  = 0x00001007;
+static constexpr uint32 HeaderFlagPitch    = 0x00000008;
+static constexpr uint32 HeaderFlagMips     = 0x00020000;
+static constexpr uint32 HeaderFlagLinear   = 0x00080000;
 static constexpr uint32 HeaderFlagDepth    = 0x00800000;
 static constexpr uint32 PixelAlphaPixels   = 0x00000001;
 static constexpr uint32 PixelAlpha         = 0x00000002;
@@ -31,8 +36,12 @@ static constexpr uint32 PixelBumpDuDv      = 0x00080000;
 static constexpr uint32 PixelNVTTFlags     = 0xC0000000;
 static constexpr uint32 PixelNVTTSRGB      = 0x40000000;
 static constexpr uint32 PixelNVTTNormal    = 0x80000000;
+static constexpr uint32 CapsComplex        = 0x00000008;
+static constexpr uint32 CapsTexture        = 0x00001000;
+static constexpr uint32 CapsMips           = 0x00400000;
 static constexpr uint32 Caps2Cube          = 0x00000200;
 static constexpr uint32 Caps2AllFaces      = 0x0000FC00;
+static constexpr uint32 Caps2Volume        = 0x00200000;
 static constexpr uint32 MiscTextureCube    = 0x4;
 static constexpr uint32 AlphaModeMask      = 0x7;
 static constexpr int32  NumCubeFaces       = 6;
@@ -267,6 +276,30 @@ static constexpr FDDSFourCC FourCCFormats[] =
     { 36, 11 }, { 110, 13 }, { 111, 54 }, { 112, 34 }, { 113, 10 }, { 114, 41 }, { 115, 16 }, { 116, 2 },
 };
 
+// The DXGI formats a legacy header can say so that they read back as the same: with a FourCC, or a mask layout
+struct FDDSLegacyFormat
+{
+    uint32    Format = 0;
+    uint32    FourCC = 0;
+    FDDSMasks Masks;
+};
+
+static constexpr FDDSLegacyFormat LegacyFormats[] =
+{
+    { 71, MakeFourCC('D', 'X', 'T', '1') }, { 74, MakeFourCC('D', 'X', 'T', '3') }, { 77, MakeFourCC('D', 'X', 'T', '5') },
+    { 80, MakeFourCC('A', 'T', 'I', '1') }, { 81, MakeFourCC('B', 'C', '4', 'S') }, { 83, MakeFourCC('A', 'T', 'I', '2') }, { 84, MakeFourCC('B', 'C', '5', 'S') },
+    { 68, MakeFourCC('R', 'G', 'B', 'G') }, { 69, MakeFourCC('G', 'R', 'G', 'B') },
+    { 11, 36 }, { 13, 110 }, { 54, 111 }, { 34, 112 }, { 10, 113 }, { 41, 114 }, { 16, 115 }, { 2, 116 },
+    { 28, 0, { EDDSMaskKind::RGB, 32, { 0x000000FF, 0x0000FF00, 0x00FF0000, 0xFF000000 } } },
+    { 87, 0, { EDDSMaskKind::RGB, 32, { 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000 } } },
+    { 88, 0, { EDDSMaskKind::RGB, 32, { 0x00FF0000, 0x0000FF00, 0x000000FF, 0x00000000 } } },
+    { 35, 0, { EDDSMaskKind::RGB, 32, { 0x0000FFFF, 0xFFFF0000, 0x00000000, 0x00000000 } } },
+    { 85, 0, { EDDSMaskKind::RGB, 16, { 0x0000F800, 0x000007E0, 0x0000001F, 0x00000000 } } },
+    { 86, 0, { EDDSMaskKind::RGB, 16, { 0x00007C00, 0x000003E0, 0x0000001F, 0x00008000 } } },
+    { 115, 0, { EDDSMaskKind::RGB, 16, { 0x00000F00, 0x000000F0, 0x0000000F, 0x0000F000 } } },
+    { 65, 0, { EDDSMaskKind::Alpha, 8, { 0x00000000, 0x00000000, 0x00000000, 0x000000FF } } },
+};
+
 // The two layouts of 10:10:10:2 a legacy header can name, which DirectXTex reads with red and blue the other way round, as D3DX wrote
 // them reversed
 static constexpr uint32 Masks1010102[2][4] =
@@ -347,6 +380,42 @@ static void GetPitch(const FDDSFile& File, const FDDSFormatInfo* Info, int32 Wid
             OutRowPitch = (int64(Width) * Info->Size + 7) / 8;
             return;
     }
+}
+
+// The file's layers, six for each cube
+static int64 CountLayers(const FDDSFile& File)
+{
+    return int64(File.ArraySize) * (File.bCube ? NumCubeFaces : 1);
+}
+
+// Each layer's mips in turn, each mip's depth slices together. False once a surface ends past MaxBytes, with where it ends in OutSize
+static bool AddSurfaces(FDDSFile& File, uint64 MaxBytes, uint64& OutSize)
+{
+    const FDDSFormatInfo* Info      = File.Format != 0 ? FindFormatInfo(File.Format) : nullptr;
+    const int64           NumLayers = CountLayers(File);
+    OutSize = 0;
+    for (int64 Layer = 0; Layer < NumLayers; ++Layer)
+    {
+        for (int32 Mip = 0; Mip < File.NumMips; ++Mip)
+        {
+            FDDSSurface& Surface = File.Surfaces.Emplace();
+            Surface.Width  = Math::Max(1, File.Width >> Mip);
+            Surface.Height = Math::Max(1, File.Height >> Mip);
+            Surface.Depth  = Math::Max(1, File.Depth >> Mip);
+
+            int32 NumRows = 0;
+            GetPitch(File, Info, Surface.Width, Surface.Height, Surface.RowPitch, NumRows);
+            Surface.SlicePitch = Surface.RowPitch * NumRows;
+            Surface.Offset     = static_cast<int64>(OutSize);
+            OutSize += static_cast<uint64>(Surface.SlicePitch) * static_cast<uint64>(Surface.Depth);
+            if (OutSize > MaxBytes)
+            {
+                return false;
+            }
+        }
+    }
+
+    return true;
 }
 
 // A legacy pixel format: a FourCC's DXGI format, or the masks of an RGB, luminance, alpha, bump or palette layout
@@ -535,7 +604,6 @@ bool DDS::Read(const uint8* Data, uint64 Size, FDDSFile& OutFile, FString& OutEr
         return false;
     }
 
-    int64 NumLayers = 1;
     if ((PixelFlags & PixelFourCC) != 0 && FourCC == MakeFourCC('D', 'X', '1', '0'))
     {
         const uint32 Format    = Reader.ReadUInt32();
@@ -593,8 +661,6 @@ bool DDS::Read(const uint8* Data, uint64 Size, FDDSFile& OutFile, FString& OutEr
                 OutError = FString::Printf(TEXT("its resource dimension %u isn't one DDS files hold"), Dimension);
                 return false;
         }
-
-        NumLayers = int64(OutFile.ArraySize) * (OutFile.bCube ? NumCubeFaces : 1);
     }
     else
     {
@@ -618,7 +684,6 @@ bool DDS::Read(const uint8* Data, uint64 Size, FDDSFile& OutFile, FString& OutEr
             }
 
             OutFile.bCube = true;
-            NumLayers     = NumCubeFaces;
         }
 
         if (OutFile.Format != 0 && FindFormatInfo(OutFile.Format))
@@ -652,46 +717,22 @@ bool DDS::Read(const uint8* Data, uint64 Size, FDDSFile& OutFile, FString& OutEr
     // A count of 0 is one mip, and one beyond the whole chain is cut to it, as files with a miscounted chain exist
     OutFile.NumMips = static_cast<int32>(Math::Clamp<int64>(Mips, 1, CountMips(OutFile.Width, OutFile.Height, OutFile.Depth)));
 
-    // Each layer's mips in turn, each mip's depth slices together
-    const FDDSFormatInfo* Info      = OutFile.Format != 0 ? FindFormatInfo(OutFile.Format) : nullptr;
-    const uint64          DataStart = Reader.Tell();
-    const uint64          Available = Size - DataStart;
-    int64                 Offset    = 0;
-    for (int64 Layer = 0; Layer < NumLayers; ++Layer)
+    const uint64 DataStart = Reader.Tell();
+    const uint64 Available = Size - DataStart;
+    uint64       DataSize  = 0;
+    if (!AddSurfaces(OutFile, Available, DataSize))
     {
-        for (int32 Mip = 0; Mip < OutFile.NumMips; ++Mip)
-        {
-            FDDSSurface& Surface = OutFile.Surfaces.Emplace();
-            Surface.Width  = Math::Max(1, OutFile.Width >> Mip);
-            Surface.Height = Math::Max(1, OutFile.Height >> Mip);
-            Surface.Depth  = Math::Max(1, OutFile.Depth >> Mip);
-
-            int32 NumRows = 0;
-            GetPitch(OutFile, Info, Surface.Width, Surface.Height, Surface.RowPitch, NumRows);
-            Surface.SlicePitch = Surface.RowPitch * NumRows;
-            Surface.Offset     = Offset;
-            Offset += Surface.SlicePitch * Surface.Depth;
-            if (uint64(Offset) > Available)
-            {
-                OutError = FString::Printf(TEXT("it ends before its surfaces do, %llu bytes short"), uint64(Offset) - Available);
-                return false;
-            }
-
-            if (Offset > int64(TNumericLimits<int32>::Max()))
-            {
-                OutError = FString(TEXT("its surfaces hold more than 2 GB, which a texture can't"));
-                return false;
-            }
-        }
+        OutError = FString::Printf(TEXT("it ends before its surfaces do, %llu bytes short"), DataSize - Available);
+        return false;
     }
 
-    OutFile.Data.Reset(Data + DataStart, static_cast<int32>(Offset));
+    OutFile.Data.Reset(Data + DataStart, static_cast<int64>(DataSize));
     return true;
 }
 
 int32 DDS::GetNumLayers(const FDDSFile& File)
 {
-    return File.ArraySize * (File.bCube ? NumCubeFaces : 1);
+    return static_cast<int32>(CountLayers(File));
 }
 
 int32 DDS::GetSurfaceIndex(const FDDSFile& File, int32 Layer, int32 Mip)
@@ -982,7 +1023,7 @@ void DDS::DecodeSurface(const FDDSFile& File, int32 SurfaceIndex, TArray64<float
 {
     const FDDSSurface&    Surface = File.Surfaces[SurfaceIndex];
     const FDDSFormatInfo* Info    = File.Format != 0 ? FindFormatInfo(File.Format) : nullptr;
-    OutColors.Reset(Surface.Width * Surface.Height * Surface.Depth * 4, 0.0f);
+    OutColors.Reset(int64(Surface.Width) * Surface.Height * Surface.Depth * 4, 0.0f);
 
     for (int32 Slice = 0; Slice < Surface.Depth; ++Slice)
     {
@@ -1017,6 +1058,296 @@ void DDS::DecodeSurface(const FDDSFile& File, int32 SurfaceIndex, TArray64<float
             }
         }
     }
+}
+
+// Whether a file's format and sizes are ones a DDS can say
+static bool CanBeWritten(const FDDSFile& File, FString& OutError)
+{
+    if (File.Format != 0 && !FindFormatInfo(File.Format))
+    {
+        const CHAR_T* Refused = FindRefusedName(File.Format);
+        OutError = Refused ? FString::Printf(TEXT("DXGI format %s isn't one written"), Refused) : FString::Printf(TEXT("DXGI format %u isn't one DDS files hold"), File.Format);
+        return false;
+    }
+
+    const uint32 BitCount = File.Masks.BitCount;
+    if (File.Format == 0 && BitCount != 8 && BitCount != 16 && BitCount != 24 && BitCount != 32)
+    {
+        OutError = FString::Printf(TEXT("a file without a DXGI format needs a legacy layout of 8, 16, 24 or 32 bits, not %u"), BitCount);
+        return false;
+    }
+
+    if (File.Format == 0 && File.Masks.Kind == EDDSMaskKind::Palette && File.Palette.Size() != static_cast<int32>(PaletteEntries))
+    {
+        OutError = FString::Printf(TEXT("a legacy palette has 256 entries, not %d"), File.Palette.Size());
+        return false;
+    }
+
+    const bool bDimension = File.Dimension == EDDSDimension::Texture1D ? File.Height == 1 && File.Depth == 1 && !File.bCube :
+                            File.Dimension == EDDSDimension::Texture2D ? File.Depth == 1 :
+                                                                         File.ArraySize == 1 && !File.bCube;
+
+    const bool bSides = File.Width >= 1 && File.Height >= 1 && File.Depth >= 1 && File.Width <= MaxSide && File.Height <= MaxSide && File.Depth <= MaxSide;
+    if (!bDimension || !bSides || File.ArraySize < 1 || File.ArraySize > MaxArraySize || File.NumMips < 1 || File.NumMips > CountMips(File.Width, File.Height, File.Depth))
+    {
+        OutError = FString::Printf(TEXT("%d x %d x %d with %d mips, %d items%s isn't a texture a DDS can hold"), File.Width, File.Height, File.Depth, File.NumMips, File.ArraySize,
+            File.bCube ? TEXT(", of cubes,") : TEXT(""));
+        return false;
+    }
+
+    return true;
+}
+
+bool DDS::LayOutSurfaces(FDDSFile& File, FString& OutError)
+{
+    File.Surfaces.Clear();
+    if (!CanBeWritten(File, OutError))
+    {
+        return false;
+    }
+
+    uint64 DataSize = 0;
+    AddSurfaces(File, TNumericLimits<uint64>::Max(), DataSize);
+    File.Data.ResizeUninitialized(static_cast<int64>(DataSize));
+    return true;
+}
+
+// The _SRGB format of a UNORM one, 0 for one without
+static uint32 GetSRGBFormat(uint32 Format)
+{
+    switch (Format)
+    {
+        case 28: return 29;
+        case 71: return 72;
+        case 74: return 75;
+        case 77: return 78;
+        case 87: return 91;
+        case 88: return 93;
+        case 98: return 99;
+        default: return 0;
+    }
+}
+
+static void AppendUInt32(TArray64<uint8>& Bytes, uint32 Value)
+{
+    Bytes.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
+}
+
+// The legacy header's pixel format for a file, or false when only a DX10 header can say what it is
+static bool GetLegacyFormat(const FDDSFile& File, uint32& OutFourCC, FDDSMasks& OutMasks)
+{
+    // An array, a 1D texture, and an alpha mode other than the premultiplied one DXT2 and DXT4 stand for
+    const bool bPremultiplied = File.AlphaMode == EDDSAlphaMode::Premultiplied;
+    if (File.ArraySize > 1 || File.Dimension == EDDSDimension::Texture1D || (File.AlphaMode != EDDSAlphaMode::Unknown && !bPremultiplied))
+    {
+        return false;
+    }
+
+    OutFourCC = 0;
+    if (File.Format == 0)
+    {
+        OutMasks = File.Masks;
+        return !bPremultiplied;
+    }
+
+    // The FourCC it was read with, such as a swizzled DXT5's, says more than its format does
+    for (const FDDSFourCC& Entry : FourCCFormats)
+    {
+        if (Entry.Format == File.Format && Entry.bPremultiplied == bPremultiplied && (File.FourCC != 0 ? Entry.FourCC == File.FourCC : bPremultiplied))
+        {
+            OutFourCC = Entry.FourCC;
+            return true;
+        }
+    }
+
+    for (const FDDSLegacyFormat& Entry : LegacyFormats)
+    {
+        if (Entry.Format == File.Format && !bPremultiplied)
+        {
+            OutFourCC = Entry.FourCC;
+            OutMasks  = Entry.Masks;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static void AppendLegacyFormat(TArray64<uint8>& Bytes, uint32 FourCC, const FDDSMasks& Layout, uint32 NVTTFlags)
+{
+    uint32 Masks[4];
+    Memory::Memcpy(Masks, Layout.Masks, sizeof(Masks));
+    uint32 Flags = FourCC != 0 ? PixelFourCC : 0;
+    if (FourCC == 0)
+    {
+        const uint32 AlphaFlag = Masks[3] != 0 ? PixelAlphaPixels : 0;
+        switch (Layout.Kind)
+        {
+            case EDDSMaskKind::RGB:           Flags = PixelRGB | AlphaFlag; break;
+            case EDDSMaskKind::Luminance:     Flags = PixelLuminance | AlphaFlag; break;
+            case EDDSMaskKind::Alpha:         Flags = PixelAlpha; break;
+            case EDDSMaskKind::BumpDuDv:      Flags = PixelBumpDuDv | AlphaFlag; break;
+            case EDDSMaskKind::BumpLuminance: Flags = PixelBumpLuminance; break;
+            case EDDSMaskKind::Palette:       Flags = PixelPalette8 | AlphaFlag; Masks[0] = 0; break;
+        }
+
+        // 10:10:10:2 is read with red and blue the other way round, as D3DX wrote it
+        for (const uint32 (&Swapped)[4] : Masks1010102)
+        {
+            if (Layout.Kind == EDDSMaskKind::RGB && Memory::Memcmp(Layout.Masks, Swapped, sizeof(Masks)) == 0)
+            {
+                Masks[0] = Swapped[2];
+                Masks[2] = Swapped[0];
+            }
+        }
+    }
+
+    AppendUInt32(Bytes, PixelFormatSize);
+    AppendUInt32(Bytes, Flags | NVTTFlags);
+    AppendUInt32(Bytes, FourCC);
+    AppendUInt32(Bytes, FourCC != 0 ? 0 : Layout.BitCount);
+    for (const uint32 Mask : Masks)
+    {
+        AppendUInt32(Bytes, FourCC != 0 ? 0 : Mask);
+    }
+}
+
+bool DDS::Write(const FDDSFile& File, TArray64<uint8>& OutBytes, FString& OutError, EDDSHeader Header)
+{
+    TRACE_SCOPE(TEXT("DDS: write"));
+    OutBytes.Clear();
+    if (!CanBeWritten(File, OutError))
+    {
+        return false;
+    }
+
+    uint32     FourCC  = 0;
+    FDDSMasks  Masks;
+    const bool bLegacy = (File.Format == 0 || Header == EDDSHeader::LegacyWherePossible) && GetLegacyFormat(File, FourCC, Masks);
+    if (File.Format == 0 && !bLegacy)
+    {
+        OutError = FString::Printf(TEXT("a %s layout can't be an array, 1D or have an alpha mode, as only its legacy header describes it"), *GetFormatName(File));
+        return false;
+    }
+
+    // A legacy file NVIDIA's tools marked as sRGB has a DXGI format that doesn't say so
+    uint32 Format = File.Format;
+    if (!bLegacy && File.bSRGB && !FindFormatInfo(Format)->bSRGB)
+    {
+        Format = GetSRGBFormat(Format);
+        if (Format == 0)
+        {
+            OutError = FString::Printf(TEXT("%s has no sRGB format for its colours, which a DX10 header needs"), *GetFormatName(File));
+            return false;
+        }
+    }
+
+    // The surfaces as the file packs them, against the ones the caller has
+    FDDSFile Packed;
+    Packed.Width     = File.Width;
+    Packed.Height    = File.Height;
+    Packed.Depth     = File.Depth;
+    Packed.NumMips   = File.NumMips;
+    Packed.ArraySize = File.ArraySize;
+    Packed.bCube     = File.bCube;
+    Packed.Format    = File.Format;
+    Packed.Masks     = File.Masks;
+    uint64 DataSize  = 0;
+    AddSurfaces(Packed, TNumericLimits<uint64>::Max(), DataSize);
+    bool bSurfaces = Packed.Surfaces.Size() == File.Surfaces.Size();
+    for (int32 Index = 0; bSurfaces && Index < Packed.Surfaces.Size(); ++Index)
+    {
+        const FDDSSurface& Target  = Packed.Surfaces[Index];
+        const FDDSSurface& Surface = File.Surfaces[Index];
+        const int64        NumRows = Target.SlicePitch / Target.RowPitch;
+        bSurfaces = Surface.Width == Target.Width && Surface.Height == Target.Height && Surface.Depth == Target.Depth && Surface.RowPitch >= Target.RowPitch &&
+            Surface.SlicePitch >= Surface.RowPitch * (NumRows - 1) + Target.RowPitch && Surface.Offset >= 0 &&
+            Surface.Offset + Surface.SlicePitch * (Surface.Depth - 1) + Surface.RowPitch * (NumRows - 1) + Target.RowPitch <= File.Data.Size();
+    }
+
+    if (!bSurfaces)
+    {
+        OutError = FString::Printf(TEXT("its %d surfaces aren't its %lld layers of %d mips, each whole within its data"), File.Surfaces.Size(), CountLayers(File), File.NumMips);
+        return false;
+    }
+
+    // The header, whose pitch is a row's of the largest mip, or that whole mip's size for blocks
+    const FDDSSurface& Largest = Packed.Surfaces[0];
+    const bool         bBlocks = IsBlockCompressed(File.Format);
+    const bool         bVolume = File.Dimension == EDDSDimension::Texture3D;
+    const bool         bMips   = File.NumMips > 1;
+    OutBytes.Reserve(static_cast<int64>(DataSize + HeaderSize + DX10HeaderSize + sizeof(uint32) * (1 + PaletteEntries)));
+    AppendUInt32(OutBytes, DDSMagic);
+    AppendUInt32(OutBytes, HeaderSize);
+    AppendUInt32(OutBytes, HeaderFlagTexture | (bBlocks ? HeaderFlagLinear : HeaderFlagPitch) | (bMips ? HeaderFlagMips : 0) | (bVolume ? HeaderFlagDepth : 0));
+    AppendUInt32(OutBytes, static_cast<uint32>(File.Height));
+    AppendUInt32(OutBytes, static_cast<uint32>(File.Width));
+    AppendUInt32(OutBytes, static_cast<uint32>(bBlocks ? Largest.SlicePitch : Largest.RowPitch));
+    AppendUInt32(OutBytes, static_cast<uint32>(File.Depth));
+    AppendUInt32(OutBytes, static_cast<uint32>(File.NumMips));
+
+    // Eleven reserved numbers, the tenth of which marks NVIDIA's flags in a legacy pixel format
+    const uint32 NVTTFlags = bLegacy ? (File.bSRGB ? PixelNVTTSRGB : 0) | (File.bNormalMap ? PixelNVTTNormal : 0) : 0;
+    for (int32 Index = 0; Index < 11; ++Index)
+    {
+        AppendUInt32(OutBytes, Index == 9 && NVTTFlags != 0 ? MakeFourCC('N', 'V', 'T', 'T') : 0);
+    }
+
+    AppendLegacyFormat(OutBytes, bLegacy ? FourCC : MakeFourCC('D', 'X', '1', '0'), Masks, NVTTFlags);
+    AppendUInt32(OutBytes, CapsTexture | (bMips ? CapsMips : 0) | (bMips || bVolume || CountLayers(File) > 1 ? CapsComplex : 0));
+    AppendUInt32(OutBytes, bVolume ? Caps2Volume : File.bCube ? Caps2Cube | Caps2AllFaces : 0);
+    AppendUInt32(OutBytes, 0);
+    AppendUInt32(OutBytes, 0);
+    AppendUInt32(OutBytes, 0);
+    if (!bLegacy)
+    {
+        AppendUInt32(OutBytes, Format);
+        AppendUInt32(OutBytes, static_cast<uint32>(File.Dimension));
+        AppendUInt32(OutBytes, File.bCube ? MiscTextureCube : 0);
+        AppendUInt32(OutBytes, static_cast<uint32>(File.ArraySize));
+        AppendUInt32(OutBytes, static_cast<uint32>(File.AlphaMode));
+    }
+    else if (File.Format == 0 && File.Masks.Kind == EDDSMaskKind::Palette)
+    {
+        for (const uint32 Entry : File.Palette)
+        {
+            AppendUInt32(OutBytes, Entry);
+        }
+    }
+
+    for (int32 Index = 0; Index < Packed.Surfaces.Size(); ++Index)
+    {
+        const FDDSSurface& Target  = Packed.Surfaces[Index];
+        const FDDSSurface& Surface = File.Surfaces[Index];
+        const int64        NumRows = Target.SlicePitch / Target.RowPitch;
+        for (int32 Slice = 0; Slice < Target.Depth; ++Slice)
+        {
+            const uint8* Rows = File.Data.Data() + Surface.Offset + Surface.SlicePitch * Slice;
+            for (int64 Row = 0; Row < NumRows; ++Row)
+            {
+                OutBytes.Append(Rows + Surface.RowPitch * Row, Target.RowPitch);
+            }
+        }
+    }
+
+    return true;
+}
+
+bool DDS::WriteFile(const FString& Filename, const FDDSFile& File, FString& OutError, EDDSHeader Header)
+{
+    TArray64<uint8> Bytes;
+    if (!Write(File, Bytes, OutError, Header))
+    {
+        return false;
+    }
+
+    if (!File::WriteFile(Filename, Bytes.Data(), Bytes.Size()))
+    {
+        OutError = FString(TEXT("the file couldn't be written"));
+        return false;
+    }
+
+    return true;
 }
 
 FString DDS::GetFormatName(const FDDSFile& File)

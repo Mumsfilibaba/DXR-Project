@@ -14,39 +14,37 @@
 #include <Core/Tasks/TaskGraph.h>
 #include <Core/Templates/CString.h>
 #include <Core/Threading/ThreadManager.h>
-
-DISABLE_HIDES_PREVIOUS_LOCAL_DEFINITION_WARNING
-
-#define TINYDDSLOADER_IMPLEMENTATION
-#include <tinyddsloader.h>
-
-ENABLE_HIDES_PREVIOUS_LOCAL_DEFINITION_WARNING
+#include <SourceFormats/DDS.h>
 
 #include <Core/Memory/NewOperators.h>
 IMPLEMENT_NEW_AND_DELETE_OPERATORS();
 
-using tinyddsloader::DDSFile;
+// The DXGI formats of 8 and 16-bit noise in one and two channels
+static constexpr uint32 FormatR16G16UNorm = 35;
+static constexpr uint32 FormatR8G8UNorm   = 49;
+static constexpr uint32 FormatR16UNorm    = 56;
+static constexpr uint32 FormatR8UNorm     = 61;
 
 static void PrintUsage()
 {
     LOG_INFO("BlueNoiseGen -- offline blue-noise mask generator");
-    LOG_INFO("  --type=<type>       vc_scalar   Void-and-cluster scalar mask (2D)");
+    LOG_INFO("  -type=<type>        vc_scalar   Void-and-cluster scalar mask (2D)");
     LOG_INFO("                      vec2        Georgiev-Fajardo vector mask (2D)");
     LOG_INFO("                      stbn_scalar Spatiotemporal scalar mask");
     LOG_INFO("                      stbn_vec2   Spatiotemporal vector mask");
-    LOG_INFO("  --size=<n>          Width and height of a slice. Default 128.");
-    LOG_INFO("  --depth=<n>         Temporal slices. Forced to 1 for the non-stbn types. Default 64.");
-    LOG_INFO("  --channels=<n>      Values per pixel. Implied by the type when omitted.");
-    LOG_INFO("  --seed=<n>          Generator seed. Default 0.");
-    LOG_INFO("  --iterations=<n>    Swap iterations. Zero scales to the domain size.");
-    LOG_INFO("  --bits=<8|16>       Output channel width. Default 16.");
-    LOG_INFO("  --out=<path>        Destination .dds file.");
-    LOG_INFO("  --atlas             Lay the slices out as a 2D grid so the Texture2D-only importer");
+    LOG_INFO("  -size=<n>           Width and height of a slice. Default 128.");
+    LOG_INFO("  -depth=<n>          Temporal slices. Forced to 1 for the non-stbn types. Default 64.");
+    LOG_INFO("  -channels=<n>       Values per pixel. Implied by the type when omitted.");
+    LOG_INFO("  -seed=<n>           Generator seed. Default 0.");
+    LOG_INFO("  -iterations=<n>     Swap iterations. Zero scales to the domain size.");
+    LOG_INFO("  -bits=<8|16>        Output channel width. Default 16.");
+    LOG_INFO("  -out=<path>         Destination .dds file.");
+    LOG_INFO("  -atlas              Lay the slices out as a 2D grid so the Texture2D-only importer");
     LOG_INFO("                      can load them. Otherwise a Texture3D is written.");
-    LOG_INFO("  --checkpoint=<path> Periodically save swap-algorithm state, and resume from it if the");
+    LOG_INFO("  -checkpoint=<path>  Periodically save swap-algorithm state, and resume from it if the");
     LOG_INFO("                      file already exists.");
     LOG_INFO("Example:");
-    LOG_INFO("  BlueNoiseGen --type=stbn_vec2 --size=128 --depth=64 --atlas --out=Assets/Textures/Noise/STBN_Vec2_128x128x64_RG.dds");
+    LOG_INFO("  BlueNoiseGen -type=stbn_vec2 -size=128 -depth=64 -atlas -out=Assets/Textures/Noise/STBN_Vec2_128x128x64_RG.dds");
 }
 
 static bool GetIntOption(const CHAR_T* Name, int64& OutValue)
@@ -74,24 +72,22 @@ static bool GetStringOption(const CHAR_T* Name, FString& OutValue)
     return true;
 }
 
-static DDSFile::DXGIFormat ResolveFormat(int32 Channels, int32 Bits)
+static uint32 ResolveFormat(int32 Channels, int32 Bits)
 {
     if (Bits == 8)
     {
-        return (Channels >= 2) ? DDSFile::DXGIFormat::R8G8_UNorm : DDSFile::DXGIFormat::R8_UNorm;
+        return (Channels >= 2) ? FormatR8G8UNorm : FormatR8UNorm;
     }
 
-    return (Channels >= 2) ? DDSFile::DXGIFormat::R16G16_UNorm : DDSFile::DXGIFormat::R16_UNorm;
+    return (Channels >= 2) ? FormatR16G16UNorm : FormatR16UNorm;
 }
 
-static TArray<uint8> PackChannels(const TArray<float>& Values, int64 NumPixels, int32 SourceChannels, int32 DestChannels, int32 Bits)
+static void PackChannels(const TArray<float>& Values, int64 NumPixels, int32 SourceChannels, int32 DestChannels, int32 Bits, TArray64<uint8>& OutPacked)
 {
     const int32 BytesPerChannel = Bits / 8;
+    CHECK(OutPacked.Size() == NumPixels * DestChannels * BytesPerChannel);
 
-    TArray<uint8> Packed;
-    Packed.Resize(static_cast<int32>(NumPixels * DestChannels * BytesPerChannel));
-
-    uint8* Cursor = Packed.Data();
+    uint8* Cursor = OutPacked.Data();
     for (int64 Pixel = 0; Pixel < NumPixels; ++Pixel)
     {
         for (int32 Channel = 0; Channel < DestChannels; ++Channel)
@@ -112,32 +108,6 @@ static TArray<uint8> PackChannels(const TArray<float>& Values, int64 NumPixels, 
             Cursor += BytesPerChannel;
         }
     }
-
-    return Packed;
-}
-
-static FString ExtractDirectory(const FString& Filename)
-{
-    const int32 LastForward = Filename.FindLastChar('/');
-    const int32 LastBack    = Filename.FindLastChar('\\');
-
-    int32 LastSeparator = FString::InvalidIndex;
-    if (LastForward != FString::InvalidIndex)
-    {
-        LastSeparator = LastForward;
-    }
-
-    if ((LastBack != FString::InvalidIndex) && (LastBack > LastSeparator))
-    {
-        LastSeparator = LastBack;
-    }
-
-    if (LastSeparator == FString::InvalidIndex)
-    {
-        return FString();
-    }
-
-    return FString(Filename.Data(), LastSeparator);
 }
 
 static void ReportQuality(const TArray<float>& Values, const FBlueNoiseParams& Params)
@@ -313,7 +283,7 @@ static int32 BlueNoiseGenMain()
     FString Type;
     if (!GetStringOption(TEXT("type"), Type))
     {
-        LOG_ERROR("[BlueNoiseGen] --type is required");
+        LOG_ERROR("[BlueNoiseGen] -type is required");
         
         PrintUsage();
         return 1;
@@ -346,7 +316,7 @@ static int32 BlueNoiseGenMain()
     }
     else
     {
-        LOG_ERROR("[BlueNoiseGen] Unknown --type '%s'", Type.Data());
+        LOG_ERROR("[BlueNoiseGen] Unknown -type '%s'", Type.Data());
         PrintUsage();
         return 1;
     }
@@ -380,14 +350,14 @@ static int32 BlueNoiseGenMain()
 
     if ((Params.Algorithm == EBlueNoiseAlgorithm::VoidAndCluster) && (Params.Channels != 1))
     {
-        LOG_ERROR("[BlueNoiseGen] Void-and-cluster produces a scalar rank ordering, so it needs --channels=1");
+        LOG_ERROR("[BlueNoiseGen] Void-and-cluster produces a scalar rank ordering, so it needs -channels=1");
         return 1;
     }
 
     FString OutputPath;
     if (!GetStringOption(TEXT("out"), OutputPath))
     {
-        LOG_ERROR("[BlueNoiseGen] --out is required");
+        LOG_ERROR("[BlueNoiseGen] -out is required");
         return 1;
     }
 
@@ -470,44 +440,28 @@ static int32 BlueNoiseGenMain()
         LOG_WARNING("[BlueNoiseGen] Only the first %d of %d channels will be written", OutputChannels, Params.Channels);
     }
 
-    const int64   NumPixels = static_cast<int64>(OutputWidth) * OutputHeight * OutputDepth;
-    TArray<uint8> Packed    = PackChannels(Values, NumPixels, Params.Channels, OutputChannels, static_cast<int32>(Bits));
+    FDDSFile Texture;
+    FString  Error;
+    Texture.Dimension = (OutputDepth > 1) ? EDDSDimension::Texture3D : EDDSDimension::Texture2D;
+    Texture.Width     = OutputWidth;
+    Texture.Height    = OutputHeight;
+    Texture.Depth     = OutputDepth;
+    Texture.Format    = ResolveFormat(OutputChannels, static_cast<int32>(Bits));
+    if (!DDS::LayOutSurfaces(Texture, Error))
+    {
+        LOG_ERROR("[BlueNoiseGen] Failed to lay out '%s': %s", OutputPath.Data(), *Error);
+        return 1;
+    }
 
-    DDSFile::SaveInfo Info;
-    Info.m_format = ResolveFormat(OutputChannels, static_cast<int32>(Bits));
-    Info.m_texDim = (OutputDepth > 1) ? DDSFile::TextureDimension::Texture3D : DDSFile::TextureDimension::Texture2D;
-    Info.m_width  = static_cast<uint32>(OutputWidth);
-    Info.m_height = static_cast<uint32>(OutputHeight);
-    Info.m_depth  = static_cast<uint32>(OutputDepth);
-
-    DDSFile::ImageData Image = {};
-    Image.m_width  = Info.m_width;
-    Image.m_height = Info.m_height;
-    Image.m_depth  = Info.m_depth;
-    Image.m_mem    = Packed.Data();
+    const int64 NumPixels = static_cast<int64>(OutputWidth) * OutputHeight * OutputDepth;
+    PackChannels(Values, NumPixels, Params.Channels, OutputChannels, static_cast<int32>(Bits), Texture.Data);
 
     FTaskGraph::Release();
     FThreadManager::Release();
 
-    const FString Directory = ExtractDirectory(OutputPath);
-    if (!Directory.IsEmpty() && !File::CreateDirectoryTree(Directory))
+    if (!DDS::WriteFile(OutputPath, Texture, Error))
     {
-        LOG_ERROR("[BlueNoiseGen] Failed to create directory '%s'", Directory.Data());
-        return 1;
-    }
-
-    std::vector<uint8_t> DDSBytes;
-    const tinyddsloader::Result SaveResult = DDSFile::Save(DDSBytes, Info, &Image);
-    if (SaveResult != tinyddsloader::Result::Success)
-    {
-        LOG_ERROR("[BlueNoiseGen] Failed to encode '%s' (tinyddsloader result %d)", OutputPath.Data(), static_cast<int32>(SaveResult));
-        return 1;
-    }
-
-    TFileRef<IPlatformFile> OutputFile = FPlatformFile::OpenForWrite(OutputPath);
-    if (!OutputFile.IsValid() || OutputFile->Write(DDSBytes.data(), static_cast<uint32>(DDSBytes.size())) != static_cast<int32>(DDSBytes.size()))
-    {
-        LOG_ERROR("[BlueNoiseGen] Failed to write '%s'", OutputPath.Data());
+        LOG_ERROR("[BlueNoiseGen] Failed to write '%s': %s", OutputPath.Data(), *Error);
         return 1;
     }
 
