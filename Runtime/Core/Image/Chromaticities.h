@@ -21,4 +21,10 @@ struct CORE_API Chromaticities
 {
     /** @return Returns the matrix that turns colours in these primaries, as row vectors, into CIE XYZ with Y 1 for their white */
     NODISCARD static FMatrix3 GetRGBToXYZ(const FChromaticities& Primaries);
+
+    /**
+     * @return Returns true when every element is a number, as those of a conversion are unless its primaries lie on one line or its white has
+     * no luminance
+     */
+    NODISCARD static bool IsFinite(const FMatrix3& Matrix);
 };

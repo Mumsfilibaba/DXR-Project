@@ -2,7 +2,6 @@
 #include "Core/Containers/Array.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/BinaryReader.h"
-#include "Core/Templates/NumericLimits.h"
 #include "FormatOpenEXR/OpenEXRCodecs.h"
 
 // ZSTD, ported from OpenEXRCore's internal_zstd, internal_zstd_delta and internal_zstd_shuffle (BSD-3-Clause, Copyright Contributors to the
@@ -60,42 +59,35 @@ bool EXRCodecs::DecompressZSTD(const FEXRChunkLines& Lines, const uint8* Packed,
     }
 
     const uint64 Capacity = OutputSize + ZstdGroupSizes;
-    if (Capacity > uint64(TNumericLimits<int32>::Max()))
+
+    TArray64<uint8> Groups;
+    uint64          GroupsSize = 0;
+    FString         Reason;
+    if (!Groups.TryResizeUninitialized(static_cast<int64>(Capacity)) || !Zstd::Decompress(Packed + ZstdHeaderSize, FrameSize, Groups.Data(), Capacity, GroupsSize, Reason))
     {
         return false;
     }
 
-    TArray<uint8> Groups;
-    Groups.Resize(static_cast<int32>(Capacity));
-
-    uint64  GroupsSize = 0;
-    FString Reason;
-    if (!Zstd::Decompress(Packed + ZstdHeaderSize, FrameSize, Groups.Data(), Capacity, GroupsSize, Reason))
+    // A line's row of a channel, as the chunk's lines hold them: every channel sampled on a line in turn, and deep samples the line's number of
+    // them in every channel
+    const auto GetRowSize = [&Lines](int32 Y, const FEXRChannel& Channel) -> uint64
     {
-        return false;
-    }
+        if (!Lines.DeepLineSamples && PositiveModulo(Y, Channel.YSampling) != 0)
+        {
+            return 0;
+        }
 
-    // Each line's row of each channel, as the chunk's lines hold them: every channel sampled on a line in turn
-    const int32    NumChannels = Lines.Channels->Size();
-    TArray<uint64> RowSizes;
-    RowSizes.Reset((Lines.LastY - Lines.FirstY + 1) * NumChannels, 0);
+        const uint64 NumSamples = Lines.DeepLineSamples ? Lines.DeepLineSamples[Y - Lines.FirstY] : uint64(CountSamples(Channel.XSampling, Lines.MinX, Lines.MaxX));
+        return NumSamples * GetPixelSize(Channel.Type);
+    };
 
     uint64 NarrowSize = 0;
     uint64 TotalSize  = 0;
     for (int32 Y = Lines.FirstY; Y <= Lines.LastY; ++Y)
     {
-        for (int32 Index = 0; Index < NumChannels; ++Index)
+        for (const FEXRChannel& Channel : *Lines.Channels)
         {
-            const FEXRChannel& Channel = (*Lines.Channels)[Index];
-            if (!Lines.DeepLineSamples && PositiveModulo(Y, Channel.YSampling) != 0)
-            {
-                continue;
-            }
-
-            // Deep samples have the line's number of them in every channel
-            const uint64 NumSamples = Lines.DeepLineSamples ? Lines.DeepLineSamples[Y - Lines.FirstY] : uint64(CountSamples(Channel.XSampling, Lines.MinX, Lines.MaxX));
-            const uint64 RowSize    = NumSamples * (Channel.Type == EEXRPixelType::Half ? 2 : 4);
-            RowSizes[(Y - Lines.FirstY) * NumChannels + Index] = RowSize;
+            const uint64 RowSize = GetRowSize(Y, Channel);
             NarrowSize += Channel.Type == EEXRPixelType::Half ? RowSize : 0;
             TotalSize  += RowSize;
         }
@@ -112,8 +104,11 @@ bool EXRCodecs::DecompressZSTD(const FEXRChunkLines& Lines, const uint8* Packed,
     const uint64 GroupSizes[2]   = { bBoth ? NarrowSize : TotalSize, WideSize };
     const uint64 ElementSizes[2] = { NarrowSize > 0 ? 2u : 4u, 4u };
 
-    TArray<uint8> Sorted;
-    Sorted.Resize(static_cast<int32>(OutputSize));
+    TArray64<uint8> Sorted;
+    if (!Sorted.TryResizeUninitialized(static_cast<int64>(OutputSize)))
+    {
+        return false;
+    }
 
     FBinaryReader Reader(Groups.Data(), GroupsSize);
     uint64        Offset = 0;
@@ -140,23 +135,27 @@ bool EXRCodecs::DecompressZSTD(const FEXRChunkLines& Lines, const uint8* Packed,
     uint64     Narrow  = 0;
     uint64     Wide    = NarrowSize;
     uint64     Written = 0;
-    for (int32 Row = 0; Row < RowSizes.Size(); ++Row)
+    for (int32 Y = Lines.FirstY; Y <= Lines.LastY; ++Y)
     {
-        const bool bNarrow = (*Lines.Channels)[Row % NumChannels].Type == EEXRPixelType::Half;
-        uint64&    Cursor  = bNarrow ? Narrow : Wide;
-        uint8*     Values  = Sorted.Data() + Cursor;
-        if (bDelta && bNarrow)
+        for (const FEXRChannel& Channel : *Lines.Channels)
         {
-            UndoDelta<uint16>(Values, RowSizes[Row] / sizeof(uint16));
-        }
-        else if (bDelta)
-        {
-            UndoDelta<uint32>(Values, RowSizes[Row] / sizeof(uint32));
-        }
+            const uint64 RowSize = GetRowSize(Y, Channel);
+            const bool   bNarrow = Channel.Type == EEXRPixelType::Half;
+            uint64&      Cursor  = bNarrow ? Narrow : Wide;
+            uint8*       Values  = Sorted.Data() + Cursor;
+            if (bDelta && bNarrow)
+            {
+                UndoDelta<uint16>(Values, RowSize / sizeof(uint16));
+            }
+            else if (bDelta)
+            {
+                UndoDelta<uint32>(Values, RowSize / sizeof(uint32));
+            }
 
-        Memory::Memcpy(Output + Written, Values, RowSizes[Row]);
-        Written += RowSizes[Row];
-        Cursor  += RowSizes[Row];
+            Memory::Memcpy(Output + Written, Values, RowSize);
+            Written += RowSize;
+            Cursor  += RowSize;
+        }
     }
 
     return Written == OutputSize;

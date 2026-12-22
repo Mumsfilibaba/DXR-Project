@@ -1,5 +1,6 @@
 #include "Core/Compression/Inflate.h"
 #include "Core/Compression/Zstd.h"
+#include "Core/Image/ImageMemory.h"
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
@@ -53,6 +54,10 @@ static constexpr uint32 CompressionDeflate     = 8;
 static constexpr uint32 CompressionPackBits    = 32773;
 static constexpr uint32 CompressionOldDeflate  = 32946;
 static constexpr uint32 CompressionZSTD        = 50000;
+
+// NewSubfileType's bits for a reduced-resolution image and for a transparency mask of another image
+static constexpr uint64 SubfileReduced = 1;
+static constexpr uint64 SubfileMask    = 4;
 
 static constexpr uint32 PredictorNone       = 1;
 static constexpr uint32 PredictorHorizontal = 2;
@@ -152,6 +157,21 @@ static uint32 GetTypeSize(uint16 Type)
     }
 }
 
+// The most bytes a byte of a compression's data can unpack to, or 0 for one without such a bound: PackBits' run of 128 from 2 bytes,
+// DEFLATE's 1032, and LZW's longest string, 3838 bytes, from 12 bits
+static uint64 GetLargestRatio(uint32 Compression)
+{
+    switch (Compression)
+    {
+        case CompressionNone:       return 1;
+        case CompressionPackBits:   return 64;
+        case CompressionLZW:        return 2560;
+        case CompressionDeflate:
+        case CompressionOldDeflate: return 1032;
+        default:                    return 0;
+    }
+}
+
 static uint64 ReadUnsigned(const FTIFFFile& File, uint64 Offset, uint32 Bytes)
 {
     uint64 Value = 0;
@@ -197,7 +217,7 @@ static bool ReadDirectory(const FTIFFFile& File, uint64 Offset, TArray<FTIFFFiel
     const uint32 CountBytes = File.bBigTIFF ? 8 : 2;
     const uint32 EntryBytes = File.bBigTIFF ? 20 : 12;
     const uint32 ValueBytes = File.bBigTIFF ? 8 : 4;
-    if (Offset + CountBytes > File.Size)
+    if (Offset > File.Size || CountBytes > File.Size - Offset)
     {
         OutError = FString(TEXT("an image directory lies beyond the end of the file"));
         return false;
@@ -205,7 +225,8 @@ static bool ReadDirectory(const FTIFFFile& File, uint64 Offset, TArray<FTIFFFiel
 
     const uint64 NumEntries = ReadUnsigned(File, Offset, CountBytes);
     const uint64 Entries    = Offset + CountBytes;
-    if (Entries + NumEntries * EntryBytes + ValueBytes > File.Size)
+    const uint64 Remaining  = File.Size - Entries;
+    if (Remaining < ValueBytes || NumEntries > (Remaining - ValueBytes) / EntryBytes)
     {
         OutError = FString(TEXT("an image directory runs past the end of the file"));
         return false;
@@ -224,7 +245,7 @@ static bool ReadDirectory(const FTIFFFile& File, uint64 Offset, TArray<FTIFFFiel
         const uint64 ValueAt = Entry + (File.bBigTIFF ? 12 : 8);
         const uint64 Bytes   = Field.Count * GetTypeSize(Field.Type);
         Field.Offset = Bytes <= ValueBytes ? ValueAt : ReadUnsigned(File, ValueAt, ValueBytes);
-        if (GetTypeSize(Field.Type) != 0 && (Field.Count > File.Size || Field.Offset + Bytes > File.Size))
+        if (GetTypeSize(Field.Type) != 0 && (Field.Count > File.Size || Bytes > File.Size || Field.Offset > File.Size - Bytes))
         {
             OutError = FString::Printf(TEXT("tag %u's values lie beyond the end of the file"), Field.Tag);
             return false;
@@ -297,14 +318,19 @@ static bool ReadShared(const FTIFFFile& File, const TArray<FTIFFField>& Fields, 
     return true;
 }
 
-// A full-resolution page by its number among them, and how many there are: a reduced-resolution one, a thumbnail or preview, is passed over
+// A full-resolution page by its number among them, and how many there are: a reduced-resolution one, a thumbnail or preview, and a
+// transparency mask of another are passed over
 static bool FindPage(const FTIFFFile& File, uint64 FirstOffset, int32 Wanted, TArray<FTIFFField>& OutFields, int32& OutNumPages, FString& OutError)
 {
+    // Directories that lead back to one already read end there
     TArray<FTIFFField> Fields;
+    TArray<uint64>     Visited;
     uint64             Offset = FirstOffset;
     OutNumPages = 0;
-    for (int32 Page = 0; Page < MaxPages && Offset != 0; ++Page)
+    for (int32 Page = 0; Page < MaxPages && Offset != 0 && !Visited.Contains(Offset); ++Page)
     {
+        Visited.Add(Offset);
+
         // A broken directory past the page read ends the count rather than the read
         uint64 Next        = 0;
         uint64 SubfileType = 0;
@@ -319,7 +345,7 @@ static bool FindPage(const FTIFFFile& File, uint64 FirstOffset, int32 Wanted, TA
             return false;
         }
 
-        if ((SubfileType & 1) == 0)
+        if ((SubfileType & (SubfileReduced | SubfileMask)) == 0)
         {
             if (OutNumPages == Wanted)
             {
@@ -390,6 +416,18 @@ static bool ReadPage(const FTIFFFile& File, const TArray<FTIFFField>& Fields, FT
     if (const FTIFFField* ColorMap = FindField(Fields, TagColorMap))
     {
         ReadIntegers(File, *ColorMap, OutPage.ColorMap);
+
+        // A palette with nothing above 255 holds 8-bit values, as libtiff takes the ones some writers leave
+        bool bNarrow = true;
+        for (const uint64 Entry : OutPage.ColorMap)
+        {
+            bNarrow = bNarrow && Entry <= 255;
+        }
+
+        for (uint64& Entry : OutPage.ColorMap)
+        {
+            Entry *= bNarrow ? 257 : 1;
+        }
     }
 
     if (const FTIFFField* Tables = FindField(Fields, TagJPEGTables); Tables && GetTypeSize(Tables->Type) == 1)
@@ -431,7 +469,14 @@ static bool ReadPage(const FTIFFFile& File, const TArray<FTIFFField>& Fields, FT
 
     const FTIFFField* Offsets = FindField(Fields, OutPage.bTiled ? TagTileOffsets : TagStripOffsets);
     const FTIFFField* Counts  = FindField(Fields, OutPage.bTiled ? TagTileByteCounts : TagStripByteCounts);
-    if (!Offsets || !Counts || !ReadIntegers(File, *Offsets, OutPage.Offsets) || !ReadIntegers(File, *Counts, OutPage.ByteCounts) || OutPage.Offsets.Size() != OutPage.ByteCounts.Size())
+    const bool        bOffsets = Offsets && ReadIntegers(File, *Offsets, OutPage.Offsets);
+
+    // Without byte counts, a page's only strip or tile runs to the end of the file at most
+    if (bOffsets && !Counts && OutPage.Offsets.Size() == 1 && OutPage.Offsets[0] <= File.Size)
+    {
+        OutPage.ByteCounts.Add(File.Size - OutPage.Offsets[0]);
+    }
+    else if (!bOffsets || !Counts || !ReadIntegers(File, *Counts, OutPage.ByteCounts) || OutPage.Offsets.Size() != OutPage.ByteCounts.Size())
     {
         OutError = FString(OutPage.bTiled ? TEXT("its tiles aren't valid") : TEXT("its strips aren't valid"));
         return false;
@@ -516,7 +561,7 @@ static bool DecodeLZW(const uint8* Data, uint64 Size, uint8* Output, uint64 Capa
         }
 
         // A code one past the table is the previous string and its own first byte
-        if (Code > Next || Code >= LZWMaxCodes || (Code == Next && Previous == LZWMaxCodes) || (Code >= LZWFirst - 2 && Code < LZWFirst))
+        if (Code > Next || Code >= LZWMaxCodes || (Code == Next && Previous == LZWMaxCodes))
         {
             return false;
         }
@@ -682,6 +727,12 @@ static bool CheckSupported(FTIFFPage& InOutPage, FString& OutError)
         return false;
     }
 
+    // The predictor is part of these compressions; the field means nothing beside another, whose samples libtiff takes as they are
+    if (Compression != CompressionLZW && Compression != CompressionDeflate && Compression != CompressionOldDeflate && Compression != CompressionZSTD)
+    {
+        InOutPage.Predictor = PredictorNone;
+    }
+
     // The horizontal predictor differences integers of 8 bits or more, the floating-point one floats' bytes
     if ((Page.Predictor == PredictorHorizontal && (bFloat || Bits < 8)) || (Page.Predictor == PredictorFloat && !bFloat) ||
         (Page.Predictor != PredictorNone && Page.Predictor != PredictorHorizontal && Page.Predictor != PredictorFloat))
@@ -770,7 +821,38 @@ struct FTIFFBlock
     int64 X      = 0;
     int64 Y      = 0;
     int32 Plane  = -1;
+
+    /** @brief How many samples each pixel has in it, the bytes of a row, and the rows its data has to hold: a tile's all, a strip's in the image */
+    int64 NumSamples = 0;
+    int64 RowBytes   = 0;
+    int64 NeededRows = 0;
 };
+
+// A strip or tile by its number: they run across and down, each plane's after the one before
+static FTIFFBlock GetBlock(const FTIFFPage& Page, int64 Number)
+{
+    FTIFFBlock Block;
+    Block.Width  = Page.bTiled ? Page.TileWidth : Page.Width;
+    Block.Height = Page.bTiled ? Page.TileLength : static_cast<int64>(Page.RowsPerStrip);
+
+    const int64 Across = (Page.Width + Block.Width - 1) / Block.Width;
+    const int64 Down   = (Page.Height + Block.Height - 1) / Block.Height;
+    const int64 Index  = Number % (Across * Down);
+    Block.X          = (Index % Across) * Block.Width;
+    Block.Y          = (Index / Across) * Block.Height;
+    Block.Plane      = Page.Planar == PlanarSeparate ? static_cast<int32>(Number / (Across * Down)) : -1;
+    Block.NumSamples = Block.Plane < 0 ? Page.SamplesPerPixel : 1;
+    Block.RowBytes   = (Block.Width * Block.NumSamples * Page.BitsPerSample + 7) / 8;
+    Block.NeededRows = Page.bTiled ? Block.Height : Math::Min(Block.Height, Page.Height - Block.Y);
+    return Block;
+}
+
+// Whether a strip or tile's bytes are in the file and could unpack to what it needs
+static bool CanHold(const FTIFFFile& File, const FTIFFPage& Page, const FTIFFBlock& Block, uint64 Offset, uint64 Bytes)
+{
+    const uint64 Ratio = GetLargestRatio(Page.Compression);
+    return Offset <= File.Size && Bytes <= File.Size - Offset && (Ratio == 0 || uint64(Block.NeededRows * Block.RowBytes) / Ratio <= Bytes);
+}
 
 static bool IsByteSamples(const FTIFFPage& Page)
 {
@@ -895,23 +977,21 @@ static bool DecodeJPEGBlock(const FTIFFFile& File, const FTIFFPage& Page, const 
 static bool DecodeBlock(const FTIFFFile& File, const FTIFFPage& Page, const FTIFFBlock& Block, uint64 Offset, uint64 Bytes, TArray64<uint8>& Buffer, TArray64<uint8>& Scratch,
     FTIFFSamples& OutSamples)
 {
-    const int64  BlockSamples = Block.Plane < 0 ? Page.SamplesPerPixel : 1;
+    const int64  BlockSamples = Block.NumSamples;
     const uint32 Bits         = Page.BitsPerSample;
     const int64  RowSamples   = Block.Width * BlockSamples;
-    const int64  RowBytes     = (RowSamples * Bits + 7) / 8;
+    const int64  RowBytes     = Block.RowBytes;
     const int64  NumRows      = Math::Min(Block.Height, Page.Height - Block.Y);
     const int64  NumColumns   = Math::Min(Block.Width, Page.Width - Block.X);
-    const int64  NeededRows   = Page.bTiled ? Block.Height : NumRows;
-
-    Buffer.Resize(RowBytes * Block.Height);
-    if (Offset > File.Size || Bytes > File.Size - Offset)
+    const int64  NeededRows   = Block.NeededRows;
+    if (!Buffer.TryResizeUninitialized(RowBytes * Block.Height))
     {
         return false;
     }
 
-    // Bits filled from the lowest are put back highest first
+    // Bits filled from the lowest are put back highest first; a JPEG stream's are never filled so, as libtiff has it
     const uint8* Data = File.Data + Offset;
-    if (Page.FillOrder == 2)
+    if (Page.FillOrder == 2 && Page.Compression != CompressionJPEG)
     {
         Scratch.Reset(Data, static_cast<int64>(Bytes));
         for (uint8& Byte : Scratch)
@@ -1050,23 +1130,25 @@ static void ConvertRow(const FTIFFPage& Page, const FTIFFSamples& Samples, int64
 }
 
 // The image turned and mirrored as its orientation says it's stored, so its first row is the top and its first column the left: 2 to 4
-// mirror it, and 5 to 8 swap its rows and columns too
+// mirror it, and 5 to 8 swap its rows and columns too. False when there isn't memory for it
 template<typename ArrayType>
-static void OrientPixels(uint32 Orientation, int32& InOutWidth, int32& InOutHeight, ArrayType& InOutPixels)
+static bool OrientPixels(uint32 Orientation, int64 Width, int64 Height, ArrayType& InOutPixels)
 {
     if (Orientation <= 1 || InOutPixels.IsEmpty())
     {
-        return;
+        return true;
     }
 
-    const int64 Width     = InOutWidth;
-    const int64 Height    = InOutHeight;
     const bool  bSwap     = Orientation >= 5;
     const int64 NewWidth  = bSwap ? Height : Width;
     const int64 NewHeight = bSwap ? Width : Height;
 
     ArrayType Oriented;
-    Oriented.Resize(InOutPixels.Size());
+    if (!Oriented.TryResizeUninitialized(InOutPixels.Size()))
+    {
+        return false;
+    }
+
     for (int64 Y = 0; Y < NewHeight; ++Y)
     {
         for (int64 X = 0; X < NewWidth; ++X)
@@ -1089,8 +1171,7 @@ static void OrientPixels(uint32 Orientation, int32& InOutWidth, int32& InOutHeig
     }
 
     InOutPixels = ::Move(Oriented);
-    InOutWidth  = static_cast<int32>(NewWidth);
-    InOutHeight = static_cast<int32>(NewHeight);
+    return true;
 }
 
 bool TIFF::IsTIFF(const uint8* Data, uint64 Size)
@@ -1152,32 +1233,43 @@ bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutIma
     }
 
     // Strips of RowsPerStrip rows or tiles across and down, for every sample, or each plane's in turn
-    const int64 BlockWidth  = Page.bTiled ? Page.TileWidth : Page.Width;
-    const int64 BlockHeight = Page.bTiled ? Page.TileLength : static_cast<int64>(Page.RowsPerStrip);
-    const int64 Across      = (Page.Width + BlockWidth - 1) / BlockWidth;
-    const int64 Down        = (Page.Height + BlockHeight - 1) / BlockHeight;
-    const int64 NumPlanes   = Page.Planar == PlanarSeparate ? Page.SamplesPerPixel : 1;
+    const FTIFFBlock First     = GetBlock(Page, 0);
+    const int64      Across    = (Page.Width + First.Width - 1) / First.Width;
+    const int64      Down      = (Page.Height + First.Height - 1) / First.Height;
+    const int64      NumPlanes = Page.Planar == PlanarSeparate ? Page.SamplesPerPixel : 1;
     if (int64(Page.Offsets.Size()) < Across * Down * NumPlanes)
     {
         OutError = FString::Printf(TEXT("it has %d %s where its image needs %lld"), Page.Offsets.Size(), Page.bTiled ? TEXT("tiles") : TEXT("strips"), Across * Down * NumPlanes);
         return false;
     }
 
-    const int64  NumSamples = Page.Width * Page.Height * Page.SamplesPerPixel;
-    FTIFFSamples Samples;
-    if (IsByteSamples(Page))
+    const auto SetFailed = [&](int32 Number)
     {
-        Samples.Bytes.Resize(NumSamples);
-        OutImage.Pixels.Resize(Page.Width * Page.Height * 4);
+        OutError = FString::Printf(TEXT("%s %d's %llu bytes don't hold what it needs"), Page.bTiled ? TEXT("tile") : TEXT("strip"), Number, Page.ByteCounts[Number]);
+        return false;
+    };
+
+    // What the file can't hold is refused before there's memory made for it
+    const int32 NumBlocks = static_cast<int32>(Across * Down * NumPlanes);
+    for (int32 Number = 0; Number < NumBlocks; ++Number)
+    {
+        if (!CanHold(File, Page, GetBlock(Page, Number), Page.Offsets[Number], Page.ByteCounts[Number]))
+        {
+            return SetFailed(Number);
+        }
     }
-    else
+
+    FTIFFSamples Samples;
+    const int32  NumSamples = static_cast<int32>(Page.SamplesPerPixel);
+    const bool   bMemory    = IsByteSamples(Page) ?
+        ImageMemory::Allocate(Page.Width, Page.Height, NumSamples, Samples.Bytes, OutError) && ImageMemory::Allocate(Page.Width, Page.Height, 4, OutImage.Pixels, OutError) :
+        ImageMemory::Allocate(Page.Width, Page.Height, NumSamples, Samples.Floats, OutError) && ImageMemory::Allocate(Page.Width, Page.Height, 4, OutImage.Colors, OutError);
+    if (!bMemory)
     {
-        Samples.Floats.Resize(NumSamples);
-        OutImage.Colors.Resize(Page.Width * Page.Height * 4);
+        return false;
     }
 
     // Several at once, as each has pixels or a plane of its own; of those that can't be decoded, the first is the one named
-    const int32      NumBlocks = static_cast<int32>(Across * Down * NumPlanes);
     FCriticalSection FailedCS;
     int32            Failed = NumBlocks;
     Tasks::ParallelForRange(NumBlocks, [&](int32 Begin, int32 End)
@@ -1186,26 +1278,18 @@ bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutIma
         TArray64<uint8> Scratch;
         for (int32 Number = Begin; Number < End; ++Number)
         {
-            const int64 Index = Number % (Across * Down);
-            FTIFFBlock Block;
-            Block.Width  = BlockWidth;
-            Block.Height = BlockHeight;
-            Block.X      = (Index % Across) * BlockWidth;
-            Block.Y      = (Index / Across) * BlockHeight;
-            Block.Plane  = Page.Planar == PlanarSeparate ? static_cast<int32>(Number / (Across * Down)) : -1;
-            if (!DecodeBlock(File, Page, Block, Page.Offsets[Number], Page.ByteCounts[Number], Buffer, Scratch, Samples))
+            if (!DecodeBlock(File, Page, GetBlock(Page, Number), Page.Offsets[Number], Page.ByteCounts[Number], Buffer, Scratch, Samples))
             {
                 SCOPED_LOCK(FailedCS);
                 Failed = Math::Min(Failed, Number);
                 return;
             }
         }
-    }, static_cast<int32>(Math::Clamp<int64>(PixelsPerJob / (BlockWidth * BlockHeight), 1, NumBlocks)));
+    }, static_cast<int32>(Math::Clamp<int64>(PixelsPerJob / (First.Width * First.Height), 1, NumBlocks)));
 
     if (Failed < NumBlocks)
     {
-        OutError = FString::Printf(TEXT("%s %d's %llu bytes don't hold what it needs"), Page.bTiled ? TEXT("tile") : TEXT("strip"), Failed, Page.ByteCounts[Failed]);
-        return false;
+        return SetFailed(Failed);
     }
 
     Tasks::ParallelFor(static_cast<int32>(Page.Height), [&](int32 Row)
@@ -1213,9 +1297,11 @@ bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutIma
         ConvertRow(Page, Samples, Row, OutImage);
     }, static_cast<int32>(PixelsPerJob / Page.Width));
 
-    int32 Width  = static_cast<int32>(Page.Width);
-    int32 Height = static_cast<int32>(Page.Height);
-    OrientPixels(Page.Orientation, Width, Height, OutImage.Pixels);
-    OrientPixels(Page.Orientation, Width, Height, OutImage.Colors);
+    if (!OrientPixels(Page.Orientation, Page.Width, Page.Height, OutImage.Pixels) || !OrientPixels(Page.Orientation, Page.Width, Page.Height, OutImage.Colors))
+    {
+        OutError = FString::Printf(TEXT("there isn't memory to turn its %lld x %lld pixels"), Page.Width, Page.Height);
+        return false;
+    }
+
     return true;
 }

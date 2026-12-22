@@ -12,15 +12,32 @@
 // sharing the last Scup bytes; the refinement segment after it holds SigProp forward and MagRef backward
 
 // OpenJPH's decoding tables: VLC entries hold e_k << 12 | e_1 << 8 | rho << 4 | u_off << 3 | length, by context << 7 | codeword
-struct FHTJ2KDecodingTables
+class FHTJ2KDecodingTables
 {
-    FHTJ2KDecodingTables()
+public:
+    static const FHTJ2KDecodingTables& Get()
     {
-        BuildVLC(HTJ2KFirstRowCodes, sizeof(HTJ2KFirstRowCodes) / sizeof(FHTJ2KCode), FirstRowVLC);
-        BuildVLC(HTJ2KOtherRowCodes, sizeof(HTJ2KOtherRowCodes) / sizeof(FHTJ2KCode), OtherRowVLC);
-        BuildUVLC();
+        static const FHTJ2KDecodingTables Tables;
+        return Tables;
     }
 
+    uint16 GetVLC(bool bFirstRow, uint32 Index) const
+    {
+        return bFirstRow ? FirstRowVLC[Index] : OtherRowVLC[Index];
+    }
+
+    uint16 GetUVLC(bool bFirstRow, uint32 Index) const
+    {
+        return bFirstRow ? FirstRowUVLC[Index] : OtherRowUVLC[Index];
+    }
+
+    /** @brief How much of a pair's u values the first line pair's modes add, the first quad's in the low 2 bits and the second's above them */
+    uint8 GetBias(bool bFirstRow, uint32 Index) const
+    {
+        return bFirstRow ? FirstRowBias[Index] : 0;
+    }
+
+private:
     static void BuildVLC(const FHTJ2KCode* Codes, uint64 NumCodes, uint16* OutTable)
     {
         for (int32 Index = 0; Index < 1024; ++Index)
@@ -36,6 +53,13 @@ struct FHTJ2KDecodingTables
                 }
             }
         }
+    }
+
+    FHTJ2KDecodingTables()
+    {
+        BuildVLC(HTJ2KFirstRowCodes, sizeof(HTJ2KFirstRowCodes) / sizeof(FHTJ2KCode), FirstRowVLC);
+        BuildVLC(HTJ2KOtherRowCodes, sizeof(HTJ2KOtherRowCodes) / sizeof(FHTJ2KCode), OtherRowVLC);
+        BuildUVLC();
     }
 
     // U-VLC entries hold u1 << 13 | u0 << 10 | u0 suffix length << 7 | total suffix length << 3 | total prefix length, by mode << 6 | codeword;
@@ -107,12 +131,6 @@ struct FHTJ2KDecodingTables
     uint8  FirstRowBias[256 + 64]  = {};
     uint16 OtherRowUVLC[256]       = {};
 };
-
-static const FHTJ2KDecodingTables& GetTables()
-{
-    static const FHTJ2KDecodingTables Tables;
-    return Tables;
-}
 
 // MEL: forward, a byte after 0xFF giving 7 bits, the segment's last byte with its low nibble set, and 0xFF past its end. Each run is twice
 // the zero events it holds, plus 1 when a one event ends it
@@ -320,7 +338,7 @@ static void DecodeQuadRow(const FHTJ2KDecodingTables& Tables, bool bFirst, uint3
         }
 
         uint64 Bits  = VLC.Fetch();
-        uint16 First = (bFirst ? Tables.FirstRowVLC : Tables.OtherRowVLC)[Context + (Bits & 0x7F)];
+        uint16 First = Tables.GetVLC(bFirst, Context + uint32(Bits & 0x7F));
         if (Context == 0)
         {
             Run  -= 2;
@@ -344,7 +362,7 @@ static void DecodeQuadRow(const FHTJ2KDecodingTables& Tables, bool bFirst, uint3
         }
 
         Bits = VLC.Advance(First & 0x7);
-        uint16 Second = (bFirst ? Tables.FirstRowVLC : Tables.OtherRowVLC)[Context + (Bits & 0x7F)];
+        uint16 Second = Tables.GetVLC(bFirst, Context + uint32(Bits & 0x7F));
         if (Context == 0 && X < Width)
         {
             Run   -= 2;
@@ -378,8 +396,8 @@ static void DecodeQuadRow(const FHTJ2KDecodingTables& Tables, bool bFirst, uint3
         }
 
         const uint32 Index = Mode + uint32(Bits & 0x3F);
-        uint32       Entry = bFirst ? Tables.FirstRowUVLC[Index] : Tables.OtherRowUVLC[Index];
-        const uint32 Bias  = bFirst ? Tables.FirstRowBias[Index] : 0;
+        uint32       Entry = Tables.GetUVLC(bFirst, Index);
+        const uint32 Bias  = Tables.GetBias(bFirst, Index);
         Bits   = VLC.Advance(Entry & 0x7);
         Entry >>= 3;
 
@@ -416,7 +434,7 @@ static void DecodeQuadRow(const FHTJ2KDecodingTables& Tables, bool bFirst, uint3
 
 bool HTJ2KBlock::Decode(const uint8* Block, uint32 MissingMSBs, uint32 NumPasses, uint32 CleanupLength, uint32 RefinementLength, uint32 Width, uint32 Height, uint32 Stride, bool bStripeCausal, uint64* Output)
 {
-    const FHTJ2KDecodingTables& Tables = GetTables();
+    const FHTJ2KDecodingTables& Tables = FHTJ2KDecodingTables::Get();
 
     NumPasses = (NumPasses > 1 && RefinementLength == 0) ? 1 : NumPasses;
     // The planes below the cleanup pass's need room for SigProp and MagRef

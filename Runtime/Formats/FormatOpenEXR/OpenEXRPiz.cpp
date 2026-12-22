@@ -124,7 +124,7 @@ static bool UnpackCodeTable(FHuffmanBitReader& Reader, int32 Min, int32 Max, TAr
         }
 
         OutCodes[Value] = Length;
-        if (Length == LongZeroRun || Length >= ShortZeroRun)
+        if (Length >= ShortZeroRun)
         {
             uint64 Run = Length - ShortZeroRun + 2;
             if (Length == LongZeroRun)
@@ -571,8 +571,7 @@ bool EXRCodecs::DecompressPIZ(const FEXRChunkLines& Lines, const uint8* Packed, 
     }
 
     TArray<uint16> Values;
-    Values.Resize(static_cast<int32>(NumValues));
-    if (!DecodeHuffman(Huffman, static_cast<uint64>(HuffmanSize), Values.Data(), NumValues))
+    if (!Values.TryResizeUninitialized(static_cast<int32>(NumValues)) || !DecodeHuffman(Huffman, static_cast<uint64>(HuffmanSize), Values.Data(), NumValues))
     {
         return false;
     }

@@ -1,4 +1,8 @@
 #include "Core/Image/Chromaticities.h"
+#include "Core/Memory/Memory.h"
+
+// A float's exponent, all ones in an infinity or a NaN, which fast floating-point math takes no float for
+static constexpr uint32 FloatExponentMask = 0x7F800000;
 
 // Each step rounds as OpenEXR's do, so the order of its float operations is kept
 DISABLE_FAST_FLOAT_MATH
@@ -28,3 +32,21 @@ FMatrix3 Chromaticities::GetRGBToXYZ(const FChromaticities& Primaries)
 }
 
 ENABLE_FAST_FLOAT_MATH
+
+bool Chromaticities::IsFinite(const FMatrix3& Matrix)
+{
+    for (int32 Row = 0; Row < 3; ++Row)
+    {
+        for (int32 Column = 0; Column < 3; ++Column)
+        {
+            uint32 Bits = 0;
+            Memory::Memcpy(&Bits, &Matrix.M[Row][Column], sizeof(uint32));
+            if ((Bits & FloatExponentMask) == FloatExponentMask)
+            {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}

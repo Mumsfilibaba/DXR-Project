@@ -55,6 +55,7 @@ static constexpr float BlueWeight        = 0.114f;
 
 static constexpr uint16 AllComponents = 0xFFFF;
 static constexpr int32  MaxLevels     = 32;
+static constexpr int64  MaxTiles      = 65535;
 
 struct FJ2KCoding
 {
@@ -283,6 +284,13 @@ static bool ReadNonlinearity(FBinaryReader& Reader, FJ2KNonlinearity& OutNonline
     const float  Divider = static_cast<float>(1.0 / double(1ull << OutNonlinearity.BitDepth));
     OutNonlinearity.Min      = static_cast<float>(double(Min) * ToUnit);
     OutNonlinearity.Max      = static_cast<float>(double(Max) * ToUnit);
+
+    // Two that differ can still be the same float
+    if (OutNonlinearity.Max <= OutNonlinearity.Min)
+    {
+        return false;
+    }
+
     OutNonlinearity.Delta    = (OutNonlinearity.Max - OutNonlinearity.Min) / float(NumPoints - 1);
     OutNonlinearity.InvDelta = float(NumPoints - 1) / (OutNonlinearity.Max - OutNonlinearity.Min);
     OutNonlinearity.Scale    = float(1ull << OutNonlinearity.BitDepth);
@@ -454,6 +462,14 @@ static bool ReadMainHeader(FBinaryReader& Reader, FJ2KHeader& OutHeader, FString
         OutHeader.X0 >= OutHeader.Width || OutHeader.Y0 >= OutHeader.Height)
     {
         OutError = FString(TEXT("its main header is incomplete or not valid"));
+        return false;
+    }
+
+    // The first tile holds the image area's first sample, by the standard's B.3
+    if (OutHeader.TileX0 > OutHeader.X0 || OutHeader.TileY0 > OutHeader.Y0 || uint64(OutHeader.TileX0) + OutHeader.TileWidth <= OutHeader.X0 ||
+        uint64(OutHeader.TileY0) + OutHeader.TileHeight <= OutHeader.Y0)
+    {
+        OutError = FString(TEXT("its tiles don't start at its image area"));
         return false;
     }
 
@@ -1278,6 +1294,19 @@ static void PlaceTileComponent(const FJ2KTileComponent& Component, int32 ImageX0
     }
 }
 
+// Zeros for a component, false when there isn't memory for them
+template<typename SampleType>
+static bool AllocateSamples(const FHTJ2KComponent& Component, TArray<SampleType>& OutSamples)
+{
+    if (!OutSamples.TryResizeUninitialized(Component.Width * Component.Height))
+    {
+        return false;
+    }
+
+    OutSamples.Fill(SampleType(0));
+    return true;
+}
+
 // Decodes a tile's code blocks and runs the inverse wavelet, writing each component's samples into its place in the image: reversible ones
 // as integers, irreversible ones as floats in OutFloats
 static bool DecodeTile(const FJ2KHeader& Header, int64 TileX0, int64 TileY0, int64 TileX1, int64 TileY1, const TArray<uint8>& Data, TArray<FHTJ2KComponent>& OutComponents,
@@ -1394,7 +1423,7 @@ static bool DecodeTile(const FJ2KHeader& Header, int64 TileX0, int64 TileY0, int
     return true;
 }
 
-bool HTJ2K::Decode(const uint8* Data, uint64 Size, FHTJ2KImage& OutImage, FString& OutError)
+bool HTJ2K::Decode(const uint8* Data, uint64 Size, const FHTJ2KLimits& Limits, FHTJ2KImage& OutImage, FString& OutError)
 {
     OutImage = FHTJ2KImage();
 
@@ -1402,6 +1431,16 @@ bool HTJ2K::Decode(const uint8* Data, uint64 Size, FHTJ2KImage& OutImage, FStrin
     FJ2KHeader    Header;
     if (!ReadMainHeader(Reader, Header, OutError))
     {
+        return false;
+    }
+
+    const int64 Width  = int64(Header.Width) - Header.X0;
+    const int64 Height = int64(Header.Height) - Header.Y0;
+    if (Header.Components.Size() != Limits.NumComponents || Width > Limits.MaxWidth || Height > Limits.MaxHeight ||
+        Header.Width > uint32(TNumericLimits<int32>::Max()) || Header.Height > uint32(TNumericLimits<int32>::Max()))
+    {
+        OutError = FString::Printf(TEXT("it holds %d components of %lld x %lld, not %d of at most %lld x %lld"), Header.Components.Size(), Width, Height,
+            Limits.NumComponents, Limits.MaxWidth, Limits.MaxHeight);
         return false;
     }
 
@@ -1432,17 +1471,17 @@ bool HTJ2K::Decode(const uint8* Data, uint64 Size, FHTJ2KImage& OutImage, FStrin
             return false;
         }
 
-        Output.Samples.Reset(Output.Width * Output.Height, 0);
-        if (!Info.Coding.bReversible)
+        if (!AllocateSamples(Output, Output.Samples) || (!Info.Coding.bReversible && !AllocateSamples(Output, Floats[Index])))
         {
-            Floats[Index].Reset(Output.Width * Output.Height, 0.0f);
+            OutError = FString::Printf(TEXT("there isn't memory for a component's %d x %d samples"), Output.Width, Output.Height);
+            return false;
         }
     }
 
     // Each tile's data from its tile parts in turn, as packets run on across them
     const int64 NumTilesX = CeilDiv(int64(Header.Width) - Header.TileX0, Header.TileWidth);
     const int64 NumTilesY = CeilDiv(int64(Header.Height) - Header.TileY0, Header.TileHeight);
-    if (NumTilesX <= 0 || NumTilesY <= 0 || NumTilesX * NumTilesY > 65535)
+    if (NumTilesX > MaxTiles || NumTilesY > MaxTiles || NumTilesX * NumTilesY > MaxTiles)
     {
         OutError = FString(TEXT("its tiles aren't valid"));
         return false;

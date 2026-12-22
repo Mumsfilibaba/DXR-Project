@@ -1,4 +1,5 @@
 #include "Core/Compression/Inflate.h"
+#include "Core/Image/ImageMemory.h"
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
@@ -33,6 +34,9 @@ static constexpr uint64 DeepSizesSize = 3 * sizeof(uint64);
 // OpenEXR's limit on a tile's width and height
 static constexpr uint32 MaxTileSize = 0x7FFFFFFF / 4;
 
+// OpenEXR's limit on a window's corners either side of 0, which keeps a window's size within 32 bits
+static constexpr int32 MaxWindowCorner = 0x7FFFFFFF / 2;
+
 // Where a tiled level's tiles start among the image's chunks, and how many it has across and down
 struct FEXRLevelTiles
 {
@@ -41,7 +45,8 @@ struct FEXRLevelTiles
     int64 NumTilesY  = 0;
 };
 
-// What a header says about how its part is stored, beyond FEXRHeader: the chunk count multi-part files give, and whether a type is named
+// What a header says about how its part is stored, beyond FEXRHeader: the chunk count multi-part files give, and whether a type OpenEXR
+// defines is named
 struct FEXRHeaderStorage
 {
     int64 ChunkCount = -1;
@@ -77,9 +82,26 @@ static int32 GetLinesPerChunk(EEXRCompression Compression)
     }
 }
 
-static int32 GetPixelSize(EEXRPixelType Type)
+// The most bytes a byte of a compression's data can unpack to, or 0 for one that has no such bound: RLE's run of 128 from 2 bytes, DEFLATE's
+// 1032, a third more for PXR24's floats of 3 bytes, PIZ's 255 values of 2 bytes from 9 bits, B44A's 32 bytes from a flat block's 3, DWA's 64
+// floats from a deflated value of 2 bytes, and Zstandard's block of 128 KB from 4 bytes
+static int64 GetLargestRatio(EEXRCompression Compression)
 {
-    return Type == EEXRPixelType::Half ? 2 : 4;
+    switch (Compression)
+    {
+        case EEXRCompression::None:  return 1;
+        case EEXRCompression::RLE:   return 64;
+        case EEXRCompression::ZIPS:
+        case EEXRCompression::ZIP:   return 1032;
+        case EEXRCompression::PXR24: return 1376;
+        case EEXRCompression::PIZ:   return 512;
+        case EEXRCompression::B44:
+        case EEXRCompression::B44A:  return 11;
+        case EEXRCompression::DWAA:
+        case EEXRCompression::DWAB:  return 132096;
+        case EEXRCompression::ZSTD:  return 32768;
+        default:                     return 0;
+    }
 }
 
 static bool IsDeep(EEXRPartType Type)
@@ -105,6 +127,13 @@ static bool ReadBox(const FEXRAttribute& Attribute, FEXRBox& OutBox)
     return !Reader.HasError() && Attribute.Type.Equals(TEXT("box2i"));
 }
 
+// Whether a window holds a pixel and its corners are within OpenEXR's limit
+static bool IsValidWindow(const FEXRBox& Window)
+{
+    return Window.MinX <= Window.MaxX && Window.MinY <= Window.MaxY && Window.MinX > -MaxWindowCorner && Window.MinY > -MaxWindowCorner &&
+        Window.MaxX < MaxWindowCorner && Window.MaxY < MaxWindowCorner;
+}
+
 static bool ReadChannelList(const FEXRAttribute& Attribute, TArray<FEXRChannel>& OutChannels)
 {
     FBinaryReader Reader(Attribute.Value.Data(), static_cast<uint64>(Attribute.Value.Size()));
@@ -127,7 +156,26 @@ static bool ReadChannelList(const FEXRAttribute& Attribute, TArray<FEXRChannel>&
         Channel.Type = static_cast<EEXRPixelType>(Type);
     }
 
-    return !Reader.HasError() && Reader.ReadUInt8() == 0 && Attribute.Type.Equals(TEXT("chlist"));
+    if (Reader.HasError() || Reader.ReadUInt8() != 0 || !Attribute.Type.Equals(TEXT("chlist")))
+    {
+        return false;
+    }
+
+    // OpenEXR keeps channels sorted by name, and lays out their samples that way, whatever order the list is in
+    OutChannels.SortWithPredicate([](const FEXRChannel& Left, const FEXRChannel& Right)
+    {
+        return Left.Name < Right.Name;
+    });
+
+    for (int32 Index = 1; Index < OutChannels.Size(); ++Index)
+    {
+        if (OutChannels[Index].Name.Equals(OutChannels[Index - 1].Name))
+        {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 static bool ReadTileDesc(const FEXRAttribute& Attribute, FEXRTileDesc& OutTiles)
@@ -289,8 +337,7 @@ static bool ReadHeader(FBinaryReader& Reader, FEXRHeader& OutHeader, FEXRHeaderS
         }
         else if (Attribute.Name.Equals(TEXT("type")))
         {
-            bValid            = ReadPartType(Attribute, OutHeader.Type);
-            OutStorage.bType = true;
+            OutStorage.bType = ReadPartType(Attribute, OutHeader.Type);
         }
         else if (Attribute.Name.Equals(TEXT("chunkCount")))
         {
@@ -338,8 +385,12 @@ static bool ReadHeader(FBinaryReader& Reader, FEXRHeader& OutHeader, FEXRHeaderS
     return true;
 }
 
-// RLE: a negative count is that many literal bytes, any other count repeats the next byte count + 1 times
-static bool DecodeRLE(const uint8* Input, uint64 InputSize, uint8* Output, uint64 OutputSize)
+int32 EXRCodecs::GetPixelSize(EEXRPixelType Type)
+{
+    return Type == EEXRPixelType::Half ? 2 : 4;
+}
+
+bool EXRCodecs::DecodeRLE(const uint8* Input, uint64 InputSize, uint8* Output, uint64 OutputSize)
 {
     uint64 In  = 0;
     uint64 Out = 0;
@@ -374,8 +425,7 @@ static bool DecodeRLE(const uint8* Input, uint64 InputSize, uint8* Output, uint6
     return Out == OutputSize;
 }
 
-// RLE and ZIP store each byte as its difference from the one before, plus 128, with the bytes' even and odd halves split apart
-static void UndoPredictorAndSplit(uint8* Bytes, uint64 Size, uint8* Output)
+void EXRCodecs::UndoPredictorAndSplit(uint8* Bytes, uint64 Size, uint8* Output)
 {
     for (uint64 Index = 1; Index < Size; ++Index)
     {
@@ -392,27 +442,25 @@ static void UndoPredictorAndSplit(uint8* Bytes, uint64 Size, uint8* Output)
 
 static bool DecompressChunk(EEXRCompression Compression, const FEXRChunkLines& Lines, const uint8* Packed, uint64 PackedSize, uint8* Output, uint64 OutputSize, TArray<uint8>& Scratch)
 {
-    Scratch.Resize(static_cast<int32>(OutputSize));
-
     switch (Compression)
     {
         case EEXRCompression::RLE:
-            if (!DecodeRLE(Packed, PackedSize, Scratch.Data(), OutputSize))
+            if (!Scratch.TryResizeUninitialized(static_cast<int32>(OutputSize)) || !EXRCodecs::DecodeRLE(Packed, PackedSize, Scratch.Data(), OutputSize))
             {
                 return false;
             }
 
-            UndoPredictorAndSplit(Scratch.Data(), OutputSize, Output);
+            EXRCodecs::UndoPredictorAndSplit(Scratch.Data(), OutputSize, Output);
             return true;
 
         case EEXRCompression::ZIPS:
         case EEXRCompression::ZIP:
-            if (!Inflate::DecompressZlib(Packed, PackedSize, Scratch.Data(), OutputSize))
+            if (!Scratch.TryResizeUninitialized(static_cast<int32>(OutputSize)) || !Inflate::DecompressZlib(Packed, PackedSize, Scratch.Data(), OutputSize))
             {
                 return false;
             }
 
-            UndoPredictorAndSplit(Scratch.Data(), OutputSize, Output);
+            EXRCodecs::UndoPredictorAndSplit(Scratch.Data(), OutputSize, Output);
             return true;
 
         case EEXRCompression::PIZ:
@@ -641,7 +689,7 @@ static bool UnpackChunk(const FEXRHeader& Header, const FEXRChunkRegion& Region,
         for (const FEXRChannel& Channel : Header.Channels)
         {
             const bool bSampled = EXRCodecs::PositiveModulo(Y, Channel.YSampling) == 0;
-            UnpackedSize += bSampled ? uint64(EXRCodecs::CountSamples(Channel.XSampling, ChunkLines.MinX, ChunkLines.MaxX)) * GetPixelSize(Channel.Type) : 0;
+            UnpackedSize += bSampled ? uint64(EXRCodecs::CountSamples(Channel.XSampling, ChunkLines.MinX, ChunkLines.MaxX)) * EXRCodecs::GetPixelSize(Channel.Type) : 0;
         }
     }
 
@@ -654,8 +702,8 @@ static bool UnpackChunk(const FEXRHeader& Header, const FEXRChunkRegion& Region,
     const uint8* Lines = Packed;
     if (PackedSize != UnpackedSize)
     {
-        Unpacked.Resize(static_cast<int32>(UnpackedSize));
-        if (Header.Compression == EEXRCompression::None || !DecompressChunk(Header.Compression, ChunkLines, Packed, PackedSize, Unpacked.Data(), UnpackedSize, Scratch))
+        if (Header.Compression == EEXRCompression::None || !Unpacked.TryResizeUninitialized(static_cast<int32>(UnpackedSize)) ||
+            !DecompressChunk(Header.Compression, ChunkLines, Packed, PackedSize, Unpacked.Data(), UnpackedSize, Scratch))
         {
             return false;
         }
@@ -673,7 +721,7 @@ static bool UnpackChunk(const FEXRHeader& Header, const FEXRChunkRegion& Region,
                 continue;
             }
 
-            const uint64 PixelSize = GetPixelSize(Channel.Type);
+            const uint64 PixelSize = EXRCodecs::GetPixelSize(Channel.Type);
             const uint64 RowSize   = uint64(EXRCodecs::CountSamples(Channel.XSampling, ChunkLines.MinX, ChunkLines.MaxX)) * PixelSize;
             const uint64 Row       = uint64((int64(Y) - Window.MinY) / Channel.YSampling);
             const uint64 Column    = uint64(Region.MinX / Channel.XSampling);
@@ -686,8 +734,9 @@ static bool UnpackChunk(const FEXRHeader& Header, const FEXRChunkRegion& Region,
     return true;
 }
 
-// Checks a part's header and sets up its levels and their samples, with how many chunks hold them and where each tiled level's start
-static bool PreparePart(FEXRImage& Image, TArray<FEXRLevelTiles>& OutLevelTiles, int64& OutNumChunks, FString& OutError)
+// Checks a part's header and sets up its levels and their samples, with how many chunks hold them and where each tiled level's start. What
+// FileSize bytes can't unpack to is refused before there's memory made for it
+static bool PreparePart(uint64 FileSize, FEXRImage& Image, TArray<FEXRLevelTiles>& OutLevelTiles, int64& OutNumChunks, FString& OutError)
 {
     FEXRHeader& Header = Image.Header;
     const bool  bDeep  = IsDeep(Header.Type);
@@ -702,12 +751,27 @@ static bool PreparePart(FEXRImage& Image, TArray<FEXRLevelTiles>& OutLevelTiles,
         return false;
     }
 
+    if (Header.Channels.IsEmpty())
+    {
+        OutError = FString(TEXT("it has no channels"));
+        return false;
+    }
+
+    for (const FEXRBox* Checked : { &Header.DataWindow, &Header.DisplayWindow })
+    {
+        if (!IsValidWindow(*Checked))
+        {
+            OutError = FString::Printf(TEXT("its %s window, (%d, %d) to (%d, %d), isn't valid"), Checked == &Header.DataWindow ? TEXT("data") : TEXT("display"),
+                Checked->MinX, Checked->MinY, Checked->MaxX, Checked->MaxY);
+            return false;
+        }
+    }
+
     const FEXRBox& Window = Header.DataWindow;
     const int64    Width  = int64(Window.MaxX) - Window.MinX + 1;
     const int64    Height = int64(Window.MaxY) - Window.MinY + 1;
-    if (Width <= 0 || Height <= 0 || Header.Channels.IsEmpty())
+    if (!ImageMemory::CheckSize(Width, Height, OutError))
     {
-        OutError = FString(TEXT("its data window or channel list is empty"));
         return false;
     }
 
@@ -742,6 +806,22 @@ static bool PreparePart(FEXRImage& Image, TArray<FEXRLevelTiles>& OutLevelTiles,
         }
     }
 
+    // A chunk's sizes are 32-bit, those of a deep one's table of sample counts too; lines a channel isn't sampled on are left to the chunk
+    const int64 ChunkWidth  = bTiled ? Math::Min<int64>(Header.Tiles.GetValue().Width, Width) : Width;
+    const int64 ChunkHeight = Math::Min<int64>(bTiled ? Header.Tiles.GetValue().Height : GetLinesPerChunk(Compression), Height);
+    int64       ChunkSize   = bDeep ? ChunkWidth * ChunkHeight * int64(sizeof(uint32)) : 0;
+    for (int32 Index = 0; !bDeep && Index < Header.Channels.Size(); ++Index)
+    {
+        const FEXRChannel& Channel = Header.Channels[Index];
+        ChunkSize += (ChunkWidth / Channel.XSampling) * (ChunkHeight / Channel.YSampling) * EXRCodecs::GetPixelSize(Channel.Type);
+    }
+
+    if (ChunkSize > int64(TNumericLimits<int32>::Max()))
+    {
+        OutError = FString::Printf(TEXT("a chunk of its %lld x %lld pixels holds more than the 2 GB one can"), Width, Height);
+        return false;
+    }
+
     if (bTiled)
     {
         AddTiledLevels(Image, Width, Height, OutLevelTiles, OutNumChunks);
@@ -754,36 +834,54 @@ static bool PreparePart(FEXRImage& Image, TArray<FEXRLevelTiles>& OutLevelTiles,
         OutNumChunks = (Height + GetLinesPerChunk(Header.Compression) - 1) / GetLinesPerChunk(Header.Compression);
     }
 
-    // A deep level's samples are laid out once its sample counts are read
-    for (FEXRLevel& Level : Image.Levels)
+    if (bDeep && Width * Height > int64(TNumericLimits<int32>::Max()))
     {
-        Level.ChannelData.Resize(Header.Channels.Size());
-        if (bDeep && int64(Level.Width) * Level.Height > int64(TNumericLimits<int32>::Max()))
-        {
-            OutError = FString(TEXT("its sample counts hold more than 2 GB"));
-            return false;
-        }
-        else if (bDeep)
-        {
-            Level.SampleCounts.Reset(Level.Width * Level.Height, 0u);
-            continue;
-        }
+        OutError = FString::Printf(TEXT("it holds deep data for %lld x %lld pixels, more than can be read"), Width, Height);
+        return false;
+    }
 
-        for (int32 Index = 0; Index < Header.Channels.Size(); ++Index)
-        {
-            const FEXRChannel& Channel     = Header.Channels[Index];
-            const int64        ChannelSize = int64(Level.Width / Channel.XSampling) * (Level.Height / Channel.YSampling) * GetPixelSize(Channel.Type);
-            if (ChannelSize > int64(TNumericLimits<int32>::Max()))
-            {
-                OutError = FString::Printf(TEXT("channel %s holds more than 2 GB"), *Channel.Name);
-                return false;
-            }
+    // What every level's samples take, or a deep one's counts, whose samples are laid out once those are read
+    const auto GetChannelSize = [&](const FEXRLevel& Level, const FEXRChannel& Channel)
+    {
+        return int64(Level.Width / Channel.XSampling) * (Level.Height / Channel.YSampling) * EXRCodecs::GetPixelSize(Channel.Type);
+    };
 
-            Level.ChannelData[Index].Resize(static_cast<int32>(ChannelSize));
+    int64 TotalSize = 0;
+    for (const FEXRLevel& Level : Image.Levels)
+    {
+        TotalSize += bDeep ? int64(Level.Width) * Level.Height * int64(sizeof(uint32)) : 0;
+        for (int32 Index = 0; !bDeep && Index < Header.Channels.Size(); ++Index)
+        {
+            TotalSize += GetChannelSize(Level, Header.Channels[Index]);
         }
     }
 
-    return true;
+    // OpenEXR's older writers cut short a deep part's uncompressed counts, which are read as zeros
+    const int64 Ratio = bDeep && Compression == EEXRCompression::None ? 0 : GetLargestRatio(Compression);
+    if (Ratio > 0 && uint64(TotalSize / Ratio) > FileSize)
+    {
+        OutError = FString::Printf(TEXT("its %lld x %lld pixels take %lld bytes, more than its file of %llu can hold"), Width, Height, TotalSize, FileSize);
+        return false;
+    }
+
+    // Every sample and count is in one chunk or another, so none is set here
+    bool bMemory = true;
+    for (FEXRLevel& Level : Image.Levels)
+    {
+        Level.ChannelData.Resize(Header.Channels.Size());
+        bMemory = bMemory && (!bDeep || Level.SampleCounts.TryResizeUninitialized(Level.Width * Level.Height));
+        for (int32 Index = 0; !bDeep && bMemory && Index < Header.Channels.Size(); ++Index)
+        {
+            bMemory = Level.ChannelData[Index].TryResizeUninitialized(GetChannelSize(Level, Header.Channels[Index]));
+        }
+    }
+
+    if (!bMemory)
+    {
+        OutError = FString::Printf(TEXT("there isn't memory for the %lld bytes its %lld x %lld pixels take"), TotalSize, Width, Height);
+    }
+
+    return bMemory;
 }
 
 // A deep chunk's place, its packed sample count table and samples, and the samples' unpacked size
@@ -858,7 +956,7 @@ static bool DecodeDeepPart(const uint8* Data, uint64 Size, int32 PartIndex, bool
         // A table compression didn't shrink is stored as it is. Uncompressed, OpenEXR's older writers left a whole tile's room for an edge
         // tile's table, its counts packed at the start, so OpenEXR takes what it needs and fills a short one with zeros
         const uint8* Table = Deep.Table;
-        if (Header.Compression == EEXRCompression::None && Deep.TableSize != TableSize && TableSize <= uint64(TNumericLimits<int32>::Max()))
+        if (Header.Compression == EEXRCompression::None && Deep.TableSize != TableSize)
         {
             Unpacked.Reset(static_cast<int32>(TableSize), 0);
             Memory::Memcpy(Unpacked.Data(), Deep.Table, Math::Min(Deep.TableSize, TableSize));
@@ -866,9 +964,8 @@ static bool DecodeDeepPart(const uint8* Data, uint64 Size, int32 PartIndex, bool
         }
         else if (Deep.TableSize != TableSize)
         {
-            Unpacked.Resize(static_cast<int32>(Math::Min<uint64>(TableSize, TNumericLimits<int32>::Max())));
             const FEXRChunkLines TableLines = GetChunkLines(Header, Region, TableChannels);
-            if (TableSize > uint64(TNumericLimits<int32>::Max()) || Header.Compression == EEXRCompression::None ||
+            if (!Unpacked.TryResizeUninitialized(static_cast<int32>(TableSize)) ||
                 !DecompressChunk(Header.Compression, TableLines, Deep.Table, Deep.TableSize, Unpacked.Data(), TableSize, Scratch))
             {
                 OutError = FString::Printf(TEXT("the %s sample counts of the chunk at offset %llu can't be decompressed"), Compression, static_cast<unsigned long long>(Offset));
@@ -905,7 +1002,12 @@ static bool DecodeDeepPart(const uint8* Data, uint64 Size, int32 PartIndex, bool
         FEXRLevel&      Level   = Image.Levels[LevelIndex];
         TArray<uint32>& Starts  = PixelOffsets[LevelIndex];
         uint64          Samples = 0;
-        Starts.Resize(Level.SampleCounts.Size());
+        if (!Starts.TryResizeUninitialized(Level.SampleCounts.Size()))
+        {
+            OutError = FString::Printf(TEXT("there isn't memory for its %d x %d pixels of deep data"), Level.Width, Level.Height);
+            return false;
+        }
+
         for (int32 Pixel = 0; Pixel < Level.SampleCounts.Size(); ++Pixel)
         {
             Starts[Pixel] = static_cast<uint32>(Math::Min<uint64>(Samples, TNumericLimits<uint32>::Max()));
@@ -914,21 +1016,25 @@ static bool DecodeDeepPart(const uint8* Data, uint64 Size, int32 PartIndex, bool
 
         for (int32 Index = 0; Index < Header.Channels.Size(); ++Index)
         {
-            const uint64 ChannelSize = Samples * GetPixelSize(Header.Channels[Index].Type);
+            const uint64 ChannelSize = Samples * EXRCodecs::GetPixelSize(Header.Channels[Index].Type);
             if (ChannelSize > uint64(TNumericLimits<int32>::Max()))
             {
                 OutError = FString::Printf(TEXT("channel %s holds more than 2 GB of samples"), *Header.Channels[Index].Name);
                 return false;
             }
 
-            Level.ChannelData[Index].Resize(static_cast<int32>(ChannelSize));
+            if (!Level.ChannelData[Index].TryResizeUninitialized(static_cast<int64>(ChannelSize)))
+            {
+                OutError = FString::Printf(TEXT("there isn't memory for channel %s's %llu bytes of samples"), *Header.Channels[Index].Name, static_cast<unsigned long long>(ChannelSize));
+                return false;
+            }
         }
     }
 
     uint64 SampleSize = 0;
     for (const FEXRChannel& Channel : Header.Channels)
     {
-        SampleSize += GetPixelSize(Channel.Type);
+        SampleSize += EXRCodecs::GetPixelSize(Channel.Type);
     }
 
     TArray<uint64> LineSamples;
@@ -962,8 +1068,8 @@ static bool DecodeDeepPart(const uint8* Data, uint64 Size, int32 PartIndex, bool
             FEXRChunkLines Lines = GetChunkLines(Header, Region, Header.Channels);
             Lines.DeepLineSamples = LineSamples.Data();
 
-            Unpacked.Resize(static_cast<int32>(UnpackedSize));
-            if (Header.Compression == EEXRCompression::None || !DecompressChunk(Header.Compression, Lines, Deep.Samples, Deep.SamplesSize, Unpacked.Data(), UnpackedSize, Scratch))
+            if (Header.Compression == EEXRCompression::None || !Unpacked.TryResizeUninitialized(static_cast<int32>(UnpackedSize)) ||
+                !DecompressChunk(Header.Compression, Lines, Deep.Samples, Deep.SamplesSize, Unpacked.Data(), UnpackedSize, Scratch))
             {
                 OutError = FString::Printf(TEXT("the %s samples of lines %d to %d can't be decompressed"), Compression, Lines.FirstY, Lines.LastY);
                 return false;
@@ -977,7 +1083,7 @@ static bool DecodeDeepPart(const uint8* Data, uint64 Size, int32 PartIndex, bool
             const uint32 First = PixelOffsets[Region.LevelIndex][(Region.MinY + Y) * Level.Width + Region.MinX];
             for (int32 Index = 0; Index < Header.Channels.Size(); ++Index)
             {
-                const uint64 PixelSize = GetPixelSize(Header.Channels[Index].Type);
+                const uint64 PixelSize = EXRCodecs::GetPixelSize(Header.Channels[Index].Type);
                 const uint64 Bytes     = LineSamples[Y] * PixelSize;
                 Memory::Memcpy(Level.ChannelData[Index].Data() + uint64(First) * PixelSize, Samples, Bytes);
                 Samples += Bytes;
@@ -1128,12 +1234,14 @@ bool OpenEXR::Read(const uint8* Data, uint64 Size, FEXRFile& OutFile, FString& O
     int64 NumChunks = 0;
     for (int32 PartIndex = 0; PartIndex < OutFile.Parts.Size(); ++PartIndex)
     {
-        // A part's type attribute says how it's stored; a single-part file without one is as its tiled flag says. The flags have to allow the
-        // type: the tiled flag only for an ordinary tiled image, deep data only with the non-image flag
+        // An ordinary single-part file is stored as its tiled flag says, whatever type its header names, since programs that make one kind of
+        // file from another leave that behind. In others the type attribute says it, and the flags have to allow it: deep data only with the
+        // non-image flag, and a single part with that flag only deep
         FEXRHeader& Header     = OutFile.Parts[PartIndex].Header;
         const bool  bTiledFlag = (Version & EXRTiledFlag) != 0;
         const bool  bDeepFlag  = (Version & EXRNonImageFlag) != 0;
-        if (!bMultipart && !Storage[0].bType)
+        const bool  bOrdinary  = !bMultipart && !bDeepFlag;
+        if (bOrdinary)
         {
             Header.Type = bTiledFlag ? EEXRPartType::Tiled : EEXRPartType::Scanline;
         }
@@ -1147,18 +1255,18 @@ bool OpenEXR::Read(const uint8* Data, uint64 Size, FEXRFile& OutFile, FString& O
 
         if (bMultipart && (!Storage[PartIndex].bType || Storage[PartIndex].ChunkCount < 0))
         {
-            OutError = FString::Printf(TEXT("part %d's header lacks the type or chunkCount every part needs"), PartIndex);
+            OutError = FString::Printf(TEXT("part %d's header lacks a type OpenEXR defines or the chunkCount every part needs"), PartIndex);
             return false;
         }
 
         int64 PartChunks = 0;
-        if (!PreparePart(OutFile.Parts[PartIndex], LevelTiles[PartIndex], PartChunks, OutError))
+        if (!PreparePart(Size, OutFile.Parts[PartIndex], LevelTiles[PartIndex], PartChunks, OutError))
         {
             OutError = bMultipart ? FString::Printf(TEXT("part %d: %s"), PartIndex, *OutError) : OutError;
             return false;
         }
 
-        if (Storage[PartIndex].ChunkCount >= 0 && Storage[PartIndex].ChunkCount != PartChunks)
+        if (!bOrdinary && Storage[PartIndex].ChunkCount >= 0 && Storage[PartIndex].ChunkCount != PartChunks)
         {
             OutError = FString::Printf(TEXT("part %d's chunkCount of %lld doesn't match the %lld chunks its size needs"), PartIndex,
                 static_cast<long long>(Storage[PartIndex].ChunkCount), static_cast<long long>(PartChunks));
@@ -1205,7 +1313,7 @@ bool OpenEXR::Read(const uint8* Data, uint64 Size, FEXRFile& OutFile, FString& O
     return true;
 }
 
-void OpenEXR::Flatten(const FEXRImage& Deep, FEXRImage& OutFlat)
+bool OpenEXR::Flatten(const FEXRImage& Deep, FEXRImage& OutFlat, FString& OutError)
 {
     OutFlat        = FEXRImage();
     OutFlat.Header = Deep.Header;
@@ -1239,7 +1347,11 @@ void OpenEXR::Flatten(const FEXRImage& Deep, FEXRImage& OutFlat)
         for (int32 Index = 0; Index < NumChannels; ++Index)
         {
             GetChannelFloats(Deep, Index, Values[Index], LevelIndex);
-            Level.ChannelData[Index].Resize(Source.SampleCounts.Size() * static_cast<int32>(sizeof(float)));
+            if (!Level.ChannelData[Index].TryResizeUninitialized(int64(Source.SampleCounts.Size()) * int64(sizeof(float))))
+            {
+                OutError = FString::Printf(TEXT("there isn't memory to composite its %d x %d pixels of deep data"), Source.Width, Source.Height);
+                return false;
+            }
         }
 
         uint32 First = 0;
@@ -1293,6 +1405,8 @@ void OpenEXR::Flatten(const FEXRImage& Deep, FEXRImage& OutFlat)
             }
         }
     }
+
+    return true;
 }
 
 int32 OpenEXR::FindLevel(const FEXRImage& Image, int32 LevelX, int32 LevelY)
@@ -1325,7 +1439,7 @@ void OpenEXR::GetChannelFloats(const FEXRImage& Image, int32 ChannelIndex, TArra
 {
     const EEXRPixelType    Type    = Image.Header.Channels[ChannelIndex].Type;
     const TArray64<uint8>& Samples = Image.Levels[LevelIndex].ChannelData[ChannelIndex];
-    const int64            Count   = Samples.Size() / GetPixelSize(Type);
+    const int64            Count   = Samples.Size() / EXRCodecs::GetPixelSize(Type);
 
     OutValues.Resize(Count);
     ConvertSamples(Type, Samples.Data(), 0, Count, OutValues.Data());
@@ -1333,7 +1447,7 @@ void OpenEXR::GetChannelFloats(const FEXRImage& Image, int32 ChannelIndex, TArra
 
 void OpenEXR::ConvertSamples(EEXRPixelType Type, const uint8* Samples, int64 First, int64 Count, float* OutValues)
 {
-    const uint8* Source = Samples + First * GetPixelSize(Type);
+    const uint8* Source = Samples + First * EXRCodecs::GetPixelSize(Type);
     if (Type == EEXRPixelType::Half)
     {
         FFloat16::ToFloats(reinterpret_cast<const uint16*>(Source), OutValues, Count);

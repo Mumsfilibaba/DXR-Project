@@ -4,6 +4,7 @@
 #include <Core/Math/Math.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
+#include <FormatJPEG/JPEG.h>
 #include <FormatTIFF/TIFF.h>
 
 #include "TestCommon/TestMacros.h"
@@ -361,6 +362,65 @@ static TArray<uint8> EncodeLiteralLZW(const TArray<uint8>& Bytes, bool bOldStyle
     return Output;
 }
 
+// TIFF's LZW of a byte repeated, each code the string of one more than the last, so it's in the decoder's table only as it's read
+static TArray<uint8> EncodeRunLZW(int32 NumBytes, uint8 Byte)
+{
+    TArray<uint8> Output;
+    uint64        Position = 0;
+    const auto    Write    = [&](uint32 Code, uint32 Width)
+    {
+        for (uint32 Bit = 0; Bit < Width; ++Bit, ++Position)
+        {
+            if (Position / 8 >= uint64(Output.Size()))
+            {
+                Output.Add(0);
+            }
+
+            Output[static_cast<int32>(Position / 8)] |= static_cast<uint8>(((Code >> (Width - 1 - Bit)) & 1u) << (7 - Position % 8));
+        }
+    };
+
+    uint32 Width = 9;
+    Write(256, Width);
+    for (int32 Length = 1; NumBytes > 0; ++Length)
+    {
+        const int32 Taken = Math::Min(Length, NumBytes);
+        Write(Taken == 1 ? Byte : static_cast<uint32>(256 + Taken), Width);
+        NumBytes -= Taken;
+
+        // The table holds a string for every code after the first, and grows one code early
+        const uint32 Next = static_cast<uint32>(257 + Length);
+        Width += Width < 12 && Next + 1 >= (1u << Width) ? 1 : 0;
+    }
+
+    Write(257, Width);
+    return Output;
+}
+
+// A little-endian classic TIFF's first directory: where its entry for a tag starts, or where the next directory's offset is for tag 0
+static int32 FindEntry(const TArray<uint8>& Bytes, uint16 Tag)
+{
+    const int32 Directory  = Bytes[4] | (Bytes[5] << 8) | (Bytes[6] << 16);
+    const int32 NumEntries = Bytes[Directory] | (Bytes[Directory + 1] << 8);
+    for (int32 Entry = 0; Entry < NumEntries; ++Entry)
+    {
+        const int32 At = Directory + 2 + Entry * 12;
+        if ((Bytes[At] | (Bytes[At + 1] << 8)) == Tag)
+        {
+            return At;
+        }
+    }
+
+    return Directory + 2 + NumEntries * 12;
+}
+
+static void RenameTag(TArray<uint8>& Bytes, uint16 From, uint16 To)
+{
+    const int32 At = FindEntry(Bytes, From);
+    Bytes[At]     = static_cast<uint8>(To);
+    Bytes[At + 1] = static_cast<uint8>(To >> 8);
+}
+
 // A Zstandard frame of raw blocks, which every decoder takes
 static TArray<uint8> MakeZstdFrame(const TArray<uint8>& Content)
 {
@@ -561,8 +621,9 @@ bool TIFF_Test()
                     }
                 }
 
-                FTestPage Page = MakePage(4, 1, 1, 1, Strip);
+                FTestPage Page = MakePage(4, 1, 1, 1, EncodeLiteralLZW(Strip, false));
                 SetField(Page, MakeField(258, { Bits }));
+                Page.Fields.Add(MakeField(259, { 5 }));
                 Page.Fields.Add(MakeField(317, { 2 }));
                 const double Largest = Bits == 16 ? 65535.0 : 4294967295.0;
                 TEST_EXPECT(ReadBytes(FTIFFWriter(bBigEndian).Write({ Page }), Image, Error) && Image.bDeep && Image.Colors.Size() == 16);
@@ -678,7 +739,7 @@ bool TIFF_Test()
         TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("old-style JPEG")));
         SetField(Page, MakeField(259, { 4 }));
         TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("CCITT fax 4")));
-        SetField(Page, MakeField(259, { 1 }));
+        SetField(Page, MakeField(259, { 5 }));
         SetField(Page, MakeField(317, { 3 }));
         TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && Error.Contains(TEXT("predictor 3 on 8-bit integer")));
         SetField(Page, MakeField(317, { 1 }));
@@ -701,6 +762,7 @@ bool TIFF_Test()
 
         FTestPage FloatDifferences = MakePage(1, 1, 1, 1, { 1, 2, 3, 4 });
         SetField(FloatDifferences, MakeField(258, { 32 }));
+        FloatDifferences.Fields.Add(MakeField(259, { 5 }));
         FloatDifferences.Fields.Add(MakeField(339, { 3 }));
         FloatDifferences.Fields.Add(MakeField(317, { 2 }));
         TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ FloatDifferences }), Image, Error) && Error.Contains(TEXT("predictor 2 on 32-bit float")));
@@ -720,6 +782,7 @@ bool TIFF_Test()
 
         FTestPage NibbleDifferences = MakePage(2, 1, 1, 1, { 0x12 });
         SetField(NibbleDifferences, MakeField(258, { 4 }));
+        NibbleDifferences.Fields.Add(MakeField(259, { 5 }));
         NibbleDifferences.Fields.Add(MakeField(317, { 2 }));
         TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ NibbleDifferences }), Image, Error) && Error.Contains(TEXT("predictor 2 on 4-bit")));
 
@@ -741,7 +804,7 @@ bool TIFF_Test()
         // 64 grey strips of 4 rows of 16384 pixels, each the same bytes, enough for several jobs
         static constexpr uint32 Width     = 16384;
         static constexpr uint32 NumStrips = 64;
-        const auto MakeStrips = [](const TArray<int32>& Short)
+        const auto MakeStrips = [](const TArray<int32>& Short, bool bPackBits)
         {
             TArray<uint8> File = { 'I', 'I', 42, 0 };
             const auto Append = [&File](uint32 Value, int32 Bytes)
@@ -752,11 +815,17 @@ bool TIFF_Test()
                 }
             };
 
-            // The strips' bytes, their offsets and their counts, then the directory
-            const uint32 Counts = 8 + Width * 4 + NumStrips * 4;
+            // The strips' bytes, as they are or as PackBits' literals of 128, their offsets and their counts, then the directory
+            const uint32 StripBytes = Width * 4 + (bPackBits ? Width * 4 / 128 : 0);
+            const uint32 Counts     = 8 + StripBytes + NumStrips * 4;
             Append(Counts + NumStrips * 4, 4);
             for (uint32 Pixel = 0; Pixel < Width * 4; ++Pixel)
             {
+                if (bPackBits && Pixel % 128 == 0)
+                {
+                    File.Add(127);
+                }
+
                 File.Add(static_cast<uint8>(Pixel % 251));
             }
 
@@ -767,13 +836,13 @@ bool TIFF_Test()
 
             for (uint32 Strip = 0; Strip < NumStrips; ++Strip)
             {
-                Append(Short.Contains(static_cast<int32>(Strip)) ? 10 : Width * 4, 4);
+                Append(Short.Contains(static_cast<int32>(Strip)) ? (bPackBits ? 2000 : 10) : StripBytes, 4);
             }
 
             const uint32 Entries[][4] =
             {
-                { 256, 4, 1, Width }, { 257, 4, 1, NumStrips * 4 }, { 258, 3, 1, 8 }, { 259, 3, 1, 1 }, { 262, 3, 1, 1 },
-                { 273, 4, NumStrips, 8 + Width * 4 }, { 278, 4, 1, 4 }, { 279, 4, NumStrips, Counts },
+                { 256, 4, 1, Width }, { 257, 4, 1, NumStrips * 4 }, { 258, 3, 1, 8 }, { 259, 3, 1, bPackBits ? 32773u : 1u }, { 262, 3, 1, 1 },
+                { 273, 4, NumStrips, 8 + StripBytes }, { 278, 4, 1, 4 }, { 279, 4, NumStrips, Counts },
             };
 
             Append(8, 2);
@@ -789,17 +858,225 @@ bool TIFF_Test()
             return File;
         };
 
-        FTIFFImage Image;
-        FString    Error;
-        TEST_EXPECT(ReadBytes(MakeStrips({}), Image, Error) && Image.Width == 16384 && Image.Height == 256);
-        bool bInPlace = Image.Pixels.Size() == int64(Width) * NumStrips * 16;
-        for (int64 Pixel = 0; bInPlace && Pixel < Image.Pixels.Size() / 4; Pixel += 97)
+        // Uncompressed the counts alone tell which fall short, and PackBits' only once they're decoded
+        for (const bool bPackBits : { false, true })
         {
-            bInPlace = Image.Pixels[Pixel * 4] == static_cast<uint8>((Pixel % (Width * 4)) % 251);
+            FTIFFImage Image;
+            FString    Error;
+            TEST_EXPECT(ReadBytes(MakeStrips({}, bPackBits), Image, Error) && Image.Width == 16384 && Image.Height == 256);
+            bool bInPlace = Image.Pixels.Size() == int64(Width) * NumStrips * 16;
+            for (int64 Pixel = 0; bInPlace && Pixel < Image.Pixels.Size() / 4; Pixel += 97)
+            {
+                bInPlace = Image.Pixels[Pixel * 4] == static_cast<uint8>((Pixel % (Width * 4)) % 251);
+            }
+
+            TEST_EXPECT(bInPlace);
+            TEST_EXPECT(!ReadBytes(MakeStrips({ 21, 22, 50, 63 }, bPackBits), Image, Error) && Error.Contains(TEXT("strip 21's")));
+        }
+    }
+
+    TEST_SECTION(TEXT("A transparency mask isn't a page, and directories that lead back to one read already end there"));
+    {
+        for (const uint32 Kind : { 1u, 4u, 5u })
+        {
+            FTestPage Mask = MakePage(1, 1, 1, 1, { 50 });
+            SetField(Mask, MakeField(254, { Kind }, TypeLong));
+
+            FTIFFImage Image;
+            FString    Error;
+            TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ Mask, MakePage(1, 1, 1, 1, { 10 }) }), Image, Error) && Image.NumPages == 1 && HasPixel(Image, 0, 10, 10, 10, 255));
         }
 
-        TEST_EXPECT(bInPlace);
-        TEST_EXPECT(!ReadBytes(MakeStrips({ 21, 22, 50, 63 }), Image, Error) && Error.Contains(TEXT("strip 21's")));
+        // The second of three pages is of a document of several, which is one
+        FTestPage Paged = MakePage(1, 1, 1, 1, { 20 });
+        SetField(Paged, MakeField(254, { 2 }, TypeLong));
+        FTIFFImage Image;
+        FString    Error;
+        TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ MakePage(1, 1, 1, 1, { 10 }), Paged, MakePage(1, 1, 1, 1, { 30 }) }), Image, Error) && Image.NumPages == 3);
+
+        // The first directory's next is itself, and the second's the first
+        TArray<uint8> Loop = FTIFFWriter(false).Write({ MakePage(1, 1, 1, 1, { 10 }) });
+        Memory::Memcpy(&Loop[FindEntry(Loop, 0)], &Loop[4], 4);
+        TEST_EXPECT(ReadBytes(Loop, Image, Error) && Image.NumPages == 1 && HasPixel(Image, 0, 10, 10, 10, 255));
+
+        TArray<uint8> Cycle = FTIFFWriter(false).Write({ MakePage(1, 1, 1, 1, { 10 }), MakePage(1, 1, 1, 1, { 30 }) });
+        TArray<uint8> Turned = Cycle;
+        Memory::Memcpy(&Turned[4], &Cycle[FindEntry(Cycle, 0)], 4);
+        Memory::Memcpy(&Cycle[FindEntry(Turned, 0)], &Cycle[4], 4);
+        TEST_EXPECT(ReadBytes(Cycle, Image, Error) && Image.NumPages == 2 && HasPixel(Image, 0, 10, 10, 10, 255));
+    }
+
+    TEST_SECTION(TEXT("A predictor beside a compression that has none, and a fill order beside JPEG, mean nothing"));
+    {
+        FTIFFImage Image;
+        FTIFFImage Reference;
+        FString    Error;
+
+        const TArray<uint8> Literals[] = { { 5, 12, 19 }, { 2, 5, 12, 19 } };
+        for (int32 Packed = 0; Packed < 2; ++Packed)
+        {
+            for (const uint32 Predictor : { 2u, 3u, 9u })
+            {
+                FTestPage Page = MakePage(3, 1, 1, 1, Literals[Packed]);
+                Page.Fields.Add(MakeField(259, { Packed == 0 ? 1u : 32773u }));
+                Page.Fields.Add(MakeField(317, { Predictor }));
+                TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && HasGrey(Image, { 5, 12, 19 }));
+            }
+        }
+
+        // 0.5 as a little-endian float
+        FTestPage Float = MakePage(1, 1, 1, 1, { 0, 0, 0, 0x3F });
+        SetField(Float, MakeField(258, { 32 }));
+        Float.Fields.Add(MakeField(317, { 2 }));
+        Float.Fields.Add(MakeField(339, { 3 }));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ Float }), Image, Error) && Image.Colors.Size() == 4 && Image.Colors[0] == 0.5f);
+
+        // A JPEG file as a strip
+        TArray<uint8>           Strip;
+        FJPEGImage              Source;
+        TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/JPEG/oiio_411.jpg"));
+        TEST_EXPECT(FileHandle && File::ReadFile(FileHandle.Get(), Strip) && JPEG::Read(Strip.Data(), static_cast<uint64>(Strip.Size()), false, Source, Error) && Source.NumComponents == 3);
+
+        FTestPage Photo = MakePage(static_cast<uint32>(Source.Width), static_cast<uint32>(Source.Height), 3, 6, Strip);
+        Photo.Fields.Add(MakeField(259, { 7 }));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ Photo }), Reference, Error) && Reference.Pixels.Size() > 0);
+        Photo.Fields.Add(MakeField(266, { 2 }));
+        Photo.Fields.Add(MakeField(317, { 2 }));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ Photo }), Image, Error) && GetLargestDifference(Image, Reference) == 0);
+    }
+
+    TEST_SECTION(TEXT("A page's only strip or tile needs no byte count, and each of several does"));
+    {
+        FTIFFImage    Image;
+        FString       Error;
+        TArray<uint8> One = FTIFFWriter(false).Write({ MakePage(2, 1, 1, 1, { 10, 20 }) });
+        RenameTag(One, 279, 65000);
+        TEST_EXPECT(ReadBytes(One, Image, Error) && HasGrey(Image, { 10, 20 }));
+
+        FTestPage Packed = MakePage(3, 1, 1, 1, EncodeLiteralLZW({ 10, 20, 30 }, false));
+        Packed.Fields.Add(MakeField(259, { 5 }));
+        TArray<uint8> Compressed = FTIFFWriter(false).Write({ Packed });
+        RenameTag(Compressed, 279, 65000);
+        TEST_EXPECT(ReadBytes(Compressed, Image, Error) && HasGrey(Image, { 10, 20, 30 }));
+
+        FTestPage Two = MakePage(1, 2, 1, 1, { 10 });
+        SetField(Two, MakeField(278, { 1 }));
+        Two.Strips.Add({ 20 });
+        TArray<uint8> Several = FTIFFWriter(false).Write({ Two });
+        TEST_EXPECT(ReadBytes(Several, Image, Error) && HasGrey(Image, { 10, 20 }));
+        RenameTag(Several, 279, 65000);
+        TEST_EXPECT(!ReadBytes(Several, Image, Error) && Error.Contains(TEXT("strips aren't valid")));
+
+        // One whose offset is past the end
+        TArray<uint8> Past = One;
+        Past[FindEntry(Past, 273) + 11] = 0x7F;
+        TEST_EXPECT(!ReadBytes(Past, Image, Error) && Error.Contains(TEXT("strips aren't valid")));
+    }
+
+    TEST_SECTION(TEXT("A palette whose entries are all 255 or less holds 8-bit values"));
+    {
+        TArray<uint32> Map;
+        for (uint32 Entry = 0; Entry < 12; ++Entry)
+        {
+            Map.Add(Entry * 23);
+        }
+
+        FTIFFImage Image;
+        FString    Error;
+        FTestPage  Page = MakePage(2, 1, 1, 3, { 0x70 });
+        SetField(Page, MakeField(258, { 2 }));
+        Page.Fields.Add(MakeField(320, Map));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && HasPixel(Image, 0, 23, 23 * 5, 23 * 9, 255) && HasPixel(Image, 1, 23 * 3, 23 * 7, 23 * 11, 255));
+
+        // One entry above makes them all 16-bit
+        Map[0] = 256;
+        SetField(Page, MakeField(320, Map));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ Page }), Image, Error) && HasPixel(Image, 0, 0, 0, 1, 255));
+    }
+
+    TEST_SECTION(TEXT("Strips and tiles too short for their size are refused before there's memory made for it, and the most each compression packs is read"));
+    {
+        FTIFFImage     Image;
+        FString        Error;
+        TArray<uint32> Bits;
+        Bits.Reset(64, 64);
+
+        FTestPage Tiled = MakePage(16, 16, 64, 1, { 1 });
+        SetField(Tiled, MakeField(258, Bits));
+        Tiled.Fields.Add(MakeField(322, { 65536 }, TypeLong));
+        Tiled.Fields.Add(MakeField(323, { 65536 }, TypeLong));
+        Tiled.Fields.Add(MakeField(339, { 3 }));
+        for (const uint32 Compression : { 1u, 5u, 8u, 32773u })
+        {
+            SetField(Tiled, MakeField(259, { Compression }));
+            TArray<uint8> Bytes = FTIFFWriter(false).Write({ Tiled });
+            RenameTag(Bytes, 273, 324);
+            RenameTag(Bytes, 279, 325);
+            TEST_EXPECT(!ReadBytes(Bytes, Image, Error) && Error.Contains(TEXT("tile 0's 1 bytes")));
+        }
+
+        FTestPage Large = MakePage(32768, 32768, 64, 1, { 1 });
+        SetField(Large, MakeField(258, Bits));
+        Large.Fields.Add(MakeField(339, { 3 }));
+        TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ Large }), Image, Error) && Error.Contains(TEXT("strip 0's 1 bytes")));
+
+        // PackBits' runs of 128, and LZW's strings each one longer than the last
+        TArray<uint8> Runs;
+        for (int32 Row = 0; Row < 64; ++Row)
+        {
+            Runs.Append({ 0x81, 9 });
+        }
+
+        FTestPage Run = MakePage(128, 64, 1, 1, Runs);
+        Run.Fields.Add(MakeField(259, { 32773 }));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ Run }), Image, Error) && HasPixel(Image, 0, 9, 9, 9, 255) && HasPixel(Image, 128 * 64 - 1, 9, 9, 9, 255));
+
+        FTestPage Strings = MakePage(4096, 1024, 1, 1, EncodeRunLZW(4096 * 1024, 9));
+        Strings.Fields.Add(MakeField(259, { 5 }));
+        TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ Strings }), Image, Error) && HasPixel(Image, 0, 9, 9, 9, 255) && HasPixel(Image, 4096 * 1024 - 1, 9, 9, 9, 255));
+    }
+
+    TEST_SECTION(TEXT("BigTIFF offsets and counts that wrap around 64 bits are refused"));
+    {
+        const auto Append = [](TArray<uint8>& Bytes, uint64 Value, int32 NumBytes)
+        {
+            for (int32 Byte = 0; Byte < NumBytes; ++Byte)
+            {
+                Bytes.Add(static_cast<uint8>(Value >> (8 * Byte)));
+            }
+        };
+
+        const auto MakeHeader = [&Append](uint64 Directory)
+        {
+            TArray<uint8> Bytes = { 'I', 'I', 43, 0, 8, 0, 0, 0 };
+            Append(Bytes, Directory, 8);
+            return Bytes;
+        };
+
+        FTIFFImage Image;
+        FString    Error;
+
+        // 2^62 entries of 20 bytes, 0 modulo 2^64
+        TArray<uint8> Entries = MakeHeader(16);
+        Append(Entries, 1ull << 62, 8);
+        Append(Entries, 0, 8);
+        TEST_EXPECT(!ReadBytes(Entries, Image, Error) && Error.Contains(TEXT("runs past the end")));
+
+        // A directory 8 bytes before the file
+        TArray<uint8> Before = MakeHeader(0xFFFFFFFFFFFFFFF8ull);
+        Append(Before, 0, 16);
+        TEST_EXPECT(!ReadBytes(Before, Image, Error) && Error.Contains(TEXT("beyond the end")));
+
+        // 131073 8-byte values a megabyte before the file, whose end wraps to its eighth byte
+        TArray<uint8> Values = MakeHeader(16);
+        Append(Values, 1, 8);
+        Append(Values, 256, 2);
+        Append(Values, 16, 2);
+        Append(Values, 131073, 8);
+        Append(Values, 0xFFFFFFFFFFF00000ull, 8);
+        Append(Values, 0, 8);
+        Values.Resize(140000);
+        TEST_EXPECT(!ReadBytes(Values, Image, Error) && Error.Contains(TEXT("tag 256's values lie beyond")));
     }
 
     TEST_END();

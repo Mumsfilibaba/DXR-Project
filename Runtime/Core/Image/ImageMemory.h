@@ -12,7 +12,7 @@ struct CORE_API ImageMemory
     static bool CheckSize(int64 Width, int64 Height, FString& OutError);
 
     /**
-     * @brief Make room for NumChannels elements a texel, at most 16, without setting them
+     * @brief Make room for NumChannels elements a texel, at most 64, without setting them
      * @return Returns false with the reason in OutError when the size isn't one an image can be or there isn't memory for it
      */
     template<typename ElementType>

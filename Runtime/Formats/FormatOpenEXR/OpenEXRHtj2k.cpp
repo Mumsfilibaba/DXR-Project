@@ -100,18 +100,24 @@ bool EXRCodecs::DecompressHTJ2K(const FEXRChunkLines& Lines, bool bLJ2K, const u
         ComponentOf[Channel] = Component;
     }
 
-    FHTJ2KImage Image;
-    FString     Error;
-    if (!HTJ2K::Decode(Packed + CodestreamStart, PackedSize - CodestreamStart, Image, Error) || Image.Components.Size() != NumComponents)
-    {
-        return false;
-    }
-
     // The codestream is the chunk, or for lossy coding the chunk padded by repeating its last row and column to where the wavelet's folds
     // fall on low-pass samples, the padding dropped again below; only a chunk without subsampled channels is padded
     const int32 ChunkWidth  = Lines.MaxX - Lines.MinX + 1;
     const int32 ChunkHeight = Lines.LastY - Lines.FirstY + 1;
-    const bool  bPadded     = Image.Width != ChunkWidth || Image.Height != ChunkHeight;
+
+    FHTJ2KLimits Limits;
+    Limits.NumComponents = NumComponents;
+    Limits.MaxWidth      = int64(ChunkWidth) + (1 << MaxPaddedLevels) - 1;
+    Limits.MaxHeight     = int64(ChunkHeight) + (1 << MaxPaddedLevels) - 1;
+
+    FHTJ2KImage Image;
+    FString     Error;
+    if (!HTJ2K::Decode(Packed + CodestreamStart, PackedSize - CodestreamStart, Limits, Image, Error))
+    {
+        return false;
+    }
+
+    const bool bPadded = Image.Width != ChunkWidth || Image.Height != ChunkHeight;
     if (bPadded && (Image.bReversible || Image.Width != GetPaddedLength(ChunkWidth, Image.NumLevels) || Image.Height != GetPaddedLength(ChunkHeight, Image.NumLevels)))
     {
         return false;
@@ -157,7 +163,7 @@ bool EXRCodecs::DecompressHTJ2K(const FEXRChunkLines& Lines, bool bLJ2K, const u
             const int32            Width     = CountSamples(Channel.XSampling, Lines.MinX, Lines.MaxX);
             const bool             bHalf     = Channel.Type == EEXRPixelType::Half;
             const bool             bLossy    = bLegacy && !Component.bReversible;
-            const uint64           PixelSize = bHalf ? 2 : 4;
+            const uint64           PixelSize = GetPixelSize(Channel.Type);
             if (Written + uint64(Width) * PixelSize > OutputSize)
             {
                 return false;

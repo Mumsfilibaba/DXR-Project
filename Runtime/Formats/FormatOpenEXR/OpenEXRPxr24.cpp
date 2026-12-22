@@ -1,7 +1,6 @@
 #include "Core/Compression/Inflate.h"
 #include "Core/Containers/Array.h"
 #include "Core/Memory/Memory.h"
-#include "Core/Templates/NumericLimits.h"
 #include "FormatOpenEXR/OpenEXRCodecs.h"
 
 // PXR24, ported from OpenEXRCore's internal_pxr24 (BSD-3-Clause, Copyright Contributors to the OpenEXR Project, see LICENSE-OpenEXR.md).
@@ -31,8 +30,7 @@ bool EXRCodecs::DecompressPXR24(const FEXRChunkLines& Lines, const uint8* Packed
     }
 
     TArray<uint8> Planes;
-    Planes.Resize(static_cast<int32>(PlanesSize));
-    if (PlanesSize > uint64(TNumericLimits<int32>::Max()) || !Inflate::DecompressZlib(Packed, PackedSize, Planes.Data(), PlanesSize))
+    if (PlanesSize > OutputSize || !Planes.TryResizeUninitialized(static_cast<int32>(PlanesSize)) || !Inflate::DecompressZlib(Packed, PackedSize, Planes.Data(), PlanesSize))
     {
         return false;
     }
@@ -50,7 +48,7 @@ bool EXRCodecs::DecompressPXR24(const FEXRChunkLines& Lines, const uint8* Packed
 
             const int32  Width     = CountSamples(Channel.XSampling, Lines.MinX, Lines.MaxX);
             const int32  NumPlanes = GetPlaneCount(Channel.Type);
-            const uint64 PixelSize = Channel.Type == EEXRPixelType::Half ? 2 : 4;
+            const uint64 PixelSize = GetPixelSize(Channel.Type);
             if (Written + uint64(Width) * PixelSize > OutputSize)
             {
                 return false;

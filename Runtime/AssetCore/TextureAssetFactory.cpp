@@ -4,6 +4,7 @@
 #include "Core/Filesystem/File.h"
 #include "Core/Image/Exif.h"
 #include "Core/Image/ICC.h"
+#include "Core/Image/ImageMemory.h"
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
@@ -292,17 +293,23 @@ static bool FindEXRLayer(const FEXRFile& File, const FString& View, const FStrin
 }
 
 // A deep part imports as the ordinary image its samples composite to
-static void FlattenEXRDeepParts(FEXRFile& File)
+static bool FlattenEXRDeepParts(FEXRFile& File, FString& OutError)
 {
     for (FEXRImage& Part : File.Parts)
     {
         if (Part.Header.Type == EEXRPartType::DeepScanline || Part.Header.Type == EEXRPartType::DeepTiled)
         {
             FEXRImage Flat;
-            OpenEXR::Flatten(Part, Flat);
+            if (!OpenEXR::Flatten(Part, Flat, OutError))
+            {
+                return false;
+            }
+
             Part = ::Move(Flat);
         }
     }
+
+    return true;
 }
 
 static int32 CountEXRColorChannels(const FEXRLayer& Layer)
@@ -319,14 +326,15 @@ static int32 CountEXRColorChannels(const FEXRLayer& Layer)
 // The size the full-size level imports at: the display window's, which the data window can fall short of or overrun
 static void GetEXRDisplaySize(const FEXRHeader& Header, int32& OutWidth, int32& OutHeight)
 {
-    OutWidth  = static_cast<int32>(Math::Min<int64>(int64(Header.DisplayWindow.MaxX) - Header.DisplayWindow.MinX + 1, TNumericLimits<int32>::Max()));
-    OutHeight = static_cast<int32>(Math::Min<int64>(int64(Header.DisplayWindow.MaxY) - Header.DisplayWindow.MinY + 1, TNumericLimits<int32>::Max()));
+    OutWidth  = Header.DisplayWindow.MaxX - Header.DisplayWindow.MinX + 1;
+    OutHeight = Header.DisplayWindow.MaxY - Header.DisplayWindow.MinY + 1;
 }
 
 // An EXR layer's colour in one level, in Rec. 709's primaries and divided by its alpha, since OpenEXR premultiplies and textures don't,
 // unless the settings say it's straight. The full-size level is framed by the display window, transparent black where the data window
 // doesn't reach
-static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, bool bUnpremultiply, int32& OutWidth, int32& OutHeight, TArray64<float>& OutColors)
+static bool DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, bool bUnpremultiply, int32& OutWidth, int32& OutHeight, TArray64<float>& OutColors,
+    FString& OutError)
 {
     const FEXRImage& Part  = File.Parts[Layer.PartIndex];
     const FEXRLevel& Level = Part.Levels[LevelIndex];
@@ -348,7 +356,11 @@ static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 
         const FEXRBox& Display = Part.Header.DisplayWindow;
         GetEXRDisplaySize(Part.Header, OutWidth, OutHeight);
 
-        OutColors.Reset(int64(OutWidth) * OutHeight * 4, 0.0f);
+        if (!ImageMemory::AllocateFilled(OutWidth, OutHeight, 4, 0.0f, OutColors, OutError))
+        {
+            return false;
+        }
+
         for (int32 Y = Math::Max(Data.MinY, Display.MinY); Y <= Math::Min(Data.MaxY, Display.MaxY); ++Y)
         {
             for (int32 X = Math::Max(Data.MinX, Display.MinX); X <= Math::Min(Data.MaxX, Display.MaxX); ++X)
@@ -364,9 +376,9 @@ static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 
         OutColors = ::Move(Colors);
     }
 
-    const FMatrix3 ToRec709 = OpenEXR::GetRec709Matrix(Part.Header);
-    const bool     bConvert = ToRec709 != FMatrix3::Identity();
-    const bool     bChanged = bConvert || (bUnpremultiply && Layer.Alpha >= 0);
+    FMatrix3   ToRec709;
+    const bool bConvert = OpenEXR::GetRec709Matrix(Part.Header, ToRec709) && ToRec709 != FMatrix3::Identity();
+    const bool bChanged = bConvert || (bUnpremultiply && Layer.Alpha >= 0);
     for (int64 Pixel = 0; bChanged && Pixel < int64(OutWidth) * OutHeight; ++Pixel)
     {
         float* Color = &OutColors[Pixel * 4];
@@ -383,22 +395,28 @@ static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 
             Color[Channel] /= Color[3];
         }
     }
+
+    return true;
 }
 
 // An EXR level as the factory's float image for HDR use, or quantized to 8 bits like any other source, through the sRGB curve when it's
 // stored as sRGB
-static void DecodeEXR(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, bool bFloat, bool bSRGB, bool bUnpremultiply, FImageLevel& OutLevel)
+static bool DecodeEXR(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, bool bFloat, bool bSRGB, bool bUnpremultiply, FImageLevel& OutLevel, FString& OutError)
 {
     TArray64<float> Colors;
-    DecodeEXRColors(File, Layer, LevelIndex, bUnpremultiply, OutLevel.Width, OutLevel.Height, Colors);
+    if (!DecodeEXRColors(File, Layer, LevelIndex, bUnpremultiply, OutLevel.Width, OutLevel.Height, Colors, OutError))
+    {
+        return false;
+    }
 
     if (bFloat)
     {
         OutLevel.Colors = ::Move(Colors);
-        return;
+        return true;
     }
 
     ColorsToPixels(Colors, bSRGB, OutLevel.Pixels);
+    return true;
 }
 
 // The levels of a tiled EXR that make up a texture's whole mip chain, each half the one before rounded down, found by size, when it stores
@@ -1992,13 +2010,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     const bool bTGA = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && !bBMP && !bPSD && !bPIC && !bPNM && !bGIF && TGA::IsTGA(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
     if (bEXR)
     {
-        const bool bRead = OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), EXR, Job.Error);
-        if (bRead)
-        {
-            FlattenEXRDeepParts(EXR);
-        }
-
-        if (!bRead || !FindEXRLayer(EXR, FString(), FString(), EXRLayer, Job.Error))
+        if (!OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), EXR, Job.Error) || !FlattenEXRDeepParts(EXR, Job.Error) || !FindEXRLayer(EXR, FString(), FString(), EXRLayer, Job.Error))
         {
             Job.Error = FString::Printf(TEXT("'%s' isn't an OpenEXR image that can be read: %s"), *Job.SourcePath, *Job.Error);
             return false;
@@ -2154,9 +2166,26 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
 
     // A panorama is shrunk to PanoramaWidth as it's decoded, so only a texture is held to the largest size one can be
     const bool bShrinksToFit = Job.bPanorama && Job.PanoramaWidth > 0;
-    if (!bShrinksToFit && (Width > MaxTextureSize || Height > MaxTextureSize))
+    const auto CheckSize     = [&]()
     {
-        Job.Error = FString::Printf(TEXT("'%s' is %dx%d, larger than the %d pixels a texture can be"), *Job.SourcePath, Width, Height, MaxTextureSize);
+        FString Reason;
+        if (bShrinksToFit && !ImageMemory::CheckSize(Width, Height, Reason))
+        {
+            Job.Error = FString::Printf(TEXT("'%s' can't be imported: %s"), *Job.SourcePath, *Reason);
+            return false;
+        }
+
+        if (!bShrinksToFit && (Width > MaxTextureSize || Height > MaxTextureSize))
+        {
+            Job.Error = FString::Printf(TEXT("'%s' is %dx%d, larger than the %d pixels a texture can be"), *Job.SourcePath, Width, Height, MaxTextureSize);
+            return false;
+        }
+
+        return true;
+    };
+
+    if (!CheckSize())
+    {
         return false;
     }
 
@@ -2229,6 +2258,10 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         Width    = TIFFImage.Width;
         Height   = TIFFImage.Height;
         Channels = TIFFImage.NumChannels;
+        if (!CheckSize())
+        {
+            return false;
+        }
     }
     else if (bTIFF && TIFFImage.NumPages > 1)
     {
@@ -2251,9 +2284,8 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         }
 
         GetEXRDisplaySize(EXR.Parts[EXRLayer.PartIndex].Header, Width, Height);
-        if (Width > MaxTextureSize || Height > MaxTextureSize)
+        if (!CheckSize())
         {
-            Job.Error = FString::Printf(TEXT("'%s' is %dx%d, larger than the %d pixels a texture can be"), *Job.SourcePath, Width, Height, MaxTextureSize);
             return false;
         }
     }
@@ -2371,14 +2403,20 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
     else if (bEXR)
     {
+        FMatrix3 ToRec709;
+        if (!OpenEXR::GetRec709Matrix(EXR.Parts[EXRLayer.PartIndex].Header, ToRec709))
+        {
+            Job.Warnings.Add(FString::Printf(TEXT("'%s' names primaries and a white that don't make a colour space, so its colours are read as Rec. 709"), *Job.SourcePath));
+        }
+
         for (int32 LevelIndex : EXRLevels)
         {
-            DecodeEXR(EXR, EXRLayer, LevelIndex, bFloat, Settings.bSRGB, Settings.SourceAlpha != ETextureSourceAlpha::Straight, Levels.Emplace());
+            bDecoded = bDecoded && DecodeEXR(EXR, EXRLayer, LevelIndex, bFloat, Settings.bSRGB, Settings.SourceAlpha != ETextureSourceAlpha::Straight, Levels.Emplace(), Job.Error);
         }
 
         // An environment's cube map becomes the panorama the environment bakes from
         const TOptional<EEXREnvMap>& EnvMap = EXR.Parts[EXRLayer.PartIndex].Header.EnvMap;
-        if (Job.bPanorama && bFloat && EnvMap.HasValue() && EnvMap.GetValue() == EEXREnvMap::Cube)
+        if (bDecoded && Job.bPanorama && bFloat && EnvMap.HasValue() && EnvMap.GetValue() == EEXREnvMap::Cube)
         {
             FImageLevel Panorama;
             UnwrapEXRCube(Levels[0], Panorama);

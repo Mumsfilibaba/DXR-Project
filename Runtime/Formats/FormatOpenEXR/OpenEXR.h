@@ -103,7 +103,7 @@ struct FEXRAttribute
 
 struct FEXRHeader
 {
-    /** @brief Sorted by name, as the file stores them and their samples */
+    /** @brief Sorted by name, as their samples are stored, whatever order the file lists them in */
     TArray<FEXRChannel>   Channels;
     EEXRCompression       Compression      = EEXRCompression::None;
     FEXRBox               DataWindow;
@@ -112,7 +112,9 @@ struct FEXRHeader
     float                 PixelAspectRatio = 1.0f;
 
     /** @brief The part's name, which a single-part file can leave out */
-    FString      Name;
+    FString Name;
+
+    /** @brief How the part is stored: as its type attribute says, but for an ordinary single-part file, whose tiled flag says it */
     EEXRPartType Type = EEXRPartType::Scanline;
 
     /** @brief Set when the image is stored in tiles */
@@ -173,7 +175,7 @@ struct FEXRFile
     TArray<FEXRImage> Parts;
 };
 
-// One picture in the default view of one part: R, G, B and A, or Y with RY and BY, under a layer name such as "diffuse"
+// One picture in one view of one part: R, G, B and A, or Y with RY and BY, under a layer name such as "diffuse"
 struct FEXRLayer
 {
     int32 PartIndex = 0;
@@ -206,8 +208,9 @@ struct FORMATOPENEXR_API OpenEXR
      * @brief Composite a deep part into an ordinary one of float channels, as OpenEXR's CompositeDeepScanLine does: each pixel's samples front
      * to back, sorted by Z and then ZBack, each channel adding its value times what alpha in front of it leaves, until that reaches 1. Without
      * Z the samples keep their order, and without A each is opaque, so the front one shows
+     * @return Returns false with the reason in OutError when there isn't memory for the composite
      */
-    static void Flatten(const FEXRImage& Deep, FEXRImage& OutFlat);
+    static bool Flatten(const FEXRImage& Deep, FEXRImage& OutFlat, FString& OutError);
 
     /**
      * @return Returns the pictures in a view, every part's in order: View, or when it's empty the file's default view, the first view a part
@@ -229,10 +232,11 @@ struct FORMATOPENEXR_API OpenEXR
     static void GetLayerColors(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, TArray64<float>& OutColors);
 
     /**
-     * @return Returns the matrix that turns a part's colours, as row vectors, into Rec. 709's primaries and white, OpenEXR's default:
+     * @brief Get the matrix that turns a part's colours, as row vectors, into Rec. 709's primaries and white, OpenEXR's default:
      * colorimetrically, or adapting the header's adopted neutral to D65 with the Bradford transform when it names one
+     * @return Returns false, with the identity, when the primaries and white the header names don't make a colour space
      */
-    NODISCARD static FMatrix3 GetRec709Matrix(const FEXRHeader& Header);
+    static bool GetRec709Matrix(const FEXRHeader& Header, FMatrix3& OutMatrix);
 
     /** @return Returns the channel's index, or -1 when the image has none of that name */
     NODISCARD static int32 FindChannel(const FEXRImage& Image, const FString& Name);
@@ -246,6 +250,6 @@ struct FORMATOPENEXR_API OpenEXR
     /** @brief Convert a channel's samples in one level to floats, row by row over its sampled size */
     static void GetChannelFloats(const FEXRImage& Image, int32 ChannelIndex, TArray64<float>& OutValues, int32 LevelIndex = 0);
 
-    /** @return Returns the name of the compression, such as "PIZ", or "an unknown compression" */
+    /** @return Returns the name of the compression, such as "PIZ", or "an unknown" */
     NODISCARD static const CHAR_T* GetCompressionName(EEXRCompression Compression);
 };

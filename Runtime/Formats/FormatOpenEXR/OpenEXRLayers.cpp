@@ -4,8 +4,8 @@
 #include "FormatOpenEXR/OpenEXR.h"
 
 // Layers, views and colour, after OpenEXR's ImfMultiView, ImfRgbaFile, ImfRgbaYca and ImfAcesFile (BSD-3-Clause, Copyright
-// Contributors to the OpenEXR Project, see LICENSE-OpenEXR.md): which channels make up a picture in the default view, how luminance and
-// chroma become RGB, and how one set of primaries converts to another
+// Contributors to the OpenEXR Project, see LICENSE-OpenEXR.md): which channels make up a picture in a view, how luminance and chroma
+// become RGB, and how one set of primaries converts to another
 
 // OpenEXR's chroma filter: the weights of the samples at odd distances from the one rebuilt, from 13 before it to 13 after, in the order
 // its sums take them
@@ -386,8 +386,13 @@ void OpenEXR::GetLayerColors(const FEXRFile& File, const FEXRLayer& Layer, int32
     const FEXRImage& Image = File.Parts[Layer.PartIndex];
     const FEXRLevel& Level = Image.Levels[LevelIndex];
 
-    // The luminance weights follow the part's primaries
-    const FMatrix3 RGBToXYZ = Chromaticities::GetRGBToXYZ(Image.Header.Chromaticities.HasValue() ? Image.Header.Chromaticities.GetValue() : FChromaticities());
+    // The luminance weights follow the part's primaries, or Rec. 709's when those don't make a colour space
+    FMatrix3 RGBToXYZ = Chromaticities::GetRGBToXYZ(Image.Header.Chromaticities.HasValue() ? Image.Header.Chromaticities.GetValue() : FChromaticities());
+    if (!Chromaticities::IsFinite(RGBToXYZ))
+    {
+        RGBToXYZ = Chromaticities::GetRGBToXYZ(FChromaticities());
+    }
+
     const FVector3 Weights  = FVector3(RGBToXYZ.M[0][1], RGBToXYZ.M[1][1], RGBToXYZ.M[2][1]) / (RGBToXYZ.M[0][1] + RGBToXYZ.M[1][1] + RGBToXYZ.M[2][1]);
 
     const bool bLuminance = Layer.Red < 0 && Layer.Green < 0 && Layer.Blue < 0 && Layer.Luminance >= 0;
@@ -437,8 +442,10 @@ void OpenEXR::GetLayerColors(const FEXRFile& File, const FEXRLayer& Layer, int32
     }
 }
 
-FMatrix3 OpenEXR::GetRec709Matrix(const FEXRHeader& Header)
+bool OpenEXR::GetRec709Matrix(const FEXRHeader& Header, FMatrix3& OutMatrix)
 {
+    OutMatrix = FMatrix3::Identity();
+
     // The Bradford cone response matrix and its inverse, for row vectors, as ImfAcesFile has them
     const FMatrix3 BradfordCone(0.895100f, -0.750200f, 0.038900f, 0.266400f, 1.713500f, -0.068500f, -0.161400f, 0.036700f, 1.029600f);
     const FMatrix3 BradfordConeInverse(0.986993f, 0.432305f, -0.008529f, -0.147054f, 0.518360f, 0.040043f, 0.159963f, 0.049291f, 0.968487f);
@@ -454,7 +461,7 @@ FMatrix3 OpenEXR::GetRec709Matrix(const FEXRHeader& Header)
     if (!Header.AdoptedNeutral.HasValue() && IsSame(Source.Red, Rec709.Red) && IsSame(Source.Green, Rec709.Green) && IsSame(Source.Blue, Rec709.Blue) &&
         IsSame(Source.White, Rec709.White))
     {
-        return FMatrix3::Identity();
+        return true;
     }
 
     // An adopted neutral stands for the white, as ImfAcesFile takes it, and is adapted to D65; without one the conversion is colorimetric,
@@ -477,5 +484,12 @@ FMatrix3 OpenEXR::GetRec709Matrix(const FEXRHeader& Header)
         Matrix = Matrix * BradfordCone * FMatrix3::Scale(Ratio) * BradfordConeInverse;
     }
 
-    return Matrix * Chromaticities::GetRGBToXYZ(Rec709).GetInverse();
+    Matrix = Matrix * Chromaticities::GetRGBToXYZ(Rec709).GetInverse();
+    if (!Chromaticities::IsFinite(Matrix))
+    {
+        return false;
+    }
+
+    OutMatrix = Matrix;
+    return true;
 }

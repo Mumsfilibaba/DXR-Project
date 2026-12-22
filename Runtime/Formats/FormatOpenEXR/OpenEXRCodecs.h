@@ -24,6 +24,18 @@ struct EXRCodecs
     /** @return Returns the remainder of Value over Divisor that is never negative */
     NODISCARD static int32 PositiveModulo(int32 Value, int32 Divisor);
 
+    /** @return Returns a sample's size in bytes */
+    NODISCARD static int32 GetPixelSize(EEXRPixelType Type);
+
+    /** @brief Undo RLE: a negative count is that many bytes as they are, any other repeats the next byte count + 1 times; exactly OutputSize bytes */
+    static bool DecodeRLE(const uint8* Input, uint64 InputSize, uint8* Output, uint64 OutputSize);
+
+    /**
+     * @brief Undo what RLE and ZIP do before they compress: each byte is its difference from the one before, plus 128, and the bytes at even and
+     * odd places are split apart. Bytes are summed in place
+     */
+    static void UndoPredictorAndSplit(uint8* Bytes, uint64 Size, uint8* Output);
+
     /** @brief Decode OpenEXR's Huffman data, its code table included, into exactly OutputCount 16-bit values */
     static bool DecodeHuffman(const uint8* Packed, uint64 PackedSize, uint16* Output, uint64 OutputCount);
 

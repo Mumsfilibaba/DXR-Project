@@ -7,6 +7,7 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 #include <Core/Templates/NumericLimits.h>
+#include <FormatOpenEXR/HTJ2K.h>
 #include <FormatOpenEXR/OpenEXR.h>
 
 #include "TestCommon/TestMacros.h"
@@ -392,6 +393,18 @@ public:
         return File;
     }
 
+    /** @brief A display window other than the data window, as its corners' x and y */
+    void SetDisplayWindow(const TArray<int32>& InDisplayWindow)
+    {
+        DisplayWindow = InDisplayWindow;
+    }
+
+    /** @brief An attribute after those every header has */
+    void AddAttribute(const ANSICHAR* Name, const ANSICHAR* Type, const TArray<uint8>& Value)
+    {
+        AppendAttribute(ExtraAttributes, Name, Type, Value);
+    }
+
     /** @brief The compression the header names; the chunks given have to be compressed that way already */
     void SetCompression(EEXRCompression InCompression)
     {
@@ -492,10 +505,16 @@ private:
             AppendInt(Box, Value);
         }
 
+        TArray<uint8> Display;
+        for (int32 Value : DisplayWindow)
+        {
+            AppendInt(Display, Value);
+        }
+
         AppendAttribute(File, "channels", "chlist", Channels);
         AppendAttribute(File, "compression", "compression", { static_cast<uint8>(Compression) });
         AppendAttribute(File, "dataWindow", "box2i", Box);
-        AppendAttribute(File, "displayWindow", "box2i", Box);
+        AppendAttribute(File, "displayWindow", "box2i", Display.IsEmpty() ? Box : Display);
         AppendAttribute(File, "lineOrder", "lineOrder", { 0 });
         if (!TileDesc.IsEmpty())
         {
@@ -508,13 +527,33 @@ private:
             AppendAttribute(File, "type", "string", TArray<uint8>(reinterpret_cast<const uint8*>(Type), 12));
         }
 
+        File.Append(ExtraAttributes);
         File.Add(0);
         return File;
     }
 
     TArray<uint8>   ChannelList;
+    TArray<uint8>   ExtraAttributes;
+    TArray<int32>   DisplayWindow;
     EEXRCompression Compression = EEXRCompression::None;
 };
+
+static TArray<uint8> MakeTextBytes(const ANSICHAR* Text)
+{
+    TArray<uint8> Bytes;
+    while (*Text)
+    {
+        Bytes.Add(static_cast<uint8>(*Text++));
+    }
+
+    return Bytes;
+}
+
+static bool ReadFixtureBytes(const CHAR_T* Name, TArray<uint8>& OutBytes)
+{
+    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(GetFixturePath(Name));
+    return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
+}
 
 // A single-part file's one part
 static bool ReadBytes(const TArray<uint8>& Bytes, FEXRImage& OutImage, FString& OutError)
@@ -527,6 +566,63 @@ static bool ReadBytes(const TArray<uint8>& Bytes, FEXRImage& OutImage, FString& 
 
     OutImage = ::Move(File.Parts[0]);
     return true;
+}
+
+// A zlib stream (RFC 1950) of one stored block, at most 65535 bytes
+static TArray<uint8> MakeStoredZlib(const TArray<uint8>& Content)
+{
+    const uint32  Size   = static_cast<uint32>(Content.Size());
+    TArray<uint8> Stream = { 0x78, 0x01, 0x01, static_cast<uint8>(Size), static_cast<uint8>(Size >> 8), static_cast<uint8>(~Size), static_cast<uint8>(~Size >> 8) };
+    Stream.Append(Content);
+
+    uint32 First  = 1;
+    uint32 Second = 0;
+    for (const uint8 Byte : Content)
+    {
+        First  = (First + Byte) % 65521;
+        Second = (Second + First) % 65521;
+    }
+
+    Stream.Append({ static_cast<uint8>(Second >> 8), static_cast<uint8>(Second), static_cast<uint8>(First >> 8), static_cast<uint8>(First) });
+    return Stream;
+}
+
+// A DWA chunk of one lossy channel: how many AC values it says it holds and their deflated bytes, and its DC values, deflated here. It's of
+// version 1, which has its rules built in, or of version 2 with those given
+static TArray<uint8> MakeDWAChunk(uint64 NumAcValues, const TArray<uint8>& Ac, const TArray<uint8>& DcValues, const TArray<uint8>& Rules = {})
+{
+    // Half bytes split apart, then each the difference from the one before plus 128
+    TArray<uint8> Predicted;
+    for (int32 Part = 0; Part < 2; ++Part)
+    {
+        for (int32 Index = Part; Index < DcValues.Size(); Index += 2)
+        {
+            Predicted.Add(DcValues[Index]);
+        }
+    }
+
+    for (int32 Index = Predicted.Size() - 1; Index > 0; --Index)
+    {
+        Predicted[Index] = static_cast<uint8>(Predicted[Index] - Predicted[Index - 1] + 128);
+    }
+
+    // The version, the unknown, AC, DC and RLE sizes, the AC and DC counts, and DEFLATE for the AC values
+    const TArray<uint8> Dc = MakeStoredZlib(Predicted);
+    TArray<uint8>       Chunk;
+    for (const uint64 Counter : { uint64(Rules.IsEmpty() ? 1 : 2), uint64(0), uint64(0), uint64(Ac.Size()), uint64(Dc.Size()), uint64(0), uint64(0), uint64(0), NumAcValues, uint64(DcValues.Size() / 2), uint64(1) })
+    {
+        FEXRWriter::AppendInt64(Chunk, Counter);
+    }
+
+    if (!Rules.IsEmpty())
+    {
+        Chunk.Append({ static_cast<uint8>(Rules.Size() + 2), 0 });
+        Chunk.Append(Rules);
+    }
+
+    Chunk.Append(Ac);
+    Chunk.Append(Dc);
+    return Chunk;
 }
 
 // A Zstandard frame (RFC 8878) holding the bytes in raw blocks of at most 128 KB, with its content size and no checksum
@@ -734,7 +830,12 @@ static bool MatchesDeepFixture(const FEXRImage& Image)
     }
 
     FEXRImage Flat;
-    OpenEXR::Flatten(Image, Flat);
+    FString   Error;
+    if (!OpenEXR::Flatten(Image, Flat, Error))
+    {
+        return false;
+    }
+
     for (const CHAR_T* Channel : { TEXT("A"), TEXT("B"), TEXT("G"), TEXT("ID"), TEXT("R"), TEXT("Z") })
     {
         TArray64<float> Samples;
@@ -1225,15 +1326,18 @@ bool OpenEXR_Test()
         TEST_EXPECT(Image.Header.Chromaticities.HasValue() && Image.Header.Chromaticities.GetValue().Red.X == 0.7347f && Image.Header.Chromaticities.GetValue().White.Y == 0.33767f);
 
         // ACES AP0 to Rec. 709 through Bradford from D60 to D65, as colour pipelines publish it: AP0's red is (2.52169, -0.27648, -0.01538)
-        const FMatrix3 FromAces = OpenEXR::GetRec709Matrix(Image.Header);
+        FMatrix3 FromAces;
+        TEST_EXPECT(OpenEXR::GetRec709Matrix(Image.Header, FromAces));
         TEST_EXPECT(Math::Abs(FromAces.M[0][0] - 2.52169f) < 1.0e-3f && Math::Abs(FromAces.M[0][1] + 0.27648f) < 1.0e-3f && Math::Abs(FromAces.M[0][2] + 0.01538f) < 1.0e-3f);
         TEST_EXPECT(Math::Abs(FromAces.M[1][0] + 1.13413f) < 1.0e-3f && Math::Abs(FromAces.M[2][2] - 1.16835f) < 1.0e-3f);
 
         // XYZ without an adopted neutral converts colorimetrically: D65's XYZ is Rec. 709's white
         TEST_EXPECT(ReadFixture(TEXT("chromaticities_xyz.exr"), Image, Error) && !Image.Header.AdoptedNeutral.HasValue());
-        const FVector3 White = OpenEXR::GetRec709Matrix(Image.Header) * FVector3(0.950456f, 1.0f, 1.089058f);
+        FMatrix3 FromXYZ;
+        TEST_EXPECT(OpenEXR::GetRec709Matrix(Image.Header, FromXYZ));
+        const FVector3 White = FromXYZ * FVector3(0.950456f, 1.0f, 1.089058f);
         TEST_EXPECT(Math::Abs(White.X - 1.0f) < 1.0e-3f && Math::Abs(White.Y - 1.0f) < 1.0e-3f && Math::Abs(White.Z - 1.0f) < 1.0e-3f);
-        TEST_EXPECT(ReadFixture(TEXT("rgba_half_none.exr"), Image, Error) && OpenEXR::GetRec709Matrix(Image.Header) == FMatrix3::Identity());
+        TEST_EXPECT(ReadFixture(TEXT("rgba_half_none.exr"), Image, Error) && OpenEXR::GetRec709Matrix(Image.Header, FromXYZ) && FromXYZ == FMatrix3::Identity());
 
         TEST_EXPECT(ReadFixture(TEXT("envmap_cube.exr"), Image, Error) && Image.Header.EnvMap.HasValue() && Image.Header.EnvMap.GetValue() == EEXREnvMap::Cube);
         TEST_EXPECT(ReadFixture(TEXT("windows_outside.exr"), Image, Error) && Image.Header.DataWindow.MinX == -2 && Image.Header.DisplayWindow.MaxX == 7);
@@ -1326,7 +1430,7 @@ bool OpenEXR_Test()
             // Deep samples are premultiplied, so each adds what the alpha in front of it leaves: sorted, the furthest-first pixel's Z 1, 2 and 3 at
             // alpha 0.5 each composite to 1 + 0.5 * 2 + 0.25 * 3, where as stored they would make 4.25
             FEXRImage Flat;
-            OpenEXR::Flatten(Image, Flat);
+            TEST_EXPECT(OpenEXR::Flatten(Image, Flat, Error));
             TArray64<float> Flattened;
             OpenEXR::GetChannelFloats(Flat, OpenEXR::FindChannel(Flat, FString(TEXT("Z"))), Flattened);
             TEST_EXPECT(Flattened.Size() == 6 && Flattened[3] == 2.75f && Flattened[1] == 0.0f && Flattened[0] == 1.0f && Flattened[2] == 5.0f);
@@ -1645,6 +1749,373 @@ bool OpenEXR_Test()
         }
 
         TEST_EXPECT(bSpread);
+    }
+
+    TEST_SECTION(TEXT("A data or display window that's inverted, wraps or lies past OpenEXR's limit is refused, and one at the limit read"));
+    {
+        const auto ReadWindows = [](const TArray<int32>& Data, const TArray<int32>& Display, int32 XSampling, FString& OutError)
+        {
+            FEXRWriter Writer;
+            Writer.AddChannel("Y", EEXRPixelType::Half, XSampling, 1);
+            Writer.SetDisplayWindow(Display);
+            TArray<TArray<uint8>> Lines;
+            Lines.Emplace().Reset(XSampling == 1 ? 2 : 4098, uint8(0));
+
+            FEXRImage Image;
+            OutError.Clear();
+            return ReadBytes(Writer.Write(Data[0], Data[1], Data[2], Data[3], 0, Lines), Image, OutError);
+        };
+
+        static constexpr int32 LARGEST = TNumericLimits<int32>::Max();
+        static constexpr int32 LIMIT   = LARGEST / 2;
+
+        FString Error;
+        TEST_EXPECT(ReadWindows({ 0, LIMIT - 1, 0, LIMIT - 1 }, { 1 - LIMIT, 1 - LIMIT, LIMIT - 1, LIMIT - 1 }, 1, Error));
+        TEST_EXPECT(!ReadWindows({ 0, LIMIT, 0, LIMIT }, {}, 1, Error) && Error.Contains(TEXT("data window")));
+        TEST_EXPECT(!ReadWindows({ 0, LARGEST, 0, LARGEST }, {}, 1, Error) && Error.Contains(TEXT("data window")));
+        TEST_EXPECT(!ReadWindows({ -1048576, 0, LARGEST, 0 }, {}, 1048576, Error) && Error.Contains(TEXT("data window")));
+        TEST_EXPECT(!ReadWindows({ 0, 0, -1, 0 }, { 0, 0, 0, 0 }, 1, Error) && Error.Contains(TEXT("data window")));
+
+        const TArray<int32> Displays[] =
+        {
+            { 0, 0, -2, 0 }, { 0, 0, -1, 0 }, { 0, 0, 0, -1 }, { LARGEST, 0, -LARGEST, 0 }, { -LIMIT, 0, 0, 0 }, { 0, -LIMIT, 0, 0 }, { 0, 0, LIMIT, 0 }, { 0, 0, 0, LIMIT },
+        };
+
+        for (const TArray<int32>& Display : Displays)
+        {
+            TEST_EXPECT(!ReadWindows({ 0, 0, 0, 0 }, Display, 1, Error) && Error.Contains(TEXT("display window")));
+        }
+    }
+
+    TEST_SECTION(TEXT("An ordinary single-part file is stored as its tiled flag says, whatever type and chunk count its header names, and a deep one's type has to be OpenEXR's"));
+    {
+        FEXRImage Image;
+        FString   Error;
+        const auto HasValues = [&Image](const TArray<float>& Expected)
+        {
+            TArray64<float> Values;
+            OpenEXR::GetChannelFloats(Image, 0, Values);
+            bool bSame = Values.Size() == Expected.Size();
+            for (int32 Index = 0; bSame && Index < Expected.Size(); ++Index)
+            {
+                bSame = Values[Index] == Expected[Index];
+            }
+
+            return bSame;
+        };
+
+        TArray<FEXRWriter::FTile> Tiles;
+        for (int32 Tile = 0; Tile < 2; ++Tile)
+        {
+            Tiles.Emplace().TileX = Tile;
+            FEXRWriter::AppendHalf(Tiles[Tile].Data, float(Tile + 1));
+        }
+
+        TArray<TArray<uint8>> Lines;
+        FEXRWriter::AppendHalf(Lines.Emplace(), 3.0f);
+        FEXRWriter::AppendHalf(Lines[0], 4.0f);
+
+        for (const ANSICHAR* Type : { "scanlineimage", "tiledimage", "deeptile", "foo" })
+        {
+            FEXRWriter Writer;
+            Writer.AddChannel("Y", EEXRPixelType::Half);
+            Writer.AddAttribute("type", "string", MakeTextBytes(Type));
+            Writer.AddAttribute("chunkCount", "int", { 99, 0, 0, 0 });
+            TEST_EXPECT(ReadBytes(Writer.WriteTiled(0, 0, 1, 0, 1, 1, 0, Tiles), Image, Error) && Image.Header.Type == EEXRPartType::Tiled && HasValues({ 1.0f, 2.0f }));
+            TEST_EXPECT(ReadBytes(Writer.Write(0, 0, 1, 0, 0, Lines), Image, Error) && Image.Header.Type == EEXRPartType::Scanline && HasValues({ 3.0f, 4.0f }));
+        }
+
+        FEXRWriter Deep;
+        Deep.AddChannel("Y", EEXRPixelType::Half);
+        Deep.AddAttribute("type", "string", MakeTextBytes("foo"));
+        TEST_EXPECT(!ReadBytes(Deep.Write(0, 0, 1, 0, 0x800, Lines), Image, Error) && Error.Contains(TEXT("type")));
+
+        // Every part of several needs a type OpenEXR defines
+        TArray<uint8>       Parts;
+        FEXRFile            File;
+        const TArray<uint8> Known   = MakeTextBytes("scanlineimage");
+        const TArray<uint8> Unknown = MakeTextBytes("scanlineimagX");
+        TEST_EXPECT(ReadFixtureBytes(TEXT("multipart_views.exr"), Parts) && OpenEXR::Read(Parts.Data(), uint64(Parts.Size()), File, Error));
+        for (int32 Index = 0; Index + Known.Size() <= Parts.Size(); ++Index)
+        {
+            if (Memory::Memcmp(&Parts[Index], Known.Data(), uint64(Known.Size())) == 0)
+            {
+                Memory::Memcpy(&Parts[Index], Unknown.Data(), uint64(Unknown.Size()));
+                break;
+            }
+        }
+
+        TEST_EXPECT(!OpenEXR::Read(Parts.Data(), uint64(Parts.Size()), File, Error) && Error.Contains(TEXT("lacks a type")));
+    }
+
+    TEST_SECTION(TEXT("A file without channels is refused, and so is a deep one of more pixels than it can count; uncompressed counts cut short are zeros"));
+    {
+        FEXRImage             Image;
+        FString               Error;
+        TArray<TArray<uint8>> Lines;
+        Lines.Emplace();
+        TEST_EXPECT(!ReadBytes(FEXRWriter().Write(0, 0, 0, 0, 0, Lines), Image, Error) && Error.Contains(TEXT("no channels")));
+
+        FEXRWriter Deep;
+        Deep.AddChannel("Z", EEXRPixelType::Float);
+        TArray<TArray<uint8>> Tables;
+        Tables.Add({ 0, 0, 0, 0 });
+        TEST_EXPECT(!ReadBytes(Deep.WriteDeep(0, 0, 65535, 32767, 1, Tables, Lines, { 0 }), Image, Error) && Error.Contains(TEXT("deep data for")));
+
+        TEST_EXPECT(ReadBytes(Deep.WriteDeep(0, 0, 999, 0, 1, Tables, Lines, { 0 }), Image, Error) && Image.Levels.Size() == 1 && Image.Levels[0].SampleCounts.Size() == 1000);
+        for (int32 Index = 0; Image.Levels.Size() == 1 && Index < Image.Levels[0].SampleCounts.Size(); ++Index)
+        {
+            TEST_EXPECT(Image.Levels[0].SampleCounts[Index] == 0);
+        }
+    }
+
+    TEST_SECTION(TEXT("Channels a header lists out of order hold their samples in the order of their names, and a name listed twice is refused"));
+    {
+        FEXRWriter Writer;
+        for (const ANSICHAR* Name : { "R", "G", "B", "AA", "A" })
+        {
+            Writer.AddChannel(Name, EEXRPixelType::Half);
+        }
+
+        TArray<TArray<uint8>> Lines;
+        TArray<uint8>&        Line = Lines.Emplace();
+        for (const float Value : { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f })
+        {
+            FEXRWriter::AppendHalf(Line, Value);
+        }
+
+        FEXRImage     Image;
+        FString       Error;
+        const CHAR_T* Sorted[] = { TEXT("A"), TEXT("AA"), TEXT("B"), TEXT("G"), TEXT("R") };
+        TEST_EXPECT(ReadBytes(Writer.Write(0, 0, 0, 0, 0, Lines), Image, Error) && Image.Header.Channels.Size() == 5);
+        for (int32 Index = 0; Index < 5 && Image.Header.Channels.Size() == 5; ++Index)
+        {
+            TArray64<float> Values;
+            OpenEXR::GetChannelFloats(Image, Index, Values);
+            TEST_EXPECT(Image.Header.Channels[Index].Name.Equals(Sorted[Index]) && Values.Size() == 1 && Values[0] == float(Index + 1));
+        }
+
+        Writer.AddChannel("G", EEXRPixelType::Half);
+        FEXRWriter::AppendHalf(Line, 6.0f);
+        TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 0, 0, Lines), Image, Error) && Error.Contains(TEXT("channels")));
+    }
+
+    TEST_SECTION(TEXT("A size the file's bytes can't unpack to is refused before there's memory made for it, and a run-length coded one at the limit read"));
+    {
+        FEXRImage Image;
+        FString   Error;
+
+        FEXRWriter Wide;
+        for (int32 Channel = 0; Channel < 100; ++Channel)
+        {
+            Wide.AddChannel(StringCast<ANSICHAR>(*FString::Printf(TEXT("C%03d"), Channel)).Get(), EEXRPixelType::Half);
+        }
+
+        TArray<TArray<uint8>> Lines;
+        Lines.Emplace();
+        TEST_EXPECT(!ReadBytes(Wide.Write(0, 0, 65535, 0, 0, Lines), Image, Error) && Error.Contains(TEXT("more than its file")));
+        TEST_EXPECT(!ReadBytes(Wide.Write(0, 0, 99999999, 0, 0, Lines), Image, Error) && Error.Contains(TEXT("2 GB")));
+
+        // 65536 halves of zero: the first byte, and every other the same difference of none, in runs of 128
+        FEXRWriter Runs;
+        Runs.AddChannel("Y", EEXRPixelType::Half);
+        Runs.SetCompression(EEXRCompression::RLE);
+        TArray<uint8>& Line = Lines[0];
+        Line.Append({ 0, 0 });
+        for (int32 Run = 0; Run < 1023; ++Run)
+        {
+            Line.Append({ 127, 128 });
+        }
+
+        Line.Append({ 126, 128 });
+
+        TArray64<float> Values;
+        TEST_EXPECT(ReadBytes(Runs.Write(0, 0, 65535, 0, 0, Lines), Image, Error));
+        OpenEXR::GetChannelFloats(Image, 0, Values);
+        TEST_EXPECT(Values.Size() == 65536 && Values[0] == 0.0f && Values[65535] == 0.0f);
+    }
+
+    TEST_SECTION(TEXT("A DWA chunk that names more values than it stores, or more than its channels take, is refused, and so is one whose rules make integers lossy"));
+    {
+        const auto ReadChunk = [](const TArray<uint8>& Chunk, int32 Width, FEXRImage& OutImage, EEXRPixelType Type = EEXRPixelType::Half)
+        {
+            FEXRWriter Writer;
+            Writer.AddChannel("R", Type);
+            Writer.SetCompression(EEXRCompression::DWAA);
+            TArray<TArray<uint8>> Lines;
+            Lines.Add(Chunk);
+
+            FString Error;
+            return ReadBytes(Writer.Write(0, 0, Width - 1, 0, 0, Lines), OutImage, Error);
+        };
+
+        // One block whose AC values are an end alone and whose DC is 0; then 63 values the chunk doesn't store
+        FEXRImage           Image;
+        TArray64<float>     Values;
+        const TArray<uint8> Dc = { 0, 0 };
+        TEST_EXPECT(ReadChunk(MakeDWAChunk(1, MakeStoredZlib({ 0x00, 0xFF }), Dc), 64 / 8, Image));
+        OpenEXR::GetChannelFloats(Image, 0, Values);
+        TEST_EXPECT(Values.Size() == 8 && Values[0] == 0.0f && Values[7] == 0.0f);
+        TEST_EXPECT(!ReadChunk(MakeDWAChunk(63, {}, Dc), 8, Image));
+        TEST_EXPECT(!ReadChunk(MakeDWAChunk(64, MakeStoredZlib(TArray<uint8>(128)), Dc), 8, Image));
+
+        // A line of 34603008 blocks, whose AC count is past 2^31, in a file padded to what such a line could unpack from
+        TArray<uint8> Padded = MakeDWAChunk(2147483648ull, MakeStoredZlib({ 0x00, 0xFF }), Dc);
+        Padded.Resize(8192);
+        TEST_EXPECT(!ReadChunk(Padded, 276824064, Image));
+
+        // A rule of the chunk's own: the name's end, the lossy scheme outside a triplet, and the type
+        for (const EEXRPixelType Type : { EEXRPixelType::UInt, EEXRPixelType::Half, EEXRPixelType::Float })
+        {
+            const TArray<uint8> Chunk = MakeDWAChunk(1, MakeStoredZlib({ 0x00, 0xFF }), Dc, { 'R', 0, 1 << 2, static_cast<uint8>(Type) });
+            TEST_EXPECT(ReadChunk(Chunk, 8, Image, Type) == (Type != EEXRPixelType::UInt));
+        }
+    }
+
+    TEST_SECTION(TEXT("An HTJ2K codestream of another size than its chunk, or whose tiles start away from its image, is refused"));
+    {
+        TArray<uint8> Bytes;
+        TEST_EXPECT(ReadFixtureBytes(TEXT("bw_half_htj2k.exr"), Bytes));
+
+        // The first codestream's SIZ, whose sizes and offsets follow its length and capabilities
+        int32 Start = -1;
+        for (int32 Index = 0; Index + 48 < Bytes.Size() && Start < 0; ++Index)
+        {
+            Start = Bytes[Index] == 0xFF && Bytes[Index + 1] == 0x4F && Bytes[Index + 2] == 0xFF && Bytes[Index + 3] == 0x51 ? Index + 8 : -1;
+        }
+
+        TEST_EXPECT(Start > 0);
+        const auto ReadPatched = [&Bytes, Start](const TArray<uint32>& Sizes)
+        {
+            TArray<uint8> Patched = Bytes;
+            for (int32 Index = 0; Start > 0 && Index < Sizes.Size() * 4; ++Index)
+            {
+                Patched[Start + Index] = static_cast<uint8>(Sizes[Index / 4] >> (24 - 8 * (Index % 4)));
+            }
+
+            FEXRImage Image;
+            FString   Error;
+            return ReadBytes(Patched, Image, Error);
+        };
+
+        // Width, height, image offset, tile size and tile offset
+        TArray<uint32> Sizes;
+        for (int32 Field = 0; Start > 0 && Field < 8; ++Field)
+        {
+            const uint8* At = Bytes.Data() + Start + Field * 4;
+            Sizes.Add((uint32(At[0]) << 24) | (uint32(At[1]) << 16) | (uint32(At[2]) << 8) | uint32(At[3]));
+        }
+
+        TEST_EXPECT(Sizes.Size() == 8 && ReadPatched(Sizes));
+        if (Sizes.Size() == 8)
+        {
+            const uint32 Width  = Sizes[0];
+            const uint32 Height = Sizes[1];
+            TEST_EXPECT(!ReadPatched({ 0xFFFFFFFFu, 1 }));
+            TEST_EXPECT(!ReadPatched({ 46340, 46340 }));
+            TEST_EXPECT(!ReadPatched({ 0x80000000u + Width, Height, 0x80000000u, 0, 0x80000000u + Width, Height, 0, 0 }));
+            TEST_EXPECT(!ReadPatched({ 100 + Width, Height, 100, 0, 10, Height, 0, 0 }));
+            TEST_EXPECT(!ReadPatched({ Width, 100 + Height, 0, 100, Width, 10, 0, 0 }));
+            TEST_EXPECT(!ReadPatched({ Width, Height, 0, 0, Width, Height, 1, 0 }));
+            TEST_EXPECT(!ReadPatched({ Width, Height, 0, 0, Width, Height, 0, 1 }));
+
+            // What refuses each: the codestream alone, from its SOC on, against the limits its chunk gives
+            const TArray<uint8> Codestream(Bytes.Data() + Start - 8, Bytes.Size() - Start + 8);
+            FHTJ2KLimits        Limits;
+            Limits.NumComponents = (int32(Codestream[40]) << 8) | Codestream[41];
+            Limits.MaxWidth      = Width;
+            Limits.MaxHeight     = Height;
+
+            FHTJ2KImage Image;
+            FString     Error;
+            const auto  Decode = [&Image, &Error](const TArray<uint8>& Stream, const FHTJ2KLimits& Given)
+            {
+                Error.Clear();
+                return HTJ2K::Decode(Stream.Data(), uint64(Stream.Size()), Given, Image, Error);
+            };
+
+            TEST_EXPECT(Decode(Codestream, Limits) && Image.Width == int32(Width) && Image.Height == int32(Height) && Image.Components.Size() == Limits.NumComponents);
+            for (int32 Limit = 0; Limit < 4; ++Limit)
+            {
+                FHTJ2KLimits Other = Limits;
+                Other.NumComponents += Limit == 0 ? 1 : (Limit == 1 ? -1 : 0);
+                Other.MaxWidth      -= Limit == 2 ? 1 : 0;
+                Other.MaxHeight     -= Limit == 3 ? 1 : 0;
+                TEST_EXPECT(!Decode(Codestream, Other) && Error.Contains(TEXT("components of")));
+            }
+
+            // Each of the tiles' sizes and offsets that leaves the image area's first sample out of the first tile
+            for (const TArray<uint32>& Tiles : { TArray<uint32>{ 100, 0, 10, Height, 0, 0 }, TArray<uint32>{ 0, 100, Width, 10, 0, 0 }, TArray<uint32>{ 0, 0, Width, Height, 1, 0 }, TArray<uint32>{ 0, 0, Width, Height, 0, 1 } })
+            {
+                TArray<uint32> Fields = { Width + Tiles[0], Height + Tiles[1] };
+                Fields.Append(Tiles);
+
+                TArray<uint8> Patched = Codestream;
+                for (int32 Index = 0; Index < Fields.Size() * 4; ++Index)
+                {
+                    Patched[8 + Index] = static_cast<uint8>(Fields[Index / 4] >> (24 - 8 * (Index % 4)));
+                }
+
+                TEST_EXPECT(!Decode(Patched, Limits) && Error.Contains(TEXT("tiles don't start")));
+            }
+
+            // A table nonlinearity of two points for the first component, after the SIZ: 16 bits, from a smallest to a largest input
+            const int32 SizEnd = 4 + ((int32(Codestream[4]) << 8) | Codestream[5]);
+            for (const uint32 Max : { 0xFFFFFFFFu, 0xFFFFFFFEu })
+            {
+                TArray<uint8> Curve = { 0xFF, 0x76, 0, 21, 0, 0, 15, 2, 0, 1 };
+                for (const uint32 Value : { Max == 0xFFFFFFFFu ? 0u : 0xFFFFFFFDu, Max })
+                {
+                    Curve.Append({ static_cast<uint8>(Value >> 24), static_cast<uint8>(Value >> 16), static_cast<uint8>(Value >> 8), static_cast<uint8>(Value) });
+                }
+
+                Curve.Append({ 16, 0, 0, 0xFF, 0xFF });
+                TArray<uint8> Curved(Codestream.Data(), SizEnd);
+                Curved.Append(Curve);
+                Curved.Append(TArray<uint8>(Codestream.Data() + SizEnd, Codestream.Size() - SizEnd));
+
+                // The second range's two ends are the same float, so there's nothing between them
+                const bool bDecoded = Decode(Curved, Limits);
+                TEST_EXPECT(Max == 0xFFFFFFFFu ? bDecoded : (!bDecoded && Error.Contains(TEXT("NLT marker"))));
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("Primaries that don't make a colour space convert nothing, and luminance takes Rec. 709's weights for them"));
+    {
+        FEXRWriter Writer;
+        for (const ANSICHAR* Name : { "BY", "RY", "Y" })
+        {
+            Writer.AddChannel(Name, EEXRPixelType::Half);
+        }
+
+        TArray<TArray<uint8>> Lines;
+        TArray<uint8>&        Line = Lines.Emplace();
+        for (const float Value : { 0.5f, -0.25f, 0.5f })
+        {
+            FEXRWriter::AppendHalf(Line, Value);
+        }
+
+        TArray64<float> Colors[2];
+        for (int32 Pass = 0; Pass < 2; ++Pass)
+        {
+            FEXRFile File;
+            FString  Error;
+            FMatrix3 Matrix;
+            TEST_EXPECT(ReadBytes(Writer.Write(0, 0, 0, 0, 0, Lines), File.Parts.Emplace(), Error));
+            TEST_EXPECT(OpenEXR::GetRec709Matrix(File.Parts[0].Header, Matrix) == (Pass == 0) && Matrix == FMatrix3::Identity());
+
+            const TArray<FEXRLayer> Layers = OpenEXR::FindLayers(File);
+            TEST_EXPECT(Layers.Size() == 1);
+            if (Layers.Size() == 1)
+            {
+                OpenEXR::GetLayerColors(File, Layers[0], 0, Colors[Pass]);
+            }
+
+            Writer.AddAttribute("chromaticities", "chromaticities", TArray<uint8>(32));
+        }
+
+        TEST_EXPECT(Colors[0].Size() == 4 && Colors[1].Size() == 4 && Memory::Memcmp(Colors[0].Data(), Colors[1].Data(), 4 * sizeof(float)) == 0 && Colors[0][0] == 0.375f && Colors[0][2] == 0.75f);
     }
 
     TEST_END();

@@ -385,7 +385,8 @@ static void GetBandedTexel(int32 X, int32 Y, uint8* OutTexel)
     OutTexel[3] = 129;
 }
 
-static bool BuildPanorama(const FString& SourcePath, int32 PanoramaWidth, FTextureAssetData& OutTexture, TArray<FString>* OutWarnings = nullptr)
+static bool BuildPanorama(const FString& SourcePath, int32 PanoramaWidth, FTextureAssetData& OutTexture, TArray<FString>* OutWarnings = nullptr, const FString& Layer = FString(),
+    FString* OutError = nullptr)
 {
     TArray<FTextureBuildJob> Jobs;
     Jobs.Emplace().SourcePath = SourcePath;
@@ -397,11 +398,17 @@ static bool BuildPanorama(const FString& SourcePath, int32 PanoramaWidth, FTextu
     Settings.bSRGB         = false;
     Settings.bCompress     = false;
     Settings.bGenerateMips = false;
+    Settings.Layer         = Layer;
     Jobs[0].Settings       = FTextureAssetFactory::WriteSettings(Settings);
 
     FTextureAssetFactory Factory;
     FString              Error;
     const bool           bBuilt = Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, OutTexture, Error);
+    if (OutError)
+    {
+        *OutError = Jobs[0].Error;
+    }
+
     if (OutWarnings)
     {
         *OutWarnings = Jobs[0].Warnings;
@@ -714,6 +721,37 @@ static TArray<uint8> MakeGreyPages(const TArray<TArray<uint8>>& Rows)
     }
 
     return Bytes;
+}
+
+// A copy of an OpenEXR with other values in every attribute of a name and type, from the first or a later one on
+static bool WritePatchedEXR(const FString& Source, const FString& Filename, const char* Attribute, const char* Type, const TArray<int32>& Values, int32 First = 0)
+{
+    TArray<uint8>           Bytes;
+    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Source);
+    if (!Handle || !File::ReadFile(Handle.Get(), Bytes))
+    {
+        return false;
+    }
+
+    // The name and type end in a zero each, and a 4-byte size comes before the value
+    const int32 NameSize  = static_cast<int32>(std::strlen(Attribute)) + 1;
+    const int32 TypeSize  = static_cast<int32>(std::strlen(Type)) + 1;
+    const int32 ValueSize = Values.Size() * 4;
+    int32       NumFound  = 0;
+    for (int32 At = 0; At + NameSize + TypeSize + 4 + ValueSize <= Bytes.Size(); ++At)
+    {
+        if (std::memcmp(&Bytes[At], Attribute, NameSize) == 0 && std::memcmp(&Bytes[At + NameSize], Type, TypeSize) == 0)
+        {
+            if (NumFound >= First)
+            {
+                Memory::Memcpy(&Bytes[At + NameSize + TypeSize + 4], Values.Data(), ValueSize);
+            }
+
+            ++NumFound;
+        }
+    }
+
+    return NumFound > First && WriteBytes(Filename, Bytes);
 }
 
 static bool ReadTextureAsset(const FString& DiskPath, FTextureAssetData& OutTexture, FAssetMetadata& OutMetadata, TArray<uint8>& OutThumbnail)
@@ -1244,6 +1282,42 @@ bool FTextureAssetTest::TestMips()
         // 0.5 + 0.75 * 0.75 over alpha 0.25 + 0.75 * 0.5
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/deep_tiled_zips.exr"), FJsonValue(), Texture) && Texture.Mips[0].Width == 11 && Texture.Mips[0].Height == 7);
         TEST_EXPECT(!Texture.Mips.IsEmpty() && ReadHalf(Texture.Mips[0], 2 * 4) == FFloat16((0.5f + 0.75f * 0.75f) / (0.25f + 0.75f * 0.5f)).Encoded);
+
+        // Primaries that are all one point, no colour space, leave the colours as they're stored, with a warning
+        TArray<int32> Zeros;
+        Zeros.Reset(8, 0);
+        TEST_EXPECT(WritePatchedEXR(Sources + TEXT("/chromaticities_aces.exr"), Sources + TEXT("/NoSpace.exr"), "chromaticities", "chromaticities", Zeros));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/NoSpace.exr"), FJsonValue(), Texture) && ReadHalfFloat(Texture.Mips[0], 0) == 1.0f && ReadHalfFloat(Texture.Mips[0], 1) == 0.0f);
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && ReadHalfFloat(Texture.Mips[0], 5) == 1.0f && ReadHalfFloat(Texture.Mips[0], 12) == 1.0f && ReadHalfFloat(Texture.Mips[0], 14) == 1.0f);
+        TEST_EXPECT(HasWarning(BuildWarnings(Factory, Sources + TEXT("/NoSpace.exr"), FJsonValue()), TEXT("don't make a colour space"), TEXT("as Rec. 709")));
+        TEST_EXPECT(!HasWarning(BuildWarnings(Factory, Sources + TEXT("/chromaticities_aces.exr"), FJsonValue()), TEXT("colour space"), TEXT("as Rec. 709")));
+    }
+
+    TEST_SECTION(TEXT("An OpenEXR's display window is held to what a texture can be, or for a panorama that's shrunk to what an image can, a layer the settings pick as well"));
+    {
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        FString              Error;
+
+        const FString Wide = Sources + TEXT("/WideWindow.exr");
+        TEST_EXPECT(WritePatchedEXR(Sources + TEXT("/windows_inside.exr"), Wide, "displayWindow", "box2i", { 0, 0, 39999, 0 }));
+        TEST_EXPECT(!BuildOne(Factory, Wide, FJsonValue(), Texture, &Error) && Error.Contains(TEXT("40000x1, larger than")));
+        TEST_EXPECT(BuildPanorama(Wide, 1024, Texture) && Texture.Mips[0].Width == 1024 && Texture.Mips[0].Height == 1);
+
+        // Every part's window, as parts of one file share theirs
+        const FString WideLayers = Sources + TEXT("/WideLayers.exr");
+        TEST_EXPECT(WritePatchedEXR(Sources + TEXT("/multipart_views.exr"), WideLayers, "displayWindow", "box2i", { 0, 0, 39999, 0 }));
+        TEST_EXPECT(BuildPanorama(WideLayers, 1024, Texture, nullptr, TEXT("diffuse")) && Texture.Mips[0].Width == 1024);
+        TEST_EXPECT(!BuildOne(Factory, WideLayers, MakeSettings(TEXT("Layer"), FJsonValue(TEXT("diffuse"))), Texture, &Error) && Error.Contains(TEXT("40000x1, larger than")));
+
+        // The first part's window alone being small doesn't let a wide layer through
+        TEST_EXPECT(WritePatchedEXR(Sources + TEXT("/multipart_views.exr"), WideLayers, "displayWindow", "box2i", { 0, 0, 39999, 0 }, 1));
+        TEST_EXPECT(!BuildOne(Factory, WideLayers, MakeSettings(TEXT("Layer"), FJsonValue(TEXT("diffuse"))), Texture, &Error) && Error.Contains(TEXT("40000x1, larger than")));
+
+        // 10^10 pixels, whose floats no array can hold
+        const FString Huge = Sources + TEXT("/HugeWindow.exr");
+        TEST_EXPECT(WritePatchedEXR(Sources + TEXT("/windows_inside.exr"), Huge, "displayWindow", "box2i", { 0, 0, 99999, 99999 }));
+        TEST_EXPECT(!BuildPanorama(Huge, 1024, Texture, nullptr, FString(), &Error) && Error.Contains(TEXT("can't be imported")));
     }
 
     TEST_SECTION(TEXT("A tiled OpenEXR's own mips are used when asked for and they have a texture's mip sizes, and generated otherwise"));
@@ -2240,6 +2314,11 @@ bool FTextureAssetTest::TestPicked()
         Wide.Reset(16385, uint8(7));
         TEST_EXPECT(WriteBytes(Sources + TEXT("/WidePage.tif"), MakeGreyPages({ { 10 }, Wide })));
         TEST_EXPECT(HasWarning(BuildWarnings(Factory, Sources + TEXT("/WidePage.tif"), MakeSettings(TEXT("Page"), FJsonValue(1))), TEXT("16385x1"), TEXT("shrunk to fit")));
+
+        // And past what a texture can be it's refused, however small the first is
+        Wide.Reset(40000, uint8(7));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/HugePage.tif"), MakeGreyPages({ { 10 }, Wide })));
+        TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/HugePage.tif"), MakeSettings(TEXT("Page"), FJsonValue(1)), Missing, &Error) && Error.Contains(TEXT("40000x1, larger than")));
 
         // multipart_views: the right view is its own part, picture 1, beside the left's 0
         const FString     Views = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/EXR/multipart_views.exr");

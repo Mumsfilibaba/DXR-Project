@@ -32,13 +32,23 @@ struct FHTJ2KImage
     TArray<FHTJ2KComponent> Components;
 };
 
+// What a codestream has to be, so one that lies about its size is refused before there's memory made for it
+struct FHTJ2KLimits
+{
+    int32 NumComponents = 0;
+
+    /** @brief The largest image area */
+    int64 MaxWidth  = 0;
+    int64 MaxHeight = 0;
+};
+
 struct FORMATOPENEXR_API HTJ2K
 {
     /**
      * @brief Decode a JPEG 2000 codestream whose code blocks are HT (ITU-T T.814) into its image and components: one quality layer, any number of tiles,
      * any progression order and precinct partition, the reversible 5/3 and irreversible 9/7 wavelets with their colour transforms, and the
      * binary complement and lookup table nonlinearities. Irreversible samples are rounded to integers as OpenJPH on x86 rounds them. What it doesn't
-     * read is refused with what it is named in OutError
+     * read, and what isn't within Limits, is refused with what it is named in OutError
      */
-    static bool Decode(const uint8* Data, uint64 Size, FHTJ2KImage& OutImage, FString& OutError);
+    static bool Decode(const uint8* Data, uint64 Size, const FHTJ2KLimits& Limits, FHTJ2KImage& OutImage, FString& OutError);
 };

@@ -79,7 +79,10 @@ bool EXRCodecs::DecompressB44(const FEXRChunkLines& Lines, const uint8* Packed, 
 {
     // Each channel's samples for the whole chunk, one channel after the other
     TArray<uint8> Planar;
-    Planar.Resize(static_cast<int32>(OutputSize));
+    if (!Planar.TryResizeUninitialized(static_cast<int32>(OutputSize)))
+    {
+        return false;
+    }
 
     const uint8* In        = Packed;
     const uint8* End       = Packed + PackedSize;
@@ -88,7 +91,7 @@ bool EXRCodecs::DecompressB44(const FEXRChunkLines& Lines, const uint8* Packed, 
     {
         const int32  Width     = CountSamples(Channel.XSampling, Lines.MinX, Lines.MaxX);
         const int32  Height    = CountSamples(Channel.YSampling, Lines.FirstY, Lines.LastY);
-        const uint64 PixelSize = Channel.Type == EEXRPixelType::Half ? 2 : 4;
+        const uint64 PixelSize = GetPixelSize(Channel.Type);
         const uint64 Size      = uint64(Width) * uint64(Height) * PixelSize;
         if (PlaneSize + Size > OutputSize)
         {
@@ -153,7 +156,7 @@ bool EXRCodecs::DecompressB44(const FEXRChunkLines& Lines, const uint8* Packed, 
         {
             const int32  Width   = CountSamples(Channel.XSampling, Lines.MinX, Lines.MaxX);
             const int32  Height  = CountSamples(Channel.YSampling, Lines.FirstY, Lines.LastY);
-            const uint64 RowSize = uint64(Width) * (Channel.Type == EEXRPixelType::Half ? 2 : 4);
+            const uint64 RowSize = uint64(Width) * GetPixelSize(Channel.Type);
             if (PositiveModulo(Y, Channel.YSampling) == 0)
             {
                 if (Written + RowSize > OutputSize)

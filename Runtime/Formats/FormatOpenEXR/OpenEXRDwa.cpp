@@ -40,6 +40,9 @@ static constexpr uint64 DwaDeflate       = 1;
 // A run of zero AC coefficients is 0xFF00 plus its length, 0xFF00 itself ending the block
 static constexpr uint16 DwaRunMask = 0xFF00;
 
+// The most DEFLATE unpacks a byte to; OpenEXR's Huffman data, 255 values of 2 bytes from 9 bits, unpacks to less
+static constexpr uint64 DwaLargestRatio = 1032;
+
 static constexpr int32 DwaBlockSize   = 8;
 static constexpr int32 DwaBlockValues = 64;
 static constexpr int32 DwaMaxSuffix   = 128;
@@ -300,10 +303,13 @@ static bool DecodeLossyDct(FDwaChannel* const* Channels, int32 NumChannels, cons
         Dc[Channel] = InOutDc + int64(Channel) * PlaneBlocks;
     }
 
-    TArray<uint16> RowBlocks[3];
+    TArray64<uint16> RowBlocks[3];
     for (int32 Channel = 0; Channel < NumChannels; ++Channel)
     {
-        RowBlocks[Channel].Resize(NumBlocksX * DwaBlockValues);
+        if (!RowBlocks[Channel].TryResizeUninitialized(int64(NumBlocksX) * DwaBlockValues))
+        {
+            return false;
+        }
     }
 
     float Block[3][DwaBlockValues];
@@ -391,7 +397,7 @@ static bool DecodeLossyDct(FDwaChannel* const* Channels, int32 NumChannels, cons
                 uint8* Row = Channels[Channel]->Rows[Y];
                 for (int32 X = 0; X < Width; ++X)
                 {
-                    const uint16 Half = RowBlocks[Channel][(X / DwaBlockSize) * DwaBlockValues + (Y % DwaBlockSize) * DwaBlockSize + X % DwaBlockSize];
+                    const uint16 Half = RowBlocks[Channel][int64(X / DwaBlockSize) * DwaBlockValues + (Y % DwaBlockSize) * DwaBlockSize + X % DwaBlockSize];
                     const uint16 Out  = ToLinear ? ToLinear[Half] : Half;
                     Row[X * 2]     = static_cast<uint8>(Out & 0xFF);
                     Row[X * 2 + 1] = static_cast<uint8>(Out >> 8);
@@ -421,64 +427,6 @@ static bool DecodeLossyDct(FDwaChannel* const* Channels, int32 NumChannels, cons
     InOutDc          += int64(NumChannels) * PlaneBlocks;
     InOutDcRemaining -= uint64(NumChannels) * PlaneBlocks;
     return true;
-}
-
-// The ZIP predictor and byte split undone, as DWA's DC values are stored
-static void UndoZipPredictor(uint8* Bytes, uint64 Size, uint8* Output)
-{
-    for (uint64 Index = 1; Index < Size; ++Index)
-    {
-        Bytes[Index] = static_cast<uint8>(Bytes[Index - 1] + Bytes[Index] - 128);
-    }
-
-    const uint8* First  = Bytes;
-    const uint8* Second = Bytes + (Size + 1) / 2;
-    for (uint64 Index = 0; Index < Size; ++Index)
-    {
-        Output[Index] = (Index % 2 == 0) ? *First++ : *Second++;
-    }
-}
-
-// OpenEXR's run-length coding: a negative count is that many literal bytes, any other count repeats the next byte count + 1 times
-static bool DecodeRunLengths(const uint8* Input, uint64 InputSize, uint8* Output, uint64 OutputSize)
-{
-    uint64 In  = 0;
-    uint64 Out = 0;
-    while (In < InputSize)
-    {
-        const int32 Count = static_cast<int8>(Input[In++]);
-        if (Count < 0)
-        {
-            const uint64 Literals = static_cast<uint64>(-Count);
-            if (Literals > InputSize - In || Literals > OutputSize - Out)
-            {
-                return false;
-            }
-
-            Memory::Memcpy(Output + Out, Input + In, Literals);
-            In  += Literals;
-            Out += Literals;
-        }
-        else
-        {
-            const uint64 Run = static_cast<uint64>(Count) + 1;
-            if (In >= InputSize || Run > OutputSize - Out)
-            {
-                return false;
-            }
-
-            Memory::Memset(Output + Out, Input[In++], Run);
-            Out += Run;
-        }
-    }
-
-    return Out == OutputSize;
-}
-
-static bool InflateExactly(const uint8* Input, uint64 InputSize, uint8* Output, uint64 OutputSize)
-{
-    uint64 Written = 0;
-    return Inflate::DecompressZlib(Input, InputSize, Output, OutputSize, &Written) && Written == OutputSize;
 }
 
 bool EXRCodecs::DecompressDWA(const FEXRChunkLines& Lines, const uint8* Packed, uint64 PackedSize, uint8* Output, uint64 OutputSize)
@@ -535,7 +483,7 @@ bool EXRCodecs::DecompressDWA(const FEXRChunkLines& Lines, const uint8* Packed, 
         Channel.Source    = &Source;
         Channel.Width     = CountSamples(Source.XSampling, Lines.MinX, Lines.MaxX);
         Channel.Height    = CountSamples(Source.YSampling, Lines.FirstY, Lines.LastY);
-        Channel.PixelSize = Source.Type == EEXRPixelType::Half ? 2 : 4;
+        Channel.PixelSize = GetPixelSize(Source.Type);
 
         const FString Prefix = GetPrefix(Source);
         int32 PrefixIndex = Prefixes.Find(Prefix);
@@ -556,6 +504,12 @@ bool EXRCodecs::DecompressDWA(const FEXRChunkLines& Lines, const uint8* Packed, 
                     Triplets[PrefixIndex * 3 + Rule.CscIndex] = Channels.Size() - 1;
                 }
             }
+        }
+
+        // The DCT gives halves, which only a half or float channel holds
+        if (Channel.Scheme == EDwaScheme::LossyDct && Source.Type == EEXRPixelType::UInt)
+        {
+            return false;
         }
     }
 
@@ -592,7 +546,7 @@ bool EXRCodecs::DecompressDWA(const FEXRChunkLines& Lines, const uint8* Packed, 
         LossyBlocks += Channel.Scheme == EDwaScheme::LossyDct ? uint64((Channel.Width + 7) / 8) * ((Channel.Height + 7) / 8) : 0;
     }
 
-    // Every size is checked against what the channels can hold before anything is allocated
+    // Every size is checked against what the channels can hold, and what its compressed data can, before anything is allocated
     const uint64 UnknownStored = Counters[DwaUnknownUncompressedSize];
     const uint64 RleStored     = Counters[DwaRleRawSize];
     if (RowOffset != OutputSize || UnknownStored < UnknownSize || RleStored < RleSize || UnknownStored + RleStored > OutputSize ||
@@ -603,52 +557,68 @@ bool EXRCodecs::DecompressDWA(const FEXRChunkLines& Lines, const uint8* Packed, 
         return false;
     }
 
-    TArray<uint8> UnknownData;
-    UnknownData.Resize(static_cast<int32>(UnknownStored));
-    if (UnknownStored > 0 && !InflateExactly(Unknown, Counters[DwaUnknownCompressedSize], UnknownData.Data(), UnknownStored))
+    const auto CanUnpackTo = [&Counters](int32 CompressedSize, uint64 Size)
+    {
+        return Size / DwaLargestRatio <= Counters[CompressedSize];
+    };
+
+    if (!CanUnpackTo(DwaUnknownCompressedSize, UnknownStored) || !CanUnpackTo(DwaRleCompressedSize, Counters[DwaRleUncompressedSize]) ||
+        !CanUnpackTo(DwaAcCompressedSize, Counters[DwaAcUncompressedCount] * sizeof(uint16)) || !CanUnpackTo(DwaDcCompressedSize, Counters[DwaDcUncompressedCount] * sizeof(uint16)))
     {
         return false;
     }
 
-    TArray<uint16> AcData;
-    AcData.Resize(static_cast<int32>(Counters[DwaAcUncompressedCount]));
+    TArray64<uint8>  UnknownData;
+    TArray64<uint8>  RleData;
+    TArray64<uint16> AcData;
+    TArray64<uint16> DcData;
+    if (!UnknownData.TryResizeUninitialized(static_cast<int64>(UnknownStored)) || !RleData.TryResizeUninitialized(static_cast<int64>(RleStored)) ||
+        !AcData.TryResizeUninitialized(static_cast<int64>(Counters[DwaAcUncompressedCount])) || !DcData.TryResizeUninitialized(static_cast<int64>(Counters[DwaDcUncompressedCount])))
+    {
+        return false;
+    }
+
+    if (UnknownStored > 0 && !Inflate::DecompressZlib(Unknown, Counters[DwaUnknownCompressedSize], UnknownData.Data(), UnknownStored))
+    {
+        return false;
+    }
+
     if (Counters[DwaAcCompressedSize] > 0)
     {
         const bool bAcRead = Counters[DwaAcCompression] == DwaStaticHuffman
             ? DecodeHuffman(Ac, Counters[DwaAcCompressedSize], AcData.Data(), Counters[DwaAcUncompressedCount])
-            : Counters[DwaAcCompression] == DwaDeflate && InflateExactly(Ac, Counters[DwaAcCompressedSize], reinterpret_cast<uint8*>(AcData.Data()), Counters[DwaAcUncompressedCount] * 2);
+            : Counters[DwaAcCompression] == DwaDeflate && Inflate::DecompressZlib(Ac, Counters[DwaAcCompressedSize], reinterpret_cast<uint8*>(AcData.Data()), Counters[DwaAcUncompressedCount] * 2);
         if (!bAcRead)
         {
             return false;
         }
     }
+    else if (Counters[DwaAcUncompressedCount] != 0)
+    {
+        return false;
+    }
 
-    TArray<uint16> DcData;
-    DcData.Resize(static_cast<int32>(Counters[DwaDcUncompressedCount]));
     if (Counters[DwaDcCompressedSize] > 0)
     {
-        TArray<uint8> Predicted;
-        Predicted.Resize(static_cast<int32>(Counters[DwaDcUncompressedCount] * 2));
-        if (!InflateExactly(Dc, Counters[DwaDcCompressedSize], Predicted.Data(), Counters[DwaDcUncompressedCount] * 2))
+        TArray64<uint8> Predicted;
+        if (!Predicted.TryResizeUninitialized(static_cast<int64>(Counters[DwaDcUncompressedCount] * 2)) ||
+            !Inflate::DecompressZlib(Dc, Counters[DwaDcCompressedSize], Predicted.Data(), Counters[DwaDcUncompressedCount] * 2))
         {
             return false;
         }
 
-        UndoZipPredictor(Predicted.Data(), uint64(Predicted.Size()), reinterpret_cast<uint8*>(DcData.Data()));
+        UndoPredictorAndSplit(Predicted.Data(), uint64(Predicted.Size()), reinterpret_cast<uint8*>(DcData.Data()));
     }
     else if (Counters[DwaDcUncompressedCount] != 0)
     {
         return false;
     }
 
-    TArray<uint8> RleData;
-    RleData.Resize(static_cast<int32>(RleStored));
     if (RleStored > 0)
     {
-        TArray<uint8> RunLengths;
-        RunLengths.Resize(static_cast<int32>(Counters[DwaRleUncompressedSize]));
-        if (!InflateExactly(Rle, Counters[DwaRleCompressedSize], RunLengths.Data(), Counters[DwaRleUncompressedSize]) ||
-            !DecodeRunLengths(RunLengths.Data(), uint64(RunLengths.Size()), RleData.Data(), RleStored))
+        TArray64<uint8> RunLengths;
+        if (!RunLengths.TryResizeUninitialized(static_cast<int64>(Counters[DwaRleUncompressedSize])) ||
+            !Inflate::DecompressZlib(Rle, Counters[DwaRleCompressedSize], RunLengths.Data(), Counters[DwaRleUncompressedSize]) || !DecodeRLE(RunLengths.Data(), uint64(RunLengths.Size()), RleData.Data(), RleStored))
         {
             return false;
         }

@@ -58,6 +58,7 @@ static int32 RunFormatsTests()
     RUN_TEST(TEXT("OpenVDB"), OpenVDB_Test());
     RUN_TEST(TEXT("ColorMetadata"), ColorMetadata_Test());
     RUN_TEST(TEXT("Font"), Font_Test());
+    RUN_TEST(TEXT("DamagedFiles"), DamagedFiles_Test());
 
     FTaskGraph::Release();
     FThreadManager::Release();
