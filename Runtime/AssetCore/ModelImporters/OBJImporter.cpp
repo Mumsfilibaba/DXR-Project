@@ -18,6 +18,18 @@ static bool ReadBytes(const FString& Filename, TArray64<uint8>& OutBytes)
     return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
 }
 
+// The items of a list for a warning
+static FString JoinList(const TArray<FString>& Items)
+{
+    FString List;
+    for (const FString& Item : Items)
+    {
+        List += List.IsEmpty() ? Item : FString(TEXT(", ")) + Item;
+    }
+
+    return List;
+}
+
 // A quad's two triangles split along its shorter diagonal, the one from its second corner where the two are as long. The lengths are
 // compared in doubles from the corners' float positions, which is exact for them, so the split doesn't depend on how floats round
 static void SplitQuad(const FOBJModel& Model, const FOBJCorner* Corners, int32 (&OutCorners)[6])
@@ -132,13 +144,7 @@ static FString ListUnread(const FOBJMaterial& Material, bool bSponza)
         AddIf(Options.Offset[2] != 0.0 || Options.Scale[2] != 1.0, TEXT("-o or -s in w"));
     }
 
-    FString List;
-    for (const FString& Item : Unread)
-    {
-        List += List.IsEmpty() ? Item : FString(TEXT(", ")) + Item;
-    }
-
-    return List;
+    return JoinList(Unread);
 }
 
 bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError)
@@ -197,18 +203,23 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         Scene.Warnings.Add(LeftOut);
     }
 
-    // Each mtllib names one file, or several split at spaces; every one found is read, its materials after the ones before it
+    // Each mtllib names one file, or several split at spaces; every one found is read, its materials after the ones before it. A name may
+    // have a # in it, so what looks like a comment is only one where the name isn't found with it
     TArray<FOBJMaterial> Materials;
     TArray<FString>      MaterialDirectories;
     TArray<FString>      LoadedLibraries;
     for (const FString& Statement : Model.MaterialLibraries)
     {
         TArray<FString> Files;
-        if (FPlatformFile::IsFile(*File::CombinePath(Directory, Statement)))
+        for (const FString& Name : { Statement, OBJ::CutComment(Statement) })
         {
-            Files.Add(Statement);
+            if (Files.IsEmpty() && FPlatformFile::IsFile(*File::CombinePath(Directory, Name)))
+            {
+                Files.Add(Name);
+            }
         }
-        else
+
+        if (Files.IsEmpty())
         {
             OBJ::SplitLibraries(Statement, Files);
         }
@@ -262,16 +273,31 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
             return -1;
         }
 
-        FString TexturePath = Map->Path;
-        TexturePath.ReplaceAll('\\', '/');
-        if (!File::IsAbsolutePath(TexturePath))
+        FString    TexturePath;
+        const auto Locate = [&](FString Name)
         {
-            TexturePath = LibraryDirectory + '/' + TexturePath;
-        }
-        else if (bTextures && !FPlatformFile::IsFile(*TexturePath) && FPlatformFile::IsFile(*(LibraryDirectory + '/' + File::ExtractFilename(TexturePath))))
-        {
+            Name.ReplaceAll('\\', '/');
+            TexturePath = File::IsAbsolutePath(Name) ? Name : File::CombinePath(LibraryDirectory, Name);
+            if (!bTextures || FPlatformFile::IsFile(*TexturePath))
+            {
+                return true;
+            }
+
+            const FString Beside = File::CombinePath(LibraryDirectory, File::ExtractFilename(Name));
+            if (!File::IsAbsolutePath(Name) || !FPlatformFile::IsFile(*Beside))
+            {
+                return false;
+            }
+
             Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' names the texture '%s', which isn't there, so the one beside it is used"), *Filename, *Map->Path));
-            TexturePath = LibraryDirectory + '/' + File::ExtractFilename(TexturePath);
+            TexturePath = Beside;
+            return true;
+        };
+
+        const FString Cut = OBJ::CutComment(Map->Path);
+        if (!Locate(Map->Path) && Cut != Map->Path && !Locate(Cut))
+        {
+            Locate(Map->Path);
         }
 
         if (const int32* ExistingIndex = TextureIndices.Find(TexturePath))
@@ -369,11 +395,18 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
     // maps, disp as height. The Sponza convention reads map_Ka and Ka's red as metalness and multiplies the base colour map by Kd, as
     // Crytek's PBR Sponza is written, and doesn't read map_Ks or map_Ka otherwise
     TMap<FString, int32> MaterialsByName;
+    TMap<FString, int32> MaterialsByCutName;
     for (int32 Index = 0; Index < Materials.Size(); ++Index)
     {
         const FOBJMaterial& Mat          = Materials[Index];
         const FString&      Library      = MaterialDirectories[Index];
         FImportMaterial&    MaterialData = Scene.Materials.Emplace();
+        const FString CutName = OBJ::CutComment(Mat.Name);
+        if (!MaterialsByCutName.Find(CutName))
+        {
+            MaterialsByCutName.Add(CutName, Index);
+        }
+
         if (!MaterialsByName.Find(Mat.Name))
         {
             MaterialsByName.Add(Mat.Name, Index);
@@ -509,12 +542,15 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         }
     }
 
-    // Each usemtl name's material, or none for a name no library gives
+    // Each usemtl name's material, by the whole name, or with what may be a comment cut from the one or the other; none for a name no
+    // library gives
     TArray<int32>   FaceMaterials;
     TArray<FString> UnknownMaterials;
     for (const FString& Name : Model.MaterialNames)
     {
         const int32* Found = MaterialsByName.Find(Name);
+        Found = Found ? Found : MaterialsByName.Find(OBJ::CutComment(Name));
+        Found = Found ? Found : MaterialsByCutName.Find(Name);
         FaceMaterials.Add(Found ? *Found : -1);
         if (!Found)
         {
@@ -524,13 +560,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
 
     if (!UnknownMaterials.IsEmpty())
     {
-        FString List;
-        for (int32 Index = 0; Index < UnknownMaterials.Size(); ++Index)
-        {
-            List += FString::Printf(TEXT("%s%s"), Index > 0 ? TEXT(", ") : TEXT(""), *UnknownMaterials[Index]);
-        }
-
-        MaterialWarnings.Add(FString::Printf(TEXT("'%s' uses materials its libraries don't give, so their faces have none: %s"), *Filename, *List));
+        MaterialWarnings.Add(FString::Printf(TEXT("'%s' uses materials its libraries don't give, so their faces have none: %s"), *Filename, *JoinList(UnknownMaterials)));
     }
 
     // A file has colours when a point's isn't white; Blender writes them sRGB-encoded, as it reads them

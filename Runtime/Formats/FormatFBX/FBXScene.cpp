@@ -15,6 +15,7 @@ static constexpr int64  TimeUnitsVersion8     = 141120000;
 static constexpr int64  TimeCodeHeaderVersion = 1004;
 static constexpr uint32 Version8              = 8000;
 static constexpr uint32 Version7              = 7000;
+static constexpr uint32 Version6              = 6000;
 
 // FbxTime::EMode's frames a second, by mode; 0 is the default mode and 14 the custom rate
 static constexpr double FrameRates[] =
@@ -23,7 +24,7 @@ static constexpr double FrameRates[] =
 };
 
 // The Definitions template an object's class and sub-class take, as the FBX SDK names its classes
-static const CHAR_T* const TemplateNames[][3] =
+static constexpr const CHAR_T* TemplateNames[][3] =
 {
     { TEXT("Model"),              nullptr,                      TEXT("FbxNode") },
     { TEXT("Geometry"),           TEXT("Mesh"),                 TEXT("FbxMesh") },
@@ -72,9 +73,41 @@ static const CHAR_T* const TemplateNames[][3] =
 };
 
 // The nodes of a version 6 model that hold its geometry
-static const CHAR_T* const GeometryNodes[] = { TEXT("Vertices"), TEXT("PolygonVertexIndex"), TEXT("Points"), TEXT("KnotVector"), TEXT("KnotVectorU") };
+static constexpr const CHAR_T* GeometryNodes[] = { TEXT("Vertices"), TEXT("PolygonVertexIndex"), TEXT("Points"), TEXT("KnotVector"), TEXT("KnotVectorU") };
 
-// "Name\x00\x01Class" as binary version 7 writes an object's name, or "Class::Name" as ASCII and version 6 do
+// The properties of a material a version 6 texture element may name without its "Color"
+static constexpr const CHAR_T* ColorNames[] = { TEXT("Diffuse"), TEXT("Emissive"), TEXT("Ambient"), TEXT("Specular"), TEXT("Transparent"), TEXT("Reflection") };
+
+// The property of a material a version 6 mesh's textures are for by their layer element's name: the diffuse colour for LayerElementTexture,
+// and the one named in LayerElementEmissive_Textures and its like; empty for another element
+static FString GetTextureProperty(const FString& Element)
+{
+    static constexpr int32 PrefixLength = 12;
+    static constexpr int32 SuffixLength = 8;
+    if (Element == TEXT("LayerElementTexture"))
+    {
+        return FString(TEXT("DiffuseColor"));
+    }
+
+    if (Element.Length() <= PrefixLength + SuffixLength || !Element.StartsWith(TEXT("LayerElement")) || !Element.EndsWith(TEXT("Textures")))
+    {
+        return FString();
+    }
+
+    FString Property = Element.SubString(PrefixLength, Element.Length() - PrefixLength - SuffixLength);
+    Property = Property.EndsWith(TEXT("_")) ? Property.SubString(0, Property.Length() - 1) : Property;
+    for (const CHAR_T* Color : ColorNames)
+    {
+        if (Property == Color)
+        {
+            return Property + TEXT("Color");
+        }
+    }
+
+    return Property == TEXT("Shininess") ? FString(TEXT("ShininessExponent")) : Property;
+}
+
+// "Name\x00\x01Class" as binary files write an object's name, or "Class::Name" as ASCII ones do
 static FString StripClass(const FString& FullName)
 {
     for (int32 Index = 0; Index + 1 < FullName.Length(); ++Index)
@@ -211,6 +244,41 @@ static FDoubleMatrix GetUpper(const FDoubleMatrix& Matrix)
     return Result;
 }
 
+FDoubleMatrix FFBXScene::ComputeLocalTransform(const FFBXTransform& Transform)
+{
+    const double Inverted[3] = { -Transform.RotationPivot[0], -Transform.RotationPivot[1], -Transform.RotationPivot[2] };
+    const double ScalingPivotInverted[3] = { -Transform.ScalingPivot[0], -Transform.ScalingPivot[1], -Transform.ScalingPivot[2] };
+    const FDoubleMatrix Factors[] =
+    {
+        MakeTranslation(Transform.Translation),
+        MakeTranslation(Transform.RotationOffset),
+        MakeTranslation(Transform.RotationPivot),
+        MakeRotation(Transform.PreRotation, EFBXRotationOrder::XYZ),
+        MakeRotation(Transform.Rotation, Transform.RotationOrder),
+        DoubleMatrix::Invert(MakeRotation(Transform.PostRotation, EFBXRotationOrder::XYZ)),
+        MakeTranslation(Inverted),
+        MakeTranslation(Transform.ScalingOffset),
+        MakeTranslation(Transform.ScalingPivot),
+        MakeScaling(Transform.Scaling),
+        MakeTranslation(ScalingPivotInverted),
+    };
+
+    FDoubleMatrix Result = DoubleMatrix::MakeIdentity();
+    for (const FDoubleMatrix& Factor : Factors)
+    {
+        Result = DoubleMatrix::Multiply(Result, Factor);
+    }
+
+    return Transpose(Result);
+}
+
+FDoubleMatrix FFBXScene::ComputeGeometricTransform(const FFBXTransform& Transform)
+{
+    const FDoubleMatrix Result = DoubleMatrix::Multiply(DoubleMatrix::Multiply(MakeTranslation(Transform.GeometricTranslation), MakeRotation(Transform.GeometricRotation, EFBXRotationOrder::XYZ)),
+                                                        MakeScaling(Transform.GeometricScaling));
+    return Transpose(Result);
+}
+
 FFBXScene::FFBXScene() = default;
 
 FFBXScene::~FFBXScene() = default;
@@ -223,16 +291,33 @@ bool FFBXScene::Read(const FFBXDocument& InDocument, FString& OutError)
     ObjectNames.Clear();
     Connections.Clear();
     Templates.Clear();
-    TakeNodes.Clear();
+    HeldGeometries.Clear();
     Warnings.Clear();
     GlobalSettings = FFBXGlobalSettings();
 
-    // The root model, which "OO" connections to identifier 0 and version 6's "Model::Scene" reach
+    const uint32 Version = Document->GetVersion();
+    if (Version > 0 && Version < Version6)
+    {
+        OutError = FString::Printf(TEXT("it's FBX version %u, and those before 6000 aren't read"), Version);
+        return false;
+    }
+
+    // The root model, which connections reach by identifier 0 or the one the document gives it, and in version 6 by its name
     FFBXObject& Root = Objects.Emplace();
     Root.Name  = FString(TEXT("RootNode"));
     Root.Class = FString(TEXT("Model"));
     ObjectIndices.Add(0, 0);
     ObjectNames.Add(FString(TEXT("Model::Scene")), 0);
+    ObjectNames.Add(FString(TEXT("Scene\x00\x01Model"), 12), 0);
+
+    const int32 Documents    = Document->FindChild(0, TEXT("Documents"));
+    const int32 FirstOne     = Documents >= 0 ? Document->FindChild(Documents, TEXT("Document")) : -1;
+    const int32 RootNode     = FirstOne >= 0 ? Document->FindChild(FirstOne, TEXT("RootNode")) : -1;
+    const int64 RootIdentity = RootNode >= 0 && Document->GetNode(RootNode).NumProperties > 0 ? Document->GetInteger(Document->GetProperty(Document->GetNode(RootNode), 0)) : 0;
+    if (RootIdentity != 0)
+    {
+        ObjectIndices.Add(RootIdentity, 0);
+    }
 
     if (Document->FindChild(0, TEXT("Objects")) < 0 && Document->GetRoot().NumChildren > 0 && Document->FindChild(0, TEXT("FBXHeaderExtension")) < 0)
     {
@@ -245,6 +330,8 @@ bool FFBXScene::Read(const FFBXDocument& InDocument, FString& OutError)
     ReadTemplates();
     ReadObjects();
     ReadConnections();
+    BreakModelCircles();
+    LinkModelTextures();
     ReadTakes();
     return true;
 }
@@ -356,21 +443,8 @@ void FFBXScene::GetParents(int32 Object, const CHAR_T* Class, TArray<int32>& Out
 
 int32 FFBXScene::GetParentModel(int32 Object) const
 {
-    if (Object <= 0 || Objects[Object].Class != TEXT("Model"))
-    {
-        return -1;
-    }
-
-    for (int32 Connection : Objects[Object].ParentConnections)
-    {
-        const FFBXConnection& Link = Connections[Connection];
-        if (Link.ParentProperty.IsEmpty() && Objects[Link.Parent].Class == TEXT("Model"))
-        {
-            return Link.Parent;
-        }
-    }
-
-    return -1;
+    const int32 Connection = FindParentConnection(Object);
+    return Connection >= 0 ? Connections[Connection].Parent : -1;
 }
 
 FFBXTransform FFBXScene::GetTransform(const FFBXObject& Model) const
@@ -402,80 +476,58 @@ FFBXTransform FFBXScene::GetTransform(const FFBXObject& Model) const
     return Transform;
 }
 
-FDoubleMatrix FFBXScene::ComputeLocalTransform(const FFBXTransform& Transform)
-{
-    const double Inverted[3] = { -Transform.RotationPivot[0], -Transform.RotationPivot[1], -Transform.RotationPivot[2] };
-    const double ScalingPivotInverted[3] = { -Transform.ScalingPivot[0], -Transform.ScalingPivot[1], -Transform.ScalingPivot[2] };
-    const FDoubleMatrix Factors[] =
-    {
-        MakeTranslation(Transform.Translation),
-        MakeTranslation(Transform.RotationOffset),
-        MakeTranslation(Transform.RotationPivot),
-        MakeRotation(Transform.PreRotation, EFBXRotationOrder::XYZ),
-        MakeRotation(Transform.Rotation, Transform.RotationOrder),
-        DoubleMatrix::Invert(MakeRotation(Transform.PostRotation, EFBXRotationOrder::XYZ)),
-        MakeTranslation(Inverted),
-        MakeTranslation(Transform.ScalingOffset),
-        MakeTranslation(Transform.ScalingPivot),
-        MakeScaling(Transform.Scaling),
-        MakeTranslation(ScalingPivotInverted),
-    };
-
-    FDoubleMatrix Result = DoubleMatrix::MakeIdentity();
-    for (const FDoubleMatrix& Factor : Factors)
-    {
-        Result = DoubleMatrix::Multiply(Result, Factor);
-    }
-
-    return Transpose(Result);
-}
-
-FDoubleMatrix FFBXScene::ComputeGeometricTransform(const FFBXTransform& Transform)
-{
-    const FDoubleMatrix Result = DoubleMatrix::Multiply(DoubleMatrix::Multiply(MakeTranslation(Transform.GeometricTranslation), MakeRotation(Transform.GeometricRotation, EFBXRotationOrder::XYZ)),
-                                                        MakeScaling(Transform.GeometricScaling));
-    return Transpose(Result);
-}
-
 FDoubleMatrix FFBXScene::ComputeWorldTransform(int32 Model) const
 {
-    const FFBXTransform Transform = GetTransform(Objects[Model]);
-    const FDoubleMatrix Local     = Transpose(ComputeLocalTransform(Transform));
-    const int32         Parent    = GetParentModel(Model);
-    if (Parent <= 0)
+    TArray<int32> Chain;
+    for (int32 Current = Model; Current > 0; Current = GetParentModel(Current))
     {
-        return Transpose(Local);
+        Chain.Add(Current);
     }
 
-    const FDoubleMatrix ParentWorld = Transpose(ComputeWorldTransform(Parent));
-    if (Transform.InheritType == EFBXInheritType::RSrs)
+    // From the topmost model down to the one asked for
+    FDoubleMatrix World = DoubleMatrix::MakeIdentity();
+    FFBXTransform ParentTransform;
+    for (int32 Index = Chain.Size() - 1; Index >= 0; --Index)
     {
-        return Transpose(DoubleMatrix::Multiply(ParentWorld, Local));
-    }
-
-    // The FBX SDK's composition for the other inherit types, for column vectors: the translation through the parent's whole transform,
-    // and the rotation and scale with the parent's rotation first, its own rotation, then the parent's scale, without the parent's own
-    // local scale for Rrs, and its own scale
-    const FDoubleMatrix ParentRotation = ExtractRotation(ParentWorld);
-    FDoubleMatrix ParentScale = DoubleMatrix::Multiply(Transpose(ParentRotation), GetUpper(ParentWorld));
-    if (Transform.InheritType == EFBXInheritType::Rrs)
-    {
-        const FFBXTransform ParentTransform = GetTransform(Objects[Parent]);
-        double Inverse[3];
-        for (int32 Axis = 0; Axis < 3; ++Axis)
+        const FFBXTransform Transform   = GetTransform(Objects[Chain[Index]]);
+        const FDoubleMatrix Local       = Transpose(ComputeLocalTransform(Transform));
+        const FDoubleMatrix ParentWorld = World;
+        if (Index == Chain.Size() - 1)
         {
-            Inverse[Axis] = ParentTransform.Scaling[Axis] != 0.0 ? 1.0 / ParentTransform.Scaling[Axis] : 0.0;
+            World = Local;
+        }
+        else if (Transform.InheritType == EFBXInheritType::RSrs)
+        {
+            World = DoubleMatrix::Multiply(ParentWorld, Local);
+        }
+        else
+        {
+            // The FBX SDK's composition for the other inherit types, for column vectors: the translation through the parent's whole transform,
+            // and the rotation and scale with the parent's rotation first, its own rotation, then the parent's scale, without the parent's own
+            // local scale for Rrs, and its own scale
+            const FDoubleMatrix ParentRotation = ExtractRotation(ParentWorld);
+            FDoubleMatrix ParentScale = DoubleMatrix::Multiply(Transpose(ParentRotation), GetUpper(ParentWorld));
+            if (Transform.InheritType == EFBXInheritType::Rrs)
+            {
+                double Inverse[3];
+                for (int32 Axis = 0; Axis < 3; ++Axis)
+                {
+                    Inverse[Axis] = ParentTransform.Scaling[Axis] != 0.0 ? 1.0 / ParentTransform.Scaling[Axis] : 0.0;
+                }
+
+                ParentScale = DoubleMatrix::Multiply(ParentScale, MakeScaling(Inverse));
+            }
+
+            const FDoubleMatrix LocalRotation = DoubleMatrix::Multiply(DoubleMatrix::Multiply(MakeRotation(Transform.PreRotation, EFBXRotationOrder::XYZ), MakeRotation(Transform.Rotation, Transform.RotationOrder)),
+                                                                       DoubleMatrix::Invert(MakeRotation(Transform.PostRotation, EFBXRotationOrder::XYZ)));
+            World = DoubleMatrix::Multiply(DoubleMatrix::Multiply(DoubleMatrix::Multiply(ParentRotation, LocalRotation), ParentScale), MakeScaling(Transform.Scaling));
+            for (int32 Row = 0; Row < 3; ++Row)
+            {
+                World.M[Row][3] = ParentWorld.M[Row][0] * Local.M[0][3] + ParentWorld.M[Row][1] * Local.M[1][3] + ParentWorld.M[Row][2] * Local.M[2][3] + ParentWorld.M[Row][3];
+            }
         }
 
-        ParentScale = DoubleMatrix::Multiply(ParentScale, MakeScaling(Inverse));
-    }
-
-    const FDoubleMatrix LocalRotation = DoubleMatrix::Multiply(DoubleMatrix::Multiply(MakeRotation(Transform.PreRotation, EFBXRotationOrder::XYZ), MakeRotation(Transform.Rotation, Transform.RotationOrder)),
-                                                               DoubleMatrix::Invert(MakeRotation(Transform.PostRotation, EFBXRotationOrder::XYZ)));
-    FDoubleMatrix World = DoubleMatrix::Multiply(DoubleMatrix::Multiply(DoubleMatrix::Multiply(ParentRotation, LocalRotation), ParentScale), MakeScaling(Transform.Scaling));
-    for (int32 Row = 0; Row < 3; ++Row)
-    {
-        World.M[Row][3] = ParentWorld.M[Row][0] * Local.M[0][3] + ParentWorld.M[Row][1] * Local.M[1][3] + ParentWorld.M[Row][2] * Local.M[2][3] + ParentWorld.M[Row][3];
+        ParentTransform = Transform;
     }
 
     return Transpose(World);
@@ -633,6 +685,99 @@ int32 FFBXScene::AddObject(int64 Id, const FString& FullName, const FString& Sub
     return Index;
 }
 
+// An object that the file keeps inside another, without properties, or an identifier connections could reach it by, of its own
+int32 FFBXScene::AddHeldObject(const FString& Name, const FString& SubClass, const CHAR_T* Class, int32 Node)
+{
+    const int32 Index = Objects.Size();
+    FFBXObject& Object = Objects.Emplace();
+    Object.Id       = Index;
+    Object.Name     = Name;
+    Object.Class    = FString(Class);
+    Object.SubClass = SubClass;
+    Object.Node     = Node;
+    Object.Template = FindTemplate(Object);
+    return Index;
+}
+
+// Version 6 keeps a mesh's shapes inside its model, and versions 7.0 and 7.1 inside its geometry, each one's weight the holder's property
+// of the shape's name
+void FFBXScene::AddHeldShapes(int32 Holder, int32 Geometry)
+{
+    int32 BlendShape = -1;
+    for (int32 Child = Document->GetNode(Objects[Holder].Node).FirstChild; Child >= 0; Child = Document->GetNode(Child).NextSibling)
+    {
+        const FFBXNode& Node = Document->GetNode(Child);
+        if (Node.Name != TEXT("Shape") || Node.NumProperties < 1)
+        {
+            continue;
+        }
+
+        if (BlendShape < 0)
+        {
+            BlendShape = AddHeldObject(Objects[Holder].Name, FString(TEXT("BlendShape")), TEXT("Deformer"), -1);
+            Connect(BlendShape, Geometry, FString(), FString());
+            HeldGeometries.Add(Holder, Geometry);
+        }
+
+        const FString Name    = StripClass(Document->GetString(Document->GetProperty(Node, 0)));
+        const int32   Channel = AddHeldObject(Name, FString(TEXT("BlendShapeChannel")), TEXT("SubDeformer"), -1);
+        const int32   Shape   = AddHeldObject(Name, FString(TEXT("Shape")), TEXT("Geometry"), Child);
+        Connect(Channel, BlendShape, FString(), FString());
+        Connect(Shape, Channel, FString(), FString());
+        if (const FFBXPropertyValue* Weight = FindProperty(Objects[Holder], *Name))
+        {
+            FFBXPropertyValue& Percent = Objects[Channel].Properties.Emplace();
+            Percent      = *Weight;
+            Percent.Name = FString(TEXT("DeformPercent"));
+        }
+    }
+}
+
+// The channel of the shape of a name that an object holds, which the object's property of that name weighs, or -1
+int32 FFBXScene::FindShapeChannel(int32 Holder, const FString& Name) const
+{
+    const int32* Geometry = HeldGeometries.Find(Holder);
+    TArray<int32> BlendShapes;
+    TArray<int32> Channels;
+    if (Geometry)
+    {
+        GetDeformers(*Geometry, TEXT("BlendShape"), BlendShapes);
+    }
+
+    for (int32 BlendShape : BlendShapes)
+    {
+        GetBlendShapeChannels(BlendShape, Channels);
+        for (int32 Channel : Channels)
+        {
+            if (Objects[Channel].Name == Name)
+            {
+                return Channel;
+            }
+        }
+    }
+
+    return -1;
+}
+
+int32 FFBXScene::FindParentConnection(int32 Model) const
+{
+    if (Model <= 0 || Objects[Model].Class != TEXT("Model"))
+    {
+        return -1;
+    }
+
+    for (int32 Connection : Objects[Model].ParentConnections)
+    {
+        const FFBXConnection& Link = Connections[Connection];
+        if (Link.ParentProperty.IsEmpty() && Objects[Link.Parent].Class == TEXT("Model"))
+        {
+            return Connection;
+        }
+    }
+
+    return -1;
+}
+
 int32 FFBXScene::FindObjectByName(const FString& FullName) const
 {
     const int32* Index = ObjectNames.Find(FullName);
@@ -670,11 +815,15 @@ void FFBXScene::ReadObjects()
 
             if (bGeometry)
             {
-                const int32 Geometry = AddObject(Objects.Size(), FString(), SubClass, FString(TEXT("Geometry")), Child);
-                Objects[Geometry].Name = Objects[Object].Name;
-                Objects[Geometry].Properties.Clear();
+                const int32 Geometry = AddHeldObject(Objects[Object].Name, SubClass, TEXT("Geometry"), Child);
+                HeldGeometries.Add(Object, Geometry);
                 Connect(Geometry, Object, FString(), FString());
+                AddHeldShapes(Object, Geometry);
             }
+        }
+        else if (!bNamed && Node.Name == TEXT("Geometry"))
+        {
+            AddHeldShapes(Object, Object);
         }
     }
 }
@@ -734,12 +883,188 @@ void FFBXScene::ReadConnections()
             continue;
         }
 
-        Connect(ChildObject, ParentObject, ChildProperty, ParentProperty);
+        // Version 6 connects a mesh's deformers to its model, and a held shape's animation goes to its holder's property of its name
+        const int32* Geometry = Type == TEXT("OO") && Objects[ChildObject].Class == TEXT("Deformer") ? HeldGeometries.Find(ParentObject) : nullptr;
+        const int32  Shape    = Type == TEXT("OP") && Objects[ChildObject].Class == TEXT("AnimationCurveNode") ? FindShapeChannel(ParentObject, ParentProperty) : -1;
+        if (Shape >= 0)
+        {
+            Connect(ChildObject, Shape, ChildProperty, FString(TEXT("DeformPercent")));
+        }
+        else
+        {
+            Connect(ChildObject, Geometry ? *Geometry : ParentObject, ChildProperty, ParentProperty);
+        }
     }
 
     if (NumUnknown > 0)
     {
         Warnings.Add(FString::Printf(TEXT("%d connections reach objects the file doesn't have, or aren't of a known kind, so they're left out"), NumUnknown));
+    }
+}
+
+// Every model hangs from the root in the end: a connection that would make a model its own ancestor is taken off
+void FFBXScene::BreakModelCircles()
+{
+    // The model each one was first reached from, going up from every model in turn
+    TArray<int32> ReachedFrom;
+    ReachedFrom.Reset(Objects.Size(), 0);
+    int32 NumCircles = 0;
+    for (int32 Start = 1; Start < Objects.Size(); ++Start)
+    {
+        int32 Current = Start;
+        while (Current > 0 && ReachedFrom[Current] == 0)
+        {
+            ReachedFrom[Current] = Start;
+            int32 Connection = FindParentConnection(Current);
+            while (Connection >= 0 && ReachedFrom[Connections[Connection].Parent] == Start)
+            {
+                Objects[Connections[Connection].Parent].ChildConnections.Remove(Connection);
+                Objects[Current].ParentConnections.Remove(Connection);
+                Connection = FindParentConnection(Current);
+                ++NumCircles;
+            }
+
+            Current = Connection >= 0 ? Connections[Connection].Parent : -1;
+        }
+    }
+
+    if (NumCircles > 0)
+    {
+        Warnings.Add(FString::Printf(TEXT("%d connections make models their own ancestors, so they're left out"), NumCircles));
+    }
+}
+
+// Version 6 connects a mesh's textures to its model, and gives each polygon one by its place among them for each property and layer. They're
+// connected to the materials those polygons have, as version 7 does it
+void FFBXScene::LinkModelTextures()
+{
+    TArray<int32> Mixed;
+    for (int32 Model = 1; Model < Objects.Size() && !HeldGeometries.IsEmpty(); ++Model)
+    {
+        const int32* Geometry = HeldGeometries.Find(Model);
+        TArray<int32> Textures;
+        TArray<int32> Materials;
+        GetChildren(Model, TEXT("Texture"), nullptr, Textures);
+        GetChildren(Model, TEXT("Material"), nullptr, Materials);
+        if (!Geometry || Textures.IsEmpty() || Materials.IsEmpty())
+        {
+            continue;
+        }
+
+        TArray<FString> Elements;
+        Elements.Add(FString(TEXT("LayerElementMaterial")));
+        for (int32 Child = Document->GetNode(Objects[Model].Node).FirstChild; Child >= 0; Child = Document->GetNode(Child).NextSibling)
+        {
+            if (!GetTextureProperty(Document->GetNode(Child).Name).IsEmpty())
+            {
+                Elements.AddUnique(Document->GetNode(Child).Name);
+            }
+        }
+
+        // A mesh that can't be read says so where it's converted
+        FFBXMesh Mesh;
+        FString  Error;
+        if (!ReadMesh(*Geometry, Mesh, Error, &Elements))
+        {
+            continue;
+        }
+
+        // Each polygon's material, all the first where the mesh doesn't say
+        TArray<double> PolygonMaterials;
+        for (const FFBXLayerElement& Element : Mesh.Elements)
+        {
+            if (Element.Type == Elements[0] && PolygonMaterials.IsEmpty() && !ResolveElement(Mesh, Element, EFBXMapping::ByPolygon, PolygonMaterials, Error))
+            {
+                PolygonMaterials.Clear();
+            }
+        }
+
+        for (int32 Kind = 1; Kind < Elements.Size(); ++Kind)
+        {
+            // Each material's textures for the property, one a layer from the lowest up
+            TArray<TArray<int32>> Layers;
+            Layers.Resize(Materials.Size());
+            for (FFBXLayerElement& Element : Mesh.Elements)
+            {
+                if (Element.Type != Elements[Kind])
+                {
+                    continue;
+                }
+
+                if (Element.Mapping == EFBXMapping::AllSame && Element.Values.IsEmpty())
+                {
+                    Element.Values.Add(0.0);
+                }
+
+                TArray<double> PolygonTextures;
+                TArray<int32>  Found;
+                Found.Reset(Materials.Size(), -1);
+                if (!ResolveElement(Mesh, Element, EFBXMapping::ByPolygon, PolygonTextures, Error))
+                {
+                    continue;
+                }
+
+                for (int32 Polygon = 0; Polygon < PolygonTextures.Size(); ++Polygon)
+                {
+                    const double Material = PolygonMaterials.IsEmpty() ? 0.0 : PolygonMaterials[Polygon];
+                    const double Texture  = PolygonTextures[Polygon];
+                    if (!(Material >= 0.0 && Material < Materials.Size() && Texture >= 0.0 && Texture < Textures.Size()))
+                    {
+                        continue;
+                    }
+
+                    int32& First = Found[static_cast<int32>(Material)];
+                    First = First < 0 ? Textures[static_cast<int32>(Texture)] : First;
+                    if (First != Textures[static_cast<int32>(Texture)])
+                    {
+                        Mixed.AddUnique(Materials[static_cast<int32>(Material)]);
+                    }
+                }
+
+                for (int32 Slot = 0; Slot < Materials.Size(); ++Slot)
+                {
+                    if (Found[Slot] >= 0)
+                    {
+                        Layers[Slot].Add(Found[Slot]);
+                    }
+                }
+            }
+
+            const FString Property = GetTextureProperty(Elements[Kind]);
+            for (int32 Slot = 0; Slot < Materials.Size(); ++Slot)
+            {
+                if (Layers[Slot].IsEmpty())
+                {
+                    continue;
+                }
+
+                // More than one layer is the layered texture that has just those, where the file has it
+                int32 Texture = Layers[Slot][0];
+                TArray<int32> LayeredTextures;
+                GetParents(Texture, TEXT("LayeredTexture"), LayeredTextures);
+                for (int32 Layered : LayeredTextures)
+                {
+                    Texture = Layers[Slot].Size() > 1 && ReadLayeredTexture(Layered).Layers == Layers[Slot] ? Layered : Texture;
+                }
+
+                TArray<int32> Linked;
+                GetChildren(Materials[Slot], nullptr, *Property, Linked);
+                if (Linked.IsEmpty())
+                {
+                    Connect(Texture, Materials[Slot], FString(), Property);
+                }
+
+                if ((!Linked.IsEmpty() && Linked[0] != Texture) || (Layers[Slot].Size() > 1 && Texture == Layers[Slot][0]))
+                {
+                    Mixed.AddUnique(Materials[Slot]);
+                }
+            }
+        }
+    }
+
+    if (!Mixed.IsEmpty())
+    {
+        Warnings.Add(FString::Printf(TEXT("%d materials, such as '%s', have more than one texture for a property over the polygons, layers and meshes they're on, and take the first"), Mixed.Size(), *Objects[Mixed[0]].Name));
     }
 }
 
@@ -760,7 +1085,10 @@ void FFBXScene::ReadTimeUnits()
 
 void FFBXScene::ReadGlobalSettings()
 {
-    const int32 Settings = Document->FindChild(0, TEXT("GlobalSettings"));
+    // Version 6 keeps them among the objects
+    const int32 ObjectsNode = Document->FindChild(0, TEXT("Objects"));
+    int32 Settings = Document->FindChild(0, TEXT("GlobalSettings"));
+    Settings = Settings < 0 && ObjectsNode >= 0 ? Document->FindChild(ObjectsNode, TEXT("GlobalSettings")) : Settings;
     FFBXObject Holder;
     if (Settings >= 0)
     {
@@ -792,5 +1120,16 @@ void FFBXScene::ReadGlobalSettings()
         Out.FrameRate = Out.CustomFrameRate;
     }
 
-    Out.FrameRate = Out.FrameRate > 0.0 ? Out.FrameRate : FrameRates[0];
+    // Files that go without the time mode, as Blender's version 6 ones, have the rate and the camera in version 5's settings
+    const int32 OldSettings = Document->FindChild(0, TEXT("Version5"));
+    const int32 Timing      = OldSettings >= 0 && !FindProperty(Holder, TEXT("TimeMode")) ? Document->FindChild(OldSettings, TEXT("Settings")) : -1;
+    const int32 Rendering   = OldSettings >= 0 && Out.DefaultCamera.IsEmpty() ? Document->FindChild(OldSettings, TEXT("RendererSetting")) : -1;
+    double OldRate = 0.0;
+    if (TTypeFromString<double>::FromString(ReadText(Timing, TEXT("FrameRate"), 0), OldRate) && OldRate > 0.0)
+    {
+        Out.FrameRate = OldRate;
+    }
+
+    Out.DefaultCamera = Rendering >= 0 ? ReadText(Rendering, TEXT("DefaultCamera"), 0) : Out.DefaultCamera;
+    Out.FrameRate     = Out.FrameRate > 0.0 ? Out.FrameRate : FrameRates[0];
 }

@@ -1,6 +1,7 @@
 #include "FormatsTests.h"
 
 #include <Core/Filesystem/File.h>
+#include <Core/Compression/Deflate.h>
 #include <Core/Containers/Map.h>
 #include <Core/Json/Json.h>
 #include <Core/Math/Math.h>
@@ -14,6 +15,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 // FBX documents checked against Blender's FBX parser (io_scene_fbx/parse_fbx.py) for binary files written by Blender's FBX writer at every
 // version (write_fbx_fixtures.py) and for the sample scenes' files (write_fbx_scene_digests.py), against hand-made ASCII files
@@ -461,15 +463,17 @@ static void DigestNode(const FFBXDocument& Document, int32 Index, FCRC32& InOutC
     }
 }
 
-// Binary records written by hand for the damaged files, 32-bit counts below version 7500 and 64-bit from it
+// Binary records written by hand for the damaged and the big-endian files, 32-bit counts below version 7500 and 64-bit from it
 class FFBXWriter
 {
 public:
-    explicit FFBXWriter(uint32 InVersion)
+    explicit FFBXWriter(uint32 InVersion, bool bInBigEndian = false)
         : Version(InVersion)
+        , bBigEndian(bInBigEndian)
     {
-        static constexpr uint8 Magic[23] = { 'K', 'a', 'y', 'd', 'a', 'r', 'a', ' ', 'F', 'B', 'X', ' ', 'B', 'i', 'n', 'a', 'r', 'y', ' ', ' ', 0x00, 0x1A, 0x00 };
+        static constexpr uint8 Magic[22] = { 'K', 'a', 'y', 'd', 'a', 'r', 'a', ' ', 'F', 'B', 'X', ' ', 'B', 'i', 'n', 'a', 'r', 'y', ' ', ' ', 0x00, 0x1A };
         Bytes.Append(Magic, sizeof(Magic));
+        Bytes.Add(bBigEndian ? 1 : 0);
         AddValue(Version);
     }
 
@@ -492,8 +496,16 @@ public:
             AddNull();
         }
 
-        const uint64 End = Bytes.Size();
-        Memory::Memcpy(&Bytes[Start], &End, Version >= 7500 ? 8 : 4);
+        PatchCount(Start, Bytes.Size());
+    }
+
+    void PatchCount(int32 Position, uint64 Count)
+    {
+        const int32 Size = Version >= 7500 ? 8 : 4;
+        for (int32 Index = 0; Index < Size; ++Index)
+        {
+            Bytes[Position + (bBigEndian ? Size - 1 - Index : Index)] = static_cast<uint8>(Count >> (Index * 8));
+        }
     }
 
     void AddNull()
@@ -507,7 +519,51 @@ public:
     template<typename ValueType>
     void AddValue(ValueType Value)
     {
-        Bytes.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
+        AddValue(Bytes, Value);
+    }
+
+    // A value in the file's byte order after OutBytes, which may be an array's to be stored
+    template<typename ValueType>
+    void AddValue(TArray64<uint8>& OutBytes, ValueType Value) const
+    {
+        const uint8* First = reinterpret_cast<const uint8*>(&Value);
+        for (int32 Index = 0; Index < static_cast<int32>(sizeof(Value)); ++Index)
+        {
+            OutBytes.Add(First[bBigEndian ? static_cast<int32>(sizeof(Value)) - 1 - Index : Index]);
+        }
+    }
+
+    template<typename ValueType>
+    void AddProperty(char Type, ValueType Value)
+    {
+        Bytes.Add(static_cast<uint8>(Type));
+        AddValue(Value);
+    }
+
+    // A string, which may have zeros in it
+    void AddString(const char* Text, uint32 Length)
+    {
+        AddProperty('S', Length);
+        Bytes.Append(reinterpret_cast<const uint8*>(Text), static_cast<int32>(Length));
+    }
+
+    // An array of values, raw or deflated
+    template<typename ValueType>
+    void AddValues(char Type, std::initializer_list<ValueType> Values, bool bDeflated)
+    {
+        TArray64<uint8> Raw;
+        for (ValueType Value : Values)
+        {
+            AddValue(Raw, Value);
+        }
+
+        TArray64<uint8> Stored;
+        if (bDeflated)
+        {
+            Deflate::CompressZlib(Raw.Data(), Raw.Size(), Stored);
+        }
+
+        AddArray(Type, static_cast<uint32>(Values.size()), bDeflated ? 1 : 0, bDeflated ? Stored : Raw);
     }
 
     void AddCount(uint64 Value)
@@ -525,8 +581,43 @@ public:
     }
 
     TArray64<uint8> Bytes;
-    uint32        Version;
+    uint32          Version;
+    bool            bBigEndian;
 };
+
+// A file of every property type, its arrays raw and deflated, nested nodes and a footer, in either byte order
+static TArray64<uint8> MakeEveryType(uint32 Version, bool bBigEndian)
+{
+    FFBXWriter Writer(Version, bBigEndian);
+    const int32 Outer = Writer.Open("Outer", 1);
+    Writer.AddString("Box\0\1Model", 10);
+    const int32 Scalars = Writer.Open("Scalars", 8);
+    Writer.AddProperty('Y', static_cast<int16>(-12345));
+    Writer.AddProperty('C', static_cast<uint8>(1));
+    Writer.AddProperty('B', static_cast<uint8>(1));
+    Writer.AddProperty('I', static_cast<int32>(-123456789));
+    Writer.AddProperty('L', static_cast<int64>(-1234567890123456789LL));
+    Writer.AddProperty('F', 3.25f);
+    Writer.AddProperty('D', -1.0e300);
+    Writer.AddProperty('R', static_cast<uint32>(2));
+    Writer.Bytes.Add(7);
+    Writer.Bytes.Add(9);
+    Writer.Close(Scalars, false);
+    for (const bool bDeflated : { false, true })
+    {
+        const int32 Arrays = Writer.Open("Arrays", 5);
+        Writer.AddValues<int32>('i', { 1, -2, 300000 }, bDeflated);
+        Writer.AddValues<int64>('l', { 1, -5000000000LL }, bDeflated);
+        Writer.AddValues<float>('f', { 0.5f, -8.0f, 1.0e30f }, bDeflated);
+        Writer.AddValues<double>('d', { 0.1, 1.0e-300 }, bDeflated);
+        Writer.AddValues<uint8>('b', { 1, 0, 1 }, bDeflated);
+        Writer.Close(Arrays, false);
+    }
+
+    Writer.Close(Outer, true);
+    Writer.AddNull();
+    return Writer.Bytes;
+}
 
 static bool RefusesWith(TArray64<uint8> Bytes, const CHAR_T* Expected, FString& OutError)
 {
@@ -628,6 +719,143 @@ bool FBX_Test()
         TEST_EXPECT(Size40 >= 0 && !Document.GetArray(Document.GetProperty(Document.GetNode(Every), 0), Floats));
     }
 
+    TEST_SECTION(TEXT("A big-endian file reads as the little-endian one of the same tree does, every property type, raw and deflated arrays alike"));
+    {
+        for (const uint32 Version : { 7400u, 7500u })
+        {
+            FFBXDocument Little;
+            FFBXDocument Big;
+            FString      Error;
+            TEST_EXPECT(Little.Read(MakeEveryType(Version, false), Error) && Big.Read(MakeEveryType(Version, true), Error) && Big.GetVersion() == Version && Big.IsBinaryFile());
+            FCRC32 Digests[2];
+            int64  NumNodes[2]      = {};
+            int64  NumProperties[2] = {};
+            for (int32 Index = 0; Index < 2; ++Index)
+            {
+                const FFBXDocument& Document = Index == 0 ? Little : Big;
+                const int32         Outer    = Document.FindChild(0, TEXT("Outer"));
+                if (Outer >= 0)
+                {
+                    DigestNode(Document, Outer, Digests[Index], NumNodes[Index], NumProperties[Index]);
+                }
+            }
+
+            TEST_EXPECT(NumNodes[0] == 4 && NumNodes[1] == 4 && NumProperties[0] == 19 && NumProperties[1] == 19 && Digests[0].Get() == Digests[1].Get());
+
+            const int32 Outer   = Big.FindChild(0, TEXT("Outer"));
+            const int32 Scalars = Outer >= 0 ? Big.FindChild(Outer, TEXT("Scalars")) : -1;
+            const int32 Arrays  = Outer >= 0 ? Big.FindChild(Outer, TEXT("Arrays")) : -1;
+            TArray<double> Values;
+            TEST_EXPECT(Scalars >= 0 && Big.GetInteger(Big.GetProperty(Big.GetNode(Scalars), 0)) == -12345 && Big.GetInteger(Big.GetProperty(Big.GetNode(Scalars), 4)) == -1234567890123456789LL &&
+                        Big.GetNumber(Big.GetProperty(Big.GetNode(Scalars), 5)) == 3.25);
+            TEST_EXPECT(Arrays >= 0 && Big.GetArray(Big.GetProperty(Big.GetNode(Arrays), 3), Values) && Values.Size() == 2 && Values[0] == 0.1 && Values[1] == 1.0e-300);
+        }
+
+        // Neither byte order
+        TArray64<uint8> Bytes = MakeEveryType(7400, false);
+        Bytes[22] = 2;
+        TEST_EXPECT(!FFBXDocument::IsBinary(Bytes.Data(), Bytes.Size()));
+    }
+
+    TEST_SECTION(TEXT("Maya's nodes with an end of zero end after their properties, and binary version 6's root is reached by its name"));
+    {
+        for (const uint32 Version : { 7400u, 7500u })
+        {
+            FFBXWriter Writer(Version);
+            const int32 Outer = Writer.Open("Outer", 0);
+            const int32 Zero  = Writer.Open("Zero", 1);
+            Writer.AddProperty('I', static_cast<int32>(42));
+            Writer.PatchCount(Zero + (Version >= 7500 ? 16 : 8), 5);
+            const int32 After = Writer.Open("After", 1);
+            Writer.AddProperty('I', static_cast<int32>(43));
+            Writer.Close(After, false);
+            Writer.Close(Outer, true);
+            Writer.AddNull();
+            FFBXDocument Document;
+            FString      Error;
+            TEST_EXPECT(Document.Read(::Move(Writer.Bytes), Error));
+            const int32 Parent = Document.FindChild(0, TEXT("Outer"));
+            const int32 First  = Parent >= 0 ? Document.FindChild(Parent, TEXT("Zero")) : -1;
+            const int32 Second = Parent >= 0 ? Document.FindChild(Parent, TEXT("After")) : -1;
+            TEST_EXPECT(First >= 0 && Document.GetInteger(Document.GetProperty(Document.GetNode(First), 0)) == 42);
+            TEST_EXPECT(Second >= 0 && Document.GetInteger(Document.GetProperty(Document.GetNode(Second), 0)) == 43);
+        }
+
+        FFBXWriter Writer(6100);
+        const int32 Objects = Writer.Open("Objects", 0);
+        const int32 Model   = Writer.Open("Model", 2);
+        Writer.AddString("Box\0\1Model", 10);
+        Writer.AddString("Null", 4);
+        Writer.Close(Model, false);
+        Writer.Close(Objects, true);
+        const int32 Connections = Writer.Open("Connections", 0);
+        const int32 Connect     = Writer.Open("Connect", 3);
+        Writer.AddString("OO", 2);
+        Writer.AddString("Box\0\1Model", 10);
+        Writer.AddString("Scene\0\1Model", 12);
+        Writer.Close(Connect, false);
+        Writer.Close(Connections, true);
+        Writer.AddNull();
+        FFBXDocument Document;
+        FFBXScene    Scene;
+        FString      Error;
+        TEST_EXPECT(Document.Read(::Move(Writer.Bytes), Error) && Scene.Read(Document, Error) && Scene.GetConnections().Size() == 1 && Scene.GetWarnings().IsEmpty());
+    }
+
+    TEST_SECTION(TEXT("ASCII names in quotes, values starting on the next line, and infinity and what isn't a number in every spelling, held to an integer's range"));
+    {
+        static constexpr const char* Text = "; FBX 7.4.0 project file\n\"My Take\": 5 {\n\t\"Channel\": \"X\"\n}\nKey: \n\t1,2,\n\t3\nEmpty: \nWords: \n\tY\n"
+            "Special: inf,-inf,+Infinity,nan,-nan(ind),NaN(snan),1.#INF,-1.#INF00,1.#QNAN,-1.#IND,1.#SNAN,nan()\nLarge: 1e300,-1e300,nan,9223372036854775807.0,2.75\n"
+            "Values: *5 {\n\ta: 1e300,-1e300,nan,-3.75,inf\n}\n";
+        TArray64<uint8> Bytes;
+        Bytes.Append(reinterpret_cast<const uint8*>(Text), static_cast<int32>(std::strlen(Text)));
+        FFBXDocument Document;
+        FString      Error;
+        TEST_EXPECT(Document.Read(::Move(Bytes), Error));
+        const int32 Take    = Document.FindChild(0, TEXT("My Take"));
+        const int32 Key     = Document.FindChild(0, TEXT("Key"));
+        const int32 Empty   = Document.FindChild(0, TEXT("Empty"));
+        const int32 Words   = Document.FindChild(0, TEXT("Words"));
+        const int32 Special = Document.FindChild(0, TEXT("Special"));
+        const int32 Large   = Document.FindChild(0, TEXT("Large"));
+        const int32 Values  = Document.FindChild(0, TEXT("Values"));
+        TEST_EXPECT(Take >= 0 && Document.FindChild(Take, TEXT("Channel")) >= 0 && Key >= 0 && Document.GetNode(Key).NumProperties == 3);
+        TEST_EXPECT(Empty >= 0 && Document.GetNode(Empty).NumProperties == 0 && Words >= 0 && Document.GetNode(Words).NumProperties == 1);
+
+        // 1 and -1 for the infinities, 0 for the others
+        static constexpr int32 Expected[] = { 1, -1, 1, 0, 0, 0, 1, -1, 0, 0, 0, 0 };
+        TEST_EXPECT(Special >= 0 && Document.GetNode(Special).NumProperties == 12);
+        for (int32 Index = 0; Special >= 0 && Index < 12 && Index < Document.GetNode(Special).NumProperties; ++Index)
+        {
+            const FFBXProperty& Property = Document.GetProperty(Document.GetNode(Special), Index);
+            const double        Number   = Document.GetNumber(Property);
+            const int64         Integer  = Document.GetInteger(Property);
+            const bool bSame = Expected[Index] == 0 ? Math::IsNaN(Number) && Integer == 0
+                                                    : Number == Expected[Index] * std::numeric_limits<double>::infinity() &&
+                                                      Integer == (Expected[Index] > 0 ? std::numeric_limits<int64>::max() : std::numeric_limits<int64>::min());
+            if (!bSame)
+            {
+                LOG_ERROR("special number %d reads as %f and %lld", Index, Number, Integer);
+            }
+
+            TEST_EXPECT(bSame);
+        }
+
+        TEST_EXPECT(Large >= 0 && Document.GetNode(Large).NumProperties == 5);
+        if (Large >= 0 && Document.GetNode(Large).NumProperties == 5)
+        {
+            const FFBXNode& Node = Document.GetNode(Large);
+            TEST_EXPECT(Document.GetInteger(Document.GetProperty(Node, 0)) == std::numeric_limits<int64>::max() && Document.GetInteger(Document.GetProperty(Node, 1)) == std::numeric_limits<int64>::min());
+            TEST_EXPECT(Document.GetInteger(Document.GetProperty(Node, 2)) == 0 && Document.GetInteger(Document.GetProperty(Node, 3)) == std::numeric_limits<int64>::max() &&
+                        Document.GetInteger(Document.GetProperty(Node, 4)) == 2);
+        }
+
+        TArray<int32> Integers;
+        TEST_EXPECT(Values >= 0 && Document.GetArray(Document.GetProperty(Document.GetNode(Values), 0), Integers) && Integers.Size() == 5);
+        TEST_EXPECT(Integers.Size() == 5 && Integers[0] == std::numeric_limits<int32>::max() && Integers[1] == std::numeric_limits<int32>::min() && Integers[2] == 0 && Integers[3] == -3 &&
+                    Integers[4] == std::numeric_limits<int32>::max());
+    }
+
     TEST_SECTION(TEXT("Damaged binary files refused with the offset and the node where they fail"));
     {
         FString Error;
@@ -698,6 +926,15 @@ bool FBX_Test()
             TEST_EXPECT(RefusesWith(ArrayFile(3, 1, Twelve), TEXT("don't inflate"), Error));
             TEST_EXPECT(RefusesWith(ArrayFile(100000000, 1, Twelve), TEXT("more than its 12 deflated bytes"), Error));
 
+            // Arrays and strings past 2 GB, which the reader can't hold
+            TEST_EXPECT(RefusesWith(ArrayFile(0x40000000u, 0, Twelve), TEXT("1073741824 elements, more than the reader can hold"), Error));
+            FFBXWriter Long(Version);
+            const int32 Named = Long.Open("Named", 1);
+            Long.AddProperty('S', 0x80000000u);
+            Long.Close(Named, false);
+            Long.AddNull();
+            TEST_EXPECT(RefusesWith(Long.Bytes, TEXT("a string of 2147483648 bytes, more than the reader can hold"), Error));
+
             // Nesting deeper than the reader allows
             FFBXWriter Deep(Version);
             TArray<int32> Opened;
@@ -731,7 +968,11 @@ bool FBX_Test()
         TEST_EXPECT(RefusesText("; FBX 7.3.0 project file\nKey: 1,2,\n}\n", TEXT("ends its values with a comma"), Error));
         TEST_EXPECT(RefusesText("; FBX 7.3.0 project file\nKey: 1 2\n", TEXT("two values without a comma"), Error) && Error.Contains(TEXT("line 2")));
         TEST_EXPECT(RefusesText("; FBX 7.3.0 project file\n}\n", TEXT("closing brace with no block open"), Error));
-        TEST_EXPECT(RefusesText("; FBX 7.3.0 project file\nKey: 1, @\n", TEXT("can't start a token"), Error));
+        TEST_EXPECT(RefusesText("; FBX 7.3.0 project file\nKey: 1, @\n", TEXT("can't start a token ('@')"), Error));
+        TEST_EXPECT(RefusesText("; FBX 7.3.0 project file\nKey: 1 (\n", TEXT("can't start a token ('(')"), Error));
+        TEST_EXPECT(RefusesText("; FBX 7.3.0 project file\nCreator: \"abc", TEXT("a string without its closing quote"), Error) && Error.Contains(TEXT("line 2")));
+        TEST_EXPECT(RefusesText("; FBX 7.3.0 project file\nKey: 1.#NOPE\n", TEXT("isn't a number"), Error));
+        TEST_EXPECT(RefusesText("; FBX 7.3.0 project file\nKey: 1.#INFx\n", TEXT("isn't a number"), Error));
         TEST_EXPECT(RefusesText("; FBX 7.3.0 project file\nKey: 1x\n", TEXT("isn't a number"), Error));
     }
 
@@ -1352,9 +1593,9 @@ Connections:  {
             bool bSame = Read.Size() == Channels.Num();
             for (int32 Channel = 0; bSame && Channel < Channels.Num(); ++Channel)
             {
-                FFBXBlendShapeChannel Data;
-                const FJsonValue& Shapes = *Channels[Channel].Find(TEXT("shapes"));
-                bSame = IdOf(Read[Channel]) == Channels[Channel].Find(TEXT("id"))->GetInt64Or(-1) && Scene.ReadBlendShapeChannel(Read[Channel], Data, Error) &&
+                const FFBXBlendShapeChannel Data   = Scene.ReadBlendShapeChannel(Read[Channel]);
+                const FJsonValue&           Shapes = *Channels[Channel].Find(TEXT("shapes"));
+                bSame = IdOf(Read[Channel]) == Channels[Channel].Find(TEXT("id"))->GetInt64Or(-1) &&
                         Data.DeformPercent == Channels[Channel].Find(TEXT("deformPercent"))->GetDoubleOr(-1.0) && CompareNumbers(Data.FullWeights, *Channels[Channel].Find(TEXT("fullWeights")), 0.0) &&
                         Data.Shapes.Size() == Shapes.Num();
                 for (int32 Shape = 0; bSame && Shape < Shapes.Num(); ++Shape)

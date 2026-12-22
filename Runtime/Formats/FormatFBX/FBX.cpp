@@ -1,5 +1,6 @@
 #include "Core/Compression/Inflate.h"
 #include "Core/Containers/StringConversion.h"
+#include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/BinaryReader.h"
 #include "Core/Misc/FrameProfiler.h"
@@ -11,18 +12,19 @@
 #include <cstring>
 #include <limits>
 
-// Binary FBX as Autodesk's FBX SDK writes it: a 23-byte magic and the version, then node records, each its end offset, property count,
-// property bytes and name, its properties typed by a letter, and its children closed by a null record; the record's three counts are 64-bit
-// from version 7500. Arrays are raw or zlib streams. The file ends with a null record and a footer that repeats the version. ASCII FBX
-// writes the same tree as text: "Name: values {" blocks, quoted strings, ";" comments, and from version 7 arrays as "*N { a: ... }"
+// Binary FBX as Autodesk's FBX SDK writes it: a 22-byte magic, a byte that's 1 when the numbers are big-endian, and the version, then node
+// records, each its end offset, property count, property bytes and name, its properties typed by a letter, and its children closed by a null
+// record; the record's three counts are 64-bit from version 7500. Arrays are raw or zlib streams. The file ends with a null record and a
+// footer that repeats the version. ASCII FBX writes the same tree as text: "Name: values {" blocks, quoted strings, ";" comments, and from
+// version 7 arrays as "*N { a: ... }"
 
-static constexpr uint8  BinaryMagic[23]      = { 'K', 'a', 'y', 'd', 'a', 'r', 'a', ' ', 'F', 'B', 'X', ' ', 'B', 'i', 'n', 'a', 'r', 'y', ' ', ' ', 0x00, 0x1A, 0x00 };
+static constexpr uint8  BinaryMagic[22]      = { 'K', 'a', 'y', 'd', 'a', 'r', 'a', ' ', 'F', 'B', 'X', ' ', 'B', 'i', 'n', 'a', 'r', 'y', ' ', ' ', 0x00, 0x1A };
 static constexpr uint8  FooterMagic[16]      = { 0xF8, 0x5A, 0x8C, 0x6A, 0xDE, 0xF5, 0xD9, 0x7E, 0xEC, 0xE9, 0x0C, 0xE3, 0x75, 0x8F, 0x29, 0x0B };
 static constexpr uint32 WideRecordVersion    = 7500;
 static constexpr uint64 FooterZeros          = 120;
 static constexpr int32  MaxDepth             = 128;
 static constexpr uint64 MaxDeflateRatio      = 1032;
-static constexpr uint64 MaxArrayBytes        = static_cast<uint64>(std::numeric_limits<int32>::max());
+static constexpr uint64 MaxPropertyBytes     = static_cast<uint64>(std::numeric_limits<int32>::max());
 static constexpr int32  FileBuffer           = 0;
 static constexpr int32  TextBuffer           = 1;
 
@@ -70,6 +72,72 @@ static bool IsStringType(EFBXPropertyType Type)
     return Type == EFBXPropertyType::String || Type == EFBXPropertyType::Raw;
 }
 
+// A number as an integer: cut towards zero, the nearest end for one out of range, and 0 for one that isn't a number
+template<typename IntegerType>
+static IntegerType TruncateNumber(double Number)
+{
+    constexpr double Lowest = static_cast<double>(std::numeric_limits<IntegerType>::min());
+    if (Math::IsNaN(Number))
+    {
+        return 0;
+    }
+
+    // The highest integer may round up to its power of two as a double, which is already out of range
+    return Number < Lowest ? std::numeric_limits<IntegerType>::min() : Number >= -Lowest ? std::numeric_limits<IntegerType>::max() : static_cast<IntegerType>(Number);
+}
+
+// Infinity and what isn't a number, as the C library prints them today, "inf", "infinity", "nan", "-nan(ind)" and "nan(snan)" in any case,
+// and as Microsoft's older ones did, "1.#INF", "-1.#IND", "1.#QNAN" and "1.#SNAN", with digits after them to the width asked for
+static bool ParseSpecialNumber(const char* First, const char* Last, double& OutNumber)
+{
+    const auto IsDigit = [](char Char) { return Char >= '0' && Char <= '9'; };
+    const auto Skip    = [&First, Last](const char* Word)
+    {
+        const int64 Length = static_cast<int64>(std::strlen(Word));
+        bool bSame = Last - First >= Length;
+        for (int64 Index = 0; bSame && Index < Length; ++Index)
+        {
+            bSame = (First[Index] | 0x20) == Word[Index];
+        }
+
+        First += bSame ? Length : 0;
+        return bSame;
+    };
+
+    const bool bNegative = First < Last && *First == '-';
+    First += First < Last && (*First == '-' || *First == '+') ? 1 : 0;
+    bool bInfinity = false;
+    if (Last - First > 3 && IsDigit(First[0]) && First[1] == '.' && First[2] == '#')
+    {
+        First    += 3;
+        bInfinity = Skip("inf");
+        if (!bInfinity && !Skip("ind") && !Skip("qnan") && !Skip("snan") && !Skip("nan"))
+        {
+            return false;
+        }
+
+        while (First < Last && IsDigit(*First))
+        {
+            ++First;
+        }
+    }
+    else if (Skip("infinity") || Skip("inf"))
+    {
+        bInfinity = true;
+    }
+    else if (!Skip("nan"))
+    {
+        return false;
+    }
+    else if (First < Last && *First == '(' && Last[-1] == ')')
+    {
+        First = Last;
+    }
+
+    OutNumber = !bInfinity ? std::numeric_limits<double>::quiet_NaN() : bNegative ? -std::numeric_limits<double>::infinity() : std::numeric_limits<double>::infinity();
+    return First == Last;
+}
+
 // Reads binary FBX into a document, every record checked against the bytes it claims
 class FFBXBinaryParser
 {
@@ -84,7 +152,8 @@ public:
     bool Parse()
     {
         Reader.Skip(sizeof(BinaryMagic));
-        Document.Version = Reader.ReadUInt32();
+        bBigEndian       = Reader.ReadUInt8() != 0;
+        Document.Version = ReadUInt32();
         bWide            = Document.Version >= WideRecordVersion;
         SentinelSize     = bWide ? 25 : 13;
 
@@ -115,24 +184,34 @@ private:
         return false;
     }
 
+    uint32 ReadUInt32()
+    {
+        return bBigEndian ? Reader.ReadUInt32BE() : Reader.ReadUInt32();
+    }
+
+    uint64 ReadUInt64()
+    {
+        return bBigEndian ? Reader.ReadUInt64BE() : Reader.ReadUInt64();
+    }
+
     uint64 ReadCount()
     {
-        return bWide ? Reader.ReadUInt64() : Reader.ReadUInt32();
+        return bWide ? ReadUInt64() : ReadUInt32();
     }
 
     bool ReadNode(int32 Parent, int32 Depth, bool& bOutNull)
     {
         const uint64 Start         = Reader.Tell();
-        const uint64 EndOffset     = ReadCount();
+        uint64       EndOffset     = ReadCount();
         const uint64 NumProperties = ReadCount();
-        ReadCount();
+        const uint64 PropertyBytes = ReadCount();
         const uint8  NameLength    = Reader.ReadUInt8();
         if (Reader.HasError())
         {
             return Fail(Parent, Start, FString(TEXT("is cut short where a node record should start")));
         }
 
-        bOutNull = EndOffset == 0;
+        bOutNull = EndOffset == 0 && NumProperties == 0 && NameLength == 0;
         if (bOutNull)
         {
             return true;
@@ -140,6 +219,13 @@ private:
 
         const uint8*  NameBytes = Reader.ReadView(NameLength);
         const FString Name      = NameBytes ? BytesToString(NameBytes, NameLength) : FString();
+
+        // Maya has written nodes with an end of zero, which end after their properties
+        if (EndOffset == 0 && PropertyBytes <= Reader.GetRemaining())
+        {
+            EndOffset = Reader.Tell() + PropertyBytes;
+        }
+
         if (Reader.HasError() || EndOffset < Reader.Tell() || EndOffset > Reader.GetSize())
         {
             return Fail(Parent, Start, FString::Printf(TEXT("has a node record that claims to end at offset %llu, outside its bytes"), EndOffset));
@@ -218,20 +304,25 @@ private:
         switch (Property.Type)
         {
             case EFBXPropertyType::Int8:   Property.Integer = Reader.ReadInt8();  break;
-            case EFBXPropertyType::Int16:  Property.Integer = Reader.ReadInt16(); break;
+            case EFBXPropertyType::Int16:  Property.Integer = bBigEndian ? Reader.ReadInt16BE() : Reader.ReadInt16(); break;
             case EFBXPropertyType::Bool:   Property.Integer = Reader.ReadUInt8(); break;
             case EFBXPropertyType::Char:   Property.Integer = Reader.ReadUInt8(); break;
-            case EFBXPropertyType::Int32:  Property.Integer = Reader.ReadInt32(); break;
-            case EFBXPropertyType::Int64:  Property.Integer = Reader.ReadInt64(); break;
-            case EFBXPropertyType::Float:  Property.Number  = Reader.ReadFloat(); break;
-            case EFBXPropertyType::Double: Property.Number  = Reader.ReadDouble(); break;
+            case EFBXPropertyType::Int32:  Property.Integer = static_cast<int32>(ReadUInt32()); break;
+            case EFBXPropertyType::Int64:  Property.Integer = static_cast<int64>(ReadUInt64()); break;
+            case EFBXPropertyType::Float:  Property.Number  = bBigEndian ? Reader.ReadFloatBE() : Reader.ReadFloat(); break;
+            case EFBXPropertyType::Double: Property.Number  = bBigEndian ? Reader.ReadDoubleBE() : Reader.ReadDouble(); break;
 
             case EFBXPropertyType::String:
             case EFBXPropertyType::Raw:
             {
-                Property.Size   = Reader.ReadUInt32();
+                Property.Size   = ReadUInt32();
                 Property.Offset = Reader.Tell();
                 Property.Buffer = FileBuffer;
+                if (Property.Type == EFBXPropertyType::String && Property.Size > MaxPropertyBytes)
+                {
+                    return Fail(Node, Start, FString::Printf(TEXT("has property %d, a string of %llu bytes, more than the reader can hold"), Index, Property.Size));
+                }
+
                 if (!Reader.Skip(Property.Size))
                 {
                     return Fail(Node, Start, FString::Printf(TEXT("has property %d of %llu bytes, past the end of the file"), Index, Property.Size));
@@ -268,11 +359,16 @@ private:
 
     bool ReadArray(int32 Node, int32 Index, uint64 Start, FFBXProperty& Property)
     {
-        const uint64 Count      = Reader.ReadUInt32();
-        const uint32 Encoding   = Reader.ReadUInt32();
-        const uint64 StoredSize = Reader.ReadUInt32();
+        const uint64 Count      = ReadUInt32();
+        const uint32 Encoding   = ReadUInt32();
+        const uint64 StoredSize = ReadUInt32();
         const uint64 Size       = Count * GetElementSize(Property.Type);
-        const uint8* Stored     = Reader.ReadView(StoredSize);
+        if (Size > MaxPropertyBytes)
+        {
+            return Fail(Node, Start, FString::Printf(TEXT("has array property %d of %llu elements, more than the reader can hold"), Index, Count));
+        }
+
+        const uint8* Stored = Reader.ReadView(StoredSize);
         if (!Stored)
         {
             return Fail(Node, Start, FString::Printf(TEXT("has array property %d of %llu bytes, past the end of the file"), Index, StoredSize));
@@ -289,6 +385,11 @@ private:
 
             Property.Buffer = FileBuffer;
             Property.Offset = Stored - Reader.GetData();
+            if (bBigEndian)
+            {
+                TurnAround(Stored, Property);
+            }
+
             return true;
         }
 
@@ -297,9 +398,9 @@ private:
             return Fail(Node, Start, FString::Printf(TEXT("has array property %d of the unknown encoding %u"), Index, Encoding));
         }
 
-        if (Size > MaxArrayBytes || Size > StoredSize * MaxDeflateRatio + 64)
+        if (Size > StoredSize * MaxDeflateRatio + 64)
         {
-            return Fail(Node, Start, FString::Printf(TEXT("has array property %d of %llu elements, more than its %llu deflated bytes or the reader's limit can hold"), Index, Count, StoredSize));
+            return Fail(Node, Start, FString::Printf(TEXT("has array property %d of %llu elements, more than its %llu deflated bytes can hold"), Index, Count, StoredSize));
         }
 
         // Inflated here only to check it, into scratch the next array reuses; it's inflated again where it's read
@@ -309,11 +410,35 @@ private:
             return Fail(Node, Start, FString::Printf(TEXT("has array property %d whose %llu deflated bytes don't inflate to its %llu elements"), Index, StoredSize, Count));
         }
 
+        if (bBigEndian)
+        {
+            TurnAround(Scratch.Data(), Property);
+            return true;
+        }
+
         Property.Buffer     = FileBuffer;
         Property.Offset     = Stored - Reader.GetData();
         Property.bDeflated  = true;
         Property.StoredSize = StoredSize;
         return true;
+    }
+
+    // A big-endian file's array, its elements turned around in a buffer of its own
+    void TurnAround(const uint8* Bytes, FFBXProperty& Property)
+    {
+        const int64 Size        = static_cast<int64>(Property.Size);
+        const int64 ElementSize = GetElementSize(Property.Type);
+        TArray64<uint8> Turned;
+        Turned.Resize(Size);
+        for (int64 Index = 0; Index < Size; ++Index)
+        {
+            const int64 InElement = Index % ElementSize;
+            Turned[Index] = Bytes[Index - InElement + (ElementSize - 1 - InElement)];
+        }
+
+        Property.Buffer = Document.Buffers.Size();
+        Property.Offset = 0;
+        Document.Buffers.Add(::Move(Turned));
     }
 
     // The footer FBX writes after the last null record: an identifier, padding, the version, 120 zeros and a fixed magic
@@ -335,16 +460,18 @@ private:
             }
         }
 
-        Document.bHasFooter = true;
-        Memory::Memcpy(&Document.FooterVersion, Data + VersionOffset, sizeof(uint32));
+        FBinaryReader VersionReader(Data + VersionOffset, sizeof(uint32));
+        Document.bHasFooter    = true;
+        Document.FooterVersion = bBigEndian ? VersionReader.ReadUInt32BE() : VersionReader.ReadUInt32();
     }
 
-    FFBXDocument& Document;
-    FString&      Error;
-    FBinaryReader Reader;
+    FFBXDocument&   Document;
+    FString&        Error;
+    FBinaryReader   Reader;
     TArray64<uint8> Scratch;
+    uint64          SentinelSize = 13;
     bool            bWide        = false;
-    uint64        SentinelSize = 13;
+    bool            bBigEndian   = false;
 };
 
 enum class EFBXToken : uint8
@@ -407,6 +534,12 @@ public:
     }
 
 private:
+    static bool IsNameChar(char Char)
+    {
+        return (Char >= 'a' && Char <= 'z') || (Char >= 'A' && Char <= 'Z') || (Char >= '0' && Char <= '9') || Char == '_' || Char == '|' || Char == '-' || Char == '.' ||
+               static_cast<uint8>(Char) >= 0x80;
+    }
+
     bool Fail(int32 Node, int32 AtLine, const FString& Reason)
     {
         Error = Node > 0 ? FString::Printf(TEXT("line %d, in the node '%s', %s"), AtLine, *Document.GetNodePath(Node), *Reason) : FString::Printf(TEXT("line %d, %s"), AtLine, *Reason);
@@ -448,12 +581,6 @@ private:
         }
 
         Document.Version = Parts[0] * 1000 + Parts[1] * 100 + Parts[2] * 10;
-    }
-
-    static bool IsNameChar(char Char)
-    {
-        return (Char >= 'a' && Char <= 'z') || (Char >= 'A' && Char <= 'Z') || (Char >= '0' && Char <= '9') || Char == '_' || Char == '|' || Char == '-' || Char == '.' ||
-               static_cast<uint8>(Char) >= 0x80;
     }
 
     FFBXToken ReadToken()
@@ -510,12 +637,25 @@ private:
             }
 
             Token.Length = Position - Token.Start;
-            Token.Type   = Position < Size ? EFBXToken::String : EFBXToken::End;
-            Position    += Position < Size ? 1 : 0;
+            if (Position >= Size)
+            {
+                Token.Type = EFBXToken::End;
+                TokenError = FString(TEXT("has a string without its closing quote"));
+                return Token;
+            }
+
+            // MotionBuilder quotes the names of nodes that have spaces in them
+            ++Position;
+            if (Position < Size && Text[Position] == ':')
+            {
+                ++Position;
+                Token.Type = EFBXToken::Key;
+            }
+
             return Token;
         }
 
-        // A number: digits with an optional sign, point and exponent, and the old C library's "1.#INF" and "-1.#IND" spellings
+        // A number: digits with an optional sign, point and exponent, or one of the spellings of infinity and what isn't a number
         if ((Char >= '0' && Char <= '9') || Char == '-' || Char == '+' || Char == '.')
         {
             Token.Type = EFBXToken::Number;
@@ -527,6 +667,7 @@ private:
                 ++Position;
             }
 
+            SkipBrackets();
             Token.Length = Position - Token.Start;
             return Token;
         }
@@ -544,15 +685,36 @@ private:
             {
                 ++Position;
                 Token.Type = EFBXToken::Key;
+                return Token;
+            }
+
+            double Unused = 0.0;
+            if (ParseSpecialNumber(Text + Token.Start, Text + Position, Unused))
+            {
+                SkipBrackets();
+                Token.Length = Position - Token.Start;
+                Token.Type   = EFBXToken::Number;
             }
 
             return Token;
         }
 
-        Token.Type = EFBXToken::End;
+        Token.Type   = EFBXToken::End;
         Token.Length = 0;
-        bBadCharacter = true;
+        TokenError   = FString::Printf(TEXT("has a character that can't start a token ('%c')"), Char);
         return Token;
+    }
+
+    // What kind of not-a-number a number is, "(ind)" or "(snan)", which is part of it
+    void SkipBrackets()
+    {
+        uint64 End = Position + 1;
+        while (Position < Size && Text[Position] == '(' && End < Size && ((Text[End] >= '0' && Text[End] <= '9') || (Text[End] >= 'A' && Text[End] <= 'Z') || (Text[End] >= 'a' && Text[End] <= 'z')))
+        {
+            ++End;
+        }
+
+        Position = Position < Size && Text[Position] == '(' && End < Size && Text[End] == ')' ? End + 1 : Position;
     }
 
     FFBXToken PeekToken()
@@ -634,19 +796,10 @@ private:
         Memory::Memcpy(Buffer, Text + Token.Start, Token.Length);
         Buffer[Token.Length] = 0;
 
-        const char* const Hash = std::strchr(Buffer, '#');
-        if (Hash)
+        bOutInteger = false;
+        if (ParseSpecialNumber(First, Last, OutDouble))
         {
-            bOutInteger = false;
-            const bool bNegative = Buffer[0] == '-';
-            if (std::strstr(Hash, "INF") || std::strstr(Hash, "inf"))
-            {
-                OutDouble = bNegative ? -std::numeric_limits<double>::infinity() : std::numeric_limits<double>::infinity();
-                return true;
-            }
-
-            OutDouble = std::numeric_limits<double>::quiet_NaN();
-            return std::strstr(Hash, "IND") || std::strstr(Hash, "NAN") || std::strstr(Hash, "nan") || std::strstr(Hash, "ind");
+            return true;
         }
 
         char* End = nullptr;
@@ -741,7 +894,7 @@ private:
         int64  Declared = 0;
         double Unused   = 0.0;
         if (CountToken.Type != EFBXToken::Number || !ParseNumber(CountToken, bInteger, Declared, Unused) || !bInteger || Declared < 0 ||
-            static_cast<uint64>(Declared) > (Size - Position) / 2 + 1)
+            static_cast<uint64>(Declared) > Math::Min((Size - Position) / 2 + 1, MaxPropertyBytes / 8))
         {
             return Fail(Node, CountToken.Line, FString(TEXT("has an array whose length isn't a count its text can hold")));
         }
@@ -786,7 +939,7 @@ private:
             }
 
             bAllIntegers = bAllIntegers && bInteger;
-            Integers.Add(bInteger ? Integer : static_cast<int64>(Number));
+            Integers.Add(bInteger ? Integer : 0);
             Doubles.Add(bInteger ? static_cast<double>(Integer) : Number);
             bExpectValue = false;
         }
@@ -814,7 +967,7 @@ private:
     }
 
     // A node's values to the end of its line, a value list going on past a line that ends with a comma or one that starts with one, and
-    // then its block of children when it has one
+    // starting on the next line when that starts with a value, as Blender's version 6 keys do; then its block of children when it has one
     bool ParseValues(int32 Node, int32 Depth)
     {
         Document.Nodes[Node].FirstProperty = Document.Properties.Size();
@@ -825,7 +978,9 @@ private:
             if (Token.Type == EFBXToken::Newline)
             {
                 const FFBXToken Next = PeekPastNewlines();
-                if (!bExpectValue && Next.Type != EFBXToken::Comma && Next.Type != EFBXToken::Open)
+                const bool bFirstValue = Document.Nodes[Node].NumProperties == 0 &&
+                                         (Next.Type == EFBXToken::String || Next.Type == EFBXToken::Number || Next.Type == EFBXToken::Word || Next.Type == EFBXToken::Star);
+                if (!bExpectValue && !bFirstValue && Next.Type != EFBXToken::Comma && Next.Type != EFBXToken::Open)
                 {
                     ReadToken();
                     return true;
@@ -881,9 +1036,9 @@ private:
         while (true)
         {
             const FFBXToken Token = ReadPastNewlines();
-            if (bBadCharacter)
+            if (!TokenError.IsEmpty())
             {
-                return Fail(Parent, Token.Line, FString::Printf(TEXT("has a character that can't start a token ('%c')"), Text[Token.Start]));
+                return Fail(Parent, Token.Line, TokenError);
             }
 
             if (Token.Type == EFBXToken::End)
@@ -903,9 +1058,9 @@ private:
 
             const FString Name = GetText(Token);
             const int32   Node = Document.AddNode(Parent, Name);
-            if (!ParseValues(Node, Depth) || bBadCharacter)
+            if (!ParseValues(Node, Depth) || !TokenError.IsEmpty())
             {
-                return bBadCharacter ? Fail(Node, Line, FString::Printf(TEXT("has a character that can't start a token ('%c')"), Text[Position])) : false;
+                return TokenError.IsEmpty() ? false : Fail(Node, Line, TokenError);
             }
         }
     }
@@ -914,14 +1069,16 @@ private:
     FString&      Error;
     const char*   Text;
     uint64        Size;
-    uint64        Position      = 0;
-    int32         Line          = 1;
-    bool          bBadCharacter = false;
+    uint64        Position = 0;
+    int32         Line     = 1;
+
+    /** @brief Why the last token read can't be one, or empty */
+    FString       TokenError;
 };
 
 bool FFBXDocument::IsBinary(const uint8* Data, uint64 Size)
 {
-    return Size >= sizeof(BinaryMagic) + sizeof(uint32) && Memory::Memcmp(Data, BinaryMagic, sizeof(BinaryMagic)) == 0;
+    return Size >= sizeof(BinaryMagic) + sizeof(uint8) + sizeof(uint32) && Memory::Memcmp(Data, BinaryMagic, sizeof(BinaryMagic)) == 0 && Data[sizeof(BinaryMagic)] <= 1;
 }
 
 bool FFBXDocument::IsASCII(const uint8* Data, uint64 Size)
@@ -1014,14 +1171,14 @@ const uint8* FFBXDocument::GetBytes(const FFBXProperty& Property) const
 
 FString FFBXDocument::GetString(const FFBXProperty& Property) const
 {
-    return IsStringType(Property.Type) ? BytesToString(GetBytes(Property), Property.Size) : FString();
+    return IsStringType(Property.Type) && Property.Size <= MaxPropertyBytes ? BytesToString(GetBytes(Property), Property.Size) : FString();
 }
 
 int64 FFBXDocument::GetInteger(const FFBXProperty& Property) const
 {
     if (Property.Type == EFBXPropertyType::Float || Property.Type == EFBXPropertyType::Double)
     {
-        return static_cast<int64>(Property.Number);
+        return TruncateNumber<int64>(Property.Number);
     }
 
     return IsStringType(Property.Type) || IsArrayType(Property.Type) ? 0 : Property.Integer;
@@ -1045,7 +1202,14 @@ static void ConvertElements(const uint8* Bytes, int64 Count, ElementType* OutVal
     {
         SourceType Value{};
         Memory::Memcpy(&Value, Bytes + Index * static_cast<int64>(sizeof(SourceType)), sizeof(SourceType));
-        OutValues[Index] = static_cast<ElementType>(Value);
+        if constexpr (TIsFloatingPoint<SourceType>::Value && !TIsFloatingPoint<ElementType>::Value)
+        {
+            OutValues[Index] = TruncateNumber<ElementType>(static_cast<double>(Value));
+        }
+        else
+        {
+            OutValues[Index] = static_cast<ElementType>(Value);
+        }
     }
 }
 

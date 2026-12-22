@@ -108,12 +108,6 @@ static FDoubleMatrix GetAimCorrection(const FFBXObject& Model, bool bInverse)
     return Correction;
 }
 
-static FString ExtractPath(const FString& FullFilePath)
-{
-    const int32 Slash = FullFilePath.FindLastChar('/');
-    return Slash != FString::InvalidIndex ? FullFilePath.SubString(0, Slash) : FullFilePath;
-}
-
 static FMatrix4 ToMatrix4(const FDoubleMatrix& Matrix)
 {
     FMatrix4 Result;
@@ -135,7 +129,7 @@ class FFBXSceneConverter
 public:
     FFBXSceneConverter(const FFBXScene& InSource, const FString& InFilename, const FModelImportOptions& InOptions, bool bInBlenderFile, FImportScene& InScene)
         : Source(InSource)
-        , Directory(ExtractPath(InFilename))
+        , Directory(File::GetDirectoryOf(InFilename))
         , SourceFilename(InFilename)
         , ChosenStacks(InOptions.FBXAnimationStacks)
         , Scene(InScene)
@@ -223,6 +217,7 @@ public:
         AddListWarning(MeshesWithoutMaterial, TEXT("meshes with polygons that name no material, which import without one"));
         AddListWarning(EmptyMeshes, TEXT("meshes with no polygon of three or more corners, which are left out"));
         AddListWarning(UnreadableLayers, TEXT("layers that can't be read, which the meshes go without"));
+        AddListWarning(LayeredMaterials, TEXT("layered textures, of which the first layer alone is imported"));
         AddListWarning(MeshesWithoutSmoothing, TEXT("meshes without smoothing groups, whose normals are computed from their faces"));
         if (NumShortPolygons > 0)
         {
@@ -275,7 +270,7 @@ private:
         Relative.ReplaceAll('\\', '/');
         const FString Named  = Relative.IsEmpty() ? Absolute : Relative;
         const FString Name   = File::ExtractFilename(Named);
-        const FString Beside = Directory + TEXT("/") + (Relative.IsEmpty() ? Name : Relative);
+        const FString Beside = File::CombinePath(Directory, Relative.IsEmpty() ? Name : Relative);
 
         // Left out, a texture is named by the path beside the FBX without being looked for, so the materials read as they do with it
         FString         Path = Beside;
@@ -468,7 +463,8 @@ private:
         {
             for (const FFBXTextureLink& Link : Links)
             {
-                if (Link.Property != Slot.Property || Source.GetObjectAt(Link.Texture).Class != TEXT("Texture"))
+                const FFBXObject& Linked = Source.GetObjectAt(Link.Texture);
+                if (Link.Property != Slot.Property || (Linked.Class != TEXT("Texture") && Linked.Class != TEXT("LayeredTexture")))
                 {
                     continue;
                 }
@@ -497,6 +493,11 @@ private:
                     continue;
                 }
 
+                if (Linked.Class == TEXT("LayeredTexture") && Source.ReadLayeredTexture(Link.Texture).Layers.Size() > 1)
+                {
+                    LayeredMaterials.Add(FString::Printf(TEXT("the %s of '%s'"), *Link.Property, *Data.Name));
+                }
+
                 // WrapModeU and WrapModeV: 0 repeats and 1 clamps
                 Data.Textures[Target] = AddTexture(FileTexture);
                 const FFBXObject&        Texture = Source.GetObjectAt(FileTexture);
@@ -512,8 +513,8 @@ private:
         }
     }
 
-    // The texture a link reaches an image through: itself, or for a node without a file of its own, such as 3ds Max's Normal Bump or
-    // Arnold's bump2d, the first texture under it that has one; -1 without any
+    // The texture a link reaches an image through: itself, or for a node without a file of its own, such as a layered texture, 3ds Max's
+    // Normal Bump or Arnold's bump2d, the first texture under it that has one; -1 without any
     int32 FindFileTexture(int32 Texture) const
     {
         const FFBXTexture Read = Source.ReadTexture(Texture);
@@ -834,8 +835,8 @@ private:
         return true;
     }
 
-    // A skinned mesh placed where its bind pose puts it: its matrix in the bind pose, or else its first cluster's Transform, which is the
-    // mesh's transform when it was bound, taken from its parent's
+    // A skinned mesh placed where its bind pose puts it: its matrix in the bind pose, or else its first cluster's Transform, the mesh's from
+    // the bone's space when it was bound, by the bone's TransformLink, taken from its parent's
     void PlaceInBindPose(int32 Model, int32 Geometry, int32 NodeIndex)
     {
         TArray<int32> Skins;
@@ -870,7 +871,7 @@ private:
         FFBXCluster Cluster;
         if (!bFound && Source.ReadSkin(Skins[0], Skin, Error) && !Skin.Clusters.IsEmpty() && Source.ReadCluster(Skin.Clusters[0], Cluster, Error))
         {
-            World  = Cluster.Transform;
+            World  = DoubleMatrix::Multiply(Cluster.Transform, Cluster.TransformLink);
             bFound = true;
         }
 
@@ -946,24 +947,32 @@ private:
     // Parents before their children; the scene's root isn't a node, so its children are the roots
     int32 AddNode(int32 Model)
     {
-        if (Model <= 0)
+        TArray<int32> Added;
+        const int32*  Existing = nullptr;
+        for (int32 Ancestor = Model; Ancestor > 0; Ancestor = Source.GetParentModel(Ancestor))
         {
-            return -1;
+            Existing = UniqueNodes.Find(Ancestor);
+            if (Existing)
+            {
+                break;
+            }
+
+            Added.Add(Ancestor);
         }
 
-        if (const int32* Existing = UniqueNodes.Find(Model))
+        int32 Index = Existing ? *Existing : -1;
+        for (int32 Depth = Added.Size() - 1; Depth >= 0; --Depth)
         {
-            return *Existing;
+            const FFBXObject& Object = Source.GetObjectAt(Added[Depth]);
+            const FMatrix4    Local  = ToEngineLocal(AimLocal(Added[Depth], FFBXScene::ComputeLocalTransform(Source.GetTransform(Object))), Index < 0);
+            FImportNode& Node = Scene.Nodes.Emplace();
+            Node.Name           = Object.Name;
+            Node.Parent         = Index;
+            Node.LocalTransform = Local;
+            Index = Scene.Nodes.Size() - 1;
+            UniqueNodes.Add(Added[Depth], Index);
         }
 
-        const int32    Parent = AddNode(Source.GetParentModel(Model));
-        const FMatrix4 Local  = ToEngineLocal(AimLocal(Model, FFBXScene::ComputeLocalTransform(Source.GetTransform(Source.GetObjectAt(Model)))), Parent < 0);
-        const int32    Index  = Scene.Nodes.Size();
-        FImportNode& Node = Scene.Nodes.Emplace();
-        Node.Name           = Source.GetObjectAt(Model).Name;
-        Node.Parent         = Parent;
-        Node.LocalTransform = Local;
-        UniqueNodes.Add(Model, Index);
         return Index;
     }
 
@@ -1320,6 +1329,11 @@ private:
             return;
         }
 
+        for (const FString& Unread : Mesh.UnreadElements)
+        {
+            UnreadableLayers.Add(FString::Printf(TEXT("one of '%s' (%s)"), *Name, *Unread));
+        }
+
         const int32 NodeIndex = AddNode(Model);
         PlaceInBindPose(Model, Geometry, NodeIndex);
         Scene.Nodes[NodeIndex].bSkinned = bSkinned;
@@ -1617,6 +1631,7 @@ private:
     TArray<FString> MeshesWithoutMaterial;
     TArray<FString> EmptyMeshes;
     TArray<FString> UnreadableLayers;
+    TArray<FString> LayeredMaterials;
     TArray<FString> MeshesWithoutSmoothing;
 
     // Metres in one of the file's units, from its UnitScaleFactor in centimetres, or 1 to keep its own units; and its axes as the engine's

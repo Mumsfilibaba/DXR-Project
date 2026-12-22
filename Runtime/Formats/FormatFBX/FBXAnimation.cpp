@@ -21,7 +21,21 @@ static constexpr double WeightScale           = 9999.0;
 static constexpr int32  BezierIterations      = 64;
 
 // Version 6's channel names and the properties they animate
-static const CHAR_T* const TakeChannels[][2] = { { TEXT("T"), TEXT("Lcl Translation") }, { TEXT("R"), TEXT("Lcl Rotation") }, { TEXT("S"), TEXT("Lcl Scaling") } };
+static constexpr const CHAR_T* TakeChannels[][2] = { { TEXT("T"), TEXT("Lcl Translation") }, { TEXT("R"), TEXT("Lcl Rotation") }, { TEXT("S"), TEXT("Lcl Scaling") } };
+
+// Where a version 6 key's cubic segment gives its slopes: the letter after its U, and how many numbers follow it, of which only s and b
+// have the two slopes; the others are the FBX SDK's automatic, TCB and unexplained modes, whose slopes come from the keys around
+struct FFBXTangentMode
+{
+    CHAR_T Letter;
+    int32  NumNumbers;
+    bool   bSlopes;
+};
+
+static constexpr FFBXTangentMode TangentModes[] =
+{
+    { 's', 2, true }, { 'b', 2, true }, { 'a', 0, false }, { 'p', 2, false }, { 'q', 2, false }, { 't', 3, false }, { 'd', 1, false },
+};
 
 static double EvaluateBezier(double P0, double P1, double P2, double P3, double U)
 {
@@ -94,10 +108,84 @@ static double GetEndSlope(const FFBXCurve& Curve, bool bEnd, int64 TimeUnitsPerS
 
     if (Interpolation == InterpolationLinear)
     {
-        return (Next.Value - Key.Value) * static_cast<double>(TimeUnitsPerSecond) / static_cast<double>(Next.Time - Key.Time);
+        return Next.Time > Key.Time ? (Next.Value - Key.Value) * static_cast<double>(TimeUnitsPerSecond) / static_cast<double>(Next.Time - Key.Time) : 0.0;
     }
 
     return bEnd ? Key.NextLeftSlope : Key.RightSlope;
+}
+
+// The slope FbxAnimCurve gives an automatic key: along its neighbours, but no steeper than keeps the curve within their values, and flat at
+// the first and last keys and where the curve turns
+static double GetAutomaticSlope(const TArray<FFBXCurveKey>& Keys, int32 Index, int64 TimeUnitsPerSecond)
+{
+    if (Index == 0 || Index + 1 >= Keys.Size() || Keys[Index].Time <= Keys[Index - 1].Time || Keys[Index + 1].Time <= Keys[Index].Time)
+    {
+        return 0.0;
+    }
+
+    const double Before = (Keys[Index].Value - Keys[Index - 1].Value) / (static_cast<double>(Keys[Index].Time - Keys[Index - 1].Time) / static_cast<double>(TimeUnitsPerSecond));
+    const double After  = (Keys[Index + 1].Value - Keys[Index].Value) / (static_cast<double>(Keys[Index + 1].Time - Keys[Index].Time) / static_cast<double>(TimeUnitsPerSecond));
+    if (Before * After <= 0.0)
+    {
+        return 0.0;
+    }
+
+    const double Along = (Keys[Index + 1].Value - Keys[Index - 1].Value) / (static_cast<double>(Keys[Index + 1].Time - Keys[Index - 1].Time) / static_cast<double>(TimeUnitsPerSecond));
+    const double Limit = Math::Min(std::fabs(Before), std::fabs(After)) / DefaultWeight;
+    return Math::Clamp(Along, -Limit, Limit);
+}
+
+double FFBXScene::EvaluateCurve(const FFBXCurve& Curve, int64 Time, int64 TimeUnitsPerSecond)
+{
+    const int32 Count = Curve.Keys.Size();
+    if (Count == 0)
+    {
+        return Curve.Default;
+    }
+
+    const FFBXCurveKey& First = Curve.Keys[0];
+    const FFBXCurveKey& Last  = Curve.Keys[Count - 1];
+    const int64         Span  = Last.Time - First.Time;
+    if (Time < First.Time || Time > Last.Time)
+    {
+        const bool               bAfter = Time > Last.Time;
+        const FFBXExtrapolation& Rule   = bAfter ? Curve.PostExtrapolation : Curve.PreExtrapolation;
+        const int64              Beyond = bAfter ? Time - Last.Time : First.Time - Time;
+        const int64              Cycles = Span > 0 ? Beyond / Span : 0;
+        if (Rule.Type == 'K')
+        {
+            const double Seconds = static_cast<double>(Beyond) / static_cast<double>(TimeUnitsPerSecond);
+            return bAfter ? Last.Value + GetEndSlope(Curve, true, TimeUnitsPerSecond) * Seconds : First.Value - GetEndSlope(Curve, false, TimeUnitsPerSecond) * Seconds;
+        }
+
+        if ((Rule.Type == 'R' || Rule.Type == 'M') && Span > 0 && (Rule.Repetition < 0 || Cycles < Rule.Repetition))
+        {
+            // Repeating maps the time back into the keys; mirroring runs every other repeat backwards
+            const int64 Offset   = Beyond % Span;
+            const bool  bForward = Rule.Type == 'R' || (Cycles % 2) == 1;
+            const int64 Mapped   = bAfter ? (bForward ? First.Time + Offset : Last.Time - Offset) : (bForward ? Last.Time - Offset : First.Time + Offset);
+            return EvaluateCurve(Curve, Mapped, TimeUnitsPerSecond);
+        }
+
+        return bAfter ? Last.Value : First.Value;
+    }
+
+    int32 Low  = 0;
+    int32 High = Count - 1;
+    while (Low < High)
+    {
+        const int32 Middle = (Low + High + 1) / 2;
+        if (Curve.Keys[Middle].Time <= Time)
+        {
+            Low = Middle;
+        }
+        else
+        {
+            High = Middle - 1;
+        }
+    }
+
+    return Low >= Count - 1 ? Last.Value : EvaluateSegment(Curve.Keys[Low], Curve.Keys[Low + 1], Time, TimeUnitsPerSecond);
 }
 
 void FFBXScene::GetDeformers(int32 Geometry, const CHAR_T* SubClass, TArray<int32>& OutDeformers) const
@@ -145,6 +233,14 @@ bool FFBXScene::ReadSkin(int32 Skin, FFBXSkin& OutSkin, FString& OutError) const
 
     ReadInts(Object.Node, TEXT("BlendIndexes"), OutSkin.BlendIndices);
     ReadDoubles(Object.Node, TEXT("BlendWeights"), OutSkin.BlendWeights);
+
+    // Weights without indices are the control points' in order
+    const bool bInOrder = OutSkin.BlendIndices.IsEmpty();
+    for (int32 Point = 0; bInOrder && Point < OutSkin.BlendWeights.Size(); ++Point)
+    {
+        OutSkin.BlendIndices.Add(Point);
+    }
+
     if (OutSkin.BlendIndices.Size() != OutSkin.BlendWeights.Size())
     {
         OutError = FString::Printf(TEXT("the skin '%s' has %d blend indices for %d blend weights"), *Object.Name, OutSkin.BlendIndices.Size(), OutSkin.BlendWeights.Size());
@@ -201,17 +297,16 @@ void FFBXScene::GetBlendShapeChannels(int32 BlendShape, TArray<int32>& OutChanne
     }
 }
 
-bool FFBXScene::ReadBlendShapeChannel(int32 Channel, FFBXBlendShapeChannel& OutChannel, FString& OutError) const
+FFBXBlendShapeChannel FFBXScene::ReadBlendShapeChannel(int32 Channel) const
 {
-    OutChannel = FFBXBlendShapeChannel();
     const FFBXObject& Object = Objects[Channel];
+    FFBXBlendShapeChannel Result;
     TArray<double> Percent;
-    OutChannel.DeformPercent = FindProperty(Object, TEXT("DeformPercent")) ? GetNumber(Object, TEXT("DeformPercent"), 0.0)
-                                                                            : ReadDoubles(Object.Node, TEXT("DeformPercent"), Percent) && !Percent.IsEmpty() ? Percent[0] : 0.0;
-    ReadDoubles(Object.Node, TEXT("FullWeights"), OutChannel.FullWeights);
-    GetChildren(Channel, TEXT("Geometry"), nullptr, OutChannel.Shapes);
-    (void)OutError;
-    return true;
+    Result.DeformPercent = FindProperty(Object, TEXT("DeformPercent")) ? GetNumber(Object, TEXT("DeformPercent"), 0.0)
+                                                                        : ReadDoubles(Object.Node, TEXT("DeformPercent"), Percent) && !Percent.IsEmpty() ? Percent[0] : 0.0;
+    ReadDoubles(Object.Node, TEXT("FullWeights"), Result.FullWeights);
+    GetChildren(Channel, TEXT("Geometry"), nullptr, Result.Shapes);
+    return Result;
 }
 
 void FFBXScene::GetPoses(TArray<int32>& OutPoses) const
@@ -358,6 +453,12 @@ FFBXCurveNode FFBXScene::ReadCurveNode(int32 CurveNode) const
         Channel->Curve = Link.Child;
     }
 
+    // A held shape's curve node names its one channel after the shape
+    if (Result.Property == TEXT("DeformPercent") && Result.Channels.Size() == 1)
+    {
+        Result.Channels[0].Name = FString(TEXT("d|DeformPercent"));
+    }
+
     return Result;
 }
 
@@ -404,63 +505,92 @@ bool FFBXScene::ReadCurve(int32 Curve, FFBXCurve& OutCurve, FString& OutError) c
 
         const auto Number = [this, &Keys](int32 Index) { return Document->GetNumber(Document->GetProperty(Keys, Index)); };
 
-        while (Cursor + 1 < Keys.NumProperties && IsNumber(Cursor) && IsNumber(Cursor + 1))
+        // Each key's time, value and interpolation: C and maybe a letter, n for the next key's value; L; or U with a tangent mode and its
+        // numbers, then weight modes, n and c without a number, a with two, r and l with one
+        TArray<int32> Automatic;
+        bool bKnown = true;
+        while (bKnown && Cursor < Keys.NumProperties)
         {
-            FFBXCurveKey& Key = OutCurve.Keys.Emplace();
+            bKnown = IsNumber(Cursor) && IsNumber(Cursor + 1);
+            if (!bKnown)
+            {
+                break;
+            }
+
+            const int32   Index = OutCurve.Keys.Size();
+            FFBXCurveKey& Key   = OutCurve.Keys.Emplace();
             Key.Time  = Document->GetInteger(Document->GetProperty(Keys, Cursor));
             Key.Value = Number(Cursor + 1);
-            Cursor += 2;
-            const CHAR_T Mode = Letter(Cursor);
-            Cursor += Mode ? 1 : 0;
+            const CHAR_T Mode = Letter(Cursor + 2);
+            Cursor += 3;
             if (Mode == 'C')
             {
-                Key.Flags = InterpolationConstant;
-                const CHAR_T Next = Letter(Cursor);
-                Key.Flags |= Next == 'n' ? ConstantNext : 0;
-                Cursor += Next ? 1 : 0;
+                Key.Flags = InterpolationConstant | (Letter(Cursor) == 'n' ? ConstantNext : 0);
+                Cursor   += Letter(Cursor) ? 1 : 0;
+                continue;
             }
-            else if (Mode == 'L')
+
+            if (Mode == 'L')
             {
                 Key.Flags = InterpolationLinear;
+                continue;
+            }
+
+            const FFBXTangentMode* Tangent = nullptr;
+            for (const FFBXTangentMode& Candidate : TangentModes)
+            {
+                Tangent = Mode == 'U' && Letter(Cursor) == Candidate.Letter ? &Candidate : Tangent;
+            }
+
+            bKnown = Tangent != nullptr;
+            for (int32 Value = 0; bKnown && Value < Tangent->NumNumbers; ++Value)
+            {
+                bKnown = IsNumber(Cursor + 1 + Value);
+            }
+
+            if (!bKnown)
+            {
+                break;
+            }
+
+            Key.Flags = InterpolationCubic;
+            if (Tangent->bSlopes)
+            {
+                Key.RightSlope    = Number(Cursor + 1);
+                Key.NextLeftSlope = Number(Cursor + 2);
             }
             else
             {
-                // Cubic ('U') and TCB ('T'): a tangent mode letter, the slopes, then a weight mode letter and its weights
-                Key.Flags = InterpolationCubic;
-                Cursor += Letter(Cursor) ? 1 : 0;
-                if (Mode == 'T')
-                {
-                    for (int32 Parameter = 0; Parameter < 3 && IsNumber(Cursor) && IsNumber(Cursor + 1); ++Parameter)
-                    {
-                        ++Cursor;
-                    }
-                }
-
-                // Two numbers are slopes when a weight mode letter or the end follows them, and the next key's time and value otherwise
-                const CHAR_T After = Letter(Cursor + 2);
-                if (IsNumber(Cursor) && IsNumber(Cursor + 1) && (After == 'n' || After == 'a' || After == 'r' || After == 'l' || Cursor + 2 >= Keys.NumProperties))
-                {
-                    Key.RightSlope    = Number(Cursor);
-                    Key.NextLeftSlope = Number(Cursor + 1);
-                    Cursor += 2;
-                }
-
-                const CHAR_T Weights = Letter(Cursor);
-                Cursor += Weights ? 1 : 0;
-                if (Weights == 'a' && IsNumber(Cursor) && IsNumber(Cursor + 1))
-                {
-                    Key.Flags |= WeightedRight | WeightedNextLeft;
-                    Key.RightWeight    = Number(Cursor);
-                    Key.NextLeftWeight = Number(Cursor + 1);
-                    Cursor += 2;
-                }
-                else if ((Weights == 'r' || Weights == 'l') && IsNumber(Cursor))
-                {
-                    Key.Flags |= Weights == 'r' ? WeightedRight : WeightedNextLeft;
-                    (Weights == 'r' ? Key.RightWeight : Key.NextLeftWeight) = Number(Cursor);
-                    ++Cursor;
-                }
+                Automatic.Add(Index);
             }
+
+            Cursor += 1 + Tangent->NumNumbers;
+            for (CHAR_T Weights = Letter(Cursor); bKnown && Weights; Weights = Letter(Cursor))
+            {
+                const int32 NumWeights = Weights == 'a' ? 2 : (Weights == 'r' || Weights == 'l') ? 1 : 0;
+                bKnown = (NumWeights > 0 || Weights == 'n' || Weights == 'c') && (NumWeights < 1 || IsNumber(Cursor + 1)) && (NumWeights < 2 || IsNumber(Cursor + 2));
+                if (bKnown && NumWeights > 0)
+                {
+                    Key.Flags         |= Weights == 'a' ? WeightedRight | WeightedNextLeft : Weights == 'r' ? WeightedRight : WeightedNextLeft;
+                    Key.RightWeight    = Weights != 'l' ? Number(Cursor + 1) : Key.RightWeight;
+                    Key.NextLeftWeight = Weights != 'r' ? Number(Cursor + NumWeights) : Key.NextLeftWeight;
+                }
+
+                Cursor += 1 + NumWeights;
+            }
+        }
+
+        if (!bKnown)
+        {
+            OutError = FString::Printf(TEXT("the curve '%s' has a key %d written in a way that isn't known"), *Object.Name, Math::Max(OutCurve.Keys.Size() - 1, 0));
+            return false;
+        }
+
+        // An automatic key's slope is the one it's left with, and the one the segment before it comes in with
+        for (int32 Index : Automatic)
+        {
+            OutCurve.Keys[Index].RightSlope    = GetAutomaticSlope(OutCurve.Keys, Index, TimeUnitsPerSecond);
+            OutCurve.Keys[Index].NextLeftSlope = Index + 1 < OutCurve.Keys.Size() ? GetAutomaticSlope(OutCurve.Keys, Index + 1, TimeUnitsPerSecond) : 0.0;
         }
 
         return true;
@@ -548,59 +678,6 @@ bool FFBXScene::ReadCurve(int32 Curve, FFBXCurve& OutCurve, FString& OutError) c
     return true;
 }
 
-double FFBXScene::EvaluateCurve(const FFBXCurve& Curve, int64 Time, int64 TimeUnitsPerSecond)
-{
-    const int32 Count = Curve.Keys.Size();
-    if (Count == 0)
-    {
-        return Curve.Default;
-    }
-
-    const FFBXCurveKey& First = Curve.Keys[0];
-    const FFBXCurveKey& Last  = Curve.Keys[Count - 1];
-    const int64         Span  = Last.Time - First.Time;
-    if (Time < First.Time || Time > Last.Time)
-    {
-        const bool               bAfter = Time > Last.Time;
-        const FFBXExtrapolation& Rule   = bAfter ? Curve.PostExtrapolation : Curve.PreExtrapolation;
-        const int64              Beyond = bAfter ? Time - Last.Time : First.Time - Time;
-        const int64              Cycles = Span > 0 ? Beyond / Span : 0;
-        if (Rule.Type == 'K')
-        {
-            const double Seconds = static_cast<double>(Beyond) / static_cast<double>(TimeUnitsPerSecond);
-            return bAfter ? Last.Value + GetEndSlope(Curve, true, TimeUnitsPerSecond) * Seconds : First.Value - GetEndSlope(Curve, false, TimeUnitsPerSecond) * Seconds;
-        }
-
-        if ((Rule.Type == 'R' || Rule.Type == 'M') && Span > 0 && (Rule.Repetition < 0 || Cycles < Rule.Repetition))
-        {
-            // Repeating maps the time back into the keys; mirroring runs every other repeat backwards
-            const int64 Offset   = Beyond % Span;
-            const bool  bForward = Rule.Type == 'R' || (Cycles % 2) == 1;
-            const int64 Mapped   = bAfter ? (bForward ? First.Time + Offset : Last.Time - Offset) : (bForward ? Last.Time - Offset : First.Time + Offset);
-            return EvaluateCurve(Curve, Mapped, TimeUnitsPerSecond);
-        }
-
-        return bAfter ? Last.Value : First.Value;
-    }
-
-    int32 Low  = 0;
-    int32 High = Count - 1;
-    while (Low < High)
-    {
-        const int32 Middle = (Low + High + 1) / 2;
-        if (Curve.Keys[Middle].Time <= Time)
-        {
-            Low = Middle;
-        }
-        else
-        {
-            High = Middle - 1;
-        }
-    }
-
-    return Low >= Count - 1 ? Last.Value : EvaluateSegment(Curve.Keys[Low], Curve.Keys[Low + 1], Time, TimeUnitsPerSecond);
-}
-
 FFBXConstraint FFBXScene::ReadConstraint(int32 Constraint) const
 {
     const FFBXObject& Object = Objects[Constraint];
@@ -653,7 +730,7 @@ void FFBXScene::ReadSelectionSet(int32 SelectionSet, TArray<FFBXSelectionNode>& 
 void FFBXScene::ReadTakes()
 {
     // Each take becomes a stack with one layer; a model's T, R and S channels become curve nodes on its transform properties, and
-    // its other channels curve nodes on the properties they name, each leaf channel a curve
+    // its other channels curve nodes on the properties they name, or on the weight of the shape they name, each leaf channel a curve
     // Version 7 files may keep a Takes section beside their stacks, which it only repeats
     const int32 Takes = Document->GetVersion() < 7000 ? Document->FindChild(0, TEXT("Takes")) : -1;
     for (int32 Take = Takes >= 0 ? Document->GetNode(Takes).FirstChild : -1; Take >= 0; Take = Document->GetNode(Take).NextSibling)
@@ -664,11 +741,8 @@ void FFBXScene::ReadTakes()
             continue;
         }
 
-        const int32 Stack = AddObject(Objects.Size(), FString(), FString(), FString(TEXT("AnimationStack")), Take);
-        Objects[Stack].Name = Document->GetString(Document->GetProperty(TakeNode, 0));
-        Objects[Stack].Properties.Clear();
-        const int32 Layer = AddObject(Objects.Size(), FString(), FString(), FString(TEXT("AnimationLayer")), -1);
-        Objects[Layer].Name = FString(TEXT("BaseLayer"));
+        const int32 Stack = AddHeldObject(Document->GetString(Document->GetProperty(TakeNode, 0)), FString(), TEXT("AnimationStack"), Take);
+        const int32 Layer = AddHeldObject(FString(TEXT("BaseLayer")), FString(), TEXT("AnimationLayer"), -1);
         Connect(Layer, Stack, FString(), FString());
 
         for (int32 ModelNode = TakeNode.FirstChild; ModelNode >= 0; ModelNode = Document->GetNode(ModelNode).NextSibling)
@@ -680,21 +754,29 @@ void FFBXScene::ReadTakes()
                 continue;
             }
 
-            const auto AddCurveNode = [this, Layer, Target](int32 Node, const FString& Property)
+            // A property's curve, from the channel itself where it has keys or a value, or else a curve for each channel under it
+            const auto AddChannel = [this, Layer, Target](int32 Node, const FString& Name)
             {
-                const int32 CurveNode = AddObject(Objects.Size(), FString(), FString(), FString(TEXT("AnimationCurveNode")), Node);
-                Objects[CurveNode].Name = Property;
-                Objects[CurveNode].Properties.Clear();
+                const int32   Shape     = FindShapeChannel(Target, Name);
+                const FString Property  = Shape >= 0 ? FString(TEXT("DeformPercent")) : Name;
+                const int32   CurveNode = AddHeldObject(Property, FString(), TEXT("AnimationCurveNode"), Node);
                 Connect(CurveNode, Layer, FString(), FString());
-                Connect(CurveNode, Target, FString(), Property);
-                return CurveNode;
-            };
+                Connect(CurveNode, Shape >= 0 ? Shape : Target, FString(), Property);
+                if (Document->FindChild(Node, TEXT("Key")) >= 0 || Document->FindChild(Node, TEXT("Default")) >= 0)
+                {
+                    Connect(AddHeldObject(FString(), FString(), TEXT("AnimationCurve"), Node), CurveNode, FString(), FString(TEXT("d|")) + Property);
+                    return;
+                }
 
-            const auto AddCurve = [this](int32 Node, int32 CurveNode, const FString& Channel)
-            {
-                const int32 Curve = AddObject(Objects.Size(), FString(), FString(), FString(TEXT("AnimationCurve")), Node);
-                Objects[Curve].Properties.Clear();
-                Connect(Curve, CurveNode, FString(), FString(TEXT("d|")) + Channel);
+                for (int32 Leaf = Document->GetNode(Node).FirstChild; Leaf >= 0; Leaf = Document->GetNode(Leaf).NextSibling)
+                {
+                    const FFBXNode& LeafNode = Document->GetNode(Leaf);
+                    if (LeafNode.Name == TEXT("Channel") && LeafNode.NumProperties > 0)
+                    {
+                        const FString Channel = Document->GetString(Document->GetProperty(LeafNode, 0));
+                        Connect(AddHeldObject(FString(), FString(), TEXT("AnimationCurve"), Leaf), CurveNode, FString(), FString(TEXT("d|")) + Channel);
+                    }
+                }
             };
 
             for (int32 Top = Entry.FirstChild; Top >= 0; Top = Document->GetNode(Top).NextSibling)
@@ -708,7 +790,7 @@ void FFBXScene::ReadTakes()
                 const FString TopName = Document->GetString(Document->GetProperty(TopNode, 0));
                 if (TopName != TEXT("Transform"))
                 {
-                    AddCurve(Top, AddCurveNode(Top, TopName), TopName);
+                    AddChannel(Top, TopName);
                     continue;
                 }
 
@@ -722,19 +804,9 @@ void FFBXScene::ReadTakes()
                         Property = GroupName == TakeChannels[Pair][0] ? TakeChannels[Pair][1] : Property;
                     }
 
-                    if (!Property)
+                    if (Property)
                     {
-                        continue;
-                    }
-
-                    const int32 CurveNode = AddCurveNode(Group, FString(Property));
-                    for (int32 Leaf = GroupNode.FirstChild; Leaf >= 0; Leaf = Document->GetNode(Leaf).NextSibling)
-                    {
-                        const FFBXNode& LeafNode = Document->GetNode(Leaf);
-                        if (LeafNode.Name == TEXT("Channel") && LeafNode.NumProperties > 0)
-                        {
-                            AddCurve(Leaf, CurveNode, Document->GetString(Document->GetProperty(LeafNode, 0)));
-                        }
+                        AddChannel(Group, FString(Property));
                     }
                 }
             }

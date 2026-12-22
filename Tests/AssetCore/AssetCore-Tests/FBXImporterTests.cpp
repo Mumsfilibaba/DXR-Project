@@ -141,6 +141,14 @@ static bool IsNear(const FVector3& Value, float X, float Y, float Z)
     return Math::Abs(Value.X - X) < 1.0e-4f && Math::Abs(Value.Y - Y) < 1.0e-4f && Math::Abs(Value.Z - Z) < 1.0e-4f;
 }
 
+// An ASCII file of a triangle's geometry 10, the objects and the connections given
+static bool WriteFBX(const FString& Filename, const FString& Objects, const FString& Links)
+{
+    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Filename);
+    return Handle && File::WriteTextFile(Handle.Get(), FString(TEXT("; FBX 7.4.0 project file\nObjects:  {\n\tGeometry: 10, \"Geometry::Tri\", \"Mesh\" {\n")) +
+        TEXT("\t\tVertices: *9 {\n\t\t\ta: 0,0,0,1,0,0,0,1,0\n\t\t}\n\t\tPolygonVertexIndex: *3 {\n\t\t\ta: 0,1,-3\n\t\t}\n\t}\n") + Objects + TEXT("}\nConnections:  {\n") + Links + TEXT("}\n"));
+}
+
 // The FBX importer on the engine's own reader: Blender's export of two textured planes, of two cubes sharing a mesh, Blender's rig of a
 // skinned cylinder, and the rig's animation alone
 bool FBXImporter_Test()
@@ -710,10 +718,20 @@ bool FBXImporter_Test()
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Path), EMeshImportFlags::None, Scene, Error));
         TEST_EXPECT(HasFBXWarning(Scene, *FString::Printf(TEXT("'%s' has 4 meshes with polygons that name no material, which import without one: 'Bare', 'Mixed', 'Gap', 'GapCopy'"), *Path)));
         TEST_EXPECT(HasFBXWarning(Scene, *FString::Printf(TEXT("'%s' has 1 meshes with no polygon of three or more corners, which are left out: 'Lines'"), *Path)));
-        TEST_EXPECT(HasFBXWarning(Scene, *FString::Printf(TEXT("'%s' has 3 layers that can't be read, which the meshes go without: the normals of 'Smooth', the UVs of 'Smooth', the materials of 'Odd'"), *Path)));
+        TEST_EXPECT(HasFBXWarning(Scene, *FString::Printf(TEXT("'%s' has 4 layers that can't be read, which the meshes go without: the normals of 'Smooth', the UVs of 'Smooth', one of 'Broken' (a LayerElementUV whose index 2 is 5, past its 1 values), the materials of 'Odd'"), *Path)));
         TEST_EXPECT(HasFBXWarning(Scene, *FString::Printf(TEXT("'%s' has 2 polygons of fewer than three corners, lines and points, which are left out"), *Path)));
-        TEST_EXPECT(HasFBXWarning(Scene, *FString::Printf(TEXT("'%s': the mesh 'Broken' can't be read, so it's left out: "), *Path)) && HasFBXWarning(Scene, TEXT("past its 1 values")));
-        TEST_EXPECT(FindFBXNode(Scene, TEXT("Broken")) < 0 && Scene.Nodes[FindFBXNode(Scene, TEXT("Lines"))].Mesh < 0 && Scene.Nodes.Size() == 8);
+        TEST_EXPECT(Scene.Nodes[FindFBXNode(Scene, TEXT("Lines"))].Mesh < 0 && Scene.Nodes.Size() == 9);
+
+        // A mesh with a bad UV index is without its UVs, and one with a corner past its points is left out
+        const int32 Broken = FindFBXNode(Scene, TEXT("Broken"));
+        TEST_EXPECT(Broken >= 0 && Scene.Nodes[Broken].Mesh >= 0 && Scene.Meshes[Scene.Nodes[Broken].Mesh].Indices.Size() == 3);
+        const FString Outside = File::MakeAbsolute(TEXT("FBXImporterTests.Outside.fbx"));
+        FImportScene  Without;
+        TEST_EXPECT(WriteFBX(Outside, TEXT("\tModel: 20, \"Model::Kept\", \"Mesh\" {\n\t}\n\tModel: 21, \"Model::Lost\", \"Mesh\" {\n\t}\n\tGeometry: 11, \"Geometry::Lost\", \"Mesh\" {\n\t\tVertices: *3 {\n\t\t\ta: 0,0,0\n\t\t}\n")
+                                      TEXT("\t\tPolygonVertexIndex: *3 {\n\t\t\ta: 0,1,-3\n\t\t}\n\t}\n"), TEXT("\tC: \"OO\",20,0\n\tC: \"OO\",21,0\n\tC: \"OO\",10,20\n\tC: \"OO\",11,21\n")));
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Outside), EMeshImportFlags::None, Without, Error) && Without.Nodes.Size() == 1 && Without.Meshes.Size() == 1);
+        TEST_EXPECT(HasFBXWarning(Without, TEXT("the mesh 'Lost' can't be read, so it's left out: ")));
+        FPlatformFile::DeleteFile(*Outside);
 
         // Mixed's triangles naming -1 and 7 go to a third submesh of no material, after A's and B's; Single's all name B
         const FImportMaterial* MaterialA = FindMaterial(Scene, TEXT("A"));
@@ -782,6 +800,53 @@ bool FBXImporter_Test()
             const double Stop  = static_cast<double>((*Stacks)[Index].Find(TEXT("localStop"))->GetInt64Or(-1)) / 46186158000.0;
             TEST_EXPECT(Math::Abs(Animation.StartTime - Start) < 1.0e-9 && Math::Abs(Animation.EndTime - Stop) < 1.0e-9 && Stop > Start && !Animation.AnimatedNodes.IsEmpty());
         }
+    }
+
+    TEST_SECTION(TEXT("Without a bind pose a skinned mesh is placed by its first cluster, whose Transform is in the bone's space, turned back by its TransformLink"));
+    {
+        // Bound at (5, 0, 0) to a bone turned a quarter around Z at (0, 2, 0), and posed elsewhere since
+        const FString Path = File::MakeAbsolute(TEXT("FBXImporterTests.Skin.fbx"));
+        TEST_EXPECT(WriteFBX(Path, TEXT("\tModel: 20, \"Model::Body\", \"Mesh\" {\n\t\tProperties70:  {\n\t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",9,9,9\n\t\t}\n\t}\n\tModel: 21, \"Model::Bone\", \"LimbNode\" {\n\t}\n")
+                                   TEXT("\tDeformer: 30, \"Deformer::\", \"Skin\" {\n\t}\n\tDeformer: 31, \"SubDeformer::\", \"Cluster\" {\n\t\tIndexes: *1 {\n\t\t\ta: 0\n\t\t}\n\t\tWeights: *1 {\n\t\t\ta: 1\n\t\t}\n")
+                                   TEXT("\t\tTransform: *16 {\n\t\t\ta: 0,-1,0,0,1,0,0,0,0,0,1,0,-2,-5,0,1\n\t\t}\n\t\tTransformLink: *16 {\n\t\t\ta: 0,1,0,0,-1,0,0,0,0,0,1,0,0,2,0,1\n\t\t}\n\t}\n"),
+                             TEXT("\tC: \"OO\",20,0\n\tC: \"OO\",21,0\n\tC: \"OO\",10,20\n\tC: \"OO\",30,10\n\tC: \"OO\",31,30\n\tC: \"OO\",21,31\n")));
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Path), EMeshImportFlags::None, Scene, Error));
+        const int32 Body = FindFBXNode(Scene, TEXT("Body"));
+        TEST_EXPECT(Body >= 0 && IsAimed(Scene, Body, FVector3(5.0f, 0.0f, 0.0f), FVector3(0.0f, 0.0f, -1.0f), FVector3(0.0f, 1.0f, 0.0f)));
+        FPlatformFile::DeleteFile(*Path);
+    }
+
+    TEST_SECTION(TEXT("A layered texture gives its first layer, with a warning where it has more, and a chain of models may be any length"));
+    {
+        const FString Path = File::MakeAbsolute(TEXT("FBXImporterTests.Layers.fbx"));
+        TEST_EXPECT(WriteFBX(Path, TEXT("\tModel: 20, \"Model::Body\", \"Mesh\" {\n\t}\n\tMaterial: 30, \"Material::Two\", \"\" {\n\t}\n\tMaterial: 31, \"Material::One\", \"\" {\n\t}\n")
+                                   TEXT("\tTexture: 40, \"Texture::Low\", \"\" {\n\t\tRelativeFilename: \"low.png\"\n\t}\n\tTexture: 41, \"Texture::High\", \"\" {\n\t\tRelativeFilename: \"high.png\"\n\t}\n")
+                                   TEXT("\tLayeredTexture: 50, \"LayeredTexture::Both\", \"\" {\n\t}\n\tLayeredTexture: 51, \"LayeredTexture::Single\", \"\" {\n\t}\n"),
+                             TEXT("\tC: \"OO\",20,0\n\tC: \"OO\",10,20\n\tC: \"OO\",30,20\n\tC: \"OO\",31,20\n\tC: \"OO\",40,50\n\tC: \"OO\",41,50\n\tC: \"OO\",41,51\n")
+                             TEXT("\tC: \"OP\",50,30, \"DiffuseColor\"\n\tC: \"OP\",51,31, \"DiffuseColor\"\n")));
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Path), EMeshImportFlags::None, Scene, Error));
+        const FImportMaterial* Two = FindMaterial(Scene, TEXT("Two"));
+        const FImportMaterial* One = FindMaterial(Scene, TEXT("One"));
+        TEST_EXPECT(Two && GetSlotImage(Scene, *Two, EMaterialTexture::Diffuse) == TEXT("low") && One && GetSlotImage(Scene, *One, EMaterialTexture::Diffuse) == TEXT("high"));
+        TEST_EXPECT(HasFBXWarning(Scene, TEXT("has 1 layered textures, of which the first layer alone is imported: the DiffuseColor of 'Two'")));
+
+        static constexpr int32 NumLinks = 100000;
+        FString Models;
+        FString Links = TEXT("\tC: \"OO\",10,1000\n");
+        for (int32 Index = 0; Index < NumLinks; ++Index)
+        {
+            Models += FString::Printf(TEXT("\tModel: %d, \"Model::M%d\", \"%s\" {\n\t}\n"), 1000 + Index, Index, Index == 0 ? TEXT("Mesh") : TEXT("Null"));
+            Links  += FString::Printf(TEXT("\tC: \"OO\",%d,%d\n"), 1000 + Index, Index + 1 < NumLinks ? 1001 + Index : 0);
+        }
+
+        FImportScene Chain;
+        TEST_EXPECT(WriteFBX(Path, Models, Links) && Importer.ImportFromFile(FStringView(Path), EMeshImportFlags::None, Chain, Error) && Chain.Nodes.Size() == NumLinks);
+        TEST_EXPECT(Chain.Nodes.Size() == NumLinks && Chain.Nodes.Last().Name == TEXT("M0") && Chain.Nodes.Last().Mesh == 0 && Chain.Nodes.Last().Parent == NumLinks - 2 && Chain.Nodes[0].Parent == -1);
+        FPlatformFile::DeleteFile(*Path);
     }
 
     TEST_SECTION(TEXT("A file of animation alone imports as stub animations and no meshes"));

@@ -154,6 +154,9 @@ struct FFBXMesh
 
     TArray<FFBXLayerElement> Elements;
     TArray<FFBXLayer>        Layers;
+
+    /** @brief The layer elements left out because they're damaged, each with what's wrong with it */
+    TArray<FString> UnreadElements;
 };
 
 // A blend shape's target: the control points it moves, by how much, and their normals' offsets when it has them
@@ -277,7 +280,8 @@ struct FFBXCluster
     TArray<int32>  Indices;
     TArray<double> Weights;
 
-    /** @brief The mesh's and the bone's transforms when bound, and the associate model's for additive clusters, for row vectors */
+    /** @brief The mesh's transform in the bone's space and the bone's in the world when bound, so the mesh's in the world is their product,
+     * and the associate model's for additive clusters, for row vectors */
     FDoubleMatrix Transform;
     FDoubleMatrix TransformLink;
     FDoubleMatrix TransformAssociateModel;
@@ -295,7 +299,7 @@ struct FFBXSkin
 };
 
 // A blend shape channel: its weight in percent, its shapes from the first in-between to the full target, and the weight each is full at,
-// as written: Blender writes one full weight for each point its shape moves rather than one a shape
+// as written: Blender writes one full weight for each point its shape moves rather than one a shape, and version 6 none
 struct FFBXBlendShapeChannel
 {
     double         DeformPercent = 0.0;
@@ -429,15 +433,36 @@ struct FFBXGlobalSettings
 };
 
 // An FBX document as the objects it describes: their properties with Definitions templates as defaults, the connections between them,
-// the global settings, and models' transforms. Version 6's objects, named rather than numbered and with a mesh's geometry inside its
-// model, are read into the same objects, a mesh model getting a Geometry object of its own
+// the global settings, and models' transforms. Version 6's objects, named rather than numbered and with a mesh's geometry and shapes
+// inside its model, are read into the same objects, a mesh model getting a Geometry object of its own and its textures its materials'
 class FORMATFBX_API FFBXScene : public FNonCopyable
 {
 public:
+    /** @brief A model's transform from its parent's, without its geometric transform, as FBX composes it for row vectors */
+    NODISCARD static FDoubleMatrix ComputeLocalTransform(const FFBXTransform& Transform);
+
+    /** @brief The geometric transform, which places a model's geometry but not its children */
+    NODISCARD static FDoubleMatrix ComputeGeometricTransform(const FFBXTransform& Transform);
+
+    /**
+     * @brief A layer element's values for each item Target counts, NumComponents an item: a value given for a control point or a polygon
+     * reaches each of its polygon vertices, and AllSame reaches everything; false with the reason where the element can't give them
+     */
+    static bool ResolveElement(const FFBXMesh& Mesh, const FFBXLayerElement& Element, EFBXMapping Target, TArray<double>& OutValues, FString& OutError);
+
+    /** @brief The control points an edge joins: its polygon vertex's, and the next one's in the polygon */
+    static void GetEdgePoints(const FFBXMesh& Mesh, int32 Edge, int32& OutFirst, int32& OutSecond);
+
+    /**
+     * @brief A curve's value at Time in the file's units as FbxAnimCurve evaluates it: constant, linear or cubic between keys, the cubic a
+     * Bezier through each key's slopes and weights, and before the first key and after the last as its extrapolation says
+     */
+    NODISCARD static double EvaluateCurve(const FFBXCurve& Curve, int64 Time, int64 TimeUnitsPerSecond);
+
     FFBXScene();
     ~FFBXScene();
 
-    /** @brief Read a document's objects, which the scene keeps reading from; false with the reason for one that can't be made sense of */
+    /** @brief Read a document's objects, which the scene keeps reading from; false with the reason for one that isn't a scene, or is older than version 6 */
     bool Read(const FFBXDocument& InDocument, FString& OutError);
 
     /** @return Returns the object with an identifier, or -1 */
@@ -471,12 +496,6 @@ public:
     /** @brief A model's transform components from its properties, those that RotationActive switches off left out when it's off */
     NODISCARD FFBXTransform GetTransform(const FFBXObject& Model) const;
 
-    /** @brief A model's transform from its parent's, without its geometric transform, as FBX composes it for row vectors */
-    NODISCARD static FDoubleMatrix ComputeLocalTransform(const FFBXTransform& Transform);
-
-    /** @brief The geometric transform, which places a model's geometry but not its children */
-    NODISCARD static FDoubleMatrix ComputeGeometricTransform(const FFBXTransform& Transform);
-
     /** @brief A model's transform to the scene's space as FbxNode::EvaluateGlobalTransform computes it at rest, its inherit type honoured */
     NODISCARD FDoubleMatrix ComputeWorldTransform(int32 Model) const;
 
@@ -489,15 +508,6 @@ public:
      * that only elements mapped by edge refer to
      */
     bool ReadMesh(int32 Geometry, FFBXMesh& OutMesh, FString& OutError, const TArray<FString>* Elements = nullptr) const;
-
-    /**
-     * @brief A layer element's values for each item Target counts, NumComponents an item: a value given for a control point or a polygon
-     * reaches each of its polygon vertices, and AllSame reaches everything; false with the reason where the element can't give them
-     */
-    static bool ResolveElement(const FFBXMesh& Mesh, const FFBXLayerElement& Element, EFBXMapping Target, TArray<double>& OutValues, FString& OutError);
-
-    /** @brief The control points an edge joins: its polygon vertex's, and the next one's in the polygon */
-    static void GetEdgePoints(const FFBXMesh& Mesh, int32 Edge, int32& OutFirst, int32& OutSecond);
 
     /** @brief A shape geometry, a blend shape's target; false with the reason when its arrays don't fit together */
     bool ReadShape(int32 Geometry, FFBXShape& OutShape, FString& OutError) const;
@@ -535,7 +545,7 @@ public:
 
     /** @brief A blend shape's channels in connection order */
     void GetBlendShapeChannels(int32 BlendShape, TArray<int32>& OutChannels) const;
-    bool ReadBlendShapeChannel(int32 Channel, FFBXBlendShapeChannel& OutChannel, FString& OutError) const;
+    NODISCARD FFBXBlendShapeChannel ReadBlendShapeChannel(int32 Channel) const;
 
     /** @brief The Pose objects, bind and rest, and one of them */
     void GetPoses(TArray<int32>& OutPoses) const;
@@ -547,12 +557,6 @@ public:
     NODISCARD FFBXAnimationLayer ReadAnimationLayer(int32 Layer) const;
     NODISCARD FFBXCurveNode ReadCurveNode(int32 CurveNode) const;
     bool ReadCurve(int32 Curve, FFBXCurve& OutCurve, FString& OutError) const;
-
-    /**
-     * @brief A curve's value at Time in the file's units as FbxAnimCurve evaluates it: constant, linear or cubic between keys, the cubic a
-     * Bezier through each key's slopes and weights, and before the first key and after the last as its extrapolation says
-     */
-    NODISCARD static double EvaluateCurve(const FFBXCurve& Curve, int64 Time, int64 TimeUnitsPerSecond);
 
     NODISCARD FFBXConstraint ReadConstraint(int32 Constraint) const;
 
@@ -606,12 +610,18 @@ private:
     void ReadTemplates();
     void ReadObjects();
     void ReadConnections();
+    void BreakModelCircles();
+    void LinkModelTextures();
     void ReadGlobalSettings();
     void ReadTimeUnits();
     void ReadTakes();
     bool ReadMatrix(int32 Node, const CHAR_T* Name, FDoubleMatrix& OutMatrix) const;
     int32 FindTemplate(const FFBXObject& Object) const;
     int32 AddObject(int64 Id, const FString& FullName, const FString& SubClass, const FString& Class, int32 Node);
+    int32 AddHeldObject(const FString& Name, const FString& SubClass, const CHAR_T* Class, int32 Node);
+    void AddHeldShapes(int32 Holder, int32 Geometry);
+    int32 FindShapeChannel(int32 Holder, const FString& Name) const;
+    int32 FindParentConnection(int32 Model) const;
     int32 FindObjectByName(const FString& FullName) const;
     void Connect(int32 Child, int32 Parent, const FString& ChildProperty, const FString& ParentProperty);
 
@@ -629,8 +639,8 @@ private:
     TArray<FFBXConnection>  Connections;
     TArray<FTemplate>       Templates;
 
-    /** @brief Version 6's takes as animation objects: each synthesized object's take node, and each synthesized curve's channel node */
-    TMap<int32, int32>      TakeNodes;
+    /** @brief The Geometry object of each version 6 model that holds a mesh, and of each version 7 geometry that holds shapes, itself */
+    TMap<int32, int32>      HeldGeometries;
     FFBXGlobalSettings      GlobalSettings;
     int64                   TimeUnitsPerSecond = 46186158000;
     TArray<FString>         Warnings;

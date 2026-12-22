@@ -158,6 +158,52 @@ bool OBJImporter_Test()
         TEST_EXPECT(bMissing && bGone);
     }
 
+    TEST_SECTION(TEXT("Names with a # in them are found whole, as 3ds Max's materials are, and by what's before it where that's a comment; a bad statement leaves the rest of its library"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/names/my lib.mtl"), TEXT("newmtl Material #1\nKd 1 0 0\nmap_Kd wood #2.png\nnewmtl Material #2\nKd 0 1\nPr 0.25\nmap_Kd stone.png # the wall\n")
+                                                              TEXT("newmtl Wood\nnewmtl Metal # shiny\nmap_Kd gone.png # lost\n")));
+        TEST_EXPECT(WriteText(Root + TEXT("/names/wood #2.png"), TEXT("not decoded here")) && WriteText(Root + TEXT("/names/stone.png"), TEXT("not decoded here")));
+        TEST_EXPECT(WriteText(Root + TEXT("/names/model.obj"), TEXT("mtllib my lib.mtl # all of them\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Material #2\nf 1 2 3\nusemtl Material #1\nf 1 2 3\n")
+                                                                TEXT("usemtl Wood # the door\nf 1 2 3\nusemtl Metal\nf 1 2 3\nusemtl Material #3\nf 1 2 3\n")));
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/names/model.obj")), EMeshImportFlags::None, Scene, Error) && Scene.Materials.Size() == 4 && Scene.Nodes.Size() == 1);
+        if (Scene.Materials.Size() == 4 && Scene.Nodes.Size() == 1)
+        {
+            const TArray<int32>& Slots = Scene.Nodes[0].Materials;
+            TEST_EXPECT(Slots.Size() == 4 && Slots[0] == 1 && Slots[1] == 0 && Slots[2] == 2 && Slots[3] == 3 && Scene.Materials[1].Roughness == 0.25f);
+            const auto IsTexture = [&Scene, &Root](int32 Material, const CHAR_T* Name)
+            {
+                const int32 Texture = Scene.Materials[Material].Textures[EMaterialTexture::Diffuse];
+                return Texture >= 0 && Scene.Textures[Texture].SourcePath == Root + TEXT("/names/") + Name;
+            };
+
+            // One found neither way keeps the name the library gives
+            TEST_EXPECT(IsTexture(0, TEXT("wood #2.png")) && IsTexture(1, TEXT("stone.png")) && IsTexture(3, TEXT("gone.png # lost")));
+        }
+
+        const auto Said = [&Scene](const CHAR_T* Part)
+        {
+            return Scene.Warnings.ContainsWithPredicate([Part](const FString& Warning) { return Warning.Contains(Part); });
+        };
+
+        TEST_EXPECT(Said(TEXT("so their faces have none: 'Material #3'")) && Said(TEXT("/names/my lib.mtl': line 5: 'Kd' needs one or three numbers, so it's left out")));
+        TEST_EXPECT(!Said(TEXT("which isn't there")));
+    }
+
+    TEST_SECTION(TEXT("A file named without a folder finds its library and textures beside it"));
+    {
+        const FString Object  = File::MakeAbsolute(TEXT("OBJImporterTests.Bare.obj"));
+        const FString Library = File::MakeAbsolute(TEXT("OBJImporterTests.Bare.mtl"));
+        TEST_EXPECT(WriteText(Object, TEXT("mtllib OBJImporterTests.Bare.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl a\nf 1 2 3\n")) && WriteText(Library, TEXT("newmtl a\nmap_Kd wood.png\n")));
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(TEXT("OBJImporterTests.Bare.obj")), EMeshImportFlags::None, Scene, Error));
+        TEST_EXPECT(Scene.Textures.Size() == 1 && Scene.Textures[0].SourcePath == TEXT("wood.png"));
+        FPlatformFile::DeleteFile(*Object);
+        FPlatformFile::DeleteFile(*Library);
+    }
+
     TEST_SECTION(TEXT("A file that can't be read is refused naming its line"));
     {
         TEST_EXPECT(WriteText(Root + TEXT("/broken.obj"), TEXT("v 0 0 0\nv 1 0 0\nf 1 2 0\n")));

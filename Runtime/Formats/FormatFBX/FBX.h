@@ -59,7 +59,7 @@ struct FFBXNode
 };
 
 // An FBX file as its tree of nodes, each with a name, typed properties and child nodes, read alike from binary FBX of every version and
-// from ASCII FBX of versions 6 and 7
+// either byte order, and from ASCII FBX of versions 6 and 7
 class FORMATFBX_API FFBXDocument : public FNonCopyable
 {
 public:
@@ -92,7 +92,7 @@ public:
     /** @return Returns a string or raw block as text, its bytes as they are */
     NODISCARD FString GetString(const FFBXProperty& Property) const;
 
-    /** @return Returns a scalar as an integer, floats truncated, or 0 for a string or array */
+    /** @return Returns a scalar as an integer, floats truncated and held to its range, or 0 for a string or array */
     NODISCARD int64 GetInteger(const FFBXProperty& Property) const;
 
     /** @return Returns a scalar as a double, or 0 for a string or array */
@@ -164,7 +164,7 @@ private:
     TArray<FFBXNode>      Nodes;
     TArray<FFBXProperty>  Properties;
 
-    /** @brief The file's bytes first, and for an ASCII file its strings and arrays */
+    /** @brief The file's bytes first, then an ASCII file's strings and arrays, or a big-endian file's arrays turned around */
     TArray<TArray64<uint8>> Buffers;
 
     /** @brief The deflated arrays GetBytes has inflated, by where they start in the file */

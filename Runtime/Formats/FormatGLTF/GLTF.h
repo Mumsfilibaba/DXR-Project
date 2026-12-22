@@ -456,9 +456,6 @@ struct FGLTFDocument
     TArray<FString> ExtensionsUsed;
     TArray<FString> ExtensionsRequired;
 
-    /** @brief The extensions used that aren't read, which a reader can list in one warning */
-    TArray<FString> UnknownExtensions;
-
     /** @brief What the file does that the specification doesn't allow but that's read anyway, as the reference decoders read it */
     TArray<FString> Warnings;
 

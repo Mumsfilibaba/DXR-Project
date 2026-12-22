@@ -174,8 +174,9 @@ struct FORMATOBJ_API OBJ
     /**
      * @brief Read an OBJ file's polygonal geometry from its UTF-8 text in one pass: v with its optional weight or colour, vt, vn, vp, f in
      * every index form with positive and negative indices, o, g, s, usemtl and mtllib, # comments and \ line continuations. l, p and the
-     * free-form curve and surface statements are read and counted, and other statements listed in one warning. An index of 0 or past what
-     * the file has, or a statement whose numbers can't be read, refuses the file with the line in OutError
+     * free-form curve and surface statements are read and counted, and other statements listed in one warning. A name is the rest of its
+     * statement, with any # in it (see CutComment). An index of 0 or past what the file has, a statement whose numbers can't be read, or a
+     * file with statements none of which are OBJ's is refused, with the line or the statements in OutError
      */
     static bool Read(const ANSICHAR* Text, int64 Size, FOBJModel& OutModel, FString& OutError);
 
@@ -184,12 +185,16 @@ struct FORMATOBJ_API OBJ
 
     /**
      * @brief Read an MTL file's materials from its UTF-8 text: every classic statement, the PBR extension, and every map with its options.
-     * Statements before the first newmtl, and ones not known, are listed in OutWarnings
+     * Statements before the first newmtl, ones not known, and ones that can't be read, with their lines, are left out and named in
+     * OutWarnings. A file with statements but without a newmtl is refused
      */
     static bool ReadMaterials(const ANSICHAR* Text, int64 Size, TArray<FOBJMaterial>& OutMaterials, TArray<FString>& OutWarnings, FString& OutError);
 
-    /** @brief The file names an mtllib statement's text gives, split at white space, a backslash keeping the space after it */
-    static void SplitLibraries(const FString& Statement, TArray<FString>& OutFiles);
+    /** @return Returns a name up to a # after white space, where a comment may start, for a name that isn't found as a whole */
+    NODISCARD static FString CutComment(const FString& Name);
+
+    /** @brief The file names an mtllib statement's text gives, split at white space, a backslash keeping the space after it, up to a comment */
+    static void SplitLibraries(const FString& Text, TArray<FString>& OutFiles);
 
     /**
      * @brief Write a model as Read reads it back: every mtllib, v with its weight or colour, vt, vn and vp, then each shape as an o with its

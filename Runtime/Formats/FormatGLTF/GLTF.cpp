@@ -16,20 +16,21 @@ static constexpr uint32 JsonChunkType   = 0x4E4F534A;
 static constexpr uint32 BinaryChunkType = 0x004E4942;
 static constexpr int64  BinaryHeaderSize = 12;
 
-// The extensions the reader reads; others a file uses are listed in FGLTFDocument::UnknownExtensions
-static const CHAR_T* const KnownExtensions[] =
-{
-    TEXT("KHR_mesh_quantization"), TEXT("KHR_texture_transform"), TEXT("KHR_lights_punctual"), TEXT("KHR_materials_pbrSpecularGlossiness"),
-    TEXT("KHR_materials_emissive_strength"), TEXT("KHR_materials_unlit"), TEXT("KHR_materials_transmission"), TEXT("KHR_materials_ior"),
-    TEXT("KHR_materials_volume"), TEXT("KHR_materials_specular"), TEXT("KHR_materials_clearcoat"), TEXT("KHR_materials_sheen"),
-    TEXT("KHR_materials_iridescence"), TEXT("KHR_materials_diffuse_transmission"), TEXT("KHR_materials_anisotropy"), TEXT("KHR_materials_dispersion"),
-    TEXT("KHR_materials_variants"), TEXT("KHR_texture_basisu"), TEXT("EXT_texture_webp"), TEXT("EXT_mesh_gpu_instancing"),
-    TEXT("KHR_draco_mesh_compression"), TEXT("EXT_meshopt_compression"), TEXT("KHR_meshopt_compression"),
-};
+// The most values an accessor without a buffer view may have, which are zeros the file holds nothing for
+static constexpr int64  MaxZeroValues    = int64(1) << 28;
+
+// The most a byte of a compressed stream may decode to: two bits say a plane of 256 bytes is zeros
+static constexpr int64  MaxMeshoptRatio  = 1024;
 
 static uint32 ReadUint32(const uint8* Data)
 {
     return static_cast<uint32>(Data[0]) | (static_cast<uint32>(Data[1]) << 8) | (static_cast<uint32>(Data[2]) << 16) | (static_cast<uint32>(Data[3]) << 24);
+}
+
+// Whether a range is inside Total bytes, for offsets and lengths that may be anything
+static bool IsWithin(int64 Offset, int64 Length, int64 Total)
+{
+    return Offset >= 0 && Length >= 0 && Length <= Total && Offset <= Total - Length;
 }
 
 static int32 GetComponentSize(EGLTFComponentType Type)
@@ -168,19 +169,6 @@ public:
 
         ReadNames(Root, TEXT("extensionsUsed"), Document.ExtensionsUsed);
         ReadNames(Root, TEXT("extensionsRequired"), Document.ExtensionsRequired);
-        for (const FString& Extension : Document.ExtensionsUsed)
-        {
-            bool bKnown = false;
-            for (const CHAR_T* Known : KnownExtensions)
-            {
-                bKnown = bKnown || Extension == Known;
-            }
-
-            if (!bKnown)
-            {
-                Document.UnknownExtensions.Add(Extension);
-            }
-        }
 
         // Every array first, so each object's indices can be checked against the arrays it names
         const CHAR_T* const Arrays[] = { TEXT("buffers"), TEXT("bufferViews"), TEXT("accessors"), TEXT("meshes"), TEXT("nodes"), TEXT("scenes"), TEXT("skins"), TEXT("cameras"),
@@ -293,10 +281,10 @@ public:
             const FJsonValue& Sampler = (*Root.Find(TEXT("samplers")))[Index];
             FGLTFSampler&     Out     = Document.Samplers[Index];
             Out.Name      = GetString(Sampler, TEXT("name"));
-            Out.MagFilter = static_cast<int32>(GetInteger(Sampler, TEXT("magFilter"), 0));
-            Out.MinFilter = static_cast<int32>(GetInteger(Sampler, TEXT("minFilter"), 0));
-            Out.WrapS     = static_cast<int32>(GetInteger(Sampler, TEXT("wrapS"), 10497));
-            Out.WrapT     = static_cast<int32>(GetInteger(Sampler, TEXT("wrapT"), 10497));
+            Out.MagFilter = GetInt32(Sampler, TEXT("magFilter"), 0);
+            Out.MinFilter = GetInt32(Sampler, TEXT("minFilter"), 0);
+            Out.WrapS     = GetInt32(Sampler, TEXT("wrapS"), 10497);
+            Out.WrapT     = GetInt32(Sampler, TEXT("wrapT"), 10497);
         }
 
         for (int32 Index = 0; Index < Document.Animations.Size(); ++Index)
@@ -387,6 +375,18 @@ private:
         }
     }
 
+    int32 GetInt32(const FJsonValue& Object, const CHAR_T* Name, int32 Default)
+    {
+        const int64 Value = GetInteger(Object, Name, Default);
+        if (Value < INT32_MIN || Value > INT32_MAX)
+        {
+            Fail(FString::Printf(TEXT("its %s is %lld, which no glTF file needs"), Name, Value));
+            return Default;
+        }
+
+        return static_cast<int32>(Value);
+    }
+
     // An index into an array of Count, or -1 where it's missing; one out of range fails the read
     int32 CheckIndex(const FJsonValue* Value, int32 Count, const CHAR_T* What)
     {
@@ -449,10 +449,9 @@ private:
         Out.Buffer     = GetIndex(View, TEXT("buffer"), Document.Buffers.Size(), TEXT("buffer"));
         Out.ByteOffset = GetInteger(View, TEXT("byteOffset"), 0);
         Out.ByteLength = GetInteger(View, TEXT("byteLength"), -1);
-        Out.ByteStride = static_cast<int32>(GetInteger(View, TEXT("byteStride"), 0));
-        Out.Target     = static_cast<int32>(GetInteger(View, TEXT("target"), 0));
-        if (Out.Buffer < 0 || Out.ByteOffset < 0 || Out.ByteLength < 0 || Out.ByteStride < 0 || Out.ByteStride > 252 ||
-            Out.ByteOffset + Out.ByteLength > Document.Buffers[Math::Max(Out.Buffer, 0)].ByteLength)
+        Out.ByteStride = GetInt32(View, TEXT("byteStride"), 0);
+        Out.Target     = GetInt32(View, TEXT("target"), 0);
+        if (Out.Buffer < 0 || Out.ByteStride < 0 || Out.ByteStride > 252 || !IsWithin(Out.ByteOffset, Out.ByteLength, Document.Buffers[Math::Max(Out.Buffer, 0)].ByteLength))
         {
             Fail(FString::Printf(TEXT("a buffer view's buffer, offset %lld, length %lld or stride %d isn't one its buffer holds"), Out.ByteOffset, Out.ByteLength, Out.ByteStride));
         }
@@ -465,8 +464,8 @@ private:
             Out.Meshopt.Buffer     = GetIndex(*Meshopt, TEXT("buffer"), Document.Buffers.Size(), TEXT("buffer"));
             Out.Meshopt.ByteOffset = GetInteger(*Meshopt, TEXT("byteOffset"), 0);
             Out.Meshopt.ByteLength = GetInteger(*Meshopt, TEXT("byteLength"), 0);
-            Out.Meshopt.ByteStride = static_cast<int32>(GetInteger(*Meshopt, TEXT("byteStride"), 0));
-            Out.Meshopt.Count      = static_cast<int32>(GetInteger(*Meshopt, TEXT("count"), 0));
+            Out.Meshopt.ByteStride = GetInt32(*Meshopt, TEXT("byteStride"), 0);
+            Out.Meshopt.Count      = GetInt32(*Meshopt, TEXT("count"), 0);
             Out.Meshopt.Mode       = GetString(*Meshopt, TEXT("mode"));
             Out.Meshopt.Filter     = GetString(*Meshopt, TEXT("filter"));
         }
@@ -479,7 +478,7 @@ private:
         Out.BufferView  = GetIndex(Accessor, TEXT("bufferView"), Document.BufferViews.Size(), TEXT("buffer view"));
         Out.ByteOffset  = GetInteger(Accessor, TEXT("byteOffset"), 0);
         Out.bNormalized = GetBool(Accessor, TEXT("normalized"), false);
-        Out.Count       = static_cast<int32>(GetInteger(Accessor, TEXT("count"), -1));
+        Out.Count       = GetInt32(Accessor, TEXT("count"), -1);
 
         const int64  Component = GetInteger(Accessor, TEXT("componentType"), 0);
         const FString Type     = GetString(Accessor, TEXT("type"));
@@ -518,7 +517,7 @@ private:
             const FJsonValue* Indices = Sparse->Find(TEXT("indices"));
             const FJsonValue* Values  = Sparse->Find(TEXT("values"));
             Out.bSparse        = true;
-            Out.Sparse.Count   = static_cast<int32>(GetInteger(*Sparse, TEXT("count"), -1));
+            Out.Sparse.Count   = GetInt32(*Sparse, TEXT("count"), -1);
             if (!Indices || !Values || Out.Sparse.Count < 1 || Out.Sparse.Count > Out.Count)
             {
                 Fail(FString::Printf(TEXT("an accessor's sparse values of count %d aren't glTF's"), Out.Sparse.Count));
@@ -531,9 +530,10 @@ private:
             Out.Sparse.IndicesComponentType = static_cast<EGLTFComponentType>(IndexType);
             Out.Sparse.ValuesBufferView     = GetIndex(*Values, TEXT("bufferView"), Document.BufferViews.Size(), TEXT("buffer view"));
             Out.Sparse.ValuesByteOffset     = GetInteger(*Values, TEXT("byteOffset"), 0);
-            if ((IndexType != 5121 && IndexType != 5123 && IndexType != 5125) || Out.Sparse.IndicesBufferView < 0 || Out.Sparse.ValuesBufferView < 0)
+            if ((IndexType != 5121 && IndexType != 5123 && IndexType != 5125) || Out.Sparse.IndicesBufferView < 0 || Out.Sparse.ValuesBufferView < 0 ||
+                Out.Sparse.IndicesByteOffset < 0 || Out.Sparse.ValuesByteOffset < 0)
             {
-                Fail(FString(TEXT("an accessor's sparse indices aren't unsigned integers in a buffer view")));
+                Fail(FString(TEXT("an accessor's sparse indices or values aren't in buffer views, or the indices aren't unsigned integers")));
             }
         }
     }
@@ -546,7 +546,7 @@ private:
         }
 
         Out.Texture  = GetIndex(*Info, TEXT("index"), Document.Textures.Size(), TEXT("texture"));
-        Out.TexCoord = static_cast<int32>(GetInteger(*Info, TEXT("texCoord"), 0));
+        Out.TexCoord = GetInt32(*Info, TEXT("texCoord"), 0);
         Out.Scale    = ScaleName ? GetFloat(*Info, ScaleName, 1.0f) : 1.0f;
 
         const FJsonValue* Transform = Find(*Info, TEXT("extensions"), TEXT("KHR_texture_transform"));
@@ -556,7 +556,7 @@ private:
             GetFloats(*Transform, TEXT("offset"), Out.Transform.Offset, 2);
             GetFloats(*Transform, TEXT("scale"), Out.Transform.Scale, 2);
             Out.Transform.Rotation = GetFloat(*Transform, TEXT("rotation"), 0.0f);
-            Out.Transform.TexCoord = static_cast<int32>(GetInteger(*Transform, TEXT("texCoord"), -1));
+            Out.Transform.TexCoord = GetInt32(*Transform, TEXT("texCoord"), -1);
         }
     }
 
@@ -866,7 +866,7 @@ private:
         {
             for (int32 Child : Document.Nodes[Node].Children)
             {
-                if (Document.Nodes[Child].Parent >= 0 || Child == Node)
+                if (Document.Nodes[Child].Parent >= 0)
                 {
                     OutError = FString::Printf(TEXT("node %d has more than one parent"), Child);
                     return false;
@@ -876,16 +876,21 @@ private:
             }
         }
 
+        // Up from each node to the first an earlier walk came through, whose ancestors it has seen; one this walk came through is its own
+        TArray<int32> Walks(Document.Nodes.Size(), -1);
         for (int32 Node = 0; Node < Document.Nodes.Size(); ++Node)
         {
-            int32 Steps = 0;
-            for (int32 Ancestor = Document.Nodes[Node].Parent; Ancestor >= 0; Ancestor = Document.Nodes[Ancestor].Parent)
+            int32 Ancestor = Node;
+            while (Ancestor >= 0 && Walks[Ancestor] < 0)
             {
-                if (++Steps > Document.Nodes.Size())
-                {
-                    OutError = FString::Printf(TEXT("node %d is its own ancestor"), Node);
-                    return false;
-                }
+                Walks[Ancestor] = Node;
+                Ancestor        = Document.Nodes[Ancestor].Parent;
+            }
+
+            if (Ancestor >= 0 && Walks[Ancestor] == Node)
+            {
+                OutError = FString::Printf(TEXT("node %d is its own ancestor"), Ancestor);
+                return false;
             }
         }
 
@@ -964,6 +969,12 @@ bool GLTF::Read(const uint8* Data, int64 Size, FGLTFDocument& OutDocument, FStri
 
             Offset += 8 + ChunkSize;
         }
+    }
+
+    if (JsonSize > INT32_MAX)
+    {
+        OutError = FString::Printf(TEXT("its JSON is %lld bytes, and at most %d are read"), JsonSize, INT32_MAX);
+        return false;
     }
 
     // UTF-8 JSON, whose byte order mark the JSON reader passes over
@@ -1049,10 +1060,17 @@ bool GLTF::LoadBuffers(FGLTFDocument& Document, const FString& Directory, FStrin
         }
 
         const FGLTFBuffer* Source = Compression.Buffer >= 0 ? &Document.Buffers[Compression.Buffer] : nullptr;
-        if (!Source || !Source->bLoaded || Compression.ByteOffset < 0 || Compression.ByteLength < 0 || Compression.ByteOffset + Compression.ByteLength > Source->Data.Size() ||
-            Compression.Count < 0 || Compression.ByteStride <= 0 || static_cast<int64>(Compression.Count) * Compression.ByteStride != View.ByteLength)
+        if (!Source || !Source->bLoaded || !IsWithin(Compression.ByteOffset, Compression.ByteLength, Source->Data.Size()) || Compression.Count < 0 || Compression.ByteStride <= 0 || static_cast<int64>(Compression.Count) * Compression.ByteStride != View.ByteLength)
         {
             OutError = FString::Printf(TEXT("buffer view %d's meshopt buffer, range, count %d or stride %d isn't one its buffers hold"), Index, Compression.Count, Compression.ByteStride);
+            return false;
+        }
+
+        // An index takes a byte at least and a triangle's three one between them, so a count the stream can't hold isn't given memory
+        const int64 MinimumSize = Compression.Mode == TEXT("TRIANGLES") ? Compression.Count / 3 : Compression.Mode == TEXT("INDICES") ? Compression.Count : View.ByteLength / MaxMeshoptRatio;
+        if (Compression.ByteLength < MinimumSize)
+        {
+            OutError = FString::Printf(TEXT("buffer view %d can't be decoded: its stream of %lld bytes can't hold %d elements of %d bytes"), Index, Compression.ByteLength, Compression.Count, Compression.ByteStride);
             return false;
         }
 
@@ -1161,7 +1179,7 @@ const uint8* GLTF::GetBufferViewData(const FGLTFDocument& Document, int32 Buffer
         return View.bDecoded ? View.Decoded.Data() : nullptr;
     }
 
-    if (!Buffer.bLoaded || View.ByteOffset + View.ByteLength > Buffer.Data.Size())
+    if (!Buffer.bLoaded || !IsWithin(View.ByteOffset, View.ByteLength, Buffer.Data.Size()))
     {
         return nullptr;
     }
@@ -1185,20 +1203,31 @@ bool GLTF::ReadFloats(const FGLTFDocument& Document, int32 AccessorIndex, int32 
         return false;
     }
 
+    const int64 NumValues = static_cast<int64>(Accessor.Count) * NumComponents;
+    if (NumValues > (Accessor.BufferView >= 0 ? INT32_MAX : MaxZeroValues))
+    {
+        OutError = FString::Printf(TEXT("accessor %d has %d elements of %d components, more than are read"), AccessorIndex, Accessor.Count, NumComponents);
+        return false;
+    }
+
     // Each element at its stride, which a view of none packs tightly; an accessor without a view is zeros
     const int64 ElementSize = GetElementSize(Accessor.Type, Accessor.ComponentType);
-    OutValues.Reset(Accessor.Count * NumComponents, 0.0f);
-    if (Accessor.BufferView >= 0)
+    if (Accessor.BufferView < 0)
+    {
+        OutValues.Reset(static_cast<int32>(NumValues), 0.0f);
+    }
+    else
     {
         const FGLTFBufferView& View   = Document.BufferViews[Accessor.BufferView];
         const uint8*           Bytes  = GetBufferViewData(Document, Accessor.BufferView);
         const int64            Stride = View.ByteStride > 0 ? View.ByteStride : ElementSize;
-        if (!Bytes || (Accessor.Count > 0 && Accessor.ByteOffset + (Accessor.Count - 1) * Stride + ElementSize > View.ByteLength))
+        if (!Bytes || (Accessor.Count > 0 && !IsWithin(Accessor.ByteOffset, (Accessor.Count - 1) * Stride + ElementSize, View.ByteLength)))
         {
             OutError = FString::Printf(TEXT("accessor %d runs past its buffer view, or the view's data isn't loaded"), AccessorIndex);
             return false;
         }
 
+        OutValues.Resize(static_cast<int32>(NumValues));
         for (int32 Element = 0; Element < Accessor.Count; ++Element)
         {
             const uint8* Source = Bytes + Accessor.ByteOffset + Element * Stride;
@@ -1216,8 +1245,8 @@ bool GLTF::ReadFloats(const FGLTFDocument& Document, int32 AccessorIndex, int32 
         const uint8*       Indices   = GetBufferViewData(Document, Sparse.IndicesBufferView);
         const uint8*       Values    = GetBufferViewData(Document, Sparse.ValuesBufferView);
         const int32        IndexSize = GetComponentSize(Sparse.IndicesComponentType);
-        if (!Indices || !Values || Sparse.IndicesByteOffset + static_cast<int64>(Sparse.Count) * IndexSize > Document.BufferViews[Sparse.IndicesBufferView].ByteLength ||
-            Sparse.ValuesByteOffset + Sparse.Count * ElementSize > Document.BufferViews[Sparse.ValuesBufferView].ByteLength)
+        if (!Indices || !Values || !IsWithin(Sparse.IndicesByteOffset, static_cast<int64>(Sparse.Count) * IndexSize, Document.BufferViews[Sparse.IndicesBufferView].ByteLength) ||
+            !IsWithin(Sparse.ValuesByteOffset, Sparse.Count * ElementSize, Document.BufferViews[Sparse.ValuesBufferView].ByteLength))
         {
             OutError = FString::Printf(TEXT("accessor %d's sparse values run past their buffer views"), AccessorIndex);
             return false;
@@ -1225,7 +1254,7 @@ bool GLTF::ReadFloats(const FGLTFDocument& Document, int32 AccessorIndex, int32 
 
         for (int32 Entry = 0; Entry < Sparse.Count; ++Entry)
         {
-            const uint32 Element = ReadIndex(Indices + Sparse.IndicesByteOffset + Entry * IndexSize, Sparse.IndicesComponentType);
+            const uint32 Element = ReadIndex(Indices + Sparse.IndicesByteOffset + static_cast<int64>(Entry) * IndexSize, Sparse.IndicesComponentType);
             if (Element >= static_cast<uint32>(Accessor.Count))
             {
                 OutError = FString::Printf(TEXT("accessor %d's sparse index %u is past its %d elements"), AccessorIndex, Element, Accessor.Count);
@@ -1258,7 +1287,7 @@ bool GLTF::ReadIndices(const FGLTFDocument& Document, int32 AccessorIndex, TArra
     const uint8*           Bytes  = GetBufferViewData(Document, Accessor.BufferView);
     const int64            Size   = GetComponentSize(Accessor.ComponentType);
     const int64            Stride = View.ByteStride > 0 ? View.ByteStride : Size;
-    if (!Bytes || (Accessor.Count > 0 && Accessor.ByteOffset + (Accessor.Count - 1) * Stride + Size > View.ByteLength))
+    if (!Bytes || (Accessor.Count > 0 && !IsWithin(Accessor.ByteOffset, (Accessor.Count - 1) * Stride + Size, View.ByteLength)))
     {
         OutError = FString::Printf(TEXT("accessor %d runs past its buffer view, or the view's data isn't loaded"), AccessorIndex);
         return false;

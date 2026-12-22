@@ -215,19 +215,48 @@ public:
         const FGLTFScene* DefaultScene = Named ? Named : Data.Scene >= 0 ? &Data.Scenes[Data.Scene] : (Data.Scenes.IsEmpty() ? nullptr : &Data.Scenes[0]);
         if (DefaultScene)
         {
+            // A node listed twice, or under another that's listed, is placed once
+            TArray<bool> Listed;
+            Listed.Reset(Data.Nodes.Size(), false);
             for (int32 Node : DefaultScene->Nodes)
             {
-                if (!ConvertNode(Node, -1, OutError))
+                Listed[Node] = true;
+            }
+
+            TArray<bool> Placed;
+            Placed.Reset(Data.Nodes.Size(), false);
+            int32 NumRepeated = 0;
+            for (int32 Node : DefaultScene->Nodes)
+            {
+                int32 Ancestor = Data.Nodes[Node].Parent;
+                while (Ancestor >= 0 && !Listed[Ancestor])
+                {
+                    Ancestor = Data.Nodes[Ancestor].Parent;
+                }
+
+                if (Placed[Node] || Ancestor >= 0)
+                {
+                    ++NumRepeated;
+                    continue;
+                }
+
+                Placed[Node] = true;
+                if (!ConvertNodes(Node, OutError))
                 {
                     return false;
                 }
+            }
+
+            if (NumRepeated > 0)
+            {
+                Scene.Warnings.Add(FString::Printf(TEXT("'%s' lists %d nodes of its scene more than once, or under another it lists, and each is placed once"), *Filename, NumRepeated));
             }
 
             // Roots another scene places, or none does, aren't in the one imported
             int32 NumOutside = 0;
             for (int32 Index = 0; Index < Data.Nodes.Size(); ++Index)
             {
-                NumOutside += Data.Nodes[Index].Parent < 0 && !DefaultScene->Nodes.Contains(Index) ? 1 : 0;
+                NumOutside += Data.Nodes[Index].Parent < 0 && !Listed[Index] ? 1 : 0;
             }
 
             if (NumOutside > 0 && !Named)
@@ -240,7 +269,7 @@ public:
         {
             for (int32 Index = 0; Index < Data.Nodes.Size(); ++Index)
             {
-                if (Data.Nodes[Index].Parent < 0 && !ConvertNode(Index, -1, OutError))
+                if (Data.Nodes[Index].Parent < 0 && !ConvertNodes(Index, OutError))
                 {
                     return false;
                 }
@@ -613,6 +642,37 @@ private:
         OutMatrix[15] = 1.0f;
     }
 
+    // A node and all under it, each before its children, which come in their order
+    bool ConvertNodes(int32 Root, FString& OutError)
+    {
+        struct FPendingNode
+        {
+            int32 SourceIndex;
+            int32 Parent;
+        };
+
+        TArray<FPendingNode> Pending;
+        Pending.Add({ Root, -1 });
+        while (!Pending.IsEmpty())
+        {
+            const FPendingNode Next      = Pending.Last();
+            const int32        NodeIndex = Scene.Nodes.Size();
+            Pending.Pop();
+            if (!ConvertNode(Next.SourceIndex, Next.Parent, OutError))
+            {
+                return false;
+            }
+
+            const TArray<int32>& Children = Data.Nodes[Next.SourceIndex].Children;
+            for (int32 Child = Children.Size() - 1; Child >= 0; --Child)
+            {
+                Pending.Add({ Children[Child], NodeIndex });
+            }
+        }
+
+        return true;
+    }
+
     bool ConvertNode(int32 SourceIndex, int32 Parent, FString& OutError)
     {
         const int32      NodeIndex = Scene.Nodes.Size();
@@ -673,20 +733,7 @@ private:
         }
 
         Scene.Nodes.Add(::Move(Node));
-        if (Source.bGpuInstancing && bIncluded && Source.Mesh >= 0 && SceneMeshes[Source.Mesh] >= 0 && !ConvertInstances(Source, NodeIndex, OutError))
-        {
-            return false;
-        }
-
-        for (int32 Child : Source.Children)
-        {
-            if (!ConvertNode(Child, NodeIndex, OutError))
-            {
-                return false;
-            }
-        }
-
-        return true;
+        return !Source.bGpuInstancing || !bIncluded || Source.Mesh < 0 || SceneMeshes[Source.Mesh] < 0 || ConvertInstances(Source, NodeIndex, OutError);
     }
 
     // EXT_mesh_gpu_instancing's instances of a node's mesh, an instancer of the node whose prototype is a child placing the mesh; each
@@ -1132,7 +1179,7 @@ bool FGLTFImporter::ImportFromFile(const FStringView& InFilename, const FModelIm
 
     for (const FGLTFBuffer& Buffer : Data.Buffers)
     {
-        const FString Companion = Buffer.Uri.IsEmpty() || Buffer.Uri.StartsWith(TEXT("data:")) ? FString() : File::NormalizePath(Directory + TEXT("/") + GLTF::DecodeUri(Buffer.Uri));
+        const FString Companion = Buffer.Uri.IsEmpty() || Buffer.Uri.StartsWith(TEXT("data:")) ? FString() : File::NormalizePath(File::CombinePath(Directory, GLTF::DecodeUri(Buffer.Uri)));
         if (!Companion.IsEmpty() && !Companion.Equals(Filename, EStringCaseType::NoCase))
         {
             OutScene.CompanionFiles.AddUnique(Companion);

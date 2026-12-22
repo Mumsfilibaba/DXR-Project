@@ -28,12 +28,17 @@ static bool OBJRefusesWith(const char* Text, const CHAR_T* Expected)
     return !ReadOBJ(Text, Model, Error) && Error.Contains(Expected);
 }
 
-static bool MTLRefusesWith(const char* Text, const CHAR_T* Expected)
+// Whether a statement of a material is left out with this warning, and the statement after it and the next material are read
+static bool MTLLeavesOut(const char* Statement, const CHAR_T* Expected)
 {
+    const FString        Text = FString(TEXT("newmtl a\n")) + FString(Statement) + FString(TEXT("\nPr 0.25\nnewmtl b\nPm 0.5\n"));
     TArray<FOBJMaterial> Materials;
     TArray<FString>      Warnings;
     FString              Error;
-    return !OBJ::ReadMaterials(Text, static_cast<int64>(std::strlen(Text)), Materials, Warnings, Error) && Error.Contains(Expected);
+    const auto           Converted = StringCast<ANSICHAR>(*Text, Text.Length());
+    const bool           bRead     = OBJ::ReadMaterials(Converted.Get(), Converted.Length(), Materials, Warnings, Error);
+    return bRead && Warnings.Size() == 1 && Warnings[0].StartsWith(TEXT("line 2: ")) && Warnings[0].EndsWith(TEXT(", so it's left out")) && Warnings[0].Contains(Expected) &&
+           Materials.Size() == 2 && Materials[0].Roughness.GetValueOrDefault(0.0) == 0.25 && Materials[1].Metallic.GetValueOrDefault(0.0) == 0.5;
 }
 
 static bool HasOBJWarning(const TArray<FString>& Warnings, const CHAR_T* Text)
@@ -158,6 +163,13 @@ bool OBJ_Test()
         TEST_EXPECT(OBJRefusesWith("v 0 0 0\nf 1//3 1 1\n", TEXT("normal 3, past the file's 0")));
         TEST_EXPECT(OBJRefusesWith("v 0 0 0\nf 1/1/1/1 1 1\n", TEXT("'1/1/1/1' isn't a corner")));
         TEST_EXPECT(OBJRefusesWith("v 0 0 0\nf a 1 1\n", TEXT("'a' isn't a corner")));
+        TEST_EXPECT(OBJRefusesWith("v 0 0 0\nf 1//0 1 1\n", TEXT("'1//0' isn't a corner")) && OBJRefusesWith("v 0 0 0\nf /1 1 1\n", TEXT("'/1' isn't a corner")));
+
+        // An empty part is none, and fo is a face by its old name
+        FOBJModel Empty;
+        TEST_EXPECT(ReadOBJ("v 0 0 0\nvt 0 0\nvn 0 0 1\nf 1/ 1// 1/1/\nfo 1//1 1/1/1 1\n", Empty, Error) && Empty.Faces.Size() == 2 && Empty.Corners.Size() == 6 && Empty.Warnings.IsEmpty());
+        TEST_EXPECT(Empty.Corners.Size() == 6 && IsCorner(Empty.Corners[0], 0, -1, -1) && IsCorner(Empty.Corners[1], 0, -1, -1) && IsCorner(Empty.Corners[2], 0, 0, -1));
+        TEST_EXPECT(Empty.Corners.Size() == 6 && IsCorner(Empty.Corners[3], 0, -1, 0) && IsCorner(Empty.Corners[4], 0, 0, 0) && IsCorner(Empty.Corners[5], 0, -1, -1));
     }
 
     TEST_SECTION(TEXT("Each o or g starts a shape, faces before either form one of no name, and the material and smoothing group in force go with each face"));
@@ -192,6 +204,54 @@ bool OBJ_Test()
         TEST_EXPECT(OBJRefusesWith("v 0 0 \\\n0\nv 1\n", TEXT("line 3:")));
     }
 
+    TEST_SECTION(TEXT("A name is the rest of its statement with any # in it, as 3ds Max's materials have, and what's before a # after a space is what it may mean instead"));
+    {
+        FOBJModel Model;
+        FString   Error;
+        TEST_EXPECT(ReadOBJ("mtllib a #1.mtl  \nv 0 0 0 #1\no Box #1 # first \ns 2 # two\nusemtl Material #1\nf 1 1 1 #4\ng #Four\nusemtl Material #2\nf 1 1 1\nusemtl Material #1\nf 1 1 1\n", Model, Error));
+        TEST_EXPECT(Model.MaterialNames.Size() == 2 && Model.MaterialNames[0] == TEXT("Material #1") && Model.MaterialNames[1] == TEXT("Material #2"));
+        TEST_EXPECT(Model.Faces.Size() == 3 && Model.Faces[0].Material == 0 && Model.Faces[1].Material == 1 && Model.Faces[2].Material == 0 && Model.Corners.Size() == 9);
+        TEST_EXPECT(Model.Shapes.Size() == 2 && Model.Shapes[0].Name == TEXT("Box #1 # first") && Model.Shapes[1].Name == TEXT("#Four") && Model.Faces.Size() == 3 && Model.Faces[0].SmoothingGroup == 2);
+        TEST_EXPECT(Model.MaterialLibraries.Size() == 1 && Model.MaterialLibraries[0] == TEXT("a #1.mtl") && Model.Positions.Size() == 3 && Model.Weights.IsEmpty());
+
+        TArray<FOBJMaterial> Materials;
+        TArray<FString>      Warnings;
+        TEST_EXPECT(ReadMTL("  # made by hand\nnewmtl Material #1\nKd 0.5 # grey\nmap_Kd -s 2 2 wood #2.png\nnewmtl Material #2\nPr 0.5 #1\n", Materials, Warnings) && Warnings.IsEmpty());
+        TEST_EXPECT(Materials.Size() == 2 && Materials[0].Name == TEXT("Material #1") && Materials[1].Name == TEXT("Material #2") && Materials[1].Roughness.GetValueOrDefault(0.0) == 0.5);
+        TEST_EXPECT(Materials.Size() == 2 && Materials[0].Diffuse.HasValue() && Materials[0].Diffuse.GetValue().Blue == 0.5 && Materials[0].Maps.Size() == 1 && Materials[0].Maps[0].Map.Path == TEXT("wood #2.png"));
+
+        TEST_EXPECT(OBJ::CutComment(TEXT("Wood  # the door # left")) == TEXT("Wood") && OBJ::CutComment(TEXT("Wood\t#1")) == TEXT("Wood") && OBJ::CutComment(TEXT("Wood#1")) == TEXT("Wood#1"));
+        TEST_EXPECT(OBJ::CutComment(TEXT("#Four")) == TEXT("#Four") && OBJ::CutComment(FString()).IsEmpty());
+    }
+
+    TEST_SECTION(TEXT("A file none of whose statements are known is refused, quickly and with a few of them named; one that has any is read, the rest counted"));
+    {
+        FAnsiString Words;
+        for (int32 Index = 0; Index < 100000; ++Index)
+        {
+            const FString Word      = FString::Printf(TEXT("word%d 1\n"), Index);
+            const auto    Converted = StringCast<ANSICHAR>(*Word, Word.Length());
+            Words.Append(Converted.Get(), static_cast<int32>(Converted.Length()));
+        }
+
+        FOBJModel Model;
+        FString   Error;
+        TEST_EXPECT(!OBJ::Read(*Words, Words.Length(), Model, Error));
+        TEST_EXPECT(Error == TEXT("none of its 100000 statements are OBJ's, but word0, word1, word2, word3, word4, word5, word6, word7, word8, word9, word10, word11, word12, word13, word14, word15 and 99984 others"));
+
+        TArray<FOBJMaterial> Materials;
+        TArray<FString>      Warnings;
+        TEST_EXPECT(!OBJ::ReadMaterials(*Words, Words.Length(), Materials, Warnings, Error) && Error.Contains(TEXT("none of its 100000 statements is the newmtl")));
+
+        const FAnsiString Known = Words + FAnsiString("v 0 0 0\n");
+        TEST_EXPECT(OBJ::Read(*Known, Known.Length(), Model, Error) && Model.Positions.Size() == 3 && Model.Warnings.Size() == 1 && Model.Warnings[0].EndsWith(TEXT("word15 and 99984 others")));
+        const FAnsiString Named = FAnsiString("newmtl a\n") + Words;
+        TEST_EXPECT(OBJ::ReadMaterials(*Named, Named.Length(), Materials, Warnings, Error) && Materials.Size() == 1 && Warnings.Size() == 1 && Warnings[0].EndsWith(TEXT("word15 and 99984 others")));
+
+        // Nothing but comments is an empty file, not a wrong one
+        TEST_EXPECT(ReadOBJ("# nothing\n\n", Model, Error) && Model.Positions.IsEmpty() && ReadMTL("# nothing\n", Materials, Warnings) && Materials.IsEmpty());
+    }
+
     TEST_SECTION(TEXT("An MTL file's colours, scalars and the PBR extension, a single number being grey, XYZ converted, and d -halo"));
     {
         TArray<FOBJMaterial> Materials;
@@ -217,8 +277,29 @@ bool OBJ_Test()
         TEST_EXPECT(HasOBJWarning(Warnings, TEXT("1 statements come before the first newmtl")) && HasOBJWarning(Warnings, TEXT("statements that aren't MTL's are left out: foo")));
         TEST_EXPECT(HasOBJWarning(Warnings, TEXT("'Kd spectral' gives a colour by a spectral curve")));
 
-        TEST_EXPECT(MTLRefusesWith("newmtl a\nKd 1 2\n", TEXT("line 2: 'Kd' needs one or three numbers")));
-        TEST_EXPECT(MTLRefusesWith("newmtl a\nNs\n", TEXT("'Ns' needs a number")));
+        TEST_EXPECT(ReadMTL("newmtl a\nKt 0.1 0.2 0.3\nillum -1.5\n", Materials, Warnings) && Materials.Size() == 1 && Materials[0].TransmissionFilter.HasValue() && Materials[0].TransmissionFilter.GetValue().Green == 0.2);
+        TEST_EXPECT(Materials.Size() == 1 && Materials[0].Illumination.GetValueOrDefault(0) == -1);
+    }
+
+    TEST_SECTION(TEXT("A material's statement that can't be read is left out with a warning, and the rest of the library kept"));
+    {
+        TEST_EXPECT(MTLLeavesOut("Kd 1 2", TEXT("'Kd' needs one or three numbers")) && MTLLeavesOut("Ns", TEXT("'Ns' needs a number")));
+        TEST_EXPECT(MTLLeavesOut("map_Kd -clamp on", TEXT("'map_Kd' names no file")) && MTLLeavesOut("illum 1e20", TEXT("'illum' has no model 1e+20")));
+        TEST_EXPECT(MTLLeavesOut("illum nan", TEXT("'illum' has no model")) && MTLLeavesOut("illum -2147483649", TEXT("'illum' has no model")));
+        TEST_EXPECT(MTLLeavesOut("map_Kd -texres 1e20 a.png", TEXT("'map_Kd' has a -texres of 1e+20")));
+
+        // The first of many are named, the rest counted
+        FAnsiString Many("newmtl a\n");
+        for (int32 Index = 0; Index < 20; ++Index)
+        {
+            Many.Append("Ns\n");
+        }
+
+        TArray<FOBJMaterial> Materials;
+        TArray<FString>      Warnings;
+        FString              Error;
+        TEST_EXPECT(OBJ::ReadMaterials(*Many, Many.Length(), Materials, Warnings, Error) && Materials.Size() == 1 && Warnings.Size() == 17);
+        TEST_EXPECT(Warnings.Size() == 17 && Warnings[15].StartsWith(TEXT("line 17: ")) && Warnings[16] == TEXT("4 more statements can't be read, so they're left out"));
     }
 
     TEST_SECTION(TEXT("Every map statement with every option, its file the rest of the statement with its spaces, and map_bump, map_disp, map_decal and map_refl named without map_"));
@@ -247,8 +328,6 @@ bool OBJ_Test()
                     Material.Maps[5].Map.ColorSpace == TEXT("linear"));
         TEST_EXPECT(Material.FindMap(TEXT("norm")) && Material.FindMap(TEXT("map_pr")) && Material.FindMap(TEXT("decal")) && Material.FindMap(TEXT("decal"))->Offset[1] == 0.5);
         TEST_EXPECT(Material.FindMap(TEXT("map_d")) && Material.FindMap(TEXT("map_d"))->Path == TEXT("-file.png"));
-
-        TEST_EXPECT(MTLRefusesWith("newmtl a\nmap_Kd -clamp on\n", TEXT("'map_Kd' names no file")));
     }
 
     TEST_SECTION(TEXT("A file read in pieces of a few bytes reads as it does whole, its lines, line breaks and continuations split across them"));
@@ -271,6 +350,30 @@ bool OBJ_Test()
             TEST_EXPECT(Pieces.Shapes.Size() == 1 && Pieces.Shapes[0].Name == TEXT("first second") && Pieces.MaterialNames.Size() == 1 && Pieces.MaterialNames[0] == TEXT("last"));
         }
 
+        // Old Macs' files have no line feed to cut at
+        FString Returns(Text);
+        const auto Converted = StringCast<ANSICHAR>(*Returns, Returns.Length());
+        FAnsiString Mac;
+        for (int32 Index = 0; Index < static_cast<int32>(Converted.Length()); ++Index)
+        {
+            const ANSICHAR Character = Converted.Get()[Index];
+            if (Character != '\r')
+            {
+                Mac.Append(Character == '\n' ? '\r' : Character);
+            }
+        }
+
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Path);
+            TEST_EXPECT(Handle && Handle->Write(reinterpret_cast<const uint8*>(*Mac), static_cast<uint32>(Mac.Length())) == Mac.Length());
+        }
+
+        for (uint64 ChunkSize : { uint64(1), uint64(7), uint64(1000) })
+        {
+            FOBJModel Pieces;
+            TEST_EXPECT(OBJ::ReadFile(Path, Pieces, Error, ChunkSize) && IsSameModel(Pieces, Whole));
+        }
+
         // An error's line counts every line before it, across pieces
         {
             TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Path);
@@ -291,6 +394,8 @@ bool OBJ_Test()
         TEST_EXPECT(Files.Size() == 3 && Files[0] == TEXT("a.mtl") && Files[1] == TEXT("b.mtl") && Files[2] == TEXT("c d.mtl"));
         OBJ::SplitLibraries(TEXT("dir\\file.mtl"), Files);
         TEST_EXPECT(Files.Size() == 1 && Files[0] == TEXT("dir\\file.mtl"));
+        OBJ::SplitLibraries(TEXT("a#1.mtl b.mtl # two of them"), Files);
+        TEST_EXPECT(Files.Size() == 2 && Files[0] == TEXT("a#1.mtl") && Files[1] == TEXT("b.mtl"));
     }
 
     TEST_SECTION(TEXT("A model is written as its statements, and reads back as it was"));

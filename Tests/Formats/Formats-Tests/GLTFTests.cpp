@@ -246,7 +246,7 @@ bool GLTF_Test()
         FString       Error;
         TEST_EXPECT(ReadText(SceneJson, Document, Error));
         TEST_EXPECT(Document.Buffers.Size() == 2 && Document.Buffers[0].bLoaded && Document.Buffers[0].Data.Size() == 4 && Document.Buffers[0].Data[3] == 3 && !Document.Buffers[1].bLoaded);
-        TEST_EXPECT(Document.UnknownExtensions.Size() == 1 && Document.UnknownExtensions[0] == TEXT("VENDOR_unknown") && Document.ExtensionsRequired.Size() == 1);
+        TEST_EXPECT(Document.ExtensionsUsed.Size() == 11 && Document.ExtensionsUsed[5] == TEXT("VENDOR_unknown") && Document.ExtensionsRequired.Size() == 1);
         TEST_EXPECT(Document.Variants.Size() == 2 && Document.Variants[1] == TEXT("Blue") && Document.Scene == 1 && Document.Scenes.Size() == 2 && Document.Scenes[0].Nodes.Size() == 1);
         TEST_EXPECT(Document.Extras.IsObject() && Document.Extras.Find(TEXT("note")) != nullptr);
 
@@ -352,6 +352,100 @@ bool GLTF_Test()
         FGLTFDocument         Document;
         FString               Error;
         TEST_EXPECT(!GLTF::Read(Version3.Data(), Version3.Size(), Document, Error) && Error.Contains(TEXT("its binary header says version 3")));
+    }
+
+    TEST_SECTION(TEXT("Counts, offsets and strides that wrap or run past what there is are refused before anything is read, written or given memory for them"));
+    {
+        TEST_EXPECT(GLTFRefusesWith(R"({ "asset": { "version": "2.0" }, "buffers": [ { "byteLength": 4, "uri": "a.bin" } ], "bufferViews": [ { "buffer": 0, "byteOffset": 9223372036854775800, "byteLength": 100 } ] })",
+                                    TEXT("isn't one its buffer holds")));
+        TEST_EXPECT(GLTFRefusesWith(R"({ "asset": { "version": "2.0" }, "buffers": [ { "byteLength": 4, "uri": "a.bin" } ], "bufferViews": [ { "buffer": 0, "byteOffset": -4, "byteLength": 4 } ] })",
+                                    TEXT("isn't one its buffer holds")));
+        TEST_EXPECT(GLTFRefusesWith(R"({ "asset": { "version": "2.0" }, "accessors": [ { "componentType": 5126, "count": 4294967299, "type": "SCALAR" } ] })", TEXT("its count is 4294967299")));
+        TEST_EXPECT(GLTFRefusesWith(R"({ "asset": { "version": "2.0" }, "samplers": [ { "wrapS": -9223372036854775807 } ] })", TEXT("its wrapS is -9223372036854775807")));
+        TEST_EXPECT(GLTFRefusesWith(R"({ "asset": { "version": "2.0" }, "nodes": [ { "children": [0] } ] })", TEXT("node 0 is its own ancestor")));
+        TEST_EXPECT(GLTFRefusesWith(R"({ "asset": { "version": "2.0" }, "nodes": [ {}, { "children": [2] }, { "children": [3] }, { "children": [1] } ] })", TEXT("node 1 is its own ancestor")));
+
+        // One buffer of a uint32 1, three floats and a byte of 200, with an accessor, sparse or not, of views over it
+        const auto Reads = [](const char* Accessor, bool bIndices, TArray<float>& OutValues, FString& OutError)
+        {
+            FAnsiString Json = R"({ "asset": { "version": "2.0" }, "buffers": [ { "byteLength": 20, "uri": "data:application/octet-stream;base64,AQAAAAAAgD8AAABAAABAQMgAAAA=" } ],
+                "bufferViews": [ { "buffer": 0, "byteLength": 4 }, { "buffer": 0, "byteOffset": 4, "byteLength": 12 }, { "buffer": 0, "byteOffset": 16, "byteLength": 1 } ], "accessors": [ )";
+            Json += Accessor;
+            Json += " ] }";
+            OutError = FString();
+            FGLTFDocument  Document;
+            TArray<uint32> Indices;
+            return ReadText(*Json, Document, OutError) && (bIndices ? GLTF::ReadIndices(Document, 0, Indices, OutError) : GLTF::ReadFloats(Document, 0, 3, OutValues, OutError));
+        };
+
+        TArray<float> Values;
+        FString       Error;
+        TEST_EXPECT(Reads(R"({ "componentType": 5126, "type": "VEC3", "count": 2, "sparse": { "count": 1, "indices": { "bufferView": 0, "componentType": 5125 }, "values": { "bufferView": 1 } } })", false, Values, Error) &&
+                    Values.Size() == 6 && Values[2] == 0.0f && Values[3] == 1.0f && Values[5] == 3.0f);
+
+        // 1,431,655,766 elements of three components wrap to two values, and 800,000,000 to fewer than none
+        for (const char* Count : { "1431655766", "800000000", "100000000" })
+        {
+            const FAnsiString Sparse = FAnsiString(R"({ "componentType": 5126, "type": "VEC3", "count": )") + Count + R"(, "sparse": { "count": 1, "indices": { "bufferView": 0, "componentType": 5125 }, "values": { "bufferView": 1 } } })";
+            TEST_EXPECT(!Reads(*Sparse, false, Values, Error) && Error.Contains(TEXT("of 3 components, more than are read")));
+        }
+
+        TEST_EXPECT(!Reads(R"({ "bufferView": 1, "componentType": 5126, "type": "VEC3", "count": 1431655766 })", false, Values, Error) && Error.Contains(TEXT("of 3 components, more than are read")));
+        TEST_EXPECT(!Reads(R"({ "bufferView": 1, "byteOffset": 9223372036854775800, "componentType": 5126, "type": "VEC3", "count": 1 })", false, Values, Error) && Error.Contains(TEXT("accessor 0 runs past its buffer view")));
+        TEST_EXPECT(!Reads(R"({ "bufferView": 0, "byteOffset": 9223372036854775800, "componentType": 5125, "type": "SCALAR", "count": 3 })", true, Values, Error) && Error.Contains(TEXT("accessor 0 runs past its buffer view")));
+        TEST_EXPECT(!Reads(R"({ "bufferView": 0, "componentType": 5125, "type": "SCALAR", "count": 2 })", true, Values, Error) && Error.Contains(TEXT("accessor 0 runs past its buffer view")));
+        for (const char* Sparse : { R"("indices": { "bufferView": 0, "byteOffset": -1000000, "componentType": 5125 }, "values": { "bufferView": 1 })", R"("indices": { "bufferView": 0, "componentType": 5125 }, "values": { "bufferView": 1, "byteOffset": -4 })" })
+        {
+            const FAnsiString Accessor = FAnsiString(R"({ "componentType": 5126, "type": "VEC3", "count": 3, "sparse": { "count": 1, )") + Sparse + " } }";
+            TEST_EXPECT(!Reads(*Accessor, false, Values, Error) && Error.Contains(TEXT("sparse indices or values aren't in buffer views")));
+        }
+
+        for (const char* Sparse : { R"("indices": { "bufferView": 0, "byteOffset": 9223372036854775804, "componentType": 5125 }, "values": { "bufferView": 1 })", R"("indices": { "bufferView": 0, "byteOffset": 1, "componentType": 5125 }, "values": { "bufferView": 1 })",
+                                    R"("indices": { "bufferView": 0, "componentType": 5125 }, "values": { "bufferView": 1, "byteOffset": 9223372036854775796 })", R"("indices": { "bufferView": 0, "componentType": 5125 }, "values": { "bufferView": 0 })" })
+        {
+            const FAnsiString Accessor = FAnsiString(R"({ "componentType": 5126, "type": "VEC3", "count": 3, "sparse": { "count": 1, )") + Sparse + " } }";
+            TEST_EXPECT(!Reads(*Accessor, false, Values, Error) && Error.Contains(TEXT("accessor 0's sparse values run past their buffer views")));
+        }
+
+        TEST_EXPECT(!Reads(R"({ "componentType": 5126, "type": "VEC3", "count": 3, "sparse": { "count": 1, "indices": { "bufferView": 2, "componentType": 5121 }, "values": { "bufferView": 1 } } })", false, Values, Error) &&
+                    Error.Contains(TEXT("accessor 0's sparse index 200 is past its 3 elements")));
+
+        // Compressed views of 512 GB, 17 GB and 1 GB in all from a stream of 32 bytes, and ranges and strides their buffers don't have
+        const auto Decodes = [](const char* Size, const char* Compression, FString& OutError)
+        {
+            const FAnsiString Json = FAnsiString(R"({ "asset": { "version": "2.0" }, "buffers": [ { "byteLength": 32, "uri": "data:application/octet-stream;base64,oAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }, { "byteLength": )") + Size +
+                R"(, "extensions": { "EXT_meshopt_compression": { "fallback": true } } } ], "bufferViews": [ { "buffer": 1, "byteLength": )" + Size + R"(, "extensions": { "EXT_meshopt_compression": { "buffer": 0, )" + Compression + " } } } ] }";
+            FGLTFDocument Document;
+            OutError = FString();
+            return ReadText(*Json, Document, OutError) && GLTF::LoadBuffers(Document, FString(TEXT(".")), OutError);
+        };
+
+        TEST_EXPECT(!Decodes("549755748352", R"("byteLength": 32, "byteStride": 256, "count": 2147483392, "mode": "ATTRIBUTES")", Error) && Error.Contains(TEXT("its stream of 32 bytes can't hold 2147483392 elements of 256 bytes")));
+        TEST_EXPECT(!Decodes("17179869184", R"("byteLength": 32, "byteStride": 256, "count": 67108864, "mode": "ATTRIBUTES")", Error) && Error.Contains(TEXT("its stream of 32 bytes can't hold")));
+        TEST_EXPECT(!Decodes("1200", R"("byteLength": 32, "byteStride": 4, "count": 300, "mode": "TRIANGLES")", Error) && Error.Contains(TEXT("its stream of 32 bytes can't hold 300 elements of 4 bytes")));
+        TEST_EXPECT(!Decodes("132", R"("byteLength": 32, "byteStride": 4, "count": 33, "mode": "INDICES")", Error) && Error.Contains(TEXT("its stream of 32 bytes can't hold 33 elements of 4 bytes")));
+        TEST_EXPECT(!Decodes("16", R"("byteOffset": 9223372036854775800, "byteLength": 32, "byteStride": 4, "count": 4, "mode": "ATTRIBUTES")", Error) && Error.Contains(TEXT("isn't one its buffers hold")));
+        TEST_EXPECT(!Decodes("16", R"("byteOffset": 1, "byteLength": 32, "byteStride": 4, "count": 4, "mode": "ATTRIBUTES")", Error) && Error.Contains(TEXT("isn't one its buffers hold")));
+        TEST_EXPECT(!Decodes("16", R"("byteLength": 32, "byteStride": 4, "count": 5, "mode": "ATTRIBUTES")", Error) && Error.Contains(TEXT("isn't one its buffers hold")));
+        TEST_EXPECT(!Decodes("16", R"("byteLength": 32, "byteStride": 4, "count": 4, "mode": "POINTS")", Error) && Error.Contains(TEXT("mode POINTS with filter")));
+
+    }
+
+    TEST_SECTION(TEXT("A chain of 200,000 nodes has its parents checked in one pass"));
+    {
+        static constexpr int32 NUM_NODES = 200000;
+        FString Text = TEXT("{ \"asset\": { \"version\": \"2.0\" }, \"nodes\": [ {}");
+        Text.Reserve(NUM_NODES * 26);
+        for (int32 Index = 1; Index < NUM_NODES; ++Index)
+        {
+            Text += FString::Printf(TEXT(", { \"children\": [%d] }"), Index - 1);
+        }
+
+        Text += TEXT(" ] }");
+        const TStringConversion<ANSICHAR, CHAR_T> Json = StringCast<ANSICHAR>(Text);
+        FGLTFDocument Document;
+        FString       Error;
+        TEST_EXPECT(ReadText(Json.Get(), Document, Error) && Document.Nodes.Size() == NUM_NODES && Document.Nodes[0].Parent == 1 && Document.Nodes[NUM_NODES - 1].Parent == -1);
     }
 
     TEST_SECTION(TEXT("Every meshopt view of Blender's EXT and KHR exports, of each mode and filter, decodes as Blender's own importer decodes it"));

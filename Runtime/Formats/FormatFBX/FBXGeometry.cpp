@@ -34,7 +34,7 @@ static constexpr FFBXElementLayout ElementLayouts[] =
 };
 
 // The nodes of a layer element that describe it rather than hold its values
-static const CHAR_T* const ElementMetaNodes[] = { TEXT("Version"), TEXT("Name"), TEXT("MappingInformationType"), TEXT("ReferenceInformationType"), TEXT("BlendMode"), TEXT("TextureAlpha") };
+static constexpr const CHAR_T* ElementMetaNodes[] = { TEXT("Version"), TEXT("Name"), TEXT("MappingInformationType"), TEXT("ReferenceInformationType"), TEXT("BlendMode"), TEXT("TextureAlpha") };
 
 static EFBXMapping ParseMapping(const FString& Text)
 {
@@ -98,6 +98,65 @@ static int32 FindPolygon(const FFBXMesh& Mesh, int32 PolygonVertex)
     }
 
     return Low;
+}
+
+bool FFBXScene::ResolveElement(const FFBXMesh& Mesh, const FFBXLayerElement& Element, EFBXMapping Target, TArray<double>& OutValues, FString& OutError)
+{
+    OutValues.Clear();
+    const int32 NumItems  = CountItems(Mesh, Target);
+    const int32 NumValues = Element.Values.Size() / Element.NumComponents;
+    const bool  bReaches  = Element.Mapping == Target || Element.Mapping == EFBXMapping::AllSame ||
+                            (Target == EFBXMapping::ByPolygonVertex && (Element.Mapping == EFBXMapping::ByControlPoint || Element.Mapping == EFBXMapping::ByPolygon));
+    if (!bReaches)
+    {
+        OutError = FString::Printf(TEXT("a %s given by %s can't give values by %s"), *Element.Type, GetMappingName(Element.Mapping), GetMappingName(Target));
+        return false;
+    }
+
+    // The element's own item for each target item, then its value through the indices for IndexToDirect; an index of -1 gives zeros
+    const int32 NumSource = CountItems(Mesh, Element.Mapping);
+    OutValues.Reset(NumItems * Element.NumComponents, 0.0);
+    for (int32 Item = 0; Item < NumItems; ++Item)
+    {
+        int32 Source = Item;
+        if (Element.Mapping == EFBXMapping::AllSame)
+        {
+            Source = 0;
+        }
+        else if (Element.Mapping == EFBXMapping::ByControlPoint && Target == EFBXMapping::ByPolygonVertex)
+        {
+            Source = Mesh.PolygonVertices[Item];
+        }
+        else if (Element.Mapping == EFBXMapping::ByPolygon && Target == EFBXMapping::ByPolygonVertex)
+        {
+            Source = FindPolygon(Mesh, Item);
+        }
+
+        const bool bIndexed = Element.Reference == EFBXReference::IndexToDirect;
+        if (bIndexed ? Source >= Element.Indices.Size() : Source >= NumValues)
+        {
+            OutError = FString::Printf(TEXT("a %s by %s has %d %s for %d items"), *Element.Type, GetMappingName(Element.Mapping), bIndexed ? Element.Indices.Size() : NumValues,
+                                       bIndexed ? TEXT("indices") : TEXT("values"), NumSource);
+            return false;
+        }
+
+        const int32 Value = bIndexed ? Element.Indices[Source] : Source;
+        for (int32 Component = 0; Component < Element.NumComponents && Value >= 0; ++Component)
+        {
+            OutValues[Item * Element.NumComponents + Component] = Element.Values[Value * Element.NumComponents + Component];
+        }
+    }
+
+    return true;
+}
+
+void FFBXScene::GetEdgePoints(const FFBXMesh& Mesh, int32 Edge, int32& OutFirst, int32& OutSecond)
+{
+    const int32 Vertex  = Mesh.Edges[Edge];
+    const int32 Polygon = FindPolygon(Mesh, Vertex);
+    const int32 Next    = Vertex + 1 < Mesh.PolygonStarts[Polygon + 1] ? Vertex + 1 : Mesh.PolygonStarts[Polygon];
+    OutFirst  = Mesh.PolygonVertices[Vertex];
+    OutSecond = Mesh.PolygonVertices[Next];
 }
 
 bool FFBXScene::ReadDoubles(int32 Node, const CHAR_T* Name, TArray<double>& OutValues) const
@@ -267,18 +326,26 @@ bool FFBXScene::ReadMesh(int32 Geometry, FFBXMesh& OutMesh, FString& OutError, c
         }
 
         const int32 NumValues = Element.Values.Size() / Element.NumComponents;
-        if (Element.Values.Size() % Element.NumComponents != 0 || (!Element.Weights.IsEmpty() && Element.Weights.Size() != NumValues))
+        if (Element.Values.Size() % Element.NumComponents != 0)
         {
-            OutError = FString::Printf(TEXT("the mesh '%s' has a %s whose %d numbers aren't values of %d"), *Object.Name, *Element.Type, Element.Values.Size(), Element.NumComponents);
-            return false;
+            OutMesh.UnreadElements.Add(FString::Printf(TEXT("a %s whose %d numbers aren't values of %d"), *Element.Type, Element.Values.Size(), Element.NumComponents));
+            OutMesh.Elements.Pop();
+            continue;
+        }
+
+        if (!Element.Weights.IsEmpty() && Element.Weights.Size() != NumValues)
+        {
+            OutMesh.UnreadElements.Add(FString::Printf(TEXT("the weights of a %s, %d for its %d values"), *Element.Type, Element.Weights.Size(), NumValues));
+            Element.Weights.Clear();
         }
 
         for (int32 Index = 0; Index < Element.Indices.Size(); ++Index)
         {
             if (Element.Indices[Index] < -1 || Element.Indices[Index] >= NumValues)
             {
-                OutError = FString::Printf(TEXT("the mesh '%s' has a %s whose index %d is %d, past its %d values"), *Object.Name, *Element.Type, Index, Element.Indices[Index], NumValues);
-                return false;
+                OutMesh.UnreadElements.Add(FString::Printf(TEXT("a %s whose index %d is %d, past its %d values"), *Element.Type, Index, Element.Indices[Index], NumValues));
+                OutMesh.Elements.Pop();
+                break;
             }
         }
     }
@@ -299,71 +366,21 @@ bool FFBXScene::ReadMesh(int32 Geometry, FFBXMesh& OutMesh, FString& OutError, c
     {
         if (OutMesh.Edges[Index] < 0 || OutMesh.Edges[Index] >= OutMesh.PolygonVertices.Size())
         {
-            OutError = FString::Printf(TEXT("the mesh '%s' has edge %d at polygon vertex %d, past its %d polygon vertices"), *Object.Name, Index, OutMesh.Edges[Index], OutMesh.PolygonVertices.Size());
-            return false;
+            OutMesh.UnreadElements.Add(FString::Printf(TEXT("edge %d at polygon vertex %d, past its %d"), Index, OutMesh.Edges[Index], OutMesh.PolygonVertices.Size()));
+            OutMesh.Edges.Clear();
+        }
+    }
+
+    // What's given by edge goes with the edges
+    for (int32 Index = OutMesh.Elements.Size() - 1; Index >= 0 && bEdges && OutMesh.Edges.IsEmpty(); --Index)
+    {
+        if (OutMesh.Elements[Index].Mapping == EFBXMapping::ByEdge)
+        {
+            OutMesh.Elements.RemoveAt(Index);
         }
     }
 
     return true;
-}
-
-bool FFBXScene::ResolveElement(const FFBXMesh& Mesh, const FFBXLayerElement& Element, EFBXMapping Target, TArray<double>& OutValues, FString& OutError)
-{
-    OutValues.Clear();
-    const int32 NumItems  = CountItems(Mesh, Target);
-    const int32 NumValues = Element.Values.Size() / Element.NumComponents;
-    const bool  bReaches  = Element.Mapping == Target || Element.Mapping == EFBXMapping::AllSame ||
-                            (Target == EFBXMapping::ByPolygonVertex && (Element.Mapping == EFBXMapping::ByControlPoint || Element.Mapping == EFBXMapping::ByPolygon));
-    if (!bReaches)
-    {
-        OutError = FString::Printf(TEXT("a %s given by %s can't give values by %s"), *Element.Type, GetMappingName(Element.Mapping), GetMappingName(Target));
-        return false;
-    }
-
-    // The element's own item for each target item, then its value through the indices for IndexToDirect; an index of -1 gives zeros
-    const int32 NumSource = CountItems(Mesh, Element.Mapping);
-    OutValues.Reset(NumItems * Element.NumComponents, 0.0);
-    for (int32 Item = 0; Item < NumItems; ++Item)
-    {
-        int32 Source = Item;
-        if (Element.Mapping == EFBXMapping::AllSame)
-        {
-            Source = 0;
-        }
-        else if (Element.Mapping == EFBXMapping::ByControlPoint && Target == EFBXMapping::ByPolygonVertex)
-        {
-            Source = Mesh.PolygonVertices[Item];
-        }
-        else if (Element.Mapping == EFBXMapping::ByPolygon && Target == EFBXMapping::ByPolygonVertex)
-        {
-            Source = FindPolygon(Mesh, Item);
-        }
-
-        const bool bIndexed = Element.Reference == EFBXReference::IndexToDirect;
-        if (bIndexed ? Source >= Element.Indices.Size() : Source >= NumValues)
-        {
-            OutError = FString::Printf(TEXT("a %s by %s has %d %s for %d items"), *Element.Type, GetMappingName(Element.Mapping), bIndexed ? Element.Indices.Size() : NumValues,
-                                       bIndexed ? TEXT("indices") : TEXT("values"), NumSource);
-            return false;
-        }
-
-        const int32 Value = bIndexed ? Element.Indices[Source] : Source;
-        for (int32 Component = 0; Component < Element.NumComponents && Value >= 0; ++Component)
-        {
-            OutValues[Item * Element.NumComponents + Component] = Element.Values[Value * Element.NumComponents + Component];
-        }
-    }
-
-    return true;
-}
-
-void FFBXScene::GetEdgePoints(const FFBXMesh& Mesh, int32 Edge, int32& OutFirst, int32& OutSecond)
-{
-    const int32 Vertex  = Mesh.Edges[Edge];
-    const int32 Polygon = FindPolygon(Mesh, Vertex);
-    const int32 Next    = Vertex + 1 < Mesh.PolygonStarts[Polygon + 1] ? Vertex + 1 : Mesh.PolygonStarts[Polygon];
-    OutFirst  = Mesh.PolygonVertices[Vertex];
-    OutSecond = Mesh.PolygonVertices[Next];
 }
 
 bool FFBXScene::ReadShape(int32 Geometry, FFBXShape& OutShape, FString& OutError) const
@@ -468,8 +485,8 @@ bool FFBXScene::ReadNurbsSurface(int32 Geometry, FFBXNurbsSurface& OutSurface, F
     ReadDoubles(Object.Node, TEXT("KnotVectorU"), OutSurface.KnotsU);
     ReadDoubles(Object.Node, TEXT("KnotVectorV"), OutSurface.KnotsV);
     if (OutSurface.CountU < OutSurface.OrderU || OutSurface.CountV < OutSurface.OrderV || OutSurface.OrderU < 1 || OutSurface.OrderV < 1 ||
-        OutSurface.Points.Size() != OutSurface.CountU * OutSurface.CountV * 4 || OutSurface.KnotsU.Size() < OutSurface.CountU + OutSurface.OrderU ||
-        OutSurface.KnotsV.Size() < OutSurface.CountV + OutSurface.OrderV)
+        OutSurface.Points.Size() / 4 != static_cast<int64>(OutSurface.CountU) * OutSurface.CountV || OutSurface.Points.Size() % 4 != 0 ||
+        OutSurface.KnotsU.Size() < static_cast<int64>(OutSurface.CountU) + OutSurface.OrderU || OutSurface.KnotsV.Size() < static_cast<int64>(OutSurface.CountV) + OutSurface.OrderV)
     {
         OutError = FString::Printf(TEXT("the surface '%s' of %d by %d points of order %d by %d has %d numbers for its points and %d and %d knots"), *Object.Name, OutSurface.CountU, OutSurface.CountV,
                                    OutSurface.OrderU, OutSurface.OrderV, OutSurface.Points.Size(), OutSurface.KnotsU.Size(), OutSurface.KnotsV.Size());

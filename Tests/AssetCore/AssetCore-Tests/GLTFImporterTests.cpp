@@ -797,6 +797,49 @@ bool GLTFImporter_Test()
         TEST_EXPECT(LayeredAsset.AttenuationColor == FFloatColor(0.5f, 0.25f, 1.0f, 1.0f) && LayeredAsset.Filter == EMaterialTextureFilter::Nearest);
     }
 
+    TEST_SECTION(TEXT("Nodes come parents first and children in order, a chain of them any length, and one a scene lists twice or under another is placed once"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Nodes/order.gltf"), FString(TEXT(R"({ "asset": { "version": "2.0" }, "scenes": [ { "nodes": [ 3, 0, 1, 0, 4 ] } ],
+            "nodes": [ { "name": "A", "children": [ 1, 2 ] }, { "name": "B", "children": [ 3 ] }, { "name": "C" }, { "name": "D" }, { "name": "E" } ] })"))));
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Nodes/order.gltf")), EMeshImportFlags::None, Scene, Error) && Scene.Nodes.Size() == 5);
+        if (Scene.Nodes.Size() == 5)
+        {
+            const CHAR_T* const Names[5]   = { TEXT("A"), TEXT("B"), TEXT("D"), TEXT("C"), TEXT("E") };
+            const int32         Parents[5] = { -1, 0, 1, 0, -1 };
+            for (int32 Index = 0; Index < 5; ++Index)
+            {
+                TEST_EXPECT(Scene.Nodes[Index].Name == Names[Index] && Scene.Nodes[Index].Parent == Parents[Index]);
+            }
+        }
+
+        TEST_EXPECT(Scene.Warnings.Size() == 1 && Scene.Warnings[0].Contains(TEXT("lists 3 nodes of its scene more than once, or under another it lists, and each is placed once")));
+
+        // One under a node the scene doesn't list is placed by itself, and one with a listed node further up isn't
+        TEST_EXPECT(WriteText(Root + TEXT("/Nodes/inner.gltf"), FString(TEXT(R"({ "asset": { "version": "2.0" }, "scenes": [ { "nodes": [ 2, 3, 4 ] } ],
+            "nodes": [ { "name": "A", "children": [ 2 ] }, { "name": "B", "children": [ 4 ] }, { "name": "C", "children": [ 1 ] }, { "name": "D" }, { "name": "E" } ] })"))));
+        FImportScene Inner;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Nodes/inner.gltf")), EMeshImportFlags::None, Inner, Error) && Inner.Nodes.Size() == 4);
+        if (Inner.Nodes.Size() == 4)
+        {
+            TEST_EXPECT(Inner.Nodes[0].Name == TEXT("C") && Inner.Nodes[0].Parent == -1 && Inner.Nodes[1].Name == TEXT("B") && Inner.Nodes[1].Parent == 0);
+            TEST_EXPECT(Inner.Nodes[2].Name == TEXT("E") && Inner.Nodes[2].Parent == 1 && Inner.Nodes[3].Name == TEXT("D") && Inner.Nodes[3].Parent == -1);
+        }
+
+        static constexpr int32 NumLinks = 100000;
+        FString Text = TEXT("{ \"asset\": { \"version\": \"2.0\" }, \"nodes\": [ ");
+        for (int32 Index = 0; Index + 1 < NumLinks; ++Index)
+        {
+            Text += FString::Printf(TEXT("{ \"children\": [ %d ] }, "), Index + 1);
+        }
+
+        TEST_EXPECT(WriteText(Root + TEXT("/Nodes/chain.gltf"), Text + TEXT("{ \"name\": \"Last\" } ] }")));
+        FImportScene Chain;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Nodes/chain.gltf")), EMeshImportFlags::None, Chain, Error) && Chain.Nodes.Size() == NumLinks);
+        TEST_EXPECT(Chain.Nodes.Size() == NumLinks && Chain.Nodes.Last().Name == TEXT("Last") && Chain.Nodes.Last().Parent == NumLinks - 2);
+    }
+
     TEST_SECTION(TEXT("What a glTF import leaves out is said: roots outside the scene it takes, an image of neither a URI nor a view, a textured primitive without coordinates, indices not whole triangles"));
     {
         TArray<uint8> Buffer;

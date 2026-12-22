@@ -50,6 +50,7 @@ static int32 RunFormatsTests()
     RUN_TEST(TEXT("MaterialX"), MaterialX_Test());
     RUN_TEST(TEXT("USDSkel"), USDSkel_Test());
     RUN_TEST(TEXT("FBX"), FBX_Test());
+    RUN_TEST(TEXT("FBXScene"), FBXScene_Test());
     RUN_TEST(TEXT("Alembic"), Alembic_Test());
     RUN_TEST(TEXT("AlembicArchive"), AlembicArchive_Test());
     RUN_TEST(TEXT("AlembicSamples"), AlembicSamples_Test());
