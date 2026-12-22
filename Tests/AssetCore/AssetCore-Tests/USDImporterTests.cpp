@@ -2533,6 +2533,82 @@ def Scope "Looks"
         TEST_EXPECT(bSame);
     }
 
+
+    TEST_SECTION(TEXT("Instancers' prototypes that are copies of one another share a mesh, those differing in a point, a face subset or white colours and the placed meshes keeping their own (3.27c)"));
+    {
+        const auto MakeMeshText = [](const CHAR_T* Name, int32 NumFaces, float FirstX, const FString& Extra)
+        {
+            FString Text = FString::Printf(TEXT("    def Mesh \"%s\"\n    {\n        uniform token subdivisionScheme = \"none\"\n"), Name);
+            FString Counts;
+            FString Indices;
+            FString Points;
+            for (int32 Face = 0; Face < NumFaces; ++Face)
+            {
+                Counts  += Face ? TEXT(", 3") : TEXT("3");
+                Indices += FString::Printf(TEXT("%s%d, %d, %d"), Face ? TEXT(", ") : TEXT(""), Face * 3, Face * 3 + 1, Face * 3 + 2);
+                Points  += FString::Printf(TEXT("%s(%g, 0, %d), (1, 0, %d), (0, 1, %d)"), Face ? TEXT(", ") : TEXT(""), Face ? 0.0 : static_cast<double>(FirstX), Face, Face, Face);
+            }
+
+            Text += FString::Printf(TEXT("        int[] faceVertexCounts = [%s]\n        int[] faceVertexIndices = [%s]\n        point3f[] points = [%s]\n"), *Counts, *Indices, *Points);
+            return Text + Extra + TEXT("    }\n\n");
+        };
+
+        const auto MakeSubsetText = [](const CHAR_T* Faces)
+        {
+            return FString::Printf(TEXT("        def GeomSubset \"Second\" (\n            prepend apiSchemas = [\"MaterialBindingAPI\"]\n        )\n        {\n            uniform token elementType = \"face\"\n            uniform token familyName = \"materialBind\"\n            int[] indices = [%s]\n            rel material:binding = </Paint>\n        }\n"), Faces);
+        };
+
+        const auto MakeInstancerText = [](const CHAR_T* Name, const CHAR_T* Prototypes, const FString& Meshes)
+        {
+            return FString::Printf(TEXT("def PointInstancer \"%s\"\n{\n    rel prototypes = [%s]\n    int[] protoIndices = [0]\n    point3f[] positions = [(0, 0, 0)]\n\n"), Name, Prototypes) + Meshes + TEXT("}\n\n");
+        };
+
+        // The second instancer's triangle is a copy of the first's; its faces split between two slots otherwise and its white triangle differ
+        // from the first's in what no vertex or index shows, and its moved one in a point
+        FString Text = TEXT("#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n\ndef Material \"Paint\"\n{\n}\n\ndef Xform \"Placed\"\n{\n");
+        Text += MakeMeshText(TEXT("PlacedA"), 1, 0.0f, TEXT("")) + MakeMeshText(TEXT("PlacedB"), 1, 0.0f, TEXT("")) + TEXT("}\n\n");
+        Text += MakeInstancerText(TEXT("One"), TEXT("</One/TriOne>, </One/TwoOne>, </One/ThreeOne>"),
+                                  MakeMeshText(TEXT("TriOne"), 1, 0.0f, TEXT("")) + MakeMeshText(TEXT("TwoOne"), 2, 0.0f, TEXT("")) + MakeMeshText(TEXT("ThreeOne"), 3, 0.0f, MakeSubsetText(TEXT("2"))));
+        Text += MakeInstancerText(TEXT("Two"), TEXT("</Two/TriTwo>, </Two/SplitTwo>, </Two/WhiteTwo>, </Two/MovedTwo>, </Two/ThreeTwo>"),
+                                  MakeMeshText(TEXT("TriTwo"), 1, 0.0f, TEXT("")) +
+                                  MakeMeshText(TEXT("SplitTwo"), 2, 0.0f, MakeSubsetText(TEXT("1"))) +
+                                  MakeMeshText(TEXT("WhiteTwo"), 1, 0.0f, TEXT("        color3f[] primvars:displayColor = [(1, 1, 1), (1, 1, 1), (1, 1, 1)] (\n            interpolation = \"vertex\"\n        )\n")) +
+                                  MakeMeshText(TEXT("MovedTwo"), 1, 0.25f, TEXT("")) + MakeMeshText(TEXT("ThreeTwo"), 3, 0.0f, MakeSubsetText(TEXT("1, 2"))));
+        TEST_EXPECT(WriteText(Root + TEXT("/Copies/copies.usda"), Text));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Copies/copies.usda")), EMeshImportFlags::Default, Scene, Error) && Scene.Instancers.Size() == 2);
+
+        // Ten meshes converted, nine held: every node's its own but the two copies'
+        const CHAR_T* const Names[] = { TEXT("PlacedA"), TEXT("PlacedB"), TEXT("TriOne"), TEXT("TwoOne"), TEXT("TriTwo"), TEXT("SplitTwo"), TEXT("WhiteTwo"), TEXT("MovedTwo"), TEXT("ThreeOne"), TEXT("ThreeTwo") };
+        TArray<int32> Held;
+        for (const CHAR_T* Name : Names)
+        {
+            const int32 Node = FindNode(Scene, Name);
+            Held.Add(Node >= 0 ? Scene.Nodes[Node].Mesh : -1);
+        }
+
+        TEST_EXPECT(Scene.Meshes.Size() == 9 && Held[2] == Held[4] && Held[2] >= 0);
+        for (int32 First = 0; First < Held.Size(); ++First)
+        {
+            for (int32 Second = First + 1; Second < Held.Size(); ++Second)
+            {
+                TEST_EXPECT(Held[First] >= 0 && Held[First] < Scene.Meshes.Size() && ((First == 2 && Second == 4) || Held[First] != Held[Second]));
+            }
+        }
+
+        // Those after the copy moved up a place, their nodes with them
+        if (Scene.Meshes.Size() == 9 && !Held.Contains(-1))
+        {
+            const FMeshData& Moved = Scene.Meshes[Held[7]];
+            TEST_EXPECT(Scene.Meshes[Held[3]].Indices.Size() == 6 && Scene.Meshes[Held[3]].SubMeshes.Size() == 1 && Scene.Meshes[Held[5]].Indices.Size() == 6 && Scene.Meshes[Held[5]].SubMeshes.Size() == 2);
+            TEST_EXPECT(Scene.Meshes[Held[6]].HasVertexColors() && !Scene.Meshes[Held[2]].HasVertexColors() && Scene.Meshes[Held[2]].Vertices.Size() == 3);
+            TEST_EXPECT(Moved.Vertices.ContainsWithPredicate([](const FSourceVertex& Vertex) { return IsNear(Vertex.Position.X, 0.25f); }));
+            TEST_EXPECT(Moved.Vertices.Capacity() == Moved.Vertices.Size());
+        }
+    }
+
     File::DeleteDirectoryTree(Root);
     TEST_END();
 }

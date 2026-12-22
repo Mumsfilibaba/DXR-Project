@@ -2,6 +2,7 @@
 #include "Core/Filesystem/File.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/CRC.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Tasks/TaskGraph.h"
@@ -4591,7 +4592,7 @@ private:
 
     // Weld a frame into a mesh on a worker, mirrored as the settings ask and with tangents, for Scene.Meshes[MeshIndex]. Few are made at
     // once, so the frames waiting for them stay within a budget: the oldest is put in place before another starts once the workers are
-    // busy or the frames reach it
+    // busy or the frames reach it. A prototype's is hashed too, for an instancer whose prototype is another's copy to share its mesh
     void QueueMesh(int32 MeshIndex, const FString& Name, FGeometryCacheSourceFrame&& Frame, int32 NumSlots)
     {
         const int64 FrameBytes = GetSourceFrameBytes(Frame);
@@ -4604,27 +4605,33 @@ private:
         FPendingMesh& Pending = PendingMeshes.Emplace();
         Pending.MeshIndex  = MeshIndex;
         Pending.FrameBytes = FrameBytes;
-        Pending.Mesh       = MakeUniquePtr<FMeshData>();
+        Pending.bPrototype = bInPrototype;
+        Pending.Made       = MakeUniquePtr<FMadeMesh>();
         PendingBytes      += FrameBytes;
 
-        FMeshData* const                            Out           = Pending.Mesh.Get();
+        FMadeMesh* const                            Made          = Pending.Made.Get();
+        const bool                                  bHashed       = bInPrototype;
         const TSharedPtr<FGeometryCacheSourceFrame> SharedFrame   = MakeSharedPtr<FGeometryCacheSourceFrame>(::Move(Frame));
         const bool                                  bLeftHanded   = (Flags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None;
         const bool                                  bInvertAxisX  = (Flags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None;
-        const auto MakeMesh = [Out, SharedFrame, Name, NumSlots, bLeftHanded, bInvertAxisX]()
+        const auto MakeMesh = [Made, SharedFrame, Name, NumSlots, bLeftHanded, bInvertAxisX, bHashed]()
         {
-            *Out = ImportScenes::MakeMesh(Name, *SharedFrame, NumSlots);
+            FMeshData& Mesh = Made->Mesh;
+            Mesh = ImportScenes::MakeMesh(Name, *SharedFrame, NumSlots);
             if (bLeftHanded)
             {
-                Out->ReverseHandedness();
+                Mesh.ReverseHandedness();
             }
 
             if (bInvertAxisX)
             {
-                Out->InvertAxisX();
+                Mesh.InvertAxisX();
             }
 
-            Out->CalculateTangents();
+            // The scene holds every mesh until it's written, so none keeps the room its vertices grew into
+            Mesh.CalculateTangents();
+            Mesh.Vertices.Shrink();
+            Made->Hash = bHashed ? HashMesh(Mesh) : 0;
         };
 
         // Without the task graph, as in a tool that doesn't start it, the mesh is made here
@@ -4638,13 +4645,85 @@ private:
         }
     }
 
+    // Put in place, unless it's a prototype's mesh the same as an earlier prototype's, which its nodes share in the end: a scene whose
+    // instancers scatter one library of assets converts each asset for every instancer, and holds it once. Placed meshes stay their own
     void FinishOldestMesh()
     {
         FPendingMesh& Oldest = PendingMeshes[0];
         Oldest.Task.Wait();
-        Scene.Meshes[Oldest.MeshIndex] = ::Move(*Oldest.Mesh);
+        FMeshData&   Mesh   = Oldest.Made->Mesh;
+        const int32* Shared = Oldest.bPrototype ? PrototypeMeshes.Find(Oldest.Made->Hash) : nullptr;
+        if (Shared && IsSameMesh(Scene.Meshes[*Shared], Mesh))
+        {
+            SharedMeshes.Add(Oldest.MeshIndex, *Shared);
+        }
+        else
+        {
+            if (Oldest.bPrototype && !Shared)
+            {
+                PrototypeMeshes.Add(Oldest.Made->Hash, Oldest.MeshIndex);
+            }
+
+            Scene.Meshes[Oldest.MeshIndex] = ::Move(Mesh);
+        }
+
         PendingBytes -= Oldest.FrameBytes;
         PendingMeshes.RemoveAt(0);
+    }
+
+    // The nodes of shared meshes given the ones they share, and the places those left empty closed up, the rest in their order
+    void RemoveSharedMeshes()
+    {
+        if (SharedMeshes.IsEmpty())
+        {
+            return;
+        }
+
+        TArray<int32> NewIndices;
+        NewIndices.Resize(Scene.Meshes.Size());
+        int32 NumKept = 0;
+        for (int32 MeshIndex = 0; MeshIndex < Scene.Meshes.Size(); ++MeshIndex)
+        {
+            // The mesh shared comes before those sharing it, so its new place is known
+            if (const int32* Shared = SharedMeshes.Find(MeshIndex))
+            {
+                NewIndices[MeshIndex] = NewIndices[*Shared];
+                continue;
+            }
+
+            NewIndices[MeshIndex] = NumKept;
+            if (NumKept != MeshIndex)
+            {
+                Scene.Meshes[NumKept] = ::Move(Scene.Meshes[MeshIndex]);
+            }
+
+            ++NumKept;
+        }
+
+        Scene.Meshes.Resize(NumKept);
+        for (FImportNode& Node : Scene.Nodes)
+        {
+            Node.Mesh = Node.Mesh >= 0 ? NewIndices[Node.Mesh] : -1;
+        }
+    }
+
+    // What tells prototypes' meshes apart before they're compared
+    static uint64 HashMesh(const FMeshData& Mesh)
+    {
+        const uint64 VertexHash = CRC32::Generate(Mesh.Vertices.Data(), static_cast<uint64>(Mesh.Vertices.Size()) * sizeof(FSourceVertex));
+        const uint64 IndexHash  = CRC32::Generate(Mesh.Indices.Data(), static_cast<uint64>(Mesh.Indices.Size()) * sizeof(uint32));
+        return (VertexHash << 32) | IndexHash;
+    }
+
+    // Two meshes byte for byte alike but for their names, which a prototype's bake replaces
+    static bool IsSameMesh(const FMeshData& First, const FMeshData& Second)
+    {
+        static_assert(sizeof(FSubMesh) == 20 && sizeof(FSourceVertex) == 52, "Padding would be compared too");
+        return First.VertexAttributes == Second.VertexAttributes && First.SubMeshes.Size() == Second.SubMeshes.Size() && First.Indices.Size() == Second.Indices.Size() &&
+               First.Vertices.Size() == Second.Vertices.Size() &&
+               Memory::Memcmp(First.SubMeshes.Data(), Second.SubMeshes.Data(), static_cast<uint64>(First.SubMeshes.Size()) * sizeof(FSubMesh)) == 0 &&
+               Memory::Memcmp(First.Indices.Data(), Second.Indices.Data(), static_cast<uint64>(First.Indices.Size()) * sizeof(uint32)) == 0 &&
+               Memory::Memcmp(First.Vertices.Data(), Second.Vertices.Data(), static_cast<uint64>(First.Vertices.Size()) * sizeof(FSourceVertex)) == 0;
     }
 
     // A mesh's points, faces, normals and primvars, or for a gprim the mesh generated for it with the gprim's own primvars and bindings; a
@@ -5782,17 +5861,29 @@ private:
     TArray<float> SubdivisionSource;
     TArray<float> SubdivisionRefined;
 
-    // A mesh being made on a worker: its place in the scene, its frame's bytes, where it's made, and its task
+    // A mesh as a worker makes it, and a prototype's hash
+    struct FMadeMesh
+    {
+        FMeshData Mesh;
+        uint64    Hash = 0;
+    };
+
+    // A mesh being made on a worker: its place in the scene, its frame's bytes, whether it's a prototype's, where it's made, and its task
     struct FPendingMesh
     {
         int32                 MeshIndex  = -1;
         int64                 FrameBytes = 0;
-        TUniquePtr<FMeshData> Mesh;
+        bool                  bPrototype = false;
+        TUniquePtr<FMadeMesh> Made;
         FTaskHandle           Task;
     };
 
     TArray<FPendingMesh> PendingMeshes;
     int64                PendingBytes = 0;
+
+    /** @brief The first prototype's mesh of each hash, and the prototypes' meshes that are the same as one of them, by their places */
+    TMap<uint64, int32> PrototypeMeshes;
+    TMap<int32, int32>  SharedMeshes;
 
     /** @brief The skeletons met, by path, and the skeleton each skinned prim is bound to */
     TArray<FUSDSkeletonEntry> SkeletonEntries;
@@ -5997,6 +6088,7 @@ bool FUSDConverter::Convert(FString& OutError)
         FinishOldestMesh();
     }
 
+    RemoveSharedMeshes();
     return true;
 }
 
