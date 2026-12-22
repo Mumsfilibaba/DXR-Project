@@ -1,0 +1,46 @@
+#include "Core/Xml/XmlCharacters.h"
+
+struct FCharacterRange
+{
+    uint32 First;
+    uint32 Last;
+};
+
+// The characters past ASCII a name can start with, and the ones that can only follow
+static constexpr FCharacterRange GNameStartRanges[] =
+{
+    { 0xC0, 0xD6 }, { 0xD8, 0xF6 }, { 0xF8, 0x2FF }, { 0x370, 0x37D }, { 0x37F, 0x1FFF }, { 0x200C, 0x200D }, { 0x2070, 0x218F },
+    { 0x2C00, 0x2FEF }, { 0x3001, 0xD7FF }, { 0xF900, 0xFDCF }, { 0xFDF0, 0xFFFD }, { 0x10000, 0xEFFFF },
+};
+
+static constexpr FCharacterRange GNameRanges[] = { { 0xB7, 0xB7 }, { 0x300, 0x36F }, { 0x203F, 0x2040 } };
+
+template<uint32 NUM_RANGES>
+static bool IsInRanges(uint32 CodePoint, const FCharacterRange (&Ranges)[NUM_RANGES])
+{
+    for (const FCharacterRange& Range : Ranges)
+    {
+        if ((CodePoint >= Range.First) && (CodePoint <= Range.Last))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool FXmlCharacters::IsAllowed(uint32 CodePoint)
+{
+    return (CodePoint == 0x9) || (CodePoint == 0xA) || (CodePoint == 0xD) || ((CodePoint >= 0x20) && (CodePoint <= 0xD7FF)) ||
+           ((CodePoint >= 0xE000) && (CodePoint <= 0xFFFD)) || ((CodePoint >= 0x10000) && (CodePoint <= 0x10FFFF));
+}
+
+bool FXmlCharacters::IsNameStartPastAscii(uint32 CodePoint)
+{
+    return IsInRanges(CodePoint, GNameStartRanges);
+}
+
+bool FXmlCharacters::IsNameCharacterPastAscii(uint32 CodePoint)
+{
+    return IsInRanges(CodePoint, GNameRanges);
+}

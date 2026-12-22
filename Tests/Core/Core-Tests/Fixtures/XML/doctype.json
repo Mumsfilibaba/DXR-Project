@@ -1,0 +1,234 @@
+{
+ "nodes": [
+  [
+   "doctype",
+   "shop"
+  ],
+  [
+   "element",
+   {
+    "name": "shop",
+    "attributes": [],
+    "nodes": [
+     [
+      "text",
+      "\n  "
+     ],
+     [
+      "element",
+      {
+       "name": "item",
+       "attributes": [
+        [
+         "id",
+         "one",
+         false
+        ],
+        [
+         "sizes",
+         "medium huge",
+         false
+        ],
+        [
+         "text",
+         "\" it's \"quoted\" \"",
+         false
+        ],
+        [
+         "image",
+         "logo",
+         false
+        ],
+        [
+         "unit",
+         "kg",
+         true
+        ],
+        [
+         "kind",
+         "fruit",
+         true
+        ],
+        [
+         "how",
+         "png",
+         true
+        ],
+        [
+         "more",
+         "it's \"quoted\"",
+         true
+        ]
+       ],
+       "nodes": []
+      }
+     ],
+     [
+      "text",
+      "\n  "
+     ],
+     [
+      "element",
+      {
+       "name": "item",
+       "attributes": [
+        [
+         "id",
+         "two",
+         false
+        ],
+        [
+         "spaced",
+         "a b\tc d",
+         false
+        ],
+        [
+         "kind",
+         "vegetable",
+         false
+        ],
+        [
+         "unit",
+         "kg",
+         true
+        ],
+        [
+         "sizes",
+         "small large",
+         true
+        ],
+        [
+         "how",
+         "png",
+         true
+        ],
+        [
+         "text",
+         "  Café & Co < kept  as is  ",
+         true
+        ],
+        [
+         "more",
+         "it's \"quoted\"",
+         true
+        ]
+       ],
+       "nodes": [
+        [
+         "text",
+         "Café & Co, declared inside a parameter entity, error-prone "
+        ],
+        [
+         "element",
+         {
+          "name": "b",
+          "attributes": [
+           [
+            "class",
+            "x",
+            false
+           ]
+          ],
+          "nodes": [
+           [
+            "text",
+            "bold Café & Co"
+           ]
+          ]
+         }
+        ],
+        [
+         "text",
+         " and "
+        ],
+        [
+         "element",
+         {
+          "name": "i",
+          "attributes": [],
+          "nodes": []
+         }
+        ]
+       ]
+      }
+     ],
+     [
+      "text",
+      "\n  "
+     ],
+     [
+      "element",
+      {
+       "name": "note",
+       "attributes": [],
+       "nodes": [
+        [
+         "cdata",
+         "&name; <b>"
+        ],
+        [
+         "element",
+         {
+          "name": "b",
+          "attributes": [],
+          "nodes": [
+           [
+            "text",
+            "one"
+           ]
+          ]
+         }
+        ],
+        [
+         "text",
+         "€"
+        ],
+        [
+         "element",
+         {
+          "name": "b",
+          "attributes": [],
+          "nodes": [
+           [
+            "text",
+            "one"
+           ]
+          ]
+         }
+        ],
+        [
+         "text",
+         " it's \"quoted\""
+        ],
+        [
+         "comment",
+         "&name;"
+        ],
+        [
+         "text",
+         "a\tb\tc\nd"
+        ]
+       ]
+      }
+     ],
+     [
+      "text",
+      "\n  "
+     ],
+     [
+      "element",
+      {
+       "name": "aside",
+       "attributes": [],
+       "nodes": []
+      }
+     ],
+     [
+      "text",
+      "\n"
+     ]
+    ]
+   }
+  ]
+ ]
+}

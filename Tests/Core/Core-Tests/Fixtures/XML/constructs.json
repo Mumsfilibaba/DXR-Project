@@ -1,137 +1,400 @@
 {
- "name": "materialx",
- "attributes": [
+ "nodes": [
   [
-   "xmlns:xi",
-   "http://www.w3.org/2001/XInclude"
+   "comment",
+   " a comment before the root "
   ],
   [
-   "version",
-   "1.39"
+   "doctype",
+   "materialx"
   ],
   [
-   "colorspace",
-   "lin_rec709"
+   "pi",
+   "processing",
+   "instruction"
+  ],
+  [
+   "element",
+   {
+    "name": "materialx",
+    "attributes": [
+     [
+      "version",
+      "1.39",
+      false
+     ],
+     [
+      "xmlns:xi",
+      "http://www.w3.org/2001/XInclude",
+      false
+     ],
+     [
+      "colorspace",
+      "lin_rec709",
+      false
+     ]
+    ],
+    "nodes": [
+     [
+      "text",
+      "\n  "
+     ],
+     [
+      "element",
+      {
+       "name": "xi:include",
+       "attributes": [
+        [
+         "href",
+         "other.mtlx",
+         false
+        ]
+       ],
+       "nodes": []
+      }
+     ],
+     [
+      "text",
+      "\n  "
+     ],
+     [
+      "element",
+      {
+       "name": "nodegraph",
+       "attributes": [
+        [
+         "name",
+         "NG_one",
+         false
+        ]
+       ],
+       "nodes": [
+        [
+         "text",
+         "\n    "
+        ],
+        [
+         "element",
+         {
+          "name": "image",
+          "attributes": [
+           [
+            "name",
+            "Image",
+            false
+           ],
+           [
+            "type",
+            "color3",
+            false
+           ]
+          ],
+          "nodes": [
+           [
+            "text",
+            "\n      "
+           ],
+           [
+            "element",
+            {
+             "name": "input",
+             "attributes": [
+              [
+               "name",
+               "file",
+               false
+              ],
+              [
+               "type",
+               "filename",
+               false
+              ],
+              [
+               "value",
+               "a&b <c> \"d\" 'e' AB€😀.png",
+               false
+              ]
+             ],
+             "nodes": []
+            }
+           ],
+           [
+            "text",
+            "\n      "
+           ],
+           [
+            "element",
+            {
+             "name": "input",
+             "attributes": [
+              [
+               "name",
+               "multi",
+               false
+              ],
+              [
+               "type",
+               "string",
+               false
+              ],
+              [
+               "value",
+               "line one line two\nthree\ttab",
+               false
+              ]
+             ],
+             "nodes": []
+            }
+           ],
+           [
+            "text",
+            "\n    "
+           ]
+          ]
+         }
+        ],
+        [
+         "text",
+         "\n    "
+        ],
+        [
+         "element",
+         {
+          "name": "output",
+          "attributes": [
+           [
+            "name",
+            "out",
+            false
+           ],
+           [
+            "type",
+            "color3",
+            false
+           ],
+           [
+            "nodename",
+            "Image",
+            false
+           ]
+          ],
+          "nodes": []
+         }
+        ],
+        [
+         "text",
+         "\n    text before "
+        ],
+        [
+         "cdata",
+         "<raw> & ]] stuff"
+        ],
+        [
+         "text",
+         " text after & more\n    "
+        ],
+        [
+         "comment",
+         " inner comment "
+        ],
+        [
+         "pi",
+         "pi",
+         "inside"
+        ],
+        [
+         "text",
+         "tail\n  "
+        ]
+       ]
+      }
+     ],
+     [
+      "text",
+      "\n  "
+     ],
+     [
+      "element",
+      {
+       "name": "empty",
+       "attributes": [],
+       "nodes": []
+      }
+     ],
+     [
+      "text",
+      "\n  "
+     ],
+     [
+      "element",
+      {
+       "name": "unicode",
+       "attributes": [
+        [
+         "name",
+         "åäö",
+         false
+        ],
+        [
+         "value",
+         "€",
+         false
+        ]
+       ],
+       "nodes": []
+      }
+     ],
+     [
+      "text",
+      "\n"
+     ]
+    ]
+   }
+  ],
+  [
+   "comment",
+   " trailing comment "
   ]
  ],
- "text": "\n  \n  \n  \n  \n",
- "children": [
-  {
-   "name": "xi:include",
-   "attributes": [
-    [
-     "href",
-     "other.mtlx"
-    ]
+ "namespaces": [
+  [
+   [
+    "",
+    "materialx"
    ],
-   "text": "",
-   "children": []
-  },
-  {
-   "name": "nodegraph",
-   "attributes": [
+   [
     [
-     "name",
-     "NG_one"
-    ]
-   ],
-   "text": "\n    \n    \n    text before <raw> & ]] stuff text after & more\n    tail\n  ",
-   "children": [
-    {
-     "name": "image",
-     "attributes": [
-      [
-       "name",
-       "Image"
-      ],
-      [
-       "type",
-       "color3"
-      ]
-     ],
-     "text": "\n      \n      \n    ",
-     "children": [
-      {
-       "name": "input",
-       "attributes": [
-        [
-         "name",
-         "file"
-        ],
-        [
-         "type",
-         "filename"
-        ],
-        [
-         "value",
-         "a&b <c> \"d\" 'e' AB€😀.png"
-        ]
-       ],
-       "text": "",
-       "children": []
-      },
-      {
-       "name": "input",
-       "attributes": [
-        [
-         "name",
-         "multi"
-        ],
-        [
-         "type",
-         "string"
-        ],
-        [
-         "value",
-         "line one line two\nthree\ttab"
-        ]
-       ],
-       "text": "",
-       "children": []
-      }
-     ]
-    },
-    {
-     "name": "output",
-     "attributes": [
-      [
-       "name",
-       "out"
-      ],
-      [
-       "type",
-       "color3"
-      ],
-      [
-       "nodename",
-       "Image"
-      ]
-     ],
-     "text": "",
-     "children": []
-    }
-   ]
-  },
-  {
-   "name": "empty",
-   "attributes": [],
-   "text": "",
-   "children": []
-  },
-  {
-   "name": "unicode",
-   "attributes": [
-    [
-     "name",
-     "åäö"
+     "",
+     "version"
     ],
     [
-     "value",
-     "€"
+     "",
+     "colorspace"
     ]
+   ]
+  ],
+  [
+   [
+    "http://www.w3.org/2001/XInclude",
+    "include"
    ],
-   "text": "",
-   "children": []
-  }
+   [
+    [
+     "",
+     "href"
+    ]
+   ]
+  ],
+  [
+   [
+    "",
+    "nodegraph"
+   ],
+   [
+    [
+     "",
+     "name"
+    ]
+   ]
+  ],
+  [
+   [
+    "",
+    "image"
+   ],
+   [
+    [
+     "",
+     "name"
+    ],
+    [
+     "",
+     "type"
+    ]
+   ]
+  ],
+  [
+   [
+    "",
+    "input"
+   ],
+   [
+    [
+     "",
+     "name"
+    ],
+    [
+     "",
+     "type"
+    ],
+    [
+     "",
+     "value"
+    ]
+   ]
+  ],
+  [
+   [
+    "",
+    "input"
+   ],
+   [
+    [
+     "",
+     "name"
+    ],
+    [
+     "",
+     "type"
+    ],
+    [
+     "",
+     "value"
+    ]
+   ]
+  ],
+  [
+   [
+    "",
+    "output"
+   ],
+   [
+    [
+     "",
+     "name"
+    ],
+    [
+     "",
+     "type"
+    ],
+    [
+     "",
+     "nodename"
+    ]
+   ]
+  ],
+  [
+   [
+    "",
+    "empty"
+   ],
+   []
+  ],
+  [
+   [
+    "",
+    "unicode"
+   ],
+   [
+    [
+     "",
+     "name"
+    ],
+    [
+     "",
+     "value"
+    ]
+   ]
+  ]
  ]
 }

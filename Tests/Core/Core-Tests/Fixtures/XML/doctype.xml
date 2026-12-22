@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE shop [
+  <!-- don't ] > --> <?note it's ]> [ ?>
+  <!ELEMENT shop (item+, (note | (aside, note?))*)>
+  <!ELEMENT item (#PCDATA | b | i)*>
+  <!ELEMENT note ANY> <!ELEMENT b (#PCDATA)> <!ELEMENT aside EMPTY >
+  <!NOTATION png PUBLIC "-//Shop//PNG (1.0)//EN" 'viewer>.exe'>
+  <!NOTATION gif PUBLIC "-//Shop//GIF//EN" >
+  <!NOTATION tif SYSTEM "tif">
+  <!ENTITY name "Café &#38;amp; Co">
+  <!ENTITY name "a second declaration doesn't count">
+  <!ENTITY % several '<!ENTITY inside "declared inside a parameter entity"> <!ATTLIST item unit NMTOKEN "kg">'>
+  %several;
+  <!ENTITY % xx '&#37;zz;'>
+  <!ENTITY % zz '&#60;!ENTITY tricky "error-prone" >' >
+  %xx;
+  <!ENTITY markup "<b class='x'>bold &name;</b> and <i/>">
+  <!ENTITY element "&#60;b>one&#60;/b>">
+  <!ENTITY quoted 'it&#39;s "quoted"'>
+  <!ENTITY spaced "a&#9;b&#38;#9;c
+d">
+  <!ENTITY nothing "">
+  <!ENTITY logo SYSTEM "logo.png" NDATA png>
+  <!ENTITY chapter PUBLIC "-//Shop//Chapter//EN" "chapter.xml">
+  <!ATTLIST item
+    sizes NMTOKENS "  small   large "
+    kind  (fruit|vegetable) 'fruit'
+    image ENTITY   #IMPLIED
+    how   NOTATION (png | gif) "png"
+    text  CDATA    #FIXED "  &name; &#60; kept  as is  "
+    id    ID       #REQUIRED>
+  <!ATTLIST item text CDATA "a second declaration doesn't count" more CDATA "&quoted;">
+  <!ATTLIST note>
+]>
+<shop>
+  <item id=" one " sizes="
+     medium	 huge " text='" &quoted; "' image=" logo "/>
+  <item id="two" spaced="&spaced;" kind="  vegetable">&name;, &inside;, &tricky;&nothing; &markup;</item>
+  <note><![CDATA[&name; <b>]]>&element;&#x20AC;&element; &quoted;<!--&name;-->&spaced;</note>
+  <aside></aside>
+</shop>

@@ -1,0 +1,412 @@
+{
+ "nodes": [
+  [
+   "doctype",
+   "root"
+  ],
+  [
+   "element",
+   {
+    "name": "root",
+    "attributes": [
+     [
+      "plain",
+      "1",
+      false
+     ],
+     [
+      "xml:lang",
+      "en",
+      false
+     ]
+    ],
+    "nodes": [
+     [
+      "text",
+      "\n  "
+     ],
+     [
+      "element",
+      {
+       "name": "a",
+       "attributes": [
+        [
+         "xmlns",
+         "urn:one",
+         false
+        ],
+        [
+         "xmlns:p",
+         "urn:two",
+         false
+        ],
+        [
+         "p:x",
+         "1",
+         false
+        ],
+        [
+         "x",
+         "2",
+         false
+        ],
+        [
+         "plain",
+         "3",
+         false
+        ]
+       ],
+       "nodes": [
+        [
+         "text",
+         "\n    "
+        ],
+        [
+         "element",
+         {
+          "name": "p:b",
+          "attributes": [
+           [
+            "p:x",
+            "1",
+            false
+           ]
+          ],
+          "nodes": [
+           [
+            "element",
+            {
+             "name": "c",
+             "attributes": [
+              [
+               "xmlns",
+               "",
+               false
+              ]
+             ],
+             "nodes": [
+              [
+               "element",
+               {
+                "name": "d",
+                "attributes": [],
+                "nodes": []
+               }
+              ]
+             ]
+            }
+           ],
+           [
+            "element",
+            {
+             "name": "p:b",
+             "attributes": [
+              [
+               "xmlns:p",
+               "urn:three",
+               false
+              ],
+              [
+               "p:x",
+               "1",
+               false
+              ],
+              [
+               "xmlns:q",
+               "urn:two",
+               false
+              ],
+              [
+               "q:x",
+               "2",
+               false
+              ]
+             ],
+             "nodes": []
+            }
+           ]
+          ]
+         }
+        ],
+        [
+         "text",
+         "\n    "
+        ],
+        [
+         "element",
+         {
+          "name": "q:c",
+          "attributes": [
+           [
+            "xmlns:q",
+            "urn:one",
+            false
+           ],
+           [
+            "q:x",
+            "1",
+            false
+           ],
+           [
+            "p:x",
+            "2",
+            false
+           ]
+          ],
+          "nodes": []
+         }
+        ],
+        [
+         "text",
+         "\n    "
+        ],
+        [
+         "element",
+         {
+          "name": "empty",
+          "attributes": [
+           [
+            "xmlns:p",
+            "urn:four",
+            false
+           ]
+          ],
+          "nodes": []
+         }
+        ],
+        [
+         "element",
+         {
+          "name": "p:after",
+          "attributes": [],
+          "nodes": []
+         }
+        ],
+        [
+         "text",
+         "\n  "
+        ]
+       ]
+      }
+     ],
+     [
+      "text",
+      "\n  "
+     ],
+     [
+      "element",
+      {
+       "name": "declared",
+       "attributes": [
+        [
+         "xmlns",
+         "urn:from-the-doctype",
+         true
+        ],
+        [
+         "xmlns:d",
+         "urn:d",
+         true
+        ],
+        [
+         "d:kind",
+         "default",
+         true
+        ]
+       ],
+       "nodes": [
+        [
+         "element",
+         {
+          "name": "d:inside",
+          "attributes": [
+           [
+            "d:x",
+            "1",
+            false
+           ]
+          ],
+          "nodes": []
+         }
+        ]
+       ]
+      }
+     ],
+     [
+      "text",
+      "\n  "
+     ],
+     [
+      "element",
+      {
+       "name": "été:x",
+       "attributes": [
+        [
+         "xmlns:été",
+         "urn:été",
+         false
+        ],
+        [
+         "été:à",
+         "1",
+         false
+        ]
+       ],
+       "nodes": []
+      }
+     ],
+     [
+      "text",
+      "\n"
+     ]
+    ]
+   }
+  ]
+ ],
+ "namespaces": [
+  [
+   [
+    "",
+    "root"
+   ],
+   [
+    [
+     "",
+     "plain"
+    ],
+    [
+     "http://www.w3.org/XML/1998/namespace",
+     "lang"
+    ]
+   ]
+  ],
+  [
+   [
+    "urn:one",
+    "a"
+   ],
+   [
+    [
+     "urn:two",
+     "x"
+    ],
+    [
+     "",
+     "x"
+    ],
+    [
+     "",
+     "plain"
+    ]
+   ]
+  ],
+  [
+   [
+    "urn:two",
+    "b"
+   ],
+   [
+    [
+     "urn:two",
+     "x"
+    ]
+   ]
+  ],
+  [
+   [
+    "",
+    "c"
+   ],
+   []
+  ],
+  [
+   [
+    "",
+    "d"
+   ],
+   []
+  ],
+  [
+   [
+    "urn:three",
+    "b"
+   ],
+   [
+    [
+     "urn:three",
+     "x"
+    ],
+    [
+     "urn:two",
+     "x"
+    ]
+   ]
+  ],
+  [
+   [
+    "urn:one",
+    "c"
+   ],
+   [
+    [
+     "urn:one",
+     "x"
+    ],
+    [
+     "urn:two",
+     "x"
+    ]
+   ]
+  ],
+  [
+   [
+    "urn:one",
+    "empty"
+   ],
+   []
+  ],
+  [
+   [
+    "urn:two",
+    "after"
+   ],
+   []
+  ],
+  [
+   [
+    "urn:from-the-doctype",
+    "declared"
+   ],
+   [
+    [
+     "urn:d",
+     "kind"
+    ]
+   ]
+  ],
+  [
+   [
+    "urn:d",
+    "inside"
+   ],
+   [
+    [
+     "urn:d",
+     "x"
+    ]
+   ]
+  ],
+  [
+   [
+    "urn:été",
+    "x"
+   ],
+   [
+    [
+     "urn:été",
+     "à"
+    ]
+   ]
+  ]
+ ]
+}

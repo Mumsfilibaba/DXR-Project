@@ -1,0 +1,12 @@
+<!DOCTYPE root [
+  <!ATTLIST declared xmlns CDATA "urn:from-the-doctype" xmlns:d CDATA #FIXED "urn:d" d:kind CDATA "default">
+]>
+<root plain="1" xml:lang="en">
+  <a xmlns="urn:one" xmlns:p="urn:two" p:x="1" x="2" plain="3">
+    <p:b p:x="1"><c xmlns=""><d/></c><p:b xmlns:p="urn:three" p:x="1" xmlns:q="urn:two" q:x="2"/></p:b>
+    <q:c xmlns:q="urn:one" q:x="1" p:x="2"/>
+    <empty xmlns:p="urn:four"/><p:after/>
+  </a>
+  <declared><d:inside d:x="1"/></declared>
+  <été:x xmlns:été="urn:&#233;t&#233;" été:à="1"/>
+</root>
