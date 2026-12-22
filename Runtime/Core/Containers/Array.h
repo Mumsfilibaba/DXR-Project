@@ -323,6 +323,18 @@ public:
     template<typename... ArgTypes>
     FORCEINLINE ElementType& Emplace(ArgTypes&&... Args)
     {
+        if constexpr (TIsMoveConstructible<ElementType>::Value)
+        {
+            if (ArraySize == ArrayMax)
+            {
+                // The arguments may be in the array, so the element is made before they move
+                ElementType Element(Forward<ArgTypes>(Args)...);
+                EnsureCapacity(ArraySize + 1);
+                new(reinterpret_cast<void*>(Allocator.GetAllocation() + (ArraySize++))) ElementType(::Move(Element));
+                return Last();
+            }
+        }
+
         EnsureCapacity(ArraySize + 1);
         new(reinterpret_cast<void*>(Allocator.GetAllocation() + (ArraySize++))) ElementType(Forward<ArgTypes>(Args)...);
         return Last();
@@ -407,8 +419,18 @@ public:
     FORCEINLINE void EmplaceAt(SizeType Position, ArgTypes&&... Args)
     {
         CHECK(Position <= ArraySize);
-        InsertUninitializedUnchecked(Position, 1);
-        new(reinterpret_cast<void*>(Allocator.GetAllocation() + Position)) ElementType(Forward<ArgTypes>(Args)...);
+        if constexpr (TIsMoveConstructible<ElementType>::Value)
+        {
+            ElementType Element(Forward<ArgTypes>(Args)...);
+            InsertUninitializedUnchecked(Position, 1);
+            new(reinterpret_cast<void*>(Allocator.GetAllocation() + Position)) ElementType(::Move(Element));
+        }
+        else
+        {
+            InsertUninitializedUnchecked(Position, 1);
+            new(reinterpret_cast<void*>(Allocator.GetAllocation() + Position)) ElementType(Forward<ArgTypes>(Args)...);
+        }
+
         ArraySize++;
     }
 
@@ -448,6 +470,13 @@ public:
         }
 
         CHECK(Elements != nullptr);
+
+        if (IsInAllocation(Elements))
+        {
+            const TArray Copy(Elements, InNumElements);
+            Insert(Position, Copy.Data(), InNumElements);
+            return;
+        }
 
         InsertUninitializedUnchecked(Position, InNumElements);
         ::CopyConstructObjects<ElementType>(Allocator.GetAllocation() + Position, Elements, InNumElements);
@@ -504,8 +533,12 @@ public:
         if (NumElements > 0)
         {
             CHECK(InElements != nullptr);
+
+            // Elements of this array itself move with it when it grows
+            const bool    bIsOwn = IsInAllocation(InElements);
+            const PTR_INT Offset = bIsOwn ? InElements - Allocator.GetAllocation() : 0;
             EnsureCapacity(ArraySize + NumElements);
-            ::CopyConstructObjects<ElementType>(Allocator.GetAllocation() + ArraySize, InElements, NumElements);
+            ::CopyConstructObjects<ElementType>(Allocator.GetAllocation() + ArraySize, bIsOwn ? Allocator.GetAllocation() + Offset : InElements, NumElements);
             ArraySize += NumElements;
         }
     }
@@ -1395,6 +1428,11 @@ private:
             FromArray.ArraySize = 0;
             FromArray.ArrayMax  = 0;
         }
+    }
+
+    NODISCARD FORCEINLINE bool IsInAllocation(const ElementType* Element) const
+    {
+        return Element >= Allocator.GetAllocation() && Element < Allocator.GetAllocation() + ArraySize;
     }
 
     void ReserveUnchecked(const SizeType NewCapacity)

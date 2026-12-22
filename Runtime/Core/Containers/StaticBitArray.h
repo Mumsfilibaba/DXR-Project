@@ -54,7 +54,7 @@ public:
     {
         Reset();
 
-        NumValues = Math::Min<SizeType>(NumValues, NUM_BITS);
+        NumValues = Math::Min<SizeType>(NumValues, NumIntegers());
         for (SizeType Index = 0; Index < NumValues; ++Index)
         {
             Integers[Index] = InValues[Index];
@@ -73,7 +73,7 @@ public:
     {
         Reset();
 
-        for (SizeType Index = 0; Index < InNumBits; Index++)
+        for (SizeType Index = 0; Index < Math::Min<SizeType>(InNumBits, NUM_BITS); Index++)
         {
             AssignBitUnchecked(Index, bValue);
         }
@@ -91,7 +91,7 @@ public:
         SizeType Index = 0;
         for (bool bValue : InitList)
         {
-            AssignBitUnchecked(Index++, bValue);
+            AssignBit(Index++, bValue);
         }
     }
 
@@ -144,7 +144,7 @@ public:
         for (SizeType Index = 0; Index < NumIntegers(); ++Index)
         {
             const InIntegerType Element = Integers[Index];
-            BitCount += Bits::CountAssignedBits(Element);
+            BitCount += static_cast<SizeType>(Bits::CountAssignedBits(Element));
         }
 
         return BitCount;
@@ -201,7 +201,7 @@ public:
             const InIntegerType Element = Integers[Index];
             if (Element)
             {
-                const InIntegerType BitIndex = Bits::LeastSignificant<SizeType>(Element);
+                const SizeType BitIndex = Bits::LeastSignificant<SizeType>(Element);
                 Result = BitIndex + (Index * NumBitsPerInteger());
                 break;
             }
@@ -255,6 +255,8 @@ public:
         {
             Integers[Index] = ~Integers[Index];
         }
+
+        MaskLastInteger();
     }
 
     /**
@@ -278,6 +280,7 @@ public:
         if (Steps)
         {
             BitshiftLeftUnchecked(Steps);
+            MaskLastInteger();
         }
     }
 
@@ -651,7 +654,7 @@ private:
         while (ElementsToShift)
         {
             const InIntegerType Current = *(--Pointer);
-            *(Pointer) = (Current >> CurrShift) | (Previous << PrevShift);
+            *(Pointer) = CurrShift ? (Current >> CurrShift) | (Previous << PrevShift) : Current;
             Previous = Current;
 
             ElementsToShift--;
@@ -701,7 +704,7 @@ private:
         while (ElementsToShift)
         {
             const InIntegerType Current = *Pointer;
-            *(Pointer++) = (Current << CurrShift) | (Previous >> PrevShift);
+            *(Pointer++) = CurrShift ? (Current << CurrShift) | (Previous >> PrevShift) : Current;
             Previous = Current;
 
             ElementsToShift--;

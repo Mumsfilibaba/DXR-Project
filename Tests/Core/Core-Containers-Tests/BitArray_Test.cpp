@@ -26,6 +26,111 @@ static FString MakeStringFromBitArray(const BitArrayType& BitArray)
 
 #include <vector>
 
+// Does an operation at random to a bit array and to a std::vector<bool>, and compares the two after each
+template<typename IntegerType>
+static bool TestBitOperations(uint32 Seed)
+{
+    FRandom                Random(Seed);
+    TBitArray<IntegerType> Bits;
+    std::vector<bool>      Oracle;
+    for (int32 Step = 0; Step < 4000; ++Step)
+    {
+        const int32 Size      = static_cast<int32>(Oracle.size());
+        const int32 Operation = static_cast<int32>(Random.RandInt(0, 11));
+        const bool  bValue    = Random.RandBool();
+        const int32 At        = static_cast<int32>(Random.RandInt(0, Size));
+        const int32 Shift     = Random.RandBool() ? At : static_cast<int32>(Random.RandInt(0, 3)) * TBitArray<IntegerType>::NumBitsPerInteger();
+        if (Operation == 0 || Size == 0)
+        {
+            Bits.Add(bValue);
+            Oracle.push_back(bValue);
+        }
+        else if (Operation <= 2)
+        {
+            Bits.Insert(At, bValue);
+            Oracle.insert(Oracle.begin() + At, bValue);
+        }
+        else if (Operation == 3 && At < Size)
+        {
+            Bits.Remove(At);
+            Oracle.erase(Oracle.begin() + At);
+        }
+        else if (Operation == 4)
+        {
+            const int32 NewSize = static_cast<int32>(Random.RandInt(0, 200));
+            Bits.Resize(NewSize);
+            Oracle.resize(NewSize);
+        }
+        else if (Operation == 5)
+        {
+            Bits.BitwiseNot();
+            Oracle.flip();
+        }
+        else if (Operation == 6)
+        {
+            Bits <<= Shift;
+            Oracle.insert(Oracle.begin(), Shift, false);
+            Oracle.resize(Size);
+        }
+        else if (Operation == 7)
+        {
+            Bits >>= Shift;
+            Oracle.insert(Oracle.end(), Shift, false);
+            Oracle.erase(Oracle.begin(), Oracle.begin() + Shift);
+        }
+        else if (Operation == 8)
+        {
+            Bits.Shrink();
+        }
+        else if (Operation <= 11)
+        {
+            // Another array of a size of its own, where the operation covers the integers both have
+            const TBitArray<IntegerType> Other(static_cast<int32>(Random.RandInt(1, 200)), true);
+            const int32 NumPerInteger = TBitArray<IntegerType>::NumBitsPerInteger();
+            const int32 NumCovered    = Math::Min(Bits.IntegerSize(), Other.IntegerSize()) * NumPerInteger;
+            for (int32 Index = 0; Index < Math::Min(Size, NumCovered); ++Index)
+            {
+                const bool bOther = Index < Other.Size();
+                Oracle[Index] = Operation == 9 ? Oracle[Index] && bOther : (Operation == 10 ? Oracle[Index] || bOther : Oracle[Index] != bOther);
+            }
+
+            if (Operation == 9)
+            {
+                Bits &= Other;
+            }
+            else if (Operation == 10)
+            {
+                Bits |= Other;
+            }
+            else
+            {
+                Bits ^= Other;
+            }
+        }
+
+        int32 NumSet = 0;
+        int32 First  = 0;
+        int32 Last   = 0;
+        bool  bSame  = Bits.Size() == static_cast<int32>(Oracle.size());
+        for (int32 Index = 0; bSame && Index < Bits.Size(); ++Index)
+        {
+            const bool bSet = Oracle[Index];
+            bSame   = (Bits[Index] == true) == bSet;
+            First   = bSet && NumSet == 0 ? Index : First;
+            Last    = bSet ? Index : Last;
+            NumSet += bSet ? 1 : 0;
+        }
+
+        if (!bSame || Bits.CountAssignedBits() != NumSet || Bits.LeastSignificant() != First || Bits.MostSignificant() != Last)
+        {
+            LOG_ERROR("[FAIL] %d-bit integers differ after operation %d at step %d", static_cast<int32>(TBitArray<IntegerType>::NumBitsPerInteger()), Operation, Step);
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool TBitArray_Test()
 {
     TEST_BEGIN();
@@ -276,6 +381,24 @@ bool TBitArray_Test()
         TEST_EXPECT_EQ(Bits.Size(), 4);
     }
 
+    TEST_SECTION(TEXT("Every operation, step by step against std::vector<bool>"));
+    {
+        TEST_EXPECT(TestBitOperations<uint8>(1) && TestBitOperations<uint16>(2) && TestBitOperations<uint32>(3) && TestBitOperations<uint64>(4));
+    }
+
+    TEST_SECTION(TEXT("Equal goes by the bits, whatever's allocated and whatever integers hold them"));
+    {
+        const TBitArray<uint8> Four = { true, false, true, false };
+        const TBitArray<uint8> Five = { true, false, true, false, false };
+        TEST_EXPECT(Four != Five && Four == TBitArray<uint32>({ true, false, true, false }) && Four != TBitArray<uint32>({ true, false, true, true }));
+
+        TBitArray<uint8> Reserved(Four);
+        Reserved.Reserve(100);
+        TEST_EXPECT(Reserved == Four && Four == Reserved);
+        Reserved.Shrink();
+        TEST_EXPECT(Reserved == Four && Reserved.IntegerSize() == 1);
+    }
+
     TEST_SECTION(TEXT("TBitArray reallocation stress (seeded size sweep vs std::vector<bool>)"));
     {
         STRESS_SWEEP(TargetSize, Seed, Stress::DefaultSeedCount)
@@ -343,6 +466,32 @@ bool TStaticBitArray_Test()
         TEST_EXPECT_EQ(Bits.Size(), 16);
         TEST_EXPECT(Bits.HasNoBitSet());
         TEST_EXPECT_EQ(Bits.CountAssignedBits(), 0);
+    }
+
+    TEST_SECTION(TEXT("Bits past the end stay clear, and more values than fit are left out"));
+    {
+        const TStaticBitArray<11, uint8> None;
+        const TStaticBitArray<11, uint8> All(11, true);
+        const TStaticBitArray<11, uint8> TooMany(40, true);
+        TEST_EXPECT(~None == All && (~None).CountAssignedBits() == 11 && ~~All == All && TooMany == All);
+        TEST_EXPECT((All << 3).CountAssignedBits() == 8 && (All << 3).MostSignificant() == 10 && ((All << 3) >> 3).CountAssignedBits() == 8);
+
+        const uint8 Bytes[] = { 0xff, 0xff, 0xff, 0xff };
+        TEST_EXPECT((TStaticBitArray<11, uint8>(Bytes, 4)) == All);
+
+        const TStaticBitArray<4, uint8> Listed = { true, true, true, true, true, true };
+        TEST_EXPECT(Listed.CountAssignedBits() == 4);
+
+        // Steps the compiler can't see, as it folds a shift by a whole integer to something else than the processor gives
+        volatile int32 OneInteger  = 32;
+        volatile int32 TwoIntegers = 64;
+
+        TStaticBitArray<96, uint32> Wide;
+        Wide.AssignBit(1, true);
+
+        const TStaticBitArray<96, uint32> Left  = Wide << OneInteger;
+        const TStaticBitArray<96, uint32> Right = (Wide << TwoIntegers) >> OneInteger;
+        TEST_EXPECT(Left.LeastSignificant() == 33 && Left.CountAssignedBits() == 1 && Right.LeastSignificant() == 33 && Right.CountAssignedBits() == 1);
     }
 
     TEST_SECTION(TEXT("constexpr metadata (Size/Capacity/IntegerSize/CapacityInBytes)"));

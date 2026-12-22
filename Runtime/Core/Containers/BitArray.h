@@ -204,7 +204,7 @@ public:
         for (SizeType Index = 0; Index < NumElements; ++Index)
         {
             const InIntegerType Element = GetInteger(Index);
-            BitCount += Bits::CountAssignedBits(Element);
+            BitCount += static_cast<SizeType>(Bits::CountAssignedBits(Element));
         }
 
         return BitCount;
@@ -281,9 +281,7 @@ public:
         Reserve(NumBits + 1);
         BitshiftLeft_SimpleWithBitOffset(1, BitPosition);
 
-        const SizeType ElementIndex = GetArrayIndexOfBit(BitPosition);
-        InIntegerType& Element = GetInteger(ElementIndex);
-        Element |= (InIntegerType(bValue) << BitPosition);
+        AssignBitUnchecked(BitPosition, bValue);
         NumBits++;
     }
 
@@ -293,7 +291,7 @@ public:
      */
     inline void Remove(SizeType BitPosition)
     {
-        CHECK(BitPosition <= NumBits);
+        CHECK(BitPosition < NumBits);
         BitshiftRight_SimpleWithBitOffset(1, BitPosition);
         NumBits--;
     }
@@ -328,6 +326,7 @@ public:
     {
         Reserve(InNumBits);
         NumBits = InNumBits;
+        ClearUnusedBits();
     }
 
     /**
@@ -336,7 +335,7 @@ public:
     FORCEINLINE void Shrink()
     {
         const SizeType RequiredElements = GetNumIntegersRequiredForBits(NumBits);
-        if (RequiredElements >= NumElements)
+        if (RequiredElements < NumElements)
         {
             Allocator.Realloc(NumElements, RequiredElements);
             NumElements = RequiredElements;
@@ -369,6 +368,8 @@ public:
             InIntegerType& Element = GetInteger(Index);
             Element |= Other.GetInteger(Index);
         }
+
+        ClearUnusedBits();
     }
 
     /**
@@ -383,6 +384,8 @@ public:
             InIntegerType& Element = GetInteger(Index);
             Element ^= Other.GetInteger(Index);
         }
+
+        ClearUnusedBits();
     }
 
     /**
@@ -396,6 +399,8 @@ public:
             InIntegerType& Element = GetInteger(Index);
             Element = ~Element;
         }
+
+        ClearUnusedBits();
     }
 
     /**
@@ -405,7 +410,9 @@ public:
     FORCEINLINE void BitshiftRight(SizeType Steps)
     {
         if (Steps && NumBits)
+        {
             BitshiftRightUnchecked(Steps, 0);
+        }
     }
 
     /**
@@ -415,7 +422,10 @@ public:
     FORCEINLINE void BitshiftLeft(SizeType Steps)
     {
         if (Steps && NumBits)
+        {
             BitshiftLeftUnchecked(Steps, 0);
+            ClearUnusedBits();
+        }
     }
 
     /**
@@ -553,7 +563,7 @@ public:
      * @param RHS Number of steps to bitshift
      * @return Returns a reference to this object
      */
-    FORCEINLINE TBitArray& operator>>=(SizeType RHS) const
+    FORCEINLINE TBitArray& operator>>=(SizeType RHS)
     {
         BitshiftRight(RHS);
         return *this;
@@ -576,7 +586,7 @@ public:
      * @param RHS Number of steps to bitshift
      * @return Returns a reference to this object
      */
-    FORCEINLINE TBitArray& operator<<=(SizeType RHS) const
+    FORCEINLINE TBitArray& operator<<=(SizeType RHS)
     {
         BitshiftLeft(RHS);
         return *this;
@@ -642,7 +652,7 @@ public:
     template<typename OtherIntegerType, typename OtherAllocatorType>
     NODISCARD FORCEINLINE bool operator==(const TBitArray<OtherIntegerType, OtherAllocatorType>& RHS) const
     {
-        return CapacityInBytes() == RHS.CapacityInBytes() ? (Memory::Memcmp(Allocator.GetAllocation(), RHS.Allocator.GetAllocation(), CapacityInBytes()) == 0) : false;
+        return NumBits == RHS.Size() && Memory::Memcmp(Data(), RHS.Data(), (static_cast<uint64>(NumBits) + 7) / 8) == 0;
     }
 
     /**
@@ -867,7 +877,7 @@ private:
         while (ElementsToShift)
         {
             const InIntegerType Current = *(--Array);
-            *(Array) = (Current >> CurrShift) | (Previous << PrevShift);
+            *(Array) = CurrShift ? (Current >> CurrShift) | (Previous << PrevShift) : Current;
             Previous = Current;
             ElementsToShift--;
         }
@@ -933,7 +943,7 @@ private:
         while (ElementsToShift)
         {
             const InIntegerType Current = *Array;
-            *(Array++) = (Current << CurrShift) | (Previous >> PrevShift);
+            *(Array++) = CurrShift ? (Current << CurrShift) | (Previous >> PrevShift) : Current;
             Previous = Current;
             ElementsToShift--;
         }
@@ -957,15 +967,16 @@ private:
         *Array = (CurrentValue & InverseMask) | (StartValue & Mask);
     }
 
-    FORCEINLINE void MaskLastInteger()
+    // The bits past the last are kept zero, as counting, comparing and growing again go by whole integers or bytes
+    FORCEINLINE void ClearUnusedBits()
     {
-        const SizeType LastValidBit     = NumBits ? (NumBits - 1) : 0;
-        const SizeType LastElementIndex = GetArrayIndexOfBit(LastValidBit);
-        const SizeType LastBitIndex     = GetIndexOfBitInArray(LastValidBit);
+        const SizeType NumUsed = GetNumIntegersRequiredForBits(NumBits);
+        if (GetIndexOfBitInArray(NumBits) != 0)
+        {
+            GetInteger(NumUsed - 1) &= CreateMaskUpToBit(NumBits);
+        }
 
-        const InIntegerType Mask = CreateMaskUpToBit(LastBitIndex) | CreateMaskForBit(LastBitIndex);
-        InIntegerType& Element = GetInteger(LastElementIndex);
-        Element &= Mask;
+        Memory::Memzero(Allocator.GetAllocation() + NumUsed, sizeof(InIntegerType) * (NumElements - NumUsed));
     }
 
     NODISCARD FORCEINLINE InIntegerType& GetIntegerForBit(SizeType BitIndex)

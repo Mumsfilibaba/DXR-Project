@@ -111,6 +111,7 @@ bool TMap_Test()
 
         TEST_EXPECT_EQ(Map[3], 30);
         TEST_EXPECT_EQ(Map.FindOrAdd(3), 30); // existing key keeps its value
+        TEST_EXPECT(Map.FindOrAdd(3, 5) == 30 && Map[3] == 30 && Map.FindOrAdd(6, 60) == 60 && Map[6] == 60);
 
         TMap<int32, int32> Other;
         Other.Add(4, 40);

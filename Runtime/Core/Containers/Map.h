@@ -206,16 +206,15 @@ public:
     }
 
     /**
-     * @brief Find the value of a key, and overwrite or add it with the specified value
+     * @brief Find the value of a key, adding it with the specified value if it is missing
      * @param Key Key to look for
-     * @param Value Value to assign to the key
+     * @param Value Value to add the key with
      * @return Returns a reference to the value of the key
      */
     NODISCARD ValueType& FindOrAdd(const KeyType& Key, const ValueType& Value)
     {
         if (ValueType* Existing = Find(Key))
         {
-            *Existing = Value;
             return *Existing;
         }
 

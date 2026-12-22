@@ -348,6 +348,49 @@ bool TArray_Test()
         TEST_EXPECT(Array == TArray<FString>({ TEXT("r1"), TEXT("r2"), TEXT("front"), TEXT("a"), TEXT("mid"), TEXT("b"), TEXT("c"), TEXT("e1"), TEXT("e2") }));
     }
 
+    TEST_SECTION(TEXT("What's added or inserted may be in the array itself, whether or not it grows"));
+    {
+        // Long enough to be in memory of their own, so one read after it has moved isn't what it was
+        const FString First(TEXT("The first of the strings, longer than any that's kept in place"));
+        const FString Second(TEXT("The second of the strings, longer than any that's kept in place"));
+        bool bSame = true;
+        for (int32 Slack = 0; Slack < 4; ++Slack)
+        {
+            const auto MakeArray = [&](TArray<FString>& Array)
+            {
+                Array = TArray<FString>({ First, Second });
+                Array.Shrink();
+                Array.Reserve(2 + Slack);
+            };
+
+            TArray<FString> Array;
+            MakeArray(Array);
+            Array.Add(Array[0]);
+            Array.Emplace(*Array[1]);
+            bSame = bSame && Array == TArray<FString>({ First, Second, First, Second });
+
+            MakeArray(Array);
+            Array.Insert(0, Array[1]);
+            Array.EmplaceAt(1, Array[2]);
+            bSame = bSame && Array == TArray<FString>({ Second, Second, First, Second });
+
+            MakeArray(Array);
+            Array.Append(Array);
+            bSame = bSame && Array == TArray<FString>({ First, Second, First, Second });
+
+            MakeArray(Array);
+            Array.Insert(1, Array.Data(), 2);
+            bSame = bSame && Array == TArray<FString>({ First, First, Second, Second });
+
+            TArray<FString, TInlineArrayAllocator<FString, 2>> Inline = { First, Second };
+            Inline.Add(Inline[0]);
+            Inline.Insert(0, Inline[1]);
+            bSame = bSame && Inline.Size() == 4 && Inline[0] == Second && Inline[1] == First && Inline[2] == Second && Inline[3] == First;
+        }
+
+        TEST_EXPECT(bSame);
+    }
+
     TEST_SECTION(TEXT("TArray::RemoveAt (single / range)"));
     {
         TArray<FString> Array = { TEXT("0"), TEXT("1"), TEXT("2"), TEXT("3"), TEXT("4"), TEXT("5") };
