@@ -1,4 +1,4 @@
-#include "SourceFormats/Exif.h"
+#include "Core/Image/Exif.h"
 
 // After the Exif 2.3 specification: a TIFF header, then the first IFD's 12-byte entries of tag, type, count and value
 static uint32 ReadInteger(const uint8* Bytes, int32 Size, bool bBigEndian)

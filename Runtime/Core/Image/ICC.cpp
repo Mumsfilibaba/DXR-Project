@@ -1,4 +1,4 @@
-#include "SourceFormats/ICC.h"
+#include "Core/Image/ICC.h"
 
 static constexpr uint32 HeaderSize   = 128;
 static constexpr uint32 TagEntrySize = 12;

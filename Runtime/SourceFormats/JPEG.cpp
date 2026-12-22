@@ -1,9 +1,9 @@
 #include "Core/Containers/StringConversion.h"
+#include "Core/Image/Exif.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Templates/NumericLimits.h"
-#include "SourceFormats/Exif.h"
 #include "SourceFormats/JPEG.h"
 
 #if PLATFORM_SUPPORT_AVX2_INTRIN

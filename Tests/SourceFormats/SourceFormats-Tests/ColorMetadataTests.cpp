@@ -1,10 +1,10 @@
 #include "SourceFormatsTests.h"
 
 #include <Core/Filesystem/File.h>
+#include <Core/Image/Exif.h>
+#include <Core/Image/ICC.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/Exif.h>
-#include <SourceFormats/ICC.h>
 #include <SourceFormats/PNG.h>
 #include <SourceFormats/TIFF.h>
 

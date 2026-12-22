@@ -175,10 +175,10 @@ static bool ReadStringVector(const FEXRAttribute& Attribute, TArray<FString>& Ou
     return !Reader.HasError() && Attribute.Type.Equals(TEXT("stringvector"));
 }
 
-static bool ReadChromaticities(const FEXRAttribute& Attribute, FEXRChromaticities& OutChromaticities)
+static bool ReadChromaticities(const FEXRAttribute& Attribute, FChromaticities& OutChromaticities)
 {
     FBinaryReader Reader(Attribute.Value.Data(), static_cast<uint64>(Attribute.Value.Size()));
-    for (FEXRChromaticity* Point : { &OutChromaticities.Red, &OutChromaticities.Green, &OutChromaticities.Blue, &OutChromaticities.White })
+    for (FChromaticity* Point : { &OutChromaticities.Red, &OutChromaticities.Green, &OutChromaticities.Blue, &OutChromaticities.White })
     {
         Point->X = Reader.ReadFloat();
         Point->Y = Reader.ReadFloat();
@@ -187,7 +187,7 @@ static bool ReadChromaticities(const FEXRAttribute& Attribute, FEXRChromaticitie
     return !Reader.HasError() && Attribute.Type.Equals(TEXT("chromaticities"));
 }
 
-static bool ReadChromaticity(const FEXRAttribute& Attribute, FEXRChromaticity& OutPoint)
+static bool ReadChromaticity(const FEXRAttribute& Attribute, FChromaticity& OutPoint)
 {
     FBinaryReader Reader(Attribute.Value.Data(), static_cast<uint64>(Attribute.Value.Size()));
     OutPoint.X = Reader.ReadFloat();

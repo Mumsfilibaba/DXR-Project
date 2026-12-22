@@ -2,12 +2,12 @@
 #include "Core/Compression/Inflate.h"
 #include "Core/Containers/StringConversion.h"
 #include "Core/Filesystem/File.h"
+#include "Core/Image/Exif.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/CRC.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Templates/NumericLimits.h"
-#include "SourceFormats/Exif.h"
 #include "SourceFormats/PNG.h"
 
 static constexpr uint8 Signature[8] = { 137, 80, 78, 71, 13, 10, 26, 10 };

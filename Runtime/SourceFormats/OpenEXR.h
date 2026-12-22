@@ -2,6 +2,7 @@
 #include "Core/Containers/Array.h"
 #include "Core/Containers/Optional.h"
 #include "Core/Containers/String.h"
+#include "Core/Image/Chromaticities.h"
 #include "Core/Math/Matrix3.h"
 
 enum class EEXRPixelType : uint8
@@ -92,22 +93,6 @@ struct FEXRTileDesc
     EEXRLevelRounding Rounding  = EEXRLevelRounding::Down;
 };
 
-// A CIE xy chromaticity
-struct FEXRChromaticity
-{
-    float X = 0.0f;
-    float Y = 0.0f;
-};
-
-// The chromaticities of an image's primaries and of the white R, G and B equal to each other make, Rec. 709's when a header names none
-struct FEXRChromaticities
-{
-    FEXRChromaticity Red   = { 0.6400f, 0.3300f };
-    FEXRChromaticity Green = { 0.3000f, 0.6000f };
-    FEXRChromaticity Blue  = { 0.1500f, 0.0600f };
-    FEXRChromaticity White = { 0.3127f, 0.3290f };
-};
-
 // An attribute as the file stores it, for those the reader doesn't interpret itself
 struct FEXRAttribute
 {
@@ -139,10 +124,10 @@ struct FEXRHeader
     /** @brief The views a multi-view part holds, the default first; channels of the others carry their view's name (see FindLayers) */
     TArray<FString> Views;
 
-    TOptional<FEXRChromaticities> Chromaticities;
+    TOptional<FChromaticities> Chromaticities;
 
     /** @brief The white the colours are relative to, when the header names one; converting them to other primaries adapts it */
-    TOptional<FEXRChromaticity> AdoptedNeutral;
+    TOptional<FChromaticity> AdoptedNeutral;
 
     /** @brief Set for an environment map: a latitude-longitude panorama, or a cube's faces stacked +X, -X, +Y, -Y, +Z, -Z down the image */
     TOptional<EEXREnvMap> EnvMap;
@@ -248,9 +233,6 @@ struct SOURCEFORMATS_API OpenEXR
      * colorimetrically, or adapting the header's adopted neutral to D65 with the Bradford transform when it names one
      */
     NODISCARD static FMatrix3 GetRec709Matrix(const FEXRHeader& Header);
-
-    /** @return Returns the matrix that turns colours in these primaries, as row vectors, into CIE XYZ with Y 1 for their white */
-    NODISCARD static FMatrix3 GetRGBToXYZ(const FEXRChromaticities& Chromaticities);
 
     /** @return Returns the channel's index, or -1 when the image has none of that name */
     NODISCARD static int32 FindChannel(const FEXRImage& Image, const FString& Name);

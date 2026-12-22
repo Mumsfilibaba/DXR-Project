@@ -1,7 +1,7 @@
 #include "Core/Misc/FrameProfiler.h"
+#include "AssetCore/ImageFile.h"
 #include "SourceFormats/BMP.h"
 #include "SourceFormats/GIF.h"
-#include "SourceFormats/ImageFile.h"
 #include "SourceFormats/JPEG.h"
 #include "SourceFormats/PIC.h"
 #include "SourceFormats/PNG.h"

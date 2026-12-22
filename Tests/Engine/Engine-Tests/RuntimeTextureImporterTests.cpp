@@ -8,7 +8,7 @@
 #include <Engine/Assets/AssetImporters/TextureImporterDDS.h>
 #include <Engine/Resources/Texture.h>
 #include <RendererCore/TextureResourceData.h>
-#include <SourceFormats/ImageFile.h>
+#include <AssetCore/ImageFile.h>
 
 #include "TestCommon/TestMacros.h"
 

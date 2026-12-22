@@ -3,7 +3,7 @@
 #include "Core/Tasks/ParallelFor.h"
 #include "SourceFormats/OpenEXR.h"
 
-// Layers, views and colour, after OpenEXR's ImfMultiView, ImfRgbaFile, ImfRgbaYca, ImfChromaticities and ImfAcesFile (BSD-3-Clause, Copyright
+// Layers, views and colour, after OpenEXR's ImfMultiView, ImfRgbaFile, ImfRgbaYca and ImfAcesFile (BSD-3-Clause, Copyright
 // Contributors to the OpenEXR Project, see LICENSE-OpenEXR.md): which channels make up a picture in the default view, how luminance and
 // chroma become RGB, and how one set of primaries converts to another
 
@@ -71,29 +71,6 @@ static int32* FindLayerSlot(FEXRLayer& Layer, const FString& Base)
     }
 
     return nullptr;
-}
-
-// RGB to XYZ for row vectors, as ImfChromaticities' RGBtoXYZ works it out with Y 1 for white
-FMatrix3 OpenEXR::GetRGBToXYZ(const FEXRChromaticities& Chromaticities)
-{
-    const FEXRChromaticity& Red   = Chromaticities.Red;
-    const FEXRChromaticity& Green = Chromaticities.Green;
-    const FEXRChromaticity& Blue  = Chromaticities.Blue;
-    const FEXRChromaticity& White = Chromaticities.White;
-
-    const float X = White.X / White.Y;
-    const float Y = 1.0f;
-    const float Z = (1.0f - White.X - White.Y) / White.Y;
-
-    const float Denominator = Red.X * (Blue.Y - Green.Y) + Blue.X * (Green.Y - Red.Y) + Green.X * (Red.Y - Blue.Y);
-    const float RedScale    = (X * (Blue.Y - Green.Y) - Green.X * (Y * (Blue.Y - 1.0f) + Blue.Y * (X + Z)) + Blue.X * (Y * (Green.Y - 1.0f) + Green.Y * (X + Z))) / Denominator;
-    const float GreenScale  = (X * (Red.Y - Blue.Y) + Red.X * (Y * (Blue.Y - 1.0f) + Blue.Y * (X + Z)) - Blue.X * (Y * (Red.Y - 1.0f) + Red.Y * (X + Z))) / Denominator;
-    const float BlueScale   = (X * (Green.Y - Red.Y) - Red.X * (Y * (Green.Y - 1.0f) + Green.Y * (X + Z)) + Green.X * (Y * (Red.Y - 1.0f) + Red.Y * (X + Z))) / Denominator;
-
-    return FMatrix3(
-        RedScale * Red.X, RedScale * Red.Y, RedScale * (1.0f - Red.X - Red.Y),
-        GreenScale * Green.X, GreenScale * Green.Y, GreenScale * (1.0f - Green.X - Green.Y),
-        BlueScale * Blue.X, BlueScale * Blue.Y, BlueScale * (1.0f - Blue.X - Blue.Y));
 }
 
 // Spreads a channel's samples in one level over every pixel they cover, Stride floats apart in Output
@@ -410,7 +387,7 @@ void OpenEXR::GetLayerColors(const FEXRFile& File, const FEXRLayer& Layer, int32
     const FEXRLevel& Level = Image.Levels[LevelIndex];
 
     // The luminance weights follow the part's primaries
-    const FMatrix3 RGBToXYZ = OpenEXR::GetRGBToXYZ(Image.Header.Chromaticities.HasValue() ? Image.Header.Chromaticities.GetValue() : FEXRChromaticities());
+    const FMatrix3 RGBToXYZ = Chromaticities::GetRGBToXYZ(Image.Header.Chromaticities.HasValue() ? Image.Header.Chromaticities.GetValue() : FChromaticities());
     const FVector3 Weights  = FVector3(RGBToXYZ.M[0][1], RGBToXYZ.M[1][1], RGBToXYZ.M[2][1]) / (RGBToXYZ.M[0][1] + RGBToXYZ.M[1][1] + RGBToXYZ.M[2][1]);
 
     const bool bLuminance = Layer.Red < 0 && Layer.Green < 0 && Layer.Blue < 0 && Layer.Luminance >= 0;
@@ -466,10 +443,10 @@ FMatrix3 OpenEXR::GetRec709Matrix(const FEXRHeader& Header)
     const FMatrix3 BradfordCone(0.895100f, -0.750200f, 0.038900f, 0.266400f, 1.713500f, -0.068500f, -0.161400f, 0.036700f, 1.029600f);
     const FMatrix3 BradfordConeInverse(0.986993f, 0.432305f, -0.008529f, -0.147054f, 0.518360f, 0.040043f, 0.159963f, 0.049291f, 0.968487f);
 
-    const FEXRChromaticities Rec709;
-    FEXRChromaticities       Source = Header.Chromaticities.HasValue() ? Header.Chromaticities.GetValue() : Rec709;
+    const FChromaticities Rec709;
+    FChromaticities       Source = Header.Chromaticities.HasValue() ? Header.Chromaticities.GetValue() : Rec709;
 
-    const auto IsSame = [](const FEXRChromaticity& First, const FEXRChromaticity& Second)
+    const auto IsSame = [](const FChromaticity& First, const FChromaticity& Second)
     {
         return First.X == Second.X && First.Y == Second.Y;
     };
@@ -488,17 +465,17 @@ FMatrix3 OpenEXR::GetRec709Matrix(const FEXRHeader& Header)
         Source.White = Header.AdoptedNeutral.GetValue();
     }
 
-    const auto ToXYZ = [](const FEXRChromaticity& White)
+    const auto ToXYZ = [](const FChromaticity& White)
     {
         return FVector3(White.X / White.Y, 1.0f, (1.0f - White.X - White.Y) / White.Y);
     };
 
-    FMatrix3 Matrix = GetRGBToXYZ(Source);
+    FMatrix3 Matrix = Chromaticities::GetRGBToXYZ(Source);
     if (bAdapt)
     {
         const FVector3 Ratio = (BradfordCone * ToXYZ(Rec709.White)) / (BradfordCone * ToXYZ(Source.White));
         Matrix = Matrix * BradfordCone * FMatrix3::Scale(Ratio) * BradfordConeInverse;
     }
 
-    return Matrix * GetRGBToXYZ(Rec709).GetInverse();
+    return Matrix * Chromaticities::GetRGBToXYZ(Rec709).GetInverse();
 }

@@ -28,6 +28,19 @@ function IncludeIndexedModule(ModuleName)
             ModuleRule.AddIncludeDirs({
                 GetRuntimeFolderPath()
             })
+
+            -- A module in a folder of its kind, such as Runtime/Formats/FormatPNG, is included by its own name and grouped by the folder
+            local ParentDir = path.getdirectory(ModuleInfo.ScriptDir)
+            local ParentDirRelative = path.getrelative(GetRuntimeFolderPath(), ParentDir)
+            if ParentDirRelative ~= "." then
+                ModuleRule.AddIncludeDirs({
+                    CreateOsPath(ParentDir)
+                })
+
+                if (not ModuleRule.Group) or ModuleRule.Group == "" then
+                    ModuleRule.SetGroup((ParentDirRelative:gsub("\\", "/")))
+                end
+            end
         elseif ModuleInfo.Root == "ThirdParty" then
             -- Include the module's actual folder so consumers can do something like '#include <ModuleName/...>'
             ModuleRule.AddExternalIncludeDirs({

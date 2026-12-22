@@ -8,7 +8,7 @@
 #include "Core/Misc/OutputDeviceManager.h"
 #include "AssetCore/VertexWelder.h"
 #include "AssetCore/ModelImporters/OBJImporter.h"
-#include "SourceFormats/ImageFile.h"
+#include "AssetCore/ImageFile.h"
 #include "SourceFormats/OBJ.h"
 
 // A file's bytes, or false where it can't be read

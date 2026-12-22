@@ -3,7 +3,7 @@
 #include "Core/Platform/PlatformFile.h"
 #include "Engine/Assets/AssetImporters/TextureImporterBase.h"
 #include "Engine/Resources/Texture.h"
-#include "SourceFormats/ImageFile.h"
+#include "AssetCore/ImageFile.h"
 
 // The format an image's samples and channels load as: grey as R, grey and alpha as RG, and colour, with or without alpha, as RGBA, since
 // three-channel formats aren't loaded

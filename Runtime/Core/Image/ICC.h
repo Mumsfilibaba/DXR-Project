@@ -14,7 +14,7 @@ struct FICCProfile
     FString Description;
 };
 
-struct SOURCEFORMATS_API ICC
+struct CORE_API ICC
 {
     /**
      * @brief Read an ICC profile's header and description, after the ICC.1 specification (versions 2 and 4)

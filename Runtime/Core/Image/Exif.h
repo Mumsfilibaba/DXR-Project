@@ -1,7 +1,7 @@
 #pragma once
 #include "Core/Containers/String.h"
 
-struct SOURCEFORMATS_API Exif
+struct CORE_API Exif
 {
     /**
      * @brief The orientation tag of an Exif block's first IFD: 1 as stored, 2 to 8 mirrored or turned as the Exif specification lists them

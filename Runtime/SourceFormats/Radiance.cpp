@@ -1,10 +1,10 @@
 #include "Core/Containers/StringConversion.h"
+#include "Core/Image/Chromaticities.h"
 #include "Core/Math/Math.h"
 #include "Core/Math/Matrix3.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Templates/NumericLimits.h"
-#include "SourceFormats/OpenEXR.h"
 #include "SourceFormats/Radiance.h"
 
 #include <cmath>
@@ -19,7 +19,7 @@ static constexpr int32 MinEncodedLength = 8;
 static constexpr int32 MaxEncodedLength = 0x7FFF;
 
 // Radiance's own primaries and its equal-energy white (color.h's CIE_x_r and the rest), which an XYZE picture is converted through
-static constexpr FEXRChromaticities RadiancePrimaries = { { 0.640f, 0.330f }, { 0.290f, 0.600f }, { 0.150f, 0.060f }, { 1.0f / 3.0f, 1.0f / 3.0f } };
+static constexpr FChromaticities RadiancePrimaries = { { 0.640f, 0.330f }, { 0.290f, 0.600f }, { 0.150f, 0.060f }, { 1.0f / 3.0f, 1.0f / 3.0f } };
 
 // A header's PRIMARIES within this of a set's are taken as that set, since writers round them to three or four places
 static constexpr float PrimariesTolerance = 1.0e-3f;
@@ -121,9 +121,9 @@ static bool IsTriangle(const float* Primaries)
     return Primaries[1] > 0.0f && Primaries[3] > 0.0f && Primaries[5] > 0.0f && Primaries[7] > 0.0f && Math::Abs(Area) > 1.0e-6f;
 }
 
-static bool IsSamePrimaries(const TArray<float>& Primaries, const FEXRChromaticities& Set)
+static bool IsSamePrimaries(const TArray<float>& Primaries, const FChromaticities& Set)
 {
-    const FEXRChromaticity* Points[] = { &Set.Red, &Set.Green, &Set.Blue, &Set.White };
+    const FChromaticity* Points[] = { &Set.Red, &Set.Green, &Set.Blue, &Set.White };
     for (int32 Index = 0; Index < 4; ++Index)
     {
         if (Math::Abs(Primaries[Index * 2] - Points[Index]->X) > PrimariesTolerance || Math::Abs(Primaries[Index * 2 + 1] - Points[Index]->Y) > PrimariesTolerance)
@@ -440,17 +440,17 @@ void Radiance::GetRowColors(const FRadianceImage& Image, int32 Row, float* OutCo
     bool     bConvert = false;
     if (Image.bXYZ)
     {
-        ToRGB    = OpenEXR::GetRGBToXYZ(RadiancePrimaries).GetInverse();
+        ToRGB    = Chromaticities::GetRGBToXYZ(RadiancePrimaries).GetInverse();
         bConvert = true;
     }
-    else if (Image.Primaries.Size() == 8 && !IsSamePrimaries(Image.Primaries, RadiancePrimaries) && !IsSamePrimaries(Image.Primaries, FEXRChromaticities()))
+    else if (Image.Primaries.Size() == 8 && !IsSamePrimaries(Image.Primaries, RadiancePrimaries) && !IsSamePrimaries(Image.Primaries, FChromaticities()))
     {
-        FEXRChromaticities Primaries;
+        FChromaticities Primaries;
         Primaries.Red   = { Image.Primaries[0], Image.Primaries[1] };
         Primaries.Green = { Image.Primaries[2], Image.Primaries[3] };
         Primaries.Blue  = { Image.Primaries[4], Image.Primaries[5] };
         Primaries.White = { Image.Primaries[6], Image.Primaries[7] };
-        ToRGB    = OpenEXR::GetRGBToXYZ(Primaries) * OpenEXR::GetRGBToXYZ(FEXRChromaticities()).GetInverse();
+        ToRGB    = Chromaticities::GetRGBToXYZ(Primaries) * Chromaticities::GetRGBToXYZ(FChromaticities()).GetInverse();
         bConvert = true;
     }
 

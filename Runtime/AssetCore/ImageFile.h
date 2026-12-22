@@ -44,7 +44,7 @@ struct FDecodedImage
     TArray<FString> Warnings;
 };
 
-struct SOURCEFORMATS_API ImageFile
+struct ASSETCORE_API ImageFile
 {
     /** @return Returns which format the bytes are, by each reader's magic, TGA last as it has none */
     NODISCARD static EImageFileFormat Identify(const uint8* Data, uint64 Size);
