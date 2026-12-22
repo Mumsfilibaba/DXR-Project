@@ -28,6 +28,7 @@
 #include "LinkedList_Test.h"
 #include "StringView_Test.h"
 #include "StaticString_Test.h"
+#include "StringOrder_Test.h"
 #include "CRC_Test.h"
 #include "Sort_Test.h"
 #include "UniformGrid2D_Test.h"
@@ -153,6 +154,10 @@ static void Tests()
 
 #if RUN_STATICSTRING_SUITE
     RUN_TEST(TEXT("StaticString"), StaticString_Suite());
+#endif
+
+#if RUN_STRINGORDER_SUITE
+    RUN_TEST(TEXT("StringOrder"), StringOrder_Suite());
 #endif
 
 #if RUN_CRC_TEST

@@ -4,6 +4,12 @@
 #include "Core/Memory/Memory.h"
 #include "Core/Platform/PlatformString.h"
 
+enum class EStringCaseType
+{
+    NoCase        = 1,
+    CaseSensitive = 2
+};
+
 template<typename CharType>
 struct TIsCharType
 {
@@ -188,6 +194,59 @@ public:
     {
         return FPlatformString::Strnicmp(LHS, RHS, InLength);
     }
+
+    // These go by the lengths alone, a zero being a character like any other, where the ones above end at one
+
+    NODISCARD static FORCEINLINE int32 Compare(const CharType* LHS, const CharType* RHS, int32 InLength, EStringCaseType CaseType) noexcept
+    {
+        for (int32 Index = 0; Index < InLength; ++Index)
+        {
+            if (LHS[Index] != RHS[Index])
+            {
+                const int32 Order = (CaseType == EStringCaseType::NoCase) ? Strnicmp(LHS + Index, RHS + Index, 1) : Strncmp(LHS + Index, RHS + Index, 1);
+                if (Order != 0)
+                {
+                    return Order;
+                }
+            }
+        }
+
+        return 0;
+    }
+
+    NODISCARD static FORCEINLINE bool Equals(const CharType* LHS, const CharType* RHS, int32 InLength, EStringCaseType CaseType) noexcept
+    {
+        return (CaseType == EStringCaseType::NoCase) ? (Compare(LHS, RHS, InLength, CaseType) == 0) : (Memory::Memcmp(LHS, RHS, static_cast<uint64>(InLength) * sizeof(CharType)) == 0);
+    }
+
+    // The first or last place in a string another is found at, or -1. The first is searched for from a position, and the last back from one
+    NODISCARD static FORCEINLINE int32 Find(const CharType* String, int32 InLength, const CharType* Search, int32 SearchLength, int32 Position, EStringCaseType CaseType) noexcept
+    {
+        for (int32 Index = Position; Index <= InLength - SearchLength; ++Index)
+        {
+            if (Equals(String + Index, Search, SearchLength, CaseType))
+            {
+                return Index;
+            }
+        }
+
+        return -1;
+    }
+
+    NODISCARD static FORCEINLINE int32 FindLast(const CharType* String, const CharType* Search, int32 SearchLength, int32 Position, EStringCaseType CaseType) noexcept
+    {
+        for (int32 Index = Position - SearchLength; Index >= 0; --Index)
+        {
+            if (Equals(String + Index, Search, SearchLength, CaseType))
+            {
+                return Index;
+            }
+        }
+
+        return -1;
+    }
+
+public:
 
     static FORCEINLINE int32 Strtoi(const CharType* String, CharType** End, int32 Base) noexcept
     {

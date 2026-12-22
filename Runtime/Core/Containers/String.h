@@ -213,7 +213,7 @@ public:
 
         if (InLength > 0)
         {
-            CStringType::Strncpy(CharData.Data(), InString, InLength);
+            CStringType::Strnmove(CharData.Data(), InString, InLength);
             CharData[InLength] = 0;
         }
         else
@@ -277,8 +277,12 @@ public:
             // Need to take into account that there is a possibility that the only current character is null
             const SizeType NumUninitialized = CharData.IsEmpty() ? InLength + 1 : InLength;
             const SizeType OldLength = Length();
+
+            // Text of this string itself moves with it when it grows
+            const bool     bIsOwnText = InString >= CharData.Data() && InString < CharData.Data() + CharData.Size();
+            const PTR_INT  Offset     = bIsOwnText ? InString - CharData.Data() : 0;
             CharData.AppendUninitialized(NumUninitialized);
-            CStringType::Strncpy(CharData.Data() + OldLength, InString, InLength);
+            CStringType::Strnmove(CharData.Data() + OldLength, bIsOwnText ? CharData.Data() + Offset : InString, InLength);
             CharData[Length()] = 0;
         }
     }
@@ -347,7 +351,7 @@ public:
 
         if (CopySize > 0)
         {
-            CStringType::Strncpy(Buffer, CharData.Data() + Position, CopySize);
+            CStringType::Strnmove(Buffer, CharData.Data() + Position, CopySize);
         }
 
         Buffer[CopySize] = 0;
@@ -484,7 +488,7 @@ public:
     FORCEINLINE void TrimStartInline()
     {
         SizeType Index = 0;
-        while (CharTraitsType::IsWhitespace(CharData[Index]))
+        while (Index < Length() && CharTraitsType::IsWhitespace(CharData[Index]))
         {
             Index++;
         }
@@ -515,7 +519,7 @@ public:
             NewLength--;
         }
 
-        CharData.RemoveAt(NewLength + 1, OldLength - NewLength);
+        CharData.RemoveAt(NewLength, OldLength - NewLength);
     }
 
     /**
@@ -567,14 +571,7 @@ public:
      */
     NODISCARD FORCEINLINE SizeType Compare(const CharType* InString, EStringCaseType CaseType = EStringCaseType::CaseSensitive) const
     {
-        if (CaseType == EStringCaseType::NoCase)
-        {
-            return static_cast<SizeType>(CStringType::Stricmp(CharData.Data(), InString));
-        }
-        else
-        {
-            return static_cast<SizeType>(CStringType::Strcmp(CharData.Data(), InString));
-        }
+        return Compare(InString, CStringType::Strlen(InString), CaseType);
     }
 
     /**
@@ -586,15 +583,12 @@ public:
      */
     NODISCARD FORCEINLINE SizeType Compare(const CharType* InString, SizeType InLength, EStringCaseType CaseType = EStringCaseType::CaseSensitive) const
     {
-        const SizeType MinLength = Math::Min(Length(), InLength);
-        if (CaseType == EStringCaseType::NoCase)
-        {
-            return static_cast<SizeType>(CStringType::Strnicmp(CharData.Data(), InString, MinLength));
-        }
-        else
-        {
-            return static_cast<SizeType>(CStringType::Strncmp(CharData.Data(), InString, MinLength));
-        }
+        const SizeType ThisLength = Length();
+        const SizeType MinLength  = Math::Min(ThisLength, InLength);
+        const int32    Order      = CStringType::Compare(CharData.Data(), InString, MinLength, CaseType);
+
+        // One that starts the other comes before it
+        return static_cast<SizeType>((Order != 0) ? Order : (ThisLength > InLength) - (ThisLength < InLength));
     }
 
     /**
@@ -629,24 +623,7 @@ public:
      */
     NODISCARD FORCEINLINE bool Equals(const CharType* InString, SizeType InLength, EStringCaseType CaseType = EStringCaseType::CaseSensitive) const
     {
-        const SizeType CurrentLength = Length();
-        if (CurrentLength != InLength)
-        {
-            return false;
-        }
-
-        if (CaseType == EStringCaseType::CaseSensitive)
-        {
-            return CStringType::Strncmp(CharData.Data(), InString, CurrentLength) == 0;
-        }
-        else if (CaseType == EStringCaseType::NoCase)
-        {
-            return CStringType::Strnicmp(CharData.Data(), InString, CurrentLength) == 0;
-        }
-        else
-        {
-            return false;
-        }
+        return Length() == InLength && CStringType::Equals(CharData.Data(), InString, InLength, CaseType);
     }
 
     /**
@@ -658,35 +635,7 @@ public:
      */
     NODISCARD FORCEINLINE SizeType Find(const CharType* InString, SizeType Position, EStringCaseType CaseType) const
     {
-        const SizeType CurrentLength = Length();
-        if (!CurrentLength)
-        {
-            return 0;
-        }
-
-        if (InString == nullptr)
-        {
-            return InvalidIndex;
-        }
-
-        SizeType Index = 0;
-        if (Position != InvalidIndex && CurrentLength > 0)
-        {
-            Index += Math::Clamp(Position, 0, CurrentLength - 1);
-        }
-
-        if (CaseType == EStringCaseType::CaseSensitive)
-        {
-            const CharType* RESTRICT Result = CStringType::Strstr(CharData.Data() + Index, InString);
-            return Result ? static_cast<SizeType>(static_cast<PTR_INT>(Result - CharData.Data())) : InvalidIndex;
-        }
-        else if (CaseType == EStringCaseType::NoCase)
-        {
-            const CharType* RESTRICT Result = CStringType::Stristr(CharData.Data() + Index, InString);
-            return Result ? static_cast<SizeType>(static_cast<PTR_INT>(Result - CharData.Data())) : InvalidIndex;
-        }
-
-        return InvalidIndex;
+        return (InString != nullptr) ? FindText(InString, CStringType::Strlen(InString), Position, CaseType) : InvalidIndex;
     }
 
     /**
@@ -721,7 +670,7 @@ public:
     template<typename StringType>
     NODISCARD FORCEINLINE SizeType Find(const StringType& InString, SizeType Position = InvalidIndex) const requires(TIsTStringType<StringType>::Value)
     {
-        return Find(InString.Data(), Position);
+        return FindText(InString.Data(), InString.Length(), Position, EStringCaseType::CaseSensitive);
     }
 
     /**
@@ -734,7 +683,7 @@ public:
     template<typename StringType>
     NODISCARD FORCEINLINE SizeType Find(const StringType& InString, EStringCaseType CaseType, SizeType Position = InvalidIndex) const requires(TIsTStringType<StringType>::Value)
     {
-        return Find(InString.Data(), CaseType, Position);
+        return FindText(InString.Data(), InString.Length(), Position, CaseType);
     }
 
     /**
@@ -748,13 +697,13 @@ public:
         const SizeType CurrentLength = Length();
         if (!CurrentLength)
         {
-            return 0;
+            return InvalidIndex;
         }
 
         const CharType* RESTRICT Current = CharData.Data();
-        if (Position != InvalidIndex && CurrentLength > 0)
+        if (Position != InvalidIndex)
         {
-            Current += Math::Clamp(Position, 0, CurrentLength - 1);
+            Current += Math::Clamp(Position, 0, CurrentLength);
         }
 
         for (const CharType* RESTRICT End = CharData.Data() + CurrentLength; Current != End; ++Current)
@@ -780,13 +729,13 @@ public:
         const SizeType CurrentLength = Length();
         if (!CurrentLength)
         {
-            return 0;
+            return InvalidIndex;
         }
 
         const CharType* RESTRICT Current = CharData.Data();
-        if (Position != InvalidIndex && CurrentLength > 0)
+        if (Position != InvalidIndex)
         {
-            Current += Math::Clamp(Position, 0, CurrentLength - 1);
+            Current += Math::Clamp(Position, 0, CurrentLength);
         }
 
         for (const CharType *RESTRICT End = CharData.Data() + CurrentLength; Current != End; ++Current)
@@ -809,58 +758,7 @@ public:
      */
     NODISCARD FORCEINLINE SizeType FindLast(const CharType* InString, SizeType Position, EStringCaseType CaseType) const
     {
-        const SizeType CurrentLength = Length();
-        if (!CurrentLength)
-        {
-            return 0;
-        }
-
-        if (InString == nullptr)
-        {
-            return InvalidIndex;
-        }
-
-        if (Position == InvalidIndex || Position > CurrentLength)
-        {
-            Position = CurrentLength;
-        }
-
-        const SizeType SearchLength = CStringType::Strlen(InString);
-        if (SearchLength == 0)
-        {
-            return Position;
-        }
-
-        if (SearchLength > Position)
-        {
-            return InvalidIndex;
-        }
-
-        const CharType* RESTRICT Data = CharData.Data();
-        for (SizeType Index = Position - SearchLength; Index >= 0; --Index)
-        {
-            bool bMatch = false;
-            if (CaseType == EStringCaseType::CaseSensitive)
-            {
-                bMatch = CStringType::Strncmp(Data + Index, InString, SearchLength) == 0;
-            }
-            else if (CaseType == EStringCaseType::NoCase)
-            {
-                bMatch = CStringType::Strnicmp(Data + Index, InString, SearchLength) == 0;
-            }
-
-            if (bMatch)
-            {
-                return Index;
-            }
-
-            if (Index == 0)
-            {
-                break;
-            }
-        }
-
-        return InvalidIndex;
+        return (InString != nullptr) ? FindLastText(InString, CStringType::Strlen(InString), Position, CaseType) : InvalidIndex;
     }
 
     /**
@@ -895,7 +793,7 @@ public:
     template<typename StringType>
     NODISCARD FORCEINLINE SizeType FindLast(const StringType& InString, SizeType Position = InvalidIndex) const requires(TIsTStringType<StringType>::Value)
     {
-        return FindLast(InString.Data(), Position);
+        return FindLastText(InString.Data(), InString.Length(), Position, EStringCaseType::CaseSensitive);
     }
 
     /**
@@ -908,7 +806,7 @@ public:
     template<typename StringType>
     NODISCARD FORCEINLINE SizeType FindLast(const StringType& InString, EStringCaseType CaseType, SizeType Position = InvalidIndex) const requires(TIsTStringType<StringType>::Value)
     {
-        return FindLast(InString.Data(), CaseType, Position);
+        return FindLastText(InString.Data(), InString.Length(), Position, CaseType);
     }
 
     /**
@@ -922,14 +820,11 @@ public:
         const SizeType CurrentLength = Length();
         if (!CurrentLength)
         {
-            return 0;
+            return InvalidIndex;
         }
 
         const CharType* RESTRICT Current = CharData.Data();
-        if (Position == InvalidIndex || Position > CurrentLength)
-        {
-            Current += CurrentLength;
-        }
+        Current += (Position == InvalidIndex) ? CurrentLength : Math::Clamp(Position, 0, CurrentLength);
 
         for (const CharType* RESTRICT End = CharData.Data(); Current != End;)
         {
@@ -955,14 +850,11 @@ public:
         const SizeType CurrentLength = Length();
         if (!CurrentLength)
         {
-            return 0;
+            return InvalidIndex;
         }
 
         const CharType* RESTRICT Current = CharData.Data();
-        if (Position == InvalidIndex || Position > CurrentLength)
-        {
-            Current += CurrentLength;
-        }
+        Current += (Position == InvalidIndex) ? CurrentLength : Math::Clamp(Position, 0, CurrentLength);
 
         for (const CharType* RESTRICT End = CharData.Data(); Current != End;)
         {
@@ -1008,7 +900,7 @@ public:
     template<typename StringType>
     NODISCARD FORCEINLINE bool Contains(const StringType& InString, SizeType Position = InvalidIndex) const requires(TIsTStringType<StringType>::Value)
     {
-        return Find(InString.Data(), Position) != InvalidIndex;
+        return Find(InString, Position) != InvalidIndex;
     }
 
     /**
@@ -1021,7 +913,7 @@ public:
     template<typename StringType>
     NODISCARD FORCEINLINE bool Contains(const StringType& InString, EStringCaseType CaseType, SizeType Position = InvalidIndex) const requires(TIsTStringType<StringType>::Value)
     {
-        return Find(InString.Data(), CaseType, Position) != InvalidIndex;
+        return Find(InString, CaseType, Position) != InvalidIndex;
     }
 
     /**
@@ -1044,25 +936,7 @@ public:
      */
     NODISCARD FORCEINLINE bool StartsWith(const CharType* InString, SizeType InLength, EStringCaseType SearchType = EStringCaseType::CaseSensitive) const
     {
-        if (!InString)
-        {
-            return false;
-        }
-
-        const SizeType CurrentLength = Length();
-        if (InLength > 0 && CurrentLength >= InLength)
-        {
-            if (SearchType == EStringCaseType::CaseSensitive)
-            {
-                return CStringType::Strncmp(CharData.Data(), InString, InLength) == 0;
-            }
-            else if (SearchType == EStringCaseType::NoCase)
-            {
-                return CStringType::Strnicmp(CharData.Data(), InString, InLength) == 0;
-            }
-        }
-
-        return false;
+        return InString && InLength > 0 && Length() >= InLength && CStringType::Equals(CharData.Data(), InString, InLength, SearchType);
     }
 
     /**
@@ -1102,26 +976,7 @@ public:
      */
     NODISCARD FORCEINLINE bool EndsWith(const CharType* InString, SizeType InLength, EStringCaseType SearchType = EStringCaseType::CaseSensitive) const
     {
-        if (!InString)
-        {
-            return false;
-        }
-
-        const SizeType CurrentLength = Length();
-        if (InLength > 0 && CurrentLength >= InLength)
-        {
-            const CharType* StringData = CharData.Data() + (CurrentLength - InLength);
-            if (SearchType == EStringCaseType::CaseSensitive)
-            {
-                return CStringType::Strncmp(StringData, InString, InLength) == 0;
-            }
-            else if (SearchType == EStringCaseType::NoCase)
-            {
-                return CStringType::Strnicmp(StringData, InString, InLength) == 0;
-            }
-        }
-
-        return false;
+        return InString && InLength > 0 && Length() >= InLength && CStringType::Equals(CharData.Data() + (Length() - InLength), InString, InLength, SearchType);
     }
 
     /**
@@ -1236,8 +1091,8 @@ public:
      */
     FORCEINLINE void Replace(const CharType* InString, SizeType InLength, SizeType Position)
     {
-        CHECK(Position < Length() && (Position + InLength) < Length());
-        CStringType::Strncpy(CharData.Data() + Position, InString, InLength);
+        CHECK(Position < Length() && (Position + InLength) <= Length());
+        CStringType::Strnmove(CharData.Data() + Position, InString, InLength);
     }
 
     /**
@@ -1599,7 +1454,7 @@ public:
     template<typename StringType>
     FORCEINLINE TString& operator=(const StringType& Other) requires(TIsTStringType<StringType>::Value)
     {
-        TString<StringType>(Other).Swap(*this);
+        TString(Other).Swap(*this);
         return *this;
     }
 
@@ -1647,7 +1502,7 @@ public:
 
         CharType* StringData = NewString.Data();
         StringData[0] = LHS;
-        CStringType::Strncpy(StringData + 1, RHS.Data(), RHS.Length());
+        CStringType::Strnmove(StringData + 1, RHS.Data(), RHS.Length());
         StringData[NewLength] = 0;
         return NewString;
     }
@@ -1696,7 +1551,7 @@ public:
 
     NODISCARD friend FORCEINLINE bool operator<(const CharType* LHS, const TString& RHS)
     {
-        return RHS.Compare(LHS) < 0;
+        return RHS.Compare(LHS) > 0;
     }
 
     NODISCARD friend FORCEINLINE bool operator<(const TString& LHS, const TString& RHS)
@@ -1711,7 +1566,7 @@ public:
 
     NODISCARD friend FORCEINLINE bool operator<=(const CharType* LHS, const TString& RHS)
     {
-        return RHS.Compare(LHS) <= 0;
+        return RHS.Compare(LHS) >= 0;
     }
 
     NODISCARD friend FORCEINLINE bool operator<=(const TString& LHS, const TString& RHS)
@@ -1726,7 +1581,7 @@ public:
 
     NODISCARD friend FORCEINLINE bool operator>(const CharType* LHS, const TString& RHS)
     {
-        return RHS.Compare(LHS) > 0;
+        return RHS.Compare(LHS) < 0;
     }
 
     NODISCARD friend FORCEINLINE bool operator>(const TString& LHS, const TString& RHS)
@@ -1741,7 +1596,7 @@ public:
 
     NODISCARD friend FORCEINLINE bool operator>=(const CharType* LHS, const TString& RHS)
     {
-        return RHS.Compare(LHS) >= 0;
+        return RHS.Compare(LHS) <= 0;
     }
 
     NODISCARD friend FORCEINLINE bool operator>=(const TString& LHS, const TString& RHS)
@@ -1782,6 +1637,18 @@ public:
     NODISCARD FORCEINLINE ConstIteratorType end() const { return ConstIteratorType(*this, Length()); }
 
 private:
+    NODISCARD FORCEINLINE SizeType FindText(const CharType* InString, SizeType InLength, SizeType Position, EStringCaseType CaseType) const
+    {
+        const SizeType Start = (Position == InvalidIndex) ? 0 : Math::Clamp(Position, 0, Length());
+        return CStringType::Find(CharData.Data(), Length(), InString, InLength, Start, CaseType);
+    }
+
+    NODISCARD FORCEINLINE SizeType FindLastText(const CharType* InString, SizeType InLength, SizeType Position, EStringCaseType CaseType) const
+    {
+        const SizeType End = (Position == InvalidIndex) ? Length() : Math::Clamp(Position, 0, Length());
+        return CStringType::FindLast(CharData.Data(), InString, InLength, End, CaseType);
+    }
+
     FORCEINLINE void InitializeByCopy(const CharType* InString, SizeType InLength)
     {
         CharData.Clear(true);
@@ -1796,7 +1663,7 @@ private:
 
         // Exactly InLength characters + null terminator
         CharData.Resize(InLength + 1);
-        CStringType::Strncpy(CharData.Data(), InString, InLength);
+        CStringType::Strnmove(CharData.Data(), InString, InLength);
         CharData[InLength] = 0;
     }
 
@@ -1822,7 +1689,7 @@ private:
 
         // Exactly InLength characters + null terminator
         CharData.Resize(InLength + 1);
-        CStringType::Strncpy(CharData.Data(), InString, InLength);
+        CStringType::Strnmove(CharData.Data(), InString, InLength);
         CharData[InLength] = 0;
     }
 
