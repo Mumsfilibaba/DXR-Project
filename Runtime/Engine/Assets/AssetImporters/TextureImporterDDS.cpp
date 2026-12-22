@@ -4,7 +4,7 @@
 #include "RHI/RHITypes.h"
 #include "Engine/Assets/AssetImporters/TextureImporterDDS.h"
 #include "Engine/Resources/Texture.h"
-#include "SourceFormats/DDS.h"
+#include "FormatDDS/DDS.h"
 
 // The DXGI format a DDS file names as the engine's own, which follows DXGI's numbers only part of the way
 static EFormat ConvertFormat(uint32 Format)

@@ -9,7 +9,7 @@
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Tasks/ParallelFor.h"
 #include "SourceFormats/OBJ.h"
-#include "SourceFormats/PNG.h"
+#include "FormatPNG/PNG.h"
 
 #include <cmath>
 

@@ -8,7 +8,7 @@
 #include <Core/Misc/CRC.h>
 #include <Core/Platform/PlatformFile.h>
 #include <Core/Templates/Utility/Swap.h>
-#include <SourceFormats/PNG.h>
+#include <FormatPNG/PNG.h>
 
 #include "TestCommon/TestMacros.h"
 

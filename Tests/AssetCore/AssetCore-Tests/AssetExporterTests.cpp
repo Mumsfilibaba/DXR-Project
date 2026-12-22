@@ -18,9 +18,9 @@
 #include <Core/Math/Random.h>
 #include <Core/Memory/Memory.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/DDS.h>
+#include <FormatDDS/DDS.h>
 #include <SourceFormats/OBJ.h>
-#include <SourceFormats/PNG.h>
+#include <FormatPNG/PNG.h>
 
 #include "TestCommon/TestMacros.h"
 

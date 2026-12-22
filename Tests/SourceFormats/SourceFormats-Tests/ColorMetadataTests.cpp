@@ -5,8 +5,8 @@
 #include <Core/Image/ICC.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/PNG.h>
-#include <SourceFormats/TIFF.h>
+#include <FormatPNG/PNG.h>
+#include <FormatTIFF/TIFF.h>
 
 #include "TestCommon/TestMacros.h"
 

@@ -9,7 +9,7 @@
 #include "RHI/RHITexture.h"
 #include "Core/Misc/OutputDeviceManager.h"
 #include "Core/Platform/PlatformFile.h"
-#include "SourceFormats/PNG.h"
+#include "FormatPNG/PNG.h"
 
 static FORCEINLINE float EdgeFunction(const FVector2& A, const FVector2& B, const FVector2& C)
 {

@@ -15,11 +15,11 @@
 #include <Core/Platform/PlatformFile.h>
 #include <Core/Platform/PlatformThreadMisc.h>
 #include <Core/Threading/ScopedLock.h>
-#include <SourceFormats/DDS.h>
-#include <SourceFormats/GIF.h>
-#include <SourceFormats/JPEG.h>
-#include <SourceFormats/PNG.h>
-#include <SourceFormats/PSD.h>
+#include <FormatDDS/DDS.h>
+#include <FormatGIF/GIF.h>
+#include <FormatJPEG/JPEG.h>
+#include <FormatPNG/PNG.h>
+#include <FormatPSD/PSD.h>
 
 #include "TestCommon/TestMacros.h"
 

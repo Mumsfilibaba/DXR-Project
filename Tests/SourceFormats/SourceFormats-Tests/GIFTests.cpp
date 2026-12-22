@@ -5,7 +5,7 @@
 #include <Core/Misc/CRC.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/GIF.h>
+#include <FormatGIF/GIF.h>
 
 #include "TestCommon/TestMacros.h"
 

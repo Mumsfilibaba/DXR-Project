@@ -9,7 +9,7 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/PNG.h>
+#include <FormatPNG/PNG.h>
 
 #include "TestCommon/TestMacros.h"
 

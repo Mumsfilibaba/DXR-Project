@@ -2,7 +2,7 @@
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "AssetCore/TextureDecoding.h"
-#include "SourceFormats/BlockDecoding.h"
+#include "FormatDDS/BlockDecoding.h"
 
 static constexpr int32 BlockTexels = TextureAssets::BlockSize * TextureAssets::BlockSize;
 

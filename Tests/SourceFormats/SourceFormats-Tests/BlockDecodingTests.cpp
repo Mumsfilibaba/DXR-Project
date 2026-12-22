@@ -1,7 +1,7 @@
 #include "SourceFormatsTests.h"
 
 #include <Core/Memory/Memory.h>
-#include <SourceFormats/BlockDecoding.h>
+#include <FormatDDS/BlockDecoding.h>
 
 #include "TestCommon/TestMacros.h"
 

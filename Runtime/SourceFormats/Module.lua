@@ -6,4 +6,16 @@ local SourceFormatsModule = ModuleBuildRules("SourceFormats")
 
 SourceFormatsModule.AddModules({
     "Core",
+    "FormatBMP",
+    "FormatDDS",
+    "FormatGIF",
+    "FormatJPEG",
+    "FormatOpenEXR",
+    "FormatPIC",
+    "FormatPNG",
+    "FormatPNM",
+    "FormatPSD",
+    "FormatRadiance",
+    "FormatTGA",
+    "FormatTIFF",
 })

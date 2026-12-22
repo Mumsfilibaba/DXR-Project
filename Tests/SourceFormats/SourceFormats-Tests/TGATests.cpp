@@ -5,7 +5,7 @@
 #include <Core/Misc/CRC.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/TGA.h>
+#include <FormatTGA/TGA.h>
 
 #include "TestCommon/TestMacros.h"
 

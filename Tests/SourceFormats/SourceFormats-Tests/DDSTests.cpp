@@ -2,8 +2,8 @@
 
 #include <Core/Math/Float.h>
 #include <Core/Memory/Memory.h>
-#include <SourceFormats/BlockDecoding.h>
-#include <SourceFormats/DDS.h>
+#include <FormatDDS/BlockDecoding.h>
+#include <FormatDDS/DDS.h>
 
 #include "TestCommon/TestMacros.h"
 

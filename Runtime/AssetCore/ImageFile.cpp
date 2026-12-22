@@ -1,14 +1,14 @@
 #include "Core/Misc/FrameProfiler.h"
 #include "AssetCore/ImageFile.h"
-#include "SourceFormats/BMP.h"
-#include "SourceFormats/GIF.h"
-#include "SourceFormats/JPEG.h"
-#include "SourceFormats/PIC.h"
-#include "SourceFormats/PNG.h"
-#include "SourceFormats/PNM.h"
-#include "SourceFormats/PSD.h"
-#include "SourceFormats/Radiance.h"
-#include "SourceFormats/TGA.h"
+#include "FormatBMP/BMP.h"
+#include "FormatGIF/GIF.h"
+#include "FormatJPEG/JPEG.h"
+#include "FormatPIC/PIC.h"
+#include "FormatPNG/PNG.h"
+#include "FormatPNM/PNM.h"
+#include "FormatPSD/PSD.h"
+#include "FormatRadiance/Radiance.h"
+#include "FormatTGA/TGA.h"
 
 EImageFileFormat ImageFile::Identify(const uint8* Data, uint64 Size)
 {

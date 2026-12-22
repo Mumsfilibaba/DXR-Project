@@ -6,7 +6,7 @@
 #include <Core/Misc/CRC.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/PSD.h>
+#include <FormatPSD/PSD.h>
 
 #include "TestCommon/TestMacros.h"
 

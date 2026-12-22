@@ -5,8 +5,8 @@
 #include <Core/Misc/CRC.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/PIC.h>
-#include <SourceFormats/PNM.h>
+#include <FormatPIC/PIC.h>
+#include <FormatPNM/PNM.h>
 
 #include "TestCommon/TestMacros.h"
 

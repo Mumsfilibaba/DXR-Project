@@ -10,7 +10,7 @@
 #include <AssetCore/MaterialAsset.h>
 #include <AssetCore/MeshAsset.h>
 #include <AssetCore/ModelAssetFactory.h>
-#include <SourceFormats/PNG.h>
+#include <FormatPNG/PNG.h>
 
 #include "TestCommon/TestMacros.h"
 

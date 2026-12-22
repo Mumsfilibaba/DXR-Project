@@ -14,7 +14,7 @@
 #include <Core/Tasks/TaskGraph.h>
 #include <Core/Templates/CString.h>
 #include <Core/Threading/ThreadManager.h>
-#include <SourceFormats/DDS.h>
+#include <FormatDDS/DDS.h>
 
 #include <Core/Memory/NewOperators.h>
 IMPLEMENT_NEW_AND_DELETE_OPERATORS();

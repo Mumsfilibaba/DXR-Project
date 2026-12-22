@@ -4,7 +4,7 @@
 #include <Core/Math/Math.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/TIFF.h>
+#include <FormatTIFF/TIFF.h>
 
 #include "TestCommon/TestMacros.h"
 

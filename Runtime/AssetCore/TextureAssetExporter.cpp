@@ -3,8 +3,8 @@
 #include "Core/Filesystem/File.h"
 #include "Core/Math/Math.h"
 #include "Core/Misc/FrameProfiler.h"
-#include "SourceFormats/DDS.h"
-#include "SourceFormats/PNG.h"
+#include "FormatDDS/DDS.h"
+#include "FormatPNG/PNG.h"
 
 #include <cmath>
 

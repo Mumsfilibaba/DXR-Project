@@ -6,7 +6,7 @@
 #include <Core/Misc/CRC.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/JPEG.h>
+#include <FormatJPEG/JPEG.h>
 
 #include "TestCommon/TestMacros.h"
 

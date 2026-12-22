@@ -14,7 +14,7 @@
 #include "RHI/RHIFence.h"
 #include "RHI/RHITexture.h"
 #include "RHI/RHIBuffer.h"
-#include "SourceFormats/PNG.h"
+#include "FormatPNG/PNG.h"
 
 constexpr int32 BYTES_PER_PIXEL = 4;
 

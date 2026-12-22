@@ -7,7 +7,7 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 #include <Core/Templates/NumericLimits.h>
-#include <SourceFormats/OpenEXR.h>
+#include <FormatOpenEXR/OpenEXR.h>
 
 #include "TestCommon/TestMacros.h"
 
