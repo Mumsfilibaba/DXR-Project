@@ -913,16 +913,64 @@ static bool MatchesResizedPixels(const FTextureMip& Mip, const TArray<uint8>& So
     return true;
 }
 
-bool TextureAsset_Test()
+// The suite's scratch project and its sections, in several functions as an optimizing compiler takes gigabytes for all of them in one
+class FTextureAssetTest
+{
+public:
+    FTextureAssetTest();
+    ~FTextureAssetTest();
+
+    bool Run();
+
+private:
+    bool WriteSources();
+    bool TestImport();
+    bool TestMips();
+    bool TestFormats();
+    bool TestColor();
+    bool TestAlpha();
+    bool TestPicked();
+    bool TestPayloads();
+    bool TestSizes();
+
+    const FString  Root;
+    const FString  ProjectDir;
+    const FString  Sources;
+    FContentMounts Mounts;
+};
+
+FTextureAssetTest::FTextureAssetTest()
+    : Root(File::MakeAbsolute(TEXT("TextureAssetTests.Scratch")))
+    , ProjectDir(Root + TEXT("/Game"))
+    , Sources(ProjectDir + TEXT("/Sources"))
+{
+    File::DeleteDirectoryTree(Root);
+}
+
+FTextureAssetTest::~FTextureAssetTest()
+{
+    File::DeleteDirectoryTree(Root);
+}
+
+bool FTextureAssetTest::Run()
+{
+    // Every one is run, whatever fails before it
+    bool bPassed = WriteSources();
+    bPassed = TestImport() && bPassed;
+    bPassed = TestMips() && bPassed;
+    bPassed = TestFormats() && bPassed;
+    bPassed = TestColor() && bPassed;
+    bPassed = TestAlpha() && bPassed;
+    bPassed = TestPicked() && bPassed;
+    bPassed = TestPayloads() && bPassed;
+    bPassed = TestSizes() && bPassed;
+    return bPassed;
+}
+
+bool FTextureAssetTest::WriteSources()
 {
     TEST_BEGIN();
 
-    const FString Root       = File::MakeAbsolute(TEXT("TextureAssetTests.Scratch"));
-    const FString ProjectDir = Root + TEXT("/Game");
-    const FString Sources    = ProjectDir + TEXT("/Sources");
-    File::DeleteDirectoryTree(Root);
-
-    FContentMounts Mounts;
     TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, ProjectDir + TEXT("/Content")));
     TEST_EXPECT(File::CreateDirectoryTree(ProjectDir + TEXT("/Content/Textures")));
 
@@ -934,6 +982,13 @@ bool TextureAsset_Test()
     TEST_EXPECT(WriteGreyTga(Sources + TEXT("/Grey.tga"), 4, 4, { 0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240 }));
     TEST_EXPECT(WriteHdr(Sources + TEXT("/Sky.hdr"), 4, 4));
     TEST_EXPECT(WriteBytes(Sources + TEXT("/Broken.png"), { 'n', 'o', 't', ' ', 'a', ' ', 'p', 'n', 'g' }));
+
+    TEST_END();
+}
+
+bool FTextureAssetTest::TestImport()
+{
+    TEST_BEGIN();
 
     TEST_SECTION(TEXT("The usage is guessed from the name, the channels and whether the image is HDR"));
     {
@@ -1039,6 +1094,13 @@ bool TextureAsset_Test()
         TEST_EXPECT(ReadTextureAsset(ProjectDir + TEXT("/Content/Textures/Brick.dxrasset"), Reimported, Metadata, Thumbnail));
         TEST_EXPECT(Reimported.Mips.Size() == Texture.Mips.Size() && Reimported.Mips.LastIndex() >= 0 && Reimported.Mips.Last().Data == Texture.Mips.Last().Data);
     }
+
+    TEST_END();
+}
+
+bool FTextureAssetTest::TestMips()
+{
+    TEST_BEGIN();
 
     TEST_SECTION(TEXT("Mips average sRGB colour in linear space, and data linearly"));
     {
@@ -1292,6 +1354,13 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Brick.png"), MakeSettings(TEXT("MaxResolution"), FJsonValue(int64(4096))), Texture));
         TEST_EXPECT(Texture.Mips.Size() == 10 && Texture.Mips[0].Width == 512);
     }
+
+    TEST_END();
+}
+
+bool FTextureAssetTest::TestFormats()
+{
+    TEST_BEGIN();
 
     TEST_SECTION(TEXT("Compression picks BC7, BC5, BC4 or BC6H from the usage"));
     {
@@ -1622,6 +1691,13 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         TEST_EXPECT(!BuildOne(Factory, Source, Settings, Texture, &Error) && Error.Contains(TEXT("animated_disposal.gif")) && Error.Contains(TEXT("frame 9")));
     }
 
+    TEST_END();
+}
+
+bool FTextureAssetTest::TestColor()
+{
+    TEST_BEGIN();
+
     TEST_SECTION(TEXT("A colour texture warns of an ICC profile other than sRGB, a PNG's gAMA against the curve it's read with and its cHRM, and any texture of an Exif orientation; none is applied (3.22a)"));
     {
         FTextureAssetFactory Factory;
@@ -1796,6 +1872,13 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/DXT3Chain.dds"), FJsonValue::MakeObject(), Texture) && Texture.Format == ETextureFormat::BC2_UNorm);
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/DXT2Chain.dds"), FJsonValue::MakeObject(), Texture) && Texture.Format != ETextureFormat::BC2_UNorm);
     }
+
+    TEST_END();
+}
+
+bool FTextureAssetTest::TestAlpha()
+{
+    TEST_BEGIN();
 
     TEST_SECTION(TEXT("An alpha-tested texture keeps its top level's coverage at the cutoff in every mip, within 2% for Sponza's thorn and vase plant, and fills its hidden colour from what passes; asked only when clean, a soft alpha is left as it is (3.22e)"));
     {
@@ -2033,6 +2116,13 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         TEST_EXPECT(bChanged);
     }
 
+    TEST_END();
+}
+
+bool FTextureAssetTest::TestPicked()
+{
+    TEST_BEGIN();
+
     TEST_SECTION(TEXT("A DDS array's layer as ArrayLayer picks it, its first said of without the setting, a cube map's face only when asked for, and a layer past them refused (3.26d)"));
     {
         FTextureAssetFactory Factory;
@@ -2186,6 +2276,13 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         TEST_EXPECT(Result.Error == EAssetImportError::ImportFailed && Result.Message.Contains(TEXT("Usage")));
         TEST_EXPECT(!FPlatformFile::IsFile(*(ProjectDir + TEXT("/Content/Textures/Checker.dxrasset"))));
     }
+
+    TEST_END();
+}
+
+bool FTextureAssetTest::TestPayloads()
+{
+    TEST_BEGIN();
 
     TEST_SECTION(TEXT("Several textures build in parallel, with the same results as one at a time"));
     {
@@ -2387,6 +2484,13 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         WrongMagic[0] = 'X';
         TEST_EXPECT(!TextureAssets::Read(WrongMagic, Read, Error) && Error.Contains(TEXT("DXTX")));
     }
+
+    TEST_END();
+}
+
+bool FTextureAssetTest::TestSizes()
+{
+    TEST_BEGIN();
 
     TEST_SECTION(TEXT("An image whose texels need more than 2 GB is decoded rather than refused, as B6 refused it before 3.20f"));
     {
@@ -2591,9 +2695,13 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         TEST_EXPECT(BuildPanorama(Sources + TEXT("/envmap_cube.exr"), 0, Texture, &Warnings) && Warnings.IsEmpty());
     }
 
-    File::DeleteDirectoryTree(Root);
-
     TEST_END();
+}
+
+bool TextureAsset_Test()
+{
+    FTextureAssetTest Test;
+    return Test.Run();
 }
 
 bool PanoramaLarge_Test()
