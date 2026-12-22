@@ -3,8 +3,8 @@
 # 32-line HTJ2K) and lj2k. Every attribute and sample is kept, only the compression changes, and each file is read back to check it holds the
 # same samples. LJ2K is lossy on RGB, so its file is read back to <name>_lj2k_openexr.exr instead, uncompressed and in the same pixel types:
 # OpenEXR's own decode of it. lj2k_legacy is LJ2K as OpenEXR 3.5.0 and 3.5.1 wrote it, with its transfer function outside the codestream, so
-# it's run with OpenEXR==3.5.1 instead. With --tiles, a scanline fixture is written in tiles of that size instead, as tiled_<name>_<codec>.exr. Run with
-# Python 3.11 or later and the OpenEXR package (pip install OpenEXR==3.5.5):
+# it's run with OpenEXR==3.5.1 instead, whose decode of it 3.5.5 agrees with. With --tiles, a scanline fixture is written in tiles of that size
+# instead, as tiled_<name>_<codec>.exr. Run with Python 3.11 or later and the OpenEXR package (pip install OpenEXR==3.5.5):
 # python write_exr_recompressed_fixtures.py <fixture folder> <codec> [--tiles <width>x<height>] <name>...
 import sys, os
 import numpy as np

@@ -1073,9 +1073,10 @@ bool OpenEXR_Test()
     TEST_SECTION(TEXT("LJ2K decodes as OpenEXR does: RGB through the irreversible wavelet, colour transform and lookup table, padded, the rest exactly, and OpenEXR 3.5.0's form"));
     {
         // Each *_openexr.exr is OpenEXR 3.5's own decode of the fixture, in the same pixel types, written by write_exr_recompressed_fixtures.py;
-        // the legacy ones are the files with HTJ2K's magic OpenEXR 3.5.0 and 3.5.1 wrote, made by write_exr_legacy_lj2k_fixtures.py
+        // the legacy ones were written by OpenEXR 3.5.1, and the range ones go from their type's lowest value to its highest
         for (const CHAR_T* Name : { TEXT("rgba_float_lj2k"), TEXT("bw_float_lj2k"), TEXT("noise_half_lj2k"), TEXT("noise_float_lj2k"), TEXT("tiled_noise_half_lj2k"),
-            TEXT("tiled_noise_float_lj2k"), TEXT("noise_half_lj2k_legacy"), TEXT("rgba_float_lj2k_legacy") })
+            TEXT("tiled_noise_float_lj2k"), TEXT("range_half_lj2k"), TEXT("range_float_lj2k"), TEXT("noise_half_lj2k_legacy"), TEXT("rgba_float_lj2k_legacy"),
+            TEXT("range_half_lj2k_legacy"), TEXT("range_float_lj2k_legacy") })
         {
             FEXRImage Ours;
             FEXRImage Theirs;
