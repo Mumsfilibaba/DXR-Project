@@ -713,7 +713,7 @@ bool Compression_Test()
         TEST_EXPECT(DecodeBlock({ 0x13, 0x40, 0x00, 0x01, 0 }) == TEXT("refused") && Error.Contains(TEXT("literals")));
         TEST_EXPECT(DecodeBlock({ 0x03, 0x40, 0x00, 0x01, 0 }) == TEXT("refused") && Error.Contains(TEXT("literals")));
         TEST_EXPECT(DecodeBlock({ 0x08, 'a', 1, 0xFC, 0x01 }) == TEXT("refused") && Error.Contains(TEXT("sequences")));
-        for (const uint8 Types : { 0xD4, 0x74, 0x5C })
+        for (const uint8 Types : { uint8(0xD4), uint8(0x74), uint8(0x5C) })
         {
             TEST_EXPECT(DecodeBlock({ 0x08, 'a', 1, Types, 0, 0, 0x01 }, { 'a', 'b', 'c', 'd' }) == TEXT("refused") && Error.Contains(TEXT("sequences")));
         }
