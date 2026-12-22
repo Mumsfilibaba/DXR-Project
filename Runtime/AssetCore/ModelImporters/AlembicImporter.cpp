@@ -6,8 +6,8 @@
 #include "AssetCore/ModelImporters/AlembicImporter.h"
 #include "AssetCore/ModelImporters/ImportTextureFiles.h"
 #include "AssetCore/ModelImporters/MaterialXMaterials.h"
-#include "SourceFormats/Alembic.h"
-#include "SourceFormats/AlembicSchemas.h"
+#include "FormatAlembic/Alembic.h"
+#include "FormatAlembic/AlembicSchemas.h"
 
 #include <cmath>
 #include <cstdlib>

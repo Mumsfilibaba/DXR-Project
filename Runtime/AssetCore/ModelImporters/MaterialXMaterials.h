@@ -1,6 +1,6 @@
 #pragma once
 #include "AssetCore/ImportScene.h"
-#include "SourceFormats/MaterialX.h"
+#include "FormatMaterialX/MaterialX.h"
 
 // The texture coordinates a material's textures read: a set by index or by name, through an affine transform, u' = M[0] u + M[1] v + M[2]
 // and v' = M[3] u + M[4] v + M[5]

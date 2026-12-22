@@ -7,8 +7,8 @@
 #include <Core/Misc/Base64.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/GLTF.h>
-#include <SourceFormats/Meshopt.h>
+#include <FormatGLTF/GLTF.h>
+#include <FormatGLTF/Meshopt.h>
 
 #include "TestCommon/TestMacros.h"
 

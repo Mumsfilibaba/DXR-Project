@@ -8,11 +8,11 @@
 #include "Core/Tasks/ParallelFor.h"
 #include "Core/Tasks/TaskGraph.h"
 #include "Core/Threading/Atomic/AtomicInt.h"
-#include "AssetCore/NanoVDBWriter.h"
+#include "FormatNanoVDB/NanoVDBWriter.h"
 #include "AssetCore/PointCloudAsset.h"
 #include "AssetCore/VolumeAsset.h"
 #include "AssetCore/VolumeAssetFactory.h"
-#include "SourceFormats/OpenVDB.h"
+#include "FormatOpenVDB/OpenVDB.h"
 
 #include <limits>
 

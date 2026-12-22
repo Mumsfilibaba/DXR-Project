@@ -9,8 +9,8 @@
 #include "AssetCore/ModelImporters/FBXImporter.h"
 #include "AssetCore/TextureAssetFactory.h"
 #include "AssetCore/ModelAssetFactory.h"
-#include "SourceFormats/FBX.h"
-#include "SourceFormats/FBXScene.h"
+#include "FormatFBX/FBX.h"
+#include "FormatFBX/FBXScene.h"
 
 // A material property's texture as the import reads it into the material's slots
 struct FFBXTextureSlot

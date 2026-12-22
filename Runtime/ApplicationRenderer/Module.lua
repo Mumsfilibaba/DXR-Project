@@ -11,5 +11,5 @@ ApplicationRendererModule.AddModules({
     "RHI",
     "ShaderCompiler",
     "RendererCore",
-    "SourceFormats",
+    "FormatPNG",
 })

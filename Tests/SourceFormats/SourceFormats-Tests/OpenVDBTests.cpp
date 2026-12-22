@@ -7,7 +7,7 @@
 #include <Core/Misc/CRC.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/OpenVDB.h>
+#include <FormatOpenVDB/OpenVDB.h>
 
 #include "TestCommon/TestMacros.h"
 

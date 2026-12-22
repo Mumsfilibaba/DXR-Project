@@ -3,7 +3,7 @@
 #include <Core/Compression/Inflate.h>
 #include <Core/Math/Math.h>
 #include <Core/Memory/Memory.h>
-#include <SourceFormats/Blosc.h>
+#include <FormatOpenVDB/Blosc.h>
 
 #include "TestCommon/TestMacros.h"
 

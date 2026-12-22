@@ -2,7 +2,7 @@
 
 #include <Core/Json/Json.h>
 #include <Core/Misc/Paths.h>
-#include <SourceFormats/USDSkel.h>
+#include <FormatUSD/USDSkel.h>
 
 #include "TestCommon/TestMacros.h"
 

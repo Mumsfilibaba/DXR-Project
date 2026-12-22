@@ -17,8 +17,8 @@
 #include <Core/Platform/PlatformThreadMisc.h>
 #include <Core/Threading/Atomic/AtomicInt.h>
 #include <Core/Threading/ScopedLock.h>
-#include <SourceFormats/Alembic.h>
-#include <SourceFormats/AlembicSchemas.h>
+#include <FormatAlembic/Alembic.h>
+#include <FormatAlembic/AlembicSchemas.h>
 
 #include "TestCommon/TestMacros.h"
 

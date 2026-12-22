@@ -4,7 +4,7 @@
 #include <Core/Math/Math.h>
 #include <Core/Platform/PlatformFile.h>
 #include <Core/Templates/Utility/BitCast.h>
-#include <SourceFormats/OBJ.h>
+#include <FormatOBJ/OBJ.h>
 
 #include "TestCommon/TestMacros.h"
 

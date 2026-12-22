@@ -31,7 +31,7 @@
 #include <AssetCore/TextureAsset.h>
 #include <AssetCore/TextureAssetFactory.h>
 #include <AssetCore/VolumeAssetFactory.h>
-#include <SourceFormats/OpenVDB.h>
+#include <FormatOpenVDB/OpenVDB.h>
 
 #include "TestCommon/TestMacros.h"
 

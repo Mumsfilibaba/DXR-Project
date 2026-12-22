@@ -8,7 +8,7 @@ EngineModule.bUsePrecompiledHeaders = true
 EngineModule.AddModules({
     "Core",
     "AssetCore",
-    "SourceFormats",
+    "FormatDDS",
     "CoreApplication",
     "Application",
     "RHI",

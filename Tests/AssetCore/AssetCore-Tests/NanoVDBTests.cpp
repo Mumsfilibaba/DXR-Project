@@ -2,7 +2,6 @@
 
 #include <AssetCore/AssetImporter.h>
 #include <AssetCore/AssetMetadata.h>
-#include <AssetCore/NanoVDBWriter.h>
 #include <AssetCore/VolumeAsset.h>
 #include <AssetCore/VolumeAssetFactory.h>
 #include <Core/Filesystem/File.h>
@@ -11,7 +10,8 @@
 #include <Core/Math/Math.h>
 #include <Core/Memory/Memory.h>
 #include <Core/Misc/Paths.h>
-#include <SourceFormats/OpenVDB.h>
+#include <FormatNanoVDB/NanoVDBWriter.h>
+#include <FormatOpenVDB/OpenVDB.h>
 
 #include "TestCommon/TestMacros.h"
 

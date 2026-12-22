@@ -5,9 +5,9 @@
 #include <Core/Math/Math.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/MaterialX.h>
-#include <SourceFormats/USD.h>
-#include <SourceFormats/USDPathExpression.h>
+#include <FormatMaterialX/MaterialX.h>
+#include <FormatUSD/USD.h>
+#include <FormatUSD/USDPathExpression.h>
 
 #include "TestCommon/TestMacros.h"
 

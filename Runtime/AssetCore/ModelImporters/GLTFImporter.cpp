@@ -6,7 +6,7 @@
 #include "Core/Platform/PlatformFile.h"
 #include "AssetCore/ModelAssetFactory.h"
 #include "AssetCore/ModelImporters/GLTFImporter.h"
-#include "SourceFormats/GLTF.h"
+#include "FormatGLTF/GLTF.h"
 
 
 // The extensions a file may require: the ones the importer reads, and ones that change nothing it imports

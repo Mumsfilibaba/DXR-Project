@@ -1,4 +1,4 @@
-# Writes Runtime/SourceFormats/USDSchemaTables.h: the typed and API schemas OpenUSD 26.03's schema registry holds with the schema libraries
+# Writes Runtime/Formats/FormatUSD/USDSchemaTables.h: the typed and API schemas OpenUSD 26.03's schema registry holds with the schema libraries
 # Blender 5.2 ships, each typed schema's bases and built-in API schemas, each API schema's kind and the ones it includes, and every
 # property their prim definitions give with its value type and variability. Run with Blender 5.2's Python:
 # python -I write_usd_schema_tables.py <USDSchemaTables.h>
@@ -55,10 +55,10 @@ for schema_type in sorted(Tf.Type.FindByName('UsdAPISchemaBase').GetAllDerivedTy
         add_properties(name, definition)
 
 header = f'''#pragma once
-#include "SourceFormats/USDSchemas.h"
+#include "FormatUSD/USDSchemas.h"
 
 // Written by Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/write_usd_schema_tables.py from OpenUSD 26.03's schema registry, with the
-// schema libraries Blender 5.2 ships (Apache 2.0 modified, Copyright Pixar)
+// schema libraries Blender 5.2 ships (Apache 2.0 modified, Copyright Pixar, see LICENSE-OpenUSD.md)
 
 static constexpr FUSDTypedSchema TypedSchemas[] =
 {{

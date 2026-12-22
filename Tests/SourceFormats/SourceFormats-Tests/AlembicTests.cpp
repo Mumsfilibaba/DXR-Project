@@ -5,9 +5,9 @@
 #include <Core/Memory/Memory.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/Alembic.h>
-#include <SourceFormats/AlembicSchemas.h>
-#include <SourceFormats/Ogawa.h>
+#include <FormatAlembic/Alembic.h>
+#include <FormatAlembic/AlembicSchemas.h>
+#include <FormatAlembic/Ogawa.h>
 
 #if PLATFORM_WINDOWS
     #include <Core/Windows/Windows.h>

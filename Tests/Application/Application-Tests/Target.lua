@@ -11,6 +11,7 @@ ApplicationTests.AddModules({
     "CoreApplication",
     "RHI",
     "Application",
-    "SourceFormats",
+    "FormatFont",
+    "FormatPNG",
     "TestCommon",
 })

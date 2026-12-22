@@ -16,10 +16,10 @@
 #include "AssetCore/ModelImporters/MaterialXMaterials.h"
 #include "AssetCore/ModelAssetFactory.h"
 #include "AssetCore/ModelImporters/USDImporter.h"
-#include "SourceFormats/USD.h"
-#include "SourceFormats/USDPathExpression.h"
-#include "SourceFormats/USDSchemas.h"
-#include "SourceFormats/USDSkel.h"
+#include "FormatUSD/USD.h"
+#include "FormatUSD/USDPathExpression.h"
+#include "FormatUSD/USDSchemas.h"
+#include "FormatUSD/USDSkel.h"
 
 #include <algorithm>
 #include <cmath>

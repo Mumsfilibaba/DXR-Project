@@ -9,5 +9,5 @@ ApplicationModule.AddModules({
     "Core",
     "CoreApplication",
     "RHI",
-    "SourceFormats",
+    "FormatFont",
 })

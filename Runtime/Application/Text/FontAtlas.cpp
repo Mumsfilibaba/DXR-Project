@@ -7,9 +7,9 @@
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Platform/PlatformMisc.h"
 #include "Core/Threading/ScopedLock.h"
-#include "SourceFormats/Font.h"
-#include "SourceFormats/FontRasterizer.h"
-#include "SourceFormats/RectanglePacker.h"
+#include "FormatFont/Font.h"
+#include "FormatFont/FontRasterizer.h"
+#include "FormatFont/RectanglePacker.h"
 
 // The atlas is square and doubles until every glyph fits, so a large pixel height still packs
 static constexpr int32 MIN_ATLAS_SIZE = 128;

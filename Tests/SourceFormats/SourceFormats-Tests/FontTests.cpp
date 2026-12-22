@@ -7,10 +7,10 @@
 #include <Core/Memory/Memory.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/Font.h>
-#include <SourceFormats/FontRasterizer.h>
-#include <SourceFormats/FontTables.h>
-#include <SourceFormats/RectanglePacker.h>
+#include <FormatFont/Font.h>
+#include <FormatFont/FontRasterizer.h>
+#include <FormatFont/FontTables.h>
+#include <FormatFont/RectanglePacker.h>
 
 #include "TestCommon/TestMacros.h"
 

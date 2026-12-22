@@ -7,8 +7,8 @@
 #include <Core/Memory/Memory.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/FBX.h>
-#include <SourceFormats/FBXScene.h>
+#include <FormatFBX/FBX.h>
+#include <FormatFBX/FBXScene.h>
 
 #include "TestCommon/TestMacros.h"
 

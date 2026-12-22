@@ -10,8 +10,8 @@
 #include <Application/Text/FontAtlas.h>
 #include <Application/Text/FixedWidthFontFace.h>
 #include <Application/Text/TrueTypeFontFace.h>
-#include <SourceFormats/Font.h>
-#include <SourceFormats/FontRasterizer.h>
+#include <FormatFont/Font.h>
+#include <FormatFont/FontRasterizer.h>
 
 static constexpr int32 GTestPixelHeight = 16;
 

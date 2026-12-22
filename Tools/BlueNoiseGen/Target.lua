@@ -8,5 +8,5 @@ BlueNoiseGen.AddModules({
     "Core",
     "CoreApplication",
     "LaunchProgram",
-    "SourceFormats",
+    "FormatDDS",
 })

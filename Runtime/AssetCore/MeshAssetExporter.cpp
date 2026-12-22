@@ -8,7 +8,7 @@
 #include "Core/Math/Math.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Tasks/ParallelFor.h"
-#include "SourceFormats/OBJ.h"
+#include "FormatOBJ/OBJ.h"
 #include "FormatPNG/PNG.h"
 
 #include <cmath>

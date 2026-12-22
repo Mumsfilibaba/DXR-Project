@@ -19,7 +19,7 @@
 #include <Core/Memory/Memory.h>
 #include <Core/Platform/PlatformFile.h>
 #include <FormatDDS/DDS.h>
-#include <SourceFormats/OBJ.h>
+#include <FormatOBJ/OBJ.h>
 #include <FormatPNG/PNG.h>
 
 #include "TestCommon/TestMacros.h"

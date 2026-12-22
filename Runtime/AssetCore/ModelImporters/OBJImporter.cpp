@@ -9,7 +9,7 @@
 #include "AssetCore/VertexWelder.h"
 #include "AssetCore/ModelImporters/OBJImporter.h"
 #include "AssetCore/ImageFile.h"
-#include "SourceFormats/OBJ.h"
+#include "FormatOBJ/OBJ.h"
 
 // A file's bytes, or false where it can't be read
 static bool ReadBytes(const FString& Filename, TArray64<uint8>& OutBytes)
