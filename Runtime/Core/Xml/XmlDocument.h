@@ -80,7 +80,7 @@ public:
 
     /**
      * @brief Add an element to another, after everything in it or before one of its child elements. It's in the namespace its prefix is
-     * declared with around it, so declare one before adding what's in it
+     * declared with around it
      * @return Returns the index of the element
      */
     int32 AddElement(int32 Parent, const FString& Name, int32 Before = -1);
@@ -97,10 +97,13 @@ public:
     /** @brief Replace all the text directly inside an element, which then comes before the elements in it */
     void SetText(int32 Element, const FString& Text);
 
-    /** @brief Change an element's attribute, or add it after its others */
+    /** @brief Change an element's attribute, or add it after its others. One that declares a namespace puts what uses it in it, there already or not */
     void SetAttribute(int32 Element, const FString& Name, const FString& Value);
 
-    /** @return Returns false if the element has no such attribute */
+    /**
+     * @brief Take an attribute from an element, and what uses it out of a namespace it declared
+     * @return Returns false if the element has no such attribute
+     */
     bool RemoveAttribute(int32 Element, const FString& Name);
 
     /** @return Returns the first child element with a name, or -1 */
@@ -160,6 +163,9 @@ private:
 
     // The namespace a prefix is declared with in an element or the ones around it, or -1
     NODISCARD int32 FindNamespace(int32 Element, const FString& Name, bool bIsAttribute);
+
+    // Works out again what namespaces an element, its attributes and all in it are in, once an attribute that may declare one has changed
+    void UpdateNamespaces(int32 Element, const FString& ChangedAttribute);
 
     NODISCARD bool IsNamed(const FString& Name, int32 Namespace, const CHAR_T* NamespaceName, const CHAR_T* LocalName) const;
 

@@ -151,8 +151,17 @@ struct FZstdLiterals
 
 // Bits read from their end: they start below the last byte's highest set bit, and each number's highest bit comes first. What's read past
 // their start means nothing, and IsOverrun tells
-struct FZstdBackwardBits
+class FZstdBackwardBits
 {
+public:
+    FZstdBackwardBits()
+        : Start(nullptr)
+        , Next(nullptr)
+        , Word(0)
+        , Used(0)
+    {
+    }
+
     bool Initialize(const uint8* Bytes, uint64 Size)
     {
         if (Size == 0 || Bytes[Size - 1] == 0)
@@ -221,6 +230,11 @@ struct FZstdBackwardBits
         return static_cast<uint32>(Value);
     }
 
+    FORCEINLINE void Skip(uint32 NumBits)
+    {
+        Used += NumBits;
+    }
+
     bool IsAtStart() const
     {
         return Next == Start && Used == 64;
@@ -231,11 +245,13 @@ struct FZstdBackwardBits
         return Used > 64;
     }
 
+private:
+
     // The word at Next, of whose bits Used have been read from the highest on
-    const uint8* Start = nullptr;
-    const uint8* Next  = nullptr;
-    uint64       Word  = 0;
-    uint32       Used  = 0;
+    const uint8* Start;
+    const uint8* Next;
+    uint64       Word;
+    uint32       Used;
 };
 
 static FORCEINLINE uint64 ReadLittleEndian(const uint8* Bytes, uint64 NumBytes)
@@ -580,7 +596,7 @@ static bool ReadHuffmanTable(const uint8* Input, uint64 InputSize, FZstdFrame& F
 static FORCEINLINE uint8 DecodeHuffman(FZstdBackwardBits& Bits, const FZstdHuffmanEntry* Table, uint32 Log)
 {
     const FZstdHuffmanEntry Entry = Table[Bits.Look(Log)];
-    Bits.Used += Entry.NumBits;
+    Bits.Skip(Entry.NumBits);
     return Entry.Symbol;
 }
 

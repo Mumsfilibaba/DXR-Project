@@ -1626,7 +1626,7 @@ public:
     // Any depth is parsed, as it's MaterialX's own limit that a document nested too deep is refused by
     static bool ParseXML(const uint8* Data, uint64 Size, FXmlDocument& OutXML, FXmlError& OutError)
     {
-        FXmlReader Reader(EXmlParseFlags::AsPugiXML, TNumericLimits<int32>::Max());
+        FXmlReader Reader(EXmlParseFlags::Lenient, TNumericLimits<int32>::Max());
         return Reader.Parse(Data, Size, OutXML, &OutError);
     }
 

@@ -35,6 +35,33 @@ static FNURBSSurface MakeCylinder()
     return Surface;
 }
 
+// The upper half of a unit sphere around +Z: the circle along u, and along v a quarter of one from the equator to the pole, where all of u is
+// one point
+static FNURBSSurface MakeHemisphere()
+{
+    static constexpr double Quarter[3][3] = { { 1, 0, 1 }, { 1, 1, HalfRoot2 }, { 0, 1, 1 } };
+
+    const FNURBSSurface Cylinder = MakeCylinder();
+
+    FNURBSSurface Surface;
+    Surface.UCount = 9;
+    Surface.VCount = 3;
+    Surface.UOrder = 3;
+    Surface.VOrder = 3;
+    Surface.UKnots = Cylinder.UKnots;
+    Surface.VKnots = { 0, 0, 0, 1, 1, 1 };
+    for (const double (&Row)[3] : Quarter)
+    {
+        for (int32 Index = 0; Index < 9; ++Index)
+        {
+            Surface.Points.Append({ Cylinder.Points[Index * 3] * 0.5 * Row[0], Cylinder.Points[Index * 3 + 1] * 0.5 * Row[0], Row[1] });
+            Surface.Weights.Add(Cylinder.Weights[Index] * Row[2]);
+        }
+    }
+
+    return Surface;
+}
+
 // A unit square in the xy plane, with parameters equal to its coordinates
 static FNURBSSurface MakeSquare()
 {
@@ -158,6 +185,25 @@ bool NURBS_Test()
         TEST_EXPECT(std::fabs(GetParameterArea(Tessellation, bCounterclockwise) - 1.0) < 1e-12 && bCounterclockwise);
     }
 
+    TEST_SECTION(TEXT("A hemisphere's normals point away from its middle, at the pole too, where the tangent along u vanishes"));
+    {
+        FNURBSTessellation Tessellation;
+        FString            Error;
+        TEST_EXPECT(NURBS::Tessellate(MakeHemisphere(), 8, Tessellation, Error));
+
+        double NormalError = 0.0;
+        int32  NumAtPole   = 0;
+        for (int32 Vertex = 0; Vertex < Tessellation.Positions.Size() / 3; ++Vertex)
+        {
+            const double* Position = &Tessellation.Positions[Vertex * 3];
+            const double* Normal   = &Tessellation.Normals[Vertex * 3];
+            NormalError = std::fmax(NormalError, std::fabs(Normal[0] * Position[0] + Normal[1] * Position[1] + Normal[2] * Position[2] - 1.0));
+            NumAtPole  += Position[2] > 1.0 - 1e-12 ? 1 : 0;
+        }
+
+        TEST_EXPECT(NumAtPole == 4 * 8 + 1 && NormalError < 1e-9);
+    }
+
     TEST_SECTION(TEXT("Trim loops cut exactly along their polylines: a square boundary with a circular hole, and a hole alone keeping its inside"));
     {
         const double HoleArea = GetCirclePolygonArea(0.25);
@@ -210,6 +256,36 @@ bool NURBS_Test()
         FNURBSSurface Broken = MakeCylinder();
         Broken.UKnots.Pop();
         TEST_EXPECT(!NURBS::Tessellate(Broken, 8, Tessellation, Error) && Error.Contains(TEXT("knots")));
+
+        FNURBSSurface TooFew = MakeCylinder();
+        TooFew.Weights.Pop();
+        TEST_EXPECT(!NURBS::Tessellate(TooFew, 8, Tessellation, Error) && Error.Contains(TEXT("18 points and 17 weights")));
+        TooFew.Weights.Clear();
+        TooFew.Points.Pop();
+        TEST_EXPECT(!NURBS::Tessellate(TooFew, 8, Tessellation, Error) && Error.Contains(TEXT("points")));
+
+        // 2^32 control points, which 32 bits count as none
+        FNURBSSurface Vast;
+        Vast.UCount = 1 << 16;
+        Vast.VCount = 1 << 16;
+        Vast.UOrder = 2;
+        Vast.VOrder = 2;
+        for (int32 Knot = 0; Knot < (1 << 16) + 2; ++Knot)
+        {
+            Vast.UKnots.Add(Knot);
+            Vast.VKnots.Add(Knot);
+        }
+
+        TEST_EXPECT(!NURBS::Tessellate(Vast, 1, Tessellation, Error) && Error.Contains(TEXT("0 points")));
+
+        // A range that ends before it starts says nothing, so it's all of the knots, but there's nothing in one past them
+        FNURBSSurface Ranged = MakeCylinder();
+        Ranged.URange[0] = 0.75;
+        Ranged.URange[1] = 0.25;
+        TEST_EXPECT(NURBS::Tessellate(Ranged, 8, Tessellation, Error) && Tessellation.Triangles.Size() == 4 * 8 * 2 * 3);
+        Ranged.URange[0] = 2.0;
+        Ranged.URange[1] = 3.0;
+        TEST_EXPECT(!NURBS::Tessellate(Ranged, 8, Tessellation, Error) && Error.Contains(TEXT("range is empty")));
 
         FNURBSSurface BadTrim = MakeSquare();
         BadTrim.TrimLoops.Add(MakeCircleLoop(0.25));

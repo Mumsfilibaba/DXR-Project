@@ -2,7 +2,7 @@
 #include "Core/Geometry/Subdivision.h"
 #include "Core/Math/Math.h"
 #include "Core/Misc/FrameProfiler.h"
-#include "Core/Threading/Atomic/AtomicInt.h"
+#include "Core/Templates/NumericLimits.h"
 
 #include <cmath>
 
@@ -41,6 +41,12 @@ static constexpr uint8 ValueDepSharp  = 1 << 3;
 
 static constexpr float CatmullClarkSmoothTriangleWeight = 0.470f;
 
+// What's counted around a vertex, an edge or a face is kept in 16 bits, as OpenSubdiv keeps it
+static constexpr int32 ValenceLimit = TNumericLimits<uint16>::Max();
+
+// The most vertices and face corners a level has between them, so that four floats for each are counted in 32 bits
+static constexpr int64 MaxLevelElements = TNumericLimits<int32>::Max() / 4;
+
 struct FSubdivisionFaceVarying
 {
     bool  bLinear             = false;
@@ -65,10 +71,6 @@ struct FSubdivisionFaceVarying
     TArray<uint16> CreaseStarts;
     TArray<uint16> CreaseEnds;
 };
-
-static TAtomicInt<int64> RefinementCount;
-static TAtomicInt<int64> CageTriangleCount;
-static TAtomicInt<int64> RefinedTriangleCount;
 
 struct FSubdivisionLevel
 {
@@ -446,7 +448,7 @@ static void AssignSmoothVertexMask(const FSubdivisionOptions& Options, int32 Val
         return;
     }
 
-    const float FaceWeight = 1.0f / static_cast<float>(Valence * Valence);
+    const float FaceWeight = 1.0f / (static_cast<float>(Valence) * static_cast<float>(Valence));
     Mask.VertexWeights[0] = static_cast<float>(Valence - 2) / static_cast<float>(Valence);
     Mask.NumEdgeWeights   = Valence;
     Mask.NumFaceWeights   = Valence;
@@ -556,7 +558,7 @@ static void ComputeVertexMask(const FSubdivisionOptions& Options, const FSubdivi
     }
 
     const int32  NumEdges        = GetNumVertexEdges(Parent, Vertex);
-    const int32* Edges           = &Parent.VertexEdges[Parent.VertexEdgeOffsets[Vertex]];
+    const int32* Edges           = Parent.VertexEdges.Data() + Parent.VertexEdgeOffsets[Vertex];
     float*       ParentSharpness = Scratch;
     float*       ChildSharpness  = Scratch + NumEdges;
     for (int32 Index = 0; Index < NumEdges; ++Index)
@@ -623,8 +625,8 @@ static bool OrderVertexFacesAndEdges(FSubdivisionLevel& Level, int32 Vertex, TAr
 {
     const int32  FaceCount = GetNumVertexFaces(Level, Vertex);
     const int32  EdgeCount = GetNumVertexEdges(Level, Vertex);
-    int32*       Faces     = &Level.VertexFaces[Level.VertexFaceOffsets[Vertex]];
-    int32*       Edges     = &Level.VertexEdges[Level.VertexEdgeOffsets[Vertex]];
+    int32*       Faces     = Level.VertexFaces.Data() + Level.VertexFaceOffsets[Vertex];
+    int32*       Edges     = Level.VertexEdges.Data() + Level.VertexEdgeOffsets[Vertex];
     if (FaceCount == 0 || EdgeCount < 2 || EdgeCount - FaceCount > 1)
     {
         return false;
@@ -1071,6 +1073,29 @@ static void TagBaseLevel(const FSubdivisionOptions& Options, FSubdivisionLevel& 
         Flags |= BoundaryEdgeCount > 0 ? VertexBoundary : 0;
         Level.VertexRules[Vertex] = GetVertexRule(Sharpness, InfSharpEdgeCount + SemiSharpEdgeCount);
     }
+}
+
+// Whether the level after one fits what its counts are kept in, with the reason where it doesn't
+static bool CanSubdivide(const FSubdivisionLevel& Parent, bool bQuads, FString& OutError)
+{
+    if (!FSubdivisionRefiner::FitsNextLevel(Parent.NumVertices, Parent.NumEdges, Parent.NumFaces, Parent.FaceVertices.Size(), bQuads))
+    {
+        OutError = FString::Printf(TEXT("The level after one of %d faces has more vertices and face corners than the %lld a level holds"), Parent.NumFaces, MaxLevelElements);
+        return false;
+    }
+
+    // The vertex an edge splits at has two of the children of each face along it around it, or three of a triangle's
+    for (int32 Edge = 0; Edge < Parent.NumEdges; ++Edge)
+    {
+        const int32 NumFaces = GetNumEdgeFaces(Parent, Edge);
+        if (NumFaces > ValenceLimit / (bQuads ? 2 : 3))
+        {
+            OutError = FString::Printf(TEXT("An edge has %d faces along it, more than the %d the vertex splitting it can have"), NumFaces, ValenceLimit / (bQuads ? 2 : 3));
+            return false;
+        }
+    }
+
+    return true;
 }
 
 // The next level's topology: quads from each face's corners for Catmull-Clark and bilinear, four triangles from each triangle for Loop,
@@ -1633,7 +1658,7 @@ static void CompleteFaceVarying(const FSubdivisionOptions& Options, const FSubdi
     {
         const int32  NumFaces = GetNumVertexFaces(Level, Vertex);
         const int32  FaceSlot = Level.VertexFaceOffsets[Vertex];
-        const int32* Edges    = &Level.VertexEdges[Level.VertexEdgeOffsets[Vertex]];
+        const int32* Edges    = Level.VertexEdges.Data() + Level.VertexEdgeOffsets[Vertex];
         FaceValues.Resize(NumFaces);
         for (int32 Index = 0; Index < NumFaces; ++Index)
         {
@@ -2490,6 +2515,13 @@ FSubdivisionRefiner::FSubdivisionRefiner()
 
 FSubdivisionRefiner::~FSubdivisionRefiner() = default;
 
+bool FSubdivisionRefiner::FitsNextLevel(int64 NumVertices, int64 NumEdges, int64 NumFaces, int64 NumFaceVertices, bool bQuads)
+{
+    const int64 NumNextVertices     = NumVertices + NumEdges + (bQuads ? NumFaces : 0);
+    const int64 NumNextFaceVertices = bQuads ? NumFaceVertices * 4 : NumFaces * 12;
+    return NumNextVertices + NumNextFaceVertices <= MaxLevelElements;
+}
+
 bool FSubdivisionRefiner::Create(const FSubdivisionCage& Cage, const FSubdivisionOptions& InOptions, FString& OutError)
 {
     TRACE_SCOPE(TEXT("Subdivision: create"));
@@ -2504,13 +2536,19 @@ bool FSubdivisionRefiner::Create(const FSubdivisionCage& Cage, const FSubdivisio
         return false;
     }
 
-    int32 NumFaceVertices = 0;
+    int64 NumFaceVertices = 0;
     for (int32 Face = 0; Face < Cage.FaceVertexCounts.Size(); ++Face)
     {
         const int32 Count = Cage.FaceVertexCounts[Face];
         if (Count < 3)
         {
             OutError = FString::Printf(TEXT("Face %d has %d vertices, fewer than three"), Face, Count);
+            return false;
+        }
+
+        if (Count > ValenceLimit)
+        {
+            OutError = FString::Printf(TEXT("Face %d has %d vertices, more than the %d one refined can have"), Face, Count, ValenceLimit);
             return false;
         }
 
@@ -2525,7 +2563,7 @@ bool FSubdivisionRefiner::Create(const FSubdivisionCage& Cage, const FSubdivisio
 
     if (NumFaceVertices != Cage.FaceVertexIndices.Size())
     {
-        OutError = FString::Printf(TEXT("The faces have %d vertices between them but %d vertex indices"), NumFaceVertices, Cage.FaceVertexIndices.Size());
+        OutError = FString::Printf(TEXT("The faces have %lld vertices between them but %d vertex indices"), NumFaceVertices, Cage.FaceVertexIndices.Size());
         return false;
     }
 
@@ -2540,6 +2578,11 @@ bool FSubdivisionRefiner::Create(const FSubdivisionCage& Cage, const FSubdivisio
 
     TUniquePtr<FSubdivisionLevel> Base = MakeUniquePtr<FSubdivisionLevel>();
     BuildBaseTopology(Cage, *Base);
+    if (Base->MaxValence > ValenceLimit)
+    {
+        OutError = FString::Printf(TEXT("A vertex has %d faces or edges around it, or an edge as many faces, more than the %d a surface refined can have"), Base->MaxValence, ValenceLimit);
+        return false;
+    }
 
     const int32 NumCreases = Math::Min(Cage.CreaseEdges.Size() / 2, Cage.CreaseSharpnesses.Size());
     for (int32 Crease = 0; Crease < NumCreases; ++Crease)
@@ -2622,14 +2665,19 @@ int32 FSubdivisionRefiner::AddFaceVaryingChannel(const TArray<int32>& FaceValueI
     return Base.FaceVarying.Size() - 1;
 }
 
-void FSubdivisionRefiner::Refine(int32 NumLevels)
+bool FSubdivisionRefiner::Refine(int32 NumLevels, FString& OutError)
 {
     TRACE_SCOPE(TEXT("Subdivision: refine"));
     const bool bQuads = Options.Scheme != ESubdivisionScheme::Loop;
     for (int32 Step = 0; Step < NumLevels && !Levels.IsEmpty(); ++Step)
     {
-        const FSubdivisionLevel&      Parent = *Levels.Last();
-        TUniquePtr<FSubdivisionLevel> Child  = MakeUniquePtr<FSubdivisionLevel>();
+        const FSubdivisionLevel& Parent = *Levels.Last();
+        if (!CanSubdivide(Parent, bQuads, OutError))
+        {
+            return false;
+        }
+
+        TUniquePtr<FSubdivisionLevel> Child = MakeUniquePtr<FSubdivisionLevel>();
         SubdivideTopology(Parent, bQuads, *Child);
         SubdivideSharpness(Options, Parent, *Child);
         for (const FSubdivisionFaceVarying& ParentChannel : Parent.FaceVarying)
@@ -2649,35 +2697,7 @@ void FSubdivisionRefiner::Refine(int32 NumLevels)
         Levels.Add(::Move(Child));
     }
 
-    if (Levels.IsEmpty())
-    {
-        return;
-    }
-
-    const FSubdivisionLevel& Cage = *Levels[0];
-    int64 CageTriangles = 0;
-    for (int32 Face = 0; Face < Cage.NumFaces; ++Face)
-    {
-        CageTriangles += Math::Max(Cage.FaceOffsets[Face + 1] - Cage.FaceOffsets[Face] - 2, 0);
-    }
-
-    RefinementCount.Add(1);
-    CageTriangleCount.Add(CageTriangles);
-    RefinedTriangleCount.Add(Levels.Size() > 1 ? static_cast<int64>(Levels.Last()->NumFaces) * (bQuads ? 2 : 1) : CageTriangles);
-}
-
-void SubdivisionStats::Reset()
-{
-    RefinementCount.Store(0);
-    CageTriangleCount.Store(0);
-    RefinedTriangleCount.Store(0);
-}
-
-void SubdivisionStats::Get(int64& OutRefinements, int64& OutCageTriangles, int64& OutRefinedTriangles)
-{
-    OutRefinements      = RefinementCount.Load();
-    OutCageTriangles    = CageTriangleCount.Load();
-    OutRefinedTriangles = RefinedTriangleCount.Load();
+    return true;
 }
 
 void FSubdivisionRefiner::InterpolateVertex(const float* Source, int32 NumComponents, TArray<float>& OutValues) const

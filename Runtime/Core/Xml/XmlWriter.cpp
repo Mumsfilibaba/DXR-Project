@@ -1,7 +1,11 @@
 #include "Core/Xml/XmlWriter.h"
+#include "Core/Containers/Set.h"
 #include "Core/Xml/XmlCharacters.h"
 
 static constexpr int32 GIndentWidth = 2;
+
+// An element's attributes are compared with each other up to this many, and looked up in a set where there are more
+static constexpr int32 GMaxAttributesCompared = 16;
 
 static bool Fail(FString& OutError, const FString& Message)
 {
@@ -57,6 +61,35 @@ static bool HoldsOnlyElements(const FXmlElement& Element)
     }
 
     return true;
+}
+
+// An attribute with the name of one before it, which only a document read leniently has
+static const FXmlAttribute* FindRepeatedAttribute(const TArray<FXmlAttribute>& Attributes)
+{
+    TSet<FString> Names;
+    for (int32 Index = 0; Index < Attributes.Size(); ++Index)
+    {
+        bool bIsRepeated = false;
+        if (Attributes.Size() <= GMaxAttributesCompared)
+        {
+            for (int32 Before = 0; (Before < Index) && !bIsRepeated; ++Before)
+            {
+                bIsRepeated = Attributes[Before].Name == Attributes[Index].Name;
+            }
+        }
+        else
+        {
+            bIsRepeated = Names.Contains(Attributes[Index].Name);
+            Names.Add(Attributes[Index].Name);
+        }
+
+        if (bIsRepeated)
+        {
+            return &Attributes[Index];
+        }
+    }
+
+    return nullptr;
 }
 
 bool FXmlWriter::WriteEscapedText(const FString& Text, bool bIsAttribute, FString& Output)
@@ -287,6 +320,12 @@ bool FXmlWriter::WriteStartTag(const FXmlDocument& Document, const FXmlElement& 
     if (!FXmlCharacters::IsName(Element.Name))
     {
         return Fail(OutError, FString::Printf(TEXT("'%s' isn't a name an element can have"), *Element.Name));
+    }
+
+    const FXmlAttribute* const Repeated = FindRepeatedAttribute(Element.Attributes);
+    if (Repeated)
+    {
+        return Fail(OutError, FString::Printf(TEXT("the attribute '%s' is given twice"), *Repeated->Name));
     }
 
     Output.Append('<');

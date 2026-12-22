@@ -244,7 +244,11 @@ static bool CompareCase(const FJsonValue& Case, const TArray<int32>& Holes, bool
         }
     }
 
-    Refiner.Refine(static_cast<int32>(Case.Find(TEXT("levels"))->GetInt64Or(0)));
+    if (!Refiner.Refine(static_cast<int32>(Case.Find(TEXT("levels"))->GetInt64Or(0)), Error))
+    {
+        OutDifference = Error;
+        return false;
+    }
 
     TArray<float> SourcePoints;
     SourcePoints.Resize(CagePoints.Size());
@@ -374,6 +378,36 @@ static bool CompareCase(const FJsonValue& Case, const TArray<int32>& Holes, bool
     return true;
 }
 
+// Triangles around one vertex, the first, whose rim closes
+static FSubdivisionCage MakeFan(int32 NumTriangles)
+{
+    FSubdivisionCage Cage;
+    Cage.NumVertices = NumTriangles + 1;
+    Cage.FaceVertexCounts.Reset(NumTriangles, 3);
+    Cage.FaceVertexIndices.Reserve(NumTriangles * 3);
+    for (int32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
+    {
+        Cage.FaceVertexIndices.Append({ 0, Triangle + 1, (Triangle + 1) % NumTriangles + 1 });
+    }
+
+    return Cage;
+}
+
+// Triangles that all have the edge between the first two vertices
+static FSubdivisionCage MakeBook(int32 NumTriangles)
+{
+    FSubdivisionCage Cage;
+    Cage.NumVertices = NumTriangles + 2;
+    Cage.FaceVertexCounts.Reset(NumTriangles, 3);
+    Cage.FaceVertexIndices.Reserve(NumTriangles * 3);
+    for (int32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
+    {
+        Cage.FaceVertexIndices.Append({ 0, 1, Triangle + 2 });
+    }
+
+    return Cage;
+}
+
 bool Subdivision_Test()
 {
     TEST_BEGIN();
@@ -479,6 +513,83 @@ bool Subdivision_Test()
         TEST_EXPECT(Refiner.Create(Cage, FSubdivisionOptions(), Error) && Refiner.GetWarnings().Size() == 1 && Refiner.GetWarnings()[0].Contains(TEXT("vertex 0 to vertex 2")));
         TEST_EXPECT(Refiner.AddFaceVaryingChannel({ 0, 1, 2, 3, 0, 3 }, 4, Error) < 0);
         TEST_EXPECT(Refiner.AddFaceVaryingChannel({ 0, 1, 2, 3, 0, 3, 4 }, 4, Error) < 0 && Error.Contains(TEXT("value 4 of 4")));
+
+        // Counts whose sum is four in 32 bits
+        FSubdivisionCage Wrapping;
+        Wrapping.NumVertices       = 4;
+        Wrapping.FaceVertexIndices = { 0, 1, 2, 3 };
+        Wrapping.FaceVertexCounts.Reset(65537, 65535);
+        Wrapping.FaceVertexCounts.Add(5);
+        TEST_EXPECT(!Refiner.Create(Wrapping, FSubdivisionOptions(), Error) && Error.Contains(TEXT("4294967300 vertices")));
+    }
+
+    TEST_SECTION(TEXT("As many faces around a vertex and along an edge, corners in a face and faces in a level as there's room for, and no more"));
+    {
+        FString             Error;
+        FSubdivisionRefiner Refiner;
+        TEST_EXPECT(Refiner.Create(MakeFan(65535), FSubdivisionOptions(), Error));
+        TEST_EXPECT(!Refiner.Create(MakeFan(65536), FSubdivisionOptions(), Error) && Error.Contains(TEXT("65536 faces or edges")));
+
+        FSubdivisionCage Polygon;
+        Polygon.NumVertices      = 65536;
+        Polygon.FaceVertexCounts = { 65536 };
+        TEST_EXPECT(!Refiner.Create(Polygon, FSubdivisionOptions(), Error) && Error.Contains(TEXT("more than the 65535")));
+        Polygon.FaceVertexCounts = { 65535 };
+        TEST_EXPECT(!Refiner.Create(Polygon, FSubdivisionOptions(), Error) && Error.Contains(TEXT("but 0 vertex indices")));
+
+        // A vertex of a great many faces has weights that still add up to one
+        const FSubdivisionCage Fan = MakeFan(50000);
+        TArray<float> Points;
+        for (int32 Vertex = 0; Vertex < Fan.NumVertices; ++Vertex)
+        {
+            Points.Append({ 1000.0f, 0.0f, 0.0f });
+        }
+
+        TArray<float> Refined;
+        TEST_EXPECT(Refiner.Create(Fan, FSubdivisionOptions(), Error) && Refiner.Refine(1, Error));
+        Refiner.InterpolateVertex(Points.Data(), 3, Refined);
+        bool bStay = Refined.Size() == Refiner.GetNumVertices() * 3;
+        for (int32 Index = 0; Index < Refined.Size(); Index += 3)
+        {
+            bStay = bStay && std::fabs(Refined[Index] - 1000.0f) < 0.01f && Refined[Index + 1] == 0.0f && Refined[Index + 2] == 0.0f;
+        }
+
+        TEST_EXPECT(bStay);
+
+        // The vertex that splits an edge has two faces for each along it, or three under Loop, and a refusal leaves the levels before it
+        FSubdivisionOptions Loop;
+        Loop.Scheme = ESubdivisionScheme::Loop;
+        TEST_EXPECT(Refiner.Create(MakeBook(32767), FSubdivisionOptions(), Error) && Refiner.Refine(1, Error) && Refiner.GetNumFaces() == 32767 * 3);
+        TEST_EXPECT(Refiner.Create(MakeBook(32768), FSubdivisionOptions(), Error) && !Refiner.Refine(2, Error) && Error.Contains(TEXT("32768 faces along it, more than the 32767")));
+        TEST_EXPECT(Refiner.GetNumLevels() == 1 && Refiner.GetNumFaces() == 32768 && Refiner.GetFaceVertexCounts().Size() == 32768 && Refiner.GetBaseFaces().Size() == 32768);
+        TEST_EXPECT(Refiner.Create(MakeBook(21845), Loop, Error) && Refiner.Refine(1, Error) && Refiner.GetNumFaces() == 21845 * 4);
+        TEST_EXPECT(Refiner.Create(MakeBook(21846), Loop, Error) && !Refiner.Refine(1, Error) && Error.Contains(TEXT("21846 faces along it, more than the 21845")));
+
+        // 131,072 quads: the fourth level has room, and the fifth and sixth don't. The sixth has 2^31 face corners
+        TEST_EXPECT(FSubdivisionRefiner::FitsNextLevel(8388608, 16777216, 8388608, 33554432, true));
+        TEST_EXPECT(!FSubdivisionRefiner::FitsNextLevel(33554432, 67108864, 33554432, 134217728, true));
+        TEST_EXPECT(!FSubdivisionRefiner::FitsNextLevel(134217728, 268435456, 134217728, 536870912, true));
+        TEST_EXPECT(FSubdivisionRefiner::FitsNextLevel(3, 0, 0, 134217727, true) && !FSubdivisionRefiner::FitsNextLevel(4, 0, 0, 134217727, true));
+        TEST_EXPECT(FSubdivisionRefiner::FitsNextLevel(1, 2, 44739242, 0, false) && !FSubdivisionRefiner::FitsNextLevel(1, 7, 44739242, 0, false));
+        TEST_EXPECT(!FSubdivisionRefiner::FitsNextLevel(3, 0, 134217727, 134217727, true) && FSubdivisionRefiner::FitsNextLevel(3, 4, 44739242, 0, false));
+    }
+
+    TEST_SECTION(TEXT("Points no face has are carried along, the last ones too"));
+    {
+        FSubdivisionCage Cage;
+        Cage.NumVertices       = 6;
+        Cage.FaceVertexCounts  = { 4 };
+        Cage.FaceVertexIndices = { 0, 1, 2, 3 };
+
+        FString             Error;
+        FSubdivisionRefiner Refiner;
+        const TArray<float> Points = { 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 5.0f, 6.0f, 7.0f, 8.0f };
+        TArray<float>       Refined;
+        TEST_EXPECT(Refiner.Create(Cage, FSubdivisionOptions(), Error) && Refiner.AddFaceVaryingChannel({ 0, 1, 2, 3 }, 4, Error) == 0 && Refiner.Refine(2, Error));
+        Refiner.InterpolateVertex(Points.Data(), 2, Refined);
+        TEST_EXPECT(Refiner.GetNumFaces() == 16 && Refined.Size() == Refiner.GetNumVertices() * 2 && Refined[8] == 5.0f && Refined[9] == 6.0f && Refined[10] == 7.0f && Refined[11] == 8.0f);
+        Refiner.InterpolateFaceVarying(0, Points.Data(), 2, Refined);
+        TEST_EXPECT(Refined.Size() == Refiner.GetNumFaceVaryingValues(0) * 2);
     }
 
     TEST_END();

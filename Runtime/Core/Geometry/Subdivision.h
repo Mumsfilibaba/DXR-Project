@@ -83,26 +83,22 @@ struct FSubdivisionCage
 
 struct FSubdivisionLevel;
 
-// What every refiner has refined since the last reset, for whoever measures the work around a call to one
-struct CORE_API SubdivisionStats
-{
-    static void Reset();
-
-    /** @brief The refinements, and the triangles of their cages and of what they refined to, a face of n corners counting n - 2 */
-    static void Get(int64& OutRefinements, int64& OutCageTriangles, int64& OutRefinedTriangles);
-};
-
 // Refines a cage uniformly by the Catmull-Clark, Loop or bilinear scheme as OpenSubdiv does, so a surface comes out as the applications
 // that author them show it: sharp and semi-sharp creases and corners, holes, boundaries and face-varying data such as UVs split along seams
 class CORE_API FSubdivisionRefiner : public FNonCopyable
 {
 public:
+
+    /** @return Returns whether the level after one of these sizes is one a refiner can hold, about 107 million quads at the most */
+    NODISCARD static bool FitsNextLevel(int64 NumVertices, int64 NumEdges, int64 NumFaces, int64 NumFaceVertices, bool bQuads);
+
     FSubdivisionRefiner();
     ~FSubdivisionRefiner();
 
     /**
      * @brief Build the cage's topology. False with the reason in OutError for a cage the scheme can't refine: a face with fewer than three
-     * vertices, a vertex index out of range, or a face that isn't a triangle under the Loop scheme
+     * vertices, a vertex index out of range, a face that isn't a triangle under the Loop scheme, or over 65,535 faces or edges at a vertex,
+     * faces along an edge or corners in a face
      */
     bool Create(const FSubdivisionCage& Cage, const FSubdivisionOptions& InOptions, FString& OutError);
 
@@ -112,8 +108,11 @@ public:
      */
     int32 AddFaceVaryingChannel(const TArray<int32>& FaceValueIndices, int32 NumValues, FString& OutError);
 
-    /** @brief Refine the last level Levels more times, each splitting every face */
-    void Refine(int32 Levels);
+    /**
+     * @brief Refine the last level Levels more times, each splitting every face. False with the reason in OutError when a level would be too
+     * large to hold, which leaves the ones before it refined
+     */
+    bool Refine(int32 Levels, FString& OutError);
 
     /** @brief Refine per-vertex data of NumComponents floats each by the scheme's rules, as the vertices themselves refine */
     void InterpolateVertex(const float* Source, int32 NumComponents, TArray<float>& OutValues) const;

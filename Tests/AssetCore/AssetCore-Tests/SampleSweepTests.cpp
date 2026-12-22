@@ -3,7 +3,6 @@
 #include <Core/Containers/BitArray.h>
 #include <Core/Containers/Map.h>
 #include <Core/Filesystem/File.h>
-#include <Core/Geometry/Subdivision.h>
 #include <Core/Json/Json.h>
 #include <Core/Math/Float.h>
 #include <Core/Math/Math.h>
@@ -218,8 +217,8 @@ static void ReplaceGuidText(FJsonValue& InOutValue, const FSweepGuids& Known)
 }
 
 // One file's import: its factory, its result and message, its warnings and assets; its time, its peak private bytes and the innermost trace
-// scope open then, and its peak outside a model's texture build, whose memory 3.20a bounds; its ten scopes of most self time; the bytes it read and wrote; a geometry cache's vertices and corners per frame; and the
-// subdivision surfaces it refined, with their cage and refined triangles
+// scope open then, and its peak outside a model's texture build, whose memory 3.20a bounds; its ten scopes of most self time; the bytes it read and wrote; a geometry cache's vertices and corners per frame; and how often it
+// refined a subdivision surface
 struct FSweepRecord
 {
     FString                        File;
@@ -237,9 +236,7 @@ struct FSweepRecord
     int64                          SourceBytes  = 0;
     int64                          WrittenBytes = 0;
     TArray<TPair<uint32, uint32>>  CacheFrames;
-    int64                          Refinements      = 0;
-    int64                          CageTriangles    = 0;
-    int64                          RefinedTriangles = 0;
+    int64                          Refinements  = 0;
 };
 
 static int64 GetSweepFileBytes(const FString& Path)
@@ -249,7 +246,7 @@ static int64 GetSweepFileBytes(const FString& Path)
 }
 
 // Every named scope of the import's frame summed over its threads, most self time first
-static TArray<FProfilerScopeAggregate> GetTopScopes(int32 Count)
+static TArray<FProfilerScopeAggregate> CollectScopes()
 {
     TArray<FProfilerThreadAggregate> Threads;
     FProfilerReport::CollectThreadAggregates(Threads);
@@ -268,11 +265,6 @@ static TArray<FProfilerScopeAggregate> GetTopScopes(int32 Count)
     }
 
     Scopes.SortWithPredicate([](const FProfilerScopeAggregate& Left, const FProfilerScopeAggregate& Right) { return Left.ExclusiveNanoseconds > Right.ExclusiveNanoseconds; });
-    while (Scopes.Size() > Count)
-    {
-        Scopes.Pop();
-    }
-
     return Scopes;
 }
 
@@ -478,8 +470,6 @@ static FJsonValue WriteSweepRecord(const FSweepRecord& Record)
     Entry.AddMember(TEXT("CacheFrames"), ::Move(Frames));
     Entry.AddMember(TEXT("TopScopes"), ::Move(Scopes));
     Entry.AddMember(TEXT("Refinements"), FJsonValue(Record.Refinements));
-    Entry.AddMember(TEXT("CageTriangles"), FJsonValue(Record.CageTriangles));
-    Entry.AddMember(TEXT("RefinedTriangles"), FJsonValue(Record.RefinedTriangles));
     return Entry;
 }
 
@@ -519,8 +509,6 @@ static bool ReadSweepRecord(const FJsonValue& Entry, FSweepRecord& OutRecord)
     OutRecord.PeakScope           = GetRecordString(Entry, TEXT("PeakScope"));
     OutRecord.WrittenBytes        = GetRecordInteger(Entry, TEXT("WrittenBytes"));
     OutRecord.Refinements         = GetRecordInteger(Entry, TEXT("Refinements"));
-    OutRecord.CageTriangles       = GetRecordInteger(Entry, TEXT("CageTriangles"));
-    OutRecord.RefinedTriangles    = GetRecordInteger(Entry, TEXT("RefinedTriangles"));
     for (int32 Index = 0; Index < Warnings->Num(); ++Index)
     {
         OutRecord.Warnings.Add((*Warnings)[Index].GetStringOr(TEXT("")));
@@ -616,7 +604,6 @@ bool SampleImport_Run()
     Profiler.SetRetainAllFrames(true);
     Profiler.Enable();
     Profiler.Reset();
-    SubdivisionStats::Reset();
     Sampler.Begin();
     const double             Start  = GetSweepSeconds();
     const FAssetImportResult Result = AssetImporter.ImportFile(FString(SourcePath), TEXT("/Project/Sweep"));
@@ -627,12 +614,18 @@ bool SampleImport_Run()
     Record.PeakBytes = Peak.Second;
     Record.PeakOutsideTextures = GetPeakOutsideTextureBuild(Sampler);
     Record.PeakScope = FindOpenScope(Peak.First);
-    Record.TopScopes = GetTopScopes(10);
+    Record.TopScopes = CollectScopes();
+    const int32 Refining = Record.TopScopes.FindWithPredicate([](const FProfilerScopeAggregate& Scope) { return Scope.Name == TEXT("Subdivision: refine"); });
+    Record.Refinements = Refining >= 0 ? Record.TopScopes[Refining].Calls : 0;
+    while (Record.TopScopes.Size() > 10)
+    {
+        Record.TopScopes.Pop();
+    }
+
     Record.bNothingToImport = Result.Error == EAssetImportError::NothingToImport;
     Record.bFailed   = Result.Error != EAssetImportError::None && !Record.bNothingToImport;
     Record.Message   = Result.Message;
     Record.Warnings  = Result.Warnings;
-    SubdivisionStats::Get(Record.Refinements, Record.CageTriangles, Record.RefinedTriangles);
 
     // Each asset's bytes and its payload's CRC, and a geometry cache's frames
     FSweepGuids Known;
@@ -848,7 +841,7 @@ bool SampleSweep_Test()
 
                 if (Record.Refinements > 0)
                 {
-                    Details += FString::Printf(TEXT("\n%lld refinements, %lld cage triangles to %lld refined.\n"), Record.Refinements, Record.CageTriangles, Record.RefinedTriangles);
+                    Details += FString::Printf(TEXT("\n%lld refinements.\n"), Record.Refinements);
                 }
 
                 if (!Record.CacheFrames.IsEmpty())

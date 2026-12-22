@@ -9,6 +9,9 @@
 class CORE_API FXmlReader
 {
 public:
+    /** @return Returns how much the entities and defaults of a document of a size may expand to, which one string can hold with the document */
+    NODISCARD static int64 GetMaxExpandedSize(int64 DocumentSize);
+
     explicit FXmlReader(EXmlParseFlags InFlags = EXmlParseFlags::None, int32 InMaxDepth = XML_DEFAULT_MAX_DEPTH);
     ~FXmlReader();
 

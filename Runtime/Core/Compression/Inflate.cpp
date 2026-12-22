@@ -1,7 +1,10 @@
 #include "Core/Compression/Inflate.h"
+#include "Core/Compression/DeflateTables.h"
 #include "Core/Compression/MatchCopy.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/CRC.h"
+
+#include <initializer_list>
 
 // The largest prime below 2^16, and the most bytes Adler-32 sums before its 32-bit sums could overflow
 static constexpr uint32 AdlerModulus   = 65521;
@@ -25,15 +28,12 @@ static constexpr int32 MaxCodeLength       = 15;
 static constexpr int32 NumLiteralSymbols   = 288;
 static constexpr int32 NumDistanceSymbols  = 32;
 static constexpr int32 NumLengthSymbols    = 19;
-static constexpr int32 MaxLiteralsSent     = 286;
-static constexpr int32 MaxDistancesSent    = 30;
-static constexpr int32 EndOfBlock          = 256;
-static constexpr int32 FirstMatchLength    = 257;
-static constexpr int32 MaxMatchLength      = 258;
+static constexpr int32 MaxLiteralsSent     = DeflateFirstLength + DeflateLengthCodes;
 static constexpr int32 RepeatPrevious      = 16;
 static constexpr int32 RepeatZero          = 17;
 
-// A code is looked up by its first bits, and a longer one by the rest in a table of its own, which its entry there leads to. Each of those
+// The code is our own, but how large the tables are, what an entry holds and how the fast loop fills its buffer follow libdeflate's design (Eric
+// Biggers, MIT). A code is looked up by its first bits, and a longer one by the rest in a table of its own, which its entry there leads to. Each of those
 // tables is full, so one of 2^n entries takes n + 1 codes at the least, which bounds what all of them take
 static constexpr int32 LiteralTableBits    = 11;
 static constexpr int32 DistanceTableBits   = 8;
@@ -55,37 +55,26 @@ static constexpr uint32 EntryValueShift = 16;
 // A code nothing has, which only a corrupt stream uses: unlike an end of a block it has no value
 static constexpr uint32 InvalidEntry    = EntrySpecial | EntryStop;
 
-static constexpr uint16 LengthBase[MaxLiteralsSent - FirstMatchLength] =
-{
-    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
-};
-
-static constexpr uint8 LengthExtraBits[MaxLiteralsSent - FirstMatchLength] =
-{
-    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0
-};
-
-static constexpr uint16 DistanceBase[MaxDistancesSent] =
-{
-    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577
-};
-
-static constexpr uint8 DistanceExtraBits[MaxDistancesSent] =
-{
-    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
-};
-
 // The order a dynamic block sends the lengths of the code lengths' own code in
 static constexpr uint8 LengthOrder[NumLengthSymbols] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
 
 // While this much input and output is left, a literal run or a match is decoded without looking whether it is: two refills read a word
 // from up to a word on, and three literals and the longest match write as much, with a copy's last word past its end
 static constexpr int64 FastInputSize  = 16;
-static constexpr int64 FastOutputSize = 3 + MaxMatchLength + 32;
+static constexpr int64 FastOutputSize = 3 + DeflateMaxMatch + 32;
 
 // The stream's bits, the first in each byte's lowest. Bits past Count in the buffer are either zero or already the ones that come next
-struct FInflateBits
+class FInflateBits
 {
+public:
+    FInflateBits(const uint8* Input, uint64 InputSize)
+        : Next(Input)
+        , End(Input + InputSize)
+        , Buffer(0)
+        , Count(0)
+    {
+    }
+
     // Fill the buffer from what input is left, to 57 bits or more unless it ends first
     FORCEINLINE void Refill()
     {
@@ -116,10 +105,54 @@ struct FInflateBits
         return true;
     }
 
-    const uint8* Next   = nullptr;
-    const uint8* End    = nullptr;
-    uint64       Buffer = 0;
-    uint32       Count  = 0;
+    // Go to the next whole byte, giving back the ones the buffer holds
+    FORCEINLINE void AlignToByte()
+    {
+        Next  -= Count / 8;
+        Buffer = 0;
+        Count  = 0;
+    }
+
+    // Go past bytes the input has, once it's at a whole one
+    FORCEINLINE void SkipBytes(uint64 NumBytes)
+    {
+        Next += NumBytes;
+    }
+
+    // Go on from where a loop that kept these itself got to
+    FORCEINLINE void Resume(const uint8* InNext, uint64 InBuffer, uint32 InCount)
+    {
+        Next   = InNext;
+        Buffer = InBuffer;
+        Count  = InCount;
+    }
+
+    // The input from the first byte that isn't in the buffer on, and how much of it there is
+    FORCEINLINE const uint8* GetNext() const
+    {
+        return Next;
+    }
+
+    FORCEINLINE int64 GetNumBytesLeft() const
+    {
+        return End - Next;
+    }
+
+    FORCEINLINE uint64 GetBuffer() const
+    {
+        return Buffer;
+    }
+
+    FORCEINLINE uint32 GetCount() const
+    {
+        return Count;
+    }
+
+private:
+    const uint8* Next;
+    const uint8* End;
+    uint64       Buffer;
+    uint32       Count;
 };
 
 struct FInflateTables
@@ -266,30 +299,31 @@ static bool MakeTable(const uint8* Lengths, int32 NumSymbols, const uint32* Symb
 // The entries of the literal and length symbols and of the distances, without their codes' bits
 struct FInflateSymbols
 {
-    constexpr FInflateSymbols()
-        : Literals()
-        , Distances()
-    {
-        for (int32 Symbol = 0; Symbol < NumLiteralSymbols; ++Symbol)
-        {
-            const int32 Length = Symbol - FirstMatchLength;
-            Literals[Symbol] = Symbol < EndOfBlock      ? EntryLiteral | (static_cast<uint32>(Symbol) << EntryValueShift)
-                             : Symbol == EndOfBlock     ? InvalidEntry | (1u << EntryValueShift)
-                             : Symbol < MaxLiteralsSent ? LengthExtraBits[Length] | (static_cast<uint32>(LengthBase[Length]) << EntryValueShift)
-                                                        : InvalidEntry;
-        }
-
-        for (int32 Symbol = 0; Symbol < NumDistanceSymbols; ++Symbol)
-        {
-            Distances[Symbol] = Symbol < MaxDistancesSent ? DistanceExtraBits[Symbol] | (static_cast<uint32>(DistanceBase[Symbol]) << EntryValueShift) : InvalidEntry;
-        }
-    }
-
     uint32 Literals[NumLiteralSymbols];
     uint32 Distances[NumDistanceSymbols];
 };
 
-static constexpr FInflateSymbols InflateSymbols;
+static constexpr FInflateSymbols MakeInflateSymbols()
+{
+    FInflateSymbols Symbols = {};
+    for (int32 Symbol = 0; Symbol < NumLiteralSymbols; ++Symbol)
+    {
+        const int32 Length = Symbol - DeflateFirstLength;
+        Symbols.Literals[Symbol] = Symbol < DeflateEndOfBlock  ? EntryLiteral | (static_cast<uint32>(Symbol) << EntryValueShift)
+                                 : Symbol == DeflateEndOfBlock ? InvalidEntry | (1u << EntryValueShift)
+                                 : Symbol < MaxLiteralsSent    ? DeflateLengthExtraBits[Length] | (static_cast<uint32>(DeflateLengthBase[Length]) << EntryValueShift)
+                                                               : InvalidEntry;
+    }
+
+    for (int32 Symbol = 0; Symbol < NumDistanceSymbols; ++Symbol)
+    {
+        Symbols.Distances[Symbol] = Symbol < DeflateDistanceCodes ? DeflateDistanceExtraBits[Symbol] | (static_cast<uint32>(DeflateDistanceBase[Symbol]) << EntryValueShift) : InvalidEntry;
+    }
+
+    return Symbols;
+}
+
+static constexpr FInflateSymbols InflateSymbols = MakeInflateSymbols();
 
 // The codes of a block of type 1, which are always the same
 static FInflateTables MakeFixedTables()
@@ -321,7 +355,8 @@ static bool ReadDynamicTables(FInflateBits& Bits, FInflateTables& OutTables)
     const int32 NumLiterals  = static_cast<int32>(Header & 0x1F) + 257;
     const int32 NumDistances = static_cast<int32>((Header >> 5) & 0x1F) + 1;
     const int32 NumLengths   = static_cast<int32>(Header >> 10) + 4;
-    if (NumLiterals > MaxLiteralsSent || NumDistances > MaxDistancesSent)
+    // RFC 1951 lets the lengths of distances 30 and 31 be sent, though no block may use them. zlib refuses that, and nothing writes it
+    if (NumLiterals > MaxLiteralsSent || NumDistances > DeflateDistanceCodes)
     {
         return false;
     }
@@ -351,14 +386,14 @@ static bool ReadDynamicTables(FInflateBits& Bits, FInflateTables& OutTables)
     }
 
     // Both alphabets' lengths are one list, whose runs may cross from the first into the second
-    uint8       Lengths[MaxLiteralsSent + MaxDistancesSent];
+    uint8       Lengths[MaxLiteralsSent + DeflateDistanceCodes];
     const int32 NumSent = NumLiterals + NumDistances;
     for (int32 Index = 0; Index < NumSent;)
     {
         Bits.Refill();
-        const uint32 Entry = LengthTable[Bits.Buffer & (LengthTableSize - 1)];
+        const uint32 Entry = LengthTable[Bits.GetBuffer() & (LengthTableSize - 1)];
         const uint32 Used  = Entry & EntryTotalMask;
-        if (Used > Bits.Count)
+        if (Used > Bits.GetCount())
         {
             return false;
         }
@@ -396,15 +431,15 @@ static bool ReadDynamicTables(FInflateBits& Bits, FInflateTables& OutTables)
 static bool InflateBlock(FInflateBits& Bits, const FInflateTables& Tables, const uint8* OutputStart, uint8*& InOutOutput, uint8* OutputEnd)
 {
     uint8* Output = InOutOutput;
-    if (Bits.End - Bits.Next >= FastInputSize && OutputEnd - Output >= FastOutputSize)
+    if (Bits.GetNumBytesLeft() >= FastInputSize && OutputEnd - Output >= FastOutputSize)
     {
         const uint32* const Literals   = Tables.Literals;
         const uint32* const Distances  = Tables.Distances;
-        const uint8* const  InputLast  = Bits.End - FastInputSize;
+        const uint8* const  InputLast  = Bits.GetNext() + Bits.GetNumBytesLeft() - FastInputSize;
         const uint8* const  OutputLast = OutputEnd - FastOutputSize;
-        const uint8*        Input      = Bits.Next;
-        uint64              Buffer     = Bits.Buffer;
-        uint32              Count      = Bits.Count;
+        const uint8*        Input      = Bits.GetNext();
+        uint64              Buffer     = Bits.GetBuffer();
+        uint32              Count      = Bits.GetCount();
         bool                bEnded     = false;
 
         // Whole bytes are taken to fill the buffer to 56 bits or more, by one load that leaves what's past them to be loaded again
@@ -502,9 +537,7 @@ static bool InflateBlock(FInflateBits& Bits, const FInflateTables& Tables, const
             Output += Length;
         } while (Input <= InputLast && Output <= OutputLast);
 
-        Bits.Next   = Input;
-        Bits.Buffer = Buffer;
-        Bits.Count  = Count;
+        Bits.Resume(Input, Buffer, Count);
         if (bEnded)
         {
             InOutOutput = Output;
@@ -516,21 +549,21 @@ static bool InflateBlock(FInflateBits& Bits, const FInflateTables& Tables, const
     const auto Decode = [&Bits](const uint32* Table, uint32 TableBits, uint32& OutEntry, uint32& OutValue)
     {
         Bits.Refill();
-        uint32 Entry = Table[Bits.Buffer & ((1u << TableBits) - 1)];
+        uint32 Entry = Table[Bits.GetBuffer() & ((1u << TableBits) - 1)];
         if ((Entry & (EntrySpecial | EntryStop)) == EntrySpecial)
         {
             const uint32 IndexBits = (Entry >> EntryCodeShift) & EntryCodeMask;
-            Entry = Table[(Entry >> EntryValueShift) + ((Bits.Buffer >> TableBits) & ((1u << IndexBits) - 1))];
+            Entry = Table[(Entry >> EntryValueShift) + ((Bits.GetBuffer() >> TableBits) & ((1u << IndexBits) - 1))];
         }
 
         const uint32 Total = Entry & EntryTotalMask;
-        if (Total > Bits.Count || ((Entry & EntryStop) && (Entry >> EntryValueShift) == 0))
+        if (Total > Bits.GetCount() || ((Entry & EntryStop) && (Entry >> EntryValueShift) == 0))
         {
             return false;
         }
 
         OutEntry = Entry;
-        OutValue = (Entry >> EntryValueShift) + static_cast<uint32>((Bits.Buffer & ((uint64(1) << Total) - 1)) >> ((Entry >> EntryCodeShift) & EntryCodeMask));
+        OutValue = (Entry >> EntryValueShift) + static_cast<uint32>((Bits.GetBuffer() & ((uint64(1) << Total) - 1)) >> ((Entry >> EntryCodeShift) & EntryCodeMask));
         Bits.Drop(Total);
         return true;
     };
@@ -580,10 +613,7 @@ static bool InflateStream(const uint8* Input, uint64 InputSize, uint8* Output, u
     // Large enough to be left as they are until a block needs them
     FInflateTables DynamicTables;
 
-    FInflateBits Bits;
-    Bits.Next = Input;
-    Bits.End  = Input + InputSize;
-
+    FInflateBits Bits(Input, InputSize);
     uint8*       Next  = Output;
     uint8* const End   = Output + OutputSize;
     uint32       Final = 0;
@@ -598,30 +628,29 @@ static bool InflateStream(const uint8* Input, uint64 InputSize, uint8* Output, u
 
         if (Type == 0)
         {
-            // The rest of the byte is unused, and the bytes the buffer holds past it are given back
-            Bits.Next  -= Bits.Count / 8;
-            Bits.Buffer = 0;
-            Bits.Count  = 0;
-            if (Bits.End - Bits.Next < 4)
+            // The rest of the byte is unused
+            Bits.AlignToByte();
+            if (Bits.GetNumBytesLeft() < 4)
             {
                 return false;
             }
 
-            const uint32 Size       = static_cast<uint32>(Bits.Next[0]) | (static_cast<uint32>(Bits.Next[1]) << 8);
-            const uint32 Complement = static_cast<uint32>(Bits.Next[2]) | (static_cast<uint32>(Bits.Next[3]) << 8);
-            Bits.Next += 4;
-            if (Size != (Complement ^ 0xFFFFu) || Size > static_cast<uint64>(Bits.End - Bits.Next) || Size > static_cast<uint64>(End - Next))
+            const uint8* const Header     = Bits.GetNext();
+            const uint32       Size       = static_cast<uint32>(Header[0]) | (static_cast<uint32>(Header[1]) << 8);
+            const uint32       Complement = static_cast<uint32>(Header[2]) | (static_cast<uint32>(Header[3]) << 8);
+            Bits.SkipBytes(4);
+            if (Size != (Complement ^ 0xFFFFu) || Size > static_cast<uint64>(Bits.GetNumBytesLeft()) || Size > static_cast<uint64>(End - Next))
             {
                 return false;
             }
 
             if (Size > 0)
             {
-                Memory::Memcpy(Next, Bits.Next, Size);
+                Memory::Memcpy(Next, Bits.GetNext(), Size);
             }
 
-            Bits.Next += Size;
-            Next      += Size;
+            Bits.SkipBytes(Size);
+            Next += Size;
             continue;
         }
 
@@ -645,7 +674,7 @@ static bool InflateStream(const uint8* Input, uint64 InputSize, uint8* Output, u
         return false;
     }
 
-    OutConsumed = static_cast<uint64>(Bits.Next - Input) - Bits.Count / 8;
+    OutConsumed = static_cast<uint64>(Bits.GetNext() - Input) - Bits.GetCount() / 8;
     if (OutWritten)
     {
         *OutWritten = Written;

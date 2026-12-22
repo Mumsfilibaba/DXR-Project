@@ -429,6 +429,11 @@ bool Compression_Test()
         TEST_EXPECT(InflateText({ 0x01, 0x01, 0x00, 0xFE, 0xFF, 'a' }) == TEXT("a") && InflateText({ 0x01, 0x01, 0x00, 0xFF, 0xFF, 'a' }) == TEXT("refused"));
         TEST_EXPECT(InflateText({ 0x01, 0x02, 0x00, 0xFD, 0xFF, 'a' }) == TEXT("refused"));
 
+        // An empty stored block that would be whole with the byte after the input
+        const uint8 Cut[] = { 0x01, 0x00, 0x00, 0xFF, 0xFF };
+        uint8       Room  = 0;
+        TEST_EXPECT(Inflate::DecompressRaw(Cut, sizeof(Cut), &Room, 0) && !Inflate::DecompressRaw(Cut, sizeof(Cut) - 1, &Room, 0));
+
         // Literals 'a' and 'b' of a and b bits, the end of the block of c, a match of three of d, and distances of a list of lengths; then
         // 'a', 'b', what bits are given and the end
         const auto MakeDynamic = [](uint32 LengthA, uint32 LengthB, uint32 LengthEnd, uint32 LengthMatch, const TArray<uint32>& Distances, const TArray<uint32>& Bits)

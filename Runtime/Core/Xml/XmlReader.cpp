@@ -3,6 +3,7 @@
 #include "Core/Containers/StringConversion.h"
 #include "Core/Math/Math.h"
 #include "Core/Templates/CString.h"
+#include "Core/Templates/NumericLimits.h"
 #include "Core/Xml/XmlCharacters.h"
 
 #include <cstdarg>
@@ -180,6 +181,12 @@ static bool GetPrefix(const FString& Name, FString& OutPrefix)
     return true;
 }
 
+int64 FXmlReader::GetMaxExpandedSize(int64 DocumentSize)
+{
+    const int64 StringLimit = static_cast<int64>(TNumericLimits<int32>::Max()) - 1 - DocumentSize;
+    return Math::Min(Math::Max(GMinExpandedSizeLimit, DocumentSize * GMaxExpansionRatio), StringLimit);
+}
+
 FXmlReader::FXmlReader(EXmlParseFlags InFlags, int32 InMaxDepth)
     : Source()
     , Start(nullptr)
@@ -245,7 +252,7 @@ bool FXmlReader::Parse(const uint8* Data, uint64 Size, FXmlDocument& OutDocument
         End             = Start + Text.Size();
         CountedTo       = Start;
         CountedLine     = 1;
-        MaxExpandedSize = Math::Max<int64>(GMinExpandedSizeLimit, static_cast<int64>(Text.Size()) * GMaxExpansionRatio);
+        MaxExpandedSize = GetMaxExpandedSize(Text.Size());
         bResult         = ParseDocument(Document);
 
         Document.bIsStandalone = bIsStandalone;
@@ -1976,7 +1983,7 @@ bool FXmlReader::IsAtName() const
 
 bool FXmlReader::IsLenient() const
 {
-    return IsEnumFlagSet(Flags, EXmlParseFlags::AsPugiXML);
+    return IsEnumFlagSet(Flags, EXmlParseFlags::Lenient);
 }
 
 bool FXmlReader::KeepsNodes() const

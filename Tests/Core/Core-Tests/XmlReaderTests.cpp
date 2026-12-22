@@ -417,6 +417,15 @@ bool XmlReader_Test()
         TEST_EXPECT(ParseText("<?xml  version = \"1.1\"\tencoding\n=\n'us-ascii' standalone='no' ?><a/>", Document));
         TEST_EXPECT(ParseText("<?xml version='1.0'?><?xml-stylesheet href='a'?><a/>", Document));
         TEST_EXPECT(!Xml::Parse(reinterpret_cast<const uint8*>("<a/>"), 3ull << 30, Document));
+
+        // An instruction whose name only starts as the declaration's does says nothing of the encoding
+        TEST_EXPECT(ParseText("<?xml-stylesheet href=\"encoding.xsl\" type=\"text/xsl\"?><a/>", Document));
+        TEST_EXPECT(ParseText("<?xml-stylesheet encoding='ISO-8859-1'?><a>\xC3\xA9</a>", Document) && Document.GetElement(0).Text == FromUTF8(u8"\u00E9"));
+        for (const ANSICHAR* Declared : { "<?xml version='1.0' encoding='ISO-8859-1'?><a>\xE9</a>", "<?xml\tversion='1.0' encoding='ISO-8859-1'?><a>\xE9</a>",
+                                          "<?xml\rversion='1.0' encoding='ISO-8859-1'?><a>\xE9</a>", "<?xml\nversion='1.0' encoding='ISO-8859-1'?><a>\xE9</a>" })
+        {
+            TEST_EXPECT(ParseText(Declared, Document) && Document.GetElement(0).Text == FromUTF8(u8"\u00E9"));
+        }
     }
 
     TEST_SECTION(TEXT("UTF-8, UTF-16 in both byte orders with a byte order mark or without, ISO-8859-1 and Windows-1252 read the same"));
@@ -672,6 +681,10 @@ bool XmlReader_Test()
         AppendText(Laughs, " ]>\n<a>&e16;</a>");
         TEST_EXPECT(ParseBytes(Laughs.Data(), Laughs.Size(), Document) && Document.GetElement(0).Text.Length() == (2 << 16));
 
+        // However large the document, what it expands to is less than one string holds
+        TEST_EXPECT(FXmlReader::GetMaxExpandedSize(100) == 8 * 1024 * 1024 && FXmlReader::GetMaxExpandedSize(100000) == 10000000);
+        TEST_EXPECT(FXmlReader::GetMaxExpandedSize(22000000) == 2147483646ll - 22000000 && FXmlReader::GetMaxExpandedSize(TNumericLimits<int32>::Max()) < 0);
+
         // A default given to every element, and entities that are empty
         TArray<uint8> Defaults;
         AppendText(Defaults, "<!DOCTYPE a [ <!ENTITY e0 ''> <!ATTLIST b c CDATA '");
@@ -847,7 +860,7 @@ bool XmlReader_Test()
 
     TEST_SECTION(TEXT("Read as pugixml reads what isn't well-formed: an & starting no reference kept, < in values, attributes twice, -- in comments"));
     {
-        constexpr EXmlParseFlags Lenient = EXmlParseFlags::AsPugiXML;
+        constexpr EXmlParseFlags Lenient = EXmlParseFlags::Lenient;
 
         FXmlDocument Document;
         TEST_EXPECT(ParseText("<a v=\"x && y &amp; &#65;&#x42; &custom; &#; &#12x; &lt\"/>", Document, Lenient));

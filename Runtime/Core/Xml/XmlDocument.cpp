@@ -145,6 +145,7 @@ void FXmlDocument::SetAttribute(int32 Element, const FString& Name, const FStrin
         {
             Attribute.Value      = Value;
             Attribute.bIsDefault = false;
+            UpdateNamespaces(Element, Name);
             return;
         }
     }
@@ -154,6 +155,7 @@ void FXmlDocument::SetAttribute(int32 Element, const FString& Name, const FStrin
     Attribute.Value     = Value;
     Attribute.Namespace = FindNamespace(Element, Name, true);
     Elements[Element].Attributes.Add(::Move(Attribute));
+    UpdateNamespaces(Element, Name);
 }
 
 bool FXmlDocument::RemoveAttribute(int32 Element, const FString& Name)
@@ -163,7 +165,10 @@ bool FXmlDocument::RemoveAttribute(int32 Element, const FString& Name)
     {
         if (Attributes[Index].Name == Name)
         {
+            // The name may be the attribute's own
+            const FString Removed = Name;
             Attributes.RemoveAt(Index);
+            UpdateNamespaces(Element, Removed);
             return true;
         }
     }
@@ -337,6 +342,29 @@ int32 FXmlDocument::FindNamespace(int32 Element, const FString& Name, bool bIsAt
 
     Namespaces.Add(Namespace);
     return Namespaces.Size() - 1;
+}
+
+void FXmlDocument::UpdateNamespaces(int32 Element, const FString& ChangedAttribute)
+{
+    if (!bResolvesNamespaces || ((ChangedAttribute != GNamespaceAttribute) && !ChangedAttribute.StartsWith(TEXT("xmlns:"))))
+    {
+        return;
+    }
+
+    TArray<int32> Affected = { Element };
+    while (!Affected.IsEmpty())
+    {
+        const int32  Index   = Affected.Last();
+        FXmlElement& Changed = Elements[Index];
+        Affected.Pop();
+        Affected.Append(Changed.Children);
+
+        Changed.Namespace = FindNamespace(Index, Changed.Name, false);
+        for (FXmlAttribute& Attribute : Changed.Attributes)
+        {
+            Attribute.Namespace = FindNamespace(Index, Attribute.Name, true);
+        }
+    }
 }
 
 bool FXmlDocument::IsNamed(const FString& Name, int32 Namespace, const CHAR_T* NamespaceName, const CHAR_T* LocalName) const

@@ -3353,26 +3353,28 @@ private:
             FNURBSTrimLoop& Loop = Surface.TrimLoops.Emplace();
             for (int32 Index = 0; Index < Count && bTrimsFit; ++Index, ++Curve)
             {
-                bTrimsFit = Curve < Orders.Size() && Curve < VertexCounts.Size() && Knot + VertexCounts[Curve] + Orders[Curve] <= Knots.Size() &&
-                            (Point + VertexCounts[Curve]) * 3 <= TrimPoints.Size();
+                const int32 CurveOrder  = Curve < Orders.Size() ? Orders[Curve] : 0;
+                const int32 CurvePoints = Curve < VertexCounts.Size() ? VertexCounts[Curve] : 0;
+                bTrimsFit = CurveOrder > 0 && CurvePoints > 0 && static_cast<int64>(CurvePoints) + CurveOrder <= Knots.Size() - Knot &&
+                            static_cast<int64>(CurvePoints) * 3 <= TrimPoints.Size() - Point * 3;
                 if (!bTrimsFit)
                 {
                     break;
                 }
 
                 FNURBSTrimCurve& Trim = Loop.Curves.Emplace();
-                Trim.Order = Orders[Curve];
-                for (int32 Step = 0; Step < VertexCounts[Curve] + Orders[Curve]; ++Step)
+                Trim.Order = CurveOrder;
+                for (int32 Step = 0; Step < CurvePoints + CurveOrder; ++Step)
                 {
                     Trim.Knots.Add(Knots[Knot++]);
                 }
 
-                for (int32 Step = 0; Step < VertexCounts[Curve] * 3; ++Step)
+                for (int32 Step = 0; Step < CurvePoints * 3; ++Step)
                 {
                     Trim.Points.Add(TrimPoints[Point * 3 + Step]);
                 }
 
-                Point += VertexCounts[Curve];
+                Point += CurvePoints;
                 if (Curve * 2 + 1 < Ranges.Size())
                 {
                     Trim.Range[0] = Ranges[Curve * 2];
@@ -3794,7 +3796,11 @@ private:
                 LastRefined.Channels.Add(ChannelNames[Index]);
             }
 
-            Built->Refine(SubdivisionLevel);
+            if (!Built->Refine(SubdivisionLevel, Error))
+            {
+                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is refined to level %d rather than %d: %s"), *Path, Built->GetNumLevels() - 1, SubdivisionLevel, *Error));
+            }
+
             LastRefined.FaceStarts.Resize(Built->GetNumFaces());
             for (int32 Face = 0, Start = 0; Face < Built->GetNumFaces(); Start += Built->GetFaceVertexCounts()[Face], ++Face)
             {
@@ -4129,15 +4135,21 @@ private:
             }
         }
 
-        int32 NumCorners = 0;
+        int64 NumCorners = 0;
         for (int32 Count : Counts)
         {
+            if (Count < 0)
+            {
+                OutError = FString::Printf(TEXT("'%s' has a face of %d corners"), *Path, Count);
+                return false;
+            }
+
             NumCorners += Count;
         }
 
         if (NumCorners != Indices.Size())
         {
-            OutError = FString::Printf(TEXT("'%s' has %d face corners but %d face vertex indices"), *Path, NumCorners, Indices.Size());
+            OutError = FString::Printf(TEXT("'%s' has %lld face corners but %d face vertex indices"), *Path, NumCorners, Indices.Size());
             return false;
         }
 

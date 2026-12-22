@@ -900,7 +900,12 @@ bool AlembicSchemas::RefineSubD(const FAlembicSubD& SubD, int32 Levels, FAlembic
         OutMesh.Warnings.Add(FString(TEXT("a SubD's UVs aren't two values per corner or per vertex, and are left out")));
     }
 
-    Refiner.Refine(Levels);
+    FString Refusal;
+    if (!Refiner.Refine(Levels, Refusal))
+    {
+        OutMesh.Warnings.Add(FString::Printf(TEXT("a SubD is refined to level %d rather than %d: %s"), Refiner.GetNumLevels() - 1, Levels, *Refusal));
+    }
+
     Refiner.InterpolateVertex(SubD.Positions.Data(), 3, OutMesh.Positions);
 
     TArray<float> RefinedUVs;

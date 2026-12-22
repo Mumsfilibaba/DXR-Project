@@ -208,12 +208,35 @@ bool XmlWriter_Test()
         // Each namespace is there once: the two declared, the declarations' own and xml's, which needs none
         TEST_EXPECT(Document.FindAttribute(First, FXmlDocument::XmlNamespace, TEXT("lang")) && Document.GetNamespaces().Size() == 4);
 
+        // The element that declares a namespace is in it too
+        TEST_EXPECT(Document.IsElement(Root, TEXT("urn:scene"), TEXT("scene")));
+
         // xmlns="" undoes the default one around it
         Document.SetAttribute(After, TEXT("xmlns"), TEXT(""));
+        TEST_EXPECT(Document.IsElement(After, TEXT(""), TEXT("mesh")));
         const int32 Plain = Document.AddElement(After, TEXT("mesh"));
         TEST_EXPECT(Document.IsElement(Plain, TEXT(""), TEXT("mesh")) && Document.GetElement(Plain).Namespace == -1);
         Document.RemoveElement(Plain);
-        TEST_EXPECT(Document.RemoveAttribute(After, TEXT("xmlns")));
+        TEST_EXPECT(Document.RemoveAttribute(After, TEXT("xmlns")) && Document.IsElement(After, TEXT("urn:scene"), TEXT("mesh")));
+
+        // Declared, changed and undone after what uses it is there already, two elements down as well
+        const int32 Late  = Document.AddElement(Root, TEXT("n:late"));
+        const int32 Inner = Document.AddElement(Late, TEXT("inner"));
+        const int32 Leaf  = Document.AddElement(Inner, TEXT("n:leaf"));
+        Document.SetAttribute(Leaf, TEXT("n:id"), TEXT("4"));
+        TEST_EXPECT(Document.GetElement(Late).Namespace == -1 && Document.GetElement(Leaf).Attributes[0].Namespace == -1);
+        for (const CHAR_T* Name : { TEXT("urn:late"), TEXT("urn:later") })
+        {
+            Document.SetAttribute(Late, TEXT("xmlns:n"), Name);
+            TEST_EXPECT(Document.IsElement(Late, Name, TEXT("late")) && Document.IsElement(Leaf, Name, TEXT("leaf")) && Document.FindAttribute(Leaf, Name, TEXT("id")));
+            TEST_EXPECT(Document.IsElement(Inner, TEXT("urn:scene"), TEXT("inner")));
+        }
+
+        // Named by the attribute's own name, which the one after it takes the place of
+        Document.SetAttribute(Late, TEXT("id"), TEXT("5"));
+        TEST_EXPECT(Document.RemoveAttribute(Late, Document.GetElement(Late).Attributes[0].Name) && Document.GetElement(Late).Attributes.Size() == 1);
+        TEST_EXPECT(Document.GetElement(Leaf).Namespace == -1 && Document.GetElement(Leaf).Attributes[0].Namespace == -1);
+        Document.RemoveElement(Late);
 
         // What was made reads back as what it is, but for the order elements are numbered in
         FXmlDocument ReadBack;
@@ -311,11 +334,23 @@ bool XmlWriter_Test()
         const auto IsReadRefused = [](const ANSICHAR* Text, const CHAR_T* Message)
         {
             FXmlDocument Read;
-            return Xml::Parse(reinterpret_cast<const uint8*>(Text), static_cast<uint64>(TCString<ANSICHAR>::Strlen(Text)), Read, nullptr, EXmlParseFlags::AsPugiXML | EXmlParseFlags::KeepNodes) && IsRefused(Read, Message);
+            return Xml::Parse(reinterpret_cast<const uint8*>(Text), static_cast<uint64>(TCString<ANSICHAR>::Strlen(Text)), Read, nullptr, EXmlParseFlags::Lenient | EXmlParseFlags::KeepNodes) && IsRefused(Read, Message);
         };
 
         TEST_EXPECT(IsReadRefused("<a><?xml b?></a>", TEXT("the processing instruction 'xml'")) && IsReadRefused("<a><?b \x01?></a>", TEXT("the processing instruction 'b'")));
         TEST_EXPECT(IsReadRefused("<a><![CDATA[\x01]]></a>", TEXT("a CDATA section")));
+
+        // Nor is an attribute there twice, whether an element has few of them or many
+        TEST_EXPECT(IsReadRefused("<a w='1' x='1' w='2'/>", TEXT("'w' is given twice")));
+        FString Many = TEXT("<a");
+        for (int32 Index = 0; Index < 40; ++Index)
+        {
+            Many.Append(FString::Printf(TEXT(" n%d='1'"), Index));
+        }
+
+        FXmlDocument WithMany;
+        TEST_EXPECT(ParseString(Many + TEXT("/>"), WithMany) && ReadsBack(WithMany));
+        TEST_EXPECT(ParseString(Many + TEXT(" n3='2'/>"), WithMany, EXmlParseFlags::Lenient) && IsRefused(WithMany, TEXT("'n3' is given twice")));
     }
 
     TEST_SECTION(TEXT("Elements nested however deep are written without overflowing the stack"));

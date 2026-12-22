@@ -520,7 +520,7 @@ bool NURBS::Tessellate(const FNURBSSurface& Surface, int32 SegmentsPerSpan, FNUR
         return false;
     }
 
-    const int32 NumPoints = Surface.UCount * Surface.VCount;
+    const int64 NumPoints = static_cast<int64>(Surface.UCount) * Surface.VCount;
     if (Surface.Points.Size() != NumPoints * 3 || (!Surface.Weights.IsEmpty() && Surface.Weights.Size() != NumPoints))
     {
         OutError = FString::Printf(TEXT("it has %d points and %d weights for %d by %d control points"), Surface.Points.Size() / 3, Surface.Weights.Size(), Surface.UCount, Surface.VCount);

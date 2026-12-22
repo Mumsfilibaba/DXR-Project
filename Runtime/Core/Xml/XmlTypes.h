@@ -11,7 +11,7 @@ enum class EXmlParseFlags : uint8
     // Read what pugixml reads as it reads it, for formats whose own readers use it: an & that starts no reference XML defines kept as
     // written, < in attribute values, an attribute given twice kept twice, -- in comments, ]]> in character data and bytes that aren't
     // characters passed over, and what a DOCTYPE declares left unread
-    AsPugiXML = FLAG(1),
+    Lenient = FLAG(1),
 
     // Resolve the prefixes of elements and attributes to their namespaces, and refuse what breaks the rules of Namespaces in XML 1.0
     Namespaces = FLAG(2),

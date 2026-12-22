@@ -2271,6 +2271,20 @@ bool AlembicSurfaces_Test()
         TEST_EXPECT(!AlembicSchemas::RefineSubD(Loop, 1, Refined, Error) && !Error.IsEmpty());
         Loop.Scheme = TEXT("butterfly");
         TEST_EXPECT(AlembicSchemas::RefineSubD(Loop, 1, Refined, Error) && Refined.Warnings.Size() == 1 && Refined.Warnings[0].Contains(TEXT("butterfly")) && Refined.FaceCounts.Size() == 4);
+
+        // More faces along one edge than the vertex splitting it can have around it: the cage as it is, and why
+        FAlembicSubD Book;
+        Book.Scheme    = TEXT("catmull-clark");
+        Book.Positions = { 0, 0, 0, 0, 0, 1 };
+        for (int32 Page = 0; Page < 32768; ++Page)
+        {
+            Book.Positions.Append({ 1.0f, static_cast<float>(Page), 0.0f, 1.0f, static_cast<float>(Page), 1.0f });
+            Book.FaceCounts.Add(4);
+            Book.FaceIndices.Append({ 0, 1, Page * 2 + 3, Page * 2 + 2 });
+        }
+
+        TEST_EXPECT(AlembicSchemas::RefineSubD(Book, 2, Refined, Error) && Refined.FaceCounts.Size() == 32768 && Refined.Positions.Size() == Book.Positions.Size());
+        TEST_EXPECT(Refined.Warnings.Size() == 1 && Refined.Warnings[0].Contains(TEXT("to level 0 rather than 2: An edge has 32768 faces")));
     }
 
     TEST_SECTION(TEXT("Patches built here: a flat bilinear patch with UVs per control point, an inner trim loop keeping a quarter of it, and patches whose knots or trims don't fit"));

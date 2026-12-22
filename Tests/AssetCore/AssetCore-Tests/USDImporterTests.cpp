@@ -1394,6 +1394,48 @@ def Xform "Rig"
         TEST_EXPECT(FindNode(Scene, TEXT("Hair")) >= 0 && Scene.Nodes[FindNode(Scene, TEXT("Hair"))].Mesh < 0);
     }
 
+    TEST_SECTION(TEXT("Trim curves of fewer points than none or more than there are leave their patch untrimmed, faces of such counts are refused, and a surface refines as far as it can"));
+    {
+        for (const CHAR_T* Curves : { TEXT("int[] trimCurve:counts = [2]\n    int[] trimCurve:orders = [3, 2]\n    int[] trimCurve:vertexCounts = [-1000, 3]"),
+                                      TEXT("int[] trimCurve:counts = [2]\n    int[] trimCurve:orders = [-1000, 2]\n    int[] trimCurve:vertexCounts = [3, 3]"),
+                                      TEXT("int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [2147483647]"),
+                                      TEXT("int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2147483647]\n    int[] trimCurve:vertexCounts = [3]") })
+        {
+            const FString Text = FString(TEXT("#usda 1.0\n\ndef NurbsPatch \"Patch\"\n{\n    int uVertexCount = 2\n    int vVertexCount = 2\n    int uOrder = 2\n    int vOrder = 2\n")) +
+                                 TEXT("    double[] uKnots = [0, 0, 1, 1]\n    double[] vKnots = [0, 0, 1, 1]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)]\n    ") + Curves +
+                                 TEXT("\n    double[] trimCurve:knots = [0, 0, 0.5, 1, 1]\n    double2[] trimCurve:ranges = [(0, 1), (0, 1)]\n    double3[] trimCurve:points = [(0, 0, 1), (1, 0, 1), (0, 1, 1)]\n}\n");
+            FImportScene Scene;
+            FString      Error;
+            TEST_EXPECT(WriteText(Root + TEXT("/Counts/trims.usda"), Text) && Importer.ImportFromFile(FStringView(Root + TEXT("/Counts/trims.usda")), EMeshImportFlags::Default, Scene, Error));
+            TEST_EXPECT(Scene.Meshes.Size() == 1 && HasWarning(Scene, TEXT("trim curves that don't fit together")));
+        }
+
+        for (const CHAR_T* Counts : { TEXT("-1, 5"), TEXT("2147483647, 2147483647, 6") })
+        {
+            FImportScene Scene;
+            FString      Error;
+            TEST_EXPECT(WriteText(Root + TEXT("/Counts/faces.usda"), FString::Printf(TEXT("#usda 1.0\n\ndef Mesh \"Faces\"\n{\n    int[] faceVertexCounts = [%s]\n    int[] faceVertexIndices = [0, 1, 2, 3]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]\n}\n"), Counts)));
+            TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/Counts/faces.usda")), EMeshImportFlags::Default, Scene, Error) && Error.Contains(TEXT("corners")));
+        }
+
+        // More faces along one edge than the vertex splitting it can have around it
+        FString Counts;
+        FString Indices;
+        FString Points = TEXT("(0, 0, 0), (0, 0, 1)");
+        for (int32 Page = 0; Page < 32768; ++Page)
+        {
+            Counts  += TEXT("4, ");
+            Indices += FString::Printf(TEXT("0, 1, %d, %d, "), Page * 2 + 3, Page * 2 + 2);
+            Points  += FString::Printf(TEXT(", (1, %d, 0), (1, %d, 1)"), Page, Page);
+        }
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(WriteText(Root + TEXT("/Counts/book.usda"), FString(TEXT("#usda 1.0\n\ndef Mesh \"Book\"\n{\n    int[] faceVertexCounts = [")) + Counts + TEXT("]\n    int[] faceVertexIndices = [") + Indices + TEXT("]\n    point3f[] points = [") + Points + TEXT("]\n}\n")));
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Counts/book.usda")), EMeshImportFlags::Default, Scene, Error) && Scene.Meshes.Size() == 1 && Scene.Meshes[0].Indices.Size() == 32768 * 2 * 3);
+        TEST_EXPECT(HasWarning(Scene, TEXT("to level 0 rather than 2: An edge has 32768 faces")));
+    }
+
     TEST_SECTION(TEXT("Purpose and visibility as UsdGeomImageable computes them: proxies, guides and what's invisible left out unless the import keeps them"));
     {
         const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/USD/");

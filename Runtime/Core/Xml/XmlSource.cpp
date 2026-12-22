@@ -38,13 +38,13 @@ static bool Fail(FXmlError& OutError, const FString& Message)
     return false;
 }
 
-// The name a declaration gives, as written, or an empty one
+// The name a declaration gives, as written, or an empty one. Other instructions' names may start as it does, such as xml-stylesheet
 static FAnsiStringView FindDeclaredName(const ANSICHAR* Document, int32 Length)
 {
     static constexpr int32 MaxDeclarationLength = 1024;
 
     const FAnsiStringView Text(Document, (Length < MaxDeclarationLength) ? Length : MaxDeclarationLength);
-    if (!Text.StartsWith("<?xml"))
+    if (!Text.StartsWith("<?xml ") && !Text.StartsWith("<?xml\t") && !Text.StartsWith("<?xml\r") && !Text.StartsWith("<?xml\n"))
     {
         return FAnsiStringView();
     }
