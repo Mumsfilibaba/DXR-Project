@@ -16,8 +16,6 @@ public:
     /** @brief Run a glyph's charstring. False when it's damaged, with what it drew until there */
     bool ReadOutline(int32 Glyph, FFontOutline& OutOutline) const;
 
-    NODISCARD FORCEINLINE int32 GetNumGlyphs() const { return static_cast<int32>(CharStrings.Count); }
-
 private:
 
     // Items one after another, with the offsets of each and of the last one's end, counted from the byte before the first
@@ -42,7 +40,7 @@ private:
         bool   bTransformed       = false;
     };
 
-    struct FInterpreter;
+    class FInterpreter;
 
     static bool ReadIndex(const FFontSpan& Data, uint64 Offset, bool bLongCount, FIndex& OutIndex);
 

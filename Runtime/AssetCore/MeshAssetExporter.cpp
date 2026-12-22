@@ -141,7 +141,7 @@ static void WriteTexture(const FAssetExportContext& Context, FExportedTexture& T
 
         const int32 NumChannels = (Image.Content == EExportedImage::Scalar ? 1 : 3) + (Image.bAlpha ? 1 : 0);
         Pixels.Resize(static_cast<int64>(Mip.Width) * Mip.Height * NumChannels);
-        TextureExport::DecodeRows(Data.Format, Mip.Width, Mip.Height, Mip.Data, 0, [&](int32 Y, const float* Row)
+        const bool bDecoded = TextureExport::DecodeRows(Data.Format, Mip.Width, Mip.Height, Mip.Data, 0, [&](int32 Y, const float* Row)
         {
             uint8* Output = Pixels.Data() + static_cast<int64>(Y) * Mip.Width * NumChannels;
             for (int32 X = 0; X < Mip.Width; ++X, Output += NumChannels)
@@ -170,7 +170,12 @@ static void WriteTexture(const FAssetExportContext& Context, FExportedTexture& T
                     Output[NumChannels - 1] = Value;
                 }
             }
-        });
+        }, Texture.Error);
+
+        if (!bDecoded)
+        {
+            return;
+        }
 
         static constexpr EImageFormat Formats[] = { EImageFormat::R8, EImageFormat::R8G8, EImageFormat::R8G8B8, EImageFormat::R8G8B8A8 };
         const EImageFormat            Format    = Formats[NumChannels - 1];

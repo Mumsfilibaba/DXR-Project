@@ -1,4 +1,5 @@
 #include "Core/Filesystem/File.h"
+#include "Core/Image/ImageMemory.h"
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
@@ -261,15 +262,18 @@ struct FDDSFourCC
     uint32 FourCC         = 0;
     uint32 Format         = 0;
     bool   bPremultiplied = false;
+    bool   bSwizzled      = false;
 };
 
 static constexpr FDDSFourCC FourCCFormats[] =
 {
     { MakeFourCC('D', 'X', 'T', '1'), 71 }, { MakeFourCC('D', 'X', 'T', '3'), 74 }, { MakeFourCC('D', 'X', 'T', '5'), 77 },
     { MakeFourCC('D', 'X', 'T', '2'), 74, true }, { MakeFourCC('D', 'X', 'T', '4'), 77, true },
-    { MakeFourCC('A', '2', 'D', '5'), 77 }, { MakeFourCC('x', 'G', 'B', 'R'), 77 }, { MakeFourCC('R', 'x', 'B', 'G'), 77 }, { MakeFourCC('R', 'B', 'x', 'G'), 77 },
-    { MakeFourCC('x', 'R', 'B', 'G'), 77 }, { MakeFourCC('R', 'G', 'x', 'B'), 77 }, { MakeFourCC('x', 'G', 'x', 'R'), 77 }, { MakeFourCC('G', 'X', 'R', 'B'), 77 },
-    { MakeFourCC('G', 'R', 'X', 'B'), 77 }, { MakeFourCC('R', 'X', 'G', 'B'), 77 }, { MakeFourCC('B', 'R', 'G', 'X'), 77 },
+    { MakeFourCC('A', '2', 'D', '5'), 77 },
+    { MakeFourCC('x', 'G', 'B', 'R'), 77, false, true }, { MakeFourCC('R', 'x', 'B', 'G'), 77, false, true }, { MakeFourCC('R', 'B', 'x', 'G'), 77, false, true },
+    { MakeFourCC('x', 'R', 'B', 'G'), 77, false, true }, { MakeFourCC('R', 'G', 'x', 'B'), 77, false, true }, { MakeFourCC('x', 'G', 'x', 'R'), 77, false, true },
+    { MakeFourCC('G', 'X', 'R', 'B'), 77, false, true }, { MakeFourCC('G', 'R', 'X', 'B'), 77, false, true }, { MakeFourCC('R', 'X', 'G', 'B'), 77, false, true },
+    { MakeFourCC('B', 'R', 'G', 'X'), 77, false, true },
     { MakeFourCC('B', 'C', '4', 'U'), 80 }, { MakeFourCC('B', 'C', '4', 'S'), 81 }, { MakeFourCC('B', 'C', '5', 'U'), 83 }, { MakeFourCC('B', 'C', '5', 'S'), 84 },
     { MakeFourCC('A', 'T', 'I', '1'), 80 }, { MakeFourCC('A', 'T', 'I', '2'), 83 }, { MakeFourCC('A', '2', 'X', 'Y'), 83 },
     { MakeFourCC('B', 'C', '6', 'H'), 95 }, { MakeFourCC('B', 'C', '7', 'L'), 98 }, { MakeFourCC('B', 'C', '7', '\0'), 98 },
@@ -337,15 +341,7 @@ static const CHAR_T* FindRefusedName(uint32 Format)
 
 static int32 CountMips(int32 Width, int32 Height, int32 Depth)
 {
-    int32 Largest = Math::Max(Width, Math::Max(Height, Depth));
-    int32 Count   = 1;
-    while (Largest > 1)
-    {
-        Largest >>= 1;
-        ++Count;
-    }
-
-    return Count;
+    return static_cast<int32>(Math::MaxMipLevelsFromExtent(static_cast<uint32>(Width), static_cast<uint32>(Height), static_cast<uint32>(Depth)));
 }
 
 // A mask's lowest bit and its width, false for one that isn't a single run of bits
@@ -389,7 +385,7 @@ static int64 CountLayers(const FDDSFile& File)
     return int64(File.ArraySize) * (File.bCube ? NumCubeFaces : 1);
 }
 
-// Each layer's mips in turn, each mip's depth slices together. False once a surface ends past MaxBytes, with where it ends in OutSize
+// Each layer's mips in turn, each mip's depth slices together. False when they take more than MaxBytes; OutSize is what they all take either way
 static bool AddSurfaces(FDDSFile& File, uint64 MaxBytes, uint64& OutSize)
 {
     const FDDSFormatInfo* Info      = File.Format != 0 ? FindFormatInfo(File.Format) : nullptr;
@@ -409,10 +405,13 @@ static bool AddSurfaces(FDDSFile& File, uint64 MaxBytes, uint64& OutSize)
             Surface.SlicePitch = Surface.RowPitch * NumRows;
             Surface.Offset     = static_cast<int64>(OutSize);
             OutSize += static_cast<uint64>(Surface.SlicePitch) * static_cast<uint64>(Surface.Depth);
-            if (OutSize > MaxBytes)
-            {
-                return false;
-            }
+        }
+
+        // Every layer takes as much as the first, so a file too short for them all is known before the rest are laid out
+        if (Layer == 0 && OutSize > MaxBytes / static_cast<uint64>(NumLayers))
+        {
+            OutSize *= static_cast<uint64>(NumLayers);
+            return false;
         }
     }
 
@@ -525,8 +524,8 @@ static bool ReadLegacyFormat(FBinaryReader& Reader, bool bNVTT, FDDSFile& OutFil
     }
     else if ((Flags & PixelBumpDuDv) != 0)
     {
-        Layout.Masks[3] = (Flags & PixelAlphaPixels) != 0 ? Masks[3] : 0;
-        Layout.Kind     = EDDSMaskKind::BumpDuDv;
+        // Direct3D's Q8W8V8U8 has a fourth channel without the flag for alpha
+        Layout.Kind = EDDSMaskKind::BumpDuDv;
     }
     else if ((Flags & PixelBumpLuminance) != 0)
     {
@@ -1007,8 +1006,8 @@ static void DecodeMaskedRow(const FDDSFile& File, const uint8* Row, int32 Width,
                 continue;
             }
 
-            // Bump data's U, V and W are signed, its luminance and alpha not
-            const bool bSigned = (Layout.Kind == EDDSMaskKind::BumpDuDv && Channel < 3) || (Layout.Kind == EDDSMaskKind::BumpLuminance && Channel < 2);
+            // Bump data's U, V, W and Q are signed, its luminance and A2W10V10U10's alpha of two bits not
+            const bool bSigned = (Layout.Kind == EDDSMaskKind::BumpDuDv && (Channel < 3 || Bits > 2)) || (Layout.Kind == EDDSMaskKind::BumpLuminance && Channel < 2);
             Color[Channel] = DecodeChannelValue((Value & Layout.Masks[Channel]) >> Shift, Bits, bSigned ? EDDSChannelType::SNorm : EDDSChannelType::UNorm);
         }
 
@@ -1020,11 +1019,14 @@ static void DecodeMaskedRow(const FDDSFile& File, const uint8* Row, int32 Width,
     }
 }
 
-void DDS::DecodeSurface(const FDDSFile& File, int32 SurfaceIndex, TArray64<float>& OutColors)
+bool DDS::DecodeSurface(const FDDSFile& File, int32 SurfaceIndex, TArray64<float>& OutColors, FString& OutError)
 {
     const FDDSSurface&    Surface = File.Surfaces[SurfaceIndex];
     const FDDSFormatInfo* Info    = File.Format != 0 ? FindFormatInfo(File.Format) : nullptr;
-    OutColors.Reset(int64(Surface.Width) * Surface.Height * Surface.Depth * 4, 0.0f);
+    if (!ImageMemory::AllocateFilled(Surface.Width, int64(Surface.Height) * Surface.Depth, 4, 0.0f, OutColors, OutError))
+    {
+        return false;
+    }
 
     for (int32 Slice = 0; Slice < Surface.Depth; ++Slice)
     {
@@ -1059,6 +1061,8 @@ void DDS::DecodeSurface(const FDDSFile& File, int32 SurfaceIndex, TArray64<float
             }
         }
     }
+
+    return true;
 }
 
 // Whether a file's format and sizes are ones a DDS can say
@@ -1129,6 +1133,20 @@ static uint32 GetSRGBFormat(uint32 Format)
     }
 }
 
+// Whether a file's channels are swapped as only its FourCC says
+static bool IsSwizzled(const FDDSFile& File)
+{
+    for (const FDDSFourCC& Entry : FourCCFormats)
+    {
+        if (Entry.bSwizzled && Entry.Format == File.Format && Entry.FourCC == File.FourCC)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 static void AppendUInt32(TArray64<uint8>& Bytes, uint32 Value)
 {
     Bytes.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value));
@@ -1187,7 +1205,7 @@ static void AppendLegacyFormat(TArray64<uint8>& Bytes, uint32 FourCC, const FDDS
             case EDDSMaskKind::RGB:           Flags = PixelRGB | AlphaFlag; break;
             case EDDSMaskKind::Luminance:     Flags = PixelLuminance | AlphaFlag; break;
             case EDDSMaskKind::Alpha:         Flags = PixelAlpha; break;
-            case EDDSMaskKind::BumpDuDv:      Flags = PixelBumpDuDv | AlphaFlag; break;
+            case EDDSMaskKind::BumpDuDv:      Flags = PixelBumpDuDv; break;
             case EDDSMaskKind::BumpLuminance: Flags = PixelBumpLuminance; break;
             case EDDSMaskKind::Palette:       Flags = PixelPalette8 | AlphaFlag; Masks[0] = 0; break;
         }
@@ -1222,12 +1240,15 @@ bool DDS::Write(const FDDSFile& File, TArray64<uint8>& OutBytes, FString& OutErr
         return false;
     }
 
-    uint32     FourCC  = 0;
+    uint32     FourCC      = 0;
     FDDSMasks  Masks;
-    const bool bLegacy = (File.Format == 0 || Header == EDDSHeader::LegacyWherePossible) && GetLegacyFormat(File, FourCC, Masks);
-    if (File.Format == 0 && !bLegacy)
+    const bool bSwizzled   = IsSwizzled(File);
+    const bool bLegacyOnly = File.Format == 0 || bSwizzled;
+    const bool bLegacy     = (bLegacyOnly || Header == EDDSHeader::LegacyWherePossible) && GetLegacyFormat(File, FourCC, Masks);
+    if (bLegacyOnly && !bLegacy)
     {
-        OutError = FString::Printf(TEXT("a %s layout can't be an array, 1D or have an alpha mode, as only its legacy header describes it"), *GetFormatName(File));
+        OutError = FString::Printf(TEXT("a %s%s layout can't be an array, 1D or have an alpha mode, as only its legacy header describes it"), bSwizzled ? TEXT("swizzled ") : TEXT(""),
+            *GetFormatName(File));
         return false;
     }
 

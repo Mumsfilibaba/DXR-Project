@@ -404,7 +404,8 @@ bool Font_Test()
 
             FFontOutline Outline;
             return !bLoaded && Error.Contains(Reason) && Face.FindGlyph('A') == 0 && Face.FindGlyph('A', 0xFE0F) == 0 && Face.GetAdvance(1) == 0 && Face.GetLeftSideBearing(1) == 0 && Face.GetKerning(1, 2) == 0 &&
-                !Face.ReadOutline(1, Outline) && Face.GetName(EFontName::Family).IsEmpty();
+                !Face.ReadOutline(1, Outline) && Face.GetName(EFontName::Family).IsEmpty() && Face.GetNumGlyphs() == 0 && Face.GetUnitsPerEm() == 0 && Face.GetCapHeight() == 0 &&
+                Face.GetXHeight() == 0 && Face.GetWeight() == 400 && !Face.IsItalic() && Face.GetVerticalMetrics().Ascent == 0 && Face.GetTypographicMetrics().Ascent == 0;
         };
 
         const auto WithIn = [](const TArray<uint8>& Font, int32 Offset, std::initializer_list<uint8> Bytes)
@@ -471,6 +472,77 @@ bool Font_Test()
         const TArray<uint8>& Positioned = Fonts[FontNames.Find(TEXT("gpos.ttf"))];
         const TArray<uint8>  Newer      = WithIn(Positioned, FindTable(Positioned, MakeFontTag('G', 'P', 'O', 'S')), { 0, 2 });
         TEST_EXPECT(Face.Load(Newer.Data(), static_cast<uint64>(Newer.Size()), 0, Error) && Face.GetKerning(1, 1, MakeFontTag('l', 'a', 't', 'n')) == 0 && Face.GetKerning(1, 2) == -77);
+
+        // Counts of what there's no room for, the features of a language and then the lookups of a feature, are of none, which leaves the kern table
+        const auto WithPositioning = [&Positioned](const TArray<uint8>& Table)
+        {
+            int32 Entry = 12;
+            while (GetTag(Positioned, Entry) != MakeFontTag('G', 'P', 'O', 'S'))
+            {
+                Entry += 16;
+            }
+
+            TArray<uint8> Changed = Positioned;
+            for (int32 Byte = 0; Byte < 4; ++Byte)
+            {
+                Changed[Entry + 8 + Byte]  = static_cast<uint8>(Positioned.Size() >> (24 - Byte * 8));
+                Changed[Entry + 12 + Byte] = static_cast<uint8>(Table.Size() >> (24 - Byte * 8));
+            }
+
+            Changed.Append(Table);
+            return Changed;
+        };
+
+        const TArray<uint8> NoFeatures = WithPositioning({ 0, 1, 0, 0, 0, 10, 0, 18, 0, 0, 0, 1, 'l', 'a', 't', 'n', 0, 20, 0, 1, 'k', 'e', 'r', 'n', 0, 8, 0, 0, 0xFF, 0xFF, 0, 4, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF });
+        TEST_EXPECT(Face.Load(NoFeatures.Data(), static_cast<uint64>(NoFeatures.Size()), 0, Error) && Face.GetKerning(1, 2) == -77);
+        const TArray<uint8> NoLookups = WithPositioning({ 0, 1, 0, 0, 0, 10, 0, 30, 0, 0, 0, 1, 'l', 'a', 't', 'n', 0, 8, 0, 4, 0, 0, 0, 0, 0xFF, 0xFF, 0, 1, 0, 0, 0, 1, 'k', 'e', 'r', 'n', 0, 8, 0, 0, 0xFF, 0xFF });
+        TEST_EXPECT(Face.Load(NoLookups.Data(), static_cast<uint64>(NoLookups.Size()), 0, Error) && Face.GetKerning(1, 2) == -77);
+
+        // 2,000 scripts that share a language of 5,000 times a feature of 10,000 lookups, which but for the last are the same one, of 10,000 times the same subtable. Gone
+        // through one by one that's a hundred billion lookups to load, and a hundred million subtables for a pair they don't have
+        TArray<uint8> Shared;
+        const auto    Append = [&Shared](std::initializer_list<int32> Values, int32 Times = 1)
+        {
+            for (int32 Time = 0; Time < Times; ++Time)
+            {
+                for (const int32 Value : Values)
+                {
+                    Shared.Add(static_cast<uint8>(Value >> 8));
+                    Shared.Add(static_cast<uint8>(Value));
+                }
+            }
+        };
+
+        static constexpr int32 NumScripts  = 2000;
+        static constexpr int32 NumFeatures = 5000;
+        static constexpr int32 NumLookups  = 10000;
+        const int32            FeaturesAt  = 10 + 2 + NumScripts * 6 + 4 + 6 + NumFeatures * 2;
+        const int32            LookupsAt   = FeaturesAt + 2 + 6 + 4 + NumLookups * 2;
+        Append({ 1, 0, 10, FeaturesAt, LookupsAt, NumScripts });
+        Append({ 0x6C61, 0x746E, 2 + NumScripts * 6 }, NumScripts);
+        Append({ 4, 0, 0, 0xFFFF, NumFeatures });
+        Append({ 0 }, NumFeatures);
+        Append({ 1, 0x6B65, 0x726E, 8, 0, NumLookups });
+        for (int32 Lookup = 0; Lookup < NumLookups; ++Lookup)
+        {
+            Append({ Lookup });
+        }
+
+        // A subtable of the pair of glyphs 1 and 3, moved by -13, and the last lookup's of 2 and 3, moved by 5
+        Append({ NumLookups });
+        Append({ 2 + NumLookups * 2 }, NumLookups - 1);
+        Append({ 2 + NumLookups * 2 + 6 + NumLookups * 2 + 24 });
+        Append({ 2, 0, NumLookups });
+        Append({ 6 + NumLookups * 2 }, NumLookups);
+        Append({ 1, 18, 4, 0, 1, 12, 1, 3, 0xFFF3, 1, 1, 1 });
+        Append({ 2, 0, 1, 8 });
+        Append({ 1, 18, 4, 0, 1, 12, 1, 3, 5, 1, 1, 2 });
+
+        const TArray<uint8> Repeated = WithPositioning(Shared);
+        TEST_EXPECT(Face.Load(Repeated.Data(), static_cast<uint64>(Repeated.Size()), 0, Error) && Face.GetKerning(1, 3) == -13 * (NumLookups - 1));
+
+        // The last lookup is past the subtables gone through for a pair, so 2 and 3 are left as they are
+        TEST_EXPECT(Face.GetKerning(2, 3) == 0);
 
         TEST_EXPECT(Face.Load(Fonts[1].Data(), static_cast<uint64>(Fonts[1].Size()), 0, Error));
         TEST_EXPECT(Math::Abs(Face.GetScaleForEm(16.0f) - 16.0f / 2048.0f) < 1.0e-9f && Math::Abs(Face.GetScaleForLineHeight(16.0f) - 0.016f) < 1.0e-9f);

@@ -9,12 +9,14 @@
 #include <Core/Platform/PlatformFile.h>
 #include <Core/Platform/PlatformMisc.h>
 #include <FormatBMP/BMP.h>
+#include <FormatDDS/DDS.h>
 #include <FormatGIF/GIF.h>
 #include <FormatJPEG/JPEG.h>
 #include <FormatOpenEXR/OpenEXR.h>
 #include <FormatPIC/PIC.h>
 #include <FormatPNG/PNG.h>
 #include <FormatPNM/PNM.h>
+#include <FormatPSD/PSD.h>
 #include <FormatRadiance/Radiance.h>
 #include <FormatTGA/TGA.h>
 #include <FormatTIFF/TIFF.h>
@@ -26,6 +28,9 @@ static constexpr int32 DEFAULT_ROUNDS = 6;
 
 // A size damaged into more pixels than this is one a file can truly have, too slow to decode here
 static constexpr int64 MAX_PIXELS = 1ll << 22;
+
+// The layers and surfaces decoded of a file, as damage can count them in the thousands
+static constexpr int32 MAX_IMAGES = 16;
 
 // The part of a file most of the damage goes to, where its headers are
 static constexpr int64 HEADER_BYTES = 1024;
@@ -63,6 +68,47 @@ static bool ReadGIF(const TArray64<uint8>& Bytes, FString& OutError)
 
     FGIFImage Image;
     return int64(Header.Width) * Header.Height > MAX_PIXELS || GIF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, 0, Image, OutError);
+}
+
+// The composite, then each layer, one of which is enough: a document may have been saved without a composite
+static bool ReadPSD(const TArray64<uint8>& Bytes, FString& OutError)
+{
+    const uint64 Size      = static_cast<uint64>(Bytes.Size());
+    int32        NumLayers = 1;
+    bool         bRead     = false;
+    for (int32 Layer = -1; Layer < NumLayers; ++Layer)
+    {
+        FPSDImage Header;
+        if (PSD::Read(Bytes.Data(), Size, false, Header, OutError, Layer))
+        {
+            FPSDImage Image;
+            bRead     = int64(Header.Width) * Header.Height > MAX_PIXELS || PSD::Read(Bytes.Data(), Size, true, Image, OutError, Layer) || bRead;
+            NumLayers = Math::Max(NumLayers, Math::Min(Header.Layers.Size(), MAX_IMAGES));
+        }
+    }
+
+    return bRead;
+}
+
+static bool ReadDDS(const TArray64<uint8>& Bytes, FString& OutError)
+{
+    FDDSFile File;
+    if (!DDS::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), File, OutError))
+    {
+        return false;
+    }
+
+    for (int32 Index = 0; Index < Math::Min(File.Surfaces.Size(), MAX_IMAGES); ++Index)
+    {
+        const FDDSSurface& Surface = File.Surfaces[Index];
+        TArray64<float>    Colors;
+        if (int64(Surface.Width) * Surface.Height * Surface.Depth <= MAX_PIXELS && !DDS::DecodeSurface(File, Index, Colors, OutError))
+        {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 static bool ReadEXR(const TArray64<uint8>& Bytes, FString& OutError)
@@ -235,6 +281,8 @@ bool DamagedFiles_Test()
             { TEXT("PNM"),  TEXT(".pfm"), ReadImage<PNM, FPNMImage>   },
             { TEXT("PNM"),  TEXT(".pgm"), ReadImage<PNM, FPNMImage>   },
             { TEXT("PNM"),  TEXT(".ppm"), ReadImage<PNM, FPNMImage>   },
+            { TEXT("PSD"),  TEXT(".psb"), ReadPSD                     },
+            { TEXT("PSD"),  TEXT(".psd"), ReadPSD                     },
             { TEXT("TGA"),  TEXT(".tga"), ReadImage<TGA, FTGAImage>   },
             { TEXT("TIFF"), TEXT(".tif"), ReadImage<TIFF, FTIFFImage> },
         };
@@ -263,7 +311,7 @@ bool DamagedFiles_Test()
         }
     }
 
-    TEST_SECTION(TEXT("So are a PNG's and a Radiance picture's, which have no fixtures of their own"));
+    TEST_SECTION(TEXT("So are a DDS file's, a PNG's and a Radiance picture's, which have no fixtures of their own"));
     {
         TArray<uint8> Pixels;
         for (int32 Value = 0; Value < 24 * 9 * 4; ++Value)
@@ -275,6 +323,31 @@ bool DamagedFiles_Test()
         FString         Error;
         TEST_EXPECT(PNG::Write(FImageView(Pixels.Data(), 24, 9), Bytes, Error) && ReadDamaged(TEXT("Written.png"), Bytes, ReadImage<PNG, FPNGImage>, NumRounds * 20));
         TEST_EXPECT(ReadDamaged(TEXT("Written.hdr"), MakeRadiance(), ReadImage<Radiance, FRadianceImage>, NumRounds * 20));
+
+        // Every fifth format of the DX10 header, as an array, a cube map or a volume with mips
+        for (uint32 Format = 1; Format < 100; Format += 5)
+        {
+            FDDSFile File;
+            File.Format    = Format;
+            File.Dimension = Format % 3 == 0 ? EDDSDimension::Texture3D : EDDSDimension::Texture2D;
+            File.Width     = 12;
+            File.Height    = 12;
+            File.Depth     = Format % 3 == 0 ? 3 : 1;
+            File.NumMips   = 3;
+            File.ArraySize = Format % 3 == 1 ? 2 : 1;
+            File.bCube     = Format % 3 == 2;
+            if (!DDS::LayOutSurfaces(File, Error))
+            {
+                continue;
+            }
+
+            for (int64 Index = 0; Index < File.Data.Size(); ++Index)
+            {
+                File.Data[Index] = static_cast<uint8>(Index * 37 + Index / 11);
+            }
+
+            TEST_EXPECT(DDS::Write(File, Bytes, Error) && ReadDamaged(FString::Printf(TEXT("Format%u.dds"), Format), Bytes, ReadDDS, NumRounds * 4));
+        }
     }
 
     TEST_END();

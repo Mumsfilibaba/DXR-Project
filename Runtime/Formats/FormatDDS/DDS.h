@@ -18,7 +18,8 @@ enum class EDDSAlphaMode : uint8
     Custom        = 4,
 };
 
-// The header a file with a DXGI format is written with; a legacy layout, which has none, always has the legacy one
+// The header a file with a DXGI format is written with; a legacy layout, which has none, and a swizzled DXT5, whose channels only its FourCC
+// names, always have the legacy one
 enum class EDDSHeader : uint8
 {
     /** @brief The DX10 header, which says everything about any format */
@@ -40,7 +41,7 @@ enum class EDDSMaskKind : uint8
     /** @brief Alpha alone */
     Alpha = 2,
 
-    /** @brief Signed bump data: red, green and blue signed, alpha not */
+    /** @brief Signed bump data: every channel signed, but for an alpha of two bits */
     BumpDuDv = 3,
 
     /** @brief Signed bump data with luminance: red and green signed, blue not */
@@ -144,8 +145,9 @@ struct FORMATDDS_API DDS
     /**
      * @brief Decode a surface to RGBA floats, a depth slice after another: UNORM values in [0, 1], SNORM ones in [-1, 1], integers as their
      * values, floats as they are and sRGB colour as stored; channels the format lacks are 0, and alpha 1
+     * @return Returns false with the reason in OutError when there isn't memory for it
      */
-    static void DecodeSurface(const FDDSFile& File, int32 SurfaceIndex, TArray64<float>& OutColors);
+    static bool DecodeSurface(const FDDSFile& File, int32 SurfaceIndex, TArray64<float>& OutColors, FString& OutError);
 
     /** @return Returns the format's name, such as "BC7_UNORM_SRGB", or the legacy layout's, such as "legacy 24-bit RGB" */
     NODISCARD static FString GetFormatName(const FDDSFile& File);

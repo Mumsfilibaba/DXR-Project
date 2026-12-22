@@ -119,8 +119,7 @@ static bool ReadColors(const FDDSTestHeader& Header, const TArray<uint8>& Payloa
         return false;
     }
 
-    DDS::DecodeSurface(OutFile, 0, OutColors);
-    return true;
+    return DDS::DecodeSurface(OutFile, 0, OutColors, Error);
 }
 
 static FDDSTestHeader MakeMasked(uint32 Width, uint32 PixelFlags, uint32 BitCount, uint32 Red, uint32 Green, uint32 Blue, uint32 Alpha)
@@ -285,6 +284,10 @@ bool DDS_Test()
 
         // Bump data is signed, -127 the lowest
         TEST_EXPECT(ReadColors(MakeMasked(1, FlagBumpDuDv, 16, 0xFF, 0xFF00, 0, 0), { 0x7F, 0x81 }, File, Colors) && IsColor(Colors, 0, 1.0f, -1.0f, 0.0f, 1.0f));
+
+        // Q8W8V8U8's fourth channel is signed too and has no flag for alpha; A2W10V10U10's of two bits isn't signed
+        TEST_EXPECT(ReadColors(MakeMasked(1, FlagBumpDuDv, 32, 0xFF, 0xFF00, 0xFF0000, 0xFF000000), { 0x7F, 0x81, 0x00, 0x81 }, File, Colors) && IsColor(Colors, 0, 1.0f, -1.0f, 0.0f, -1.0f));
+        TEST_EXPECT(ReadColors(MakeMasked(1, FlagBumpDuDv, 32, 0x3FF00000, 0xFFC00, 0x3FF, 0xC0000000), { 0x01, 0x02, 0xF0, 0xDF }, File, Colors) && IsColor(Colors, 0, 1.0f, 0.0f, -1.0f, 1.0f));
         TEST_EXPECT(DDS::IsSigned(File));
 
         // D3DX's R32F names its whole pixel red
@@ -474,8 +477,7 @@ bool DDS_Test()
         TEST_EXPECT(File.Surfaces.Size() == 3 && File.Surfaces[1].Offset == 64 && File.Surfaces[1].Depth == 2 && File.Surfaces[2].Offset == 72);
 
         TArray64<float> Colors;
-        DDS::DecodeSurface(File, 0, Colors);
-        TEST_EXPECT(Colors.Size() == 4 * 4 * 4 * 4 && Colors[16 * 4] == 1.0f && Colors[15 * 4] == 0.0f);
+        TEST_EXPECT(DDS::DecodeSurface(File, 0, Colors, Error) && Colors.Size() == 4 * 4 * 4 * 4 && Colors[16 * 4] == 1.0f && Colors[15 * 4] == 0.0f);
 
         FDDSTestHeader Line = MakeDX10(61, 5);
         Line.Dimension = 2;
@@ -484,6 +486,19 @@ bool DDS_Test()
 
         Payload.Reset(63, 0);
         TEST_EXPECT(ReadError(MakeDDS(MakeDX10(61, 8, 8), Payload), Error) && Error.Contains(TEXT("1 bytes short")));
+
+        // What's missing is counted to the end of the last mip of the last layer: 85 bytes a layer here
+        FDDSTestHeader Short = MakeDX10(61, 8, 8);
+        Short.Mips = 4;
+        Payload.Reset(60, 0);
+        TEST_EXPECT(ReadError(MakeDDS(Short, Payload), Error) && Error.Contains(TEXT(" 25 bytes short")));
+        Short.ArraySize = 3;
+        TEST_EXPECT(ReadError(MakeDDS(Short, Payload), Error) && Error.Contains(TEXT(" 195 bytes short")));
+        Payload.Reset(200, 0);
+        TEST_EXPECT(ReadError(MakeDDS(Short, Payload), Error) && Error.Contains(TEXT(" 55 bytes short")));
+        Short.ArraySize = 1;
+        Short.Misc      = 0x4;
+        TEST_EXPECT(ReadError(MakeDDS(Short, Payload), Error) && Error.Contains(TEXT(" 310 bytes short")));
         TEST_EXPECT(ReadError({ 'D', 'D', 'S' }, Error) && !DDS::IsDDS(reinterpret_cast<const uint8*>("PNG "), 4));
     }
 
@@ -511,8 +526,8 @@ bool DDS_Test()
             {
                 TArray64<float> Colors;
                 TArray64<float> ReadBack;
-                DDS::DecodeSurface(File, Surface, Colors);
-                DDS::DecodeSurface(Read, Surface, ReadBack);
+                FString         Error;
+                TEST_EXPECT(DDS::DecodeSurface(File, Surface, Colors, Error) && DDS::DecodeSurface(Read, Surface, ReadBack, Error));
                 TEST_EXPECT(Colors.Size() == ReadBack.Size() && Memory::Memcmp(Colors.Data(), ReadBack.Data(), static_cast<uint64>(Colors.Size()) * sizeof(float)) == 0);
             }
         }
@@ -578,6 +593,8 @@ bool DDS_Test()
             MakeMasked(3, FlagLuminance | 1, 16, 0xFF, 0, 0, 0xFF00),
             MakeMasked(3, FlagAlpha, 8, 0, 0, 0, 0xFF),
             MakeMasked(3, FlagBumpDuDv, 16, 0xFF, 0xFF00, 0, 0),
+            MakeMasked(3, FlagBumpDuDv, 32, 0xFF, 0xFF00, 0xFF0000, 0xFF000000),
+            MakeMasked(3, FlagBumpDuDv, 32, 0x3FF00000, 0xFFC00, 0x3FF, 0xC0000000),
             MakeMasked(3, 0x40000, 32, 0xFF, 0xFF00, 0xFF0000, 0),
             MakeMasked(3, FlagPalette, 8, 0, 0, 0, 0),
             MakeMasked(3, FlagPalette | 1, 16, 0, 0, 0, 0xFF00),
@@ -618,6 +635,16 @@ bool DDS_Test()
         FDDSFile Read;
         int64    HeaderBytes = 0;
         TEST_EXPECT(WriteAndRead(File, EDDSHeader::DX10, Read, HeaderBytes) && Read.Format == 72 && Read.bSRGB);
+
+        // Nothing but the FourCC says a DXT5's channels are swapped, so it's written whichever header is asked for, and never lost
+        FDDSFile Swizzled = MakeNoiseFile(77, EDDSDimension::Texture2D, 8, 4, 1, 2);
+        Swizzled.FourCC = MakeTestFourCC('x', 'G', 'x', 'R');
+        TEST_EXPECT(WriteAndRead(Swizzled, EDDSHeader::DX10, Read, HeaderBytes) && HeaderBytes == 128 && IsSameFile(Swizzled, Read));
+        Swizzled.AlphaMode = EDDSAlphaMode::Straight;
+        TEST_EXPECT(WriteError(Swizzled, EDDSHeader::DX10, TEXT("swizzled")) && WriteError(Swizzled, EDDSHeader::LegacyWherePossible, TEXT("swizzled")));
+        Swizzled = MakeNoiseFile(77, EDDSDimension::Texture2D, 8, 4, 1, 1, 2);
+        Swizzled.FourCC = MakeTestFourCC('x', 'G', 'x', 'R');
+        TEST_EXPECT(WriteError(Swizzled, EDDSHeader::DX10, TEXT("swizzled")));
         TEST_EXPECT(WriteAndRead(File, EDDSHeader::LegacyWherePossible, Read, HeaderBytes) && Read.Format == 71 && Read.bSRGB && HeaderBytes == 128);
         File.Format = 80;
         TEST_EXPECT(WriteError(File, EDDSHeader::DX10, TEXT("no sRGB format")));

@@ -18,6 +18,7 @@ static constexpr uint32 DDSFourCC     = 0x4;
 static constexpr uint32 DDSRGB        = 0x40;
 static constexpr uint32 DDSAlpha      = 0x1;
 static constexpr uint32 DDSLuminance  = 0x20000;
+static constexpr uint32 DDSBumpDuDv   = 0x80000;
 
 static void WriteLittle32(TArray<uint8>& Bytes, int32 Offset, uint32 Value)
 {
@@ -175,6 +176,13 @@ bool RuntimeTextureImporters_Test()
         TEST_EXPECT(WriteBytes(Root + TEXT("/L8.dds"), File));
         Texture = DDSImporter.ImportFromFile(FStringView(Root + TEXT("/L8.dds")));
         TEST_EXPECT(Texture && Texture->GetFormat() == EFormat::R8_Unorm && MatchesMip(*Texture->GetTexture2D(), 0, File, DDSHeaderSize, 3, 6));
+
+        // Q8W8V8U8 as Direct3D wrote it, without the flag for alpha
+        File = MakeDDSHeader(2, 2, 1, DDSBumpDuDv, 0, 32, RGBAMasks);
+        AppendMip(File, 16, 9);
+        TEST_EXPECT(WriteBytes(Root + TEXT("/Bump.dds"), File));
+        Texture = DDSImporter.ImportFromFile(FStringView(Root + TEXT("/Bump.dds")));
+        TEST_EXPECT(Texture && Texture->GetFormat() == EFormat::R8G8B8A8_Snorm && MatchesMip(*Texture->GetTexture2D(), 0, File, DDSHeaderSize, 8, 16));
     }
 
     TEST_SECTION(TEXT("A cube map DDS, or one in a format the engine has none of, isn't loaded"));

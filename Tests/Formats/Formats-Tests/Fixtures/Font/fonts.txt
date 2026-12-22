@@ -249,6 +249,8 @@ kern 1 1 cyrl -3
 kern 1 1 latn -6
 kern 1 1 thai -6
 kern 1 1 - -6
+kern 1 1 geor -6
+kern 1 1 grek -3
 font cff.otf 0
 metrics 800 -200 0 800 -200 0
 map 65 1
@@ -332,6 +334,8 @@ glyph 0
 font limits.otf 0
 glyph 1 M 100 100 L 130 140 L 100 180 L 200 180 L 100 100
 glyph 2 damaged
+glyph 3 damaged
+glyph 4 damaged
 font cid.otf 0
 glyph 0 M 100 100 L 400 100 L 400 500 L 100 100
 glyph 1 M 100 100 L 400 100 L 400 500 L 100 100

@@ -1,5 +1,6 @@
 #include "Core/Compression/Inflate.h"
 #include "Core/Containers/StringConversion.h"
+#include "Core/Image/ImageMemory.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
@@ -24,6 +25,9 @@ static constexpr uint16 CompressionRaw     = 0;
 static constexpr uint16 CompressionRLE     = 1;
 static constexpr uint16 CompressionZIP     = 2;
 static constexpr uint16 CompressionPredict = 3;
+
+// The most bytes one holds in each: 2 of PackBits are 128 at most, and DEFLATE's longest match is 258 of 2 bits
+static constexpr uint64 MaxPacking[] = { 1, 64, 1032, 1032 };
 
 static uint16 ReadBigEndian16(const uint8* Bytes)
 {
@@ -128,6 +132,42 @@ static int32 GetColorChannels(EPSDColorMode Mode, int32 Stored)
         case EPSDColorMode::Multichannel: return Stored >= 3 ? 3 : 1;
         default:                          return 1;
     }
+}
+
+// A block of additional information, a layer's or the document's
+struct FInfoBlock
+{
+    uint32 Key  = 0;
+    uint64 At   = 0;
+    uint64 Size = 0;
+};
+
+// The block that starts at At, its size cut off at End, or false where none does. The document's blocks are padded to 4 bytes without their
+// sizes saying so, so up to 3 bytes are passed over
+static bool ReadInfoBlock(const uint8* Data, uint64 At, uint64 End, bool bLarge, FInfoBlock& OutBlock)
+{
+    for (int32 Padding = 0; Padding < 4 && End - At >= 12; ++Padding, ++At)
+    {
+        const uint32 Signature = ReadBigEndian32(Data + At);
+        if (Signature != MakeKey('8', 'B', 'I', 'M') && Signature != MakeKey('8', 'B', '6', '4'))
+        {
+            continue;
+        }
+
+        OutBlock.Key = ReadBigEndian32(Data + At + 4);
+        const bool   bLong       = bLarge && HasLongLength(OutBlock.Key);
+        const uint64 BlockHeader = bLong ? 16 : 12;
+        if (End - At < BlockHeader)
+        {
+            return false;
+        }
+
+        OutBlock.At   = At + BlockHeader;
+        OutBlock.Size = Math::Min(bLong ? ReadBigEndian64(Data + At + 8) : uint64(ReadBigEndian32(Data + At + 8)), End - OutBlock.At);
+        return true;
+    }
+
+    return false;
 }
 
 // PackBits as Photoshop writes it: a header byte n of 0 to 127 is n + 1 literal bytes, -1 to -127 the next byte 1 - n times, -128 nothing
@@ -345,26 +385,16 @@ static bool ReadLayerRecords(const uint8* Data, uint64 At, uint64 End, bool bLar
         }
 
         Layer.Name = MakeName(Units);
-        Field += (uint64(Data[Field]) + 4) & ~uint64(3);
-        while (Field + 12 <= ExtraEnd)
+        Field = Math::Min(Field + ((uint64(Data[Field]) + 4) & ~uint64(3)), ExtraEnd);
+        for (FInfoBlock Block; ReadInfoBlock(Data, Field, ExtraEnd, bLarge, Block); Field = Block.At + Block.Size)
         {
-            const uint32 Signature = ReadBigEndian32(Data + Field);
-            const uint32 Key       = ReadBigEndian32(Data + Field + 4);
-            const bool   bLong     = bLarge && HasLongLength(Key);
-            const uint64 BlockAt   = Field + 8 + (bLong ? 8 : 4);
-            const uint64 BlockSize = bLong ? ReadBigEndian64(Data + Field + 8) : ReadBigEndian32(Data + Field + 8);
-            if ((Signature != MakeKey('8', 'B', 'I', 'M') && Signature != MakeKey('8', 'B', '6', '4')) || BlockAt > ExtraEnd || BlockSize > ExtraEnd - BlockAt)
-            {
-                break;
-            }
-
-            const uint64 NumUnits = BlockSize >= 4 ? ReadBigEndian32(Data + BlockAt) : 0;
-            if (Key == KeyUnicodeName && BlockSize >= 4 && NumUnits <= (BlockSize - 4) / 2)
+            const uint64 NumUnits = Block.Size >= 4 ? ReadBigEndian32(Data + Block.At) : 0;
+            if (Block.Key == KeyUnicodeName && Block.Size >= 4 && NumUnits <= (Block.Size - 4) / 2)
             {
                 Units.Reset();
                 for (uint64 Unit = 0; Unit < NumUnits; ++Unit)
                 {
-                    Units.Add(static_cast<char16_t>(ReadBigEndian16(Data + BlockAt + 4 + Unit * 2)));
+                    Units.Add(static_cast<char16_t>(ReadBigEndian16(Data + Block.At + 4 + Unit * 2)));
                 }
 
                 // Some writers end it with a null
@@ -375,13 +405,11 @@ static bool ReadLayerRecords(const uint8* Data, uint64 At, uint64 End, bool bLar
 
                 Layer.Name = MakeName(Units);
             }
-            else if ((Key == KeySection || Key == KeySectionOld) && BlockSize >= 4)
+            else if ((Block.Key == KeySection || Block.Key == KeySectionOld) && Block.Size >= 4)
             {
-                const uint32 Type = ReadBigEndian32(Data + BlockAt);
+                const uint32 Type = ReadBigEndian32(Data + Block.At);
                 Layer.bGroup = Type >= SectionOpenFolder && Type <= SectionDivider;
             }
-
-            Field = BlockAt + BlockSize;
         }
 
         At = ExtraEnd;
@@ -406,14 +434,13 @@ static bool ReadLayerRecords(const uint8* Data, uint64 At, uint64 End, bool bLar
     return true;
 }
 
-// A layer channel's rows over Width x Height: raw, PackBits row by row, or ZIP with or without prediction, what's missing left zero and
-// said in bOutComplete; false for a compression PSD doesn't have
-static bool DecodeLayerChannel(const uint8* Data, const FLayerChannel& Channel, int64 Width, int64 Height, int32 Depth, bool bLarge, TArray64<uint8>& OutRows, bool& bOutComplete)
+// A layer channel's rows of Width samples: raw, PackBits row by row, or ZIP with or without prediction, what's missing left zero and said
+// in bOutComplete. Only the rows its bytes have room for are given, as its size is the file's word. False with the reason in OutError when
+// PSD doesn't have its compression or there isn't memory for it
+static bool DecodeLayerChannel(const uint8* Data, const FLayerChannel& Channel, int64 Width, int64 Height, int32 Depth, bool bLarge, TArray64<uint8>& OutRows, bool& bOutComplete, FString& OutError)
 {
-    const int64  RowBytes = (Width * Depth + 7) / 8;
-    const uint64 Wanted   = uint64(RowBytes) * uint64(Height);
-    OutRows.Reset(static_cast<int64>(Wanted), uint8(0));
-    bOutComplete = Channel.Length >= 2;
+    OutRows.Clear();
+    bOutComplete = Width == 0 || Height == 0;
     if (Channel.Length < 2)
     {
         return true;
@@ -422,10 +449,26 @@ static bool DecodeLayerChannel(const uint8* Data, const FLayerChannel& Channel, 
     const uint16 Compression = ReadBigEndian16(Data + Channel.At);
     const uint8* Input       = Data + Channel.At + 2;
     const uint64 InputSize   = Channel.Length - 2;
-    if (Compression > CompressionPredict || Wanted == 0)
+    if (Compression > CompressionPredict)
     {
-        return Compression <= CompressionPredict;
+        OutError = FString::Printf(TEXT("a channel is compressed as %u, which PSD doesn't have"), Compression);
+        return false;
     }
+
+    const int64  RowBytes = Width * (Depth / 8);
+    const uint64 Room     = InputSize * MaxPacking[Compression];
+    const int64  NumRows  = RowBytes > 0 ? static_cast<int64>(Math::Min(Room / uint64(RowBytes) + (Room % uint64(RowBytes) != 0 ? 1 : 0), uint64(Height))) : 0;
+    if (NumRows == 0)
+    {
+        return true;
+    }
+
+    if (!ImageMemory::AllocateFilled(Width, NumRows, Depth / 8, uint8(0), OutRows, OutError))
+    {
+        return false;
+    }
+
+    const uint64 Wanted = uint64(RowBytes) * uint64(NumRows);
 
     if (Compression == CompressionRaw)
     {
@@ -438,7 +481,7 @@ static bool DecodeLayerChannel(const uint8* Data, const FLayerChannel& Channel, 
         uint64       RowAt      = uint64(Height) * CountBytes;
         const bool   bCounts    = RowAt <= InputSize;
         bOutComplete = bCounts;
-        for (int64 Row = 0; bCounts && Row < Height; ++Row)
+        for (int64 Row = 0; bCounts && Row < NumRows; ++Row)
         {
             const uint8* CountAt = Input + Row * CountBytes;
             const uint64 Bytes   = bLarge ? ReadBigEndian32(CountAt) : ReadBigEndian16(CountAt);
@@ -454,25 +497,31 @@ static bool DecodeLayerChannel(const uint8* Data, const FLayerChannel& Channel, 
         if (Compression == CompressionPredict)
         {
             TArray64<uint8> Scratch;
-            for (int64 Row = 0; Row < Height; ++Row)
+            for (int64 Row = 0; Row < NumRows; ++Row)
             {
                 UndoPrediction(OutRows.Data() + Row * RowBytes, Width, Depth, Scratch);
             }
         }
     }
 
+    bOutComplete = bOutComplete && NumRows == Height;
     return true;
 }
 
 // The planes as RGBA at the document's depth: bytes for 1 and 8 bits, 16-bit samples, or floats, which a 32-bit document keeps linear;
-// matted colour is unmatted, CMYK is inverted ink, Lab goes from D50 to sRGB and an indexed image looks up its palette
-static void ConvertPlanes(const FPlanes& Planes, FPSDImage& OutImage)
+// matted colour is unmatted, CMYK is inverted ink, Lab goes from D50 to sRGB and an indexed image looks up its palette. False with the
+// reason in OutError when there isn't memory for it
+static bool ConvertPlanes(const FPlanes& Planes, FPSDImage& OutImage, FString& OutError)
 {
     const int64 NumPixels = Planes.Width * Planes.Height;
     if (Planes.Depth == 32)
     {
         // Linear floats: a transparent composite matted against white is (stored - (1 - a)) / a
-        OutImage.Colors.ResizeUninitialized(NumPixels * 4);
+        if (!ImageMemory::Allocate(Planes.Width, Planes.Height, 4, OutImage.Colors, OutError))
+        {
+            return false;
+        }
+
         for (int64 Pixel = 0; Pixel < NumPixels; ++Pixel)
         {
             float Channel[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
@@ -497,19 +546,15 @@ static void ConvertPlanes(const FPlanes& Planes, FPSDImage& OutImage)
             Out[3] = Channel[3];
         }
 
-        return;
+        return true;
     }
 
     // Integer samples, 0 to Max, into RGBA at the document's depth: 8-bit (and 1-bit) as bytes, 16-bit as samples
     const int32  Depth = Planes.Depth;
     const uint32 Max   = Depth == 16 ? 65535u : 255u;
-    if (Depth == 16)
+    if (Depth == 16 ? !ImageMemory::Allocate(Planes.Width, Planes.Height, 4, OutImage.Samples, OutError) : !ImageMemory::Allocate(Planes.Width, Planes.Height, 4, OutImage.Pixels, OutError))
     {
-        OutImage.Samples.ResizeUninitialized(NumPixels * 4);
-    }
-    else
-    {
-        OutImage.Pixels.ResizeUninitialized(NumPixels * 4);
+        return false;
     }
 
     auto GetSample = [&](int32 Index, int64 X, int64 Y) -> uint32
@@ -575,9 +620,11 @@ static void ConvertPlanes(const FPlanes& Planes, FPSDImage& OutImage)
 
                 case EPSDColorMode::Lab:
                 {
-                    const double Scale = double(Max);
+                    // Neutral a and b are 128 of 8 bits and 32768 of 16
+                    const double Scale   = double(Max);
+                    const double PerUnit = Depth == 16 ? 256.0 : 1.0;
                     double       Color[3];
-                    ConvertLab(Channel[0] * 100.0 / Scale, Channel[1] * 255.0 / Scale - 128.0, Channel[2] * 255.0 / Scale - 128.0, Color);
+                    ConvertLab(Channel[0] * 100.0 / Scale, Channel[1] / PerUnit - 128.0, Channel[2] / PerUnit - 128.0, Color);
                     for (int32 Index = 0; Index < 3; ++Index)
                     {
                         RGB[Index] = static_cast<uint32>(std::floor(Color[Index] * Scale + 0.5));
@@ -614,6 +661,8 @@ static void ConvertPlanes(const FPlanes& Planes, FPSDImage& OutImage)
             }
         }
     }
+
+    return true;
 }
 
 // A layer on the document's canvas, its colour and transparency where it reaches and transparent black elsewhere; its opacity, masks and
@@ -672,7 +721,11 @@ static bool ReadLayer(const uint8* Data, bool bDecode, int32 LayerIndex, const T
     const int64  RowBytes      = Width * SampleBytes;
     const int64  PlaneBytes    = RowBytes * Height;
     TArray64<uint8> Planes;
-    Planes.Reset(PlaneBytes * (ColorChannels + 1), uint8(0));
+    if (!ImageMemory::AllocateFilled(Width, Height, (ColorChannels + 1) * static_cast<int32>(SampleBytes), uint8(0), Planes, OutError))
+    {
+        return false;
+    }
+
     TArray64<uint8> Rows;
     bool            bComplete = true;
     for (const FLayerChannel& Channel : LayerChannels[LayerIndex])
@@ -682,16 +735,18 @@ static bool ReadLayer(const uint8* Data, bool bDecode, int32 LayerIndex, const T
             continue;
         }
 
-        bool bChannelComplete = true;
-        if (!DecodeLayerChannel(Data, Channel, LayerWidth, LayerHeight, Depth, OutImage.bLargeDocument, Rows, bChannelComplete))
+        bool    bChannelComplete = true;
+        FString Reason;
+        if (!DecodeLayerChannel(Data, Channel, LayerWidth, LayerHeight, Depth, OutImage.bLargeDocument, Rows, bChannelComplete, Reason))
         {
-            OutError = FString::Printf(TEXT("its layer '%s' has a channel compressed as %u, which PSD doesn't have"), *Layer.Name, ReadBigEndian16(Data + Channel.At));
+            OutError = FString::Printf(TEXT("its layer '%s' can't be read: %s"), *Layer.Name, *Reason);
             return false;
         }
 
         bComplete = bComplete && bChannelComplete;
-        const int64 Plane = Channel.Id == ChannelTransparency ? ColorChannels : Channel.Id;
-        for (int64 Y = Top; Y < Bottom; ++Y)
+        const int64 Plane   = Channel.Id == ChannelTransparency ? ColorChannels : Channel.Id;
+        const int64 RowsEnd = Right > Left ? Math::Min(Bottom, Layer.Top + Rows.Size() / (LayerWidth * SampleBytes)) : Top;
+        for (int64 Y = Top; Y < RowsEnd; ++Y)
         {
             const uint8* Source = Rows.Data() + ((Y - Layer.Top) * LayerWidth + (Left - Layer.Left)) * SampleBytes;
             Memory::Memcpy(Planes.Data() + Plane * PlaneBytes + Y * RowBytes + Left * SampleBytes, Source, (Right - Left) * SampleBytes);
@@ -727,7 +782,10 @@ static bool ReadLayer(const uint8* Data, bool bDecode, int32 LayerIndex, const T
     Layout.ColorMode     = ColorMode;
     Layout.ColorChannels = ColorChannels;
     Layout.bAlphaChannel = true;
-    ConvertPlanes(Layout, OutImage);
+    if (!ConvertPlanes(Layout, OutImage, OutError))
+    {
+        return false;
+    }
 
     // Transparent black where it doesn't reach, whatever colour no samples make
     for (int64 Y = 0; Y < Height; ++Y)
@@ -888,7 +946,7 @@ static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage
         {
             TransparentIndex = ReadBigEndian16(Field);
         }
-        else if (Id == ResourceICCProfile)
+        else if (Id == ResourceICCProfile && Bytes <= uint64(TNumericLimits<int32>::Max()))
         {
             OutImage.ICCProfile.Reset(Field, static_cast<int32>(Bytes));
         }
@@ -907,52 +965,41 @@ static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage
     uint64       RecordsAt   = 0;
     uint64       RecordsEnd  = 0;
     const uint64 SectionSize = bLarge ? ReadBigEndian64(Data + Position) : ReadBigEndian32(Data + Position);
-    const uint64 SectionAt   = Position + (bLarge ? 8 : 4);
-    const uint64 SectionEnd  = SectionAt + SectionSize;
-    if (SectionEnd > Size)
+    const uint64 SizeBytes   = bLarge ? 8 : 4;
+    const uint64 SectionAt   = Position + SizeBytes;
+    if (SectionSize > Size - SectionAt)
     {
         OutError = FString(TEXT("its layer and mask section runs past the end of the file"));
         return false;
     }
 
-    if (SectionSize > 0)
+    const uint64 SectionEnd = SectionAt + SectionSize;
+    if (SectionSize >= SizeBytes)
     {
-        const uint64 InfoSize = bLarge ? ReadBigEndian64(Data + SectionAt) : ReadBigEndian32(Data + SectionAt);
-        const uint64 InfoAt   = SectionAt + (bLarge ? 8 : 4);
-        if (InfoSize >= 2 && InfoAt + 2 <= SectionEnd)
+        const uint64 InfoAt   = SectionAt + SizeBytes;
+        const uint64 InfoSize = Math::Min(bLarge ? ReadBigEndian64(Data + SectionAt) : uint64(ReadBigEndian32(Data + SectionAt)), SectionEnd - InfoAt);
+        if (InfoSize >= 2)
         {
             OutImage.LayerCount = static_cast<int16>(ReadBigEndian16(Data + InfoAt));
             RecordsAt           = InfoAt;
-            RecordsEnd          = Math::Min(InfoAt + InfoSize, SectionEnd);
+            RecordsEnd          = InfoAt + InfoSize;
         }
 
         uint64 At = InfoAt + InfoSize;
-        if (At + 4 <= SectionEnd)
+        if (SectionEnd - At >= 4)
         {
-            At += 4 + ReadBigEndian32(Data + At);
+            At = Math::Min(At + 4 + ReadBigEndian32(Data + At), SectionEnd);
         }
 
-        while (At + 12 <= SectionEnd)
+        for (FInfoBlock Block; ReadInfoBlock(Data, At, SectionEnd, bLarge, Block); At = Block.At + Block.Size)
         {
-            const uint32 Signature = ReadBigEndian32(Data + At);
-            const uint32 Key       = ReadBigEndian32(Data + At + 4);
-            if (Signature != MakeKey('8', 'B', 'I', 'M') && Signature != MakeKey('8', 'B', '6', '4'))
+            const bool bLayers = Block.Key == MakeKey('L', 'r', '1', '6') || Block.Key == MakeKey('L', 'r', '3', '2') || Block.Key == MakeKey('L', 'a', 'y', 'r');
+            if (bLayers && OutImage.LayerCount == 0 && Block.Size >= 2)
             {
-                break;
+                OutImage.LayerCount = static_cast<int16>(ReadBigEndian16(Data + Block.At));
+                RecordsAt           = Block.At;
+                RecordsEnd          = Block.At + Block.Size;
             }
-
-            const bool   bLong     = bLarge && HasLongLength(Key);
-            const uint64 BlockSize = bLong ? ReadBigEndian64(Data + At + 8) : ReadBigEndian32(Data + At + 8);
-            const uint64 BlockAt   = At + 8 + (bLong ? 8 : 4);
-            const bool   bLayers   = Key == MakeKey('L', 'r', '1', '6') || Key == MakeKey('L', 'r', '3', '2') || Key == MakeKey('L', 'a', 'y', 'r');
-            if (bLayers && OutImage.LayerCount == 0 && BlockSize >= 2 && BlockAt + 2 <= SectionEnd)
-            {
-                OutImage.LayerCount = static_cast<int16>(ReadBigEndian16(Data + BlockAt));
-                RecordsAt           = BlockAt;
-                RecordsEnd          = Math::Min(BlockAt + BlockSize, SectionEnd);
-            }
-
-            At = BlockAt + BlockSize;
         }
     }
 
@@ -1027,14 +1074,18 @@ static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage
     const int32  Needed     = ColorChannels + (bAlphaChannel ? 1 : 0);
     const int32  Stored     = OutImage.NumStoredChannels;
     const int64  PlaneBytes = RowBytes * Height;
+    const uint64 Wanted     = uint64(PlaneBytes) * Needed;
+    const bool   bZIP       = OutImage.Compression >= CompressionZIP;
     TArray64<uint8> Planes;
-    Planes.Reset(PlaneBytes * Needed, uint8(0));
-    bool bComplete = true;
+    if (!ImageMemory::AllocateFilled(Width, Height, (bZIP ? Stored : Needed) * Math::Max(Depth / 8, 1), uint8(0), Planes, OutError))
+    {
+        return false;
+    }
 
+    bool bComplete = true;
     if (OutImage.Compression == CompressionRaw)
     {
         const uint64 Available = Size - Position;
-        const uint64 Wanted    = uint64(PlaneBytes) * Needed;
         Memory::Memcpy(Planes.Data(), Data + Position, Math::Min(Available, Wanted));
         bComplete = Available >= Wanted;
     }
@@ -1060,12 +1111,9 @@ static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage
     }
     else
     {
-        TArray64<uint8> Inflated;
-        Inflated.ResizeUninitialized(PlaneBytes * Stored);
+        // What a damaged stream held before the damage is kept
         uint64 Written = 0;
-        bComplete = Inflate::DecompressZlib(Data + Position, Size - Position, Inflated.Data(), static_cast<uint64>(Inflated.Size()), &Written);
-        Memory::Memcpy(Planes.Data(), Inflated.Data(), Math::Min<uint64>(Written, uint64(Planes.Size())));
-        bComplete = bComplete && Written >= uint64(Planes.Size());
+        bComplete = Inflate::DecompressZlib(Data + Position, Size - Position, Planes.Data(), static_cast<uint64>(Planes.Size()), &Written) && Written >= Wanted;
         if (OutImage.Compression == CompressionPredict)
         {
             TArray64<uint8> Scratch;
@@ -1094,8 +1142,7 @@ static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage
     Layout.TransparentIndex = TransparentIndex;
     Layout.bAlphaChannel    = bAlphaChannel;
     Layout.bMatted          = true;
-    ConvertPlanes(Layout, OutImage);
-    return true;
+    return ConvertPlanes(Layout, OutImage, OutError);
 }
 
 bool PSD::Read(const uint8* Data, uint64 Size, bool bDecode, FPSDImage& OutImage, FString& OutError, int32 LayerIndex)

@@ -24,6 +24,8 @@ bool TestFloat16();
 
 bool TestCameraBasis();
 
+bool TestMipCounts();
+
 static int32 RunMathTests()
 {
     TestHarness::Initialize(TEXT("TestResults_Core.log"));
@@ -50,6 +52,8 @@ static int32 RunMathTests()
     RUN_TEST(TEXT("Float16"), TestFloat16());
 
     RUN_TEST(TEXT("CameraBasis"), TestCameraBasis());
+
+    RUN_TEST(TEXT("MipCounts"), TestMipCounts());
 
     const int32 ExitCode = TestHarness::Report();
     TestHarness::Shutdown();

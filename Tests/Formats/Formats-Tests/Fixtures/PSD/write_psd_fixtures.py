@@ -253,7 +253,8 @@ def main():
         else:
             values = lab
             alpha = maximum
-        r, g, b = lab_to_srgb(values[0] * 100.0 / maximum, values[1] * 255.0 / maximum - 128, values[2] * 255.0 / maximum - 128)
+        unit = 1 if depth == 8 else 256
+        r, g, b = lab_to_srgb(values[0] * 100.0 / maximum, values[1] / unit - 128, values[2] / unit - 128)
         rgba = rgba_of(*[np.floor(c * maximum + 0.5).astype(np.int64) for c in (r, g, b)], alpha, maximum)
         save(f'lab{depth}_c{compression}{"_alpha" if transparent else ""}.psd', psd('lab', depth, planes, compression, layers=-1 if transparent else None),
              rgba, depth, 4 if transparent else 3, check='near', tolerance=1)
@@ -384,7 +385,8 @@ def pixel_layer(mode, depth, name, rect, seed, compressions, psb, alpha=True, un
     if mode == 'cmyk':
         rgb = [(planes[i] * planes[3] + maximum // 2) // maximum for i in range(3)]
     elif mode == 'lab':
-        converted = lab_to_srgb(planes[0] * 100.0 / maximum, planes[1] * 255.0 / maximum - 128, planes[2] * 255.0 / maximum - 128)
+        unit = 1 if depth == 8 else 256
+        converted = lab_to_srgb(planes[0] * 100.0 / maximum, planes[1] / unit - 128, planes[2] / unit - 128)
         rgb = [np.floor(c * maximum + 0.5).astype(np.int64) for c in converted]
     elif mode == 'grey':
         rgb = [planes[0]] * 3

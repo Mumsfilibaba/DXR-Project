@@ -73,6 +73,73 @@ static TArray64<uint8> MakePSD(uint16 Version, uint16 Channels, uint16 Depth, ui
     return Bytes;
 }
 
+static TArray64<uint8> MakeBigEndian(uint64 Value, int32 Size)
+{
+    TArray64<uint8> Bytes;
+    AppendBigEndian(Bytes, Value, Size);
+    return Bytes;
+}
+
+static TArray64<uint8> Join(std::initializer_list<TArray64<uint8>> Parts)
+{
+    TArray64<uint8> Bytes;
+    for (const TArray64<uint8>& Part : Parts)
+    {
+        Bytes.Append(Part.Data(), Part.Size());
+    }
+
+    return Bytes;
+}
+
+// A document without colour mode data or resources, whose layer and mask section says it's SectionSize bytes: Rest is what follows that
+static TArray64<uint8> MakeDocument(uint16 Version, uint32 Width, uint32 Height, uint16 Depth, uint64 SectionSize, const TArray64<uint8>& Rest)
+{
+    TArray64<uint8> Bytes = { '8', 'B', 'P', 'S', 0, static_cast<uint8>(Version), 0, 0, 0, 0, 0, 0, 0, 3 };
+    AppendBigEndian(Bytes, Height, 4);
+    AppendBigEndian(Bytes, Width, 4);
+    AppendBigEndian(Bytes, Depth, 2);
+    AppendBigEndian(Bytes, 3, 2);
+    AppendBigEndian(Bytes, 0, 8);
+    AppendBigEndian(Bytes, SectionSize, Version == 2 ? 8 : 4);
+    Bytes.Append(Rest.Data(), Rest.Size());
+    return Bytes;
+}
+
+// Layer info of one layer from the canvas's corner, each of its three channels holding Channel, its extra data ending in Blocks
+static TArray64<uint8> MakeLayerInfo(uint16 Version, uint32 Width, uint32 Height, const TArray64<uint8>& Channel, const TArray64<uint8>& Blocks = {})
+{
+    TArray64<uint8> Bytes = MakeBigEndian(1, 2);
+    AppendBigEndian(Bytes, 0, 8);
+    AppendBigEndian(Bytes, Height, 4);
+    AppendBigEndian(Bytes, Width, 4);
+    AppendBigEndian(Bytes, 3, 2);
+    for (uint16 Id = 0; Id < 3; ++Id)
+    {
+        AppendBigEndian(Bytes, Id, 2);
+        AppendBigEndian(Bytes, static_cast<uint64>(Channel.Size()), Version == 2 ? 8 : 4);
+    }
+
+    // The blend mode and flags, then the extra data: no mask, no blending ranges, a name of 1 letter
+    Bytes.Append({ '8', 'B', 'I', 'M', 'n', 'o', 'r', 'm', 255, 0, 0, 0 });
+    AppendBigEndian(Bytes, static_cast<uint64>(12 + Blocks.Size()), 4);
+    Bytes.Append({ 0, 0, 0, 0, 0, 0, 0, 0, 1, 'A', 0, 0 });
+    Bytes.Append(Blocks.Data(), Blocks.Size());
+    for (int32 Index = 0; Index < 3; ++Index)
+    {
+        Bytes.Append(Channel.Data(), Channel.Size());
+    }
+
+    return Bytes;
+}
+
+// A document of one such layer and no image data
+static TArray64<uint8> MakeLayerDocument(uint16 Version, uint32 Width, uint32 Height, uint32 LayerWidth, uint32 LayerHeight, const TArray64<uint8>& Channel, const TArray64<uint8>& Blocks = {})
+{
+    const TArray64<uint8> Info  = MakeLayerInfo(Version, LayerWidth, LayerHeight, Channel, Blocks);
+    const int32           Bytes = Version == 2 ? 8 : 4;
+    return MakeDocument(Version, Width, Height, 8, static_cast<uint64>(Info.Size() + Bytes), Join({ MakeBigEndian(static_cast<uint64>(Info.Size()), Bytes), Info }));
+}
+
 static bool RefusesWith(const TArray64<uint8>& Bytes, const CHAR_T* Expected)
 {
     FPSDImage Image;
@@ -172,6 +239,103 @@ bool PSD_Test()
         TEST_EXPECT(ReadPSDFixture(TEXT("rgb8_c1.psd"), Bytes));
         Bytes.Resize(Bytes.Size() - 40);
         TEST_EXPECT(ReadPSD(Bytes, Image, Error) && Image.Warnings.Size() == 1 && Image.Warnings[0].Contains(TEXT("cut short")));
+
+        // ZIP without the last byte of its checksum still has every pixel
+        for (const CHAR_T* Name : { TEXT("rgb8_c2.psd"), TEXT("rgb8_c3.psd") })
+        {
+            FPSDImage Whole;
+            TEST_EXPECT(ReadPSDFixture(Name, Bytes) && ReadPSD(Bytes, Whole, Error) && Whole.Warnings.IsEmpty());
+            Bytes.Resize(Bytes.Size() - 1);
+            TEST_EXPECT(ReadPSD(Bytes, Image, Error) && Image.Warnings.Size() == 1 && !Image.Pixels.IsEmpty() && Image.Pixels == Whole.Pixels);
+        }
+    }
+
+    TEST_SECTION(TEXT("Sections and blocks whose sizes are more than there is, or nearly 2^64, are read to where they end"));
+    {
+        static constexpr uint64 HUGE_SIZE = 0xFFFFFFFFFFFFFFF0ull;
+        const CHAR_T* const     NoImage   = TEXT("ends before its image data");
+
+        // A block of 2^64 - 16 bytes, which with its header's 16 comes back to where it starts
+        const TArray64<uint8> Mask = Join({ MakeBigEndian(0, 12), { '8', 'B', 'I', 'M', 'L', 'M', 's', 'k' }, MakeBigEndian(HUGE_SIZE, 8) });
+        TEST_EXPECT(RefusesWith(MakeDocument(2, 2, 1, 8, 28, Mask), NoImage));
+
+        FPSDImage Image;
+        FString   Error;
+        TEST_EXPECT(!ReadPSD(MakeDocument(2, 2, 1, 8, 28, Mask), Image, Error, false));
+
+        // A section too small for its first size, one nearly 2^64 long, layer info that long, and a block without all of its size
+        TEST_EXPECT(RefusesWith(MakeDocument(1, 2, 1, 8, 1, { 0 }), NoImage));
+        TEST_EXPECT(RefusesWith(MakeDocument(2, 2, 1, 8, 0xFFFFFFFFFFFFFFF8ull, {}), TEXT("runs past the end of the file")));
+        TEST_EXPECT(RefusesWith(MakeDocument(2, 2, 1, 8, 8, MakeBigEndian(0 - 52ull, 8)), NoImage));
+        TEST_EXPECT(RefusesWith(MakeDocument(2, 2, 1, 8, 24, Join({ MakeBigEndian(0, 12), { '8', 'B', 'I', 'M', 'L', 'M', 's', 'k', 0, 0, 0, 0 } })), NoImage));
+
+        // Layer info a byte longer than its section, whose last channel would end in the byte after it
+        const TArray64<uint8> Info = MakeLayerInfo(1, 1, 1, { 0, 0, 7 });
+        const TArray64<uint8> Long = Join({ MakeBigEndian(static_cast<uint64>(Info.Size()), 4), Info });
+        TEST_EXPECT(ReadPSD(MakeDocument(1, 1, 1, 8, static_cast<uint64>(Long.Size()), Long), Image, Error, true, 0));
+        TEST_EXPECT(!ReadPSD(MakeDocument(1, 1, 1, 8, static_cast<uint64>(Long.Size() - 1), Long), Image, Error, true, 0) && Error.Contains(TEXT("past the end of their section")));
+    }
+
+    TEST_SECTION(TEXT("Memory is asked for as the bytes there are can fill, not as a size says, and an image larger than one can be is refused"));
+    {
+        FPSDImage Image;
+        FString   Error;
+        TEST_EXPECT(RefusesWith(MakeDocument(2, 300000, 300000, 8, 0, { 0, 0 }), TEXT("isn't a size")));
+
+        // A layer of 90 GB on a canvas of one pixel, without data and with 5 raw bytes of it
+        TEST_EXPECT(ReadPSD(MakeLayerDocument(2, 1, 1, 300000, 300000, {}), Image, Error, true, 0) && Image.Warnings.Size() == 1 && Image.Pixels == TArray64<uint8>({ 0, 0, 0, 255 }));
+        TEST_EXPECT(ReadPSD(MakeLayerDocument(2, 1, 1, 300000, 300000, { 0, 0, 9, 8, 7, 6, 5 }), Image, Error, true, 0) && Image.Warnings.Size() == 1);
+        TEST_EXPECT(Image.Pixels == TArray64<uint8>({ 9, 9, 9, 255 }));
+
+        // The rows there are, raw and as PackBits, the rest black
+        for (const TArray64<uint8>& Channel : { TArray64<uint8>({ 0, 0, 10, 20 }), TArray64<uint8>({ 0, 1, 0, 2, 0, 2, 0, 0, 0, 0, 0, 10, 0, 20 }) })
+        {
+            TEST_EXPECT(ReadPSD(MakeLayerDocument(1, 1, 4, 1, 4, Channel), Image, Error, true, 0) && Image.Warnings.Size() == 1);
+            TEST_EXPECT(Image.Pixels == TArray64<uint8>({ 10, 10, 10, 255, 20, 20, 20, 255, 0, 0, 0, 255, 0, 0, 0, 255 }));
+        }
+
+        // Rows of 128 pixels in 2 bytes each, as tight as PackBits gets
+        const TArray64<uint8> Tight = { 0, 1, 0, 2, 0, 2, 0, 2, 0, 2, 0x81, 10, 0x81, 20, 0x81, 30, 0x81, 40 };
+        TEST_EXPECT(ReadPSD(MakeLayerDocument(1, 128, 4, 128, 4, Tight), Image, Error, true, 0) && Image.Warnings.IsEmpty() && Image.Pixels.Size() == 128 * 4 * 4);
+        for (int32 Row = 0; Image.Pixels.Size() == 128 * 4 * 4 && Row < 4; ++Row)
+        {
+            TEST_EXPECT(Image.Pixels[Row * 512] == 10 + Row * 10 && Image.Pixels[Row * 512 + 508] == 10 + Row * 10);
+        }
+
+        // One ZIP stream holds the channels the image doesn't need too, a fourth here that isn't transparency
+        const TArray<uint8> Stream = { 0, 2, 0x78, 0x01, 0x01, 8, 0, 0xF7, 0xFF, 1, 2, 3, 4, 5, 6, 7, 8, 0x00, 0x80, 0x00, 0x25 };
+        TEST_EXPECT(ReadPSD(MakePSD(1, 4, 8, 3, {}, Stream), Image, Error) && Image.Warnings.IsEmpty() && Image.Pixels == TArray64<uint8>({ 1, 3, 5, 255, 2, 4, 6, 255 }));
+
+        TEST_EXPECT(!ReadPSD(MakeLayerDocument(1, 1, 1, 1, 1, { 0, 4, 1 }), Image, Error, true, 0) && Error.Contains(TEXT("its layer 'A'")) && Error.Contains(TEXT("compressed as 4")));
+    }
+
+    TEST_SECTION(TEXT("Blocks are found past the padding after one of an odd length, in a layer and in the document"));
+    {
+        FPSDImage             Image;
+        FString               Error;
+        const TArray64<uint8> Odd  = { '8', 'B', 'I', 'M', 'P', 'a', 't', 't', 0, 0, 0, 5, 1, 2, 3, 4, 5, 0, 0, 0 };
+        const TArray64<uint8> Name = { '8', 'B', 'I', 'M', 'l', 'u', 'n', 'i', 0, 0, 0, 8, 0, 0, 0, 2, 0, 'O', 0, 'k' };
+        TEST_EXPECT(ReadPSD(MakeLayerDocument(1, 1, 1, 1, 1, { 0, 0, 7 }, Join({ Odd, Name })), Image, Error, true, 0) && Image.Layers.Size() == 1 && Image.Layers[0].Name == TEXT("Ok"));
+
+        // A 16-bit document keeps its layers in a block of their own, its layer info empty
+        const TArray64<uint8> Info   = MakeLayerInfo(1, 1, 1, { 0, 0, 0x12, 0x34 });
+        const TArray64<uint8> Blocks = Join({ MakeBigEndian(0, 8), Odd, { '8', 'B', 'I', 'M', 'L', 'r', '1', '6' }, MakeBigEndian(static_cast<uint64>(Info.Size()), 4), Info });
+        TEST_EXPECT(ReadPSD(MakeDocument(1, 1, 1, 16, static_cast<uint64>(Blocks.Size()), Blocks), Image, Error, true, 0) && Image.LayerCount == 1 && Image.Layers.Size() == 1);
+        TEST_EXPECT(Image.Samples == TArray64<uint16>({ 0x1234, 0x1234, 0x1234, 0xFFFF }));
+    }
+
+    TEST_SECTION(TEXT("16-bit Lab's neutral a and b are 32768, so white and grey have no tint"));
+    {
+        FPSDImage Image;
+        FString   Error;
+        TEST_EXPECT(ReadPSD(MakePSD(1, 3, 16, 9, {}, { 0, 0, 0xFF, 0xFF, 0x80, 0x00, 0x80, 0x00, 0x80, 0x00, 0x80, 0x00, 0x80, 0x00 }), Image, Error) && Image.Samples.Size() == 8);
+        for (int32 Pixel = 0; Image.Samples.Size() == 8 && Pixel < 2; ++Pixel)
+        {
+            const uint16* Sample = &Image.Samples[Pixel * 4];
+            TEST_EXPECT(Math::Abs(int32(Sample[0]) - Sample[1]) <= 1 && Math::Abs(int32(Sample[1]) - Sample[2]) <= 1);
+        }
+
+        TEST_EXPECT(Image.Samples.Size() == 8 && Image.Samples[0] == 65535 && Image.Samples[4] > 30000 && Image.Samples[4] < 31000);
     }
 
     TEST_SECTION(TEXT("Refused by name: no composite (\"Maximize Compatibility\"), modes and depths Photoshop doesn't have, too large a side, too few channels, an indexed document without its palette, and an unknown compression"));

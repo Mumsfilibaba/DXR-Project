@@ -26,6 +26,7 @@ static constexpr int32 NumPredefinedSets = 3;
 static constexpr int32 MaxStack      = 513;
 static constexpr int32 MaxCallDepth  = 10;
 static constexpr int32 MaxOperators  = 1 << 20;
+static constexpr int32 MAX_SEGMENTS  = 1 << 20;
 static constexpr int32 NumTransients = 32;
 
 // Numbers are 16 bits and a fraction, which ones computed have to fit too
@@ -55,7 +56,7 @@ static double ReadReal(const FFontSpan& Data, uint64& InOutOffset)
     bool   bNegativeExponent = false;
     bool   bInExponent       = false;
     bool   bInFraction       = false;
-    while (InOutOffset < Data.Size)
+    while (InOutOffset < Data.GetSize())
     {
         const uint32 Pair = Data.GetUInt8(InOutOffset++);
         for (const uint32 Nibble : { Pair >> 4, Pair & 0xF })
@@ -99,7 +100,7 @@ static int32 FindNumbers(const FFontSpan& Dictionary, uint32 Operator, double* O
 {
     double Operands[MaxOperands];
     int32  Count = 0;
-    for (uint64 Offset = 0; Offset < Dictionary.Size;)
+    for (uint64 Offset = 0; Offset < Dictionary.GetSize();)
     {
         const uint32 Byte = Dictionary.GetUInt8(Offset++);
         if (Byte <= 27)
@@ -198,7 +199,7 @@ bool FCFFOutlines::ReadIndex(const FFontSpan& Data, uint64 Offset, bool bLongCou
     OutIndex.Data  = Data;
     OutIndex.Count = bLongCount ? Data.GetUInt32(Offset) : Data.GetUInt16(Offset);
     OutIndex.End   = Offset + CountSize;
-    if (OutIndex.End > Data.Size)
+    if (OutIndex.End > Data.GetSize())
     {
         return false;
     }
@@ -212,7 +213,7 @@ bool FCFFOutlines::ReadIndex(const FFontSpan& Data, uint64 Offset, bool bLongCou
     OutIndex.OffsetsAt  = OutIndex.End + 1;
 
     const uint64 OffsetsSize = (uint64(OutIndex.Count) + 1) * OutIndex.OffsetSize;
-    if (OutIndex.OffsetSize < 1 || OutIndex.OffsetSize > 4 || OutIndex.OffsetsAt + OffsetsSize > Data.Size)
+    if (OutIndex.OffsetSize < 1 || OutIndex.OffsetSize > 4 || OutIndex.OffsetsAt + OffsetsSize > Data.GetSize())
     {
         return false;
     }
@@ -227,7 +228,7 @@ bool FCFFOutlines::ReadIndex(const FFontSpan& Data, uint64 Offset, bool bLongCou
     }
 
     OutIndex.End = OutIndex.ItemsAt + Last;
-    return Last > 0 && OutIndex.End <= Data.Size;
+    return Last > 0 && OutIndex.End <= Data.GetSize();
 }
 
 bool FCFFOutlines::LoadFont(const FFontSpan& Dictionary, const FFontSpan& TopDictionary, int32 UnitsPerEm, FFont& OutFont) const
@@ -236,7 +237,7 @@ bool FCFFOutlines::LoadFont(const FFontSpan& Dictionary, const FFontSpan& TopDic
     double     Outer[NumMatrixNumbers] = {};
     double     Inner[NumMatrixNumbers] = {};
     const bool bOuter = FindNumbers(TopDictionary, OperatorFontMatrix, Outer, NumMatrixNumbers) == NumMatrixNumbers;
-    const bool bInner = Dictionary.Data != TopDictionary.Data && FindNumbers(Dictionary, OperatorFontMatrix, Inner, NumMatrixNumbers) == NumMatrixNumbers;
+    const bool bInner = Dictionary.GetData() != TopDictionary.GetData() && FindNumbers(Dictionary, OperatorFontMatrix, Inner, NumMatrixNumbers) == NumMatrixNumbers;
     if (bOuter || bInner)
     {
         double* const Matrix = OutFont.Matrix;
@@ -371,7 +372,7 @@ bool FCFFOutlines::Load(const FFontSpan& InTable, bool bInVersion2, int32 UnitsP
 
 int32 FCFFOutlines::FindFont(int32 Glyph) const
 {
-    if (Fonts.Size() == 1 || FontSelection.Size == 0)
+    if (Fonts.Size() == 1 || FontSelection.GetSize() == 0)
     {
         return 0;
     }
@@ -446,7 +447,7 @@ int32 FCFFOutlines::FindStandardGlyph(int32 Code) const
     // Ranges of names, how many follow the first being a byte, or two in format 2
     const uint64 Stride = Format == 2 ? 4 : 3;
     uint64       Offset = 1;
-    for (uint32 Glyph = 1; Glyph < NumGlyphs && Offset < CharacterSet.Size; Offset += Stride)
+    for (uint32 Glyph = 1; Glyph < NumGlyphs && Offset < CharacterSet.GetSize(); Offset += Stride)
     {
         const uint32 First = CharacterSet.GetUInt16(Offset);
         const uint32 Count = (Format == 2 ? CharacterSet.GetUInt16(Offset + 2) : CharacterSet.GetUInt8(Offset + 2)) + 1u;
@@ -473,8 +474,9 @@ uint32 FCFFOutlines::GetNumRegions(int32 VariationDataIndex) const
 }
 
 // Runs a glyph's charstring and the subroutines it calls. The numbers it reads stay on a stack until an operator takes them
-struct FCFFOutlines::FInterpreter
+class FCFFOutlines::FInterpreter
 {
+public:
     FInterpreter(const FCFFOutlines& InOutlines, FFontOutline& InOutline)
         : Outlines(InOutlines)
         , Outline(InOutline)
@@ -500,6 +502,7 @@ struct FCFFOutlines::FInterpreter
         return bRan;
     }
 
+private:
     NODISCARD FVector2 ToFontUnits(double PointX, double PointY) const
     {
         if (!Font->bTransformed)
@@ -820,7 +823,7 @@ struct FCFFOutlines::FInterpreter
 
     bool Run(const FFontSpan& Code, int32 Depth)
     {
-        for (uint64 Offset = 0; Offset < Code.Size;)
+        for (uint64 Offset = 0; Offset < Code.GetSize();)
         {
             const uint32 Byte = Code.GetUInt8(Offset++);
             if (Byte >= 32 || Byte == 28)
@@ -857,7 +860,8 @@ struct FCFFOutlines::FInterpreter
                 continue;
             }
 
-            if (++NumOperators > MaxOperators)
+            // An operator draws no more than its numbers, so the segments are only a little past their limit when it ends the glyph
+            if (++NumOperators > MaxOperators || Outline.Segments.Size() > MAX_SEGMENTS)
             {
                 return false;
             }
@@ -1004,8 +1008,14 @@ struct FCFFOutlines::FInterpreter
 
                 case 12:
                 {
+                    // An old hint for the dot of an i, which draws nothing
                     const uint32 Operator = Code.GetUInt8(Offset++);
-                    const bool   bFlex    = Operator >= 34 && Operator <= 37;
+                    if (Operator == 0)
+                    {
+                        break;
+                    }
+
+                    const bool bFlex = Operator >= 34 && Operator <= 37;
                     if (bFlex ? !RunFlex(Operator) : !RunArithmetic(Operator))
                     {
                         return false;
@@ -1070,6 +1080,11 @@ struct FCFFOutlines::FInterpreter
 
 bool FCFFOutlines::ReadOutline(int32 Glyph, FFontOutline& OutOutline) const
 {
+    if (Glyph < 0 || static_cast<uint32>(Glyph) >= CharStrings.Count)
+    {
+        return false;
+    }
+
     FInterpreter Interpreter(*this, OutOutline);
     return Interpreter.RunGlyph(Glyph);
 }

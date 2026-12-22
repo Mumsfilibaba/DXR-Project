@@ -24,8 +24,9 @@ struct ASSETCORE_API TextureExport
      * @brief Decode an image a few rows at a time, calling VisitRow with each row's RGBA as it's stored, sRGB colour encoded, without holding
      * the whole of it in floats
      * @param Data Holds the image from Offset on, tightly packed; borrowed while decoding and given back
+     * @return Returns false with the reason in OutError when there isn't memory for the rows
      */
-    static void DecodeRows(ETextureFormat Format, int32 Width, int32 Height, TArray64<uint8>& Data, int64 Offset, TFunction<void(int32 Y, const float* Row)> VisitRow);
+    static bool DecodeRows(ETextureFormat Format, int32 Width, int32 Height, TArray64<uint8>& Data, int64 Offset, TFunction<void(int32 Y, const float* Row)> VisitRow, FString& OutError);
 
     /** @brief A normal's blue channel, which a two-channel format leaves out, from its red and green, all from 0 to 1 */
     NODISCARD static float GetNormalBlue(float Red, float Green);

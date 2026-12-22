@@ -1,7 +1,7 @@
 #pragma once
 #include "FormatFont/Font.h"
 
-/** @brief The pixels a glyph covers, from the pen on its baseline, right and down being positive, Right and Bottom just past them */
+// The pixels a glyph covers, from the pen on its baseline, right and down being positive, Right and Bottom just past them
 struct FFontPixelBounds
 {
     NODISCARD FORCEINLINE int32 GetWidth()  const { return Right - Left; }

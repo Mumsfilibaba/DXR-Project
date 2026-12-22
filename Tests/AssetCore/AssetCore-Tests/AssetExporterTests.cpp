@@ -624,7 +624,7 @@ bool TextureExporter_Test()
             File.Data = Noise.Mips[0].Data;
 
             TArray64<float> Colors;
-            DDS::DecodeSurface(File, 0, Colors);
+            TEST_EXPECT(DDS::DecodeSurface(File, 0, Colors, Error));
 
             FPNGImage           Image;
             const EPNGColorType ColorType = Format == ETextureFormat::BC4_UNorm ? EPNGColorType::Grey : Format == ETextureFormat::BC5_UNorm ? EPNGColorType::RGB : EPNGColorType::RGBA;

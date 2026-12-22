@@ -657,13 +657,13 @@ def write_gpos():
         (1, 2, "cyrl", -77), (1, 1, "cyrl", 0)):
         expect("kern", left, right, script, value)
 
-    # Without a default script it's Latin's, not the first one
-    layout = make_layout([(b"cyrl", [0], []), (b"latn", [1], [])], [(b"kern", [0]), (b"kern", [1])],
+    # Without a default script it's Latin's, not the first one, and so for a script without languages, where what follows it could be taken for one's place
+    layout = make_layout([(b"cyrl", [0], []), (b"latn", [1], []), (b"geor", None, []), (b"grek", None, [(b"\0\x0eXX", [0])])], [(b"kern", [0]), (b"kern", [1])],
                          [(2, [pair_glyphs(coverage_list([1]), 0x4, 0, [[(1, value)]])]) for value in (-3, -6)])
     tables, _, _, _ = make_quadratic_font([(3, 1, map_segments([(0x41, 0x43, 1 - 0x41, None)]))], (800, -200, 0), GPOS=layout)
     write("gpos_latin.ttf", tables)
     expect_font("gpos_latin.ttf", 0, tables, check=False)
-    for script, value in (("cyrl", -3), ("latn", -6), ("thai", -6), ("-", -6)):
+    for script, value in (("cyrl", -3), ("latn", -6), ("thai", -6), ("-", -6), ("geor", -6), ("grek", -3)):
         expect("kern", 1, 1, script, value)
 
 
@@ -722,7 +722,7 @@ def index_of(items, long_count=False, size=None):
 
 
 OPERATORS = {
-    "hstem": 1, "vstem": 3, "vmoveto": 4, "rlineto": 5, "hlineto": 6, "vlineto": 7, "rrcurveto": 8, "callsubr": 10, "return": 11, "endchar": 14, "vsindex": 15,
+    "dotsection": 0x0C00, "hstem": 1, "vstem": 3, "vmoveto": 4, "rlineto": 5, "hlineto": 6, "vlineto": 7, "rrcurveto": 8, "callsubr": 10, "return": 11, "endchar": 14, "vsindex": 15,
     "blend": 16, "hstemhm": 18, "hintmask": 19, "cntrmask": 20, "rmoveto": 21, "hmoveto": 22, "vstemhm": 23, "rcurveline": 24, "rlinecurve": 25, "vvcurveto": 26,
     "hhcurveto": 27, "callgsubr": 29, "vhcurveto": 30, "hvcurveto": 31, "and": 0x0C03, "or": 0x0C04, "not": 0x0C05, "abs": 0x0C09, "add": 0x0C0A, "sub": 0x0C0B,
     "div": 0x0C0C, "neg": 0x0C0E, "eq": 0x0C0F, "drop": 0x0C12, "put": 0x0C14, "get": 0x0C15, "ifelse": 0x0C16, "random": 0x0C17, "mul": 0x0C18, "sqrt": 0x0C1A,
@@ -819,7 +819,7 @@ def cff_glyphs():
               .move(0, 100).curve(50, 1, 60, 2, 70, 0, 80, 0, 90, -5, 40, 2).move(0, 100).curve(50, 1, 60, 2, 70, 3, 80, 4, 90, -5, 40, -5)
               .move(700, 0).curve(1, 50, 2, 60, 3, 70, 4, 80, -5, 90, -5, 40)),
         # Hints, and masks of as many bits as there are, some of them given with the first mask
-        "J": ("44 10 20 30 40 hstemhm 1 2 3 4 5 6 7 8 9 10 11 12 13 14 hintmask #800E 100 50 rmoveto 100 0 rlineto cntrmask #150E 0 100 rlineto hintmask #0E0E -40 0 rlineto endchar",
+        "J": ("44 10 20 30 40 hstemhm 1 2 3 4 5 6 7 8 9 10 11 12 13 14 hintmask #800E 100 50 rmoveto 100 0 rlineto cntrmask #150E 0 100 rlineto hintmask #0E0E 7 dotsection -40 0 rlineto endchar",
               Pen().move(100, 50).line(100, 0, 0, 100, -40, 0)),
         "K": ("10 20 hstem 30 40 vstem 0 0 rmoveto -107 callsubr -107 callgsubr -105 callsubr 500 500 rlineto", Pen().move(0, 0).line(100, 0, 30, 40, 0, 100, -30, 40, -100, 0)),
         # Numbers of every size, those of 16.16 with a fraction
@@ -963,12 +963,16 @@ def write_cubic():
     # So many shared subroutines that they're numbered from -1131, and others that each call the next one over and over, which would take forever
     many = [program("30 40 rlineto return")] + [program("return")] * 1238 + [program("-30 40 rlineto")]
     each = [program(("%d callsubr " % (index - 106)) * 16) for index in range(8)] + [program("return")]
-    texts = ["endchar", "100 100 rmoveto -1131 callgsubr 108 callgsubr 100 0 rlineto endchar", "0 0 rmoveto -107 callsubr endchar"]
-    tables = make_cubic_font(make_cff([program(text) for text in texts], many, [], private, each), map_segments([(0x41, 0x41, 1 - 0x41, None)]), len(texts))
+    # Three more that call the one before them, the first of which draws as many lines as there are numbers, two million of them together
+    each += [program("1 " * 513 + "hlineto return")] + [program(("%d callsubr " % (index - 108)) * 16 + "return") for index in range(10, 13)]
+    texts = ["endchar", "100 100 rmoveto -1131 callgsubr 108 callgsubr 100 0 rlineto endchar", "0 0 rmoveto -107 callsubr endchar", "0 0 rmoveto -95 callsubr endchar"]
+    # One glyph more than there are charstrings
+    tables = make_cubic_font(make_cff([program(text) for text in texts], many, [], private, each), map_segments([(0x41, 0x41, 1 - 0x41, None)]), len(texts) + 1)
     write("limits.otf", tables)
     expect_font("limits.otf", 0, tables, {0x41: 1})
     expect("glyph", 1, path_text(Pen().move(100, 100).line(30, 40, -30, 40, 100, 0).done()))
-    expect("glyph", 2, "damaged")
+    for glyph in (2, 3, 4):
+        expect("glyph", glyph, "damaged")
     return collected
 
 

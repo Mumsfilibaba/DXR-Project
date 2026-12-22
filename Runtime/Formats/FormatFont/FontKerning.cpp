@@ -16,6 +16,10 @@ static constexpr uint32 ValueAdvanceX  = 0x0004;
 
 static constexpr uint16 NotCovered = 0xFFFF;
 
+// Limits of our own, for tables whose parts share one another: the features and lookups gone through for all scripts, and the subtables for a pair
+static constexpr uint32 MAX_LAYOUT_STEPS = 1 << 20;
+static constexpr uint32 MAX_PAIR_STEPS   = 1 << 14;
+
 // A kern subtable's coverage: OpenType's low bits, whose format is in the high ones, and Apple's high bits, whose format is in the low ones
 static constexpr uint16 KernHorizontal       = 0x0001;
 static constexpr uint16 KernMinimum          = 0x0002;
@@ -27,6 +31,13 @@ static constexpr uint16 AppleKernVariation   = 0x2000;
 static constexpr uint32 AppleKernVersion     = 0x00010000;
 static constexpr uint32 KernHeaderSize       = 6;
 static constexpr uint32 AppleKernHeaderSize  = 8;
+
+// A table's 16-bit count of the entries from EntriesAt on, or as many as it has room for when that's fewer
+static uint32 GetCount(const FFontSpan& Table, uint64 CountAt, uint64 EntriesAt, uint32 Stride)
+{
+    const uint64 Room = Table.GetSize() > EntriesAt ? (Table.GetSize() - EntriesAt) / Stride : 0;
+    return static_cast<uint32>(Math::Min<uint64>(Table.GetUInt16(CountAt), Room));
+}
 
 // The first of Count sorted entries whose last key, 16 bits that LastOffset bytes into it, isn't below Key, or Count without one
 static uint32 FindRange(const FFontSpan& Table, uint64 Offset, uint32 Count, uint32 Stride, uint32 LastOffset, uint32 Key)
@@ -163,7 +174,7 @@ static bool FindListedPair(const FFontSpan& Table, uint32 HeaderSize, bool bSort
         if (Table.GetUInt32(Pair) == Key)
         {
             OutValue = Table.GetInt16(Pair + 4);
-            return Pair + 6 <= Table.Size;
+            return Pair + 6 <= Table.GetSize();
         }
     }
 
@@ -175,7 +186,7 @@ static bool FindListedPair(const FFontSpan& Table, uint32 HeaderSize, bool bSort
         if (Value == Key)
         {
             OutValue = Table.GetInt16(Pair + 4);
-            return Pair + 6 <= Table.Size;
+            return Pair + 6 <= Table.GetSize();
         }
 
         if (Value < Key)
@@ -204,7 +215,7 @@ static bool FindClassPair(const FFontSpan& Table, uint32 HeaderSize, uint32 Left
 
     const uint32 Array = Table.GetUInt16(HeaderSize + 6);
     const uint32 Value = FindOffset(Table.GetUInt16(HeaderSize + 2), Left) + FindOffset(Table.GetUInt16(HeaderSize + 4), Right);
-    if (Value < Array || uint64(Value) + 2 > Table.Size)
+    if (Value < Array || uint64(Value) + 2 > Table.GetSize())
     {
         return false;
     }
@@ -257,28 +268,31 @@ void FFontKerning::LoadPositioning(const FFontSpan& Table)
     const FFontSpan FeatureList = Table.GetPart(Table.GetUInt16(6));
     LookupList = Table.GetPart(Table.GetUInt16(8));
 
-    const uint32 NumScripts  = ScriptList.GetUInt16(0);
-    const uint32 NumFeatures = FeatureList.GetUInt16(0);
-    for (uint32 ScriptIndex = 0; ScriptIndex < NumScripts; ++ScriptIndex)
+    const uint32 NumScripts  = GetCount(ScriptList, 0, 2, 6);
+    const uint32 NumFeatures = GetCount(FeatureList, 0, 2, 6);
+    uint32       NumSteps    = 0;
+    for (uint32 ScriptIndex = 0; ScriptIndex < NumScripts && NumSteps < MAX_LAYOUT_STEPS; ++ScriptIndex)
     {
         const uint64    Record = 2 + uint64(ScriptIndex) * 6;
         const FFontSpan Script = ScriptList.GetPart(ScriptList.GetUInt16(Record + 4));
 
         // The default language's features, or the first one's for a script that has only named ones
         const uint32 Default  = Script.GetUInt16(0);
-        const uint32 Language = Default != 0 ? Default : Script.GetUInt16(8);
+        const uint32 Language = Default != 0 ? Default : Script.GetUInt16(2) > 0 ? Script.GetUInt16(8) : 0;
         if (Language == 0)
         {
             continue;
         }
 
         const FFontSpan LanguageSystem = Script.GetPart(Language);
-        const uint32    NumIndices     = LanguageSystem.GetUInt16(4);
+        const uint32    NumIndices     = GetCount(LanguageSystem, 4, 6, 2);
 
         FScriptLookups Entry;
         Entry.Script = ScriptList.GetUInt32(Record);
-        for (uint32 Index = 0; Index < NumIndices; ++Index)
+        for (uint32 Index = 0; Index < NumIndices && NumSteps < MAX_LAYOUT_STEPS; ++Index)
         {
+            ++NumSteps;
+
             const uint32 FeatureIndex = LanguageSystem.GetUInt16(6 + uint64(Index) * 2);
             const uint64 Feature      = 2 + uint64(FeatureIndex) * 6;
             if (FeatureIndex >= NumFeatures || FeatureList.GetUInt32(Feature) != TagKern)
@@ -287,15 +301,26 @@ void FFontKerning::LoadPositioning(const FFontSpan& Table)
             }
 
             const FFontSpan FeatureTable = FeatureList.GetPart(FeatureList.GetUInt16(Feature + 4));
-            const uint32    NumLookups   = FeatureTable.GetUInt16(2);
-            for (uint32 Lookup = 0; Lookup < NumLookups; ++Lookup)
+            const uint32    NumLookups   = GetCount(FeatureTable, 2, 4, 2);
+            for (uint32 Lookup = 0; Lookup < NumLookups && NumSteps < MAX_LAYOUT_STEPS; ++Lookup)
             {
-                Entry.Lookups.AddUnique(FeatureTable.GetUInt16(4 + uint64(Lookup) * 2));
+                ++NumSteps;
+                Entry.Lookups.Add(FeatureTable.GetUInt16(4 + uint64(Lookup) * 2));
             }
         }
 
-        // They apply in the order the font lists them, not a feature
+        // They apply once each, in the order the font lists them, not a feature
         Entry.Lookups.Sort();
+        int32 NumKept = 0;
+        for (int32 Index = 0; Index < Entry.Lookups.Size(); ++Index)
+        {
+            if (NumKept == 0 || Entry.Lookups[NumKept - 1] != Entry.Lookups[Index])
+            {
+                Entry.Lookups[NumKept++] = Entry.Lookups[Index];
+            }
+        }
+
+        Entry.Lookups.Resize(NumKept);
         Scripts.Add(::Move(Entry));
     }
 }
@@ -311,7 +336,7 @@ void FFontKerning::LoadKernTable(const FFontSpan& Table)
         return;
     }
 
-    for (uint32 Index = 0; Index < NumTables && Offset + HeaderSize < Table.Size; ++Index)
+    for (uint32 Index = 0; Index < NumTables && Offset + HeaderSize < Table.GetSize(); ++Index)
     {
         FPairTable PairTable;
         PairTable.Data       = Table.GetPart(Offset);
@@ -383,7 +408,8 @@ int32 FFontKerning::Find(int32 LeftGlyph, int32 RightGlyph, uint32 Script) const
     const uint32 Left       = static_cast<uint32>(LeftGlyph);
     const uint32 Right      = static_cast<uint32>(RightGlyph);
     int32        Kerning    = 0;
-    const uint32 NumLookups = LookupList.GetUInt16(0);
+    const uint32 NumLookups = GetCount(LookupList, 0, 2, 2);
+    uint32       NumSteps   = 0;
     const FScriptLookups* ScriptLookups = FindLookups(Script);
     if (ScriptLookups && !ScriptLookups->Lookups.IsEmpty())
     {
@@ -396,15 +422,17 @@ int32 FFontKerning::Find(int32 LeftGlyph, int32 RightGlyph, uint32 Script) const
 
             const FFontSpan Lookup       = LookupList.GetPart(LookupList.GetUInt16(2 + uint64(LookupIndex) * 2));
             const uint16    Type         = Lookup.GetUInt16(0);
-            const uint32    NumSubtables = Lookup.GetUInt16(4);
+            const uint32    NumSubtables = GetCount(Lookup, 4, 6, 2);
             if (Type != LookupPairs && Type != LookupExtension)
             {
                 continue;
             }
 
             // The first subtable that has the pair is the only one of a lookup that applies to it
-            for (uint32 Index = 0; Index < NumSubtables; ++Index)
+            for (uint32 Index = 0; Index < NumSubtables && NumSteps < MAX_PAIR_STEPS; ++Index)
             {
+                ++NumSteps;
+
                 FFontSpan Subtable = Lookup.GetPart(Lookup.GetUInt16(6 + uint64(Index) * 2));
                 if (Type == LookupExtension)
                 {

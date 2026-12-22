@@ -590,7 +590,7 @@ static float LinearizeSRGB(float Value)
 
 // A DDS surface's RGBA floats as a level: floats for HDR, with sRGB colour made linear; bytes otherwise, as stored, signed values moved
 // from [-1, 1] to [0, 1] as unsigned normal maps hold them
-static void ConvertDDSColors(TArray64<float>&& Colors, int32 Width, int32 Height, bool bFloat, bool bSRGB, bool bSigned, FImageLevel& OutLevel)
+static bool ConvertDDSColors(TArray64<float>&& Colors, int32 Width, int32 Height, bool bFloat, bool bSRGB, bool bSigned, FImageLevel& OutLevel, FString& OutError)
 {
     OutLevel.Width  = Width;
     OutLevel.Height = Height;
@@ -602,14 +602,20 @@ static void ConvertDDSColors(TArray64<float>&& Colors, int32 Width, int32 Height
         }
 
         OutLevel.Colors = ::Move(Colors);
-        return;
+        return true;
     }
 
-    OutLevel.Pixels.Resize(Colors.Size());
+    if (!ImageMemory::Allocate(Width, Height, 4, OutLevel.Pixels, OutError))
+    {
+        return false;
+    }
+
     for (int64 Index = 0; Index < Colors.Size(); ++Index)
     {
         OutLevel.Pixels[Index] = ToByte(bSigned ? Colors[Index] * 0.5f + 0.5f : Colors[Index]);
     }
+
+    return true;
 }
 
 // RGBA bytes as a level: kept as they are, or floats made linear by the sRGB curve for HDR use, alpha linear already
@@ -941,36 +947,46 @@ static void ApplySourceSettings(FImageLevel& Level, bool bUnpremultiply, bool bS
 }
 
 // A DDS surface's colours as decoded and then put right: a swizzled layout undone, premultiplied alpha divided out
-static void DecodeDDSColors(const FDDSFile& File, int32 SurfaceIndex, TArray64<float>& OutColors)
+static bool DecodeDDSColors(const FDDSFile& File, int32 SurfaceIndex, TArray64<float>& OutColors, FString& OutError)
 {
-    DDS::DecodeSurface(File, SurfaceIndex, OutColors);
+    if (!DDS::DecodeSurface(File, SurfaceIndex, OutColors, OutError))
+    {
+        return false;
+    }
+
     UnswizzleColors(OutColors, GetDDSSwizzle(File));
     if (File.AlphaMode == EDDSAlphaMode::Premultiplied)
     {
         UnpremultiplyColors(OutColors, File.bSRGB, DDS::IsHDR(File));
     }
+
+    return true;
 }
 
-static void DecodeDDSLevel(const FDDSFile& File, int32 Layer, int32 Mip, bool bFloat, FImageLevel& OutLevel)
+static bool DecodeDDSLevel(const FDDSFile& File, int32 Layer, int32 Mip, bool bFloat, FImageLevel& OutLevel, FString& OutError)
 {
     const int32        SurfaceIndex = DDS::GetSurfaceIndex(File, Layer, Mip);
     const FDDSSurface& Surface      = File.Surfaces[SurfaceIndex];
     TArray64<float>    Colors;
-    DecodeDDSColors(File, SurfaceIndex, Colors);
-    ConvertDDSColors(::Move(Colors), Surface.Width, Surface.Height, bFloat, File.bSRGB, DDS::IsSigned(File), OutLevel);
+    return DecodeDDSColors(File, SurfaceIndex, Colors, OutError) &&
+        ConvertDDSColors(::Move(Colors), Surface.Width, Surface.Height, bFloat, File.bSRGB, DDS::IsSigned(File), OutLevel, OutError);
 }
 
 // A DDS cube map, the Cube one of an array, its faces +X, -X, +Y, -Y, +Z, -Z as Direct3D samples them, as the engine's latitude-longitude
 // panorama, four faces across and two down. Each panorama pixel's direction, as the environment bake reads it (u = atan2(x, z) / 2pi,
 // v = acos(y) / pi), picks its face and place by the cube map face selection Direct3D and OpenGL share, in the engine's own space, which the
 // faces are made for
-static void UnwrapDDSCube(const FDDSFile& File, int32 Cube, FImageLevel& OutPanorama)
+static bool UnwrapDDSCube(const FDDSFile& File, int32 Cube, FImageLevel& OutPanorama, FString& OutError)
 {
     const int32 FaceSize = File.Width;
     TArray64<float> Faces[6];
     for (int32 Face = 0; Face < 6; ++Face)
     {
-        DecodeDDSColors(File, DDS::GetSurfaceIndex(File, Cube * 6 + Face, 0), Faces[Face]);
+        if (!DecodeDDSColors(File, DDS::GetSurfaceIndex(File, Cube * 6 + Face, 0), Faces[Face], OutError))
+        {
+            return false;
+        }
+
         for (int64 Index = 0; File.bSRGB && Index < Faces[Face].Size(); ++Index)
         {
             Faces[Face][Index] = (Index % 4) == 3 ? Faces[Face][Index] : LinearizeSRGB(Faces[Face][Index]);
@@ -979,7 +995,10 @@ static void UnwrapDDSCube(const FDDSFile& File, int32 Cube, FImageLevel& OutPano
 
     OutPanorama.Width  = FaceSize * 4;
     OutPanorama.Height = FaceSize * 2;
-    OutPanorama.Colors.Resize(int64(OutPanorama.Width) * OutPanorama.Height * 4);
+    if (!ImageMemory::Allocate(OutPanorama.Width, OutPanorama.Height, 4, OutPanorama.Colors, OutError))
+    {
+        return false;
+    }
 
     for (int32 Row = 0; Row < OutPanorama.Height; ++Row)
     {
@@ -1041,6 +1060,8 @@ static void UnwrapDDSCube(const FDDSFile& File, int32 Cube, FImageLevel& OutPano
             }
         }
     }
+
+    return true;
 }
 
 // A two-channel normal map's z, which it doesn't store and which decodes as 0, rebuilt from x and y as a unit normal's, so its mips renormalise
@@ -2338,13 +2359,8 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     // A DDS's blocks are kept, with its own mips, when the usage takes its format, it has the whole chain and the first mip kept is whole
     // blocks; otherwise it's decoded and built like any image
     const ETextureFormat DDSBlockFormat = bDDS && !Job.bPanorama ? GetDDSBlockFormat(DDSFile.Format) : ETextureFormat::Unknown;
-    int32 NumChainMips = 1;
-    for (int32 Size = Math::Max(DDSFile.Width, DDSFile.Height); Size > 1; Size >>= 1)
-    {
-        ++NumChainMips;
-    }
-
-    const bool bWholeChain = bDDS && DDSFile.NumMips == NumChainMips;
+    const int32           NumChainMips   = bDDS ? static_cast<int32>(Math::MaxMipLevelsFromExtent(static_cast<uint32>(DDSFile.Width), static_cast<uint32>(DDSFile.Height), 1)) : 1;
+    const bool            bWholeChain    = bDDS && DDSFile.NumMips == NumChainMips;
     const FChannelSwizzle DDSSwizzle     = bDDS ? GetDDSSwizzle(DDSFile) : FChannelSwizzle();
     const bool            bDDSBC3        = bDDS && (DDSFile.Format == 77 || DDSFile.Format == 78);
     const bool            bPremultiplied = bDDS && DDSFile.AlphaMode == EDDSAlphaMode::Premultiplied;
@@ -2375,14 +2391,14 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     {
         if (Job.bPanorama && DDSFile.bCube)
         {
-            UnwrapDDSCube(DDSFile, DDSLayer, Levels.Emplace());
+            bDecoded = UnwrapDDSCube(DDSFile, DDSLayer, Levels.Emplace(), Job.Error);
         }
         else
         {
             const int32 NumMips = Settings.bGenerateMips && Settings.bUseSourceMips && bWholeChain ? DDSFile.NumMips : 1;
-            for (int32 Mip = 0; Mip < NumMips; ++Mip)
+            for (int32 Mip = 0; bDecoded && Mip < NumMips; ++Mip)
             {
-                DecodeDDSLevel(DDSFile, DDSLayer, Mip, bFloat, Levels.Emplace());
+                bDecoded = DecodeDDSLevel(DDSFile, DDSLayer, Mip, bFloat, Levels.Emplace(), Job.Error);
             }
         }
     }
@@ -2719,7 +2735,12 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     // Blocks kept are measured at the thumbnail's level, the one they're decoded at
     if (bKeepBlocks)
     {
-        DecodeDDSLevel(DDSFile, 0, ThumbnailLevel, bFloat, Levels[ThumbnailLevel]);
+        if (!DecodeDDSLevel(DDSFile, 0, ThumbnailLevel, bFloat, Levels[ThumbnailLevel], Job.Error))
+        {
+            Job.Error = FString::Printf(TEXT("'%s' couldn't be decoded: %s"), *Job.SourcePath, *Job.Error);
+            return false;
+        }
+
         if (Job.AlphaChannel >= 0 && Job.AlphaChannel < 4)
         {
             Job.PartialAlpha = GetPartialShare(Levels[ThumbnailLevel], Job.AlphaChannel, &Job.ClearAlpha);

@@ -32,7 +32,7 @@ struct FFontContour
     int32 NumSegments  = 0;
 };
 
-/** @brief A glyph's contours in font units, up being positive, filled where they wind around a point other than zero times */
+// A glyph's contours in font units, up being positive, filled where they wind around a point other than zero times
 struct FFontOutline
 {
     TArray<FFontContour> Contours;
@@ -47,7 +47,7 @@ struct FFontVerticalMetrics
     int32 LineGap = 0;
 };
 
-/** @brief The names a font has for itself, as its name table numbers them */
+// The names a font has for itself, as its name table numbers them
 enum class EFontName : uint16
 {
     Copyright            = 0,
@@ -137,6 +137,7 @@ public:
 private:
     struct FTables;
 
+    void Reset();
     bool LoadTables(const uint8* InData, uint64 InSize, int32 FaceIndex, FString& OutError);
 
     // Where the tables read as they're needed are, and what was made of the others

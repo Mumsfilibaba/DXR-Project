@@ -134,7 +134,7 @@ static uint32 GetLegacyFormat(const FDDSMasks& Layout)
                 return 56; // DXGI_FORMAT_R16_UNORM
             }
 
-            if (Layout.BitCount == 16 && Masks[0] == 0xFF && (Masks[1] == 0xFF00 || Masks[3] == 0xFF00))
+            if (Layout.BitCount == 16 && Matches(0xFF, 0, 0, 0xFF00))
             {
                 return 49; // DXGI_FORMAT_R8G8_UNORM, luminance and alpha
             }

@@ -284,7 +284,7 @@ bool FFontFace::FTables::ReadSimplePoints(const FFontSpan& Data, int32 NumContou
     const int32  NumPoints    = Data.GetUInt16(10 + ContoursSize - 2) + 1;
     const int32  FirstPoint   = OutPoints.Size();
     uint64       Offset       = 10 + ContoursSize + 2 + Data.GetUInt16(10 + ContoursSize);
-    if (Offset > Data.Size || FirstPoint + NumPoints > MaxGlyphPoints)
+    if (Offset > Data.GetSize() || FirstPoint + NumPoints > MaxGlyphPoints)
     {
         return false;
     }
@@ -351,7 +351,7 @@ bool FFontFace::FTables::ReadSimplePoints(const FFontSpan& Data, int32 NumContou
         Points[Point].Position.Y = static_cast<float>(Y);
     }
 
-    if (Offset > Data.Size)
+    if (Offset > Data.GetSize())
     {
         OutPoints.Resize(FirstPoint);
         return false;
@@ -369,7 +369,7 @@ bool FFontFace::FTables::ReadPoints(int32 Glyph, int32 Depth, int32& InOutNumCom
 
     // A glyph without any bytes has no outline
     const FFontSpan Data = GetGlyphData(Glyph);
-    if (Data.Size == 0)
+    if (Data.GetSize() == 0)
     {
         return true;
     }
@@ -386,7 +386,7 @@ bool FFontFace::FTables::ReadPoints(int32 Glyph, int32 Depth, int32& InOutNumCom
     uint16      Flags      = 0;
     do
     {
-        if (Depth >= MaxComponentDepth || ++InOutNumComponents > MaxComponents || Offset + 6 > Data.Size)
+        if (Depth >= MaxComponentDepth || ++InOutNumComponents > MaxComponents || Offset + 6 > Data.GetSize())
         {
             return false;
         }
@@ -484,7 +484,7 @@ bool FFontFace::IsFont(const uint8* Data, uint64 Size)
 
 int32 FFontFace::GetNumFaces(const uint8* Data, uint64 Size)
 {
-    const FFontSpan File{ Data, Data ? Size : 0 };
+    const FFontSpan File(Data, Data ? Size : 0);
     const uint32    Tag = File.GetUInt32(0);
     if (Size < DirectorySize)
     {
@@ -529,21 +529,33 @@ FFontFace::~FFontFace() = default;
 
 bool FFontFace::Load(const uint8* InData, uint64 InSize, int32 FaceIndex, FString& OutError)
 {
-    CapHeight = 0;
-    XHeight   = 0;
-    Tables    = MakeUniquePtr<FTables>();
+    Reset();
+    Tables = MakeUniquePtr<FTables>();
     if (!LoadTables(InData, InSize, FaceIndex, OutError))
     {
-        Tables.Reset();
+        Reset();
         return false;
     }
 
     return true;
 }
 
+void FFontFace::Reset()
+{
+    Tables.Reset();
+    VerticalMetrics    = FFontVerticalMetrics();
+    TypographicMetrics = FFontVerticalMetrics();
+    NumGlyphs          = 0;
+    UnitsPerEm         = 0;
+    CapHeight          = 0;
+    XHeight            = 0;
+    Weight             = RegularWeight;
+    bItalic            = false;
+}
+
 bool FFontFace::LoadTables(const uint8* InData, uint64 InSize, int32 FaceIndex, FString& OutError)
 {
-    const FFontSpan File{ InData, InData ? InSize : 0 };
+    const FFontSpan File(InData, InData ? InSize : 0);
     const uint32    FileTag = File.GetUInt32(0);
     if (FileTag == TagWOFF || FileTag == TagWOFF2)
     {
@@ -586,7 +598,7 @@ bool FFontFace::LoadTables(const uint8* InData, uint64 InSize, int32 FaceIndex, 
     const FFontSpan Hhea = FindTable("hhea");
     const FFontSpan Maxp = FindTable("maxp");
     Tables->HorizontalMetrics = FindTable("hmtx");
-    if (Head.Size < HeadTableSize || Hhea.Size < HheaTableSize || Maxp.Size < 6 || Tables->HorizontalMetrics.Size < 4)
+    if (Head.GetSize() < HeadTableSize || Hhea.GetSize() < HheaTableSize || Maxp.GetSize() < 6 || Tables->HorizontalMetrics.GetSize() < 4)
     {
         OutError = FString(TEXT("it lacks a whole head, hhea, maxp or hmtx table, which every font has"));
         return false;
@@ -611,7 +623,7 @@ bool FFontFace::LoadTables(const uint8* InData, uint64 InSize, int32 FaceIndex, 
     VerticalMetrics.LineGap = Hhea.GetInt16(8);
     TypographicMetrics      = VerticalMetrics;
 
-    if (const FFontSpan OS2 = FindTable("OS/2"); OS2.Size >= 78)
+    if (const FFontSpan OS2 = FindTable("OS/2"); OS2.GetSize() >= 78)
     {
         Weight  = OS2.GetUInt16(4) != 0 ? OS2.GetUInt16(4) : Weight;
         bItalic = bItalic || (OS2.GetUInt16(62) & 1) != 0;
@@ -673,22 +685,22 @@ bool FFontFace::LoadTables(const uint8* InData, uint64 InSize, int32 FaceIndex, 
     Tables->Names     = FindTable("name");
     Tables->Glyphs    = FindTable("glyf");
     Tables->Locations = FindTable("loca");
-    if (Tables->Glyphs.Size > 0 && Tables->Locations.Size > 0)
+    if (Tables->Glyphs.GetSize() > 0 && Tables->Locations.GetSize() > 0)
     {
         Tables->bLongLocations = Head.GetInt16(50) != 0;
     }
     else
     {
         const FFontSpan CFF2 = FindTable("CFF2");
-        const FFontSpan CFF  = CFF2.Size > 0 ? CFF2 : FindTable("CFF ");
-        if (CFF.Size == 0)
+        const FFontSpan CFF  = CFF2.GetSize() > 0 ? CFF2 : FindTable("CFF ");
+        if (CFF.GetSize() == 0)
         {
             OutError = FString(TEXT("it has no outlines, neither glyf and loca tables nor a CFF or CFF2 one"));
             return false;
         }
 
         Tables->bCFF = true;
-        if (!Tables->CFF.Load(CFF, CFF2.Size > 0, UnitsPerEm, OutError))
+        if (!Tables->CFF.Load(CFF, CFF2.GetSize() > 0, UnitsPerEm, OutError))
         {
             return false;
         }
@@ -745,7 +757,7 @@ int32 FFontFace::FindGlyph(int32 Codepoint, int32 VariationSelector) const
     const uint32     Code         = static_cast<uint32>(Codepoint);
     const uint32     NumSelectors = Map.GetUInt32(6);
     uint32           Low          = 0;
-    uint32           High         = static_cast<uint32>(Math::Min<uint64>(NumSelectors, Map.Size / 11));
+    uint32           High         = static_cast<uint32>(Math::Min<uint64>(NumSelectors, Map.GetSize() / 11));
     while (Low < High)
     {
         const uint32 Middle   = Low + (High - Low) / 2;
@@ -766,7 +778,7 @@ int32 FFontFace::FindGlyph(int32 Codepoint, int32 VariationSelector) const
         const uint32    MappingsAt = Map.GetUInt32(Record + 7);
         const FFontSpan Mappings   = Map.GetPart(MappingsAt);
         uint32          First      = 0;
-        uint32          Last       = MappingsAt != 0 ? static_cast<uint32>(Math::Min<uint64>(Mappings.GetUInt32(0), Mappings.Size / 5)) : 0;
+        uint32          Last       = MappingsAt != 0 ? static_cast<uint32>(Math::Min<uint64>(Mappings.GetUInt32(0), Mappings.GetSize() / 5)) : 0;
         while (First < Last)
         {
             const uint32 Mapping = First + (Last - First) / 2;
@@ -975,7 +987,7 @@ FString FFontFace::GetName(EFontName Name) const
 
     if (Names.GetUInt16(Found) == PlatformMacintosh)
     {
-        for (uint64 Index = 0; Index < Text.Size; ++Index)
+        for (uint64 Index = 0; Index < Text.GetSize(); ++Index)
         {
             const uint8 Byte = Text.GetUInt8(Index);
             AddCodepoint(Byte < 128 ? Byte : MacRomanCodepoints[Byte - 128]);
@@ -985,7 +997,7 @@ FString FFontFace::GetName(EFontName Name) const
     }
 
     TArray<char16_t> Units;
-    for (uint64 Offset = 0; Offset + 2 <= Text.Size; Offset += 2)
+    for (uint64 Offset = 0; Offset + 2 <= Text.GetSize(); Offset += 2)
     {
         Units.Add(static_cast<char16_t>(Text.GetUInt16(Offset)));
     }

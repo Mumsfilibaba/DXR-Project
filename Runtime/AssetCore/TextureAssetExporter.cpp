@@ -55,7 +55,7 @@ uint8 TextureExport::ToByte(float Value)
     return Value > 0.0f ? static_cast<uint8>(Math::Min(Value, 1.0f) * 255.0f + 0.5f) : uint8(0);
 }
 
-void TextureExport::DecodeRows(ETextureFormat Format, int32 Width, int32 Height, TArray64<uint8>& Data, int64 Offset, TFunction<void(int32 Y, const float* Row)> VisitRow)
+bool TextureExport::DecodeRows(ETextureFormat Format, int32 Width, int32 Height, TArray64<uint8>& Data, int64 Offset, TFunction<void(int32 Y, const float* Row)> VisitRow, FString& OutError)
 {
     // The file's surface is moved down the image, a few rows at a time
     FDDSFile File;
@@ -68,18 +68,20 @@ void TextureExport::DecodeRows(ETextureFormat Format, int32 Width, int32 Height,
     Surface.SlicePitch = TextureAssets::GetMipSize(Format, Width, Height);
 
     TArray64<float> Colors;
-    for (int32 FirstRow = 0; FirstRow < Height; FirstRow += DecodedRows)
+    bool            bDecoded = true;
+    for (int32 FirstRow = 0; bDecoded && FirstRow < Height; FirstRow += DecodedRows)
     {
         Surface.Offset = Offset + Surface.RowPitch * (TextureAssets::IsBlockCompressed(Format) ? FirstRow / TextureAssets::BlockSize : FirstRow);
         Surface.Height = Math::Min(DecodedRows, Height - FirstRow);
-        DDS::DecodeSurface(File, 0, Colors);
-        for (int32 Row = 0; Row < Surface.Height; ++Row)
+        bDecoded       = DDS::DecodeSurface(File, 0, Colors, OutError);
+        for (int32 Row = 0; bDecoded && Row < Surface.Height; ++Row)
         {
             VisitRow(FirstRow + Row, Colors.Data() + static_cast<int64>(Row) * Width * 4);
         }
     }
 
     Data = ::Move(File.Data);
+    return bDecoded;
 }
 
 float TextureExport::GetNormalBlue(float Red, float Green)
@@ -120,7 +122,7 @@ static bool WriteClippedPNG(FAssetExportContext& Context, const FString& File, E
 
     uint16* Samples    = reinterpret_cast<uint16*>(Pixels.Data());
     int64   NumClipped = 0;
-    TextureExport::DecodeRows(Format, Width, Height, Data, Offset, [&](int32 Y, const float* Row)
+    const bool bDecoded = TextureExport::DecodeRows(Format, Width, Height, Data, Offset, [&](int32 Y, const float* Row)
     {
         uint16* RowSamples = Samples + static_cast<int64>(Y) * Width * 3;
         for (int32 X = 0; X < Width; ++X)
@@ -135,7 +137,12 @@ static bool WriteClippedPNG(FAssetExportContext& Context, const FString& File, E
 
             NumClipped += bClipped ? 1 : 0;
         }
-    });
+    }, OutError);
+
+    if (!bDecoded)
+    {
+        return false;
+    }
 
     if (NumClipped > 0)
     {
@@ -224,7 +231,7 @@ bool FTextureAssetExporter::ExportTexture(FAssetExportContext& Context, bool bPN
     const int32     NumChannels = bGrey ? 1 : bTwoChannel ? 3 : 4;
     TArray64<uint8> Pixels;
     Pixels.Resize(static_cast<int64>(Mip.Width) * Mip.Height * NumChannels);
-    TextureExport::DecodeRows(Texture.Format, Mip.Width, Mip.Height, Mip.Data, 0, [&](int32 Y, const float* Row)
+    const bool bDecoded = TextureExport::DecodeRows(Texture.Format, Mip.Width, Mip.Height, Mip.Data, 0, [&](int32 Y, const float* Row)
     {
         uint8* RowPixels = Pixels.Data() + static_cast<int64>(Y) * Mip.Width * NumChannels;
         for (int32 X = 0; X < Mip.Width; ++X)
@@ -235,7 +242,12 @@ bool FTextureAssetExporter::ExportTexture(FAssetExportContext& Context, bool bPN
                 RowPixels[X * NumChannels + Channel] = TextureExport::ToByte(bBlue ? TextureExport::GetNormalBlue(Row[X * 4], Row[X * 4 + 1]) : Row[X * 4 + Channel]);
             }
         }
-    });
+    }, OutError);
+
+    if (!bDecoded)
+    {
+        return false;
+    }
 
     const bool         bAlpha = NumChannels == 4 && !TextureExport::DropOpaqueAlpha(Pixels);
     const EImageFormat Format = bGrey ? EImageFormat::R8 : bAlpha ? EImageFormat::R8G8B8A8 : EImageFormat::R8G8B8;
