@@ -18,9 +18,14 @@ static void InitCRunTime()
 
 static void WaitForKeyWhenConsoleIsOurs()
 {
-    // A program started hidden has a console of its own too, but no window anyone could press a key in
+    // A program started hidden has a console of its own too, but no window anyone could press a key in, or one that isn't shown
+    STARTUPINFOW StartupInfo = {};
+    StartupInfo.cb = sizeof(StartupInfo);
+    ::GetStartupInfoW(&StartupInfo);
+    const bool bIsHidden = (StartupInfo.dwFlags & STARTF_USESHOWWINDOW) && (StartupInfo.wShowWindow == SW_HIDE);
+
     DWORD ConsoleProcessId = 0;
-    if (::GetConsoleProcessList(&ConsoleProcessId, 1) != 1 || !::GetConsoleWindow())
+    if (::GetConsoleProcessList(&ConsoleProcessId, 1) != 1 || !::GetConsoleWindow() || bIsHidden)
     {
         return;
     }

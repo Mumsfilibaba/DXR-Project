@@ -14,6 +14,15 @@ static constexpr int64 FILETIME_UNIX_EPOCH       = 116444736000000000;
 // CreateDirectoryW's limit, MAX_PATH less room for an 8.3 file name, from which a path takes its long form
 static constexpr int32 MaxShortPathLength = MAX_PATH - 12;
 
+// How often and how long apart a move is tried again while another program has the file open
+static constexpr int32 MAX_MOVE_RETRIES     = 25;
+static constexpr DWORD MOVE_RETRY_WAIT_TIME = 20;
+
+static bool IsWin32Separator(WIDECHAR Char)
+{
+    return Char == L'\\' || Char == L'/';
+}
+
 static int64 FileTimeToUnixTime(const FILETIME& InFileTime)
 {
     ULARGE_INTEGER Ticks;
@@ -195,13 +204,20 @@ void FWindowsFileHandle::UpdateFileSize()
 FWideString FWindowsPlatformFile::MakeWin32Path(const CHAR_T* Path)
 {
     const FWideString Wide = StringCast<WIDECHAR>(Path).ToString();
-    if (Wide.Length() < MaxShortPathLength || Wide.StartsWith(L"\\\\?\\"))
+    const bool bShareOrDevice = Wide.Length() >= 2 && IsWin32Separator(Wide[0]) && IsWin32Separator(Wide[1]);
+    const bool bAbsolute      = bShareOrDevice || (Wide.Length() >= 3 && Wide[1] == L':' && IsWin32Separator(Wide[2]));
+    if ((bAbsolute && Wide.Length() < MaxShortPathLength) || Wide.StartsWith(L"\\\\?\\"))
     {
         return Wide;
     }
 
     // GetFullPathNameW takes a path of any length, and makes it absolute, turns its separators and resolves its . and ..
     const DWORD Size = ::GetFullPathNameW(*Wide, 0, nullptr, nullptr);
+    if (Wide.Length() < MaxShortPathLength && Size <= static_cast<DWORD>(MaxShortPathLength))
+    {
+        return Wide;
+    }
+
     TArray<WIDECHAR> Buffer;
     Buffer.Resize(static_cast<int32>(Size) + 1);
     const DWORD Length = Size ? ::GetFullPathNameW(*Wide, static_cast<DWORD>(Buffer.Size()), Buffer.Data(), nullptr) : 0;
@@ -210,11 +226,43 @@ FWideString FWindowsPlatformFile::MakeWin32Path(const CHAR_T* Path)
         return Wide;
     }
 
+    // Already of that form, or a device's
+    if (Length > 4 && Buffer[0] == L'\\' && Buffer[1] == L'\\' && (Buffer[2] == L'?' || Buffer[2] == L'.') && Buffer[3] == L'\\')
+    {
+        return FWideString(Buffer.Data(), static_cast<int32>(Length));
+    }
+
     // A share's \\server\name is \\?\UNC\server\name
     const bool  bShare = (Length > 2) && (Buffer[0] == L'\\') && (Buffer[1] == L'\\');
     FWideString Result(bShare ? L"\\\\?\\UNC\\" : L"\\\\?\\");
     Result.Append(Buffer.Data() + (bShare ? 2 : 0), static_cast<int32>(Length) - (bShare ? 2 : 0));
     return Result;
+}
+
+bool FWindowsPlatformFile::MoveFile(const CHAR_T* FromFilename, const CHAR_T* ToFilename)
+{
+    const FWideString From = MakeWin32Path(FromFilename);
+    const FWideString To   = MakeWin32Path(ToFilename);
+    for (int32 Retry = 0;; ++Retry)
+    {
+        // MOVEFILE_REPLACE_EXISTING is what makes this usable when swapping a file.
+        if (::MoveFileExW(*From, *To, MOVEFILE_REPLACE_EXISTING))
+        {
+            return true;
+        }
+
+        // A virus scan or an indexer opens a file just written for a moment, while a directory or a read-only file stays in the way
+        const DWORD Error      = ::GetLastError();
+        const DWORD Attributes = ::GetFileAttributesW(*To);
+        const bool  bInTheWay  = (Attributes != INVALID_FILE_ATTRIBUTES) && ((Attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY)) != 0);
+        if ((Error != ERROR_ACCESS_DENIED && Error != ERROR_SHARING_VIOLATION) || bInTheWay || Retry == MAX_MOVE_RETRIES)
+        {
+            ::SetLastError(Error);
+            return false;
+        }
+
+        ::Sleep(MOVE_RETRY_WAIT_TIME);
+    }
 }
 
 IPlatformFile* FWindowsPlatformFile::OpenForRead(const FString& Filename)

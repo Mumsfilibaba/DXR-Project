@@ -53,6 +53,34 @@ bool Base64_Test()
     {
         TEST_EXPECT(DecodesTo({ "Z", "m9", "", "vYm", "Fy" }, { 'f', 'o', 'o', 'b', 'a', 'r' }));
         TEST_EXPECT(DecodesTo({ "Zm9v\r\n  Ym\tFy\n" }, { 'f', 'o', 'o', 'b', 'a', 'r' }));
+
+        // Many pieces of a length that isn't a whole number of bytes: room that's grown stays, and grows seldom
+        TArray<uint8>   Text;
+        FBase64Decoder  Decoder;
+        TArray64<uint8> Bytes;
+        int32           NumGrown   = 0;
+        bool            bNeverLess = true;
+        for (int32 Piece = 0; Piece < 4000; ++Piece)
+        {
+            Text.Clear();
+            for (int32 Index = 0; Index < 77; ++Index)
+            {
+                Text.Add(static_cast<uint8>("Zm9vYmFy"[(Piece * 77 + Index) % 8]));
+            }
+
+            const int64 Capacity = Bytes.Capacity();
+            Decoder.Decode(Text.Data(), Text.Size(), Bytes);
+            NumGrown  += Bytes.Capacity() != Capacity ? 1 : 0;
+            bNeverLess = bNeverLess && Bytes.Capacity() >= Capacity;
+        }
+
+        bool bSame = Bytes.Size() == int64(4000) * 77 * 6 / 8;
+        for (int64 Index = 0; Index < Bytes.Size(); ++Index)
+        {
+            bSame = bSame && Bytes[Index] == static_cast<uint8>("foobar"[Index % 6]);
+        }
+
+        TEST_EXPECT(bSame && bNeverLess && NumGrown < 40);
     }
 
     TEST_END();

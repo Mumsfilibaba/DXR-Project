@@ -1,9 +1,6 @@
 #include "Core/Filesystem/FileBlockReader.h"
+#include "Core/Filesystem/File.h"
 #include "Core/Math/Math.h"
-#include "Core/Templates/NumericLimits.h"
-
-// The most one platform read asks for, which an int32 result can report
-static constexpr uint64 MaxReadSize = 1ull << 30;
 
 FFileBlockReader::FFileBlockReader()
     : File()
@@ -44,42 +41,18 @@ bool FFileBlockReader::Read(uint64 Offset, void* Destination, uint64 Count)
         return false;
     }
 
-    if (Count == 0)
-    {
-        return true;
-    }
-
-    if (!File->SeekFromStart(static_cast<int64>(Offset)))
-    {
-        return false;
-    }
-
-    uint8* Bytes = static_cast<uint8*>(Destination);
-    while (Count > 0)
-    {
-        const uint32 Piece = static_cast<uint32>(Math::Min(Count, MaxReadSize));
-        const int32  Done  = File->Read(Bytes, Piece);
-        if (Done <= 0)
-        {
-            return false;
-        }
-
-        Bytes += Done;
-        Count -= static_cast<uint64>(Done);
-    }
-
-    return true;
+    return Count == 0 || (File->SeekFromStart(static_cast<int64>(Offset)) && ::File::ReadBytes(File.Get(), Destination, Count));
 }
 
 bool FFileBlockReader::Read(uint64 Offset, uint64 Count, TArray64<uint8>& OutBytes)
 {
+    // Checked before there's memory for it, as a damaged file may say anything
     OutBytes.Clear();
-    if (Count > static_cast<uint64>(TNumericLimits<int32>::Max()))
+    if (Offset > Size || Count > Size - Offset || !OutBytes.TryResizeUninitialized(static_cast<int64>(Count)))
     {
         return false;
     }
 
-    OutBytes.Resize(static_cast<int64>(Count));
     if (!Read(Offset, OutBytes.Data(), Count))
     {
         OutBytes.Clear();

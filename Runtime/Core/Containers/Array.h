@@ -176,6 +176,13 @@ public:
      */
     void Reset(SizeType NewSize, const ElementType& Element)
     {
+        // An element of this array itself is copied before it's destroyed
+        if (IsInAllocation(::AddressOf(Element)))
+        {
+            Reset(TArray(NewSize, Element));
+            return;
+        }
+
         ::DestroyObjects<ElementType>(Allocator.GetAllocation(), ArraySize);
         if (NewSize)
         {
@@ -194,17 +201,25 @@ public:
      */
     void Reset(const ElementType* Elements, SizeType NumElements)
     {
-        if (Elements != Allocator.GetAllocation())
+        // Elements of this array itself are copied before they're destroyed
+        if (IsInAllocation(Elements))
         {
-            ::DestroyObjects<ElementType>(Allocator.GetAllocation(), ArraySize);
-            if (NumElements)
+            if (Elements != Allocator.GetAllocation() || NumElements != ArraySize)
             {
-                InitializeByCopy(Elements, NumElements, 0);
+                Reset(TArray(Elements, NumElements));
             }
-            else
-            {
-                ArraySize = 0;
-            }
+
+            return;
+        }
+
+        ::DestroyObjects<ElementType>(Allocator.GetAllocation(), ArraySize);
+        if (NumElements)
+        {
+            InitializeByCopy(Elements, NumElements, 0);
+        }
+        else
+        {
+            ArraySize = 0;
         }
     }
 
@@ -762,23 +777,26 @@ public:
      */
     bool Remove(const ElementType& Element)
     {
-        bool bRemoved = false;
-        
-        ElementType* Array = Allocator.GetAllocation();
-        for (SizeType Index = 0; Index < ArraySize;)
+        // An element of this array itself moves as those before it are removed, and goes last
+        ElementType*   Array   = Allocator.GetAllocation();
+        const bool     bIsOwn  = IsInAllocation(::AddressOf(Element));
+        SizeType       Own     = bIsOwn ? static_cast<SizeType>(::AddressOf(Element) - Array) : 0;
+        const SizeType OldSize = ArraySize;
+        for (SizeType Index = ArraySize - 1; Index >= 0; --Index)
         {
-            if (Element == Array[Index])
+            if ((!bIsOwn || Index != Own) && (bIsOwn ? Array[Own] : Element) == Array[Index])
             {
                 RemoveAt(Index);
-                bRemoved = true;
-            }
-            else
-            {
-                ++Index;
+                Own -= Index < Own ? 1 : 0;
             }
         }
 
-        return bRemoved;
+        if (bIsOwn && Array[Own] == Array[Own])
+        {
+            RemoveAt(Own);
+        }
+
+        return ArraySize != OldSize;
     }
 
     /**

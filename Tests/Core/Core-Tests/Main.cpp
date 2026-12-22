@@ -23,6 +23,7 @@
 #include "BinaryReaderTests.h"
 #include "FileBlockReaderTests.h"
 #include "Base64Tests.h"
+#include "DoubleMatrixTests.h"
 #include "CompressionTests.h"
 #include "SubdivisionTests.h"
 #include "NURBSTests.h"
@@ -83,6 +84,7 @@ static int32 RunCoreTests()
     RUN_TEST(TEXT("BinaryReader"), BinaryReader_Test());
     RUN_TEST(TEXT("FileBlockReader"), FileBlockReader_Test());
     RUN_TEST(TEXT("Base64"), Base64_Test());
+    RUN_TEST(TEXT("DoubleMatrix"), DoubleMatrix_Test());
     RUN_TEST(TEXT("Compression"), Compression_Test());
     RUN_TEST(TEXT("Subdivision"), Subdivision_Test());
     RUN_TEST(TEXT("NURBS"), NURBS_Test());

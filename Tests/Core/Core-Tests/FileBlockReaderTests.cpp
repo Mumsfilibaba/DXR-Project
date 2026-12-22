@@ -162,8 +162,23 @@ bool FileBlockReader_Test()
         TEST_EXPECT(!Reader.Read(6 * GigaByte + 1, 0, Bytes));
         TEST_EXPECT(!Reader.Read(~0ull, 2, Bytes));
 
+        // Refused before there's room made for it
+        TArray64<uint8> Empty;
+        TEST_EXPECT(!Reader.Read(5 * GigaByte, 2 * GigaByte - 1, Empty) && Empty.Capacity() == 0);
+
         FFileBlockReader Closed;
         TEST_EXPECT(!Closed.IsOpen() && !Closed.Read(0, 1, Bytes) && !Closed.Open(TEXT("FileBlockReaderTests.Missing/none.bin")));
+    }
+
+    TEST_SECTION(TEXT("The rest of a file, or some of it, is read whole however little the platform reads at once"));
+    {
+        FPatternFile    Pattern;
+        TArray64<uint8> Bytes;
+        TEST_EXPECT(Pattern.SeekFromStart(int64(6 * GigaByte) - 10000) && File::ReadFile(&Pattern, Bytes) && Bytes.Size() == 10000 && MatchesPattern(Bytes, 6 * GigaByte - 10000));
+
+        Bytes.Resize(9000);
+        TEST_EXPECT(Pattern.SeekFromStart(77) && File::ReadBytes(&Pattern, Bytes.Data(), 9000) && MatchesPattern(Bytes, 77) && Pattern.Tell() == 9077);
+        TEST_EXPECT(Pattern.SeekFromEnd(-8999) && !File::ReadBytes(&Pattern, Bytes.Data(), 9000) && File::ReadBytes(&Pattern, nullptr, 0));
     }
 
 #if PLATFORM_WINDOWS

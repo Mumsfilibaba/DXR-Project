@@ -8,46 +8,9 @@
 #include "Core/Templates/CString.h"
 #include "Core/Templates/NumericLimits.h"
 
-// IPlatformFile reads and writes at most an int32 of bytes at a time
-static constexpr uint64 MaxFileTransferSize = 1024ull * 1024ull * 1024ull;
-
 static uint64 AlignChunkOffset(uint64 Offset)
 {
     return (Offset + FAssetFile::ChunkAlignment - 1) & ~static_cast<uint64>(FAssetFile::ChunkAlignment - 1);
-}
-
-static bool ReadBytes(IPlatformFile* File, uint8* Destination, uint64 Size)
-{
-    while (Size > 0)
-    {
-        const uint32 BytesToRead = static_cast<uint32>(Size < MaxFileTransferSize ? Size : MaxFileTransferSize);
-        if (File->Read(Destination, BytesToRead) != static_cast<int32>(BytesToRead))
-        {
-            return false;
-        }
-
-        Destination += BytesToRead;
-        Size        -= BytesToRead;
-    }
-
-    return true;
-}
-
-static bool WriteBytes(IPlatformFile* File, const uint8* Source, uint64 Size)
-{
-    while (Size > 0)
-    {
-        const uint32 BytesToWrite = static_cast<uint32>(Size < MaxFileTransferSize ? Size : MaxFileTransferSize);
-        if (File->Write(Source, BytesToWrite) != static_cast<int32>(BytesToWrite))
-        {
-            return false;
-        }
-
-        Source += BytesToWrite;
-        Size   -= BytesToWrite;
-    }
-
-    return true;
 }
 
 static uint32 ComputeHeaderCRC(const FAssetFileHeader& Header, const FAssetChunkEntry* Chunks, uint32 NumChunks)
@@ -201,7 +164,7 @@ static bool VisitFileBlocks(const FString& Filename, uint64& OutSize, VisitorTyp
     for (uint64 Done = 0; Done < OutSize;)
     {
         const uint32 Count = static_cast<uint32>(Math::Min<uint64>(BlockSize, OutSize - Done));
-        if (!ReadBytes(Source.Get(), Block.Data(), Count) || !Visit(Block.Data(), Count))
+        if (!::File::ReadBytes(Source.Get(), Block.Data(), Count) || !Visit(Block.Data(), Count))
         {
             return false;
         }
@@ -308,28 +271,28 @@ bool FAssetFileWriter::SaveToFile(const FString& Filename, FString& OutError) co
         // Padding is zeroed, so the same chunks always give the same bytes
         static constexpr uint8 Padding[FAssetFile::ChunkAlignment] = {};
 
-        bool   bWritten = WriteBytes(TempFile.Get(), reinterpret_cast<const uint8*>(&Header), sizeof(FAssetFileHeader));
+        bool   bWritten = ::File::WriteBytes(TempFile.Get(), &Header, sizeof(FAssetFileHeader));
         uint64 Position = sizeof(FAssetFileHeader);
         if (bWritten && !Entries.IsEmpty())
         {
-            bWritten  = WriteBytes(TempFile.Get(), reinterpret_cast<const uint8*>(Entries.Data()), Entries.Size() * sizeof(FAssetChunkEntry));
+            bWritten  = ::File::WriteBytes(TempFile.Get(), Entries.Data(), Entries.Size() * sizeof(FAssetChunkEntry));
             Position += Entries.Size() * sizeof(FAssetChunkEntry);
         }
 
         for (int32 Index = 0; bWritten && Index < Entries.Size(); ++Index)
         {
-            bWritten = WriteBytes(TempFile.Get(), Padding, Entries[Index].Offset - Position);
+            bWritten = ::File::WriteBytes(TempFile.Get(), Padding, Entries[Index].Offset - Position);
             if (bWritten && !Ordered[Index]->SourceFile.IsEmpty())
             {
                 uint64 Copied = 0;
                 uint32 CRC    = 0;
-                bWritten = VisitFileBlocks(Ordered[Index]->SourceFile, Copied, [&TempFile, &CRC](const uint8* Block, uint32 Count) { CRC = CRC32::Generate(Block, Count, CRC); return WriteBytes(TempFile.Get(), Block, Count); }) &&
+                bWritten = VisitFileBlocks(Ordered[Index]->SourceFile, Copied, [&TempFile, &CRC](const uint8* Block, uint32 Count) { CRC = CRC32::Generate(Block, Count, CRC); return ::File::WriteBytes(TempFile.Get(), Block, Count); }) &&
                            Copied == Entries[Index].Size;
                 Entries[Index].CRC = CRC;
             }
             else if (bWritten)
             {
-                bWritten = WriteBytes(TempFile.Get(), ChunkData[Index], Entries[Index].Size);
+                bWritten = ::File::WriteBytes(TempFile.Get(), ChunkData[Index], Entries[Index].Size);
             }
 
             Position = Entries[Index].Offset + Entries[Index].Size;
@@ -338,8 +301,8 @@ bool FAssetFileWriter::SaveToFile(const FString& Filename, FString& OutError) co
         if (bWritten && bFileChunks)
         {
             Header.HeaderCRC = ComputeHeaderCRC(Header, Entries.Data(), Header.NumChunks);
-            bWritten = TempFile->SeekFromStart(0) && WriteBytes(TempFile.Get(), reinterpret_cast<const uint8*>(&Header), sizeof(FAssetFileHeader)) &&
-                       WriteBytes(TempFile.Get(), reinterpret_cast<const uint8*>(Entries.Data()), Entries.Size() * sizeof(FAssetChunkEntry));
+            bWritten = TempFile->SeekFromStart(0) && ::File::WriteBytes(TempFile.Get(), &Header, sizeof(FAssetFileHeader)) &&
+                       ::File::WriteBytes(TempFile.Get(), Entries.Data(), Entries.Size() * sizeof(FAssetChunkEntry));
         }
 
         if (!bWritten)
@@ -375,7 +338,7 @@ bool FAssetFileReader::Open(const FString& InFilename, FString& OutError)
     const uint64 FileSize = static_cast<uint64>(NewFile->Size());
 
     FAssetFileHeader NewHeader{};
-    if (FileSize < sizeof(FAssetFileHeader) || !ReadBytes(NewFile.Get(), reinterpret_cast<uint8*>(&NewHeader), sizeof(FAssetFileHeader)))
+    if (FileSize < sizeof(FAssetFileHeader) || !::File::ReadBytes(NewFile.Get(), &NewHeader, sizeof(FAssetFileHeader)))
     {
         OutError = FString::Printf(TEXT("'%s' is too small to be an asset file"), *InFilename);
         return false;
@@ -405,7 +368,7 @@ bool FAssetFileReader::Open(const FString& InFilename, FString& OutError)
     TArray<FAssetChunkEntry> NewChunks;
     NewChunks.Resize(static_cast<int32>(NewHeader.NumChunks));
 
-    if (FileSize < TableEnd || (NewHeader.NumChunks > 0 && !ReadBytes(NewFile.Get(), reinterpret_cast<uint8*>(NewChunks.Data()), NewHeader.NumChunks * sizeof(FAssetChunkEntry))))
+    if (FileSize < TableEnd || (NewHeader.NumChunks > 0 && !::File::ReadBytes(NewFile.Get(), NewChunks.Data(), NewHeader.NumChunks * sizeof(FAssetChunkEntry))))
     {
         OutError = FString::Printf(TEXT("'%s' is too small to hold its chunk table"), *InFilename);
         return false;
@@ -483,7 +446,7 @@ const FAssetChunkEntry* FAssetFileReader::FindChunkForRead(uint32 Id, FString& O
 
 bool FAssetFileReader::ReadBytesAt(uint64 Offset, void* Destination, uint64 Size)
 {
-    return File->SeekFromStart(static_cast<int64>(Offset)) && ReadBytes(File.Get(), static_cast<uint8*>(Destination), Size);
+    return File->SeekFromStart(static_cast<int64>(Offset)) && ::File::ReadBytes(File.Get(), Destination, Size);
 }
 
 bool FAssetFileReader::ReadChunk(uint32 Id, TArray<uint8>& OutData, FString& OutError)

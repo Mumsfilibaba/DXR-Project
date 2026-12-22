@@ -31,6 +31,12 @@ public:
      */
     NODISCARD static FString GetTooLargeReason(IPlatformFile* InFile, const FString& Filename);
 
+    /** @brief Read Size bytes, which may be more than the platform reads at once, from the file's current position; false when they aren't all there */
+    static bool ReadBytes(IPlatformFile* InFile, void* Destination, uint64 Size);
+
+    /** @brief Write Size bytes, which may be more than the platform writes at once, at the file's current position; false when not all could be */
+    static bool WriteBytes(IPlatformFile* InFile, const void* Source, uint64 Size);
+
     /**
      * @brief Read the rest of the file, from its current position, into a new buffer that OutData takes ownership of
      * @return Returns false if fewer bytes than the rest of the file could be read, or the rest is more than MaxReadSize. An empty file
@@ -80,14 +86,14 @@ public:
     }
 
     /**
-     * @brief Write a file of any size whole, creating the directories its path names; a file that was there is replaced
-     * @return Returns false if a directory or the file couldn't be created, or not every byte could be written
+     * @brief Write a file of any size whole, creating the directories its path names. It's written to a temporary file beside it that then
+     * takes its place, so nobody reads half of it
+     * @return Returns false if it couldn't be written, with a file that was there left as it was
      */
     static bool WriteFile(const FString& Filename, const uint8* Data, int64 Size);
 
     /**
-     * @brief Write text as a whole file, in UTF-8 and creating the directories its path names. It's written to a temporary file beside it
-     * that then takes its place, so nobody reads half of it
+     * @brief Write text as a whole file, in UTF-8, as WriteFile does
      * @return Returns false if it couldn't be written, with a file that was there left as it was
      */
     static bool ReplaceTextFile(const FString& Filename, const FString& Text);

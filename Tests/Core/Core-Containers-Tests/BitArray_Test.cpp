@@ -131,6 +131,36 @@ static bool TestBitOperations(uint32 Seed)
     return true;
 }
 
+// Goes over an array of 11 bits, those at 1, 4 and 9 set, from its first bit and from its last, then sets others through its iterator
+template<typename ArrayType>
+static bool IteratesOverItsBits()
+{
+    ArrayType Bits = { false, true, false, false, true, false, false, false, false, true, false };
+    const ArrayType& ConstBits = Bits;
+
+    int32 Index = 0;
+    bool  bSame = true;
+    for (const bool bBit : ConstBits)
+    {
+        bSame = bSame && bBit == (Index == 1 || Index == 4 || Index == 9);
+        ++Index;
+    }
+
+    bSame = bSame && Index == 11;
+    for (typename ArrayType::ReverseConstIteratorType Iterator = ConstBits.ConstReverseIterator(); Index > 0; ++Iterator)
+    {
+        --Index;
+        bSame = bSame && static_cast<bool>(*Iterator) == (Index == 1 || Index == 4 || Index == 9);
+    }
+
+    for (typename ArrayType::IteratorType Iterator = Bits.begin(); Iterator != Bits.end(); ++Iterator)
+    {
+        *Iterator = !static_cast<bool>(*Iterator);
+    }
+
+    return bSame && Bits.CountAssignedBits() == 8 && !Bits[1] && !Bits[4] && !Bits[9];
+}
+
 bool TBitArray_Test()
 {
     TEST_BEGIN();
@@ -385,6 +415,11 @@ bool TBitArray_Test()
         TEST_EXPECT_EQ(Bits.Size(), 4);
     }
 
+    TEST_SECTION(TEXT("Iterated over from either end, and written through an iterator"));
+    {
+        TEST_EXPECT((IteratesOverItsBits<TBitArray<uint8>>()) && (IteratesOverItsBits<TBitArray<uint32>>()));
+    }
+
     TEST_SECTION(TEXT("Every operation, step by step against std::vector<bool>"));
     {
         TEST_EXPECT(TestBitOperations<uint8>(1) && TestBitOperations<uint16>(2) && TestBitOperations<uint32>(3) && TestBitOperations<uint64>(4));
@@ -485,6 +520,8 @@ bool TStaticBitArray_Test()
 
         const TStaticBitArray<4, uint8> Listed = { true, true, true, true, true, true };
         TEST_EXPECT(Listed.CountAssignedBits() == 4);
+
+        TEST_EXPECT((IteratesOverItsBits<TStaticBitArray<11, uint8>>()));
 
         // Steps the compiler can't see, as it folds a shift by a whole integer to something else than the processor gives
         volatile int32 OneInteger  = 32;

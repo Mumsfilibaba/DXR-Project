@@ -559,7 +559,7 @@ public:
 
     // STL Iterators
     NODISCARD FORCEINLINE IteratorType      begin()       { return Iterator(); }
-    NODISCARD FORCEINLINE ConstIteratorType begin() const { return Iterator(); }
+    NODISCARD FORCEINLINE ConstIteratorType begin() const { return ConstIterator(); }
 
     NODISCARD FORCEINLINE IteratorType      end()       { return IteratorType(*this, NUM_BITS); }
     NODISCARD FORCEINLINE ConstIteratorType end() const { return ConstIteratorType(*this, NUM_BITS); }

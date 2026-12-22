@@ -24,10 +24,47 @@ struct FPathParts
     TArray<FString> Segments;
 };
 
-// The bytes from the file's position to its end, or -1 for more than File::MaxReadSize
-// A read takes what an int32 counts at most, so a larger file is read this much at a time
-static constexpr int64 FileBlockSize = int64(1) << 30;
+// A file reads and writes what an int32 counts at most at once, so more is read and written this much at a time
+static constexpr uint64 FILE_BLOCK_SIZE = 1ull << 30;
 
+// Writes a file through a temporary one beside it that then takes its place, so nobody reads half of it and one that can't be written is left
+// as it was
+template<typename WriteType>
+static bool ReplaceFile(const FString& Filename, WriteType&& Write)
+{
+    const FString Directory = File::GetDirectoryOf(Filename);
+    if (!Directory.IsEmpty() && !File::CreateDirectoryTree(Directory))
+    {
+        return false;
+    }
+
+    const FString TempFilename = Filename + TEXT(".tmp");
+
+    {
+        TFileRef<IPlatformFile> TempFile = FPlatformFile::OpenForWrite(TempFilename);
+        if (!TempFile.IsValid())
+        {
+            return false;
+        }
+
+        if (!Write(TempFile.Get()))
+        {
+            TempFile.Close();
+            FPlatformFile::DeleteFile(*TempFilename);
+            return false;
+        }
+    }
+
+    if (!FPlatformFile::MoveFile(*TempFilename, *Filename))
+    {
+        FPlatformFile::DeleteFile(*TempFilename);
+        return false;
+    }
+
+    return true;
+}
+
+// The bytes from the file's position to its end, or -1 for more than File::MaxReadSize
 static int32 GetRemainingBytes(IPlatformFile* InFile)
 {
     const int64 NumBytes = InFile->Size() - InFile->Tell();
@@ -209,6 +246,42 @@ FString File::GetTooLargeReason(IPlatformFile* InFile, const FString& Filename)
     return FString::Printf(TEXT("'%s' is %.2f GB, more than the 2 GB a file is read whole in"), *Filename, static_cast<double>(NumBytes) / (1024.0 * 1024.0 * 1024.0));
 }
 
+bool File::ReadBytes(IPlatformFile* InFile, void* Destination, uint64 Size)
+{
+    uint8* Bytes = static_cast<uint8*>(Destination);
+    while (Size > 0)
+    {
+        const int32 NumRead = InFile->Read(Bytes, static_cast<uint32>(Math::Min(Size, FILE_BLOCK_SIZE)));
+        if (NumRead <= 0)
+        {
+            return false;
+        }
+
+        Bytes += NumRead;
+        Size  -= static_cast<uint64>(NumRead);
+    }
+
+    return true;
+}
+
+bool File::WriteBytes(IPlatformFile* InFile, const void* Source, uint64 Size)
+{
+    const uint8* Bytes = static_cast<const uint8*>(Source);
+    while (Size > 0)
+    {
+        const int32 NumWritten = InFile->Write(Bytes, static_cast<uint32>(Math::Min(Size, FILE_BLOCK_SIZE)));
+        if (NumWritten <= 0)
+        {
+            return false;
+        }
+
+        Bytes += NumWritten;
+        Size  -= static_cast<uint64>(NumWritten);
+    }
+
+    return true;
+}
+
 bool File::ReadFile(IPlatformFile* InFile, FByteInputStream& OutData)
 {
     CHECK(InFile != nullptr);
@@ -271,16 +344,10 @@ bool File::ReadFile(IPlatformFile* InFile, TArray64<uint8>& OutData)
     }
 
     OutData.ResizeUninitialized(NumBytes);
-    for (int64 Offset = 0; Offset < NumBytes;)
+    if (!ReadBytes(InFile, OutData.Data(), static_cast<uint64>(NumBytes)))
     {
-        const uint32 Count = static_cast<uint32>(Math::Min(NumBytes - Offset, FileBlockSize));
-        if (InFile->Read(OutData.Data() + Offset, Count) != static_cast<int32>(Count))
-        {
-            OutData.Clear(true);
-            return false;
-        }
-
-        Offset += Count;
+        OutData.Clear(true);
+        return false;
     }
 
     return true;
@@ -359,64 +426,12 @@ bool File::WriteTextFile(IPlatformFile* InFile, const CHAR_T* Text, int32 Length
 
 bool File::WriteFile(const FString& Filename, const uint8* Data, int64 Size)
 {
-    const FString Directory = GetDirectoryOf(Filename);
-    if (!Directory.IsEmpty() && !CreateDirectoryTree(Directory))
-    {
-        return false;
-    }
-
-    TFileRef<IPlatformFile> Output = FPlatformFile::OpenForWrite(Filename);
-    if (!Output)
-    {
-        return false;
-    }
-
-    for (int64 Offset = 0; Offset < Size;)
-    {
-        const uint32 Count = static_cast<uint32>(Math::Min(Size - Offset, FileBlockSize));
-        if (Output->Write(Data + Offset, Count) != static_cast<int32>(Count))
-        {
-            return false;
-        }
-
-        Offset += Count;
-    }
-
-    return true;
+    return ReplaceFile(Filename, [Data, Size](IPlatformFile* TempFile) { return WriteBytes(TempFile, Data, static_cast<uint64>(Math::Max<int64>(Size, 0))); });
 }
 
 bool File::ReplaceTextFile(const FString& Filename, const FString& Text)
 {
-    const FString Directory = GetDirectoryOf(Filename);
-    if (!Directory.IsEmpty() && !CreateDirectoryTree(Directory))
-    {
-        return false;
-    }
-
-    const FString TempFilename = Filename + TEXT(".tmp");
-
-    {
-        TFileRef<IPlatformFile> TempFile = FPlatformFile::OpenForWrite(TempFilename);
-        if (!TempFile.IsValid())
-        {
-            return false;
-        }
-
-        if (!WriteTextFile(TempFile.Get(), Text))
-        {
-            TempFile.Close();
-            FPlatformFile::DeleteFile(TempFilename.Data());
-            return false;
-        }
-    }
-
-    if (!FPlatformFile::MoveFile(TempFilename.Data(), Filename.Data()))
-    {
-        FPlatformFile::DeleteFile(TempFilename.Data());
-        return false;
-    }
-
-    return true;
+    return ReplaceFile(Filename, [&Text](IPlatformFile* TempFile) { return WriteTextFile(TempFile, Text); });
 }
 
 FString File::GetDirectoryOf(const FString& Filepath)
@@ -446,29 +461,34 @@ FString File::ExtractFilenameWithoutExtension(const FString& Filepath)
 
 bool File::CreateDirectoryTree(const FString& Path)
 {
-    // Walk the path and create each intermediate directory in turn (like 'mkdir -p').
-    FString Prefix;
-    for (const CHAR_T* It = *Path; ; ++It)
+    // From the path's end up to a directory that's there, as what a share's or a drive's path starts with is no directory of its own
+    TArray<int32> Missing;
+    int32         Length = Path.Length();
+    while (true)
     {
-        if (*It == '/' || *It == '\\' || *It == '\0')
+        while (Length > 0 && IsSeparator(Path[Length - 1]))
         {
-            // Skip empty segments and the Windows drive root ("C:")
-            const bool bDriveRoot = (Prefix.Length() == 2 && Prefix[1] == ':');
-            if (!Prefix.IsEmpty() && !bDriveRoot && !FPlatformFile::IsDirectory(*Prefix))
-            {
-                if (!FPlatformFile::CreateDirectory(*Prefix))
-                {
-                    return false;
-                }
-            }
-
-            if (*It == '\0')
-            {
-                break;
-            }
+            --Length;
         }
 
-        Prefix.Append(*It);
+        if (Length == 0 || FPlatformFile::IsDirectory(*FString(*Path, Length)))
+        {
+            break;
+        }
+
+        Missing.Add(Length);
+        while (Length > 0 && !IsSeparator(Path[Length - 1]))
+        {
+            --Length;
+        }
+    }
+
+    for (int32 Index = Missing.Size() - 1; Index >= 0; --Index)
+    {
+        if (!FPlatformFile::CreateDirectory(*FString(*Path, Missing[Index])))
+        {
+            return false;
+        }
     }
 
     return true;

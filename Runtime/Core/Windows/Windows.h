@@ -13,7 +13,6 @@
 #include <Windows.h>
 #include <windowsx.h>
 #include <sdkddkver.h>
-#include <shlwapi.h>
 #include <Dbt.h>
 
 // Windows version define

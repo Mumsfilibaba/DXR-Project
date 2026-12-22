@@ -186,6 +186,16 @@ bool TArray_Test()
         TEST_EXPECT(Array == TArray<int32>({ 1, 3 }));
         TEST_EXPECT(!Array.Remove(99));
 
+        // The element to remove may be in the array itself, wherever it stands among those equal to it
+        for (int32 Own : { 0, 2, 3, 5 })
+        {
+            TArray<FString> Strings = { TEXT("a"), TEXT("b"), TEXT("a"), TEXT("a"), TEXT("c"), TEXT("a") };
+            TEST_EXPECT(Strings.Remove(Strings[Own]) && Strings == TArray<FString>({ TEXT("b"), TEXT("c") }));
+        }
+
+        TArray<FString> Single = { TEXT("a"), TEXT("b"), TEXT("c") };
+        TEST_EXPECT(Single.Remove(Single[1]) && Single == TArray<FString>({ TEXT("a"), TEXT("c") }));
+
         TArray<int32> All = { 1, 2, 2, 3, 2 };
         All.RemoveAll([](int32 Value)
         {
@@ -269,6 +279,26 @@ bool TArray_Test()
         TArray<FString> Other = { TEXT("p"), TEXT("q"), TEXT("r") };
         Array.Reset(Other.Data(), Other.Size());
         TEST_EXPECT(Array == Other);
+
+        // From the array's own elements, long enough to be in memory of their own
+        const FString First(TEXT("The first of the strings, longer than any that's kept in place"));
+        const FString Second(TEXT("The second of the strings, longer than any that's kept in place"));
+        const FString Third(TEXT("The third of the strings, longer than any that's kept in place"));
+        Array.Reset({ First, Second, Third });
+        Array.Reset(4, Array[1]);
+        TEST_EXPECT(Array == TArray<FString>({ Second, Second, Second, Second }));
+
+        Array.Reset({ First, Second, Third });
+        Array.Reset(&Array[1], 2);
+        TEST_EXPECT(Array == TArray<FString>({ Second, Third }));
+
+        Array.Reset({ First, Second, Third });
+        Array.Reset(Array.Data(), 3);
+        TEST_EXPECT(Array == TArray<FString>({ First, Second, Third }));
+        Array.Reset(Array.Data(), 2);
+        TEST_EXPECT(Array == TArray<FString>({ First, Second }));
+        Array.Reset(Array.Data(), 0);
+        TEST_EXPECT(Array.IsEmpty());
     }
 
     TEST_SECTION(TEXT("TArray::Resize grow / shrink"));

@@ -7,7 +7,13 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 #include <Core/Platform/PlatformProcess.h>
+#include <Core/Platform/PlatformThreadMisc.h>
+#include <Core/Tasks/Tasks.h>
 #include <Core/Templates/CString.h>
+
+#if PLATFORM_WINDOWS
+    #include <Core/Windows/WindowsPlatformFile.h>
+#endif
 
 #include "TestCommon/TestMacros.h"
 
@@ -255,6 +261,23 @@ bool File_Test()
 
         FFakeFile Complete(0, 0, 10);
         TEST_EXPECT(File::WriteTextFile(&Complete, FString(TEXT("0123456789"))));
+
+        FFakeFile Halves(0, 0, 5);
+        FFakeFile Full(0, 0, 0);
+        FFakeFile Failing(0, 0, -1);
+        TEST_EXPECT(File::WriteBytes(&Halves, "0123456789", 10) && !File::WriteBytes(&Full, "0123456789", 10) && !File::WriteBytes(&Failing, "0123456789", 10));
+        TEST_EXPECT(File::WriteBytes(&Failing, nullptr, 0));
+    }
+
+    TEST_SECTION(TEXT("A file too large to be read whole says how large it is"));
+    {
+        FFakeFile Large(int64(5) << 29, 0, 0);
+        FFakeFile Small(100, 0, 0);
+        TEST_EXPECT(File::GetTooLargeReason(&Large, TEXT("Big.fbx")).Equals(TEXT("'Big.fbx' is 2.50 GB, more than the 2 GB a file is read whole in")));
+        TEST_EXPECT(File::GetTooLargeReason(&Small, TEXT("Small.fbx")).IsEmpty() && File::GetTooLargeReason(nullptr, TEXT("None.fbx")).IsEmpty());
+
+        TArray<uint8> Bytes = { 1 };
+        TEST_EXPECT(!File::ReadFile(&Large, Bytes) && Bytes.IsEmpty());
     }
 
     const FString Root(TEXT("FileTests.Scratch"));
@@ -358,6 +381,97 @@ bool File_Test()
         TEST_EXPECT(FPlatformFile::DeleteFile(*Filename) && !FPlatformFile::IsFile(*Filename));
         TEST_EXPECT(File::DeleteDirectoryTree(Top) && !FPlatformFile::IsDirectory(*Deep) && !FPlatformFile::IsDirectory(*Top));
     }
+
+    TEST_SECTION(TEXT("A file written whole takes the old one's place, which stays as it was when it can't be written"));
+    {
+        const FString Filename = Root + TEXT("/Whole/File.txt");
+        const FString Temp     = Filename + TEXT(".tmp");
+        const uint8   Bytes[3] = { 'N', 'e', 'w' };
+        TEST_EXPECT(File::ReplaceTextFile(Filename, TEXT("The old text")) && ReadText(Filename).Equals(TEXT("The old text")) && !FPlatformFile::IsFile(*Temp));
+        TEST_EXPECT(File::WriteFile(Filename, Bytes, 3) && ReadText(Filename).Equals(TEXT("New")) && !FPlatformFile::IsFile(*Temp));
+
+        // Neither can be written beside it
+        TEST_EXPECT(File::CreateDirectoryTree(Temp));
+        TEST_EXPECT(!File::WriteFile(Filename, Bytes, 1) && !File::ReplaceTextFile(Filename, TEXT("Never")) && ReadText(Filename).Equals(TEXT("New")));
+        TEST_EXPECT(FPlatformFile::RemoveDirectory(*Temp));
+
+        // Where a directory is, neither takes its place, nor leaves anything beside it
+        const FString Folder = Root + TEXT("/Whole/Folder");
+        TEST_EXPECT(File::CreateDirectoryTree(Folder) && !File::WriteFile(Folder, Bytes, 3) && !File::ReplaceTextFile(Folder, TEXT("Never")));
+        TEST_EXPECT(FPlatformFile::IsDirectory(*Folder) && !FPlatformFile::IsFile(*(Folder + TEXT(".tmp"))));
+    }
+
+#if PLATFORM_WINDOWS
+    TEST_SECTION(TEXT("A file another program has open for a moment is replaced once it's let go, and one it keeps open stays as it was"));
+    {
+        const FString Filename = Root + TEXT("/Held.txt");
+        TEST_EXPECT(File::ReplaceTextFile(Filename, TEXT("Old")));
+
+        TFileRef<IPlatformFile> Held = FPlatformFile::OpenForRead(Filename);
+        TEST_EXPECT(Held.IsValid() && !File::ReplaceTextFile(Filename, TEXT("New")));
+
+        FTaskHandle Letting = Tasks::Launch(TEXT("LetGo"), [&Held]()
+        {
+            FPlatformThreadMisc::Sleep(FTimespan::Milliseconds(60));
+            Held.Close();
+        });
+
+        TEST_EXPECT(File::ReplaceTextFile(Filename, TEXT("New")));
+        Letting.Wait();
+        TEST_EXPECT(ReadText(Filename).Equals(TEXT("New")) && !FPlatformFile::IsFile(*(Filename + TEXT(".tmp"))));
+    }
+
+    TEST_SECTION(TEXT("Folders below a root that's no folder of its own are made: a share's, and a path's in the system's own form"));
+    {
+        const FString Absolute = File::MakeAbsolute(Root);
+        const FString Device   = FString(TEXT("//?/")) + Absolute + TEXT("/Device");
+        TEST_EXPECT(File::CreateDirectoryTree(Device + TEXT("/a/b/")) && FPlatformFile::IsDirectory(*(Root + TEXT("/Device/a/b"))));
+
+        // The drive's share for administrators, which may not be there
+        const FString Share = FString(TEXT("//localhost/")) + FString(*Absolute, 1) + TEXT("$") + FString(*Absolute + 2, Absolute.Length() - 2);
+        if (FPlatformFile::IsDirectory(*Share))
+        {
+            TEST_EXPECT(File::CreateDirectoryTree(Share) && File::CreateDirectoryTree(Share + TEXT("/Share/a")) && FPlatformFile::IsDirectory(*(Root + TEXT("/Share/a"))));
+        }
+
+        TEST_EXPECT(!File::CreateDirectoryTree(TEXT("//?/None/Such/Path")));
+    }
+
+    TEST_SECTION(TEXT("A relative path is as long as what it names, and a long one of the system's own form stays of it"));
+    {
+        // Short of the limit itself, its working directory taking it past
+        const int32 NumWorking = FPlatformFile::GetCurrentWorkingDirectory().Length();
+        FString     Relative   = Root;
+        while (Relative.Length() + 60 < 240)
+        {
+            Relative += TEXT("/A folder whose name alone is forty-two ch");
+        }
+
+        if (NumWorking + Relative.Length() > 260)
+        {
+            const FString Filename = Relative + TEXT("/Relative.txt");
+            TEST_EXPECT(Filename.Length() < 248 && File::CreateDirectoryTree(Relative) && WriteText(Filename, TEXT("Relative")) && ReadText(Filename).Equals(TEXT("Relative")));
+            TEST_EXPECT(FPlatformFile::IsFile(*File::MakeAbsolute(Filename)) && FWindowsPlatformFile::MakeWin32Path(*Filename).StartsWith(L"\\\\?\\"));
+        }
+
+        FString Long = TEXT("//?/C:/");
+        while (Long.Length() < 260)
+        {
+            Long += TEXT("folder/");
+        }
+
+        TEST_EXPECT(FWindowsPlatformFile::MakeWin32Path(*Long).StartsWith(L"\\\\?\\C:\\folder\\"));
+        TEST_EXPECT(FWindowsPlatformFile::MakeWin32Path(TEXT("Short/File.txt")) == L"Short/File.txt" && FWindowsPlatformFile::MakeWin32Path(TEXT("")).IsEmpty());
+
+        FString Shared = TEXT("//Server/Share/");
+        while (Shared.Length() < 260)
+        {
+            Shared += TEXT("folder/");
+        }
+
+        TEST_EXPECT(FWindowsPlatformFile::MakeWin32Path(*Shared).StartsWith(L"\\\\?\\UNC\\Server\\Share\\folder\\"));
+    }
+#endif
 
     TEST_SECTION(TEXT("GetFileInfo reports size, kind and write time"));
     {

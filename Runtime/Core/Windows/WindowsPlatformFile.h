@@ -70,7 +70,7 @@ struct CORE_API FWindowsPlatformFile : public IPlatformFileSystem
     /**
      * @brief A path as the Win32 file functions take it: as it is when it's short, and from MAX_PATH less an 8.3 name on in its \\?\ form,
      * which reaches past MAX_PATH whatever the system's long path setting, made absolute with its separators turned and its . and ..
-     * resolved, as that form leaves them to the caller
+     * resolved, as that form leaves them to the caller. A relative path is as long as what it names
      */
     NODISCARD static FWideString MakeWin32Path(const CHAR_T* Path);
 
@@ -80,6 +80,9 @@ struct CORE_API FWindowsPlatformFile : public IPlatformFileSystem
     static FString GetCurrentWorkingDirectory();
     static const CHAR_T* GetExecutablePath();
     static FString GetUserSettingsDirectory();
+
+    /** @brief Move a file, over one that's there, waiting up to half a second for another program to let go of either */
+    static bool MoveFile(const CHAR_T* FromFilename, const CHAR_T* ToFilename);
 
     static FORCEINLINE bool IsDirectory(const CHAR_T* Path)
     {
@@ -111,12 +114,6 @@ struct CORE_API FWindowsPlatformFile : public IPlatformFileSystem
     {
         // Success if the file is gone now or was never there.
         return ::DeleteFileW(*MakeWin32Path(Path)) || (::GetLastError() == ERROR_FILE_NOT_FOUND) || (::GetLastError() == ERROR_PATH_NOT_FOUND);
-    }
-
-    static FORCEINLINE bool MoveFile(const CHAR_T* FromFilename, const CHAR_T* ToFilename)
-    {
-        // MOVEFILE_REPLACE_EXISTING is what makes this usable when swapping a file.
-        return ::MoveFileExW(*MakeWin32Path(FromFilename), *MakeWin32Path(ToFilename), MOVEFILE_REPLACE_EXISTING) != FALSE;
     }
 
     static FORCEINLINE bool CopyFile(const CHAR_T* FromFilename, const CHAR_T* ToFilename, bool bReplaceExisting = false)

@@ -1,4 +1,5 @@
 #include "Core/Misc/Base64.h"
+#include "Core/Math/Math.h"
 
 static int32 DecodeBase64Character(uint8 Character)
 {
@@ -22,7 +23,13 @@ static int32 DecodeBase64Character(uint8 Character)
 
 void FBase64Decoder::Decode(const uint8* Text, int64 Length, TArray64<uint8>& OutBytes)
 {
-    OutBytes.Reserve(OutBytes.Size() + Length / 4 * 3);
+    // Grown by half at least, as the text may come in many small pieces
+    const int64 NumNeeded = OutBytes.Size() + (Length + 3) / 4 * 3;
+    if (NumNeeded > OutBytes.Capacity())
+    {
+        OutBytes.Reserve(Math::Max(NumNeeded, OutBytes.Capacity() + OutBytes.Capacity() / 2));
+    }
+
     for (int64 Index = 0; Index < Length; ++Index)
     {
         const int32 Value = DecodeBase64Character(Text[Index]);

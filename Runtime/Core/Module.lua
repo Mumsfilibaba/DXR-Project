@@ -14,7 +14,6 @@ elseif IsPlatformWindows() then
         "Dbghelp.lib",
         "Ole32.lib",
         "Shell32.lib",
-        "shlwapi.lib",
         "User32.lib",
         "Ws2_32.lib",
     })

@@ -3,7 +3,6 @@
 #include "Core/Memory/Malloc.h"
 #include "Core/Platform/PlatformStackTrace.h"
 #include <cstdlib>
-#include <cstring>
 
 // TODO: Add CVar for these
 #if DEBUG_BUILD

@@ -441,8 +441,8 @@ class TBitArrayIterator
     typedef const typename TRemoveCV<BitArrayType>::Type ConstBitArrayType;
 
 public:
-    typedef TBitReference<StorageType>      BitReferenceType;
-    typedef TBitReference<ConstStorageType> ConstBitReferenceType;
+    typedef TBitReference<StorageType>       BitReferenceType;
+    typedef typename BitArrayType::SizeType  SizeType;
 
     TBitArrayIterator(const TBitArrayIterator&) = default;
     TBitArrayIterator(TBitArrayIterator&&) = default;
@@ -456,9 +456,9 @@ public:
      * @param InBitArray Array that the iterator belongs to
      * @param InIndex Index of the bit inside the BitArray
      */
-    FORCEINLINE explicit TBitArrayIterator(const BitArrayType& InBitArray, uint32 InIndex)
-        : Index(InIndex)
-        , BitArray(InBitArray)
+    FORCEINLINE explicit TBitArrayIterator(BitArrayType& InBitArray, SizeType InIndex)
+        : BitArray(InBitArray)
+        , Index(InIndex)
     {
     }
 
@@ -476,22 +476,13 @@ public:
     /** @return Returns true if the iterator is valid */
     NODISCARD FORCEINLINE bool IsValid() const
     {
-        const typename BitArrayType::SizeType Count = BitArray.Get().Count();
-        return Index >= 0 && Index <= Count;
+        return Index >= 0 && Index <= BitArray.Get().Size();
     }
 
     /** @return Returns the value of the bit */
-    NODISCARD FORCEINLINE BitReferenceType GetBitValue()
+    NODISCARD FORCEINLINE BitReferenceType GetBitValue() const
     {
-        CHECK(IsValid());
-        return BitArray.Get().GetBitReference(Index);
-    }
-
-    /** @return Returns the value of the bit */
-    NODISCARD FORCEINLINE ConstBitReferenceType GetBitValue() const
-    {
-        CHECK(IsValid());
-        return BitArray.Get().GetBitReference(Index);
+        return BitArray.Get()[Index];
     }
 
 public:
@@ -549,7 +540,7 @@ public:
      */
     NODISCARD FORCEINLINE bool operator==(const TBitArrayIterator& Other) const
     {
-        return Index == Other.Index && BitArray.IsFrom(Other.BitArray);
+        return Index == Other.Index && IsFrom(Other.BitArray.Get());
     }
 
     /**
@@ -562,8 +553,8 @@ public:
         return !(*this == Other);
     }
 
-    /** @return Returns a reference to the data */
-    NODISCARD FORCEINLINE BitReferenceType& operator*()
+    /** @return Returns the value of the bit */
+    NODISCARD FORCEINLINE BitReferenceType operator*() const
     {
         return GetBitValue();
     }
@@ -580,7 +571,7 @@ public:
 
 private:
     TReferenceWrapper<BitArrayType> BitArray;
-    uint32                          Index;
+    SizeType                        Index;
 };
 
 template<typename BitArrayType, typename StorageType>
@@ -590,8 +581,8 @@ class TReverseBitArrayIterator
     typedef const typename TRemoveCV<BitArrayType>::Type ConstBitArrayType;
 
 public:
-    typedef TBitReference<StorageType>      BitReferenceType;
-    typedef TBitReference<ConstStorageType> ConstBitReferenceType;
+    typedef TBitReference<StorageType>       BitReferenceType;
+    typedef typename BitArrayType::SizeType  SizeType;
 
     TReverseBitArrayIterator(const TReverseBitArrayIterator&) = default;
     TReverseBitArrayIterator(TReverseBitArrayIterator&&) = default;
@@ -605,9 +596,9 @@ public:
      * @param InBitArray Array that the iterator belongs to
      * @param InIndex Index of the bit inside the BitArray
      */
-    FORCEINLINE explicit TReverseBitArrayIterator(const BitArrayType& InBitArray, uint32 InIndex)
-        : Index(InIndex)
-        , BitArray(InBitArray)
+    FORCEINLINE explicit TReverseBitArrayIterator(BitArrayType& InBitArray, SizeType InIndex)
+        : BitArray(InBitArray)
+        , Index(InIndex)
     {
     }
 
@@ -625,22 +616,13 @@ public:
     /** @return Returns true if the iterator is valid */
     NODISCARD FORCEINLINE bool IsValid() const
     {
-        const typename BitArrayType::SizeType Count = BitArray.Get().Count();
-        return Index >= 0 && Index <= Count;
+        return Index >= 0 && Index <= BitArray.Get().Size();
     }
 
     /** @return Returns the value of the bit */
-    NODISCARD FORCEINLINE BitReferenceType GetBitValue()
+    NODISCARD FORCEINLINE BitReferenceType GetBitValue() const
     {
-        CHECK(IsValid());
-        return BitArray.Get().GetBitReference(Index);
-    }
-
-    /** @return Returns the value of the bit */
-    NODISCARD FORCEINLINE ConstBitReferenceType GetBitValue() const
-    {
-        CHECK(IsValid());
-        return BitArray.Get().GetBitReference(Index);
+        return BitArray.Get()[Index - 1];
     }
 
 public:
@@ -651,7 +633,7 @@ public:
      */
     FORCEINLINE TReverseBitArrayIterator operator++()
     {
-        Index++;
+        Index--;
         CHECK(IsValid());
         return *this;
     }
@@ -663,7 +645,7 @@ public:
     FORCEINLINE TReverseBitArrayIterator operator++(int)
     {
         TReverseBitArrayIterator NewIterator(*this);
-        Index++;
+        Index--;
         CHECK(IsValid());
         return NewIterator;
     }
@@ -674,7 +656,7 @@ public:
      */
     FORCEINLINE TReverseBitArrayIterator operator--()
     {
-        Index--;
+        Index++;
         CHECK(IsValid());
         return *this;
     }
@@ -686,7 +668,7 @@ public:
     FORCEINLINE TReverseBitArrayIterator operator--(int)
     {
         TReverseBitArrayIterator NewIterator(*this);
-        Index--;
+        Index++;
         CHECK(IsValid());
         return NewIterator;
     }
@@ -698,7 +680,7 @@ public:
      */
     NODISCARD FORCEINLINE bool operator==(const TReverseBitArrayIterator& Other) const
     {
-        return Index == Other.Index && BitArray.IsFrom(Other.BitArray);
+        return Index == Other.Index && IsFrom(Other.BitArray.Get());
     }
 
     /**
@@ -711,8 +693,8 @@ public:
         return !(*this == Other);
     }
 
-    /** @return Returns a reference to the data */
-    NODISCARD FORCEINLINE BitReferenceType& operator*()
+    /** @return Returns the value of the bit */
+    NODISCARD FORCEINLINE BitReferenceType operator*() const
     {
         return GetBitValue();
     }
@@ -729,7 +711,7 @@ public:
 
 private:
     TReferenceWrapper<BitArrayType> BitArray;
-    uint32                          Index;
+    SizeType                        Index;
 };
 
 template<typename MapType, typename KeyType, typename ValueType>

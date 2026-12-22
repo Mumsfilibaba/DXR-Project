@@ -1,3 +1,4 @@
+#include "Core/Filesystem/File.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/CRC.h"
@@ -111,18 +112,9 @@ FPointCloudWriter::~FPointCloudWriter() = default;
 
 bool FPointCloudWriter::WriteBytes(const void* Data, uint64 Size)
 {
-    // Written in pieces a platform write takes at once
-    const uint8* Bytes = static_cast<const uint8*>(Data);
-    for (uint64 Done = 0; Done < Size;)
+    if (!::File::WriteBytes(File.Get(), Data, Size))
     {
-        const uint32 Count   = static_cast<uint32>(Math::Min<uint64>(Size - Done, 1u << 30));
-        const int32  Written = File->Write(Bytes + Done, Count);
-        if (Written <= 0)
-        {
-            return false;
-        }
-
-        Done += static_cast<uint64>(Written);
+        return false;
     }
 
     Position += Size;
