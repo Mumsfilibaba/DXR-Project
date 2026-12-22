@@ -1,5 +1,4 @@
 #include "Application/Text/FontAtlas.h"
-#include "Core/Algorithms/Algorithm.h"
 #include "Core/Filesystem/File.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
@@ -8,16 +7,16 @@
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Platform/PlatformMisc.h"
 #include "Core/Threading/ScopedLock.h"
-
-#define STBTT_STATIC
-#define STB_TRUETYPE_IMPLEMENTATION
-#define STBTT_malloc(Size, UserData) ((void)(UserData), Memory::Malloc(Size))
-#define STBTT_free(Pointer, UserData) ((void)(UserData), Memory::Free(Pointer))
-#include <stb_truetype.h>
+#include "SourceFormats/Font.h"
+#include "SourceFormats/FontRasterizer.h"
+#include "SourceFormats/RectanglePacker.h"
 
 // The atlas is square and doubles until every glyph fits, so a large pixel height still packs
-constexpr int32 MIN_ATLAS_SIZE = 128;
-constexpr int32 MAX_ATLAS_SIZE = 4096;
+static constexpr int32 MIN_ATLAS_SIZE = 128;
+static constexpr int32 MAX_ATLAS_SIZE = 4096;
+
+// The empty texels around every glyph, so that sampling one never picks up its neighbour
+static constexpr int32 GLYPH_PADDING = 1;
 
 // Code points below this are controls when the font lacks them, and not worth loading a fallback font for
 static constexpr int32 FIRST_FALLBACK_CODEPOINT = 0xA0;
@@ -29,17 +28,17 @@ struct FFallbackFont
     FFallbackFont(const FString& InFilename)
         : Filename(InFilename)
         , FontData()
-        , FontInfo()
+        , Face()
         , bIsLoaded(false)
         , bIsValid(false)
     {
     }
 
-    FString        Filename;
-    TArray<uint8>  FontData;
-    stbtt_fontinfo FontInfo;
-    bool           bIsLoaded;
-    bool           bIsValid;
+    FString       Filename;
+    TArray<uint8> FontData;
+    FFontFace     Face;
+    bool          bIsLoaded;
+    bool          bIsValid;
 };
 
 class FFallbackFonts
@@ -52,7 +51,7 @@ public:
     }
 
 public:
-    const FFallbackFont* FindFontFor(int32 Codepoint)
+    const FFontFace* FindFaceFor(int32 Codepoint)
     {
         SCOPED_LOCK(Section);
 
@@ -63,9 +62,9 @@ public:
                 Load(*Font);
             }
 
-            if (Font->bIsValid && stbtt_FindGlyphIndex(&Font->FontInfo, Codepoint) != 0)
+            if (Font->bIsValid && Font->Face.FindGlyph(Codepoint) != 0)
             {
-                return Font.Get();
+                return &Font->Face;
             }
         }
 
@@ -84,10 +83,10 @@ private:
             return;
         }
 
-        const int32 FontOffset = stbtt_GetFontOffsetForIndex(Font.FontData.Data(), 0);
-        if (FontOffset < 0 || !stbtt_InitFont(&Font.FontInfo, Font.FontData.Data(), FontOffset))
+        FString ErrorMessage;
+        if (!Font.Face.Load(Font.FontData.Data(), static_cast<uint64>(Font.FontData.Size()), 0, ErrorMessage))
         {
-            LOG_WARNING("[FFontAtlas]: Failed to parse the fallback font '%s'", *Font.Filename);
+            LOG_WARNING("[FFontAtlas]: Failed to read the fallback font '%s': %s", *Font.Filename, *ErrorMessage);
             Font.FontData.Clear(true);
             return;
         }
@@ -137,33 +136,20 @@ struct FFontAtlas::FPage
 struct FFontAtlas::FPackState
 {
     FPackState()
-        : FontInfo()
-        , Context()
+        : Face()
+        , Packer()
         , ScaleFactor(0.0f)
         , EmSize(0.0f)
-        , bIsPacking(false)
     {
     }
 
-    ~FPackState()
-    {
-        Close();
-    }
+    FFontFace Face;
 
-    void Close()
-    {
-        if (bIsPacking)
-        {
-            stbtt_PackEnd(&Context);
-            bIsPacking = false;
-        }
-    }
+    // Where the next page's glyphs go, null while there's no sheet to put them on
+    TUniquePtr<FRectanglePacker> Packer;
 
-    stbtt_fontinfo     FontInfo;
-    stbtt_pack_context Context;
-    float              ScaleFactor;
-    float              EmSize;
-    bool               bIsPacking;
+    float ScaleFactor;
+    float EmSize;
 };
 
 FFontAtlas::FFontAtlas()
@@ -178,6 +164,7 @@ FFontAtlas::FFontAtlas()
     , CapHeight(0)
     , Coverage()
     , Pages()
+    , PackedPages()
     , UnpackablePages()
     , PackState()
     , FirstPage(nullptr)
@@ -192,6 +179,7 @@ FFontAtlas::~FFontAtlas() = default;
 void FFontAtlas::ClearPages() const
 {
     Pages.Clear();
+    PackedPages.Clear();
     FirstPage = nullptr;
 }
 
@@ -232,30 +220,27 @@ bool FFontAtlas::Build(const TArray<uint8>& InFontData, int32 InPixelHeight)
 
     TUniquePtr<FPackState> NewPackState = MakeUniquePtr<FPackState>();
 
-    const int32 FontOffset = stbtt_GetFontOffsetForIndex(FontData.Data(), 0);
-    if (FontOffset < 0 || !stbtt_InitFont(&NewPackState->FontInfo, FontData.Data(), FontOffset))
+    FString ErrorMessage;
+    if (!NewPackState->Face.Load(FontData.Data(), static_cast<uint64>(FontData.Size()), 0, ErrorMessage))
     {
-        LOG_ERROR("[FFontAtlas]: Failed to parse the font data");
+        LOG_ERROR("[FFontAtlas]: Failed to read the font: %s", *ErrorMessage);
         return false;
     }
 
-    NewPackState->ScaleFactor = stbtt_ScaleForPixelHeight(&NewPackState->FontInfo, static_cast<float>(PixelHeight));
-    NewPackState->EmSize      = NewPackState->ScaleFactor / stbtt_ScaleForMappingEmToPixels(&NewPackState->FontInfo, 1.0f);
+    NewPackState->ScaleFactor = NewPackState->Face.GetScaleForLineHeight(static_cast<float>(PixelHeight));
+    NewPackState->EmSize      = NewPackState->ScaleFactor / NewPackState->Face.GetScaleForEm(1.0f);
 
     PackState = ::Move(NewPackState);
 
-    int32 UnscaledAscent  = 0;
-    int32 UnscaledDescent = 0;
-    int32 UnscaledLineGap = 0;
-    stbtt_GetFontVMetrics(&PackState->FontInfo, &UnscaledAscent, &UnscaledDescent, &UnscaledLineGap);
+    const FFontVerticalMetrics& Metrics = PackState->Face.GetVerticalMetrics();
+    Ascent     = Math::CeilToInt(static_cast<float>(Metrics.Ascent) * PackState->ScaleFactor);
+    Descent    = Math::CeilToInt(static_cast<float>(-Metrics.Descent) * PackState->ScaleFactor);
+    LineHeight = Math::CeilToInt(static_cast<float>(Metrics.Ascent - Metrics.Descent + Metrics.LineGap) * PackState->ScaleFactor);
 
-    Ascent     = Math::CeilToInt(static_cast<float>(UnscaledAscent) * PackState->ScaleFactor);
-    Descent    = Math::CeilToInt(static_cast<float>(-UnscaledDescent) * PackState->ScaleFactor);
-    LineHeight = Math::CeilToInt(static_cast<float>(UnscaledAscent - UnscaledDescent + UnscaledLineGap) * PackState->ScaleFactor);
-
+    const TArray<int32> BuiltPages = { 0 };
     for (int32 AtlasSize = MIN_ATLAS_SIZE; AtlasSize <= MAX_ATLAS_SIZE; AtlasSize *= 2)
     {
-        if (PackAtSize(AtlasSize, AtlasSize))
+        if (PackAtSize(AtlasSize, AtlasSize, BuiltPages))
         {
             const int32 MeasuredCapHeight = -GetGlyph('H').BearingY;
             CapHeight = (MeasuredCapHeight > 0 && MeasuredCapHeight <= Ascent) ? MeasuredCapHeight : Ascent;
@@ -273,88 +258,104 @@ bool FFontAtlas::Build(const TArray<uint8>& InFontData, int32 InPixelHeight)
 
 bool FFontAtlas::PackPage(int32 PageIndex, FRectangle& OutPackedRegion) const
 {
-    struct FGlyphSource
+    // Code points with the same glyph share its texels, as all those without one do the missing glyph's
+    struct FPageGlyph
     {
-        const uint8*  FontData;
-        float         FontSize;
-        TArray<int32> Codepoints;
+        const FFontFace* Face       = nullptr;
+        float            Scale      = 0.0f;
+        int32            GlyphIndex = 0;
+        FFontOutline     Outline;
+        FFontPixelBounds Bounds;
+        TArray<int32>    Codepoints;
     };
 
     const int32 FirstOfPage = PageIndex * CodepointsPerPage;
     const int32 RangeStart  = Math::Max(FirstOfPage, FirstCodepoint);
     const int32 RangeEnd    = FirstOfPage + CodepointsPerPage;
 
-    TArray<FGlyphSource> Sources;
-    Sources.Add(FGlyphSource{ FontData.Data(), static_cast<float>(PixelHeight), TArray<int32>() });
-
+    TArray<FPageGlyph> PageGlyphs;
     for (int32 Codepoint = RangeStart; Codepoint < RangeEnd; ++Codepoint)
     {
-        const FFallbackFont* FallbackFont = nullptr;
-        if (Codepoint >= FIRST_FALLBACK_CODEPOINT && stbtt_FindGlyphIndex(&PackState->FontInfo, Codepoint) == 0)
-        {
-            FallbackFont = FFallbackFonts::Get().FindFontFor(Codepoint);
-        }
+        const FFontFace* Face       = &PackState->Face;
+        float            Scale      = PackState->ScaleFactor;
+        int32            GlyphIndex = Face->FindGlyph(Codepoint);
 
-        FGlyphSource* Source = &Sources[0];
-        if (FallbackFont)
+        if (GlyphIndex == 0 && Codepoint >= FIRST_FALLBACK_CODEPOINT)
         {
-            Source = nullptr;
-            for (FGlyphSource& Candidate : Sources)
+            if (const FFontFace* FallbackFace = FFallbackFonts::Get().FindFaceFor(Codepoint))
             {
-                if (Candidate.FontData == FallbackFont->FontData.Data())
-                {
-                    Source = &Candidate;
-                    break;
-                }
-            }
-
-            if (!Source)
-            {
-                Source = &Sources.Add(FGlyphSource{ FallbackFont->FontData.Data(), STBTT_POINT_SIZE(PackState->EmSize), TArray<int32>() });
+                Face       = FallbackFace;
+                Scale      = Face->GetScaleForEm(PackState->EmSize);
+                GlyphIndex = Face->FindGlyph(Codepoint);
             }
         }
 
-        Source->Codepoints.Add(Codepoint);
+        int32 PageGlyphIndex = PageGlyphs.FindWithPredicate([Face, GlyphIndex](const FPageGlyph& Other)
+        {
+            return Other.Face == Face && Other.GlyphIndex == GlyphIndex;
+        });
+
+        if (PageGlyphIndex == TArray<FPageGlyph>::InvalidIndex)
+        {
+            FPageGlyph& NewGlyph = PageGlyphs.Emplace();
+            NewGlyph.Face       = Face;
+            NewGlyph.Scale      = Scale;
+            NewGlyph.GlyphIndex = GlyphIndex;
+
+            // What a damaged glyph has up to the damage is still drawn
+            Face->ReadOutline(GlyphIndex, NewGlyph.Outline);
+            NewGlyph.Bounds = FontRasterizer::GetPixelBounds(NewGlyph.Outline, Scale);
+
+            PageGlyphIndex = PageGlyphs.Size() - 1;
+        }
+
+        PageGlyphs[PageGlyphIndex].Codepoints.Add(Codepoint);
     }
+
+    // The tallest first, which leaves the least room unused above the shorter ones
+    PageGlyphs.SortWithPredicate([](const FPageGlyph& First, const FPageGlyph& Second)
+    {
+        if (First.Bounds.GetHeight() != Second.Bounds.GetHeight())
+        {
+            return First.Bounds.GetHeight() > Second.Bounds.GetHeight();
+        }
+
+        return First.Codepoints[0] < Second.Codepoints[0];
+    });
 
     TUniquePtr<FPage> NewPage = MakeUniquePtr<FPage>();
 
-    for (FGlyphSource& Source : Sources)
+    for (const FPageGlyph& PageGlyph : PageGlyphs)
     {
-        if (Source.Codepoints.IsEmpty())
+        const int32 GlyphWidth  = PageGlyph.Bounds.GetWidth();
+        const int32 GlyphHeight = PageGlyph.Bounds.GetHeight();
+
+        FGlyph Glyph;
+        Glyph.BearingX = PageGlyph.Bounds.Left;
+        Glyph.BearingY = PageGlyph.Bounds.Top;
+        Glyph.Advance  = Math::RoundToInt(static_cast<float>(PageGlyph.Face->GetAdvance(PageGlyph.GlyphIndex)) * PageGlyph.Scale);
+
+        if (GlyphWidth > 0 && GlyphHeight > 0)
         {
-            continue;
+            FIntVector2 Position;
+            if (!PackState->Packer->Insert(GlyphWidth + GLYPH_PADDING, GlyphHeight + GLYPH_PADDING, Position.X, Position.Y))
+            {
+                return false;
+            }
+
+            Position.X += GLYPH_PADDING;
+            Position.Y += GLYPH_PADDING;
+
+            uint8* Destination = Coverage.Data() + (Position.Y * Width) + Position.X;
+            FontRasterizer::Rasterize(PageGlyph.Outline, PageGlyph.Scale, PageGlyph.Bounds, Destination, Width);
+
+            Glyph.AtlasRectangle = FRectangle(Position, GlyphWidth, GlyphHeight);
+            OutPackedRegion      = OutPackedRegion.Union(Glyph.AtlasRectangle);
         }
 
-        TArray<stbtt_packedchar> PackedGlyphs;
-        PackedGlyphs.Resize(Source.Codepoints.Size());
-
-        stbtt_pack_range Range = {};
-        Range.font_size                   = Source.FontSize;
-        Range.array_of_unicode_codepoints = Source.Codepoints.Data();
-        Range.num_chars                   = Source.Codepoints.Size();
-        Range.chardata_for_range          = PackedGlyphs.Data();
-
-        if (!stbtt_PackFontRanges(&PackState->Context, Source.FontData, 0, &Range, 1))
+        for (int32 Codepoint : PageGlyph.Codepoints)
         {
-            return false;
-        }
-
-        for (int32 Index = 0; Index < Source.Codepoints.Size(); ++Index)
-        {
-            const stbtt_packedchar& PackedGlyph = PackedGlyphs[Index];
-
-            FGlyph& Glyph = NewPage->Glyphs[Source.Codepoints[Index] - FirstOfPage];
-            Glyph.AtlasRectangle = FRectangle(
-                FIntVector2(static_cast<int32>(PackedGlyph.x0), static_cast<int32>(PackedGlyph.y0)),
-                static_cast<int32>(PackedGlyph.x1) - static_cast<int32>(PackedGlyph.x0),
-                static_cast<int32>(PackedGlyph.y1) - static_cast<int32>(PackedGlyph.y0));
-
-            Glyph.BearingX = Math::RoundToInt(PackedGlyph.xoff);
-            Glyph.BearingY = Math::RoundToInt(PackedGlyph.yoff);
-            Glyph.Advance  = Math::RoundToInt(PackedGlyph.xadvance);
-
-            OutPackedRegion = OutPackedRegion.Union(Glyph.AtlasRectangle);
+            NewPage->Glyphs[Codepoint - FirstOfPage] = Glyph;
         }
     }
 
@@ -364,25 +365,12 @@ bool FFontAtlas::PackPage(int32 PageIndex, FRectangle& OutPackedRegion) const
     }
 
     Pages.Add(PageIndex, ::Move(NewPage));
+    PackedPages.Add(PageIndex);
     return true;
 }
 
-bool FFontAtlas::PackAtSize(int32 InWidth, int32 InHeight)
+bool FFontAtlas::PackAtSize(int32 InWidth, int32 InHeight, const TArray<int32>& PageIndices)
 {
-    TArray<int32> PageIndices;
-    for (const TPair<const int32&, TUniquePtr<FPage>&>& Page : Pages)
-    {
-        PageIndices.Add(Page.First);
-    }
-
-    if (!PageIndices.Contains(0))
-    {
-        PageIndices.Add(0);
-    }
-
-    Algorithm::Sort(PageIndices);
-
-    PackState->Close();
     ClearPages();
 
     const int32 TexelCount = InWidth * InHeight;
@@ -390,12 +378,8 @@ bool FFontAtlas::PackAtSize(int32 InWidth, int32 InHeight)
     Coverage.Resize(TexelCount);
     Memory::Memzero(Coverage.Data(), static_cast<uint64>(TexelCount));
 
-    if (!stbtt_PackBegin(&PackState->Context, Coverage.Data(), InWidth, InHeight, 0, 1, nullptr))
-    {
-        return false;
-    }
-
-    PackState->bIsPacking = true;
+    // Each glyph brings the padding left of it and above it, the sheet's far edges have their own
+    PackState->Packer = MakeUniquePtr<FRectanglePacker>(InWidth - GLYPH_PADDING, InHeight - GLYPH_PADDING);
 
     Width  = InWidth;
     Height = InHeight;
@@ -405,7 +389,7 @@ bool FFontAtlas::PackAtSize(int32 InWidth, int32 InHeight)
     {
         if (!PackPage(PageIndex, PackedRegion))
         {
-            PackState->Close();
+            PackState->Packer.Reset();
             ClearPages();
             return false;
         }
@@ -434,18 +418,16 @@ bool FFontAtlas::RasterizePage(int32 PageIndex) const
         return true;
     }
 
-    TArray<int32> PackedPages;
-    for (const TPair<const int32&, TUniquePtr<FPage>&>& Page : Pages)
-    {
-        PackedPages.Add(Page.First);
-    }
+    // In the order they came, which puts them where they are now if they have to go back on a sheet this size
+    const TArray<int32> PreviousPages = PackedPages;
+    const int32         PreviousSize  = Width;
 
-    const int32 PackedSize = Width;
-    Pages.Add(PageIndex, MakeUniquePtr<FPage>());
+    TArray<int32> GrownPages = PreviousPages;
+    GrownPages.Add(PageIndex);
 
-    for (int32 AtlasSize = PackedSize * 2; AtlasSize <= MAX_ATLAS_SIZE; AtlasSize *= 2)
+    for (int32 AtlasSize = PreviousSize * 2; AtlasSize <= MAX_ATLAS_SIZE; AtlasSize *= 2)
     {
-        if (MutableThis->PackAtSize(AtlasSize, AtlasSize))
+        if (MutableThis->PackAtSize(AtlasSize, AtlasSize, GrownPages))
         {
             MarkLayoutChanged();
             return true;
@@ -455,13 +437,7 @@ bool FFontAtlas::RasterizePage(int32 PageIndex) const
     LOG_ERROR("[FFontAtlas]: Failed to grow past %d texels for codepoint page %d, which will draw as spaces", MAX_ATLAS_SIZE, PageIndex);
 
     UnpackablePages.Add(PageIndex);
-
-    for (int32 PackedPageIndex : PackedPages)
-    {
-        Pages.Add(PackedPageIndex, MakeUniquePtr<FPage>());
-    }
-
-    MutableThis->PackAtSize(PackedSize, PackedSize);
+    MutableThis->PackAtSize(PreviousSize, PreviousSize, PreviousPages);
 
     MarkLayoutChanged();
     return false;
@@ -500,7 +476,7 @@ const FGlyph* FFontAtlas::FindGlyph(int32 Codepoint) const
         return (Glyph.Advance > 0 || !Glyph.AtlasRectangle.IsEmpty()) ? &Glyph : nullptr;
     }
 
-    if (Codepoint < FirstCodepoint || Codepoint >= MaxCodepoint || !PackState || !PackState->bIsPacking)
+    if (Codepoint < FirstCodepoint || Codepoint >= MaxCodepoint || !PackState || !PackState->Packer)
     {
         return nullptr;
     }
@@ -541,27 +517,23 @@ const FGlyph& FFontAtlas::GetGlyph(int32 Codepoint) const
 
 int32 FFontAtlas::GetKerning(int32 Codepoint, int32 NextCodepoint) const
 {
-    if (!PackState || !PackState->bIsPacking)
+    if (!PackState || !PackState->Packer)
     {
         return 0;
     }
 
-    stbtt_fontinfo& FontInfo = PackState->FontInfo;
+    const FFontFace& Face = PackState->Face;
 
-    int32 UnscaledKerning = stbtt_GetCodepointKernAdvance(&FontInfo, Codepoint, NextCodepoint);
-    if (UnscaledKerning == 0 && FontInfo.kern && FontInfo.gpos)
-    {
-        const int32 GposOffset = FontInfo.gpos;
-
-        FontInfo.gpos    = 0;
-        UnscaledKerning  = stbtt_GetCodepointKernAdvance(&FontInfo, Codepoint, NextCodepoint);
-        FontInfo.gpos    = GposOffset;
-    }
-
-    if (UnscaledKerning == 0)
+    // One drawn from a fallback font has no correction, as fonts only have them for their own glyphs
+    const int32 LeftGlyph  = Face.FindGlyph(Codepoint);
+    const int32 RightGlyph = Face.FindGlyph(NextCodepoint);
+    if (LeftGlyph == 0 || RightGlyph == 0)
     {
         return 0;
     }
 
-    return Math::RoundToInt(static_cast<float>(UnscaledKerning) * PackState->ScaleFactor);
+    // Punctuation is in no script of its own, so it goes with the character beside it
+    const uint32 LeftScript = FFontFace::FindScript(Codepoint);
+    const uint32 Script     = (LeftScript != 0) ? LeftScript : FFontFace::FindScript(NextCodepoint);
+    return Math::RoundToInt(static_cast<float>(Face.GetKerning(LeftGlyph, RightGlyph, Script)) * PackState->ScaleFactor);
 }

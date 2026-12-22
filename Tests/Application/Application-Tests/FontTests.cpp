@@ -4,10 +4,14 @@
 #include "TestCommon/TestMacros.h"
 
 #include <Core/Containers/StringConversion.h>
+#include <Core/Filesystem/File.h>
 #include <Core/Misc/Paths.h>
+#include <Core/Platform/PlatformFile.h>
 #include <Application/Text/FontAtlas.h>
 #include <Application/Text/FixedWidthFontFace.h>
 #include <Application/Text/TrueTypeFontFace.h>
+#include <SourceFormats/Font.h>
+#include <SourceFormats/FontRasterizer.h>
 
 static constexpr int32 GTestPixelHeight = 16;
 
@@ -30,6 +34,17 @@ static TArray<int32> FindCharacterStarts(const FString& Text)
     }
 
     return Starts;
+}
+
+static bool ReadBytes(const FString& Path, TArray<uint8>& OutBytes)
+{
+    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Path);
+    return Handle && File::ReadFile(Handle.Get(), OutBytes);
+}
+
+static FString GetFontFixture(const FString& Name)
+{
+    return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/Font/") + Name;
 }
 
 static bool HaveSameCoverage(const FFontAtlas& Atlas, const FGlyph& First, const FGlyph& Second)
@@ -113,6 +128,38 @@ bool FontAtlasPacking_Test()
     TEST_EXPECT(!EmptyAtlas.IsValid());
     TEST_EXPECT_EQ(EmptyAtlas.GetRevision(), 0ull);
 
+    TEST_SECTION(TEXT("Glyphs keep a texel from each other and from the edges, so sampling one never picks up another"));
+    bool bApart = true;
+    for (int32 First = FFontAtlas::FirstCodepoint; First < FFontAtlas::LastCodepoint; ++First)
+    {
+        const FRectangle Rectangle = Atlas->GetGlyph(First).AtlasRectangle;
+        if (Rectangle.IsEmpty())
+        {
+            continue;
+        }
+
+        bApart &= Rectangle.Position.X >= 1 && Rectangle.Position.Y >= 1 && Rectangle.GetRight() < Atlas->GetWidth() && Rectangle.GetBottom() < Atlas->GetHeight();
+
+        const FRectangle Around(FIntVector2(Rectangle.Position.X - 1, Rectangle.Position.Y - 1), Rectangle.Width + 2, Rectangle.Height + 2);
+        for (int32 Second = FFontAtlas::FirstCodepoint; Second < First; ++Second)
+        {
+            bApart &= Around.Intersect(Atlas->GetGlyph(Second).AtlasRectangle).IsEmpty();
+        }
+    }
+
+    TEST_EXPECT(bApart);
+
+    TEST_SECTION(TEXT("An OpenType font with cubic outlines builds too, and what isn't a font leaves the atlas invalid"));
+    TArray<uint8> OpenType;
+    TEST_EXPECT(ReadBytes(GetFontFixture(TEXT("cff.otf")), OpenType));
+
+    FFontAtlas OpenTypeAtlas;
+    TEST_EXPECT(OpenTypeAtlas.Build(OpenType, 32) && !OpenTypeAtlas.GetGlyph('B').AtlasRectangle.IsEmpty() && OpenTypeAtlas.GetGlyph(' ').AtlasRectangle.IsEmpty());
+    TEST_EXPECT_EQ(OpenTypeAtlas.GetAscent() + OpenTypeAtlas.GetDescent(), 33);
+
+    OpenType[0] = 'x';
+    TEST_EXPECT(!OpenTypeAtlas.Build(OpenType, 32) && !OpenTypeAtlas.IsValid());
+
     TEST_SECTION(TEXT("A metrics-only face has no atlas to sample"));
     TSharedPtr<FFixedWidthFontFace> FixedFont = MakeSharedPtr<FFixedWidthFontFace>(8, 16);
     TEST_EXPECT(FixedFont->GetAtlas() == nullptr);
@@ -146,6 +193,38 @@ bool FontGlyphLookup_Test()
 
     TEST_SECTION(TEXT("A glyph is lifted above the baseline"));
     TEST_EXPECT(LetterA.BearingY < 0);
+
+    TEST_SECTION(TEXT("Every glyph is what the font's reader draws at that size, placed and advanced as its metrics say"));
+    TArray<uint8> FontData;
+    FFontFace     Reader;
+    FString       ErrorMessage;
+    TEST_EXPECT(ReadBytes(Paths::GetAssetDir() + TEXT("/Editor/Fonts/consola.ttf"), FontData) && Reader.Load(FontData.Data(), static_cast<uint64>(FontData.Size()), 0, ErrorMessage));
+
+    const float   Scale       = Reader.GetScaleForLineHeight(static_cast<float>(GTestPixelHeight));
+    bool          bAsRead     = true;
+    int32         NumBearings = 0;
+    TArray<uint8> Expected;
+    for (int32 Codepoint = '!'; Codepoint < FFontAtlas::LastCodepoint; ++Codepoint)
+    {
+        FFontOutline Outline;
+        bAsRead &= Reader.ReadOutline(Reader.FindGlyph(Codepoint), Outline);
+
+        const FFontPixelBounds Bounds = FontRasterizer::GetPixelBounds(Outline, Scale);
+        Expected.Resize(Bounds.GetWidth() * Bounds.GetHeight());
+        FontRasterizer::Rasterize(Outline, Scale, Bounds, Expected.Data(), Bounds.GetWidth());
+
+        const FGlyph& Glyph = Atlas.GetGlyph(Codepoint);
+        bAsRead     &= Glyph.BearingX == Bounds.Left && Glyph.BearingY == Bounds.Top && Glyph.Advance == Math::RoundToInt(static_cast<float>(Reader.GetAdvance(Reader.FindGlyph(Codepoint))) * Scale);
+        bAsRead     &= Glyph.AtlasRectangle.Width == Bounds.GetWidth() && Glyph.AtlasRectangle.Height == Bounds.GetHeight();
+        NumBearings += Glyph.BearingX != 0 ? 1 : 0;
+        for (int32 Index = 0; bAsRead && Index < Expected.Size(); ++Index)
+        {
+            const int32 Texel = ((Glyph.AtlasRectangle.Position.Y + Index / Bounds.GetWidth()) * Atlas.GetWidth()) + Glyph.AtlasRectangle.Position.X + Index % Bounds.GetWidth();
+            bAsRead &= Atlas.GetPixels()[(Texel * 4) + 3] == Expected[Index];
+        }
+    }
+
+    TEST_EXPECT(bAsRead && NumBearings > 10);
 
     TEST_SECTION(TEXT("Space carries an advance but no geometry"));
     const FGlyph& Space = Atlas.GetGlyph(' ');
@@ -262,6 +341,20 @@ bool FontKerning_Test()
 
     TEST_SECTION(TEXT("A pair with nothing to correct is left alone"));
     TEST_EXPECT_EQ(Atlas.GetKerning('n', 'n'), 0);
+
+    TEST_SECTION(TEXT("Punctuation is of no script itself, and is corrected as one of the script of the letter beside it, on either side"));
+    TArray<uint8> Scripts;
+    FFontAtlas    ScriptAtlas;
+    TEST_EXPECT(ReadBytes(GetFontFixture(TEXT("gpos.ttf")), Scripts) && ScriptAtlas.Build(Scripts, 200));
+    TEST_EXPECT_EQ(ScriptAtlas.GetKerning('A', '-'), -3);
+    TEST_EXPECT_EQ(ScriptAtlas.GetKerning('-', 'A'), -6);
+
+    TEST_SECTION(TEXT("A character the font lacks has no correction, though the font has one for its missing glyph"));
+    TArray<uint8> Pairs;
+    FFontAtlas    PairAtlas;
+    TEST_EXPECT(ReadBytes(GetFontFixture(TEXT("kern.ttf")), Pairs) && PairAtlas.Build(Pairs, 200));
+    TEST_EXPECT_EQ(PairAtlas.GetKerning('A', 'B'), -11);
+    TEST_EXPECT_EQ(PairAtlas.GetKerning('A', 0x65E5), 0);
 
     TEST_SECTION(TEXT("The correction lands on the left glyph of the pair, so it moves the right one along"));
     const FShapedRun& Shaped = Font->ShapeText(FStringView(TEXT("AV")));
@@ -500,9 +593,58 @@ bool FontFallback_Test()
     TEST_EXPECT(Sun.Advance <= Font->GetLineHeight());
     TEST_EXPECT(Sun.AtlasRectangle.Height <= Font->GetAscent() + Font->GetDescent());
 
+    TEST_SECTION(TEXT("Two characters of a page from two fonts are drawn from their own, though both are the same glyph number in Windows 11's"));
+    TEST_EXPECT(!Atlas.GetGlyph(0x5141).AtlasRectangle.IsEmpty() && !Atlas.GetGlyph(0x5170).AtlasRectangle.IsEmpty());
+    TEST_EXPECT(!HaveSameCoverage(Atlas, Atlas.GetGlyph(0x5141), Atlas.GetGlyph(0x5170)));
+
     TEST_SECTION(TEXT("A code point that no font has draws the editor font's missing-glyph box"));
     TEST_EXPECT(!Missing.AtlasRectangle.IsEmpty());
     TEST_EXPECT(HaveSameCoverage(Atlas, Missing, Missing2));
+    TEST_EXPECT(Missing.AtlasRectangle == Missing2.AtlasRectangle);
+
+    TArray<uint8> CubicFont;
+    TEST_EXPECT(ReadBytes(GetFontFixture(TEXT("cff.otf")), CubicFont));
+
+    TEST_SECTION(TEXT("A page the sheet doubles more than once for is there on the first asking, and so are the ones before it"));
+    FFontAtlas GrownAtlas;
+    TEST_EXPECT(GrownAtlas.Build(CubicFont, 26));
+
+    // The private page takes next to no room, as all of it is the one missing glyph
+    const FGlyph Private       = GrownAtlas.GetGlyph(0xF0000);
+    const int32  WidthBefore   = GrownAtlas.GetWidth();
+    const FGlyph FirstAsked    = GrownAtlas.GetGlyph(0x65E5);
+    const uint64 GrownRevision = GrownAtlas.GetRevision();
+    TEST_EXPECT(GrownAtlas.GetWidth() > WidthBefore * 2);
+    TEST_EXPECT(!FirstAsked.AtlasRectangle.IsEmpty());
+    TEST_EXPECT(!Private.AtlasRectangle.IsEmpty());
+    TEST_EXPECT_EQ(GrownAtlas.GetGlyph(0xF0000).AtlasRectangle.Width, Private.AtlasRectangle.Width);
+    TEST_EXPECT_EQ(GrownAtlas.GetGlyph(0xF0000).AtlasRectangle.Height, Private.AtlasRectangle.Height);
+    TEST_EXPECT_EQ(GrownAtlas.GetRevision(), GrownRevision);
+
+    TEST_SECTION(TEXT("The em is what the fonts share, whatever units they have for it: this one's line and em are the same 26 pixels"));
+    TEST_EXPECT_EQ(FirstAsked.Advance, 26);
+
+    TEST_SECTION(TEXT("A page no sheet has room for draws as spaces, and the ones before it are where they were"));
+    FFontAtlas FullAtlas;
+    TEST_EXPECT(FullAtlas.Build(CubicFont, 300));
+
+    const FGlyph  LastToFit  = FullAtlas.GetGlyph(0x65E5);
+    const int32   FullWidth  = FullAtlas.GetWidth();
+    const int32   FullTexels = FullWidth * FullAtlas.GetHeight() * 4;
+    TArray<uint8> FullPixels;
+    FullPixels.Append(FullAtlas.GetPixels(), FullTexels);
+    TEST_EXPECT(!LastToFit.AtlasRectangle.IsEmpty());
+
+    const FGlyph Refused = FullAtlas.GetGlyph(0x5141);
+    TEST_EXPECT(Refused.AtlasRectangle.IsEmpty());
+    TEST_EXPECT_EQ(Refused.Advance, FullAtlas.GetGlyph(' ').Advance);
+    TEST_EXPECT_EQ(FullAtlas.GetWidth(), FullWidth);
+    TEST_EXPECT(FullAtlas.GetWidth() == FullWidth && Memory::Memcmp(FullAtlas.GetPixels(), FullPixels.Data(), static_cast<uint64>(FullTexels)) == 0);
+
+    const uint64 FullRevision = FullAtlas.GetRevision();
+    TEST_EXPECT(FullAtlas.GetGlyph(0x65E5).AtlasRectangle == LastToFit.AtlasRectangle);
+    TEST_EXPECT(FullAtlas.GetGlyph(0x5141).AtlasRectangle.IsEmpty());
+    TEST_EXPECT_EQ(FullAtlas.GetRevision(), FullRevision);
 #endif
 
     TEST_END();

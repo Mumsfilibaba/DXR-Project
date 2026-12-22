@@ -57,7 +57,7 @@ public:
      * anything outside that range can be rasterized later. The atlas is grown until every glyph fits, so a
      * large pixel height does not silently drop glyphs.
      *
-     * @param InFontData    The contents of a TrueType file.
+     * @param InFontData    The contents of a TrueType or OpenType file, a collection's first font being the one used.
      * @param InPixelHeight The height to rasterize at, in pixels.
      * @return True when the font parsed and every glyph was packed.
      */
@@ -85,7 +85,7 @@ public:
      * @param Codepoint     The codepoint on the left.
      * @param NextCodepoint The codepoint on the right.
      * @return The correction in pixels, negative where the pair tucks together and zero where the face
-     * has no kern table or no entry for the pair.
+     * has none for the pair or lacks either of its characters.
      */
     NODISCARD int32 GetKerning(int32 Codepoint, int32 NextCodepoint) const;
 
@@ -157,7 +157,7 @@ private:
     struct FPackState;
     struct FPage;
 
-    bool PackAtSize(int32 InWidth, int32 InHeight);
+    bool PackAtSize(int32 InWidth, int32 InHeight, const TArray<int32>& PageIndices);
     bool PackPage(int32 PageIndex, FRectangle& OutPackedRegion) const;
     bool RasterizePage(int32 PageIndex) const;
     void ExpandCoverage(const FRectangle& Region) const;
@@ -178,6 +178,7 @@ private:
     int32                                  CapHeight;
     mutable TArray<uint8>                  Coverage;
     mutable TMap<int32, TUniquePtr<FPage>> Pages;
+    mutable TArray<int32>                  PackedPages;
     mutable TSet<int32>                    UnpackablePages;
     mutable TUniquePtr<FPackState>         PackState;
     mutable const FPage*                   FirstPage;

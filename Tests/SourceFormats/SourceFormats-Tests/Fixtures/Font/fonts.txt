@@ -1,0 +1,374 @@
+font maps_groups.ttf 0
+metrics 800 -200 90 750 -250 100
+style 650 1 690 480
+name 1 Qüadratic
+name 2 Bold
+name 4 Full 😀
+name 6 Post-Script
+name 3 
+map 32 4
+map 65 1
+map 66 2
+map 67 3
+map 69 5
+map 70 6
+map 71 7
+map 72 8
+map 73 9
+map 74 10
+map 76 12
+map 83 19
+map 68 0
+map 75 0
+map 64 0
+map 31 0
+map 61508 2
+map 128512 1
+map 128514 3
+map 128515 0
+map 1114111 0
+variant 65 65024 1
+variant 65 65039 3
+variant 67 65039 19
+variant 12289 65039 2
+variant 70 65039 0
+variant 66 65039 2
+variant 65 917760 5
+variant 67 917760 3
+variant 65 65025 1
+glyph 0 M 50 0 L 50 700 L 450 700 L 450 0 L 50 0 M 100 50 L 400 50 L 400 650 L 100 650 L 100 50
+advance 0 500 50
+glyph 1 M 0 0 L 300 700 L 600 0 L 0 0
+advance 1 600 0
+glyph 2 M 300 0 Q 100 0 100 250 Q 100 500 300 500 Q 500 500 500 250 Q 500 0 300 0
+advance 2 650 100
+glyph 3 M 20 300 Q 20 0 220 0 Q 220 300 20 300
+advance 3 650 20
+glyph 4 
+advance 4 650 7
+glyph 5 M 10 -20 L 310 680 L 610 -20 L 10 -20 M 850 300 Q 750 300 750 425 Q 750 550 850 550 Q 950 550 950 425 Q 950 300 850 300
+advance 5 650 10
+glyph 6 M 50 180 L 200 1230 L 350 180 L 50 180 M -75 -205 Q -75 20 175 20 Q 175 -205 -75 -205
+advance 6 650 -75
+glyph 7 M 400 0 L 50 300 L 400 600 L 400 0 M 102.639 -336.466 Q -72.3612 188.535 -16.1112 457.284 Q 40.1388 726.034 302.639 813.534 L 715.139 451.034 Q 890.139 -73.9655 102.639 -336.466 M 315.139 151.035 L 270.889 286.284 Q 280.139 306.034 292.639 293.534 Q 305.139 281.034 360.139 166.035 L 315.139 151.035
+advance 7 650 -72
+glyph 8 M 0 0 L 300 700 L 600 0 L 0 0 M 100 1000 Q 100 700 300 700 Q 300 1000 100 1000 M 100 200 Q -100 200 -100 450 Q -100 700 100 700 Q 300 700 300 450 Q 300 200 100 200
+advance 8 650 -100
+glyph 9 M 2.5 95 L 77.5 270 L 152.5 95 L 2.5 95 M 212.5 175 Q 187.5 175 187.5 206.25 Q 187.5 237.5 212.5 237.5 Q 237.5 237.5 237.5 206.25 Q 237.5 175 212.5 175 M 5 6 L 305 706 L 605 6 L 5 6 M 105 1006 Q 105 706 305 706 Q 305 1006 105 1006 M 105 206 Q -95 206 -95 456 Q -95 706 105 706 Q 305 706 305 456 Q 305 206 105 206
+advance 9 650 -95
+glyph 10 M 0 0 L 0 200 L 200 200 L 200 0 L 0 0
+advance 10 650 0
+glyph 11 
+advance 11 650 7
+glyph 12 M -150 -250 Q -150 100 25 250 Q 200 400 550 400 L 900 100 Q 900 -250 -150 -250 M 300 0 L 301 90 Q 320 100 330 90 Q 340 80 360 0 L 300 0
+advance 12 650 -150
+glyph 13 damaged
+advance 13 650 7
+glyph 14 damaged
+advance 14 650 7
+glyph 15 damaged
+advance 15 650 7
+glyph 16 damaged
+advance 16 650 7
+glyph 17 damaged
+advance 17 650 7
+glyph 18 damaged
+advance 18 650 7
+glyph 19 M 40 0 L 140 0 Q 140 100 40 0
+advance 19 650 40
+font maps_segments.ttf 0
+metrics 900 -100 0 900 -100 0
+style 700 1 0 0
+name 1 MäcÄ
+name 2 Sym
+map 32 4
+map 65 1
+map 66 2
+map 67 3
+map 69 5
+map 70 6
+map 71 7
+map 72 8
+map 73 9
+map 74 10
+map 76 12
+map 83 19
+map 68 0
+map 75 0
+map 64 0
+map 84 0
+map 65535 0
+map 65601 0
+variant 65 65039 1
+glyph 0 M 50 0 L 50 700 L 450 700 L 450 0 L 50 0 M 100 50 L 400 50 L 400 650 L 100 650 L 100 50
+advance 0 100 50
+glyph 1 M 0 0 L 300 700 L 600 0 L 0 0
+advance 1 110 0
+glyph 2 M 300 0 Q 100 0 100 250 Q 100 500 300 500 Q 500 500 500 250 Q 500 0 300 0
+advance 2 120 100
+glyph 3 M 20 300 Q 20 0 220 0 Q 220 300 20 300
+advance 3 130 20
+glyph 4 
+advance 4 140 7
+glyph 5 M 10 -20 L 310 680 L 610 -20 L 10 -20 M 850 300 Q 750 300 750 425 Q 750 550 850 550 Q 950 550 950 425 Q 950 300 850 300
+advance 5 150 10
+glyph 6 M 50 180 L 200 1230 L 350 180 L 50 180 M -75 -205 Q -75 20 175 20 Q 175 -205 -75 -205
+advance 6 160 -75
+glyph 7 M 400 0 L 50 300 L 400 600 L 400 0 M 102.639 -336.466 Q -72.3612 188.535 -16.1112 457.284 Q 40.1388 726.034 302.639 813.534 L 715.139 451.034 Q 890.139 -73.9655 102.639 -336.466 M 315.139 151.035 L 270.889 286.284 Q 280.139 306.034 292.639 293.534 Q 305.139 281.034 360.139 166.035 L 315.139 151.035
+advance 7 170 -72
+glyph 8 M 0 0 L 300 700 L 600 0 L 0 0 M 100 1000 Q 100 700 300 700 Q 300 1000 100 1000 M 100 200 Q -100 200 -100 450 Q -100 700 100 700 Q 300 700 300 450 Q 300 200 100 200
+advance 8 180 -100
+glyph 9 M 2.5 95 L 77.5 270 L 152.5 95 L 2.5 95 M 212.5 175 Q 187.5 175 187.5 206.25 Q 187.5 237.5 212.5 237.5 Q 237.5 237.5 237.5 206.25 Q 237.5 175 212.5 175 M 5 6 L 305 706 L 605 6 L 5 6 M 105 1006 Q 105 706 305 706 Q 305 1006 105 1006 M 105 206 Q -95 206 -95 456 Q -95 706 105 706 Q 305 706 305 456 Q 305 206 105 206
+advance 9 190 -95
+glyph 10 M 0 0 L 0 200 L 200 200 L 200 0 L 0 0
+advance 10 200 0
+glyph 11 
+advance 11 210 7
+glyph 12 M -150 -250 Q -150 100 25 250 Q 200 400 550 400 L 900 100 Q 900 -250 -150 -250 M 300 0 L 301 90 Q 320 100 330 90 Q 340 80 360 0 L 300 0
+advance 12 220 -150
+glyph 13 damaged
+advance 13 230 7
+glyph 14 damaged
+advance 14 240 7
+glyph 15 damaged
+advance 15 250 7
+glyph 16 damaged
+advance 16 260 7
+glyph 17 damaged
+advance 17 270 7
+glyph 18 damaged
+advance 18 280 7
+glyph 19 M 40 0 L 140 0 Q 140 100 40 0
+advance 19 290 40
+font maps_symbol.ttf 0
+metrics 850 -210 0 0 0 0
+style 400 0 0 0
+map 65 1
+map 61505 1
+map 67 3
+map 68 0
+map 321 0
+map 61761 5
+map 32 4
+font maps_roman.ttf 0
+metrics 700 -300 50 700 -300 50
+style 300 0 0 0
+map 65 1
+map 228 2
+map 711 3
+map 8364 5
+map 138 0
+map 255 0
+map 66 0
+font maps_run.ttf 0
+map 64 0
+map 65 1
+map 67 3
+map 68 0
+map 69 5
+map 70 0
+map 71 0
+font maps_bytes.ttf 0
+map 65 1
+map 255 2
+map 321 0
+map 511 0
+font maps_long_run.ttf 0
+map 128511 0
+map 128512 1
+map 128514 3
+map 128515 0
+map 65 0
+font maps_same.ttf 0
+map 32 1
+map 126 1
+map 127 0
+map 12288 2
+map 12543 2
+map 12544 0
+font limits.ttf 0
+glyph 1 M 0 0 L 300 700 L 600 0 L 0 0 M 1 2 L 301 702 L 601 2 L 1 2
+glyph 13 damaged
+font kern.ttf 0
+kern 1 2 - -57
+kern 1 3 - -99
+kern 2 1 - 20
+kern 2 2 - 11
+kern 2 3 - 13
+kern 3 3 - 8
+kern 3 1 - 9
+kern 1 1 - 6
+kern 5 5 - 3
+kern 5 4 - 0
+kern 0 0 - 0
+kern 4 1 - 0
+kern 1 0 - -70
+font kern_apple.ttf 0
+kern 1 2 - -51
+kern 1 3 - 0
+kern 2 2 - 25
+kern 2 3 - -40
+kern 3 3 - 4
+kern 3 2 - 0
+kern 7 2 - 0
+kern 8 2 - 0
+kern 1 5 - 0
+font gpos.ttf 0
+kern 1 1 latn -11
+kern 1 3 latn -13
+kern 2 2 latn 21
+kern 1 2 latn -41
+kern 1 5 latn -42
+kern 1 7 latn 0
+kern 2 5 latn -5
+kern 2 3 latn 0
+kern 3 2 latn -4
+kern 3 1 latn -31
+kern 5 1 latn -51
+kern 5 9 latn 53
+kern 6 4 latn 64
+kern 4 1 latn 0
+kern 1 9 latn 0
+kern 1 3 DFLT -100
+kern 1 3 - -100
+kern 1 3 thai -100
+kern 1 1 DFLT 0
+kern 1 2 DFLT 0
+kern 6 3 DFLT -200
+kern 0 3 DFLT 0
+kern 5 3 DFLT 0
+kern 8 3 DFLT 0
+kern 1 3 grek -113
+kern 1 1 grek -11
+kern 3 1 grek 0
+kern 7 1 grek 0
+kern 1 2 cyrl -77
+kern 1 1 cyrl 0
+font gpos_latin.ttf 0
+kern 1 1 cyrl -3
+kern 1 1 latn -6
+kern 1 1 thai -6
+kern 1 1 - -6
+font cff.otf 0
+metrics 800 -200 0 800 -200 0
+map 65 1
+map 66 2
+map 67 3
+map 68 4
+map 69 5
+map 70 6
+map 71 7
+map 72 8
+map 73 9
+map 74 10
+map 75 11
+map 76 12
+map 77 13
+map 180 14
+map 193 15
+map 32 16
+glyph 0 M 0 0 L 0 700 L 500 700 L 500 0 L 0 0
+glyph 1 M 100 50 L 300 50 L 300 350 L 100 350 L 100 50
+glyph 2 M 70 0 L 170 0 L 170 200 L 120 200 L 120 100 L 70 0 M 120 400 L 120 460 L 190 460 L 190 540 L 120 400
+glyph 3 M 10 20 C 20 120 70 180 160 190 C 260 160 330 100 350 10 L 10 20
+glyph 4 M 0 0 C 10 100 60 160 150 170 L 350 -130 L 0 0 M 750 -130 L 850 -120 L 870 -30 C 840 10 790 70 720 90 L 750 -130
+glyph 5 M 5 10 C 12 110 32 170 32 260 C 32 340 2 390 2 430 L 5 10 M 302 430 C 302 480 362 550 362 630 L 302 430
+glyph 6 M 5 10 C 105 17 125 77 215 77 C 295 77 325 27 365 27 L 5 10 M 365 327 C 415 327 475 397 555 397 L 365 327
+glyph 7 M 5 10 C 55 10 115 80 115 160 L 5 10 M 315 160 C 365 160 425 230 434 310 L 315 160 M 634 310 C 684 310 744 380 744 460 C 744 420 774 400 684 400 L 634 310 M 884 400 C 934 400 994 470 994 550 C 994 510 1024 490 934 505 L 884 400 M 934 905 C 935 905 937 908 937 912 C 937 917 943 924 951 924 C 960 924 970 935 983 947 L 934 905
+glyph 8 M 5 10 C 5 60 65 130 145 130 L 5 10 M 345 130 C 345 180 405 250 485 259 L 345 130 M 685 259 C 685 309 745 379 825 379 C 785 379 815 359 815 269 L 685 259 M 1015 269 C 1015 319 1075 389 1155 389 C 1115 389 1145 369 1160 279 L 1015 269
+glyph 9 M 5 10 C 55 10 115 17 195 17 C 285 17 325 10 355 10 L 5 10 M 355 110 C 405 111 465 113 535 116 C 615 120 705 115 745 109 L 355 110 M 745 209 C 795 210 855 212 925 212 C 1005 212 1095 207 1135 209 L 745 209 M 1135 309 C 1185 310 1245 312 1315 315 C 1395 319 1485 314 1525 309 L 1135 309 M 2225 309 C 2226 359 2228 419 2231 489 C 2235 569 2230 659 2225 699 L 2225 309
+glyph 10 M 100 50 L 200 50 L 200 150 L 160 150 L 100 50
+glyph 11 M 0 0 L 100 0 L 130 40 L 130 140 L 100 180 L 0 180 L 0 0
+glyph 12 M -20 -500 L -520 524 L -413 417 L -305 1548 L -204.5 1347.75 L -20 -500
+glyph 13 M 0 0 L 7 6 L 19.5 13 L -10.5 43 L 39.5 103 L 46.5 110 L 76.5 130 L 86.5 135 L 95.5 155 L 128.5 199 L 153.5 225 L 214.5 289 L 295.5 372 L 366.5 444 L 377.5 456 L 391.5 471 L 407.5 487 L 411.5 488 L 413.5 491 L 419.5 498 L 427.5 503 L 0 0
+glyph 14 M 200 700 L 250 800 L 300 800 L 200 700
+glyph 15 M 70 0 L 170 0 L 170 200 L 120 200 L 120 100 L 70 0 M 120 400 L 120 460 L 190 460 L 190 540 L 120 400 M 230 740 L 280 840 L 330 840 L 230 740
+glyph 16 
+glyph 17 damaged
+glyph 18 damaged
+glyph 19 damaged
+glyph 20 damaged
+glyph 21 damaged
+glyph 22 damaged
+glyph 23 damaged
+glyph 24 damaged
+glyph 25 damaged
+glyph 26 damaged
+glyph 27 damaged
+glyph 28 damaged
+font cff_ranges.otf 0
+glyph 15 M 70 0 L 170 0 L 170 200 L 120 200 L 120 100 L 70 0 M 120 400 L 120 460 L 190 460 L 190 540 L 120 400 M 230 740 L 280 840 L 330 840 L 230 740
+glyph 16 
+glyph 17 damaged
+glyph 18 damaged
+glyph 19 damaged
+glyph 20 damaged
+glyph 21 damaged
+glyph 22 damaged
+glyph 23 damaged
+glyph 24 damaged
+glyph 25 damaged
+glyph 26 damaged
+glyph 27 damaged
+glyph 28 damaged
+font cff_long_ranges.otf 0
+glyph 15 M 70 0 L 170 0 L 170 200 L 120 200 L 120 100 L 70 0 M 120 400 L 120 460 L 190 460 L 190 540 L 120 400 M 230 740 L 280 840 L 330 840 L 230 740
+glyph 16 
+glyph 17 damaged
+glyph 18 damaged
+glyph 19 damaged
+glyph 20 damaged
+glyph 21 damaged
+glyph 22 damaged
+glyph 23 damaged
+glyph 24 damaged
+glyph 25 damaged
+glyph 26 damaged
+glyph 27 damaged
+glyph 28 damaged
+font cff_standard.otf 0
+glyph 126 M 70 0 L 170 0 L 170 200 L 120 200 L 120 100 L 70 0 M 120 400 L 120 460 L 190 460 L 190 540 L 120 400 M 230 740 L 280 840 L 330 840 L 230 740
+glyph 0 
+font limits.otf 0
+glyph 1 M 100 100 L 130 140 L 100 180 L 200 180 L 100 100
+glyph 2 damaged
+font cid.otf 0
+glyph 0 M 100 100 L 400 100 L 400 500 L 100 100
+glyph 1 M 100 100 L 400 100 L 400 500 L 100 100
+glyph 2 M 100 100 L 400 100 L 400 500 L 100 100
+glyph 3 M 50 50 L 50 300 L 150 300 L 50 50
+glyph 4 M 100 100 L 350 350 L 100 100
+glyph 5 M 100 100 L 350 350 L 100 100
+glyph 6 M 100 100 L 350 350 L 100 100
+font cid_matrices.otf 0
+glyph 0 M 50 50 L 200 50 L 200 250 L 50 50
+glyph 1 M 95 100 L -30 600 L 170 600 L 95 100
+glyph 2 M 50 50 L 200 50 L 200 250 L 50 50
+glyph 3 M 95 100 L -30 600 L 170 600 L 95 100
+glyph 4 M 50 50 L 200 50 L 200 250 L 50 50
+glyph 5 M 95 100 L -30 600 L 170 600 L 95 100
+glyph 6 damaged
+font cff2.otf 0
+glyph 0 M 0 0 L 100 200 L 0 0
+glyph 1 M 100 100 L 400 100 L 400 500 L 100 100
+glyph 2 M 100 100 L 300 400 L 100 100
+glyph 3 M 100 100 L 400 100 L 400 500 L 100 100
+glyph 4 M 50 0 L 50 500 L 250 500 L 260 520 L 50 0
+glyph 5 damaged
+glyph 6 M 0 0 L 20 30 L 0 0
+font cff2_long.otf 0
+glyph 0 M 0 0 L 100 200 L 0 0
+glyph 1 M 100 100 L 400 100 L 400 500 L 100 100
+glyph 2 M 100 100 L 300 400 L 100 100
+glyph 3 M 100 100 L 400 100 L 400 500 L 100 100
+glyph 4 M 50 0 L 50 500 L 250 500 L 260 520 L 50 0
+glyph 5 damaged
+glyph 6 M 0 0 L 20 30 L 0 0
+font collection.ttc 0
+name 1 Qüadratic
+map 65 1
+map 83 19
+font collection.ttc 1
+name 1 Cubic
+map 65 1
+map 83 0

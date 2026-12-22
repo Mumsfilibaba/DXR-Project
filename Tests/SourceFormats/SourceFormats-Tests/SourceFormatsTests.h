@@ -33,3 +33,4 @@ bool AlembicSurfaces_Test();
 bool AlembicMaterials_Test();
 bool OpenVDB_Test();
 bool ColorMetadata_Test();
+bool Font_Test();
