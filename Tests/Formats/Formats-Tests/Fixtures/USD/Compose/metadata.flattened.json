@@ -1,0 +1,147 @@
+{
+ "/": {
+  "fields": {
+   "colorConfiguration": {
+    "asset": "{FOLDER}/metadata_weak.usda"
+   },
+   "comment": "Time codes in metadata, which a layer offset moves, and asset paths in a root layer's metadata, which are anchored",
+   "customLayerData": {
+    "dict": {
+     "file": {
+      "asset": "{FOLDER}/metadata_weak.usda"
+     },
+     "start": 5.0
+    }
+   },
+   "primChildren": [
+    "Moved"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/Moved": {
+  "fields": {
+   "customData": {
+    "dict": {
+     "file": {
+      "asset": "{FOLDER}/metadata.usda"
+     },
+     "frame": 20.0,
+     "frames": [
+      12.0,
+      14.0
+     ],
+     "inner": {
+      "dict": {
+       "frame": 22.0
+      }
+     },
+     "number": 5.0
+    }
+   },
+   "properties": [
+    "file",
+    "many",
+    "moving",
+    "own",
+    "still",
+    "x"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Moved.file": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/metadata.usda"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Moved.many": {
+  "fields": {
+   "custom": false,
+   "default": [
+    16.0,
+    18.0
+   ],
+   "typeName": "timecode[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Moved.moving": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      10.0,
+      12.0
+     ],
+     [
+      30.0,
+      14.0
+     ]
+    ]
+   },
+   "typeName": "timecode",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Moved.own": {
+  "fields": {
+   "custom": false,
+   "customData": {
+    "dict": {
+     "frame": 5.0
+    }
+   },
+   "default": 4.0,
+   "typeName": "timecode",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Moved.still": {
+  "fields": {
+   "custom": false,
+   "default": 18.0,
+   "typeName": "timecode",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Moved.x": {
+  "fields": {
+   "custom": false,
+   "customData": {
+    "dict": {
+     "frame": 20.0
+    }
+   },
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

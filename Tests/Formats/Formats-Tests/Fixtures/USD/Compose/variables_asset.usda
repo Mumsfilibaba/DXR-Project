@@ -1,0 +1,23 @@
+#usda 1.0
+(
+    defaultPrim = "Asset"
+    expressionVariables = {
+        string WHICH = "b"
+        string OWN = "a"
+        string DEFAULTED = "own"
+        dictionary TABLE = { string OUTER = "asset" }
+    }
+)
+
+def "Asset"
+{
+    asset file = @`"./file_${WHICH}_${OWN}_${DEFAULTED}.txt"`@
+
+    def "ByWhich" ( references = @`"./variables_${WHICH}.usda"`@ )
+    {
+    }
+
+    def "ByOwn" ( references = @`"./variables_${OWN}.usda"`@ )
+    {
+    }
+}

@@ -1,0 +1,103 @@
+#usda 1.0
+(
+    "Asset paths and variant selections given by expressions of the layers' expression variables, which a referencing stage's override"
+    expressionVariables = {
+        string LAYER = "weak"
+        string WHICH = "a"
+        string VARIANT = "two"
+        string NOTHING = "`None`"
+        string NESTED = "`'./variables_${WHICH}.usda'`"
+        token TOKEN = "two"
+        int NUMBER = 2
+        dictionary TABLE = { string INNER = "root" }
+    }
+    subLayers = [
+        @`"./variables_${LAYER}.usda"`@ (offset = 10; scale = 2),
+        @`${NOTHING}`@,
+        @`${MISSING}`@
+    ]
+    customLayerData = { asset file = @`"./variables_${LAYER}.usda"`@ }
+    colorConfiguration = @./variables_weak.usda@
+)
+
+def "Selected" (
+    variants = { string v = "`${VARIANT}`" }
+    prepend variantSets = "v"
+)
+{
+    variantSet "v" = {
+        "one" {
+            int x = 1
+        }
+        "two" {
+            int x = 2
+        }
+    }
+}
+
+over "FailedSelection" ( variants = { string v = "`${MISSING}`" } )
+{
+}
+
+over "TokenSelection" ( variants = { string v = "`${TOKEN}`" } )
+{
+}
+
+over "NumberSelection" ( variants = { string v = "`${NUMBER}`" } )
+{
+}
+
+over "EmptySelection" ( variants = { string v = "`${NOTHING}`" } )
+{
+}
+
+def "Referenced" ( references = @`"./variables_${WHICH}.usda"`@</A> )
+{
+}
+
+def "Nested" ( references = @`${NESTED}`@ )
+{
+}
+
+def "Twice" ( prepend references = [@`"./variables_${WHICH}.usda"`@</A>, @./variables_a.usda@</A>, @`if(eq(${NUMBER}, 2), "./variables_b.usda")`@</A>] )
+{
+}
+
+def "Paid" ( payload = @`"./variables_${WHICH}.usda"`@</A> )
+{
+}
+
+def "Nowhere" ( references = [@`${NOTHING}`@</A>, @`${MISSING}`@</A>, @`["./variables_a.usda"]`@</A>] )
+{
+    int own = 1
+}
+
+def "Overridden" ( references = @./variables_asset.usda@ )
+{
+}
+
+def "ThroughMiddle" ( references = @./variables_middle.usda@ )
+{
+}
+
+def "Assets" (
+    customData = {
+        asset file = @`"./file_${WHICH}.txt"`@
+        dictionary inner = { asset[] files = [@`"./file_${WHICH}.txt"`@, @./variables_a.usda@] }
+        string kept = "`${WHICH}`"
+    }
+)
+{
+    asset one = @`"./file_${WHICH}.txt"`@
+    asset found = @`"./variables_${WHICH}.usda"`@
+    asset bare = @`"file_${WHICH}.txt"`@
+    asset nothing = @`${NOTHING}`@
+    asset failed = @`${MISSING}`@
+    asset wrong = @`${NUMBER}`@
+    asset[] many = [@`"./file_${WHICH}.txt"`@, @./plain.txt@, @`${MISSING}`@, @`${NOTHING}`@]
+    asset moving.timeSamples = {
+        0: @`"./file_${WHICH}.txt"`@,
+        1: @./plain.txt@
+    }
+    string text = "`${WHICH}`"
+}

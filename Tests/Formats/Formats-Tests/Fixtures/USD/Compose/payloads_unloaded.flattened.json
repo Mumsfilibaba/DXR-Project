@@ -1,0 +1,33 @@
+{
+ "/": {
+  "fields": {
+   "comment": "The payloads of payloads.usda, for a stage opened without them",
+   "primChildren": [
+    "Heavy"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/Heavy": {
+  "fields": {
+   "properties": [
+    "shared"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Heavy.shared": {
+  "fields": {
+   "custom": false,
+   "default": 8.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

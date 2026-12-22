@@ -308,6 +308,9 @@ struct FUSDLayer
 {
     TArray<FUSDSpec>     Specs;
     TMap<FString, int32> SpecIndices;
+
+    /** @brief What reading the layer left out and why */
+    TArray<FString> Warnings;
 };
 
 struct FUSDZEntry
@@ -351,6 +354,34 @@ public:
 private:
     TArray64<uint8>    Bytes;
     TArray<FUSDZEntry> Entries;
+};
+
+class FORMATUSD_API FUSDZPackageCache
+{
+public:
+    /**
+     * @brief Find the file a package path names, each package opened once: one inside a package, such as Car.usdz[Paint.png], or inside a
+     * package in a package, such as Cars.usdz[Car.usdz[Paint.png]], and for a package's own path its root layer
+     * @param Path The package path
+     * @param OutPackage The package the file is in, kept as long as the cache is
+     * @param OutPath The path with its package normalized and its file named as the package names it
+     * @param OutError Why a package on the way can't be read, or has no root layer; empty when only the file is missing
+     * @return Returns the file, or nullptr
+     */
+    const FUSDZEntry* Find(const FString& Path, const FUSDZPackage*& OutPackage, FString& OutPath, FString& OutError);
+
+    /**
+     * @brief A relative asset path that a layer inside a package authors made absolute as OpenUSD makes it: one starting with ./ or ../ beside
+     * the layer, and another the first of beside the layer, beside the package's root layer and beside the package on disk where there's a
+     * file, or else as it's written
+     */
+    FString Anchor(const FString& Path, const FString& LayerPath);
+
+private:
+    const FUSDZPackage* Open(const FString& Path, const FUSDZPackage* Outer, const FUSDZEntry* Entry, FString& OutError);
+
+    TMap<FString, TSharedPtr<FUSDZPackage>> Packages;
+    TMap<FString, FString>                  Errors;
 };
 
 class FMaterialXDocument;

@@ -1,0 +1,524 @@
+{
+ "/": {
+  "fields": {
+   "defaultPrim": "Root",
+   "primChildren": [
+    "Root"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/Root": {
+  "fields": {
+   "primChildren": [
+    "Whole",
+    "Bare",
+    "Layer",
+    "Missing"
+   ],
+   "properties": [
+    "bareInside",
+    "inside"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Root.bareInside": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[tex/a.txt]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root.inside": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[tex/a.txt]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Bare": {
+  "fields": {
+   "primChildren": [
+    "Deep"
+   ],
+   "properties": [
+    "bare",
+    "beside",
+    "dotted",
+    "missing",
+    "neighbour",
+    "own",
+    "rooted",
+    "two",
+    "up",
+    "x"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Root/Bare.bare": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[tex/a.txt]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Bare.beside": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/tex/beside.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Bare.dotted": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[sub/tex/a.txt]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Bare.missing": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "tex/nope.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Bare.neighbour": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[sub/bare.usda]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Bare.own": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[tex/a.txt]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Bare.rooted": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[tex/a.txt]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Bare.two": {
+  "fields": {
+   "custom": false,
+   "default": 2.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Bare.up": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[tex/a.txt]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Bare.x": {
+  "fields": {
+   "custom": false,
+   "default": 7.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Bare/Deep": {
+  "fields": {
+   "properties": [
+    "rooted"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Root/Bare/Deep.rooted": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Layer": {
+  "fields": {
+   "primChildren": [
+    "Deep"
+   ],
+   "properties": [
+    "beside",
+    "dotted",
+    "missing",
+    "neighbour",
+    "rooted",
+    "up"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Root/Layer.beside": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/tex/beside.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Layer.dotted": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[sub/tex/a.txt]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Layer.missing": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "tex/nope.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Layer.neighbour": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[sub/bare.usda]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Layer.rooted": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[tex/a.txt]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Layer.up": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[tex/a.txt]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Layer/Deep": {
+  "fields": {
+   "properties": [
+    "rooted"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Root/Layer/Deep.rooted": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Missing": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Root/Whole": {
+  "fields": {
+   "primChildren": [
+    "Deep"
+   ],
+   "properties": [
+    "bare",
+    "beside",
+    "dotted",
+    "missing",
+    "neighbour",
+    "own",
+    "rooted",
+    "two",
+    "up",
+    "x"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Root/Whole.bare": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[tex/a.txt]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Whole.beside": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/tex/beside.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Whole.dotted": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[sub/tex/a.txt]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Whole.missing": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "tex/nope.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Whole.neighbour": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[sub/bare.usda]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Whole.own": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[tex/a.txt]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Whole.rooted": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[tex/a.txt]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Whole.two": {
+  "fields": {
+   "custom": false,
+   "default": 2.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Whole.up": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/nested/outer.usdz[packs/inner.usdz[tex/a.txt]]"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Whole.x": {
+  "fields": {
+   "custom": false,
+   "default": 7.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Root/Whole/Deep": {
+  "fields": {
+   "properties": [
+    "rooted"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Root/Whole/Deep.rooted": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

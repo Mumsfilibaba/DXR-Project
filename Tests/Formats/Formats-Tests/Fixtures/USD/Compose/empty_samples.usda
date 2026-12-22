@@ -1,0 +1,18 @@
+#usda 1.0
+(
+    "Time samples without a sample are no opinion, so a weaker layer's are used, and its value where it has none either"
+    subLayers = [
+        @./empty_samples_weak.usda@
+    ]
+)
+
+over "A"
+{
+    double x.timeSamples = {
+    }
+    double y.timeSamples = {
+    }
+    double z.timeSamples = {
+    }
+    double z = 3
+}

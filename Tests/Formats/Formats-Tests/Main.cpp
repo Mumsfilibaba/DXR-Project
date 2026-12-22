@@ -46,6 +46,7 @@ static int32 RunFormatsTests()
     RUN_TEST(TEXT("OBJ"), OBJ_Test());
     RUN_TEST(TEXT("GLTF"), GLTF_Test());
     RUN_TEST(TEXT("USD"), USD_Test());
+    RUN_TEST(TEXT("USDLimits"), USDLimits_Test());
     RUN_TEST(TEXT("MaterialX"), MaterialX_Test());
     RUN_TEST(TEXT("USDSkel"), USDSkel_Test());
     RUN_TEST(TEXT("FBX"), FBX_Test());

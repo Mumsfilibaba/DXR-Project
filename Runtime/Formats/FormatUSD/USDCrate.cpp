@@ -1,13 +1,12 @@
 #include "Core/Compression/LZ4.h"
 #include "Core/Containers/StringConversion.h"
 #include "Core/Math/Float.h"
+#include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/BinaryReader.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "FormatUSD/USDValues.h"
 
-#include <cmath>
-#include <cstring>
 #include <limits>
 
 // Crate files as OpenUSD 26.08 reads them, every version from 0.0.1 to 0.15.0: the sections and values of crateFile.cpp, the integers of
@@ -29,6 +28,17 @@ static constexpr uint32 LegacyConfigVariability = 2;
 static constexpr int32  MaxValueDepth           = 64;
 static constexpr uint64 MaxDataBytes            = static_cast<uint64>(std::numeric_limits<int32>::max());
 
+// The most one byte of an LZ4 block can stand for, so a block that claims more than that is lying
+static constexpr uint64 MaxCompressionRatio     = 255;
+
+// How many values past one for each byte of the file one field's value may hold, and all of them: values are found by their offsets, so a
+// few that share others can stand for any number of them
+static constexpr uint64 MaxSharedFieldValues    = 1ull << 20;
+static constexpr uint64 MaxSharedValues         = 1ull << 26;
+
+// The characters all of a file's paths may have together, each path holding its parent's again
+static constexpr uint64 MaxPathCharacters       = 1ull << 31;
+
 // The path tree's bits in versions before 0.4.0, and the list op header's
 static constexpr uint8 PathHasChildBit    = 1 << 0;
 static constexpr uint8 PathHasSiblingBit  = 1 << 1;
@@ -38,6 +48,60 @@ static constexpr uint8 ListOpIsExplicitBit = 1 << 0;
 // A list op header's bit for each of its lists, in the order the lists follow it
 static constexpr uint8 ListOpPartBits[NumListOpParts] = { 1 << 1, 1 << 2, 1 << 5, 1 << 6, 1 << 3, 1 << 4 };
 static constexpr EUSDListOpPart ListOpPartOrder[NumListOpParts] = { EUSDListOpPart::Explicit, EUSDListOpPart::Added, EUSDListOpPart::Prepended, EUSDListOpPart::Appended, EUSDListOpPart::Deleted, EUSDListOpPart::Ordered };
+
+// The fields that make up a layer, beside its metadata, and the types of value they hold
+struct FCrateFieldType
+{
+    const CHAR_T* Name;
+    EUSDValueType Type;
+};
+
+static constexpr FCrateFieldType StructureFieldTypes[] =
+{
+    { TEXT("specifier"), EUSDValueType::Specifier }, { TEXT("typeName"), EUSDValueType::Token }, { TEXT("custom"), EUSDValueType::Bool }, { TEXT("variability"), EUSDValueType::Variability },
+    { TEXT("permission"), EUSDValueType::Permission }, { TEXT("primChildren"), EUSDValueType::TokenVector }, { TEXT("properties"), EUSDValueType::TokenVector },
+    { TEXT("primOrder"), EUSDValueType::TokenVector }, { TEXT("propertyOrder"), EUSDValueType::TokenVector }, { TEXT("variantSetChildren"), EUSDValueType::TokenVector },
+    { TEXT("variantChildren"), EUSDValueType::TokenVector }, { TEXT("connectionChildren"), EUSDValueType::PathVector }, { TEXT("targetChildren"), EUSDValueType::PathVector },
+    { TEXT("connectionPaths"), EUSDValueType::PathListOp }, { TEXT("targetPaths"), EUSDValueType::PathListOp }, { TEXT("inheritPaths"), EUSDValueType::PathListOp },
+    { TEXT("specializes"), EUSDValueType::PathListOp }, { TEXT("references"), EUSDValueType::ReferenceListOp }, { TEXT("payload"), EUSDValueType::PayloadListOp },
+    { TEXT("variantSetNames"), EUSDValueType::StringListOp }, { TEXT("variantSelection"), EUSDValueType::VariantSelectionMap }, { TEXT("relocates"), EUSDValueType::Relocates },
+    { TEXT("layerRelocates"), EUSDValueType::Relocates }, { TEXT("subLayerOffsets"), EUSDValueType::LayerOffsetVector }, { TEXT("timeSamples"), EUSDValueType::TimeSamples },
+    { TEXT("spline"), EUSDValueType::Spline },
+};
+
+static EUSDValueType GetFieldType(const FString& Name)
+{
+    for (const FCrateFieldType& Field : StructureFieldTypes)
+    {
+        if (Name == Field.Name)
+        {
+            return Field.Type;
+        }
+    }
+
+    return GetMetadataType(Name);
+}
+
+// Whether the names of a spec's children can stand in their paths
+static bool HasValidNames(const FString& Field, const TArray<FString>& Names)
+{
+    const bool bPrims      = Field == TEXT("primChildren");
+    const bool bProperties = Field == TEXT("properties");
+    if (!bPrims && !bProperties && Field != TEXT("variantSetChildren") && Field != TEXT("variantChildren"))
+    {
+        return true;
+    }
+
+    for (const FString& Name : Names)
+    {
+        if (!(bPrims ? IsPrimName(Name) : (bProperties ? IsPropertyName(Name) : IsVariantName(Name))))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
 
 enum class ECrateArrayEditOp : uint8
 {
@@ -78,6 +142,7 @@ struct FCratePathTask
 {
     uint64  Position = 0;
     FString Parent;
+    int32   Depth    = 0;
 };
 
 static bool IsTypeWithArrays(EUSDValueType Type)
@@ -234,9 +299,16 @@ private:
         return Reader;
     }
 
-    // TfFastCompression: one LZ4 block after a zero byte, or a count of chunks each after its 32-bit size
-    bool Decompress(const uint8* Compressed, uint64 CompressedSize, uint8* Output, uint64 OutputSize)
+    // Whether a compressed block can hold what it says it does, asked before making room for that
+    bool CheckCompressed(uint64 CompressedSize, uint64 OutputSize)
     {
+        return OutputSize / MaxCompressionRatio <= CompressedSize || Fail(FString(TEXT("a compressed block claims more than it can hold")));
+    }
+
+    // TfFastCompression: one LZ4 block after a zero byte, or a count of chunks each after its 32-bit size
+    bool Decompress(const uint8* Compressed, uint64 CompressedSize, uint8* Output, uint64 OutputSize, uint64& OutWritten)
+    {
+        OutWritten = 0;
         if (CompressedSize == 0)
         {
             return Fail(FString(TEXT("a compressed block is empty")));
@@ -244,10 +316,9 @@ private:
 
         const uint8 NumChunks = Compressed[0];
         uint64 Position = 1;
-        uint64 Written  = 0;
         if (NumChunks == 0)
         {
-            return LZ4::DecompressBlock(Compressed + 1, CompressedSize - 1, Output, OutputSize, Written) || Fail(FString(TEXT("an LZ4 block is damaged")));
+            return LZ4::DecompressBlock(Compressed + 1, CompressedSize - 1, Output, OutputSize, OutWritten) || Fail(FString(TEXT("an LZ4 block is damaged")));
         }
 
         for (uint8 Chunk = 0; Chunk < NumChunks; ++Chunk)
@@ -262,16 +333,23 @@ private:
             Position += sizeof(int32);
             uint64 ChunkWritten = 0;
             if (ChunkSize < 0 || Position + static_cast<uint64>(ChunkSize) > CompressedSize ||
-                !LZ4::DecompressBlock(Compressed + Position, static_cast<uint64>(ChunkSize), Output + Written, OutputSize - Written, ChunkWritten))
+                !LZ4::DecompressBlock(Compressed + Position, static_cast<uint64>(ChunkSize), Output + OutWritten, OutputSize - OutWritten, ChunkWritten))
             {
                 return Fail(FString(TEXT("an LZ4 chunk is damaged")));
             }
 
-            Position += static_cast<uint64>(ChunkSize);
-            Written  += ChunkWritten;
+            Position   += static_cast<uint64>(ChunkSize);
+            OutWritten += ChunkWritten;
         }
 
         return true;
+    }
+
+    // A block whose uncompressed size the file gives
+    bool DecompressWhole(const uint8* Compressed, uint64 CompressedSize, uint8* Output, uint64 OutputSize)
+    {
+        uint64 Written = 0;
+        return Decompress(Compressed, CompressedSize, Output, OutputSize, Written) && (Written == OutputSize || Fail(FString(TEXT("a compressed block is cut short"))));
     }
 
     // Integers as Sdf_IntegerCompression writes them: compressed, then a common value, 2-bit codes and the differences they size
@@ -284,36 +362,50 @@ private:
 
         const uint64 CompressedSize = Reader.ReadUInt64();
         const uint8* Compressed     = Reader.ReadView(CompressedSize);
-        const uint64 EncodedSize    = Count == 0 ? 0 : sizeof(IntType) + (Count * 2 + 7) / 8 + Count * sizeof(IntType);
         if (!Compressed || Count > MaxDataBytes / sizeof(IntType))
         {
             return Fail(FString(TEXT("compressed integers run past the end of the file")));
         }
 
-        OutValues.Resize(static_cast<int32>(Count));
+        OutValues.Reset();
         if (Count == 0)
         {
             return true;
         }
 
-        TArray<uint8> Encoded;
-        Encoded.Resize(static_cast<int32>(EncodedSize));
-        if (!Decompress(Compressed, CompressedSize, Encoded.Data(), EncodedSize))
+        // The common value and the codes are always there, and the differences take a full integer each at the most
+        const uint64 SmallestSize = sizeof(IntType) + (Count * 2 + 7) / 8;
+        const uint64 LargestSize  = SmallestSize + Count * sizeof(IntType);
+        if (!CheckCompressed(CompressedSize, SmallestSize))
         {
             return false;
         }
 
+        TArray64<uint8> Encoded;
+        Encoded.Resize(static_cast<int64>(Math::Min(LargestSize, CompressedSize * MaxCompressionRatio)));
+        uint64 Written = 0;
+        if (!Decompress(Compressed, CompressedSize, Encoded.Data(), static_cast<uint64>(Encoded.Size()), Written))
+        {
+            return false;
+        }
+
+        if (Written < SmallestSize)
+        {
+            return Fail(FString(TEXT("compressed integers are cut short")));
+        }
+
+        OutValues.Resize(static_cast<int32>(Count));
         SignedType Common = 0;
         Memory::Memcpy(&Common, Encoded.Data(), sizeof(IntType));
-        const uint8* Codes     = Encoded.Data() + sizeof(IntType);
-        const uint8* Numbers   = Codes + (Count * 2 + 7) / 8;
-        const uint8* EncodedEnd = Encoded.Data() + EncodedSize;
-        SignedType   Previous  = 0;
+        const uint8* Codes      = Encoded.Data() + sizeof(IntType);
+        const uint8* Numbers    = Encoded.Data() + SmallestSize;
+        const uint8* EncodedEnd = Encoded.Data() + Written;
+        SignedType   Previous   = 0;
         for (uint64 Index = 0; Index < Count; ++Index)
         {
             const uint8 Code = (Codes[Index / 4] >> ((Index % 4) * 2)) & 3;
             const uint64 NumberSize = Code == 1 ? sizeof(SmallType) : (Code == 2 ? sizeof(MediumType) : (Code == 3 ? sizeof(IntType) : 0));
-            if (Numbers + NumberSize > EncodedEnd)
+            if (NumberSize > static_cast<uint64>(EncodedEnd - Numbers))
             {
                 return Fail(FString(TEXT("compressed integers are cut short")));
             }
@@ -438,8 +530,13 @@ private:
                 return Fail(FString(TEXT("its tokens are cut short")));
             }
 
+            if (!CheckCompressed(CompressedSize, UncompressedSize))
+            {
+                return false;
+            }
+
             Characters.Resize(static_cast<int32>(UncompressedSize));
-            if (!Decompress(Compressed, CompressedSize, Characters.Data(), UncompressedSize))
+            if (!DecompressWhole(Compressed, CompressedSize, Characters.Data(), UncompressedSize))
             {
                 return false;
             }
@@ -537,9 +634,14 @@ private:
             return Fail(FString(TEXT("its fields are cut short")));
         }
 
+        if (!CheckCompressed(RepsSize, Count * sizeof(uint64)))
+        {
+            return false;
+        }
+
         TArray<uint64> Reps;
         Reps.Resize(static_cast<int32>(Count));
-        if (Count > 0 && !Decompress(Compressed, RepsSize, reinterpret_cast<uint8*>(Reps.Data()), Count * sizeof(uint64)))
+        if (Count > 0 && !DecompressWhole(Compressed, RepsSize, reinterpret_cast<uint8*>(Reps.Data()), Count * sizeof(uint64)))
         {
             return false;
         }
@@ -554,14 +656,37 @@ private:
         return true;
     }
 
-    bool SetPath(uint32 Index, uint32 Token, bool bProperty, const FString& Parent)
+    // Each path once: a tree that comes back to one it has read would otherwise never end
+    bool SetPath(uint32 Index, uint32 Token, bool bProperty, const FString& Parent, int32 Depth)
     {
         if (Index >= static_cast<uint32>(Paths.Size()) || (!Parent.IsEmpty() && Token >= static_cast<uint32>(Tokens.Size())))
         {
             return Fail(FString(TEXT("its path tree names a path or token that isn't there")));
         }
 
-        Paths[Index] = AppendPathElement(Parent, Parent.IsEmpty() ? FString() : Tokens[Token], bProperty);
+        if (!Paths[Index].IsEmpty())
+        {
+            return Fail(FString::Printf(TEXT("its path tree comes to %s twice"), *Paths[Index]));
+        }
+
+        if (Depth > MaxPathDepth)
+        {
+            return Fail(FString::Printf(TEXT("its paths are more than %d elements deep"), MaxPathDepth));
+        }
+
+        NumPathCharacters += static_cast<uint64>(Parent.Length()) + (Parent.IsEmpty() ? 1 : static_cast<uint64>(Tokens[Token].Length()) + 1);
+        if (NumPathCharacters > MaxPathCharacters)
+        {
+            return Fail(FString(TEXT("its paths are longer than this reader holds")));
+        }
+
+        FString Path = AppendPathElement(Parent, Parent.IsEmpty() ? FString() : Tokens[Token], bProperty);
+        if (!IsValidPath(Path))
+        {
+            return Fail(FString::Printf(TEXT("%s isn't a path"), *Path));
+        }
+
+        Paths[Index] = ::Move(Path);
         return true;
     }
 
@@ -570,13 +695,14 @@ private:
     {
         const uint64 HeaderSize = AtLeast(1) ? 12 : 16;
         TArray<FCratePathTask> Tasks;
-        Tasks.Add({ Start, FString() });
+        Tasks.Add({ Start, FString(), 0 });
         while (!Tasks.IsEmpty())
         {
             FCratePathTask Task = Tasks.Last();
             Tasks.Pop();
             FBinaryReader Reader = ReaderAt(Task.Position);
             FString Parent = Task.Parent;
+            int32   Depth  = Task.Depth;
             bool bHasChild   = false;
             bool bHasSibling = false;
             do
@@ -590,7 +716,7 @@ private:
                 const uint32 Token = Reader.ReadUInt32();
                 const uint8  Bits  = Reader.ReadUInt8();
                 Reader.Skip(3);
-                if (Reader.HasError() || !SetPath(Index, Token, (Bits & PathIsPropertyBit) != 0, Parent))
+                if (Reader.HasError() || !SetPath(Index, Token, (Bits & PathIsPropertyBit) != 0, Parent, Depth))
                 {
                     return Fail(FString(TEXT("its path tree is cut short")));
                 }
@@ -602,15 +728,16 @@ private:
                     if (bHasSibling)
                     {
                         const int64 SiblingOffset = Reader.ReadInt64();
-                        if (SiblingOffset < 0 || static_cast<uint64>(SiblingOffset) + HeaderSize > Size || Tasks.Size() > Paths.Size())
+                        if (SiblingOffset < 0 || static_cast<uint64>(SiblingOffset) + HeaderSize > Size)
                         {
                             return Fail(FString(TEXT("its path tree points past the end of the file")));
                         }
 
-                        Tasks.Add({ static_cast<uint64>(SiblingOffset), Parent });
+                        Tasks.Add({ static_cast<uint64>(SiblingOffset), Parent, Depth });
                     }
 
                     Parent = Paths[Index];
+                    ++Depth;
                 }
             }
             while (bHasChild || bHasSibling);
@@ -620,7 +747,7 @@ private:
     }
 
     // The path tree from 0.4.0: each path's index, its element's token (negative for a property) and a jump to its sibling
-    bool ReadCompressedPaths(FBinaryReader& Reader)
+    bool ReadCompressedPaths(FBinaryReader& Reader, uint64 NumPaths)
     {
         const uint64 Count = Reader.ReadUInt64();
         TArray<uint32> PathIndexes;
@@ -631,10 +758,17 @@ private:
             return false;
         }
 
+        // A path takes no more than a few bits here, so the tree is what bounds how many there can be
+        if (NumPaths > Math::Max(Count, Size))
+        {
+            return Fail(FString(TEXT("it names more paths than its path tree has")));
+        }
+
+        Paths.Resize(static_cast<int32>(NumPaths));
         TArray<FCratePathTask> Tasks;
         if (Count > 0)
         {
-            Tasks.Add({ 0, FString() });
+            Tasks.Add({ 0, FString(), 0 });
         }
 
         while (!Tasks.IsEmpty())
@@ -643,6 +777,7 @@ private:
             Tasks.Pop();
             uint64  Current = Task.Position;
             FString Parent  = Task.Parent;
+            int32   Depth   = Task.Depth;
             bool bHasChild   = false;
             bool bHasSibling = false;
             do
@@ -655,7 +790,7 @@ private:
                 const uint64 This  = Current++;
                 const int32  Token = ElementTokens[static_cast<int32>(This)];
                 const int32  Jump  = Jumps[static_cast<int32>(This)];
-                if (!SetPath(PathIndexes[static_cast<int32>(This)], static_cast<uint32>(Token < 0 ? -static_cast<int64>(Token) : Token), Token < 0, Parent))
+                if (!SetPath(PathIndexes[static_cast<int32>(This)], static_cast<uint32>(Token < 0 ? -static_cast<int64>(Token) : Token), Token < 0, Parent, Depth))
                 {
                     return false;
                 }
@@ -666,10 +801,11 @@ private:
                 {
                     if (bHasSibling)
                     {
-                        Tasks.Add({ This + static_cast<uint64>(Jump), Parent });
+                        Tasks.Add({ This + static_cast<uint64>(Jump), Parent, Depth });
                     }
 
                     Parent = Paths[static_cast<int32>(PathIndexes[static_cast<int32>(This)])];
+                    ++Depth;
                 }
             }
             while (bHasChild || bHasSibling);
@@ -688,13 +824,18 @@ private:
 
         FBinaryReader Reader = ReaderAt(Section->Start);
         const uint64 Count = Reader.ReadUInt64();
-        if (Count > Size)
+        if (Count > MaxDataBytes || (!AtLeast(4) && Count > Size))
         {
             return Fail(FString(TEXT("it names more paths than its bytes could hold")));
         }
 
+        if (AtLeast(4))
+        {
+            return ReadCompressedPaths(Reader, Count);
+        }
+
         Paths.Resize(static_cast<int32>(Count));
-        return AtLeast(4) ? ReadCompressedPaths(Reader) : ReadPathTree(Reader.Tell());
+        return ReadPathTree(Reader.Tell());
     }
 
     bool ReadSpecs()
@@ -1396,13 +1537,15 @@ private:
                     Knot.Strings[static_cast<int32>(EUSDKnotText::PostTanAlgorithm)] = FString(GetTangentAlgorithmName(Algorithms >> 4));
                 }
 
-                AddKnot(OutValue, ::Move(Knot));
+                GetChildren(OutValue).Add(::Move(Knot));
             }
 
             if (SplineReader.HasError())
             {
                 return Fail(FString(TEXT("a spline's data is cut short")));
             }
+
+            SortKnots(OutValue);
         }
 
         const uint64 NumCustomData = Reader.ReadUInt64();
@@ -1411,6 +1554,8 @@ private:
             return false;
         }
 
+        TArray<FUSDValue>&   Knots     = GetChildren(OutValue);
+        const TArray<double> KnotTimes = GetKnotTimes(Knots);
         for (uint64 Index = 0; Index < NumCustomData; ++Index)
         {
             const double Time = Reader.ReadDouble();
@@ -1420,13 +1565,10 @@ private:
                 return false;
             }
 
-            for (FUSDValue& Knot : *OutValue.Children)
+            const int32 At = CountTimesBefore(KnotTimes.Size(), Time, [&KnotTimes](int32 Knot) { return KnotTimes[Knot]; });
+            if (At < KnotTimes.Size() && KnotTimes[At] == Time)
             {
-                if (USD::GetComponent(Knot, static_cast<int32>(EUSDKnotNumber::Time)) == Time)
-                {
-                    GetChildren(Knot).Add(::Move(CustomData));
-                    break;
-                }
+                GetChildren(Knots[At]).Add(::Move(CustomData));
             }
         }
 
@@ -1546,6 +1688,11 @@ private:
         if (Depth > MaxValueDepth)
         {
             return Fail(FString(TEXT("values nest too deeply, or one contains itself")));
+        }
+
+        if (Depth > 0 && (++NumFieldValues > MaxSharedFieldValues + Size || ++NumValues > MaxSharedValues + Size))
+        {
+            return Fail(FString(TEXT("it holds more values than its bytes could, one shared by many")));
         }
 
         const uint8 TypeNumber = static_cast<uint8>((Rep >> 48) & 0xFF);
@@ -1724,7 +1871,25 @@ private:
     TArray<FString>       Paths;
     TArray<FCrateSpec>    Specs;
     FString               Error;
+
+    uint64 NumPathCharacters = 0;
+    uint64 NumFieldValues    = 0;
+    uint64 NumValues         = 0;
 };
+
+// The payload field as crates before 0.8.0 hold it, one payload, made the list op it has been since. One without an asset said there's no
+// payload then, as payloads inside the same layer came with the list op
+static void ConvertPayload(FUSDValue& InOutValue)
+{
+    FUSDValue ListOp = MakeListOp(EUSDValueType::PayloadListOp);
+    ListOp.Data[0] = 1;
+    if (!InOutValue.Strings.IsEmpty() && !InOutValue.Strings[0].IsEmpty())
+    {
+        GetChildren((*ListOp.Children)[static_cast<int32>(EUSDListOpPart::Explicit)]).Add(::Move(InOutValue));
+    }
+
+    InOutValue = ::Move(ListOp);
+}
 
 // Crate files don't store target and connection specs, which have no fields: as OpenUSD does, there's one for each path a property's explicit
 // targets or connections name, or else its added, prepended and appended ones
@@ -1790,6 +1955,10 @@ bool FCrateReader::Read(FUSDLayer& OutLayer, FString& OutError)
         FieldSets.Last() = FieldSetTerminator;
     }
 
+    // Each field name's type of value, looked up once
+    TMap<uint32, EUSDValueType> TokenTypes;
+    FString                     Mistyped;
+    int32                       NumMistyped = 0;
     for (const FCrateSpec& CrateSpec : Specs)
     {
         if (CrateSpec.Path >= static_cast<uint32>(Paths.Size()) || Paths[CrateSpec.Path].IsEmpty() || CrateSpec.Type == 0 || CrateSpec.Type > static_cast<uint32>(EUSDSpecType::VariantSet))
@@ -1819,12 +1988,45 @@ bool FCrateReader::Read(FUSDLayer& OutLayer, FString& OutError)
 
             FUSDField& Field = Spec.Fields.Emplace();
             Field.Name = Tokens[Fields[FieldIndex].Token];
+            NumFieldValues = 0;
             if (!UnpackValue(Fields[FieldIndex].Rep, Field.Value, 0))
             {
                 OutError = FString::Printf(TEXT("%s's %s: %s"), *Spec.Path, *Field.Name, *Error);
                 return false;
             }
+
+            if (Field.Value.Type == EUSDValueType::Payload && Field.Name == TEXT("payload"))
+            {
+                ConvertPayload(Field.Value);
+            }
+
+            const uint32         Token = Fields[FieldIndex].Token;
+            const EUSDValueType* Known = TokenTypes.Find(Token);
+            const EUSDValueType  Type  = Known ? *Known : GetFieldType(Field.Name);
+            if (!Known)
+            {
+                TokenTypes.Add(Token, Type);
+            }
+
+            if (Type != EUSDValueType::Invalid && (Field.Value.Type != Type || Field.Value.bArray))
+            {
+                Mistyped = NumMistyped++ == 0 ? Spec.Path + TEXT("'s ") + Field.Name : Mistyped;
+                Spec.Fields.Pop();
+                continue;
+            }
+
+            if (Type == EUSDValueType::TokenVector && !HasValidNames(Field.Name, Field.Value.Strings))
+            {
+                OutError = FString::Printf(TEXT("%s's %s has a name that can't be in a path"), *Spec.Path, *Field.Name);
+                return false;
+            }
         }
+    }
+
+    if (NumMistyped > 0)
+    {
+        OutLayer.Warnings.Add(NumMistyped == 1 ? FString::Printf(TEXT("%s holds a value of another type than the field has, so it's left out"), *Mistyped)
+                                               : FString::Printf(TEXT("%d fields hold values of another type than they have, so they're left out, the first of them %s"), NumMistyped, *Mistyped));
     }
 
     AddTargetSpecs(OutLayer);

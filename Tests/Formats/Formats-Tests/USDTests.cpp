@@ -1,5 +1,6 @@
 #include "FormatsTests.h"
 
+#include <Core/Containers/StringConversion.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Json/Json.h>
 #include <Core/Math/Math.h>
@@ -8,12 +9,14 @@
 #include <FormatMaterialX/MaterialX.h>
 #include <FormatUSD/USD.h>
 #include <FormatUSD/USDPathExpression.h>
+#include <FormatUSD/USDVariableExpression.h>
 
 #include "TestCommon/TestMacros.h"
 
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <string>
 
 // The canonical JSON dump_usd_layer.py writes from OpenUSD's reading of a layer, written here from ours: each spec by path with its type
 // and fields, numbers as doubles, quaternions real first, and the structures tagged by kind
@@ -466,6 +469,12 @@ static FJsonValue MakeCanonicalLayer(const FUSDLayer& Layer)
 // Whether two canonical values match: objects by member name in any order, arrays in order, numbers as doubles exactly
 static bool MatchesCanonical(const FJsonValue& Expected, const FJsonValue& Actual, const FString& Where, FString& OutDifference)
 {
+    // OpenUSD keeps a value of a type it doesn't know as text, where this reader reads it by its shape
+    if (Expected.Find(TEXT("unregistered")))
+    {
+        return true;
+    }
+
     bool bMatches = Expected.GetType() == Actual.GetType();
     if (bMatches)
     {
@@ -607,13 +616,39 @@ static bool MatchesCrate(const CHAR_T* CrateName, const CHAR_T* TextName, bool b
     return true;
 }
 
-// A composition fixture composed and flattened, compared with UsdStage::Flatten's layer of it
+// A dump read with each Placeholder in it as Value, the path here of what it names
+static bool ReadDump(const FString& Path, const FString& Placeholder, const FString& Value, FJsonValue& OutDump)
+{
+    TArray<CHAR_T>          Characters;
+    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Path);
+    if (!Handle || !File::ReadTextFile(Handle.Get(), Characters))
+    {
+        return false;
+    }
+
+    const FString Text(Characters.Data());
+    FString       Dump;
+    int32         Position = 0;
+    for (int32 Found = Text.Find(Placeholder); Found != FString::InvalidIndex; Found = Text.Find(Placeholder, Position))
+    {
+        Dump    += Text.SubString(Position, Found - Position) + Value;
+        Position = Found + Placeholder.Length();
+    }
+
+    Dump += Text.SubString(Position, Text.Length() - Position);
+    return Json::Parse(FStringView(Dump), OutDump);
+}
+
+// A composition fixture, a .usda unless Name says otherwise, composed and flattened, compared with UsdStage::Flatten's layer of it
 static bool MatchesComposition(const CHAR_T* Name, const FUSDComposeOptions& Options, TArray<FString>& OutWarnings)
 {
-    const FString Root = GetFixturePath(TEXT("Compose/")) + Name;
-    FUSDLayer Stage;
-    FString   Error;
-    if (!USD::Compose(Root + TEXT(".usda"), Options, Stage, OutWarnings, Error))
+    const FString Folder   = GetFixturePath(TEXT("Compose"));
+    const FString File     = Folder + TEXT("/") + Name;
+    const bool    bNamed   = File.EndsWith(TEXT(".usdz")) || File.EndsWith(TEXT(".usdc"));
+    const FString Root     = bNamed ? File.SubString(0, File.Length() - 5) : File;
+    FUSDLayer     Stage;
+    FString       Error;
+    if (!USD::Compose(bNamed ? File : File + TEXT(".usda"), Options, Stage, OutWarnings, Error))
     {
         LOG_ERROR("%s: %s", Name, *Error);
         return false;
@@ -621,7 +656,7 @@ static bool MatchesComposition(const CHAR_T* Name, const FUSDComposeOptions& Opt
 
     FJsonValue Expected;
     FString    Difference;
-    if (!Json::LoadFromFile(Root + TEXT(".flattened.json"), Expected) || !MatchesCanonical(Expected, MakeCanonicalLayer(Stage), FString(Name), Difference))
+    if (!ReadDump(Root + TEXT(".flattened.json"), FString(TEXT("{FOLDER}")), Folder, Expected) || !MatchesCanonical(Expected, MakeCanonicalLayer(Stage), FString(Name), Difference))
     {
         LOG_ERROR("%s", *Difference);
         return false;
@@ -790,6 +825,82 @@ static bool MatchesAnimation(const CHAR_T* Name, const CHAR_T* ValuesName, bool 
     return OutDifference.IsEmpty();
 }
 
+// Every layer of text_checks.json read or refused as OpenUSD does, and read into the same specs and fields
+static bool MatchesTextChecks()
+{
+    FJsonValue Checks;
+    if (!Json::LoadFromFile(GetFixturePath(TEXT("text_checks.json")), Checks) || !Checks.Find(TEXT("cases")))
+    {
+        LOG_ERROR("text_checks.json can't be read");
+        return false;
+    }
+
+    const FJsonValue& Cases = *Checks.Find(TEXT("cases"));
+    int32 NumDifferences = 0;
+    for (int32 Index = 0; Index < Cases.Num(); ++Index)
+    {
+        const FString     Text     = Cases[Index].Find(TEXT("text"))->GetStringOr(TEXT(""));
+        const FJsonValue& Expected = *Cases[Index].Find(TEXT("layer"));
+        FUSDLayer Layer;
+        FString   Error;
+        FString   Difference;
+        const bool bRead = ReadString((std::string("#usda 1.0\n") + StringCast<char>(*Text).Get()).c_str(), Layer, Error);
+        if (bRead == Expected.IsNull())
+        {
+            Difference = bRead ? FString(TEXT("OpenUSD refuses it")) : FString(TEXT("OpenUSD reads it: ")) + Error;
+        }
+        else if (!bRead || MatchesCanonical(Expected, MakeCanonicalLayer(Layer), FString(), Difference))
+        {
+            continue;
+        }
+
+        LOG_ERROR("%s\n%s", *Text, *Difference);
+        ++NumDifferences;
+    }
+
+    return Cases.Num() > 0 && NumDifferences == 0;
+}
+
+// Every expression of variable_expressions.json given the text OpenUSD gives it, or refused where OpenUSD has an error or a value that isn't a string
+static bool MatchesVariableExpressions()
+{
+    FJsonValue Expected;
+    FUSDLayer  Layer;
+    FString    Error;
+    if (!Json::LoadFromFile(GetFixturePath(TEXT("variable_expressions.json")), Expected) || !Expected.Find(TEXT("cases")) ||
+        !ReadString(StringCast<char>(*Expected.Find(TEXT("layer"))->GetStringOr(TEXT(""))).Get(), Layer, Error))
+    {
+        LOG_ERROR("variable_expressions.json can't be read: %s", *Error);
+        return false;
+    }
+
+    const FUSDValue*  Variables = FindValue(Layer, TEXT("/"), TEXT("expressionVariables"));
+    const FJsonValue& Cases     = *Expected.Find(TEXT("cases"));
+    int32 NumDifferences = 0;
+    for (int32 Index = 0; Variables && Index < Cases.Num(); ++Index)
+    {
+        const FString     Expression = Cases[Index].Find(TEXT("expression"))->GetStringOr(TEXT(""));
+        const FJsonValue* Text       = Cases[Index].Find(TEXT("text"));
+        FString Found;
+        bool    bMatches = USDVariableExpression::IsExpression(Expression) == (Text != nullptr);
+        if (bMatches && Text)
+        {
+            const bool bEvaluated = USDVariableExpression::Evaluate(Expression, *Variables, Found, Error);
+            bMatches = Text->IsString() ? bEvaluated && Found == Text->GetStringOr(TEXT("")) : !bEvaluated && !Error.IsEmpty();
+        }
+
+        if (!bMatches)
+        {
+            LOG_ERROR("Variable expression %s gives '%s' (%s)", *Expression, *Found, *Error);
+            ++NumDifferences;
+        }
+
+        Error.Clear();
+    }
+
+    return Variables && Cases.Num() == 315 && NumDifferences == 0;
+}
+
 bool USD_Test()
 {
     TEST_BEGIN();
@@ -797,6 +908,11 @@ bool USD_Test()
     TEST_SECTION(TEXT("A layer using every construct of the text format's grammar, read as OpenUSD 26.03 reads it"));
     {
         TEST_EXPECT(MatchesDump(TEXT("grammar.usda")));
+    }
+
+    TEST_SECTION(TEXT("Numbers, lists, types, names, paths and metadata, right and wrong, each read or refused as OpenUSD does"));
+    {
+        TEST_EXPECT(MatchesTextChecks());
     }
 
     TEST_SECTION(TEXT("Every remaining value type, comments and escapes, relative paths, unsorted samples and nested variant sets"));
@@ -929,6 +1045,68 @@ bool USD_Test()
         TEST_EXPECT(!USD::Read(reinterpret_cast<const uint8*>("PLY format"), 10, Layer, Error) && Error.Contains(TEXT("neither")));
     }
 
+    TEST_SECTION(TEXT("Damaged crates are refused with why, at once and without memory for what they say they hold, and a field of another type is left out"));
+    {
+        const auto RefusesCrate = [](const CHAR_T* Name, const CHAR_T* Expected)
+        {
+            FUSDLayer Layer;
+            FString   Error;
+            if (ReadText(*(FString(TEXT("Crates/")) + Name), Layer, Error) || !Error.Contains(Expected))
+            {
+                LOG_ERROR("%s: %s", Name, *Error);
+                return false;
+            }
+
+            return true;
+        };
+
+        TEST_EXPECT(RefusesCrate(TEXT("overflow.usdc"), TEXT("claims more than it can hold")));
+        TEST_EXPECT(RefusesCrate(TEXT("lie.usdc"), TEXT("claims more than it can hold")));
+        TEST_EXPECT(RefusesCrate(TEXT("path_explosion.usdc"), TEXT("path")));
+        TEST_EXPECT(RefusesCrate(TEXT("path_loop.usdc"), TEXT("path")));
+        TEST_EXPECT(RefusesCrate(TEXT("deep.usdc"), TEXT("more than 256 elements deep")));
+        TEST_EXPECT(RefusesCrate(TEXT("deep_siblings.usdc"), TEXT("more than 256 elements deep")));
+        TEST_EXPECT(RefusesCrate(TEXT("deep_siblings_compressed.usdc"), TEXT("more than 256 elements deep")));
+        TEST_EXPECT(RefusesCrate(TEXT("short_tokens.usdc"), TEXT("a compressed block is cut short")));
+        TEST_EXPECT(RefusesCrate(TEXT("short_codes.usdc"), TEXT("compressed integers are cut short")));
+        TEST_EXPECT(RefusesCrate(TEXT("short_numbers.usdc"), TEXT("compressed integers are cut short")));
+        TEST_EXPECT(RefusesCrate(TEXT("path_name.usdc"), TEXT("/B}C isn't a path")));
+        TEST_EXPECT(RefusesCrate(TEXT("dictionary_bomb.usdc"), TEXT("/A's customData")));
+        TEST_EXPECT(RefusesCrate(TEXT("child_name.usdc"), TEXT("/A's primChildren has a name that can't be in a path")));
+
+        FUSDLayer Layer;
+        FString   Error;
+        TEST_EXPECT(ReadText(TEXT("Crates/mistyped.usdc"), Layer, Error) && Layer.Warnings.Size() == 1 && Layer.Warnings[0].Contains(TEXT("11 fields")) && Layer.Warnings[0].Contains(TEXT("/A's timeSamples")));
+        const FUSDSpec*  Prim = USD::FindSpec(Layer, FString(TEXT("/A")));
+        const FUSDValue* Kind = FindValue(Layer, TEXT("/A"), TEXT("kind"));
+        TEST_EXPECT(Prim && Prim->Fields.Size() == 2 && Kind && IsToken(*Kind, TEXT("model")));
+
+        // Knots in time order, the last of two at one time kept, each with its own data; and the same spline as text
+        FUSDLayer Knots;
+        FUSDLayer Text;
+        TEST_EXPECT(ReadText(TEXT("Crates/knots.usdc"), Knots, Error));
+        TEST_EXPECT(ReadString("#usda 1.0\ndef \"A\"\n{\n    double x.spline = {\n3: 30,\n1: 10; { int at = 1 },\n3: 31; { int at = 3 },\n2: 20,\n}\n}\n", Text, Error));
+        for (const FUSDLayer* Source : { &Knots, &Text })
+        {
+            const FUSDValue* Spline = FindValue(*Source, TEXT("/A.x"), TEXT("spline"));
+            const bool bKnots = Spline && Spline->Children && Spline->Children->Size() == 3;
+            TEST_EXPECT(bKnots);
+            for (int32 Index = 0; bKnots && Index < 3; ++Index)
+            {
+                const FUSDValue& Knot  = (*Spline->Children)[Index];
+                const double     Value = USD::GetComponent(Knot, static_cast<int32>(EUSDKnotNumber::Value));
+                TEST_EXPECT(USD::GetComponent(Knot, static_cast<int32>(EUSDKnotNumber::Time)) == Index + 1 && Value == (Index == 2 ? 31.0 : (Index + 1) * 10.0));
+                const FUSDValue* Data = Knot.Children && Knot.Children->Size() == 1 ? &(*Knot.Children)[0] : nullptr;
+                TEST_EXPECT((Data != nullptr) == (Index != 1) && (!Data || (Data->Children && !Data->Children->IsEmpty() && USD::GetComponent((*Data->Children)[0], 0) == Index + 1)));
+            }
+        }
+
+        FUSDLayer       Stage;
+        TArray<FString> Warnings;
+        TEST_EXPECT(USD::Compose(GetFixturePath(TEXT("Crates/twice.usdc")), Stage, Warnings, Error) && Warnings.IsEmpty() && Stage.Specs.Size() == 71);
+        TEST_EXPECT(USD::Compose(GetFixturePath(TEXT("Crates/mistyped.usdc")), Stage, Warnings, Error) && Warnings.Size() == 1 && HasWarning(Warnings, TEXT("mistyped.usdc: 11 fields")));
+    }
+
     TEST_SECTION(TEXT("Composition flattened as UsdStage::Flatten writes it: sublayers, references and payloads, inherits and variants"));
     {
         TArray<FString> Warnings;
@@ -947,6 +1125,30 @@ bool USD_Test()
 
         TArray<FString> PayloadWarnings;
         TEST_EXPECT(MatchesComposition(TEXT("payloads"), PayloadWarnings) && PayloadWarnings.IsEmpty());
+
+        // Time codes in metadata move with a layer's offset, a root layer's own asset paths are anchored, and empty samples are no opinion
+        TArray<FString> MetadataWarnings;
+        TEST_EXPECT(MatchesComposition(TEXT("metadata"), MetadataWarnings) && MatchesComposition(TEXT("empty_samples"), MetadataWarnings) && MetadataWarnings.IsEmpty());
+
+        // A crate from before 0.8 has one payload rather than a list of them
+        TEST_EXPECT(MatchesComposition(TEXT("old_payload.usdc"), PayloadWarnings) && PayloadWarnings.IsEmpty());
+
+        // A stage opened without its payloads, which aren't read either
+        FUSDComposeOptions Unloaded;
+        Unloaded.bLoadPayloads = false;
+        TEST_EXPECT(MatchesComposition(TEXT("payloads_unloaded"), Unloaded, PayloadWarnings) && PayloadWarnings.IsEmpty());
+
+        // A layer in itself, offsets that can't be inverted, which OpenUSD uses none instead of, and relocates it ignores
+        TArray<FString> WrongWarnings;
+        TEST_EXPECT(MatchesComposition(TEXT("wrong"), WrongWarnings));
+        for (const CHAR_T* Text : { TEXT("wrong.usda is a sublayer of itself"), TEXT("wrong_weak.usda is sublayered with an offset"), TEXT("/Char has an arc offset"), TEXT("/Char/Rig/Child/Deeper"),
+                                    TEXT("/Char/Rig/Up to /Char"), TEXT("/Char/Rig/Same to /Char/Rig/Same"), TEXT("conflicts with another relocate") })
+        {
+            TEST_EXPECT(HasWarning(WrongWarnings, Text));
+        }
+
+        TArray<FString> ClipWarnings;
+        TEST_EXPECT(MatchesComposition(TEXT("clip_expressions"), ClipWarnings) && ClipWarnings.Size() == 1 && HasWarning(ClipWarnings, TEXT("clip_expressions_${CLIP}")));
 
         TArray<FString> CycleWarnings;
         TEST_EXPECT(MatchesComposition(TEXT("cycle"), CycleWarnings) && HasWarning(CycleWarnings, TEXT("cycle")) && HasWarning(CycleWarnings, TEXT("nope.usda")));
@@ -983,6 +1185,10 @@ bool USD_Test()
         const FUSDValue* File = FindValue(Stage, TEXT("/Model/Looks/Checker/Image.inputs:file"), TEXT("default"));
         TEST_EXPECT(File && !File->Strings.IsEmpty() && File->Strings[0].EndsWith(TEXT("package.usdz[textures/checker.png]")));
 
+        // A package inside a package, its layers and files named through both, one of them only there beside the outer package
+        TArray<FString> NestedWarnings;
+        TEST_EXPECT(MatchesComposition(TEXT("nested/outer.usdz"), NestedWarnings) && NestedWarnings.Size() == 1 && HasWarning(NestedWarnings, TEXT("nope.usdz")));
+
         // A package whose files are compressed isn't one USDZ allows
         FUSDZPackage Compressed;
         TEST_EXPECT(!Compressed.Open(GetFixturePath(TEXT("compressed.usdz")), Error) && Error.Contains(TEXT("model.usda")) && Error.Contains(TEXT("compressed")));
@@ -1008,6 +1214,19 @@ bool USD_Test()
         Fallbacks.VariantFallbacks.Add(FString(TEXT("finish")), TArray<FString>({ FString(TEXT("glossy")), FString(TEXT("matte")) }));
         TArray<FString> FallbackWarnings;
         TEST_EXPECT(MatchesComposition(TEXT("fallbacks"), Fallbacks, FallbackWarnings) && FallbackWarnings.IsEmpty());
+
+        // Expressions in sublayers, arcs, selections and asset values, with the variables of the layer stacks that reach them; what can't be
+        // evaluated is a warning that says what and why, and None is silent
+        FUSDComposeOptions VariableFallbacks;
+        VariableFallbacks.VariantFallbacks.Add(FString(TEXT("v")), TArray<FString>({ FString(TEXT("missing")), FString(TEXT("two")) }));
+        TArray<FString> VariableWarnings;
+        TEST_EXPECT(MatchesComposition(TEXT("variables"), VariableFallbacks, VariableWarnings));
+        for (const CHAR_T* Text : { TEXT("MISSING"), TEXT("TOKEN"), TEXT("NUMBER") })
+        {
+            TEST_EXPECT(HasWarning(VariableWarnings, Text));
+        }
+
+        TEST_EXPECT(!HasWarning(VariableWarnings, TEXT("NOTHING")));
 
         // The import's own selection wins over the stage's
         FUSDComposeOptions Chosen;
@@ -1064,6 +1283,11 @@ bool USD_Test()
         TEST_EXPECT(MatchesComposition(TEXT("expressions"), ExpressionWarnings) && ExpressionWarnings.IsEmpty());
     }
 
+    TEST_SECTION(TEXT("Variable expressions as Sdf evaluates them: strings, variables, numbers, lists and functions, right and wrong"));
+    {
+        TEST_EXPECT(MatchesVariableExpressions());
+    }
+
     TEST_SECTION(TEXT("Instances share a prototype as Pcp's instance key says: the same arcs and variant selections, whatever their own transforms"));
     {
         FUSDLayer           Stage;
@@ -1096,7 +1320,7 @@ bool USD_Test()
         TEST_EXPECT(!ReadString("#usda 1.0\ndef \"A\" {\n", Layer, Error) && Error.Contains(TEXT("isn't closed")));
         TEST_EXPECT(!ReadString("#usda 1.0\ndef \"A\" {\n    float x = (1, 2)\n}\n", Layer, Error) && Error.Contains(TEXT("line 3")));
         TEST_EXPECT(!ReadString("#usda 1.0\ndef \"A\" {\n    prepend rel r = None\n}\n", Layer, Error) && Error.Contains(TEXT("explicit")));
-        TEST_EXPECT(!ReadString("#usda 1.0\ndef \"A\" {\n    blob x = 1\n}\n", Layer, Error) && Error.Contains(TEXT("type name")));
+        TEST_EXPECT(!ReadString("#usda 1.0\ndef \"A\" (\n    customData = {blob x = 1}\n) {\n}\n", Layer, Error) && Error.Contains(TEXT("type name")));
         TEST_EXPECT(!ReadString("#usda 1.0\ndef \"A\" {\n}\nover \"A\" {\n}\n", Layer, Error) && Error.Contains(TEXT("declared twice")));
         TEST_EXPECT(!ReadString("#usda 1.0\ndef \"A\" {\n    string s = \"open\n\"\n}\n", Layer, Error) && Error.Contains(TEXT("string")));
     }
@@ -1166,9 +1390,6 @@ bool USD_Test()
         TEST_EXPECT(USD::ReadMaterialX(Document, &Library, Layer, Warnings));
 
         // The dump holds the fixture's path, which a local custom node's source asset is, as {FIXTURE}; it's the path read, in Windows' form
-        TArray<CHAR_T> Text;
-        TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Source + TEXT(".json"));
-        TEST_EXPECT(Handle && File::ReadTextFile(Handle.Get(), Text));
         FString Native = Source;
         for (int32 Index = 0; Index < Native.Length(); ++Index)
         {
@@ -1186,24 +1407,9 @@ bool USD_Test()
             Escaped += Native[Index];
         }
 
-        const FString Original(Text.Data());
-        const FString Placeholder = TEXT("{FIXTURE}");
-        FString Dump;
-        for (int32 Index = 0; Index < Original.Length(); ++Index)
-        {
-            if (Index + Placeholder.Length() <= Original.Length() && Original.SubString(Index, Placeholder.Length()) == Placeholder)
-            {
-                Dump += Escaped;
-                Index += Placeholder.Length() - 1;
-            }
-            else
-            {
-                Dump += Original[Index];
-            }
-        }
         FJsonValue Expected;
         FString Difference;
-        TEST_EXPECT(Json::Parse(FStringView(Dump), Expected));
+        TEST_EXPECT(ReadDump(Source + TEXT(".json"), FString(TEXT("{FIXTURE}")), Escaped, Expected));
         const bool bMatches = MatchesCanonical(Expected, MakeCanonicalLayer(Layer), FString(TEXT("materialx_layer.mtlx")), Difference);
         if (!bMatches)
         {
@@ -1213,5 +1419,420 @@ bool USD_Test()
         TEST_EXPECT(bMatches && Layer.Specs.Size() == 449);
     }
 
+    TEST_END();
+}
+
+// Little-endian bytes of a value, as a zip archive holds them
+static void AppendLittleEndian(TArray64<uint8>& OutBytes, uint64 Value, int32 Size)
+{
+    for (int32 Byte = 0; Byte < Size; ++Byte)
+    {
+        OutBytes.Add(static_cast<uint8>(Value >> (Byte * 8)));
+    }
+}
+
+struct FPackageOptions
+{
+    bool   bZip64       = false;
+    uint16 ExtraLength  = 0;
+    uint64 Zip64End     = 0;
+    int32  CommentBytes = 0;
+};
+
+// A package of one text layer, root.usda. With bZip64 its directory's end and its layer's sizes and offset are zip64's, the layer's field said
+// to be ExtraLength bytes and the directory's end to be at Zip64End unless they're 0
+static TArray64<uint8> MakePackage(const char* Layer, const FPackageOptions& Options)
+{
+    static constexpr char NAME[] = "root.usda";
+    const uint64 NameBytes  = sizeof(NAME) - 1;
+    const uint64 LayerBytes = std::strlen(Layer);
+
+    TArray64<uint8> Bytes;
+    AppendLittleEndian(Bytes, 0x04034B50, 4);
+    AppendLittleEndian(Bytes, 0, 14);
+    AppendLittleEndian(Bytes, LayerBytes, 4);
+    AppendLittleEndian(Bytes, LayerBytes, 4);
+    AppendLittleEndian(Bytes, NameBytes, 2);
+    AppendLittleEndian(Bytes, 0, 2);
+    Bytes.Append(reinterpret_cast<const uint8*>(NAME), static_cast<int64>(NameBytes));
+    Bytes.Append(reinterpret_cast<const uint8*>(Layer), static_cast<int64>(LayerBytes));
+
+    const uint64 Directory = static_cast<uint64>(Bytes.Size());
+    AppendLittleEndian(Bytes, 0x02014B50, 4);
+    AppendLittleEndian(Bytes, 0, 16);
+    AppendLittleEndian(Bytes, Options.bZip64 ? 0xFFFFFFFF : LayerBytes, 4);
+    AppendLittleEndian(Bytes, Options.bZip64 ? 0xFFFFFFFF : LayerBytes, 4);
+    AppendLittleEndian(Bytes, NameBytes, 2);
+    AppendLittleEndian(Bytes, Options.bZip64 ? 28 : 0, 2);
+    AppendLittleEndian(Bytes, 0, 10);
+    AppendLittleEndian(Bytes, Options.bZip64 ? 0xFFFFFFFF : 0, 4);
+    Bytes.Append(reinterpret_cast<const uint8*>(NAME), static_cast<int64>(NameBytes));
+    if (Options.bZip64)
+    {
+        AppendLittleEndian(Bytes, 1, 2);
+        AppendLittleEndian(Bytes, Options.ExtraLength > 0 ? Options.ExtraLength : 24, 2);
+        AppendLittleEndian(Bytes, LayerBytes, 8);
+        AppendLittleEndian(Bytes, LayerBytes, 8);
+        AppendLittleEndian(Bytes, 0, 8);
+    }
+
+    const uint64 DirectoryEnd = static_cast<uint64>(Bytes.Size());
+    if (Options.bZip64)
+    {
+        AppendLittleEndian(Bytes, 0x06064B50, 4);
+        AppendLittleEndian(Bytes, 44, 8);
+        AppendLittleEndian(Bytes, 0, 12);
+        AppendLittleEndian(Bytes, 1, 8);
+        AppendLittleEndian(Bytes, 1, 8);
+        AppendLittleEndian(Bytes, DirectoryEnd - Directory, 8);
+        AppendLittleEndian(Bytes, Directory, 8);
+        AppendLittleEndian(Bytes, 0x07064B50, 4);
+        AppendLittleEndian(Bytes, 0, 4);
+        AppendLittleEndian(Bytes, Options.Zip64End > 0 ? Options.Zip64End : DirectoryEnd, 8);
+        AppendLittleEndian(Bytes, 1, 4);
+    }
+
+    AppendLittleEndian(Bytes, 0x06054B50, 4);
+    AppendLittleEndian(Bytes, 0, 4);
+    AppendLittleEndian(Bytes, Options.bZip64 ? 0xFFFF : 1, 2);
+    AppendLittleEndian(Bytes, Options.bZip64 ? 0xFFFF : 1, 2);
+    AppendLittleEndian(Bytes, Options.bZip64 ? 0xFFFFFFFF : DirectoryEnd - Directory, 4);
+    AppendLittleEndian(Bytes, Options.bZip64 ? 0xFFFFFFFF : Directory, 4);
+    AppendLittleEndian(Bytes, static_cast<uint64>(Options.CommentBytes), 2);
+    for (int32 Index = 0; Index < Options.CommentBytes; ++Index)
+    {
+        Bytes.Add('c');
+    }
+
+    return Bytes;
+}
+
+// Prims nested Depth deep, each named N, Inner in the deepest
+static FString MakeNestedPrims(int32 Depth, const CHAR_T* Inner)
+{
+    FString Text = TEXT("#usda 1.0\n");
+    for (int32 Index = 0; Index < Depth; ++Index)
+    {
+        Text += TEXT("def \"N\"\n{\n");
+    }
+
+    Text += Inner;
+    for (int32 Index = 0; Index < Depth; ++Index)
+    {
+        Text += TEXT("}\n");
+    }
+
+    return Text;
+}
+
+bool USDLimits_Test()
+{
+    TEST_BEGIN();
+
+    const FString Root = File::MakeAbsolute(TEXT("USDLimitsTests.Scratch"));
+    File::DeleteDirectoryTree(Root);
+    File::CreateDirectoryTree(Root);
+    const auto WriteBytes = [&Root](const CHAR_T* Name, const uint8* Data, int64 Size)
+    {
+        TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Root + TEXT("/") + Name);
+        return Handle && Handle->Write(Data, static_cast<uint32>(Size)) == Size;
+    };
+
+    const auto WriteText = [&WriteBytes](const CHAR_T* Name, const FString& Text)
+    {
+        const auto Narrow = StringCast<char>(Text.Data(), Text.Length());
+        return WriteBytes(Name, reinterpret_cast<const uint8*>(Narrow.Get()), Narrow.Length());
+    };
+
+    TEST_SECTION(TEXT("Clip sets whose numbers aren't finite, name no clip or repeat a time are left out with why, and so are templates that would never end"));
+    {
+        TEST_EXPECT(WriteText(TEXT("clip.usda"), TEXT("#usda 1.0\ndef \"M\"\n{\n    double x.timeSamples = { 0: 5 }\n}\n")));
+        TEST_EXPECT(WriteText(TEXT("clip.1.usda"), TEXT("#usda 1.0\ndef \"M\"\n{\n    double x.timeSamples = { 0: 5 }\n}\n")));
+        const auto ComposesClips = [&](const CHAR_T* Info, const CHAR_T* Warning)
+        {
+            const FString Text = FString(TEXT("#usda 1.0\ndef \"P\" (\n    clips = {\n        dictionary default = {\n            string primPath = \"/M\"\n            ")) + Info + TEXT("\n        }\n    }\n)\n{\n    double x\n}\n");
+            FUSDLayer       Stage;
+            FString         Error;
+            TArray<FString> Warnings;
+            if (!WriteText(TEXT("clips.usda"), Text) || !USD::Compose(Root + TEXT("/clips.usda"), Stage, Warnings, Error))
+            {
+                LOG_ERROR("%s: %s", Info, *Error);
+                return false;
+            }
+
+            const bool bSampled = FindValue(Stage, TEXT("/P.x"), TEXT("timeSamples")) != nullptr;
+            return Warning ? !bSampled && Warnings.Size() == 1 && Warnings[0].Contains(TEXT("clip set 'default'")) && Warnings[0].Contains(Warning) : bSampled && Warnings.IsEmpty();
+        };
+
+        TEST_EXPECT(ComposesClips(TEXT("asset[] assetPaths = [@./clip.usda@]\n double2[] active = [(0, 0)]"), nullptr));
+        TEST_EXPECT(ComposesClips(TEXT("asset[] assetPaths = [@./clip.usda@]\n double2[] active = [(0, nan)]"), TEXT("isn't a time or a clip")));
+        TEST_EXPECT(ComposesClips(TEXT("asset[] assetPaths = [@./clip.usda@]\n double2[] active = [(nan, 0)]"), TEXT("isn't a time or a clip")));
+        TEST_EXPECT(ComposesClips(TEXT("asset[] assetPaths = [@./clip.usda@]\n double2[] active = [(0, 0)]\n double2[] times = [(0, 0), (inf, 1)]"), TEXT("inf isn't a time or a clip")));
+        TEST_EXPECT(ComposesClips(TEXT("asset[] assetPaths = [@./clip.usda@]\n double2[] active = [(0, 1)]"), TEXT("it makes clip 1 active")));
+        TEST_EXPECT(ComposesClips(TEXT("asset[] assetPaths = [@./clip.usda@]\n double2[] active = [(0, -1)]"), TEXT("it makes clip -1 active")));
+        TEST_EXPECT(ComposesClips(TEXT("asset[] assetPaths = [@./clip.usda@]\n double2[] active = [(5, 0), (2, 0), (5, 0)]"), TEXT("two clips are active at 5")));
+        TEST_EXPECT(ComposesClips(TEXT("asset[] assetPaths = [@./clip.usda@]\n double2[] active = [(0, 0)]\n double2[] times = [(3, 0), (1, 0), (3, 1), (3, 2)]"), TEXT("stage time 3 more than twice")));
+        TEST_EXPECT(ComposesClips(TEXT("asset[] assetPaths = [@./clip.usda@]\n double2[] active = [(0, 0)]\n double2[] times = [(3, 0), (1, 0), (3, 1)]"), nullptr));
+
+        static const CHAR_T* const Template = TEXT("string templateAssetPath = \"./clip.#.usda\"\n ");
+        TEST_EXPECT(ComposesClips(*(FString(Template) + TEXT("double templateStartTime = 1\n double templateEndTime = 1\n double templateStride = 1")), nullptr));
+        for (const CHAR_T* Times : { TEXT("double templateStartTime = 1\n double templateEndTime = 1\n double templateStride = 1e-30"), TEXT("double templateStartTime = 1\n double templateEndTime = inf\n double templateStride = 1"),
+                                     TEXT("double templateStartTime = nan\n double templateEndTime = 1\n double templateStride = 1"), TEXT("double templateStartTime = 1\n double templateEndTime = 1\n double templateStride = nan"),
+                                     TEXT("double templateStartTime = 1\n double templateEndTime = 1000000\n double templateStride = 1"), TEXT("double templateStartTime = 1e10\n double templateEndTime = 1e10\n double templateStride = 1") })
+        {
+            TEST_EXPECT(ComposesClips(*(FString(Template) + Times), TEXT("has a template it can't expand")));
+        }
+    }
+
+    TEST_SECTION(TEXT("What OpenUSD reads but means nothing is refused or left out: times that aren't numbers, a name of two kinds, and targets nested without end"));
+    {
+        const auto Refuses = [](const FString& Body, const CHAR_T* Expected)
+        {
+            FUSDLayer Layer;
+            FString   Error;
+            const FString Text = TEXT("#usda 1.0\ndef \"A\"\n{\n    ") + Body + TEXT("\n}\n");
+            const auto    Narrow = StringCast<char>(Text.Data(), Text.Length());
+            const bool    bRead  = USD::ReadUSDA(reinterpret_cast<const uint8*>(Narrow.Get()), Narrow.Length(), Layer, Error);
+            return !bRead && Error.Contains(Expected);
+        };
+
+        TEST_EXPECT(Refuses(TEXT("double x.timeSamples = {nan: 1}"), TEXT("a sample's time isn't a number")));
+        TEST_EXPECT(Refuses(TEXT("double x.spline = {nan: 1}"), TEXT("a knot's time isn't a number")));
+        TEST_EXPECT(Refuses(TEXT("rel x\n    int x"), TEXT("'x' is already a relationship")));
+        TEST_EXPECT(Refuses(TEXT("int x\n    rel x"), TEXT("'x' is already an attribute")));
+
+        const auto MakeTarget = [](int32 Depth)
+        {
+            FString Target = TEXT("rel r = <");
+            for (int32 Index = 0; Index < Depth; ++Index)
+            {
+                Target += TEXT("/B.r[");
+            }
+
+            Target += TEXT("/B.x");
+            for (int32 Index = 0; Index < Depth; ++Index)
+            {
+                Target += TEXT("].x");
+            }
+
+            return Target + TEXT(">");
+        };
+
+        TEST_EXPECT(!Refuses(MakeTarget(16), TEXT("")) && Refuses(MakeTarget(17), TEXT("isn't a path that can be here")) && Refuses(MakeTarget(5000), TEXT("isn't a path that can be here")));
+    }
+
+    TEST_SECTION(TEXT("Expressions that nest too deeply, take too long or grow too large are refused instead of evaluated"));
+    {
+        // Each variable is the next twice over: the last is nothing, a text or a list
+        const auto EvaluatesDoubled = [](int32 NumVariables, const std::string& Last, FString& OutError)
+        {
+            std::string Text = "#usda 1.0\n( expressionVariables = {\n";
+            for (int32 Index = 0; Index < NumVariables; ++Index)
+            {
+                Text += "string V" + std::to_string(Index) + " = \"`'${V" + std::to_string(Index + 1) + "}${V" + std::to_string(Index + 1) + "}'`\"\n";
+            }
+
+            Text += "string V" + std::to_string(NumVariables) + " = \"" + Last + "\"\n} )\n";
+            FUSDLayer Layer;
+            FString   Result;
+            const FUSDValue* Variables = ReadString(Text.c_str(), Layer, OutError) ? FindValue(Layer, TEXT("/"), TEXT("expressionVariables")) : nullptr;
+            return Variables && USDVariableExpression::Evaluate(FString(TEXT("`'${V0}'`")), *Variables, Result, OutError) && Result.Length() == static_cast<int32>(Last.size()) << NumVariables;
+        };
+
+        FString Error;
+        TEST_EXPECT(EvaluatesDoubled(10, "abcd", Error));
+        TEST_EXPECT(!EvaluatesDoubled(30, "", Error) && Error.Contains(TEXT("takes too long")));
+        TEST_EXPECT(!EvaluatesDoubled(12, std::string(10000, 'x'), Error) && Error.Contains(TEXT("too much text")));
+
+        const auto EvaluatesNested = [](int32 Depth)
+        {
+            FString Expression = TEXT("`");
+            for (int32 Index = 0; Index < Depth; ++Index)
+            {
+                Expression += TEXT("if(True, ");
+            }
+
+            Expression += TEXT("'a'");
+            for (int32 Index = 0; Index < Depth; ++Index)
+            {
+                Expression += TEXT(")");
+            }
+
+            FString Result;
+            FString Reason;
+            return USDVariableExpression::Evaluate(Expression + TEXT("`"), FUSDValue(), Result, Reason) && Result == TEXT("a");
+        };
+
+        TEST_EXPECT(EvaluatesNested(60) && !EvaluatesNested(70) && !EvaluatesNested(20000));
+    }
+
+    TEST_SECTION(TEXT("Layers with a rate of 0, a defaultPrim that isn't a prim, a list with an item twice and a package that isn't one compose with what's right in them"));
+    {
+        FUSDLayer       Stage;
+        FString         Error;
+        TArray<FString> Warnings;
+        TEST_EXPECT(WriteText(TEXT("still.usda"), TEXT("#usda 1.0\n( timeCodesPerSecond = 0 )\ndef \"A\"\n{\n    double x.timeSamples = { 5: 1 }\n}\n")));
+        TEST_EXPECT(WriteText(TEXT("rate.usda"), TEXT("#usda 1.0\n( subLayers = [@./still.usda@] )\n")) && USD::Compose(Root + TEXT("/rate.usda"), Stage, Warnings, Error) && Warnings.IsEmpty());
+        const FUSDValue* Samples = FindValue(Stage, TEXT("/A.x"), TEXT("timeSamples"));
+        static constexpr double AUTHORED = 5.0;
+        TEST_EXPECT(Samples && Samples->Data.Size() == sizeof(double) && Memory::Memcmp(Samples->Data.Data(), &AUTHORED, sizeof(double)) == 0);
+
+        TEST_EXPECT(WriteText(TEXT("property.usda"), TEXT("#usda 1.0\n( defaultPrim = \"A.x\" )\ndef \"A\"\n{\n    double x = 1\n}\n")));
+        TEST_EXPECT(WriteText(TEXT("refers.usda"), TEXT("#usda 1.0\ndef \"P\" ( references = @./property.usda@ )\n{\n}\n")) && USD::Compose(Root + TEXT("/refers.usda"), Stage, Warnings, Error));
+        TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("defaultPrim /A.x, which isn't a prim")));
+
+        FString Targets;
+        for (int32 Index = 0; Index < 100; ++Index)
+        {
+            Targets += FString::Printf(TEXT("</T%d>, "), Index);
+        }
+
+        Warnings.Clear();
+        TEST_EXPECT(WriteText(TEXT("twice.usda"), TEXT("#usda 1.0\ndef \"P\"\n{\n    rel r = [") + Targets + TEXT("</T7>, </T99>]\n}\n")) && USD::Compose(Root + TEXT("/twice.usda"), Stage, Warnings, Error));
+        const FUSDValue* Composed = FindValue(Stage, TEXT("/P.r"), TEXT("targetPaths"));
+        TEST_EXPECT(Composed && Composed->Children && (*Composed->Children)[0].Strings.Size() == 100);
+
+        TEST_EXPECT(WriteText(TEXT("broken.usdz"), TEXT("not a package")));
+        TEST_EXPECT(WriteText(TEXT("uses.usda"), TEXT("#usda 1.0\ndef \"P\" ( references = @./broken.usdz@ )\n{\n}\ndef \"Q\" ( references = @./broken.usdz[a.usda]@ )\n{\n}\n")));
+        TEST_EXPECT(USD::Compose(Root + TEXT("/uses.usda"), Stage, Warnings, Error) && HasWarning(Warnings, TEXT("broken.usdz can't be read as a USDZ package")));
+
+        // Why a package can't be read is said each time it's asked for
+        FUSDZPackageCache   Cache;
+        const FUSDZPackage* Package = nullptr;
+        FString             Found;
+        for (int32 Index = 0; Index < 2; ++Index)
+        {
+            TEST_EXPECT(!Cache.Find(Root + TEXT("/broken.usdz[a.usda]"), Package, Found, Error) && !Package && Error.Contains(TEXT("can't be read as a USDZ package")));
+        }
+    }
+
+    TEST_SECTION(TEXT("Stages 256 prims deep compose, and deeper ones, which layers make by naming the next in their deepest prim, are refused"));
+    {
+        FUSDLayer       Stage;
+        FString         Error;
+        TArray<FString> Warnings;
+        TEST_EXPECT(WriteText(TEXT("deep.usda"), MakeNestedPrims(256, TEXT("double x = 1\n"))) && USD::Compose(Root + TEXT("/deep.usda"), Stage, Warnings, Error) && Stage.Specs.Size() == 258);
+
+        TEST_EXPECT(WriteText(TEXT("half.usda"), MakeNestedPrims(128, TEXT("def \"M\" ( references = @./rest.usda@</N> )\n{\n}\n"))));
+        TEST_EXPECT(WriteText(TEXT("rest.usda"), MakeNestedPrims(128, TEXT("double x = 1\n"))) && USD::Compose(Root + TEXT("/half.usda"), Stage, Warnings, Error) && Stage.Specs.Size() == 258);
+        TEST_EXPECT(WriteText(TEXT("rest.usda"), MakeNestedPrims(200, TEXT("double x = 1\n"))) && !USD::Compose(Root + TEXT("/half.usda"), Stage, Warnings, Error) &&
+                    Error.Contains(TEXT("more than 256 deep")));
+        TEST_EXPECT(Warnings.IsEmpty());
+    }
+
+    TEST_SECTION(TEXT("Prims with 50,000 children and samples in two layers compose without searching for each among the rest"));
+    {
+        static constexpr int32 NUM_NAMES = 50000;
+        FString Strong = TEXT("#usda 1.0\n( subLayers = [@./many_weak.usda@] )\n");
+        FString Weak   = TEXT("#usda 1.0\n");
+        FString Moving = TEXT("def \"Moving\"\n{\n    double x.timeSamples = {\n");
+        for (int32 Index = 0; Index < NUM_NAMES; ++Index)
+        {
+            Strong += FString::Printf(TEXT("over \"P%d\" { }\n"), Index);
+            Weak   += FString::Printf(TEXT("def \"P%d\" { }\n"), NUM_NAMES - 1 - Index);
+            Moving += FString::Printf(TEXT("%d: %d,\n"), NUM_NAMES - 1 - Index, Index);
+        }
+
+        Moving += TEXT("    }\n}\n");
+        FUSDLayer       Stage;
+        FString         Error;
+        TArray<FString> Warnings;
+        TEST_EXPECT(WriteText(TEXT("many.usda"), Strong) && WriteText(TEXT("many_weak.usda"), Weak + Moving) && USD::Compose(Root + TEXT("/many.usda"), Stage, Warnings, Error) && Warnings.IsEmpty());
+
+        // The weaker layer's order, which the stronger one's names are already in
+        const FUSDValue* Children = FindValue(Stage, TEXT("/"), TEXT("primChildren"));
+        TEST_EXPECT(Children && Children->Strings.Size() == NUM_NAMES + 1 && Children->Strings[0] == FString::Printf(TEXT("P%d"), NUM_NAMES - 1) && Children->Strings.Last() == TEXT("Moving"));
+        const FUSDValue* Samples = FindValue(Stage, TEXT("/Moving.x"), TEXT("timeSamples"));
+        TEST_EXPECT(Samples && Samples->Children && Samples->Children->Size() == NUM_NAMES);
+    }
+
+    TEST_SECTION(TEXT("Packages with comments, zip64 directories and paths of their own with brackets are read, and what a directory says outside them isn't"));
+    {
+        static constexpr char LAYER[] = "#usda 1.0\n( defaultPrim = \"A\" )\ndef \"A\"\n{\n    double x = 1\n}\n";
+        const auto Opens = [&](const FPackageOptions& Options, FString& OutError)
+        {
+            FUSDZPackage  Package;
+            TArray<uint8> Bytes;
+            return Package.Open(MakePackage(LAYER, Options), OutError) && Package.GetEntries().Size() == 1 && Package.GetEntries()[0].Size == sizeof(LAYER) - 1 &&
+                   Package.Read(Package.GetEntries()[0], Bytes) && Memory::Memcmp(Bytes.Data(), LAYER, sizeof(LAYER) - 1) == 0;
+        };
+
+        FString         Error;
+        FPackageOptions Options;
+        TEST_EXPECT(Opens(Options, Error));
+        Options.CommentBytes = 65535;
+        TEST_EXPECT(Opens(Options, Error));
+        Options.bZip64 = true;
+        TEST_EXPECT(Opens(Options, Error));
+
+        // The layer's field said to be longer than there is, and the directory's end so near 2^64 that its size wraps, or past the file
+        Options.ExtraLength = 0xFFFF;
+        TEST_EXPECT(Opens(Options, Error));
+        Options.ExtraLength = 16;
+        TEST_EXPECT(!Opens(Options, Error) && Error.Contains(TEXT("no local header")));
+        Options.ExtraLength = 0;
+        for (const uint64 Zip64End : { 0 - 56ull, 0 - 1ull, 1ull << 40 })
+        {
+            Options.Zip64End = Zip64End;
+            TEST_EXPECT(!Opens(Options, Error) && Error.Contains(TEXT("outside the file")));
+        }
+
+        // An encrypted file, a local header nearly 2^64 or 2^32 in, a directory past the end, and one of more files than it has
+        const TArray64<uint8> Plain       = MakePackage(LAYER, FPackageOptions());
+        const int64           End         = Plain.Size() - 22;
+        const int64           Directory   = End - 46 - 9;
+        const auto            RefusesWith = [&Plain](int64 Offset, std::initializer_list<uint8> Values, const CHAR_T* Text)
+        {
+            TArray64<uint8> Changed = Plain;
+            for (const uint8 Value : Values)
+            {
+                Changed[Offset++] = Value;
+            }
+
+            FUSDZPackage Package;
+            FString      Reason;
+            return !Package.Open(::Move(Changed), Reason) && Reason.Contains(Text);
+        };
+
+        TEST_EXPECT(RefusesWith(Directory + 8, { 1 }, TEXT("'root.usda' in it is encrypted")));
+        TEST_EXPECT(RefusesWith(Directory + 10, { 8 }, TEXT("'root.usda' in it is compressed")));
+        TEST_EXPECT(RefusesWith(Directory + 42, { 0xF0, 0xFF, 0xFF, 0xFF }, TEXT("'root.usda' in it has no local header")));
+        TEST_EXPECT(RefusesWith(Directory + 20, { 0xFF, 0xFF, 0xFF, 0x7F, 0xFF, 0xFF, 0xFF, 0x7F }, TEXT("'root.usda' in it lies outside the file")));
+        TEST_EXPECT(RefusesWith(End + 16, { 0xFF, 0xFF, 0xFF, 0x7F }, TEXT("its zip directory lies outside the file")));
+        TEST_EXPECT(RefusesWith(End + 10, { 2 }, TEXT("its zip directory is damaged")));
+
+        // A second file whose entry would be past the end, after the first's comment
+        TArray64<uint8> Commented = Plain;
+        Commented[Directory + 32] = 0xFF;
+        Commented[Directory + 33] = 0xFF;
+        Commented[End + 10]       = 2;
+        FUSDZPackage Past;
+        TEST_EXPECT(!Past.Open(::Move(Commented), Error) && Error.Contains(TEXT("its zip directory is damaged")));
+
+        // Brackets in the folders a package is in and in the names of its files
+        const auto Splits = [](const CHAR_T* Path, const CHAR_T* Package, const CHAR_T* Inner)
+        {
+            FString OutPackage;
+            FString OutInner;
+            return USD::SplitPackagePath(FString(Path), OutPackage, OutInner) && OutPackage == Package && OutInner == Inner;
+        };
+
+        TEST_EXPECT(Splits(TEXT("C:/Cars [old]/Car.usdz"), TEXT("C:/Cars [old]/Car.usdz"), TEXT("")));
+        TEST_EXPECT(Splits(TEXT("C:/Cars [old]/Car.usdz[Paint.png]"), TEXT("C:/Cars [old]/Car.usdz"), TEXT("Paint.png")));
+        TEST_EXPECT(Splits(TEXT("C:/Cars.usdz[Car.usdz[Paint [red].png]]"), TEXT("C:/Cars.usdz"), TEXT("Car.usdz[Paint [red].png]")));
+        FString Package;
+        FString Inner;
+        TEST_EXPECT(!USD::SplitPackagePath(FString(TEXT("C:/Cars [old]/Car.usda")), Package, Inner) && !USD::SplitPackagePath(FString(TEXT("C:/Cars.usdz [old]")), Package, Inner) &&
+                    !USD::SplitPackagePath(FString(TEXT("]")), Package, Inner) && !USD::SplitPackagePath(FString(), Package, Inner));
+
+        FUSDLayer       Stage;
+        TArray<FString> Warnings;
+        File::CreateDirectoryTree(Root + TEXT("/Cars [old]"));
+        TEST_EXPECT(WriteBytes(TEXT("Cars [old]/Car.usdz"), Plain.Data(), Plain.Size()) && WriteText(TEXT("cars.usda"), TEXT("#usda 1.0\ndef \"P\" ( references = [@./Cars [old]/Car.usdz@, @./Cars [old]/Car.usdz[root.usda]@] )\n{\n}\n")));
+        TEST_EXPECT(USD::Compose(Root + TEXT("/Cars [old]/Car.usdz"), Stage, Warnings, Error) && FindValue(Stage, TEXT("/A.x"), TEXT("default")));
+        TEST_EXPECT(USD::Compose(Root + TEXT("/cars.usda"), Stage, Warnings, Error) && FindValue(Stage, TEXT("/P.x"), TEXT("default")) && Warnings.IsEmpty());
+    }
+
+    File::DeleteDirectoryTree(Root);
     TEST_END();
 }

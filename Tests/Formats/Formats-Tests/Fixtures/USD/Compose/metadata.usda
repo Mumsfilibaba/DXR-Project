@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    "Time codes in metadata, which a layer offset moves, and asset paths in a root layer's metadata, which are anchored"
+    subLayers = [
+        @./metadata_weak.usda@ (offset = 10; scale = 2)
+    ]
+    colorConfiguration = @./metadata_weak.usda@
+    customLayerData = {
+        asset file = @./metadata_weak.usda@
+        timecode start = 5
+    }
+)
+
+over "Moved"
+{
+    timecode own = 4 (
+        customData = { timecode frame = 5 }
+    )
+}

@@ -5118,30 +5118,32 @@ private:
 
     virtual bool HasFile(const FString& Path) override
     {
-        FString Package;
-        FString Inner;
-        USD::SplitPackagePath(Path, Package, Inner);
-        const FUSDZPackage* Opened = OpenPackage(Package);
-        return Opened && Opened->Find(Inner);
+        const FUSDZPackage* Package = nullptr;
+        FString             Found;
+        FString             PackageError;
+        return Packages.Find(Path, Package, Found, PackageError) != nullptr;
     }
 
     virtual void ReadFile(const FString& Path, TArray64<uint8>& OutBytes, FString& OutSourcePath) override
     {
-        FString Package;
-        FString Inner;
-        USD::SplitPackagePath(Path, Package, Inner);
-        const FUSDZPackage* Opened = OpenPackage(Package);
-        const FUSDZEntry*   Entry  = Opened ? Opened->Find(Inner) : nullptr;
+        const FUSDZPackage* Package = nullptr;
+        FString             Found;
+        FString             PackageError;
+        const FUSDZEntry*   Entry = Packages.Find(Path, Package, Found, PackageError);
         if (Entry)
         {
-            Opened->Read(*Entry, OutBytes);
+            Package->Read(*Entry, OutBytes);
         }
         else
         {
-            AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' isn't in its package, so it's left out"), *Path));
+            AddWarningOnce(GetTextureWarnings(), PackageError.IsEmpty() ? FString::Printf(TEXT("'%s' isn't in its package, so it's left out"), *Path) : PackageError);
         }
 
-        OutSourcePath = File::CombinePath(File::GetDirectoryOf(Package), Inner);
+        // As though the packages, and those inside them, were folders' contents
+        FString PackagePath;
+        FString Inner;
+        USD::SplitPackagePath(Found, PackagePath, Inner);
+        OutSourcePath = File::CombinePath(File::GetDirectoryOf(PackagePath), Entry ? Entry->Name : Inner);
     }
 
     static ETextureChannel GetChannel(const FString& Output)
@@ -5693,27 +5695,7 @@ private:
     }
 
     // Maps the layers don't name but that lie beside the base colour with the same stem and a known suffix, such as JungleRuins'
-    // _Translucency maps, which UsdPreviewSurface has no input for
-    const FUSDZPackage* OpenPackage(const FString& Path)
-    {
-        if (const TSharedPtr<FUSDZPackage>* Existing = Packages.Find(Path))
-        {
-            return Existing->Get();
-        }
-
-        TSharedPtr<FUSDZPackage> Package = MakeSharedPtr<FUSDZPackage>();
-        FString PackageError;
-        if (!Package->Open(Path, PackageError))
-        {
-            AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' can't be read: %s"), *Path, *PackageError));
-            Package = nullptr;
-        }
-
-        Packages.Add(Path, Package);
-        return Package.Get();
-    }
-
-    // Companion maps are looked for beside a base colour on disk, not inside a package
+    // _Translucency maps, which UsdPreviewSurface has no input for. They're looked for beside a base colour on disk, not inside a package
     void FindCompanionMaps(FImportMaterial& Material)
     {
         const int32 Diffuse = Material.Textures[EMaterialTexture::Diffuse];
@@ -5810,7 +5792,7 @@ private:
     TMap<FString, FString> PendingGeometryLights;
     mutable TMap<FString, FUSDBindingsAtPrim>     BindingsCache;
     mutable TMap<FString, FUSDCollection>         CollectionQueries;
-    TMap<FString, TSharedPtr<FUSDZPackage>> Packages;
+    FUSDZPackageCache Packages;
     FImportTextureFiles                     TextureFiles;
 
 

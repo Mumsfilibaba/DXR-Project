@@ -1,6 +1,51 @@
 #include "Core/Math/Float.h"
 #include "Core/Memory/Memory.h"
-#include "FormatUSD/USD.h"
+#include "FormatUSD/USDValues.h"
+
+// The metadata fields Sdf and the plugins of OpenUSD's own schemas register, and the types they're read as
+struct FUSDFieldType
+{
+    const CHAR_T* Name;
+    EUSDValueType Type;
+};
+
+static constexpr FUSDFieldType FieldTypes[] =
+{
+    { TEXT("active"), EUSDValueType::Bool }, { TEXT("allowedTokens"), EUSDValueType::TokenVector }, { TEXT("assetInfo"), EUSDValueType::Dictionary },
+    { TEXT("colorConfiguration"), EUSDValueType::AssetPath }, { TEXT("colorManagementSystem"), EUSDValueType::Token },
+    { TEXT("colorSpace"), EUSDValueType::Token }, { TEXT("comment"), EUSDValueType::String }, { TEXT("customData"), EUSDValueType::Dictionary },
+    { TEXT("customLayerData"), EUSDValueType::Dictionary }, { TEXT("defaultPrim"), EUSDValueType::Token }, { TEXT("displayGroup"), EUSDValueType::String },
+    { TEXT("displayGroupOrder"), EUSDValueType::StringVector }, { TEXT("displayName"), EUSDValueType::String },
+    { TEXT("documentation"), EUSDValueType::String }, { TEXT("endFrame"), EUSDValueType::Double }, { TEXT("endTimeCode"), EUSDValueType::Double },
+    { TEXT("expressionVariables"), EUSDValueType::Dictionary }, { TEXT("framePrecision"), EUSDValueType::Int },
+    { TEXT("framesPerSecond"), EUSDValueType::Double }, { TEXT("hasOwnedSubLayers"), EUSDValueType::Bool }, { TEXT("hidden"), EUSDValueType::Bool },
+    { TEXT("instanceable"), EUSDValueType::Bool }, { TEXT("kind"), EUSDValueType::Token }, { TEXT("noLoadHint"), EUSDValueType::Bool },
+    { TEXT("owner"), EUSDValueType::String }, { TEXT("prefix"), EUSDValueType::String }, { TEXT("prefixSubstitutions"), EUSDValueType::Dictionary },
+    { TEXT("sessionOwner"), EUSDValueType::String }, { TEXT("startFrame"), EUSDValueType::Double }, { TEXT("startTimeCode"), EUSDValueType::Double },
+    { TEXT("suffix"), EUSDValueType::String }, { TEXT("suffixSubstitutions"), EUSDValueType::Dictionary }, { TEXT("symmetricPeer"), EUSDValueType::String },
+    { TEXT("symmetryArguments"), EUSDValueType::Dictionary }, { TEXT("timeCodesPerSecond"), EUSDValueType::Double },
+    { TEXT("apiSchemas"), EUSDValueType::TokenListOp }, { TEXT("clips"), EUSDValueType::Dictionary }, { TEXT("clipSets"), EUSDValueType::StringListOp },
+    { TEXT("fallbackPrimTypes"), EUSDValueType::Dictionary }, { TEXT("elementSize"), EUSDValueType::Int }, { TEXT("interpolation"), EUSDValueType::Token },
+    { TEXT("unauthoredValuesIndex"), EUSDValueType::Int }, { TEXT("upAxis"), EUSDValueType::Token }, { TEXT("metersPerUnit"), EUSDValueType::Double },
+    { TEXT("kilogramsPerUnit"), EUSDValueType::Double }, { TEXT("bindMaterialAs"), EUSDValueType::Token }, { TEXT("connectability"), EUSDValueType::Token },
+    { TEXT("renderType"), EUSDValueType::Token }, { TEXT("outputName"), EUSDValueType::Token }, { TEXT("sdrMetadata"), EUSDValueType::Dictionary },
+    { TEXT("constraintTargetIdentifier"), EUSDValueType::Token }, { TEXT("inactiveIds"), EUSDValueType::Int64ListOp },
+    { TEXT("subLayers"), EUSDValueType::StringVector }, { TEXT("renderSettingsPrimPath"), EUSDValueType::String },
+    { TEXT("arraySizeConstraint"), EUSDValueType::Int64 }, { TEXT("limits"), EUSDValueType::Dictionary }, { TEXT("uiHints"), EUSDValueType::Dictionary },
+};
+
+EUSDValueType GetMetadataType(const FString& Name)
+{
+    for (const FUSDFieldType& Field : FieldTypes)
+    {
+        if (Name == Field.Name)
+        {
+            return Field.Type;
+        }
+    }
+
+    return EUSDValueType::Invalid;
+}
 
 bool USD::IsUSDA(const uint8* Data, uint64 Size)
 {

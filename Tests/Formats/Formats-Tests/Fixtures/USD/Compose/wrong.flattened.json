@@ -1,0 +1,159 @@
+{
+ "/": {
+  "fields": {
+   "comment": "What a stage warns of and leaves out: a layer that sublayers itself, offsets that can't be inverted, and relocates that are invalid or conflict",
+   "primChildren": [
+    "Weak",
+    "Char"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/Char": {
+  "fields": {
+   "primChildren": [
+    "Rig",
+    "Fine"
+   ],
+   "properties": [
+    "moving"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Char.moving": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      0.0,
+      1.0
+     ],
+     [
+      10.0,
+      2.0
+     ]
+    ]
+   },
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Char/Fine": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Char/Rig": {
+  "fields": {
+   "primChildren": [
+    "Anim",
+    "Other",
+    "Child",
+    "Up",
+    "Same"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Char/Rig/Anim": {
+  "fields": {
+   "properties": [
+    "weight"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Char/Rig/Anim.weight": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "float",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Char/Rig/Child": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Char/Rig/Other": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Char/Rig/Same": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Char/Rig/Up": {
+  "fields": {
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Weak": {
+  "fields": {
+   "properties": [
+    "x"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Weak.x": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      0.0,
+      1.0
+     ],
+     [
+      10.0,
+      2.0
+     ]
+    ]
+   },
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

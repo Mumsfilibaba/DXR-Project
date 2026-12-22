@@ -1,5 +1,5 @@
 #include "Core/Filesystem/File.h"
-#include "Core/Memory/Memory.h"
+#include "Core/Math/Math.h"
 #include "Core/Platform/PlatformFile.h"
 #include "FormatUSD/USD.h"
 
@@ -35,6 +35,83 @@ static constexpr uint64 LocalHeaderSize          = 30;
 static constexpr uint64 Zip64LocatorSize         = 20;
 static constexpr uint64 Zip64EndSize             = 56;
 
+static bool IsInside(uint64 Offset, uint64 Bytes, uint64 Size)
+{
+    return Offset <= Size && Bytes <= Size - Offset;
+}
+
+// A path inside a package with its "." and ".." steps resolved
+static FString NormalizeInnerPath(const FString& Path)
+{
+    TArray<FString> Parts;
+    int32 Start = 0;
+    for (int32 Index = 0; Index <= Path.Length(); ++Index)
+    {
+        if (Index == Path.Length() || Path[Index] == '/' || Path[Index] == '\\')
+        {
+            const FString Part = Path.SubString(Start, Index - Start);
+            if (Part == TEXT(".."))
+            {
+                if (!Parts.IsEmpty())
+                {
+                    Parts.Pop();
+                }
+            }
+            else if (!Part.IsEmpty() && Part != TEXT("."))
+            {
+                Parts.Add(Part);
+            }
+
+            Start = Index + 1;
+        }
+    }
+
+    FString Result;
+    for (const FString& Part : Parts)
+    {
+        Result += (Result.IsEmpty() ? FString() : FString(TEXT("/"))) + Part;
+    }
+
+    return Result;
+}
+
+// The path of a file in a package, whose own path can be one inside a package: Cars.usdz[Car.usdz] and Paint.png make Cars.usdz[Car.usdz[Paint.png]]
+static FString JoinPackagePath(const FString& Package, const FString& Inner)
+{
+    int32 End = Package.Length();
+    while (End > 0 && Package[End - 1] == ']')
+    {
+        --End;
+    }
+
+    return Package.SubString(0, End) + TEXT("[") + Inner + TEXT("]") + Package.SubString(End, Package.Length() - End);
+}
+
+// A file's path split at the innermost package it's in
+static bool SplitInnermostPackage(const FString& Path, FString& OutPackage, FString& OutInner)
+{
+    if (!USD::SplitPackagePath(Path, OutPackage, OutInner) || OutInner.IsEmpty())
+    {
+        return false;
+    }
+
+    FString Package;
+    FString Inner;
+    while (USD::SplitPackagePath(OutInner, Package, Inner) && !Inner.IsEmpty())
+    {
+        OutPackage = JoinPackagePath(OutPackage, Package);
+        OutInner   = Inner;
+    }
+
+    return true;
+}
+
+static FString GetInnerDirectory(const FString& Inner)
+{
+    const int32 Slash = Inner.FindLast(TEXT("/"));
+    return Slash >= 0 ? Inner.SubString(0, Slash + 1) : FString();
+}
+
 bool USD::IsUSDZ(const uint8* Data, uint64 Size)
 {
     return Size >= 4 && ReadU32(Data) == LocalHeaderSignature;
@@ -42,17 +119,23 @@ bool USD::IsUSDZ(const uint8* Data, uint64 Size)
 
 bool USD::SplitPackagePath(const FString& Path, FString& OutPackage, FString& OutInner)
 {
-    const int32 Open = Path.FindChar('[');
+    // The inner path is between the last bracket and the one it closes, as a folder's name can have brackets of its own
+    int32 Open = -1;
+    if (Path.EndsWith(TEXT("]")))
+    {
+        int32 Nesting = 0;
+        for (int32 Index = Path.Length() - 1; Index >= 0 && Open < 0; --Index)
+        {
+            Nesting += Path[Index] == ']' ? 1 : (Path[Index] == '[' ? -1 : 0);
+            Open     = Nesting == 0 ? Index : -1;
+        }
+    }
+
     if (Open < 0)
     {
         OutPackage = Path;
         OutInner   = FString();
         return File::ExtractExtension(Path).Equals(TEXT(".usdz"), EStringCaseType::NoCase);
-    }
-
-    if (!Path.EndsWith(TEXT("]")))
-    {
-        return false;
     }
 
     OutPackage = Path.SubString(0, Open);
@@ -113,7 +196,7 @@ bool FUSDZPackage::Open(TArray64<uint8>&& InBytes, FString& OutError)
     if (static_cast<uint64>(End) >= Zip64LocatorSize && ReadU32(Data + End - Zip64LocatorSize) == Zip64LocatorSignature)
     {
         const uint64 Zip64End = ReadU64(Data + End - Zip64LocatorSize + 8);
-        if (Zip64End + Zip64EndSize <= Size && ReadU32(Data + Zip64End) == Zip64EndSignature)
+        if (IsInside(Zip64End, Zip64EndSize, Size) && ReadU32(Data + Zip64End) == Zip64EndSignature)
         {
             Count           = ReadU64(Data + Zip64End + 32);
             DirectorySize   = ReadU64(Data + Zip64End + 40);
@@ -121,7 +204,7 @@ bool FUSDZPackage::Open(TArray64<uint8>&& InBytes, FString& OutError)
         }
     }
 
-    if (DirectoryOffset > Size || DirectorySize > Size - DirectoryOffset)
+    if (!IsInside(DirectoryOffset, DirectorySize, Size))
     {
         OutError = FString(TEXT("its zip directory lies outside the file"));
         return false;
@@ -130,7 +213,7 @@ bool FUSDZPackage::Open(TArray64<uint8>&& InBytes, FString& OutError)
     uint64 Position = DirectoryOffset;
     for (uint64 Index = 0; Index < Count; ++Index)
     {
-        if (Position + DirectoryEntrySize > Size || ReadU32(Data + Position) != DirectoryEntrySignature)
+        if (!IsInside(Position, DirectoryEntrySize, Size) || ReadU32(Data + Position) != DirectoryEntrySignature)
         {
             OutError = FString(TEXT("its zip directory is damaged"));
             return false;
@@ -161,10 +244,11 @@ bool FUSDZPackage::Open(TArray64<uint8>&& InBytes, FString& OutError)
             const uint16 Length = ReadU16(Extra + At + 2);
             if (Id == Zip64ExtraField)
             {
-                uint64 Field = At + 4;
+                uint64       Field    = At + 4;
+                const uint64 FieldEnd = Math::Min<uint64>(Field + Length, ExtraLength);
                 for (uint64* Value : { &Uncompressed, &Compressed, &LocalOffset })
                 {
-                    if (*Value == Unknown32 && Field + 8 <= At + 4 + Length)
+                    if (*Value == Unknown32 && Field + 8 <= FieldEnd)
                     {
                         *Value = ReadU64(Extra + Field);
                         Field += 8;
@@ -194,14 +278,14 @@ bool FUSDZPackage::Open(TArray64<uint8>&& InBytes, FString& OutError)
         }
 
         // The data follows the local header, whose name and extra field can differ in length from the directory's
-        if (LocalOffset + LocalHeaderSize > Size || ReadU32(Data + LocalOffset) != LocalHeaderSignature)
+        if (!IsInside(LocalOffset, LocalHeaderSize, Size) || ReadU32(Data + LocalOffset) != LocalHeaderSignature)
         {
             OutError = FString::Printf(TEXT("'%s' in it has no local header"), *Name);
             return false;
         }
 
         const uint64 DataOffset = LocalOffset + LocalHeaderSize + ReadU16(Data + LocalOffset + 26) + ReadU16(Data + LocalOffset + 28);
-        if (DataOffset > Size || Uncompressed > Size - DataOffset)
+        if (!IsInside(DataOffset, Uncompressed, Size))
         {
             OutError = FString::Printf(TEXT("'%s' in it lies outside the file"), *Name);
             return false;
@@ -267,4 +351,113 @@ const FUSDZEntry* FUSDZPackage::GetRootLayer() const
     const bool    bLayer    = Extension.Equals(TEXT(".usd"), EStringCaseType::NoCase) || Extension.Equals(TEXT(".usda"), EStringCaseType::NoCase) ||
                               Extension.Equals(TEXT(".usdc"), EStringCaseType::NoCase);
     return bLayer ? &Entries[0] : nullptr;
+}
+
+const FUSDZEntry* FUSDZPackageCache::Find(const FString& Path, const FUSDZPackage*& OutPackage, FString& OutPath, FString& OutError)
+{
+    OutPackage = nullptr;
+    OutPath    = Path;
+    OutError   = FString();
+
+    FString PackagePath;
+    FString Inner;
+    if (!USD::SplitPackagePath(Path, PackagePath, Inner))
+    {
+        OutError = FString::Printf(TEXT("%s isn't in a USDZ package"), *Path);
+        return nullptr;
+    }
+
+    PackagePath = File::NormalizePath(File::MakeAbsolute(PackagePath));
+    OutPackage  = Open(PackagePath, nullptr, nullptr, OutError);
+    while (OutPackage)
+    {
+        if (Inner.IsEmpty())
+        {
+            const FUSDZEntry* Root = OutPackage->GetRootLayer();
+            OutPath = Root ? JoinPackagePath(PackagePath, Root->Name) : PackagePath;
+            if (!Root)
+            {
+                OutError = FString::Printf(TEXT("%s doesn't start with a USD layer, so it has no root layer"), *PackagePath);
+            }
+
+            return Root;
+        }
+
+        FString Nested;
+        FString Rest;
+        const bool        bNested = USD::SplitPackagePath(Inner, Nested, Rest);
+        const FString     Name    = NormalizeInnerPath(bNested ? Nested : Inner);
+        const FUSDZEntry* Entry   = OutPackage->Find(Name);
+        if (!Entry || !bNested)
+        {
+            const FString Missing = bNested && !Rest.IsEmpty() ? JoinPackagePath(Name, Rest) : Name;
+            OutPath = JoinPackagePath(PackagePath, Entry ? Entry->Name : Missing);
+            return Entry;
+        }
+
+        PackagePath = JoinPackagePath(PackagePath, Entry->Name);
+        OutPackage  = Open(PackagePath, OutPackage, Entry, OutError);
+        Inner       = Rest;
+    }
+
+    OutPath = Inner.IsEmpty() ? PackagePath : JoinPackagePath(PackagePath, Inner);
+    return nullptr;
+}
+
+FString FUSDZPackageCache::Anchor(const FString& Path, const FString& LayerPath)
+{
+    FString PackagePath;
+    FString Inner;
+    if (!SplitInnermostPackage(LayerPath, PackagePath, Inner))
+    {
+        return Path;
+    }
+
+    const FUSDZPackage* Package = nullptr;
+    FString             Found;
+    FString             Error;
+    const FString Beside = JoinPackagePath(PackagePath, NormalizeInnerPath(GetInnerDirectory(Inner) + Path));
+    if (Path.StartsWith(TEXT(".")) || Find(Beside, Package, Found, Error))
+    {
+        return Beside;
+    }
+
+    if (Find(PackagePath, Package, Found, Error) && SplitInnermostPackage(Found, PackagePath, Inner))
+    {
+        const FString FromRoot = JoinPackagePath(PackagePath, NormalizeInnerPath(GetInnerDirectory(Inner) + Path));
+        if (Find(FromRoot, Package, Found, Error))
+        {
+            return FromRoot;
+        }
+    }
+
+    USD::SplitPackagePath(LayerPath, PackagePath, Inner);
+    const FString OnDisk = File::NormalizePath(File::CombinePath(File::GetDirectoryOf(PackagePath), Path));
+    return FPlatformFile::IsFile(*OnDisk) ? OnDisk : Path;
+}
+
+const FUSDZPackage* FUSDZPackageCache::Open(const FString& Path, const FUSDZPackage* Outer, const FUSDZEntry* Entry, FString& OutError)
+{
+    if (const TSharedPtr<FUSDZPackage>* Existing = Packages.Find(Path))
+    {
+        if (const FString* Error = Errors.Find(Path))
+        {
+            OutError = *Error;
+        }
+
+        return Existing->Get();
+    }
+
+    TSharedPtr<FUSDZPackage> Package = MakeSharedPtr<FUSDZPackage>();
+    FString         Error;
+    TArray64<uint8> Bytes;
+    if (Outer ? !(Outer->Read(*Entry, Bytes) && Package->Open(::Move(Bytes), Error)) : !Package->Open(Path, Error))
+    {
+        OutError = FString::Printf(TEXT("%s can't be read as a USDZ package: %s"), *Path, *Error);
+        Errors.Add(Path, OutError);
+        Package = nullptr;
+    }
+
+    Packages.Add(Path, Package);
+    return Package.Get();
 }

@@ -1,0 +1,10 @@
+#usda 1.0
+(
+    defaultPrim = "A"
+)
+
+def Sphere "A"
+{
+    double radius = 7
+    asset file = @`"./file_${WHICH}_${VARIANT}.txt"`@
+}

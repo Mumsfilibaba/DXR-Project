@@ -734,12 +734,7 @@ static bool EvaluateMain(const FUSDSplineData& Data, const FUSDLoopResolver& Loo
     const bool   bPre  = Loops.IsPre();
     const int32  Count = Knots.Size();
 
-    int32 Lower = 0;
-    while (Lower < Count && Knots[Lower].Time < Time)
-    {
-        ++Lower;
-    }
-
+    const int32 Lower = CountTimesBefore(Count, Time, [&Knots](int32 Index) { return Knots[Index].Time; });
     const bool  bAtKnot      = Lower < Count && Knots[Lower].Time == Time;
     const int32 Previous     = Lower > 0 ? Lower - 1 : -1;
     const int32 Next         = bAtKnot ? Lower + 1 : Lower;
@@ -960,10 +955,10 @@ bool USD::EvaluateTimeSamples(const FUSDValue& Samples, double Time, bool bHeld,
     }
 
     // The samples bracketing Time, both the first before the first sample and the last after the last
-    int32 Lower = 0;
-    while (Lower + 1 < NumSamples && GetNumber(Samples, Lower + 1) <= Time)
+    int32 Lower = CountTimesBefore(NumSamples, Time, [&Samples](int32 Index) { return GetNumber(Samples, Index); });
+    if (Lower == NumSamples || (Lower > 0 && GetNumber(Samples, Lower) > Time))
     {
-        ++Lower;
+        --Lower;
     }
 
     int32 Upper = Lower;

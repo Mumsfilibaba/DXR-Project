@@ -1,9 +1,13 @@
 # Writes a USD layer's specs and fields as OpenUSD reads them, in the canonical JSON the reader's tests write too: each spec by path with
 # its type and fields, values by kind. Numbers are the doubles their stored type holds (a float's 0.1 is 0.10000000149011612), tokens and
 # strings alike are strings, quaternions are [real, i, j, k] and matrices their rows. Run with Blender 5.2's Python, which has OpenUSD 26.03:
-# python -I dump_usd_layer.py <layer> <json>
+# python -I dump_usd_layer.py <layer> <json> [folder]
+# Asset paths into the folder are written from {FOLDER}, for the tests to put in where theirs is
 import sys, json, math
 from pxr import Sdf, Gf, Vt
+
+
+folder = sys.argv[3].replace('\\', '/').rstrip('/') + '/' if len(sys.argv) > 3 else None
 
 
 def number(value):
@@ -38,6 +42,8 @@ def canonical(value):
         return None
     if isinstance(value, Sdf.ValueBlock):
         return {'block': True}
+    if isinstance(value, Sdf.UnregisteredValue):
+        return {'unregistered': True}
     if isinstance(value, bool):
         return value
     if isinstance(value, (int, float)):
@@ -47,7 +53,8 @@ def canonical(value):
     if isinstance(value, Sdf.TimeCode):
         return number(value.GetValue())
     if isinstance(value, Sdf.AssetPath):
-        return {'asset': value.path}
+        path = value.path.replace('\\', '/')
+        return {'asset': '{FOLDER}/' + path[len(folder):] if folder and path.lower().startswith(folder.lower()) else value.path}
     if isinstance(value, Sdf.Path):
         return {'path': str(value)}
     if isinstance(value, Sdf.PathExpression):
@@ -110,6 +117,8 @@ def fields(layer, path):
         elif key == 'timeSamples':
             samples = [[number(time), canonical(layer.QueryTimeSample(path, time))] for time in layer.ListTimeSamplesForPath(path)]
             result[key] = {'samples': samples}
+        elif key == 'layerRelocates':
+            result[key] = {'relocates': [[str(source), str(target)] for source, target in layer.relocates]}
         else:
             result[key] = canonical(spec.GetInfo(key))
     kind = spec_type(layer, path)
@@ -131,10 +140,14 @@ def fields(layer, path):
     return result
 
 
-layer = Sdf.Layer.FindOrOpen(sys.argv[1])
-paths = []
-layer.Traverse(Sdf.Path.absoluteRootPath, lambda path: paths.append(path))
-document = {str(path): {'type': spec_type(layer, path), 'fields': fields(layer, path)} for path in paths}
-with open(sys.argv[2], 'w', encoding='utf-8') as out:
-    json.dump(document, out, indent=1, sort_keys=True, ensure_ascii=False)
-print(len(paths), 'specs')
+def document(layer):
+    paths = []
+    layer.Traverse(Sdf.Path.absoluteRootPath, lambda path: paths.append(path))
+    return {str(path): {'type': spec_type(layer, path), 'fields': fields(layer, path)} for path in paths}
+
+
+if __name__ == '__main__':
+    specs = document(Sdf.Layer.FindOrOpen(sys.argv[1]))
+    with open(sys.argv[2], 'w', encoding='utf-8') as out:
+        json.dump(specs, out, indent=1, sort_keys=True, ensure_ascii=False)
+    print(len(specs), 'specs')

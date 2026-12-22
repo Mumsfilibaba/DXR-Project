@@ -1,0 +1,99 @@
+{
+ "/": {
+  "fields": {
+   "comment": "A clip's path isn't evaluated as an expression, but an asset value in a clip is, with the stage's variables",
+   "expressionVariables": {
+    "dict": {
+     "CLIP": "values"
+    }
+   },
+   "primChildren": [
+    "Literal",
+    "Valued"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/Literal": {
+  "fields": {
+   "properties": [
+    "file",
+    "x"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Literal.file": {
+  "fields": {
+   "custom": false,
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Literal.x": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Valued": {
+  "fields": {
+   "properties": [
+    "file",
+    "x"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Valued.file": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      0.0,
+      {
+       "asset": "{FOLDER}/values.txt"
+      }
+     ],
+     [
+      1.0,
+      {
+       "asset": "{FOLDER}/plain.txt"
+      }
+     ]
+    ]
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Valued.x": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

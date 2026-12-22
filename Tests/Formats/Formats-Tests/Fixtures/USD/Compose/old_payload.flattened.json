@@ -1,0 +1,45 @@
+{
+ "/": {
+  "fields": {
+   "primChildren": [
+    "A"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/A": {
+  "fields": {
+   "primChildren": [
+    "Ball"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Xform"
+  },
+  "type": "prim"
+ },
+ "/A/Ball": {
+  "fields": {
+   "properties": [
+    "radius"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Sphere"
+  },
+  "type": "prim"
+ },
+ "/A/Ball.radius": {
+  "fields": {
+   "custom": false,
+   "default": 3.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

@@ -1,0 +1,7 @@
+#usda 1.0
+(
+    "The payloads of payloads.usda, for a stage opened without them"
+    subLayers = [
+        @./payloads.usda@
+    ]
+)

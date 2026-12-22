@@ -1578,6 +1578,21 @@ def Xform "Rig"
         TEST_EXPECT(Importer.MatchExtenstion(FStringView(FString(TEXT("a.usdc")))) && Importer.MatchExtenstion(FStringView(FString(TEXT("b.USD")))) && !Importer.MatchExtenstion(FStringView(FString(TEXT("c.fbx")))));
     }
 
+    TEST_SECTION(TEXT("Packages inside a package are read too, and images of one name in two of them are two textures"));
+    {
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/USD/nested_model.usdz")), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(Scene.Meshes.Size() == 2 && Scene.Materials.Size() == 2 && Scene.Textures.Size() == 2 && Scene.Warnings.IsEmpty());
+        if (Scene.Materials.Size() == 2 && Scene.Textures.Size() == 2)
+        {
+            const int32 First  = Scene.Materials[0].Textures[EMaterialTexture::Diffuse];
+            const int32 Second = Scene.Materials[1].Textures[EMaterialTexture::Diffuse];
+            TEST_EXPECT(First >= 0 && Second >= 0 && First != Second && Scene.Textures[0].EmbeddedData.Size() == 75 && Scene.Textures[1].EmbeddedData.Size() == 73);
+            TEST_EXPECT(Scene.Textures[0].SourcePath.EndsWith(TEXT("Fixtures/USD/textures/checker.png")) && Scene.Textures[1].SourcePath.EndsWith(TEXT("Fixtures/USD/textures/checker.png")));
+        }
+    }
+
     TEST_SECTION(TEXT("Subdivision surfaces Blender wrote refine to the settings' level as its Subdivision modifier refines them, their UVs too"));
     {
         const FString Folder = Paths::GetEngineDir() + TEXT("/Tests/Core/Core-Tests/Fixtures/Subdivision");

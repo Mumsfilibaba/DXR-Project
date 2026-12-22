@@ -1,0 +1,69 @@
+{
+ "/": {
+  "fields": {
+   "comment": "Time samples without a sample are no opinion, so a weaker layer's are used, and its value where it has none either",
+   "primChildren": [
+    "A"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/A": {
+  "fields": {
+   "properties": [
+    "x",
+    "y",
+    "z"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/A.x": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "timeSamples": {
+    "samples": [
+     [
+      0.0,
+      1.0
+     ],
+     [
+      10.0,
+      2.0
+     ]
+    ]
+   },
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/A.y": {
+  "fields": {
+   "custom": false,
+   "default": 2.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/A.z": {
+  "fields": {
+   "custom": false,
+   "default": 3.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

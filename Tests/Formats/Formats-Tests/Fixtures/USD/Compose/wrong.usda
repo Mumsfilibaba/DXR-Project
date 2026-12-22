@@ -1,0 +1,22 @@
+#usda 1.0
+(
+    "What a stage warns of and leaves out: a layer that sublayers itself, offsets that can't be inverted, and relocates that are invalid or conflict"
+    subLayers = [
+        @./wrong.usda@,
+        @./wrong_weak.usda@ (offset = 3; scale = 0)
+    ]
+    relocates = {
+        </Char/Rig/Anim>: </Char/Anim>,
+        </Char/Rig/Other>: </Char/Anim>,
+        </Char/Rig/Child>: </Char/Rig/Child/Deeper>,
+        </Char/Rig/Up>: </Char>,
+        </Char/Rig/Same>: </Char/Rig/Same>,
+        </Char/Rig/Fine>: </Char/Fine>
+    }
+)
+
+def "Char" (
+    references = @./wrong_rig.usda@</Rig> (offset = 5; scale = 0)
+)
+{
+}

@@ -1,0 +1,748 @@
+{
+ "/": {
+  "fields": {
+   "colorConfiguration": {
+    "asset": "{FOLDER}/variables_weak.usda"
+   },
+   "comment": "Asset paths and variant selections given by expressions of the layers' expression variables, which a referencing stage's override",
+   "customLayerData": {
+    "dict": {
+     "file": {
+      "asset": "{FOLDER}/variables_weak.usda"
+     }
+    }
+   },
+   "expressionVariables": {
+    "dict": {
+     "LAYER": "weak",
+     "NESTED": "`'./variables_${WHICH}.usda'`",
+     "NOTHING": "`None`",
+     "NUMBER": 2.0,
+     "TABLE": {
+      "dict": {
+       "INNER": "root"
+      }
+     },
+     "TOKEN": "two",
+     "VARIANT": "two",
+     "WHICH": "a"
+    }
+   },
+   "primChildren": [
+    "FailedSelection",
+    "TokenSelection",
+    "NumberSelection",
+    "EmptySelection",
+    "Weak",
+    "Selected",
+    "Referenced",
+    "Nested",
+    "Twice",
+    "Paid",
+    "Nowhere",
+    "Overridden",
+    "ThroughMiddle",
+    "Assets"
+   ]
+  },
+  "type": "pseudoRoot"
+ },
+ "/Assets": {
+  "fields": {
+   "customData": {
+    "dict": {
+     "file": {
+      "asset": "{FOLDER}/file_a.txt"
+     },
+     "inner": {
+      "dict": {
+       "files": [
+        {
+         "asset": "{FOLDER}/file_a.txt"
+        },
+        {
+         "asset": "{FOLDER}/variables_a.usda"
+        }
+       ]
+      }
+     },
+     "kept": "`${WHICH}`"
+    }
+   },
+   "properties": [
+    "bare",
+    "failed",
+    "found",
+    "many",
+    "moving",
+    "nothing",
+    "one",
+    "text",
+    "wrong"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Assets.bare": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "file_a.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Assets.failed": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "`${MISSING}`"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Assets.found": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/variables_a.usda"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Assets.many": {
+  "fields": {
+   "custom": false,
+   "default": [
+    {
+     "asset": "{FOLDER}/file_a.txt"
+    },
+    {
+     "asset": "{FOLDER}/plain.txt"
+    },
+    {
+     "asset": "`${MISSING}`"
+    },
+    {
+     "asset": "`${NOTHING}`"
+    }
+   ],
+   "typeName": "asset[]",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Assets.moving": {
+  "fields": {
+   "custom": false,
+   "timeSamples": {
+    "samples": [
+     [
+      0.0,
+      {
+       "asset": "{FOLDER}/file_a.txt"
+      }
+     ],
+     [
+      1.0,
+      {
+       "asset": "{FOLDER}/plain.txt"
+      }
+     ]
+    ]
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Assets.nothing": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "`${NOTHING}`"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Assets.one": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/file_a.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Assets.text": {
+  "fields": {
+   "custom": false,
+   "default": "`${WHICH}`",
+   "typeName": "string",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Assets.wrong": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "`${NUMBER}`"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/EmptySelection": {
+  "fields": {
+   "properties": [
+    "x"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/EmptySelection.x": {
+  "fields": {
+   "custom": false,
+   "default": 2.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/FailedSelection": {
+  "fields": {
+   "properties": [
+    "x"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/FailedSelection.x": {
+  "fields": {
+   "custom": false,
+   "default": 2.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Nested": {
+  "fields": {
+   "properties": [
+    "file",
+    "radius"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Sphere"
+  },
+  "type": "prim"
+ },
+ "/Nested.file": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/file_a_two.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Nested.radius": {
+  "fields": {
+   "custom": false,
+   "default": 7.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Nowhere": {
+  "fields": {
+   "properties": [
+    "own"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Nowhere.own": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/NumberSelection": {
+  "fields": {
+   "properties": [
+    "x"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/NumberSelection.x": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Overridden": {
+  "fields": {
+   "primChildren": [
+    "ByWhich",
+    "ByOwn"
+   ],
+   "properties": [
+    "file"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Overridden.file": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/file_a_a_own.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Overridden/ByOwn": {
+  "fields": {
+   "properties": [
+    "file",
+    "radius"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Sphere"
+  },
+  "type": "prim"
+ },
+ "/Overridden/ByOwn.file": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/file_a_two.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Overridden/ByOwn.radius": {
+  "fields": {
+   "custom": false,
+   "default": 7.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Overridden/ByWhich": {
+  "fields": {
+   "properties": [
+    "file",
+    "radius"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Sphere"
+  },
+  "type": "prim"
+ },
+ "/Overridden/ByWhich.file": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/file_a_two.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Overridden/ByWhich.radius": {
+  "fields": {
+   "custom": false,
+   "default": 7.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Paid": {
+  "fields": {
+   "properties": [
+    "file",
+    "radius"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Sphere"
+  },
+  "type": "prim"
+ },
+ "/Paid.file": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/file_a_two.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Paid.radius": {
+  "fields": {
+   "custom": false,
+   "default": 7.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Referenced": {
+  "fields": {
+   "properties": [
+    "file",
+    "radius"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Sphere"
+  },
+  "type": "prim"
+ },
+ "/Referenced.file": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/file_a_two.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Referenced.radius": {
+  "fields": {
+   "custom": false,
+   "default": 7.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Selected": {
+  "fields": {
+   "properties": [
+    "x"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Selected.x": {
+  "fields": {
+   "custom": false,
+   "default": 2.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/ThroughMiddle": {
+  "fields": {
+   "primChildren": [
+    "ByWhich",
+    "ByOwn"
+   ],
+   "properties": [
+    "file",
+    "middle"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/ThroughMiddle.file": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/file_a_b_own.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/ThroughMiddle.middle": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/file_a_b_DEFAULTED.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/ThroughMiddle/ByOwn": {
+  "fields": {
+   "properties": [
+    "size"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Cube"
+  },
+  "type": "prim"
+ },
+ "/ThroughMiddle/ByOwn.size": {
+  "fields": {
+   "custom": false,
+   "default": 3.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/ThroughMiddle/ByWhich": {
+  "fields": {
+   "properties": [
+    "file",
+    "radius"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Sphere"
+  },
+  "type": "prim"
+ },
+ "/ThroughMiddle/ByWhich.file": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/file_a_two.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/ThroughMiddle/ByWhich.radius": {
+  "fields": {
+   "custom": false,
+   "default": 7.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/TokenSelection": {
+  "fields": {
+   "properties": [
+    "x"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/TokenSelection.x": {
+  "fields": {
+   "custom": false,
+   "default": 1.0,
+   "typeName": "int",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Twice": {
+  "fields": {
+   "properties": [
+    "file",
+    "radius",
+    "size"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   },
+   "typeName": "Sphere"
+  },
+  "type": "prim"
+ },
+ "/Twice.file": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/file_a_two.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Twice.radius": {
+  "fields": {
+   "custom": false,
+   "default": 7.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Twice.size": {
+  "fields": {
+   "custom": false,
+   "default": 3.0,
+   "typeName": "double",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ },
+ "/Weak": {
+  "fields": {
+   "properties": [
+    "file"
+   ],
+   "specifier": {
+    "enum": "SpecifierDef"
+   }
+  },
+  "type": "prim"
+ },
+ "/Weak.file": {
+  "fields": {
+   "custom": false,
+   "default": {
+    "asset": "{FOLDER}/file_a.txt"
+   },
+   "typeName": "asset",
+   "variability": {
+    "enum": "VariabilityVarying"
+   }
+  },
+  "type": "attribute"
+ }
+}

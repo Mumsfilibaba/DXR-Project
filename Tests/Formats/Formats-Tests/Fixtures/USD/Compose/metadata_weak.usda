@@ -1,0 +1,20 @@
+#usda 1.0
+
+def "Moved" (
+    customData = {
+        timecode frame = 5
+        timecode[] frames = [1, 2]
+        dictionary inner = { timecode frame = 6 }
+        double number = 5
+        asset file = @./metadata.usda@
+    }
+)
+{
+    double x (
+        customData = { timecode frame = 5 }
+    )
+    timecode moving.timeSamples = { 0: 1, 10: 2 }
+    timecode[] many = [3, 4]
+    timecode still = 4
+    asset file = @./metadata.usda@
+}

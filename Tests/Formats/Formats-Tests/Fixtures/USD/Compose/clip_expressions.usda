@@ -1,0 +1,33 @@
+#usda 1.0
+(
+    "A clip's path isn't evaluated as an expression, but an asset value in a clip is, with the stage's variables"
+    expressionVariables = { string CLIP = "values" }
+)
+
+def "Literal" (
+    clips = {
+        dictionary default = {
+            asset[] assetPaths = [@`"./clip_expressions_${CLIP}.usda"`@]
+            double2[] active = [(0, 0)]
+            string primPath = "/Model"
+        }
+    }
+)
+{
+    double x = 1
+    asset file
+}
+
+def "Valued" (
+    clips = {
+        dictionary default = {
+            asset[] assetPaths = [@./clip_expressions_values.usda@]
+            double2[] active = [(0, 0)]
+            string primPath = "/Model"
+        }
+    }
+)
+{
+    double x = 1
+    asset file
+}

@@ -17,6 +17,7 @@ bool PIC_Test();
 bool OBJ_Test();
 bool GLTF_Test();
 bool USD_Test();
+bool USDLimits_Test();
 bool MaterialX_Test();
 bool USDSkel_Test();
 bool FBX_Test();

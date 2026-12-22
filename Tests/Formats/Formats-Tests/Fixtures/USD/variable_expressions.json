@@ -1,0 +1,1265 @@
+{
+ "layer": "#usda 1.0\n(\n    expressionVariables = {\n        string A = \"alpha\"\n        string NESTED = \"`'${A}!'`\"\n        string EMPTY = \"\"\n        string NOTHING = \"`None`\"\n        string LOOP = \"`'${LOOP2}'`\"\n        string LOOP2 = \"`${LOOP}`\"\n        string BAD = \"`'${`\"\n        string BADCALL = \"`nope(1)`\"\n        string NUMBER = \"`3`\"\n        string TICKS = \"``\"\n        string QUOTED = \"a`b\"\n        int N = 3\n        int64 BIG = 9000000000\n        bool T = true\n        bool F = false\n        double D = 1.5\n        token TOKEN = \"t\"\n        asset FILE = @./a.usda@\n        dictionary SUB = { string A = \"inner\" }\n        string[] LIST = [\"x\", \"y\", \"z\"]\n        string[] NONE = []\n        int[] INTS = [4, 5, 6]\n        int64[] LONGS = [7, 8]\n        bool[] BOOLS = [true, false]\n        double[] REALS = [1, 2]\n        string MIXED = \"`['a', ${A}, ${NESTED}]`\"\n    }\n)\n",
+ "cases": [
+  {
+   "expression": "`\"\"`",
+   "text": ""
+  },
+  {
+   "expression": "`''`",
+   "text": ""
+  },
+  {
+   "expression": "`\"a\"`",
+   "text": "a"
+  },
+  {
+   "expression": "`'a'`",
+   "text": "a"
+  },
+  {
+   "expression": "`\"it's\"`",
+   "text": "it's"
+  },
+  {
+   "expression": "`'say \"hi\"'`",
+   "text": "say \"hi\""
+  },
+  {
+   "expression": "`\"${A}\"`",
+   "text": "alpha"
+  },
+  {
+   "expression": "`\"<${A}>\"`",
+   "text": "<alpha>"
+  },
+  {
+   "expression": "`\"${A}${A}\"`",
+   "text": "alphaalpha"
+  },
+  {
+   "expression": "`\"${NESTED}\"`",
+   "text": "alpha!"
+  },
+  {
+   "expression": "`\"${X}\"`",
+   "text": "X"
+  },
+  {
+   "expression": "`\"a${X}b\"`",
+   "text": "aXb"
+  },
+  {
+   "expression": "`\"${EMPTY}\"`",
+   "text": ""
+  },
+  {
+   "expression": "`\"[${NOTHING}]\"`",
+   "text": "[]"
+  },
+  {
+   "expression": "`\"${LOOP}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${BAD}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${BADCALL}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${NUMBER}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${N}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${BIG}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${T}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${D}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${FILE}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${SUB}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${LIST}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${NONE}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${MIXED}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${TICKS}\"`",
+   "text": "``"
+  },
+  {
+   "expression": "`\"${QUOTED}\"`",
+   "text": "a`b"
+  },
+  {
+   "expression": "`\"$A\"`",
+   "text": "$A"
+  },
+  {
+   "expression": "`\"${A\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${ A}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${A }\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${a-b}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${1A}\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"${_1}\"`",
+   "text": "_1"
+  },
+  {
+   "expression": "`\"$${A}\"`",
+   "text": "$alpha"
+  },
+  {
+   "expression": "`\"{A}\"`",
+   "text": "{A}"
+  },
+  {
+   "expression": "`\"a`",
+   "text": null
+  },
+  {
+   "expression": "`\"a'`",
+   "text": null
+  },
+  {
+   "expression": "`\"a\\\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"a\\\\\"`",
+   "text": "a\\"
+  },
+  {
+   "expression": "`\"\\\"q\\\"\"`",
+   "text": "\"q\""
+  },
+  {
+   "expression": "`'\\'q\\''`",
+   "text": "'q'"
+  },
+  {
+   "expression": "`\"\\${A}\"`",
+   "text": "${A}"
+  },
+  {
+   "expression": "`\"\\$\"`",
+   "text": "$"
+  },
+  {
+   "expression": "`\"\\`\"`",
+   "text": "`"
+  },
+  {
+   "expression": "`\"`\"`",
+   "text": "`"
+  },
+  {
+   "expression": "`\"a`b\"`",
+   "text": "a`b"
+  },
+  {
+   "expression": "`\"\\x41\\x4a\\x4A\"`",
+   "text": "AJJ"
+  },
+  {
+   "expression": "`\"\\x4\"`",
+   "text": "\u0004"
+  },
+  {
+   "expression": "`\"\\x4g\"`",
+   "text": "\u0004g"
+  },
+  {
+   "expression": "`\"\\101\\7\"`",
+   "text": "A\u0007"
+  },
+  {
+   "expression": "`\"\\1012\"`",
+   "text": "A2"
+  },
+  {
+   "expression": "`\"\\n\\t\\r\\a\\b\\f\\v\"`",
+   "text": "\n\t\r\u0007\b\f\u000b"
+  },
+  {
+   "expression": "`\"\\q\\8\"`",
+   "text": "q8"
+  },
+  {
+   "expression": "`\"a\nb\"`",
+   "text": "a\nb"
+  },
+  {
+   "expression": "`\"\u00e5${A}\"`",
+   "text": "\u00e5alpha"
+  },
+  {
+   "expression": "`\"a\" `",
+   "text": null
+  },
+  {
+   "expression": "` \"a\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"a\"\"b\"`",
+   "text": null
+  },
+  {
+   "expression": "`\"a\"b`",
+   "text": null
+  },
+  {
+   "expression": "`${A}`",
+   "text": "alpha"
+  },
+  {
+   "expression": "`${NESTED}`",
+   "text": "alpha!"
+  },
+  {
+   "expression": "`${X}`",
+   "text": null
+  },
+  {
+   "expression": "`${EMPTY}`",
+   "text": ""
+  },
+  {
+   "expression": "`${NOTHING}`",
+   "text": ""
+  },
+  {
+   "expression": "`${LOOP}`",
+   "text": null
+  },
+  {
+   "expression": "`${LOOP2}`",
+   "text": null
+  },
+  {
+   "expression": "`${BAD}`",
+   "text": null
+  },
+  {
+   "expression": "`${BADCALL}`",
+   "text": null
+  },
+  {
+   "expression": "`${NUMBER}`",
+   "text": null
+  },
+  {
+   "expression": "`${N}`",
+   "text": null
+  },
+  {
+   "expression": "`${D}`",
+   "text": null
+  },
+  {
+   "expression": "`${LIST}`",
+   "text": null
+  },
+  {
+   "expression": "`${TICKS}`",
+   "text": "``"
+  },
+  {
+   "expression": "`${A}}`",
+   "text": null
+  },
+  {
+   "expression": "`${A`",
+   "text": null
+  },
+  {
+   "expression": "`$A`",
+   "text": null
+  },
+  {
+   "expression": "`${}`",
+   "text": null
+  },
+  {
+   "expression": "`${A} `",
+   "text": null
+  },
+  {
+   "expression": "`1`",
+   "text": null
+  },
+  {
+   "expression": "`-1`",
+   "text": null
+  },
+  {
+   "expression": "`- 1`",
+   "text": null
+  },
+  {
+   "expression": "`+1`",
+   "text": null
+  },
+  {
+   "expression": "`1.5`",
+   "text": null
+  },
+  {
+   "expression": "`9223372036854775807`",
+   "text": null
+  },
+  {
+   "expression": "`9223372036854775808`",
+   "text": null
+  },
+  {
+   "expression": "`-9223372036854775808`",
+   "text": null
+  },
+  {
+   "expression": "`-9223372036854775809`",
+   "text": null
+  },
+  {
+   "expression": "`1a`",
+   "text": null
+  },
+  {
+   "expression": "`True`",
+   "text": null
+  },
+  {
+   "expression": "`true`",
+   "text": null
+  },
+  {
+   "expression": "`TRUE`",
+   "text": null
+  },
+  {
+   "expression": "`False`",
+   "text": null
+  },
+  {
+   "expression": "`false`",
+   "text": null
+  },
+  {
+   "expression": "`None`",
+   "text": ""
+  },
+  {
+   "expression": "`none`",
+   "text": ""
+  },
+  {
+   "expression": "`NONE`",
+   "text": null
+  },
+  {
+   "expression": "`Truex`",
+   "text": null
+  },
+  {
+   "expression": "`True1`",
+   "text": null
+  },
+  {
+   "expression": "`a`",
+   "text": null
+  },
+  {
+   "expression": "`_`",
+   "text": null
+  },
+  {
+   "expression": "``",
+   "isExpression": false
+  },
+  {
+   "expression": "` `",
+   "text": null
+  },
+  {
+   "expression": "`[]`",
+   "text": null
+  },
+  {
+   "expression": "`[1]`",
+   "text": null
+  },
+  {
+   "expression": "`[\"a\"]`",
+   "text": null
+  },
+  {
+   "expression": "`-`",
+   "text": null
+  },
+  {
+   "expression": "`if(True, \"a\")`",
+   "text": "a"
+  },
+  {
+   "expression": "`if(False, \"a\")`",
+   "text": ""
+  },
+  {
+   "expression": "`if(True, \"a\", \"b\")`",
+   "text": "a"
+  },
+  {
+   "expression": "`if(False, \"a\", \"b\")`",
+   "text": "b"
+  },
+  {
+   "expression": "`if(True)`",
+   "text": null
+  },
+  {
+   "expression": "`if()`",
+   "text": null
+  },
+  {
+   "expression": "`if(True, \"a\", \"b\", \"c\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(True, \"a\", 1)`",
+   "text": null
+  },
+  {
+   "expression": "`if(False, 1, \"a\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(True, \"a\", None)`",
+   "text": "a"
+  },
+  {
+   "expression": "`if(False, \"a\", None)`",
+   "text": ""
+  },
+  {
+   "expression": "`if(True, None, \"b\")`",
+   "text": ""
+  },
+  {
+   "expression": "`if(True, \"a\", ${X})`",
+   "text": "a"
+  },
+  {
+   "expression": "`if(False, \"a\", ${X})`",
+   "text": null
+  },
+  {
+   "expression": "`if(True, ${X}, \"a\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(False, ${X}, \"a\")`",
+   "text": "a"
+  },
+  {
+   "expression": "`if(${X}, \"a\", \"b\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(True, 1, 2)`",
+   "text": null
+  },
+  {
+   "expression": "`if(True, [], [1])`",
+   "text": null
+  },
+  {
+   "expression": "`if(True, [1], [\"a\"])`",
+   "text": null
+  },
+  {
+   "expression": "`if(True, \"a\", nope())`",
+   "text": null
+  },
+  {
+   "expression": "`if(True, \"a\", [[1]])`",
+   "text": null
+  },
+  {
+   "expression": "`if(True, \"a\", 9223372036854775808)`",
+   "text": null
+  },
+  {
+   "expression": "`if(True, \"a\", \"b)`",
+   "text": null
+  },
+  {
+   "expression": "`if (True, \"a\")`",
+   "text": "a"
+  },
+  {
+   "expression": "`if( True , \"a\" , \"b\" )`",
+   "text": "a"
+  },
+  {
+   "expression": "`if(True,\"a\",\"b\")`",
+   "text": "a"
+  },
+  {
+   "expression": "`if(True, \"a\", )`",
+   "text": null
+  },
+  {
+   "expression": "`if(, \"a\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(True \"a\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(True, \"a\"`",
+   "text": null
+  },
+  {
+   "expression": "`if(True, \"a\"))`",
+   "text": null
+  },
+  {
+   "expression": "`If(True, \"a\")`",
+   "text": null
+  },
+  {
+   "expression": "`nope(\"a\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(\tTrue, \"a\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(True, \"a\") `",
+   "text": "a"
+  },
+  {
+   "expression": "`if(True, if(False, \"a\", \"b\"), \"c\")`",
+   "text": "b"
+  },
+  {
+   "expression": "`at(\"abc\", 0)`",
+   "text": "a"
+  },
+  {
+   "expression": "`at(\"abc\", 1)`",
+   "text": "b"
+  },
+  {
+   "expression": "`at(\"abc\", -1)`",
+   "text": "c"
+  },
+  {
+   "expression": "`at(\"abc\", 3)`",
+   "text": null
+  },
+  {
+   "expression": "`at(\"abc\", -4)`",
+   "text": null
+  },
+  {
+   "expression": "`at(\"\", 0)`",
+   "text": null
+  },
+  {
+   "expression": "`at([\"a\", \"b\"], 1)`",
+   "text": "b"
+  },
+  {
+   "expression": "`at(${LIST}, -1)`",
+   "text": "z"
+  },
+  {
+   "expression": "`at(${LIST}, 3)`",
+   "text": null
+  },
+  {
+   "expression": "`at(${NONE}, 0)`",
+   "text": null
+  },
+  {
+   "expression": "`at(${MIXED}, 2)`",
+   "text": "alpha!"
+  },
+  {
+   "expression": "`at(\"abc\")`",
+   "text": null
+  },
+  {
+   "expression": "`at([[1], [2]], 0)`",
+   "text": null
+  },
+  {
+   "expression": "`at([\"a\", 1], 0)`",
+   "text": null
+  },
+  {
+   "expression": "`at([\"a\", None], 0)`",
+   "text": null
+  },
+  {
+   "expression": "`at([\"a\", ${X}], 0)`",
+   "text": null
+  },
+  {
+   "expression": "`at([ \"a\"], 0)`",
+   "text": null
+  },
+  {
+   "expression": "`at([\"a\" ], 0)`",
+   "text": null
+  },
+  {
+   "expression": "`at([\"a\" , \"b\"], 1)`",
+   "text": "b"
+  },
+  {
+   "expression": "`at([\"a\",  \"b\"], 1)`",
+   "text": "b"
+  },
+  {
+   "expression": "`at([\"a\",], 0)`",
+   "text": null
+  },
+  {
+   "expression": "`at([\"a\" \"b\"], 0)`",
+   "text": null
+  },
+  {
+   "expression": "`at([\"a\", \"b\", 0)`",
+   "text": null
+  },
+  {
+   "expression": "`at([at([\"a\", \"b\"], 1), \"c\"], 0)`",
+   "text": "b"
+  },
+  {
+   "expression": "`at(${MIXED}, 0)`",
+   "text": "a"
+  },
+  {
+   "expression": "`at([${LIST}], 0)`",
+   "text": null
+  },
+  {
+   "expression": "`if(True, \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(False, \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(1, \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(\"a\", \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(None, \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if([], \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(${T}, \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(${F}, \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(${N}, \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(${X}, \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(${BOOLS}, \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(1, 1), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(eq(1, 2), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(eq(\"a\", \"a\"), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(eq(\"a\", \"b\"), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(eq(True, True), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(eq(True, False), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(eq(None, None), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(neq(None, None), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(eq(None, 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(1, \"1\"), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(1, True), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq([1], [1]), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(${N}, 3), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(eq(${BIG}, 9000000000), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(neq(1, 2), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(neq(\"a\", \"a\"), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(neq(True, False), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(lt(1, 2), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(lt(2, 1), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(lt(1, 1), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(lt(\"a\", \"b\"), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(lt(\"B\", \"a\"), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(lt(\"a\", \"ab\"), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(lt(\"\u00e5\", \"z\"), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(lt(False, True), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(lt(None, None), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(leq(1, 1), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(leq(2, 1), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(leq(None, None), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(gt(2, 1), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(gt(1, 2), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(gt(\"b\", \"a\"), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(gt(None, None), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(geq(1, 1), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(geq(1, 2), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(geq(None, None), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(1, 1, 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(${X}, 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(-1, -1), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(lt(-2, -1), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(and(True, True), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(and(True, False), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(and(True, True, False), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(and(True), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(and(), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(and(True, 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(and(False, ${X}), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(or(False, True), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(or(False, False), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(or(False, False, True), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(or(True, ${X}), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(or(True, 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(or(True), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(not(True), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(not(False), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(not(1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(not(), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(not(True, False), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(not(not(True)), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(not(${X}), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(contains(\"abc\", \"b\"), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(contains(\"abc\", \"d\"), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(contains(\"abc\", \"\"), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(contains(\"abc\", 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(contains([\"a\", \"b\"], \"b\"), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(contains([\"a\"], \"b\"), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(contains([1, 2], 2), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(contains([1, 2], \"2\"), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(contains([True], False), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(contains([], 1), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(contains([], \"a\"), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(contains([], None), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(contains(${LIST}, \"y\"), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(contains(${LIST}, 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(contains(${INTS}, 5), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(contains(${LONGS}, 7), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(contains(${LONGS}, 5), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(contains(${BOOLS}, True), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(contains(${NONE}, \"a\"), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(contains(${NONE}, 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(contains(${REALS}, 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(contains(1, 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(contains(None, 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(contains([1]), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(contains(${MIXED}, \"alpha!\"), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(eq(at([1, 2, 3], 0), 1), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(eq(at([1, 2, 3], 2), 3), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(eq(at([1, 2, 3], -1), 3), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(eq(at([1, 2, 3], -3), 1), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(eq(at([1, 2, 3], 3), 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(at([1, 2, 3], -4), 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(at(${INTS}, 1), 5), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(at([True, False], 0), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(at(${BOOLS}, 1), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(eq(at([], 0), 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(at(1, 0), 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(at([1], \"0\"), 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(len(\"abc\"), 3), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(eq(len(\"\"), 0), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(eq(len(\"\u00e5\"), 2), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(eq(len([1, 2]), 2), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(eq(len([]), 0), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(eq(len(${LIST}), 3), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(eq(len(${NONE}), 0), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(eq(len(1), 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(len(None), 0), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(len(\"a\", \"b\"), 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(defined(\"A\"), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(defined(\"X\"), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(defined(\"A\", \"N\"), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(defined(\"A\", \"X\"), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(defined(\"X\", \"A\"), \"yes\", \"no\")`",
+   "text": "no"
+  },
+  {
+   "expression": "`if(eq(len([1, \"a\"]), 2), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(eq(9223372036854775808, 0), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(defined(\"LOOP\"), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(defined(\"SUB\"), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`if(defined(), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(defined(1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(defined(\"A\", 1), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(defined(A), \"yes\", \"no\")`",
+   "text": null
+  },
+  {
+   "expression": "`if(defined(\"${EMPTY}A\"), \"yes\", \"no\")`",
+   "text": "yes"
+  },
+  {
+   "expression": "`\"a\"",
+   "isExpression": false
+  },
+  {
+   "expression": "\"a\"",
+   "isExpression": false
+  },
+  {
+   "expression": "``",
+   "isExpression": false
+  },
+  {
+   "expression": "`",
+   "isExpression": false
+  },
+  {
+   "expression": "",
+   "isExpression": false
+  },
+  {
+   "expression": "a`\"b\"`",
+   "isExpression": false
+  },
+  {
+   "expression": "`\"a\"` ",
+   "isExpression": false
+  },
+  {
+   "expression": "```",
+   "text": null
+  }
+ ]
+}

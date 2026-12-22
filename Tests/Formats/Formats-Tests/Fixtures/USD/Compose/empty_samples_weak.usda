@@ -1,0 +1,10 @@
+#usda 1.0
+
+def "A"
+{
+    double x = 1
+    double x.timeSamples = { 0: 1, 10: 2 }
+    double y = 2
+    double z = 4
+    double z.timeSamples = { 0: 5 }
+}

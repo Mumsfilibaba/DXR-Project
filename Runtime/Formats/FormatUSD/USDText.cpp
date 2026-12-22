@@ -5,10 +5,11 @@
 #include "Core/Misc/FrameProfiler.h"
 #include "FormatUSD/USDPathExpression.h"
 #include "FormatUSD/USDValues.h"
+#include "FormatUSD/USDVariableExpression.h"
 
-#include <cctype>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -18,6 +19,33 @@
 // construct is also told apart by its keywords and brackets, so here they're read as any other space
 
 static constexpr int32 MaxDepth = 256;
+
+// The most bytes of a value that are read, which leaves an array of them room to grow by one more element
+static constexpr int32 MaxValueBytes = std::numeric_limits<int32>::max() - 128;
+
+// What a path is read for, which decides what it may be: kept as it's written, a relationship's or connection's target, a prim an arc goes to, a
+// reference's prim, or the two ends of a relocation
+enum class EUSDPathUse : uint8
+{
+    Value,
+    Target,
+    Arc,
+    Reference,
+    RelocateSource,
+    RelocateTarget,
+};
+
+// A number as it's written: the nearest double, and when it's whole its digits, which an integer keeps all of
+struct FUSDNumber
+{
+    double Value     = 0.0;
+    uint64 Magnitude = 0;
+    bool   bNegative = false;
+
+    /** @brief Only digits, and whether 64 bits hold them */
+    bool bWhole = false;
+    bool bFits  = false;
+};
 
 struct FUSDTypeName
 {
@@ -31,7 +59,8 @@ struct FUSDNamedType
     EUSDValueType Type;
 };
 
-// The attribute type names, their roles (point, normal, color, texCoord and the rest) read as the type they're stored as
+// The attribute type names, their roles (point, normal, color, texCoord and the rest) read as the type they're stored as, and the names files
+// had for them before OpenUSD was released, which it still reads. Opaque and group attributes have no value
 static constexpr FUSDNamedType TypeNames[] =
 {
     { "bool", EUSDValueType::Bool }, { "uchar", EUSDValueType::UChar }, { "int", EUSDValueType::Int }, { "uint", EUSDValueType::UInt },
@@ -51,38 +80,41 @@ static constexpr FUSDNamedType TypeNames[] =
     { "texCoord2d", EUSDValueType::Vec2d }, { "texCoord2f", EUSDValueType::Vec2f }, { "texCoord2h", EUSDValueType::Vec2h },
     { "texCoord3d", EUSDValueType::Vec3d }, { "texCoord3f", EUSDValueType::Vec3f }, { "texCoord3h", EUSDValueType::Vec3h },
     { "opaque", EUSDValueType::Invalid }, { "group", EUSDValueType::Invalid },
+    { "Vec2i", EUSDValueType::Vec2i }, { "Vec2h", EUSDValueType::Vec2h }, { "Vec2f", EUSDValueType::Vec2f }, { "Vec2d", EUSDValueType::Vec2d },
+    { "Vec3i", EUSDValueType::Vec3i }, { "Vec3h", EUSDValueType::Vec3h }, { "Vec3f", EUSDValueType::Vec3f }, { "Vec3d", EUSDValueType::Vec3d },
+    { "Vec4i", EUSDValueType::Vec4i }, { "Vec4h", EUSDValueType::Vec4h }, { "Vec4f", EUSDValueType::Vec4f }, { "Vec4d", EUSDValueType::Vec4d },
+    { "Point", EUSDValueType::Vec3d }, { "PointFloat", EUSDValueType::Vec3f }, { "Normal", EUSDValueType::Vec3d }, { "NormalFloat", EUSDValueType::Vec3f },
+    { "Vector", EUSDValueType::Vec3d }, { "VectorFloat", EUSDValueType::Vec3f }, { "Color", EUSDValueType::Vec3d }, { "ColorFloat", EUSDValueType::Vec3f },
+    { "Quath", EUSDValueType::Quath }, { "Quatf", EUSDValueType::Quatf }, { "Quatd", EUSDValueType::Quatd },
+    { "Matrix2d", EUSDValueType::Matrix2d }, { "Matrix3d", EUSDValueType::Matrix3d }, { "Matrix4d", EUSDValueType::Matrix4d },
+    { "Frame", EUSDValueType::Matrix4d }, { "Transform", EUSDValueType::Matrix4d },
+    { "PointIndex", EUSDValueType::Int }, { "EdgeIndex", EUSDValueType::Int }, { "FaceIndex", EUSDValueType::Int },
 };
 
-// The metadata fields Sdf and the plugins of OpenUSD's own schemas register, and the types they're read as
-struct FUSDFieldType
+// Fields that statements of their own write, which metadata can't set by their names
+static constexpr const char* StatementFields[] =
 {
-    const char*   Name;
-    EUSDValueType Type;
+    "timeSamples", "spline", "default", "specifier", "inheritPaths", "variantSetNames", "variantSelection", "variantSetChildren", "primChildren",
+    "properties", "primOrder", "propertyOrder", "connectionPaths", "targetPaths", "layerRelocates", "variability",
 };
 
-static constexpr FUSDFieldType FieldTypes[] =
+// Metadata only a prim or a variant has, and metadata a list op's keyword can't come before beside the registered fields that aren't lists
+static constexpr const char* PrimFields[]   = { "references", "payload", "inherits", "specializes", "variantSets", "variants", "typeName", "kind" };
+static constexpr const char* SingleFields[] = { "doc", "permission", "symmetryFunction", "displayUnit", "relocates", "variants", "typeName" };
+
+template<int32 NumNames>
+static bool IsOneOf(std::string_view Name, const char* const (&Names)[NumNames])
 {
-    { "active", EUSDValueType::Bool }, { "allowedTokens", EUSDValueType::TokenVector }, { "assetInfo", EUSDValueType::Dictionary },
-    { "colorConfiguration", EUSDValueType::AssetPath }, { "colorManagementSystem", EUSDValueType::Token }, { "colorSpace", EUSDValueType::Token },
-    { "comment", EUSDValueType::String }, { "customData", EUSDValueType::Dictionary }, { "customLayerData", EUSDValueType::Dictionary },
-    { "defaultPrim", EUSDValueType::Token }, { "displayGroup", EUSDValueType::String }, { "displayGroupOrder", EUSDValueType::StringVector },
-    { "displayName", EUSDValueType::String }, { "documentation", EUSDValueType::String }, { "endFrame", EUSDValueType::Double },
-    { "endTimeCode", EUSDValueType::Double }, { "expressionVariables", EUSDValueType::Dictionary }, { "framePrecision", EUSDValueType::Int },
-    { "framesPerSecond", EUSDValueType::Double }, { "hasOwnedSubLayers", EUSDValueType::Bool }, { "hidden", EUSDValueType::Bool },
-    { "instanceable", EUSDValueType::Bool }, { "kind", EUSDValueType::Token }, { "noLoadHint", EUSDValueType::Bool },
-    { "owner", EUSDValueType::String }, { "prefix", EUSDValueType::String }, { "prefixSubstitutions", EUSDValueType::Dictionary },
-    { "sessionOwner", EUSDValueType::String }, { "startFrame", EUSDValueType::Double }, { "startTimeCode", EUSDValueType::Double },
-    { "suffix", EUSDValueType::String }, { "suffixSubstitutions", EUSDValueType::Dictionary }, { "symmetricPeer", EUSDValueType::String },
-    { "symmetryArguments", EUSDValueType::Dictionary }, { "timeCodesPerSecond", EUSDValueType::Double },
-    { "apiSchemas", EUSDValueType::TokenListOp }, { "clips", EUSDValueType::Dictionary }, { "clipSets", EUSDValueType::StringListOp },
-    { "fallbackPrimTypes", EUSDValueType::Dictionary }, { "elementSize", EUSDValueType::Int }, { "interpolation", EUSDValueType::Token },
-    { "unauthoredValuesIndex", EUSDValueType::Int }, { "upAxis", EUSDValueType::Token }, { "metersPerUnit", EUSDValueType::Double },
-    { "kilogramsPerUnit", EUSDValueType::Double }, { "bindMaterialAs", EUSDValueType::Token }, { "connectability", EUSDValueType::Token },
-    { "renderType", EUSDValueType::Token }, { "outputName", EUSDValueType::Token }, { "sdrMetadata", EUSDValueType::Dictionary },
-    { "constraintTargetIdentifier", EUSDValueType::Token }, { "inactiveIds", EUSDValueType::Int64ListOp }, { "subLayers", EUSDValueType::StringVector },
-    { "renderSettingsPrimPath", EUSDValueType::String }, { "arraySizeConstraint", EUSDValueType::Int64 }, { "limits", EUSDValueType::Dictionary },
-    { "uiHints", EUSDValueType::Dictionary },
-};
+    for (const char* Candidate : Names)
+    {
+        if (Name == Candidate)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 static bool IsIdentifierStart(char Character)
 {
@@ -99,48 +131,56 @@ static FString ToString(std::string_view Text)
     return StringCast<CHAR_T>(Text.data(), static_cast<int32>(Text.size())).ToString();
 }
 
-static std::string MakeAbsolutePath(const std::string& Path, const std::string& Anchor)
+// A relative path from the prim or variant a statement is on: up a step for each .. it starts with, from a prim inside a variant to the variant
+// and from there to the variant's prim, then to what it names. Empty when that's above the root
+static FString MakeAbsolutePath(const FString& Path, const FString& Anchor)
 {
-    if (Path.empty() || Path[0] == '/')
+    if (Path.IsEmpty() || Path[0] == '/')
     {
         return Path;
     }
 
-    // The anchor's prim path, its variant selections kept, then the relative path's .. and . steps
-    std::string Result = Anchor;
-    size_t      At     = 0;
-    while (At < Path.size())
+    // On a variant itself, paths start from its prim
+    FString Result = Anchor;
+    while (Result.EndsWith(TEXT("}")))
     {
-        if (Path.compare(At, 2, "..") == 0 && (At + 2 == Path.size() || Path[At + 2] == '/'))
+        Result = Result.SubString(0, Result.FindLastChar('{'));
+    }
+
+    if (Path == TEXT("."))
+    {
+        return Result;
+    }
+
+    int32 At = 0;
+    while (At + 2 <= Path.Length() && Path[At] == '.' && Path[At + 1] == '.' && (At + 2 == Path.Length() || Path[At + 2] == '/'))
+    {
+        if (Result.Length() <= 1)
         {
-            const size_t Slash   = Result.find_last_of('/');
-            const size_t Variant = Result.find_last_of('}');
-            const size_t Cut     = (Variant != std::string::npos && (Slash == std::string::npos || Variant > Slash)) ? Result.find_last_of('{', Variant) : Slash;
-            Result.resize(Cut == 0 ? 1 : Cut);
-            At += Path.compare(At, 3, "../") == 0 ? 3 : 2;
+            return FString();
         }
-        else if (Path.compare(At, 2, "./") == 0)
+
+        const int32 Slash     = Result.FindLastChar('/');
+        const int32 Selection = Result.FindLastChar('}');
+        if (Selection == Result.Length() - 1)
         {
-            At += 2;
-        }
-        else if (Path[At] == '.' && At + 1 < Path.size() && Path[At + 1] != '.')
-        {
-            Result += Path.substr(At);
-            break;
+            Result = Result.SubString(0, Result.FindLastChar('{'));
         }
         else
         {
-            if (Result.back() != '/' && Result.back() != '}')
-            {
-                Result += '/';
-            }
-
-            Result += Path.substr(At);
-            break;
+            Result = Result.SubString(0, Selection > Slash ? Selection + 1 : Math::Max(Slash, 1));
         }
+
+        if (At + 2 == Path.Length())
+        {
+            return Result;
+        }
+
+        At += 3;
     }
 
-    return Result;
+    const FString Rest = Path.SubString(At, Path.Length() - At);
+    return Rest.StartsWith(TEXT(".")) ? Result + Rest : GetChildPath(Result, Rest);
 }
 
 // Clinger's fast path: a decimal whose digits fit in 53 bits, scaled by a power of ten up to 22, is one correctly rounded multiplication or
@@ -216,30 +256,14 @@ static bool ReadFastDouble(std::string_view Text, double& OutValue)
 
 static double ToDouble(std::string_view Text)
 {
-    double Fast = 0.0;
-    if (ReadFastDouble(Text, Fast))
-    {
-        return Fast;
-    }
-
-    if (Text == "inf")
-    {
-        return std::numeric_limits<double>::infinity();
-    }
-
-    if (Text == "-inf")
-    {
-        return -std::numeric_limits<double>::infinity();
-    }
-
-    if (Text == "nan" || Text == "-nan")
-    {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
-
     double Value = 0.0;
-    std::from_chars(Text.data(), Text.data() + Text.size(), Value);
-    return Value;
+    if (ReadFastDouble(Text, Value) || std::from_chars(Text.data(), Text.data() + Text.size(), Value).ec == std::errc())
+    {
+        return Value;
+    }
+
+    // Too large or too small for a double, which strtod gives as an infinity or as nearly zero
+    return std::strtod(std::string(Text).c_str(), nullptr);
 }
 
 // The scalar type a vector, quaternion or matrix type's components have
@@ -256,19 +280,6 @@ static EUSDValueType GetComponentType(EUSDValueType Type)
     }
 }
 
-static EUSDValueType FindFieldType(std::string_view Name)
-{
-    for (const FUSDFieldType& Field : FieldTypes)
-    {
-        if (Name == Field.Name)
-        {
-            return Field.Type;
-        }
-    }
-
-    return EUSDValueType::Invalid;
-}
-
 static bool GetListOpPart(std::string_view Keyword, EUSDListOpPart& OutPart)
 {
     if (Keyword == "add")     { OutPart = EUSDListOpPart::Added;     return true; }
@@ -277,17 +288,6 @@ static bool GetListOpPart(std::string_view Keyword, EUSDListOpPart& OutPart)
     if (Keyword == "delete")  { OutPart = EUSDListOpPart::Deleted;   return true; }
     if (Keyword == "reorder") { OutPart = EUSDListOpPart::Ordered;   return true; }
     return false;
-}
-
-// The path of a child of a prim or variant: a variant's children follow its selection without a slash
-static FString GetChildPath(const FString& Parent, const FString& Name)
-{
-    if (Parent == TEXT("/"))
-    {
-        return FString(TEXT("/")) + Name;
-    }
-
-    return Parent.EndsWith(TEXT("}")) ? Parent + Name : Parent + TEXT("/") + Name;
 }
 
 static FString GetSplineValueType(const FUSDTypeName& TypeName)
@@ -320,15 +320,20 @@ public:
     bool Parse(FString& OutError);
 
 private:
-    bool Fail(const char* Message)
+    bool Fail(const FString& Message)
     {
         if (Error.IsEmpty())
         {
-            Error = FString::Printf(TEXT("line %d: %s"), Line, *StringCast<CHAR_T>(Message).ToString());
+            Error = FString::Printf(TEXT("line %d: %s"), Line, *Message);
         }
 
         Cursor = End;
         return false;
+    }
+
+    bool Fail(const char* Message)
+    {
+        return Fail(ToString(Message));
     }
 
     bool AtEnd() const
@@ -410,7 +415,13 @@ private:
         }
     }
 
-    // An identifier, with namespace colons when asked: a property's name such as primvars:st, or a type's such as Foo::Bar
+    // Whether a list goes on after one of its values: a comma comes between two, and may come after the last
+    bool ReadSeparator(char Close, const char* Message)
+    {
+        return Consume(',') || Peek() == Close || Fail(Message);
+    }
+
+    // An identifier, with namespace colons when asked: a property's name such as primvars:st, or without them a type's such as Foo::Bar
     std::string_view ReadIdentifier(bool bNamespaced)
     {
         SkipSpace();
@@ -430,7 +441,7 @@ private:
             {
                 ++Cursor;
             }
-            else if (*Cursor == ':' && Peek(1) == ':' && IsIdentifierStart(Peek(2)))
+            else if (!bNamespaced && *Cursor == ':' && Peek(1) == ':' && IsIdentifierStart(Peek(2)))
             {
                 Cursor += 2;
             }
@@ -443,6 +454,19 @@ private:
         return std::string_view(Start, size_t(Cursor - Start));
     }
 
+    // A property's name, whose namespaces each have one
+    bool ReadPropertyName(FString& OutName)
+    {
+        const std::string_view Name = ReadIdentifier(true);
+        if (Name.empty() || Peek() == ':')
+        {
+            return Fail("expected a property's name");
+        }
+
+        OutName = ToString(Name);
+        return true;
+    }
+
     // The identifier ahead, left unread
     std::string_view PeekIdentifier()
     {
@@ -452,6 +476,12 @@ private:
         Cursor = Saved;
         Line   = SavedLine;
         return Word;
+    }
+
+    // Whether a word is ahead, which the numbers inf and nan aren't
+    bool IsWordAhead()
+    {
+        return IsIdentifierStart(Peek()) && PeekIdentifier() != "inf" && PeekIdentifier() != "nan";
     }
 
     bool ConsumeKeyword(const char* Keyword)
@@ -496,48 +526,8 @@ private:
 
             if (*Cursor == '\\' && Cursor + 1 < End)
             {
-                const char Escape = Cursor[1];
-                Cursor += 2;
-                switch (Escape)
-                {
-                    case 'n': Text += '\n'; break;
-                    case 't': Text += '\t'; break;
-                    case 'r': Text += '\r'; break;
-                    case 'a': Text += '\a'; break;
-                    case 'b': Text += '\b'; break;
-                    case 'f': Text += '\f'; break;
-                    case 'v': Text += '\v'; break;
-                    case 'x':
-                    {
-                        int32 Value = 0;
-                        for (int32 Digit = 0; Digit < 2 && Cursor < End && std::isxdigit(static_cast<uint8>(*Cursor)); ++Digit, ++Cursor)
-                        {
-                            Value = Value * 16 + (*Cursor <= '9' ? *Cursor - '0' : (*Cursor | 0x20) - 'a' + 10);
-                        }
-
-                        Text += static_cast<char>(Value);
-                        break;
-                    }
-
-                    default:
-                        if (Escape >= '0' && Escape <= '7')
-                        {
-                            int32 Value = Escape - '0';
-                            for (int32 Digit = 1; Digit < 3 && Cursor < End && *Cursor >= '0' && *Cursor <= '7'; ++Digit, ++Cursor)
-                            {
-                                Value = Value * 8 + (*Cursor - '0');
-                            }
-
-                            Text += static_cast<char>(Value);
-                        }
-                        else
-                        {
-                            Text += Escape;
-                        }
-
-                        break;
-                }
-
+                ++Cursor;
+                ReadEscape(Cursor, End, Text);
                 continue;
             }
 
@@ -600,10 +590,12 @@ private:
                 Text += *Cursor++;
             }
 
-            if (!Consume('@'))
+            if (Peek() != '@')
             {
                 return Fail("an asset path isn't closed");
             }
+
+            ++Cursor;
         }
 
         OutPath = ToString(Text);
@@ -611,7 +603,7 @@ private:
     }
 
     // A path between angle brackets, possibly empty
-    bool ReadPathText(std::string& OutPath)
+    bool ReadPathText(FString& OutPath)
     {
         if (!Expect('<', "expected a path"))
         {
@@ -629,79 +621,143 @@ private:
             return Fail("a path isn't closed");
         }
 
-        OutPath.assign(Start, size_t(Cursor - Start));
+        OutPath = ToString(std::string_view(Start, size_t(Cursor - Start)));
         ++Cursor;
         return true;
     }
 
-    // A path made absolute: a relative one is anchored at the prim the statement is on, as the text parser anchors them
-    FString ReadPath()
+    // A path for its use, a relative one anchored at the prim the statement is on, and refused where OpenUSD refuses it: variant selections
+    // are never written into one, arcs go to prims, and a reference's prim is always absolute
+    bool ReadPath(EUSDPathUse Use, FString& OutPath)
     {
-        std::string Text;
-        if (!ReadPathText(Text))
+        FString Written;
+        if (!ReadPathText(Written))
         {
-            return FString();
+            return false;
         }
 
-        return ToString(MakeAbsolutePath(Text, AnchorPath));
-    }
-
-    // A number: digits with a fraction or exponent, or inf, -inf and nan; bOutWhole when it's only digits, which read as an integer
-    bool ReadNumberText(std::string_view& OutText, bool& bOutWhole)
-    {
-        SkipSpace();
-        const char* Start = Cursor;
-        if (Peek() == '-')
+        if (Use == EUSDPathUse::Value)
         {
-            ++Cursor;
-        }
-
-        bOutWhole = true;
-        if ((Peek() == 'i' || Peek() == 'n') && (ConsumeWord("inf") || (Cursor == Start && ConsumeWord("nan"))))
-        {
-            OutText   = std::string_view(Start, size_t(Cursor - Start));
-            bOutWhole = false;
+            OutPath = ::Move(Written);
             return true;
         }
 
-        const char* Digits = Cursor;
-        while (Cursor < End)
-        {
-            const char Character = *Cursor;
-            if (Character == '.')
-            {
-                bOutWhole = false;
-            }
-            else if (Character < '0' || Character > '9')
-            {
-                break;
-            }
+        const bool bRelocate = Use == EUSDPathUse::RelocateSource || Use == EUSDPathUse::RelocateTarget;
+        const bool bRelative = !Written.IsEmpty() && Written[0] != '/';
+        OutPath = MakeAbsolutePath(Written, AnchorPath);
 
-            ++Cursor;
+        bool bValid = false;
+        if (Written.IsEmpty())
+        {
+            bValid = Use == EUSDPathUse::Reference || Use == EUSDPathUse::RelocateTarget;
+        }
+        else if (Written.Contains('{') || Written.EndsWith(TEXT("/")) || (bRelative && Use == EUSDPathUse::Reference))
+        {
+            bValid = false;
+        }
+        else if (bRelocate)
+        {
+            // One that steps up to the root or past it is read, and relocates nothing
+            bValid = OutPath.IsEmpty() || IsValidPath(OutPath, true);
+        }
+        else
+        {
+            bValid = OutPath.Length() > 1 && !OutPath.Contains('{') && !OutPath.EndsWith(TEXT("]")) && IsValidPath(OutPath, Use != EUSDPathUse::Target);
         }
 
-        if (Cursor == Digits)
+        return bValid || Fail(FString::Printf(TEXT("<%s> isn't a path that can be here"), *Written));
+    }
+
+    // A number: digits, a fraction and an exponent, or inf, -inf and nan
+    bool ReadNumber(FUSDNumber& OutNumber)
+    {
+        SkipSpace();
+        const char* Start = Cursor;
+        OutNumber = FUSDNumber();
+        OutNumber.bNegative = Peek() == '-';
+        Cursor += OutNumber.bNegative ? 1 : 0;
+        if (ConsumeWord("inf"))
         {
-            Cursor = Start;
+            OutNumber.Value = OutNumber.bNegative ? -std::numeric_limits<double>::infinity() : std::numeric_limits<double>::infinity();
+            return true;
+        }
+
+        if (!OutNumber.bNegative && ConsumeWord("nan"))
+        {
+            OutNumber.Value = std::numeric_limits<double>::quiet_NaN();
+            return true;
+        }
+
+        const char* Digits   = Cursor;
+        const int32 NumWhole = SkipDigits();
+        const bool  bPoint   = Peek() == '.';
+        Cursor += bPoint ? 1 : 0;
+
+        const int32 NumFraction = bPoint ? SkipDigits() : 0;
+        const bool  bExponent   = Peek() == 'e' || Peek() == 'E';
+        if (bExponent)
+        {
+            ++Cursor;
+            Cursor += Peek() == '+' || Peek() == '-' ? 1 : 0;
+        }
+
+        if (NumWhole + NumFraction == 0 || (bExponent && SkipDigits() == 0) || IsIdentifierCharacter(Peek()) || Peek() == '.')
+        {
             return Fail("expected a number");
         }
 
-        if (Peek() == 'e' || Peek() == 'E')
+        // A whole number that 64 bits can't hold is still one, which only a double can be
+        OutNumber.bWhole = !bPoint && !bExponent;
+        OutNumber.bFits  = OutNumber.bWhole && std::from_chars(Digits, Cursor, OutNumber.Magnitude).ec == std::errc();
+        if (OutNumber.bFits)
         {
-            bOutWhole = false;
-            ++Cursor;
-            if (Peek() == '+' || Peek() == '-')
-            {
-                ++Cursor;
-            }
-
-            while (Cursor < End && *Cursor >= '0' && *Cursor <= '9')
-            {
-                ++Cursor;
-            }
+            const double Value = static_cast<double>(OutNumber.Magnitude);
+            OutNumber.Value = OutNumber.bNegative ? -Value : Value;
+        }
+        else
+        {
+            OutNumber.Value = ToDouble(std::string_view(Start, size_t(Cursor - Start)));
         }
 
-        OutText = std::string_view(Start, size_t(Cursor - Start));
+        return true;
+    }
+
+    int32 SkipDigits()
+    {
+        const char* Start = Cursor;
+        while (Cursor < End && *Cursor >= '0' && *Cursor <= '9')
+        {
+            ++Cursor;
+        }
+
+        return static_cast<int32>(Math::Min<int64>(Cursor - Start, std::numeric_limits<int32>::max() / 2));
+    }
+
+    // A number in an integer type: a whole one has to be in the type's range, and another is cut to a whole one that has to be
+    template<typename IntType>
+    bool AppendInteger(const FUSDNumber& Number, TArray<uint8>& OutData)
+    {
+        IntType Value = 0;
+        bool    bFits = false;
+        if (Number.bWhole)
+        {
+            const uint64 Limit = Number.bNegative ? uint64(0) - static_cast<uint64>(std::numeric_limits<IntType>::min()) : static_cast<uint64>(std::numeric_limits<IntType>::max());
+            bFits = Number.bFits && Number.Magnitude <= Limit;
+            Value = static_cast<IntType>(Number.bNegative ? uint64(0) - Number.Magnitude : Number.Magnitude);
+        }
+        else if (!Math::IsNaN(Number.Value))
+        {
+            const double Whole = std::trunc(Number.Value);
+            bFits = Whole >= static_cast<double>(std::numeric_limits<IntType>::min()) && Whole < std::ldexp(1.0, std::numeric_limits<IntType>::digits);
+            Value = bFits ? static_cast<IntType>(Whole) : IntType(0);
+        }
+
+        if (!bFits)
+        {
+            return Fail("a number doesn't fit in its type");
+        }
+
+        AppendBytes(OutData, Value);
         return true;
     }
 
@@ -735,7 +791,7 @@ private:
 
                 bWord = true;
             }
-            else if (IsIdentifierStart(Peek()))
+            else if (IsWordAhead())
             {
                 Word  = ToString(ReadIdentifier(false));
                 bWord = true;
@@ -754,47 +810,27 @@ private:
             }
         }
 
-        std::string_view Text;
-        bool             bWhole = true;
-        if (!ReadNumberText(Text, bWhole))
+        FUSDNumber Number;
+        if (!ReadNumber(Number))
         {
             return false;
         }
 
-        // A whole number too large for 64 bits reads as a double, as Sdf's parser reads it
-        int64  Signed = 0;
-        uint64 Unsigned = 0;
-        if (bWhole)
-        {
-            if (Text[0] == '-')
-            {
-                bWhole   = std::from_chars(Text.data(), Text.data() + Text.size(), Signed).ec == std::errc();
-                Unsigned = static_cast<uint64>(Signed);
-            }
-            else
-            {
-                bWhole = std::from_chars(Text.data(), Text.data() + Text.size(), Unsigned).ec == std::errc();
-                Signed = static_cast<int64>(Unsigned);
-            }
-        }
-
-        const double Value = bWhole ? (Text[0] == '-' ? double(Signed) : double(Unsigned)) : ToDouble(Text);
         switch (GetComponentType(Type))
         {
-            case EUSDValueType::Bool:     OutData.Add(Value != 0.0 ? 1 : 0); break;
-            case EUSDValueType::UChar:    OutData.Add(static_cast<uint8>(bWhole ? Unsigned : uint64(Value))); break;
-            case EUSDValueType::Int:      AppendBytes(OutData, static_cast<int32>(bWhole ? Signed : int64(Value))); break;
-            case EUSDValueType::UInt:     AppendBytes(OutData, static_cast<uint32>(bWhole ? Unsigned : uint64(Value))); break;
-            case EUSDValueType::Int64:    AppendBytes(OutData, bWhole ? Signed : int64(Value)); break;
-            case EUSDValueType::UInt64:   AppendBytes(OutData, bWhole ? Unsigned : uint64(Value)); break;
-            case EUSDValueType::Half:     AppendBytes(OutData, FFloat16(static_cast<float>(Value)).Encoded); break;
-            case EUSDValueType::Float:    AppendBytes(OutData, static_cast<float>(Value)); break;
-            default:                      AppendBytes(OutData, Value); break;
+            case EUSDValueType::Bool:     OutData.Add(Math::IsNaN(Number.Value) || Number.Value != 0.0 ? 1 : 0); return true;
+            case EUSDValueType::UChar:    return AppendInteger<uint8>(Number, OutData);
+            case EUSDValueType::Int:      return AppendInteger<int32>(Number, OutData);
+            case EUSDValueType::UInt:     return AppendInteger<uint32>(Number, OutData);
+            case EUSDValueType::Int64:    return AppendInteger<int64>(Number, OutData);
+            case EUSDValueType::UInt64:   return AppendInteger<uint64>(Number, OutData);
+            case EUSDValueType::Half:     AppendBytes(OutData, FFloat16(static_cast<float>(Number.Value)).Encoded); return true;
+            case EUSDValueType::Float:    AppendBytes(OutData, static_cast<float>(Number.Value)); return true;
+            case EUSDValueType::Double:
+            case EUSDValueType::TimeCode: AppendBytes(OutData, Number.Value); return true;
+            default:                      return Fail("a value of this type isn't a number");
         }
-
-        return true;
     }
-
 
     // One element of a typed value: a number, a tuple of them, rows of a matrix, a quaternion written real first, or text
     bool ParseElement(EUSDValueType Type, FUSDValue& InOutValue, int32 Depth)
@@ -839,9 +875,14 @@ private:
 
             case EUSDValueType::Path:
             {
-                SkipSpace();
-                InOutValue.Strings.Add(ReadPath());
-                return Error.IsEmpty();
+                FString Path;
+                if (!ReadPath(EUSDPathUse::Value, Path))
+                {
+                    return false;
+                }
+
+                InOutValue.Strings.Add(::Move(Path));
+                return true;
             }
 
             case EUSDValueType::Matrix2d:
@@ -954,6 +995,17 @@ private:
             return true;
         }
 
+        if (TypeName.Type == EUSDValueType::Invalid)
+        {
+            return Fail("an opaque or group attribute has no value but None");
+        }
+
+        // OpenUSD keeps a type it doesn't know and its values as they're written; what they are is told from the text here
+        if (TypeName.Type == EUSDValueType::UnregisteredValue)
+        {
+            return ParseUntypedValue(OutValue, Depth + 1);
+        }
+
         if (TypeName.bArray && PeekIdentifier() == "edit")
         {
             return ParseArrayEdit(TypeName, OutValue, Depth);
@@ -977,7 +1029,15 @@ private:
                 return Fail("a list isn't closed");
             }
 
-            Consume(',');
+            if (OutValue.Data.Size() > MaxValueBytes)
+            {
+                return Fail("a list holds more than the 2 GB a value can");
+            }
+
+            if (!ReadSeparator(']', "expected , between a list's values"))
+            {
+                return false;
+            }
         }
 
         return true;
@@ -1139,7 +1199,7 @@ private:
             return true;
         }
 
-        if (IsIdentifierStart(Character) && PeekIdentifier() != "inf" && PeekIdentifier() != "nan")
+        if (IsWordAhead())
         {
             OutValue = MakeValue(EUSDValueType::Token);
             OutValue.Strings.Add(ToString(ReadIdentifier(true)));
@@ -1150,10 +1210,11 @@ private:
         return AppendNumber(EUSDValueType::Double, OutValue.Data);
     }
 
-    // A type name such as float3, token[] or a role name, and whether it's an array
-    bool ParseTypeName(FUSDTypeName& OutType, std::string_view& OutText)
+    // A type name such as float3, token[] or a role name, and whether it's an array. An attribute can have a type that isn't known
+    bool ParseTypeName(FUSDTypeName& OutType, std::string_view& OutText, bool bAllowUnknown)
     {
-        OutText = ReadIdentifier(false);
+        OutText      = ReadIdentifier(false);
+        OutType.Type = EUSDValueType::UnregisteredValue;
         bool bFound = false;
         for (const FUSDNamedType& Named : TypeNames)
         {
@@ -1165,7 +1226,7 @@ private:
             }
         }
 
-        if (!bFound)
+        if (!bFound && (!bAllowUnknown || OutText.empty()))
         {
             return Fail("unknown value type name");
         }
@@ -1230,7 +1291,7 @@ private:
             {
                 FUSDTypeName     TypeName;
                 std::string_view TypeText;
-                if (!ParseTypeName(TypeName, TypeText) || !ReadDictionaryKey(Key) || !Expect('=', "expected = after a dictionary key") ||
+                if (!ParseTypeName(TypeName, TypeText, false) || !ReadDictionaryKey(Key) || !Expect('=', "expected = after a dictionary key") ||
                     !ParseTypedValue(TypeName, Value, Depth + 1))
                 {
                     return false;
@@ -1294,28 +1355,22 @@ private:
                 return false;
             }
 
-            // Kept sorted by time, a time given again replacing its sample
             double SampleTime = 0.0;
             Memory::Memcpy(&SampleTime, Time.Data(), sizeof(double));
-            int32 At = 0;
-            while (At < Times.Size() && Times[At] < SampleTime)
+            if (Math::IsNaN(SampleTime))
             {
-                ++At;
+                return Fail("a sample's time isn't a number");
             }
 
-            if (At < Times.Size() && Times[At] == SampleTime)
+            Times.Add(SampleTime);
+            Values.Add(::Move(Sample));
+            if (!ReadSeparator('}', "expected , between time samples"))
             {
-                Values[At] = ::Move(Sample);
+                return false;
             }
-            else
-            {
-                Times.Insert(At, SampleTime);
-                Values.Insert(At, ::Move(Sample));
-            }
-
-            Consume(',');
         }
 
+        SortByTime(Times, Values);
         OutValue.Data.Resize(Times.Size() * static_cast<int32>(sizeof(double)));
         Memory::Memcpy(OutValue.Data.Data(), Times.Data(), OutValue.Data.Size());
         return true;
@@ -1323,14 +1378,13 @@ private:
 
     bool ReadDoubleValue(double& OutValue)
     {
-        std::string_view Text;
-        bool             bWhole = true;
-        if (!ReadNumberText(Text, bWhole))
+        FUSDNumber Number;
+        if (!ReadNumber(Number))
         {
             return false;
         }
 
-        OutValue = ToDouble(Text);
+        OutValue = Number.Value;
         return true;
     }
 
@@ -1385,10 +1439,16 @@ private:
 
             if (!Consume(','))
             {
-                return Expect('}', "expected , or } after a spline item");
+                if (!Expect('}', "expected , or } after a spline item"))
+                {
+                    return false;
+                }
+
+                break;
             }
         }
 
+        SortKnots(OutValue);
         return true;
     }
 
@@ -1500,6 +1560,11 @@ private:
             return Fail("expected a spline item: bezier, hermite, pre, post, loop or a knot");
         }
 
+        if (Math::IsNaN(Time))
+        {
+            return Fail("a knot's time isn't a number");
+        }
+
         if (!Expect(':', "expected : after a knot's time") || !ReadDoubleValue(First))
         {
             return false;
@@ -1557,7 +1622,7 @@ private:
             }
         }
 
-        AddKnot(Spline, ::Move(Knot));
+        GetChildren(Spline).Add(::Move(Knot));
         return true;
     }
 
@@ -1592,7 +1657,7 @@ private:
         while (true)
         {
             SkipSpace();
-            if (IsIdentifierStart(Peek()) && PeekIdentifier() != "inf" && PeekIdentifier() != "nan")
+            if (IsWordAhead())
             {
                 const std::string_view Word = ReadIdentifier(false);
                 if (Word != "custom" && Word != "autoEase" && Word != "none")
@@ -1679,7 +1744,7 @@ private:
         return nullptr;
     }
 
-    // A name appended to one of a spec's token lists: its children, properties, variant sets or variants
+    // The name of a spec just added appended to one of its owner's token lists: its children, properties, variant sets or variants
     void AppendName(int32 SpecIndex, const CHAR_T* FieldName, const FString& Name)
     {
         FUSDValue* List = FindField(SpecIndex, FString(FieldName));
@@ -1688,16 +1753,13 @@ private:
             List = &SetField(SpecIndex, FString(FieldName), MakeValue(EUSDValueType::TokenVector));
         }
 
-        if (!List->Strings.Contains(Name))
-        {
-            List->Strings.Add(Name);
-        }
+        List->Strings.Add(Name);
     }
 
     // A metadata value of a registered field's type, or one the text gives
     bool ParseFieldValue(std::string_view Name, FUSDValue& OutValue)
     {
-        const EUSDValueType Type = FindFieldType(Name);
+        const EUSDValueType Type = GetMetadataType(ToString(Name));
         SkipSpace();
         if (Type == EUSDValueType::Dictionary || (Type == EUSDValueType::Invalid && Peek() == '{'))
         {
@@ -1736,7 +1798,7 @@ private:
     }
 
     // A list op's items in a field: None for an empty list, one item, or a list of them
-    bool ParseListOpItems(EUSDValueType ItemType, FUSDValue& InOutItems, bool bAllowSingle)
+    bool ParseListOpItems(EUSDValueType ItemType, FUSDValue& InOutItems, bool bAllowSingle, EUSDPathUse PathUse)
     {
         SkipSpace();
         if (ConsumeKeyword("None"))
@@ -1767,9 +1829,14 @@ private:
                 return Fail("a list isn't closed");
             }
 
-            if (!ParseListOpItem(ItemType, InOutItems))
+            if (!ParseListOpItem(ItemType, InOutItems, PathUse))
             {
                 return false;
+            }
+
+            if (InOutItems.Data.Size() > MaxValueBytes)
+            {
+                return Fail("a list holds more than the 2 GB a value can");
             }
 
             if (!bList)
@@ -1781,7 +1848,7 @@ private:
         }
     }
 
-    bool ParseListOpItem(EUSDValueType ItemType, FUSDValue& InOutItems)
+    bool ParseListOpItem(EUSDValueType ItemType, FUSDValue& InOutItems, EUSDPathUse PathUse)
     {
         switch (ItemType)
         {
@@ -1790,9 +1857,16 @@ private:
                 return ParseReference(ItemType, InOutItems);
 
             case EUSDValueType::Path:
-                SkipSpace();
-                InOutItems.Strings.Add(ReadPath());
-                return Error.IsEmpty();
+            {
+                FString Path;
+                if (!ReadPath(PathUse, Path))
+                {
+                    return false;
+                }
+
+                InOutItems.Strings.Add(::Move(Path));
+                return true;
+            }
 
             case EUSDValueType::Token:
             case EUSDValueType::String:
@@ -1825,16 +1899,23 @@ private:
         FUSDValue Item = MakeValue(Type);
         FString   Asset;
         SkipSpace();
-        if (Peek() == '@' && !ReadAssetPath(Asset))
+        const bool bAsset = Peek() == '@';
+        if (bAsset && !ReadAssetPath(Asset))
         {
             return false;
         }
 
         SkipSpace();
-        FString Prim;
-        if (Peek() == '<')
+        FString    Prim;
+        const bool bPrim = Peek() == '<';
+        if (bPrim && !ReadPath(EUSDPathUse::Reference, Prim))
         {
-            Prim = ReadPath();
+            return false;
+        }
+
+        if (bAsset ? Asset.IsEmpty() : !bPrim)
+        {
+            return Fail("a reference or payload names an asset, or a prim in its own layer");
         }
 
         Item.Strings.Add(::Move(Asset));
@@ -1894,7 +1975,7 @@ private:
     }
 
     // A list op field's edit: the list op made or found, and the part the keyword writes filled from the text
-    bool ParseListOpField(int32 SpecIndex, const FString& FieldName, EUSDValueType ListOpType, EUSDListOpPart Part, bool bAllowSingle)
+    bool ParseListOpField(int32 SpecIndex, const FString& FieldName, EUSDValueType ListOpType, EUSDListOpPart Part, bool bAllowSingle, EUSDPathUse PathUse = EUSDPathUse::Value)
     {
         FUSDValue* ListOp = FindField(SpecIndex, FieldName);
         if (!ListOp || ListOp->Type != ListOpType)
@@ -1911,13 +1992,13 @@ private:
 
         FUSDValue& Items = (*ListOp->Children)[static_cast<int32>(Part)];
         Items = MakeValue(GetListOpItemType(ListOpType), true);
-        return ParseListOpItems(GetListOpItemType(ListOpType), Items, bAllowSingle);
+        return ParseListOpItems(GetListOpItemType(ListOpType), Items, bAllowSingle, PathUse);
     }
 
     // A list op metadata item for a field Sdf doesn't type as a list op: its items' type from the first of them
     EUSDValueType GuessListOpType(std::string_view Name)
     {
-        const EUSDValueType Registered = FindFieldType(Name);
+        const EUSDValueType Registered = GetMetadataType(ToString(Name));
         if (GetListOpItemType(Registered) != EUSDValueType::Invalid)
         {
             return Registered;
@@ -1992,17 +2073,27 @@ private:
             return Fail("expected a metadata name");
         }
 
-        // A list op edit: references, payloads, inherits, specializes, variant sets, or any list op field
-        EUSDListOpPart Part = EUSDListOpPart::Explicit;
-        if (GetListOpPart(Name, Part))
+        EUSDListOpPart Part  = EUSDListOpPart::Explicit;
+        const bool     bEdit = GetListOpPart(Name, Part);
+        if (bEdit)
         {
             Name = ReadIdentifier(false);
-            if (!Expect('=', "expected = after a list op's field"))
-            {
-                return false;
-            }
+        }
 
-            return ParseListOpMetadata(SpecIndex, Name, Part);
+        const bool          bPrim      = Owner == EUSDSpecType::Prim || Owner == EUSDSpecType::Variant;
+        const bool          bLayer     = Owner == EUSDSpecType::PseudoRoot;
+        const EUSDValueType Registered = GetMetadataType(ToString(Name));
+        const bool          bListField = GetListOpItemType(Registered) != EUSDValueType::Invalid;
+        if (IsOneOf(Name, StatementFields) || (Name == "subLayerOffsets" && bLayer) || (Name == "subLayers" && !bLayer) || (!bPrim && IsOneOf(Name, PrimFields)) ||
+            (Name == "relocates" && Owner != EUSDSpecType::Prim && !bLayer) || (bEdit && ((Registered != EUSDValueType::Invalid && !bListField) || IsOneOf(Name, SingleFields))))
+        {
+            return Fail(ToString(Name) + TEXT(" can't be set by this metadata"));
+        }
+
+        // A list op edit: references, payloads, inherits, specializes, variant sets, or any list op field
+        if (bEdit)
+        {
+            return Expect('=', "expected = after a list op's field") && ParseListOpMetadata(SpecIndex, Name, Part);
         }
 
         if (!Expect('=', "expected = after a metadata name"))
@@ -2023,21 +2114,20 @@ private:
         }
 
         // A list op field set without a keyword is an explicit list
-        if (Name == "references" || Name == "payload" || Name == "inherits" || Name == "specializes" || Name == "variantSets" ||
-            GetListOpItemType(FindFieldType(Name)) != EUSDValueType::Invalid)
+        if (Name == "references" || Name == "payload" || Name == "inherits" || Name == "specializes" || Name == "variantSets" || bListField)
         {
             return ParseListOpMetadata(SpecIndex, Name, EUSDListOpPart::Explicit);
         }
 
-        if (Name == "kind")
+        if (Name == "kind" || Name == "typeName")
         {
-            FString Kind;
-            if (!ReadString(Kind))
+            FString Token;
+            if (!ReadString(Token))
             {
                 return false;
             }
 
-            SetField(SpecIndex, FString(TEXT("kind")), MakeText(EUSDValueType::Token, Kind));
+            SetField(SpecIndex, ToString(Name), MakeText(EUSDValueType::Token, Token));
             return true;
         }
 
@@ -2053,8 +2143,13 @@ private:
             for (int32 Index = 0; Index < Dictionary.Strings.Size(); ++Index)
             {
                 const FUSDValue& Variant = (*Dictionary.Children)[Index];
+                if (Variant.Type != EUSDValueType::String || Variant.bArray || !(USDVariableExpression::IsExpression(Variant.Strings[0]) || IsVariantName(Variant.Strings[0])))
+                {
+                    return Fail("a variant set's selection isn't a variant's name");
+                }
+
                 Selection.Strings.Add(Dictionary.Strings[Index]);
-                Selection.Strings.Add(Variant.Strings.IsEmpty() ? FString() : Variant.Strings[0]);
+                Selection.Strings.Add(Variant.Strings[0]);
             }
 
             SetField(SpecIndex, FString(TEXT("variantSelection")), ::Move(Selection));
@@ -2071,22 +2166,15 @@ private:
 
             while (!Consume('}'))
             {
-                SkipSpace();
-                const FString Source = ReadPath();
-                if (!Error.IsEmpty() || !Expect(':', "expected : between relocated paths"))
+                FString Source;
+                FString Target;
+                if (!ReadPath(EUSDPathUse::RelocateSource, Source) || !Expect(':', "expected : between relocated paths") || !ReadPath(EUSDPathUse::RelocateTarget, Target))
                 {
                     return false;
                 }
 
-                SkipSpace();
-                const FString Target = ReadPath();
-                if (!Error.IsEmpty())
-                {
-                    return false;
-                }
-
-                Relocates.Strings.Add(Source);
-                Relocates.Strings.Add(Target);
+                Relocates.Strings.Add(::Move(Source));
+                Relocates.Strings.Add(::Move(Target));
                 Consume(',');
             }
 
@@ -2162,11 +2250,12 @@ private:
             return ParseSubLayers(SpecIndex);
         }
 
+        // None is no value for a field whose type is known
         SkipSpace();
         if (ConsumeKeyword("None"))
         {
             SetField(SpecIndex, ToString(Name), MakeValue(EUSDValueType::ValueBlock));
-            return true;
+            return Registered == EUSDValueType::Invalid || Fail(ToString(Name) + TEXT(" can't be None"));
         }
 
         FUSDValue Value;
@@ -2194,12 +2283,26 @@ private:
 
         if (Name == "inherits" || Name == "specializes")
         {
-            return ParseListOpField(SpecIndex, FString(Name == "inherits" ? TEXT("inheritPaths") : TEXT("specializes")), EUSDValueType::PathListOp, Part, true);
+            return ParseListOpField(SpecIndex, FString(Name == "inherits" ? TEXT("inheritPaths") : TEXT("specializes")), EUSDValueType::PathListOp, Part, true, EUSDPathUse::Arc);
         }
 
         if (Name == "variantSets")
         {
-            return ParseListOpField(SpecIndex, FString(TEXT("variantSetNames")), EUSDValueType::StringListOp, Part, true);
+            const FString FieldName(TEXT("variantSetNames"));
+            if (!ParseListOpField(SpecIndex, FieldName, EUSDValueType::StringListOp, Part, true))
+            {
+                return false;
+            }
+
+            for (const FString& SetName : (*FindField(SpecIndex, FieldName)->Children)[static_cast<int32>(Part)].Strings)
+            {
+                if (!IsVariantName(SetName))
+                {
+                    return Fail(FString::Printf(TEXT("'%s' isn't a variant set's name"), *SetName));
+                }
+            }
+
+            return true;
         }
 
         return ParseListOpField(SpecIndex, ToString(Name), GuessListOpType(Name), Part, false);
@@ -2326,23 +2429,23 @@ private:
 
         FUSDTypeName     TypeName;
         std::string_view TypeText;
-        if (!ParseTypeName(TypeName, TypeText))
+        FString          Name;
+        if (!ParseTypeName(TypeName, TypeText, true) || !ReadPropertyName(Name))
         {
             return false;
         }
 
-        const std::string_view Name = ReadIdentifier(true);
-        if (Name.empty())
-        {
-            return Fail("expected an attribute's name");
-        }
-
-        const FString Path  = PrimPath + TEXT(".") + ToString(Name);
+        const FString Path  = PrimPath + TEXT(".") + Name;
         bool          bAdded = false;
         const int32   Index  = FindOrAddSpec(Path, EUSDSpecType::Attribute, bAdded);
         if (bAdded)
         {
-            AppendName(PrimIndex, TEXT("properties"), ToString(Name));
+            AppendName(PrimIndex, TEXT("properties"), Name);
+        }
+
+        if (Layer.Specs[Index].Type != EUSDSpecType::Attribute)
+        {
+            return Fail(FString::Printf(TEXT("'%s' is already a relationship"), *Name));
         }
 
         // As _CreateAttributeSpec: a new attribute isn't custom until a statement says it is, and a later statement can't change its type or
@@ -2356,20 +2459,20 @@ private:
         const FUSDValue* OldType      = FindField(Index, FString(TEXT("typeName")));
         if (OldType && !OldType->Strings.IsEmpty() && OldType->Strings[0] != AttributeType)
         {
-            return Fail((std::string("attribute '") + std::string(Name) + "' already has type '" + std::string(StringCast<char>(*OldType->Strings[0]).Get()) + "'").c_str());
+            return Fail(FString::Printf(TEXT("attribute '%s' already has type '%s'"), *Name, *OldType->Strings[0]));
         }
 
         const FUSDValue* OldVariability = FindField(Index, FString(TEXT("variability")));
         if (OldVariability && !OldVariability->Data.IsEmpty() && OldVariability->Data[0] != (bUniform ? 1 : 0))
         {
-            return Fail((std::string("attribute '") + std::string(Name) + "' already has another variability").c_str());
+            return Fail(FString::Printf(TEXT("attribute '%s' already has another variability"), *Name));
         }
 
         SetField(Index, FString(TEXT("typeName")), MakeText(EUSDValueType::Token, AttributeType));
         SetField(Index, FString(TEXT("variability")), MakeEnum(EUSDValueType::Variability, bUniform ? 1 : 0));
 
-        const std::string SavedAnchor = AnchorPath;
-        AnchorPath = std::string(StringCast<char>(*PrimPath).Get());
+        const FString SavedAnchor = AnchorPath;
+        AnchorPath = PrimPath;
         SkipSpace();
         if (Peek() == '.')
         {
@@ -2392,7 +2495,7 @@ private:
             }
             else if (Kind == "connect")
             {
-                if (!ParseListOpField(Index, FString(TEXT("connectionPaths")), EUSDValueType::PathListOp, Part, true) ||
+                if (!ParseListOpField(Index, FString(TEXT("connectionPaths")), EUSDValueType::PathListOp, Part, true, EUSDPathUse::Target) ||
                     !AddTargetSpecs(Index, Path, TEXT("connectionPaths"), EUSDSpecType::Connection, Part))
                 {
                     return false;
@@ -2457,18 +2560,23 @@ private:
 
     bool ParseRelationship(int32 PrimIndex, const FString& PrimPath, bool bCustom, bool bVarying, EUSDListOpPart Part, bool bListOp)
     {
-        const std::string_view Name = ReadIdentifier(true);
-        if (Name.empty())
+        FString Name;
+        if (!ReadPropertyName(Name))
         {
-            return Fail("expected a relationship's name");
+            return false;
         }
 
-        const FString Path   = PrimPath + TEXT(".") + ToString(Name);
+        const FString Path   = PrimPath + TEXT(".") + Name;
         bool          bAdded = false;
         const int32   Index  = FindOrAddSpec(Path, EUSDSpecType::Relationship, bAdded);
         if (bAdded)
         {
-            AppendName(PrimIndex, TEXT("properties"), ToString(Name));
+            AppendName(PrimIndex, TEXT("properties"), Name);
+        }
+
+        if (Layer.Specs[Index].Type != EUSDSpecType::Relationship)
+        {
+            return Fail(FString::Printf(TEXT("'%s' is already an attribute"), *Name));
         }
 
         // Relationships are uniform unless declared varying, and only a custom statement authors whether they're custom
@@ -2479,8 +2587,8 @@ private:
 
         SetField(Index, FString(TEXT("variability")), MakeEnum(EUSDValueType::Variability, bVarying ? 0 : 1));
 
-        const std::string SavedAnchor = AnchorPath;
-        AnchorPath = std::string(StringCast<char>(*PrimPath).Get());
+        const FString SavedAnchor = AnchorPath;
+        AnchorPath = PrimPath;
         SkipSpace();
         if (!bListOp && Peek() == '.')
         {
@@ -2490,26 +2598,35 @@ private:
                 return Fail("expected a relationship's default");
             }
 
-            SkipSpace();
-            SetField(Index, FString(TEXT("default")), MakeText(EUSDValueType::Path, ReadPath()));
+            FString Default;
+            if (!ReadPath(EUSDPathUse::Value, Default))
+            {
+                return false;
+            }
+
+            SetField(Index, FString(TEXT("default")), MakeText(EUSDValueType::Path, Default));
             AnchorPath = SavedAnchor;
-            return Error.IsEmpty();
+            return true;
         }
 
         if (!bListOp && Peek() == '[')
         {
             ++Cursor;
-            SkipSpace();
-            const FString Target = ReadPath();
-            bool          bTargetAdded = false;
+            FString Target;
+            if (!ReadPath(EUSDPathUse::Target, Target) || !Expect(']', "a relationship target isn't closed"))
+            {
+                return false;
+            }
+
+            bool bTargetAdded = false;
             FindOrAddSpec(Path + TEXT("[") + Target + TEXT("]"), EUSDSpecType::RelationshipTarget, bTargetAdded);
             AnchorPath = SavedAnchor;
-            return Expect(']', "a relationship target isn't closed");
+            return true;
         }
 
         if (Consume('='))
         {
-            if (!ParseListOpField(Index, FString(TEXT("targetPaths")), EUSDValueType::PathListOp, Part, true) ||
+            if (!ParseListOpField(Index, FString(TEXT("targetPaths")), EUSDValueType::PathListOp, Part, true, EUSDPathUse::Target) ||
                 !AddTargetSpecs(Index, Path, TEXT("targetPaths"), EUSDSpecType::RelationshipTarget, Part))
             {
                 return false;
@@ -2539,9 +2656,18 @@ private:
             return false;
         }
 
-        AppendName(PrimIndex, TEXT("variantSetChildren"), SetName);
+        if (SetName.IsEmpty() || !IsVariantName(SetName))
+        {
+            return Fail(FString::Printf(TEXT("'%s' isn't a variant set's name"), *SetName));
+        }
+
         bool        bAdded   = false;
         const int32 SetIndex = FindOrAddSpec(PrimPath + TEXT("{") + SetName + TEXT("=}"), EUSDSpecType::VariantSet, bAdded);
+        if (bAdded)
+        {
+            AppendName(PrimIndex, TEXT("variantSetChildren"), SetName);
+        }
+
         while (!Consume('}'))
         {
             FString VariantName;
@@ -2550,12 +2676,21 @@ private:
                 return Fail("a variant set isn't closed");
             }
 
-            AppendName(SetIndex, TEXT("variantChildren"), VariantName);
+            if (VariantName.IsEmpty() || !IsVariantName(VariantName))
+            {
+                return Fail(FString::Printf(TEXT("'%s' isn't a variant's name"), *VariantName));
+            }
+
             const FString VariantPath  = PrimPath + TEXT("{") + SetName + TEXT("=") + VariantName + TEXT("}");
             const int32   VariantIndex = FindOrAddSpec(VariantPath, EUSDSpecType::Variant, bAdded);
+            if (bAdded)
+            {
+                AppendName(SetIndex, TEXT("variantChildren"), VariantName);
+            }
+
             SetField(VariantIndex, FString(TEXT("specifier")), MakeEnum(EUSDValueType::Specifier, static_cast<uint8>(EUSDSpecifier::Over)));
             SkipSpace();
-            if (Peek() == '(' && !ParseMetadataBlock(VariantIndex, EUSDSpecType::Prim))
+            if (Peek() == '(' && !ParseMetadataBlock(VariantIndex, EUSDSpecType::Variant))
             {
                 return false;
             }
@@ -2671,6 +2806,11 @@ private:
             return false;
         }
 
+        if (!IsPrimName(Name))
+        {
+            return Fail(FString::Printf(TEXT("'%s' isn't a prim's name"), *Name));
+        }
+
         const FString Path   = GetChildPath(ParentPath, Name);
         bool          bAdded = false;
         const int32   Index  = FindOrAddSpec(Path, EUSDSpecType::Prim, bAdded);
@@ -2686,8 +2826,8 @@ private:
             SetField(Index, FString(TEXT("typeName")), MakeText(EUSDValueType::Token, TypeName));
         }
 
-        const std::string SavedAnchor = AnchorPath;
-        AnchorPath = std::string(StringCast<char>(*Path).Get());
+        const FString SavedAnchor = AnchorPath;
+        AnchorPath = Path;
         SkipSpace();
         if (Peek() == '(' && !ParseMetadataBlock(Index, EUSDSpecType::Prim))
         {
@@ -2709,8 +2849,8 @@ private:
     int32       Line = 1;
     FString     Error;
 
-    /** @brief The prim relative paths are anchored at */
-    std::string AnchorPath = "/";
+    /** @brief The prim or variant relative paths are anchored at */
+    FString AnchorPath = FString(TEXT("/"));
 };
 
 bool FUSDTextParser::Parse(FString& OutError)

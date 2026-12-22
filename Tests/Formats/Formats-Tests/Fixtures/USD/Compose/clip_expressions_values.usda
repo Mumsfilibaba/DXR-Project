@@ -1,0 +1,10 @@
+#usda 1.0
+(
+    expressionVariables = { string CLIP = "own" }
+)
+
+def "Model"
+{
+    double x.timeSamples = { 0: 5, 1: 6 }
+    asset file.timeSamples = { 0: @`"./${CLIP}.txt"`@, 1: @./plain.txt@ }
+}

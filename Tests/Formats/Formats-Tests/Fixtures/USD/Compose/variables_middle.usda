@@ -1,0 +1,10 @@
+#usda 1.0
+(
+    defaultPrim = "Middle"
+    expressionVariables = { string OWN = "b" }
+)
+
+def "Middle" ( references = @./variables_asset.usda@ )
+{
+    asset middle = @`"./file_${WHICH}_${OWN}_${DEFAULTED}.txt"`@
+}
