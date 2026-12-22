@@ -41,7 +41,8 @@ public:
     int32 AddMaterialTexture(FImportMaterial& Material, EMaterialTexture::Type Slot, const FString& Path, bool bLinear);
 
 private:
-    void AddWarningOnce(const FString& Warning);
+    /** @return Returns the numbers of the UDIM tiles that are there between the two parts of a normalized path, in order */
+    TArray<int32> FindTiles(const FString& Before, const FString& After);
 
     FImportScene&        Scene;
     IImportFilePackages* Packages;

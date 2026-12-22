@@ -245,7 +245,7 @@ static int32 FindCameraNode(const FImportScene& Scene)
     return -1;
 }
 
-// Stands in for the editor's environment factory, which the engine owns: it records the panorama it was given
+// Stands in for the editor's environment factory, which the engine owns: it records the panorama it was given, and the size of one given as bytes
 class FRecordingEnvironmentFactory final : public IAssetFactory
 {
 public:
@@ -267,6 +267,7 @@ public:
     virtual bool Import(FAssetImportContext& Context, TArray<FImportedAsset>& OutAssets, FJsonValue& /*OutSettings*/, FString& /*OutError*/) override final
     {
         SourcePaths.Add(Context.GetSourcePath());
+        SourceSizes.Add(Context.GetSourceBytes().Size());
 
         FImportedAsset& Asset = OutAssets.Emplace();
         Asset.Name = Context.GetImportName();
@@ -277,6 +278,7 @@ public:
     }
 
     TArray<FString> SourcePaths;
+    TArray<int64>   SourceSizes;
 };
 
 bool USDImporter_Test()
@@ -2782,6 +2784,940 @@ def Scope "Looks"
             TEST_EXPECT(Moved.Vertices.ContainsWithPredicate([](const FSourceVertex& Vertex) { return IsNear(Vertex.Position.X, 0.25f); }));
             TEST_EXPECT(Moved.Vertices.Capacity() == Moved.Vertices.Size());
         }
+    }
+
+    File::DeleteDirectoryTree(Root);
+    TEST_END();
+}
+
+// The fixtures' folder
+static FString GetUSDFixtures()
+{
+    return Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/USD/");
+}
+
+// The node of a prim with a mesh inside an instance's prototype, by its name, or -1 when the prototype doesn't hold it
+static int32 FindPrototypeNode(const FImportScene& Scene, int32 Prototype, const FString& Name)
+{
+    for (int32 Index = 0; Index < Scene.Nodes.Size(); ++Index)
+    {
+        int32 Parent = Scene.Nodes[Index].Parent;
+        while (Parent >= 0 && Parent != Prototype)
+        {
+            Parent = Scene.Nodes[Parent].Parent;
+        }
+
+        if (Parent == Prototype && Scene.Nodes[Index].Name == Name && Scene.Nodes[Index].Mesh >= 0)
+        {
+            return Index;
+        }
+    }
+
+    return -1;
+}
+
+// Levels of point instancers, each instancer placing all of the next level's and the last level's a triangle, which is as many prims deep as asked
+static FString MakeInstancerLevels(int32 NumLevels, int32 NumPerLevel, int32 LeafDepth)
+{
+    FString Text = TEXT("#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n\n");
+    for (int32 Level = 0; Level < NumLevels; ++Level)
+    {
+        FString Prototypes = TEXT("</Leaf>");
+        if (Level + 1 < NumLevels)
+        {
+            Prototypes = FString();
+            for (int32 Index = 0; Index < NumPerLevel; ++Index)
+            {
+                Prototypes += FString::Printf(TEXT("%s</I%d_%d>"), Index ? TEXT(", ") : TEXT(""), Level + 1, Index);
+            }
+        }
+
+        for (int32 Index = 0; Index < NumPerLevel; ++Index)
+        {
+            Text += FString::Printf(TEXT("%s PointInstancer \"I%d_%d\"\n{\n    rel prototypes = [%s]\n    int[] protoIndices = [0]\n    point3f[] positions = [(0, 0, 0)]\n}\n\n"), Level ? TEXT("class") : TEXT("def"), Level, Index, *Prototypes);
+        }
+    }
+
+    FString Close;
+    for (int32 Depth = 1; Depth < LeafDepth; ++Depth)
+    {
+        Text  += Depth == 1 ? TEXT("class Xform \"Leaf\"\n{\n") : TEXT("def Xform \"Leaf\"\n{\n");
+        Close += TEXT("}\n");
+    }
+
+    return Text + (LeafDepth == 1 ? TEXT("class") : TEXT("def")) + TEXT(" Mesh \"Leaf\"\n{\n    int[] faceVertexCounts = [3]\n    int[] faceVertexIndices = [0, 1, 2]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n    uniform token subdivisionScheme = \"none\"\n}\n") + Close;
+}
+
+bool USDInstancing_Test()
+{
+    TEST_BEGIN();
+
+    const FString Root = File::MakeAbsolute(TEXT("USDInstancingTests.Scratch"));
+    File::DeleteDirectoryTree(Root);
+
+    FUSDImporter Importer;
+
+    TEST_SECTION(TEXT("Native instances of one prototype that pass it other materials, colours, purposes or collections look as OpenUSD has them, those that pass it the same sharing a prototype"));
+    {
+        FImportScene Scene;
+        FString      Error;
+        FJsonValue   Expected;
+        TEST_EXPECT(Json::LoadFromFile(GetUSDFixtures() + TEXT("instance_looks.results.json"), Expected) && Expected.NumMembers() == 15);
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(GetUSDFixtures() + TEXT("instance_looks.usda")), EMeshImportFlags::KeepProxies, Scene, Error));
+
+        // The instances are told apart by where they are, which is their name in OpenUSD's results
+        TArray<int32> Instancers;
+        Instancers.Reserve(16);
+        for (int32 Place = 0; Place < 16; ++Place)
+        {
+            Instancers.Add(-1);
+        }
+
+        for (int32 Index = 0; Index < Scene.Instancers.Size(); ++Index)
+        {
+            const FImportInstancer& Instancer = Scene.Instancers[Index];
+            for (const FVector3& Position : Instancer.Positions)
+            {
+                const int32 Place = static_cast<int32>(Position.X + 0.5f);
+                TEST_EXPECT(Place >= 1 && Place < Instancers.Size() && Instancers[Place] < 0 && Instancer.Prototypes.Size() == 1);
+                if (Place >= 1 && Place < Instancers.Size())
+                {
+                    Instancers[Place] = Index;
+                }
+            }
+        }
+
+        for (int32 Place = 1; Place < Instancers.Size(); ++Place)
+        {
+            const FJsonValue* Instance = Expected.Find(*FString::Printf(TEXT("%d"), Place));
+            const FJsonValue* Gprims   = Instance ? Instance->Find(TEXT("Gprims")) : nullptr;
+            TEST_EXPECT(Gprims && Instancers[Place] >= 0);
+            for (int32 Index = 0; Gprims && Instancers[Place] >= 0 && Index < Gprims->NumMembers(); ++Index)
+            {
+                const FString     Name     = Gprims->GetMemberName(Index);
+                const FJsonValue* Material = Gprims->GetMemberValue(Index).Find(TEXT("Material"));
+                const FJsonValue* Color    = Gprims->GetMemberValue(Index).Find(TEXT("Color"));
+                const int32       Node     = FindPrototypeNode(Scene, Scene.Instancers[Instancers[Place]].Prototypes[0], Name);
+                TEST_EXPECT(Node >= 0 && Material && Color);
+                if (Node < 0 || !Material || !Color)
+                {
+                    continue;
+                }
+
+                // A material by its name, a colour as the vertices of a gprim without a material show it, or neither
+                const TArray<int32>& Materials = Scene.Nodes[Node].Materials;
+                const FString        Shown     = !Materials.IsEmpty() && Materials[0] >= 0 ? Scene.Materials[Materials[0]].Name : FString();
+                if (!Material->IsNull())
+                {
+                    TEST_EXPECT(Shown == Material->GetStringOr(TEXT("")));
+                }
+                else if (Color->IsNull())
+                {
+                    TEST_EXPECT(Shown.IsEmpty() && !Scene.Meshes[Scene.Nodes[Node].Mesh].HasVertexColors());
+                }
+                else
+                {
+                    TEST_EXPECT(Shown == TEXT("DisplayColor") && Scene.Materials[Materials[0]].bMultiplyVertexColor && Scene.Meshes[Scene.Nodes[Node].Mesh].HasVertexColors());
+                    const FColor Expect = FSourceVertex::MakeColor(static_cast<float>((*Color)[0].GetDoubleOr(-1.0)), static_cast<float>((*Color)[1].GetDoubleOr(-1.0)), static_cast<float>((*Color)[2].GetDoubleOr(-1.0)), 1.0f);
+                    for (const FSourceVertex& Vertex : Scene.Meshes[Scene.Nodes[Node].Mesh].Vertices)
+                    {
+                        TEST_EXPECT(Vertex.Color == Expect);
+                    }
+                }
+            }
+        }
+
+        // Shared where nothing passed down shows a difference: a green colour under a red material, a primvar nobody reads, colours that are the same
+        // or hidden, and a blue from two places
+        const auto AreShared = [&Instancers](int32 First, int32 Second)
+        {
+            return Instancers[First] == Instancers[Second];
+        };
+
+        TEST_EXPECT(AreShared(1, 3) && AreShared(2, 5) && AreShared(7, 8) && AreShared(6, 10) && AreShared(6, 12));
+        TEST_EXPECT(!AreShared(1, 2) && !AreShared(1, 4) && !AreShared(6, 7) && !AreShared(7, 9) && !AreShared(6, 11) && !AreShared(13, 14) && !AreShared(6, 15));
+        TEST_EXPECT(Scene.Instancers.Size() == 10 && HasWarning(Scene, TEXT("has 15 instances of 1 prototypes")) && HasWarning(Scene, TEXT("so its 1 prototypes are imported 10 times")));
+
+        // Left out as a proxy, the last instance goes with the scope and the two meshes under it
+        FImportScene Rendered;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(GetUSDFixtures() + TEXT("instance_looks.usda")), EMeshImportFlags::Default, Rendered, Error) && HasWarning(Rendered, TEXT("has 4 proxies or guides")));
+        TEST_EXPECT(Rendered.Instancers.Size() == 9 && HasWarning(Rendered, TEXT("has 14 instances of 1 prototypes")));
+    }
+
+    TEST_SECTION(TEXT("An instancer whose prototype is itself, holds it, is another's that holds it or isn't there leaves that prototype out, and keeps the others"));
+    {
+        const FString Text = TEXT(R"(#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def PointInstancer "Self"
+{
+    rel prototypes = [</Self>, </Self/Tile>]
+    int[] protoIndices = [0, 1]
+    point3f[] positions = [(0, 0, 0), (1, 0, 0)]
+
+    def Mesh "Tile"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Xform "Group"
+{
+    def PointInstancer "Inside"
+    {
+        rel prototypes = [</Group>, </Nowhere>, </Self/Tile>]
+        int[] protoIndices = [2, 1, 0]
+        point3f[] positions = [(0, 0, 0), (1, 0, 0), (2, 0, 0)]
+    }
+}
+
+def PointInstancer "Ping"
+{
+    rel prototypes = </Pong>
+    int[] protoIndices = [0]
+    point3f[] positions = [(0, 0, 0)]
+}
+
+def PointInstancer "Pong"
+{
+    rel prototypes = [</Ping>, </Self/Tile>]
+    int[] protoIndices = [1]
+    point3f[] positions = [(0, 0, 0)]
+}
+)");
+        TEST_EXPECT(WriteText(Root + TEXT("/Loops/loops.usda"), Text));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Loops/loops.usda")), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'/Self' has the prototype '/Self', which holds '/Self' itself")));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'/Group/Inside' has the prototype '/Group', which holds '/Group/Inside' itself")));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'/Group/Inside' has the prototype '/Nowhere', which isn't there")));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'/Pong' has the prototype '/Ping', which holds '/Ping' itself")) && HasWarning(Scene, TEXT("'/Ping' has the prototype '/Pong', which holds '/Pong' itself")));
+
+        // Each of the others still places the tile, the instance of the prototype left out going with it
+        int32 NumSelf   = 0;
+        int32 NumInside = 0;
+        for (const FImportInstancer& Instancer : Scene.Instancers)
+        {
+            const bool bSelf   = Instancer.Name == TEXT("Self");
+            const bool bInside = Instancer.Name == TEXT("Inside");
+            NumSelf   += bSelf ? 1 : 0;
+            NumInside += bInside ? 1 : 0;
+            if (bSelf || bInside)
+            {
+                TEST_EXPECT(Instancer.Prototypes.Size() == 1 && Instancer.ProtoIndices.Size() == 1 && Instancer.ProtoIndices[0] == 0 && IsNear(Instancer.Positions[0].X, bSelf ? 1.0f : 0.0f));
+                TEST_EXPECT(Scene.Nodes[Instancer.Prototypes[0]].Name == TEXT("Tile") && Scene.Nodes[Instancer.Prototypes[0]].Mesh >= 0);
+            }
+        }
+
+        TEST_EXPECT(NumSelf == 1 && NumInside == 1);
+    }
+
+    TEST_SECTION(TEXT("Instancers inside others' prototypes import as deep as an import can take, the rest left out with a warning"));
+    {
+        // Four deep
+        TEST_EXPECT(WriteText(Root + TEXT("/Chains/short.usda"), MakeInstancerLevels(4, 1, 1)));
+        FImportScene Short;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Chains/short.usda")), EMeshImportFlags::Default, Short, Error) && !HasWarning(Short, TEXT("too many others' prototypes")));
+        TEST_EXPECT(Short.Instancers.Size() == 4 && Short.Meshes.Size() == 1);
+
+        // The deepest an import goes: the last instancer's prototype as many prims deep as a stage may be, which its thread's stack has room for
+        TEST_EXPECT(WriteText(Root + TEXT("/Chains/deepest.usda"), MakeInstancerLevels(256, 1, 256)));
+        FImportScene Deepest;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Chains/deepest.usda")), EMeshImportFlags::Default, Deepest, Error) && !HasWarning(Deepest, TEXT("too many others' prototypes")));
+        TEST_EXPECT(Deepest.Instancers.Size() == 256 && Deepest.Meshes.Size() == 1 && Deepest.Nodes.Size() == 512);
+
+        // Too deep
+        TEST_EXPECT(WriteText(Root + TEXT("/Chains/deep.usda"), MakeInstancerLevels(600, 1, 1)));
+        FImportScene Deep;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Chains/deep.usda")), EMeshImportFlags::Default, Deep, Error) && HasWarning(Deep, TEXT("is an instancer in too many others' prototypes")));
+        TEST_EXPECT(Deep.Nodes.Size() == 257);
+    }
+
+    File::DeleteDirectoryTree(Root);
+    TEST_END();
+}
+
+bool USDInstancingLarge_Test()
+{
+    TEST_BEGIN();
+
+    const FString Root = File::MakeAbsolute(TEXT("USDInstancingLargeTests.Scratch"));
+    File::DeleteDirectoryTree(Root);
+
+    TEST_SECTION(TEXT("Of instancers two to a level, 2^40 of them in all, an import takes a million prims and leaves the rest out with a warning"));
+    {
+        FUSDImporter Importer;
+        FImportScene Many;
+        FString      Error;
+        TEST_EXPECT(WriteText(Root + TEXT("/many.usda"), MakeInstancerLevels(40, 2, 1)));
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/many.usda")), EMeshImportFlags::Default, Many, Error) && HasWarning(Many, TEXT("is an instancer in too many others' prototypes")));
+        TEST_EXPECT(Many.Nodes.Size() > 1000000 && Many.Nodes.Size() < 1100000 && Many.Meshes.Size() == 1);
+    }
+
+    File::DeleteDirectoryTree(Root);
+    TEST_END();
+}
+
+bool USDOddValues_Test()
+{
+    TEST_BEGIN();
+
+    TArray<FString> FrameWarnings;
+
+    const FString Root = File::MakeAbsolute(TEXT("USDOddValuesTests.Scratch"));
+    File::DeleteDirectoryTree(Root);
+
+    FUSDImporter Importer;
+
+    TEST_SECTION(TEXT("A transform op that turns about axes USD doesn't have is left out, those about X, Y and Z in any order read"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Turns/turns.usda"), FString(TEXT(R"(#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Odd"
+{
+    float3 xformOp:rotateABC = (90, 0, 0)
+    double3 xformOp:translate = (1, 2, 3)
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateABC"]
+}
+
+def Xform "Twice"
+{
+    float3 xformOp:rotateXXZ = (90, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:rotateXXZ"]
+}
+
+def Xform "Turned"
+{
+    float3 xformOp:rotateZXY = (0, 0, 90)
+    uniform token[] xformOpOrder = ["xformOp:rotateZXY"]
+}
+)"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Turns/turns.usda")), EMeshImportFlags::None, Scene, Error));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'/Odd' uses the transform op xformOp:rotateABC, which isn't a UsdGeom op")) && HasWarning(Scene, TEXT("'/Twice' uses the transform op xformOp:rotateXXZ")));
+        TEST_EXPECT(HasWorldTransform(Scene, TEXT("Odd"), { 1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f, 0.0f,  1.0f, 2.0f, 3.0f, 1.0f }));
+        TEST_EXPECT(HasWorldTransform(Scene, TEXT("Turned"), { 0.0f, 1.0f, 0.0f, 0.0f,  -1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f, 0.0f,  0.0f, 0.0f, 0.0f, 1.0f }));
+    }
+
+    TEST_SECTION(TEXT("A stage's numbers that aren't finite are read as unauthored ones"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Stage/stage.usda"), FString(TEXT(R"(#usda 1.0
+(
+    endTimeCode = inf
+    metersPerUnit = inf
+    startTimeCode = 1
+    timeCodesPerSecond = inf
+    framesPerSecond = 5
+    upAxis = "Y"
+)
+
+def Xform "Moved"
+{
+    double3 xformOp:translate.timeSamples = {
+        1: (100, 200, 300),
+        11: (300, 200, 300),
+    }
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+)"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Stage/stage.usda")), EMeshImportFlags::None, Scene, Error));
+        TEST_EXPECT(HasWorldTransform(Scene, TEXT("Moved"), { 1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f, 0.0f,  1.0f, 2.0f, 3.0f, 1.0f }));
+        TEST_EXPECT(Scene.Animations.Size() == 1 && IsNear(static_cast<float>(Scene.Animations[0].StartTime), 0.2f) && IsNear(static_cast<float>(Scene.Animations[0].EndTime), 2.2f));
+    }
+
+    TEST_SECTION(TEXT("What an instancer holds beside its prototypes is placed as anything else, a prim that starts over from the stage's space too"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Beside/beside.usda"), FString(TEXT(R"(#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def PointInstancer "Rocks"
+{
+    double3 xformOp:translate = (10, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+    point3f[] positions = [(0, 0, 0)]
+    int[] protoIndices = [0]
+    rel prototypes = </Rocks/Rock>
+
+    def Mesh "Rock"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Xform "Along"
+    {
+        double3 xformOp:translate = (1, 2, 3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "Apart"
+    {
+        double3 xformOp:translate = (1, 2, 3)
+        uniform token[] xformOpOrder = ["!resetXformStack!", "xformOp:translate"]
+    }
+}
+)"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Beside/beside.usda")), EMeshImportFlags::None, Scene, Error));
+        TEST_EXPECT(Scene.Instancers.Size() == 1);
+        TEST_EXPECT(HasWorldTransform(Scene, TEXT("Along"), { 1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f, 0.0f,  11.0f, 2.0f, 3.0f, 1.0f }));
+        TEST_EXPECT(HasWorldTransform(Scene, TEXT("Apart"), { 1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f, 0.0f,  1.0f, 2.0f, 3.0f, 1.0f }));
+    }
+
+    TEST_SECTION(TEXT("A mesh without faces at its first frame, or some other, is a cache with empty frames, placed as it is when it first has some"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Empty/empty.usda"), FString(TEXT(R"(#usda 1.0
+(
+    endTimeCode = 4
+    metersPerUnit = 1
+    startTimeCode = 1
+    timeCodesPerSecond = 2
+    upAxis = "Y"
+)
+
+def Mesh "Comes"
+{
+    int[] faceVertexCounts.timeSamples = {
+        1: [],
+        2: [3],
+        3: [],
+        4: [3, 3],
+    }
+    int[] faceVertexIndices.timeSamples = {
+        1: [],
+        2: [0, 1, 2],
+        3: [],
+        4: [0, 1, 2, 0, 2, 3],
+    }
+    point3f[] points.timeSamples = {
+        1: [],
+        2: [(0, 0, 0), (1, 0, 0), (0, 1, 0)],
+        3: [],
+        4: [(0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0)],
+    }
+    uniform token subdivisionScheme = "none"
+}
+
+def Mesh "Blocked"
+{
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points.timeSamples = {
+        1: None,
+        2: [(0, 0, 0), (3, 0, 0), (0, 3, 0)],
+        4: [(0, 0, 0), (4, 0, 0), (0, 4, 0)],
+    }
+    uniform token subdivisionScheme = "none"
+}
+
+def Mesh "Lines"
+{
+    int[] faceVertexCounts = [2, 2]
+    int[] faceVertexIndices = [0, 1, 1, 2]
+    point3f[] points.timeSamples = {
+        1: [(0, 0, 0), (1, 0, 0), (0, 1, 0)],
+        2: [(0, 0, 0), (2, 0, 0), (0, 2, 0)],
+    }
+    uniform token subdivisionScheme = "none"
+}
+)"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Empty/empty.usda")), EMeshImportFlags::Default, Scene, Error) && Scene.GeometryCaches.Size() == 2);
+        TEST_EXPECT(HasWarning(Scene, TEXT("'/Lines' has no faces with three or more corners")) && !HasWarning(Scene, TEXT("'/Comes'")) && !HasWarning(Scene, TEXT("'/Blocked'")));
+
+        const CHAR_T* const Names[]        = { TEXT("Comes"), TEXT("Blocked") };
+        const int32         NumPoints[][4] = { { 0, 3, 0, 4 }, { 0, 3, 3, 3 } };
+        const float         Widths[]       = { 1.0f, 3.0f };
+        for (int32 Index = 0; Index < 2; ++Index)
+        {
+            const int32 Node = FindNode(Scene, Names[Index]);
+            TEST_EXPECT(Node >= 0 && Scene.Nodes[Node].Mesh >= 0 && Scene.Nodes[Node].GeometryCache >= 0);
+            if (Node < 0 || Scene.Nodes[Node].Mesh < 0 || Scene.Nodes[Node].GeometryCache < 0)
+            {
+                continue;
+            }
+
+            const FMeshData& Placed = Scene.Meshes[Scene.Nodes[Node].Mesh];
+            float            Width  = 0.0f;
+            for (const FSourceVertex& Vertex : Placed.Vertices)
+            {
+                Width = Math::Max(Width, Vertex.Position.X);
+            }
+
+            TEST_EXPECT(Placed.Indices.Size() == 3 && IsNear(Width, Widths[Index]));
+
+            const FImportGeometryCache& Cache = Scene.GeometryCaches[Scene.Nodes[Node].GeometryCache];
+            TEST_EXPECT(Cache.Name == Names[Index] && Cache.Desc.NumFrames == 4 && !Cache.Desc.bConstantTopology);
+            for (int32 FrameIndex = 0; FrameIndex < 4; ++FrameIndex)
+            {
+                FGeometryCacheSourceFrame Frame;
+                TEST_EXPECT(Cache.Source->ReadFrame(FrameIndex, Frame, FrameWarnings, Error) && Frame.Positions.Size() == NumPoints[Index][FrameIndex] * 3 && IsNear(static_cast<float>(Frame.Time), 0.5f * (FrameIndex + 1)));
+                TEST_EXPECT(Frame.FaceIndices.Size() == Math::Max(NumPoints[Index][FrameIndex] - 2, 0) * 3);
+            }
+        }
+
+        TEST_EXPECT(FrameWarnings.IsEmpty());
+
+        // Written as an asset, the empty frames read back empty between the others
+        const FString Content = Root + TEXT("/EmptyGame/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        TSharedPtr<FModelAssetFactory>   ModelFactory   = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(ModelFactory);
+        TEST_EXPECT(AssetImporter.ImportFile(Root + TEXT("/Empty/empty.usda"), TEXT("/Project/Empty")).Error == EAssetImportError::None);
+
+        FGeometryCacheReader Reader;
+        TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Empty/GeometryCaches/Comes.dxrasset"), Error) && Reader.GetNumFrames() == 4);
+        for (int32 FrameIndex = 0; Reader.GetNumFrames() == 4 && FrameIndex < 4; ++FrameIndex)
+        {
+            FGeometryCacheFrame Frame;
+            TEST_EXPECT(Reader.ReadFrame(FrameIndex, Frame, Error) && Frame.Indices.Size() == Math::Max(NumPoints[0][FrameIndex] - 2, 0) * 3);
+        }
+    }
+
+    TEST_SECTION(TEXT("Textures read upside down: a normal map whose green points down, an inverted roughness and opacity, and an emissive map beside the base colour that gives its light itself"));
+    {
+        for (const CHAR_T* Name : { TEXT("Wood_BaseColor.png"), TEXT("Wood_Emissive.png"), TEXT("Normal.png"), TEXT("Gloss.png"), TEXT("Clear.png") })
+        {
+            TEST_EXPECT(WritePng(Root + TEXT("/Maps/Textures/") + Name));
+        }
+
+        const auto MakeTexture = [](const CHAR_T* Name, const CHAR_T* File, const CHAR_T* Scale, const CHAR_T* Bias)
+        {
+            return FString::Printf(TEXT("    def Shader \"%s\"\n    {\n        uniform token info:id = \"UsdUVTexture\"\n        asset inputs:file = @./Textures/%s@\n        float4 inputs:scale = (%s)\n        float4 inputs:bias = (%s)\n        float outputs:r\n        float outputs:g\n        float3 outputs:rgb\n    }\n\n"),
+                                   Name, File, Scale, Bias);
+        };
+
+        const auto MakeMaterial = [](const CHAR_T* Name, const FString& Inputs, const FString& Textures)
+        {
+            return FString::Printf(TEXT("def Mesh \"%sMesh\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n    int[] faceVertexCounts = [3]\n    int[] faceVertexIndices = [0, 1, 2]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n    rel material:binding = </%s>\n}\n\n"), Name, Name) +
+                   FString::Printf(TEXT("def Material \"%s\"\n{\n    token outputs:surface.connect = </%s/Surface.outputs:surface>\n\n    def Shader \"Surface\"\n    {\n        uniform token info:id = \"UsdPreviewSurface\"\n"), Name, Name) + Inputs +
+                   TEXT("        token outputs:surface\n    }\n\n") + Textures + TEXT("}\n\n");
+        };
+
+        FString Text = TEXT("#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n\n");
+        Text += MakeMaterial(TEXT("Down"), TEXT("        normal3f inputs:normal.connect = </Down/N.outputs:rgb>\n        float inputs:roughness.connect = </Down/G.outputs:g>\n        float inputs:opacity.connect = </Down/C.outputs:r>\n"),
+                             MakeTexture(TEXT("N"), TEXT("Normal.png"), TEXT("2, -2, 2, 1"), TEXT("-1, 1, -1, 0")) + MakeTexture(TEXT("G"), TEXT("Gloss.png"), TEXT("1, -1, 1, 1"), TEXT("0, 1, 0, 0")) +
+                             MakeTexture(TEXT("C"), TEXT("Clear.png"), TEXT("-1, 1, 1, 1"), TEXT("1, 0, 0, 0")));
+        Text += MakeMaterial(TEXT("Odd"), TEXT("        normal3f inputs:normal.connect = </Odd/N.outputs:rgb>\n        float inputs:roughness.connect = </Odd/G.outputs:g>\n"),
+                             MakeTexture(TEXT("N"), TEXT("Normal.png"), TEXT("1, 1, 1, 1"), TEXT("0, 0, 0, 0")) + MakeTexture(TEXT("G"), TEXT("Gloss.png"), TEXT("1, -0.5, 1, 1"), TEXT("0, 1, 0, 0")));
+        Text += MakeMaterial(TEXT("Lit"), TEXT("        color3f inputs:diffuseColor.connect = </Lit/D.outputs:rgb>\n"), MakeTexture(TEXT("D"), TEXT("Wood_BaseColor.png"), TEXT("1, 1, 1, 1"), TEXT("0, 0, 0, 0")));
+        Text += MakeMaterial(TEXT("Tinted"), TEXT("        color3f inputs:diffuseColor.connect = </Tinted/D.outputs:rgb>\n        color3f inputs:emissiveColor = (0, 0.5, 0)\n"),
+                             MakeTexture(TEXT("D"), TEXT("Wood_BaseColor.png"), TEXT("1, 1, 1, 1"), TEXT("0, 0, 0, 0")));
+        TEST_EXPECT(WriteText(Root + TEXT("/Maps/maps.usda"), Text));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Maps/maps.usda")), EMeshImportFlags::Default, Scene, Error));
+        const int32 Down   = FindMaterial(Scene, TEXT("Down"));
+        const int32 Odd    = FindMaterial(Scene, TEXT("Odd"));
+        const int32 Lit    = FindMaterial(Scene, TEXT("Lit"));
+        const int32 Tinted = FindMaterial(Scene, TEXT("Tinted"));
+        TEST_EXPECT(Down >= 0 && Odd >= 0 && Lit >= 0 && Tinted >= 0);
+        if (Down >= 0 && Odd >= 0 && Lit >= 0 && Tinted >= 0)
+        {
+            const FImportMaterial& Turned = Scene.Materials[Down];
+            TEST_EXPECT(Turned.Textures[EMaterialTexture::Normal] >= 0 && !IsEnumFlagSet(Turned.MaterialFlags, EMaterialFlags::NormalMapPositiveY) && !HasWarning(Scene, TEXT("'Down'")));
+            TEST_EXPECT(Turned.Routes[EMaterialScalar::Roughness].Channel == ETextureChannel::G && Turned.Routes[EMaterialScalar::Roughness].bInvert && IsNear(Turned.Roughness, 1.0f));
+            TEST_EXPECT(Turned.Routes[EMaterialScalar::Opacity].Texture == EMaterialTexture::AlphaMask && Turned.Routes[EMaterialScalar::Opacity].bInvert && IsNear(Turned.Opacity, 1.0f) && Turned.bAlphaBlend);
+
+            // A normal map read as it's written, and a gloss that leaves half its roughness behind, can't be kept
+            const FImportMaterial& Unusual = Scene.Materials[Odd];
+            TEST_EXPECT(IsEnumFlagSet(Unusual.MaterialFlags, EMaterialFlags::NormalMapPositiveY) && HasWarning(Scene, TEXT("'Odd' scales and biases its normal map unusually")));
+            TEST_EXPECT(Unusual.Routes[EMaterialScalar::Roughness].bInvert && IsNear(Unusual.Roughness, 0.5f) && HasWarning(Scene, TEXT("'Odd' biases its roughness texture")));
+
+            TEST_EXPECT(Scene.Materials[Lit].Textures[EMaterialTexture::Emissive] >= 0 && Scene.Materials[Lit].EmissiveColor == FVector3(1.0f, 1.0f, 1.0f));
+            TEST_EXPECT(Scene.Materials[Tinted].Textures[EMaterialTexture::Emissive] >= 0 && Scene.Materials[Tinted].EmissiveColor == FVector3(0.0f, 0.5f, 0.0f));
+        }
+    }
+
+    TEST_SECTION(TEXT("Texture coordinates of three numbers read by their first two, on a mesh, a subdivision surface and a patch, and those of one left out with a warning"));
+    {
+        const auto MakeSurfaces = [](const CHAR_T* Type, const CHAR_T* Values)
+        {
+            FString Text = TEXT("#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n\n");
+            for (const CHAR_T* Scheme : { TEXT("none"), TEXT("catmullClark") })
+            {
+                Text += FString::Printf(TEXT("def Mesh \"Mesh_%s\"\n{\n    int[] faceVertexCounts = [4]\n    int[] faceVertexIndices = [0, 1, 2, 3]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]\n    %s[] primvars:st = [%s] (\n        interpolation = \"faceVarying\"\n    )\n    uniform token subdivisionScheme = \"%s\"\n}\n\n"),
+                                        Scheme, Type, Values, Scheme);
+            }
+
+            return Text + FString::Printf(TEXT("def NurbsPatch \"Patch\"\n{\n    int uVertexCount = 2\n    int vVertexCount = 2\n    int uOrder = 2\n    int vOrder = 2\n    double[] uKnots = [0, 0, 1, 1]\n    double[] vKnots = [0, 0, 1, 1]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)]\n    %s[] primvars:st = [%s] (\n        interpolation = \"vertex\"\n    )\n}\n"), Type, Values);
+        };
+
+        TEST_EXPECT(WriteText(Root + TEXT("/Coordinates/two.usda"), MakeSurfaces(TEXT("texCoord2f"), TEXT("(0, 0), (0.5, 0.125), (0.75, 1), (0.25, 0.875)"))));
+        TEST_EXPECT(WriteText(Root + TEXT("/Coordinates/three.usda"), MakeSurfaces(TEXT("texCoord3f"), TEXT("(0, 0, 9), (0.5, 0.125, 8), (0.75, 1, 7), (0.25, 0.875, 6)"))));
+        TEST_EXPECT(WriteText(Root + TEXT("/Coordinates/one.usda"), MakeSurfaces(TEXT("float"), TEXT("0, 0.5, 0.75, 0.25"))));
+
+        FImportScene Two;
+        FImportScene Three;
+        FImportScene One;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Coordinates/two.usda")), EMeshImportFlags::Default, Two, Error) && Two.Meshes.Size() == 3);
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Coordinates/three.usda")), EMeshImportFlags::Default, Three, Error) && Three.Meshes.Size() == 3);
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Coordinates/one.usda")), EMeshImportFlags::Default, One, Error) && One.Meshes.Size() == 3);
+        for (int32 Mesh = 0; Two.Meshes.Size() == 3 && Three.Meshes.Size() == 3 && Mesh < 3; ++Mesh)
+        {
+            const TArray<FSourceVertex>& Expect = Two.Meshes[Mesh].Vertices;
+            const TArray<FSourceVertex>& Read   = Three.Meshes[Mesh].Vertices;
+            bool  bSame  = Expect.Size() == Read.Size() && Expect.Size() >= 4;
+            float Widest = 0.0f;
+            for (int32 Vertex = 0; bSame && Vertex < Expect.Size(); ++Vertex)
+            {
+                bSame  = Expect[Vertex].Position == Read[Vertex].Position && Expect[Vertex].TexCoord == Read[Vertex].TexCoord;
+                Widest = Math::Max(Widest, Expect[Vertex].TexCoord.X);
+            }
+
+            TEST_EXPECT(bSame && Widest > 0.5f && Widest <= 1.0f);
+        }
+
+        TEST_EXPECT(HasWarning(One, TEXT("'/Mesh_none' has 1 numbers for each of its texture coordinates 'st'")) && HasWarning(One, TEXT("'/Mesh_catmullClark' has 1 numbers")) && HasWarning(One, TEXT("'/Patch' has 1 numbers")));
+        TEST_EXPECT(!HasWarning(Two, TEXT("texture coordinates")) && !HasWarning(Three, TEXT("texture coordinates")));
+    }
+
+    TEST_SECTION(TEXT("A surface whose crease lengths are negative, or add up past what a number holds, is refined without its creases and says so"));
+    {
+        const auto MakeCreased = [](const CHAR_T* Creases)
+        {
+            return FString(TEXT("#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n\ndef Mesh \"Cage\"\n{\n    int[] faceVertexCounts = [4, 4]\n    int[] faceVertexIndices = [0, 1, 4, 3, 1, 2, 5, 4]\n    point3f[] points = [(0, 0, 0), (1, 0, 1), (2, 0, 0), (0, 1, 0), (1, 1, 1), (2, 1, 0)]\n")) + Creases + TEXT("}\n");
+        };
+
+        const CHAR_T* const Creases[] =
+        {
+            TEXT(""),
+            TEXT("    int[] creaseIndices = [1, 4]\n    int[] creaseLengths = [2]\n    float[] creaseSharpnesses = [10]\n"),
+            TEXT("    int[] creaseIndices = [1, 4]\n    int[] creaseLengths = [-5, 7]\n    float[] creaseSharpnesses = [10, 10]\n"),
+            TEXT("    int[] creaseIndices = [1, 4]\n    int[] creaseLengths = [2147483647, 2147483647, 4]\n    float[] creaseSharpnesses = [10, 10, 10]\n"),
+            TEXT("    int[] creaseIndices = [1, 4]\n    int[] creaseLengths = [1, 1]\n    float[] creaseSharpnesses = [10, 10]\n"),
+        };
+
+        FImportScene Scenes[5];
+        FString      Error;
+        for (int32 Index = 0; Index < 5; ++Index)
+        {
+            const FString Filename = Root + FString::Printf(TEXT("/Creased/creased_%d.usda"), Index);
+            TEST_EXPECT(WriteText(Filename, MakeCreased(Creases[Index])) && Importer.ImportFromFile(FStringView(Filename), EMeshImportFlags::Default, Scenes[Index], Error) && Scenes[Index].Meshes.Size() == 1);
+            TEST_EXPECT(HasWarning(Scenes[Index], TEXT("has creases whose lengths don't add up to their 2 vertices, or of fewer than two")) == (Index >= 2));
+        }
+
+        const auto HasSamePoints = [&Scenes](int32 First, int32 Second)
+        {
+            const TArray<FSourceVertex>& Expect = Scenes[First].Meshes[0].Vertices;
+            const TArray<FSourceVertex>& Read   = Scenes[Second].Meshes[0].Vertices;
+            bool bSame = Expect.Size() == Read.Size() && Expect.Size() > 6;
+            for (int32 Vertex = 0; bSame && Vertex < Expect.Size(); ++Vertex)
+            {
+                bSame = Expect[Vertex].Position == Read[Vertex].Position;
+            }
+
+            return bSame;
+        };
+
+        TEST_EXPECT(Scenes[0].Meshes.Size() == 1 && Scenes[1].Meshes.Size() == 1 && !HasSamePoints(0, 1));
+        for (int32 Index = 2; Index < 5; ++Index)
+        {
+            TEST_EXPECT(Scenes[Index].Meshes.Size() == 1 && Scenes[0].Meshes.Size() == 1 && HasSamePoints(0, Index));
+        }
+    }
+
+    TEST_SECTION(TEXT("Numbers that aren't any, or can't be: a stage's units, rate and times, a light's temperature and intensity and a camera's lens each read as unauthored"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Numbers/numbers.usda"), FString(TEXT(R"(#usda 1.0
+(
+    endTimeCode = inf
+    metersPerUnit = nan
+    startTimeCode = -inf
+    timeCodesPerSecond = inf
+    upAxis = "Y"
+)
+
+def Xform "Placed"
+{
+    double3 xformOp:translate = (100, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def SphereLight "Hot"
+{
+    float inputs:colorTemperature = nan
+    bool inputs:enableColorTemperature = 1
+    float inputs:intensity = inf
+}
+
+def SphereLight "Plain"
+{
+    bool inputs:enableColorTemperature = 1
+}
+
+def Camera "Broken"
+{
+    float2 clippingRange = (nan, inf)
+    float focalLength = 0
+    float horizontalAperture = -3
+    float verticalAperture = nan
+}
+
+def Camera "Unauthored"
+{
+}
+)"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Numbers/numbers.usda")), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(HasWorldTransform(Scene, TEXT("Placed"), { 1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f, 0.0f,  1.0f, 0.0f, 0.0f, 1.0f }));
+
+        const int32 Hot   = FindLightNode(Scene, TEXT("Hot"));
+        const int32 Plain = FindLightNode(Scene, TEXT("Plain"));
+        TEST_EXPECT(Hot >= 0 && Plain >= 0);
+        if (Hot >= 0 && Plain >= 0)
+        {
+            const FImportLight& Read   = Scene.Lights[Scene.Nodes[Hot].Light];
+            const FImportLight& Expect = Scene.Lights[Scene.Nodes[Plain].Light];
+            TEST_EXPECT(Read.Color == Expect.Color && Read.Intensity == Expect.Intensity && std::isfinite(Read.Intensity) && Read.Intensity > 0.0f && std::isfinite(Read.Color.X));
+        }
+
+        TEST_EXPECT(Scene.Cameras.Size() == 2);
+        if (Scene.Cameras.Size() == 2)
+        {
+            const FImportCamera& Read   = Scene.Cameras[0];
+            const FImportCamera& Expect = Scene.Cameras[1];
+            TEST_EXPECT(Read.VerticalFov == Expect.VerticalFov && Read.AspectRatio == Expect.AspectRatio && Read.NearPlane == Expect.NearPlane && Read.FarPlane == Expect.FarPlane);
+            TEST_EXPECT(IsNear(Expect.VerticalFov, 2.0f * std::atan(15.2908f / 100.0f)) && IsNear(Expect.NearPlane, 0.01f));
+        }
+
+        TEST_EXPECT(HasWarning(Scene, TEXT("'/Broken' gives 0 as its focalLength, which can't be, so it's read as 50")) && HasWarning(Scene, TEXT("'/Broken' gives -3 as its horizontalAperture")));
+        TEST_EXPECT(HasWarning(Scene, TEXT("as its verticalAperture")) && !HasWarning(Scene, TEXT("'/Unauthored'")));
+    }
+
+    TEST_SECTION(TEXT("What changes over time but is read at the first frame is said, for an instancer, a camera and lights, and an instancer that moves is part of the animation"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Changing/changing.usda"), FString(TEXT(R"(#usda 1.0
+(
+    endTimeCode = 2
+    metersPerUnit = 1
+    startTimeCode = 1
+    upAxis = "Y"
+)
+
+def PointInstancer "Swarm"
+{
+    rel prototypes = </Swarm/Tile>
+    int[] protoIndices = [0]
+    point3f[] positions.timeSamples = {
+        1: [(1, 0, 0)],
+        2: [(2, 0, 0)],
+    }
+    double3 xformOp:translate.timeSamples = {
+        1: (0, 0, 0),
+        2: (0, 1, 0),
+    }
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+    def Mesh "Tile"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+def Camera "Zoom"
+{
+    float focalLength.timeSamples = {
+        1: 50,
+        2: 100,
+    }
+    float horizontalAperture.timeSamples = {
+        1: 20,
+        2: 20,
+    }
+}
+
+def SphereLight "Flicker"
+{
+    color3f inputs:color.timeSamples = {
+        1: (1, 1, 1),
+        2: (1, 0, 0),
+    }
+    float inputs:intensity.timeSamples = {
+        1: 1,
+        2: 2,
+    }
+}
+
+def SphereLight "Still"
+{
+    float inputs:intensity = 3
+}
+)"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Changing/changing.usda")), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'/Swarm' changes over time in its positions, which the import reads at the first frame")) && Scene.Instancers.Size() == 1 && IsNear(Scene.Instancers[0].Positions[0].X, 1.0f));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'/Zoom' changes over time in its focalLength, which")) && !HasWarning(Scene, TEXT("horizontalAperture")));
+        TEST_EXPECT(HasWarning(Scene, TEXT("'/Flicker' changes over time in its")) && HasWarning(Scene, TEXT("intensity")) && !HasWarning(Scene, TEXT("'/Still'")));
+        TEST_EXPECT(Scene.Animations.Size() == 1 && Scene.Animations[0].AnimatedNodes.Size() == 1 && Scene.Animations[0].AnimatedNodes[0] == TEXT("Swarm"));
+
+        // Without the animations, there's nothing to say of them
+        FImportScene Still;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Changing/changing.usda")), EMeshImportFlags::Default | EMeshImportFlags::ExcludeAnimations, Still, Error));
+        TEST_EXPECT(Still.Animations.IsEmpty() && !HasWarning(Still, TEXT("changes over time")));
+    }
+
+    TEST_SECTION(TEXT("A constant primvar is inherited past prims that block it or give it no value, up to one that isn't constant"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Inherited/inherited.usda"), FString(TEXT(R"(#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Red"
+{
+    color3f[] primvars:displayColor = [(1, 0, 0)]
+
+    def Mesh "Below"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+
+    def Xform "Blocks"
+    {
+        color3f[] primvars:displayColor = None
+
+        def Mesh "PastBlock"
+        {
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(0, 0, 0), (2, 0, 0), (0, 1, 0)]
+        }
+    }
+
+    def Xform "Varies"
+    {
+        color3f[] primvars:displayColor = [(0, 1, 0)] (
+            interpolation = "vertex"
+        )
+
+        def Mesh "PastVarying"
+        {
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(0, 0, 0), (3, 0, 0), (0, 1, 0)]
+        }
+    }
+}
+)"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Inherited/inherited.usda")), EMeshImportFlags::Default, Scene, Error) && Scene.Meshes.Size() == 3);
+        const CHAR_T* const Names[]    = { TEXT("Below"), TEXT("PastBlock"), TEXT("PastVarying") };
+        const bool          bColored[] = { true, true, false };
+        for (int32 Index = 0; Index < 3; ++Index)
+        {
+            const int32 Node = FindNode(Scene, Names[Index]);
+            TEST_EXPECT(Node >= 0 && Scene.Nodes[Node].Mesh >= 0);
+            if (Node >= 0 && Scene.Nodes[Node].Mesh >= 0)
+            {
+                const FMeshData& Mesh = Scene.Meshes[Scene.Nodes[Node].Mesh];
+                TEST_EXPECT(Mesh.HasVertexColors() == bColored[Index] && (!bColored[Index] || Mesh.Vertices[0].Color == FSourceVertex::MakeColor(1.0f, 0.0f, 0.0f, 1.0f)));
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("UDIM tiles are found whatever the case of their names, and by number where the pattern names a folder for each"));
+    {
+        TEST_EXPECT(WritePng(Root + TEXT("/Folders/Textures/Paint.1001.PNG")) && WritePng(Root + TEXT("/Folders/Textures/paint.1003.png")) && WritePng(Root + TEXT("/Folders/Textures/paint.10x4.png")));
+        TEST_EXPECT(WritePng(Root + TEXT("/Folders/Textures/1001/paint.png")) && WritePng(Root + TEXT("/Folders/Textures/1012/paint.png")));
+
+        const auto MakePainted = [](const CHAR_T* Path)
+        {
+            return FString(TEXT("#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n\ndef Mesh \"Panel\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n    int[] faceVertexCounts = [3]\n    int[] faceVertexIndices = [0, 1, 2]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n    rel material:binding = </Paint>\n}\n\n")) +
+                   TEXT("def Material \"Paint\"\n{\n    token outputs:surface.connect = </Paint/Surface.outputs:surface>\n\n    def Shader \"Surface\"\n    {\n        uniform token info:id = \"UsdPreviewSurface\"\n        color3f inputs:diffuseColor.connect = </Paint/Color.outputs:rgb>\n        token outputs:surface\n    }\n\n") +
+                   FString::Printf(TEXT("    def Shader \"Color\"\n    {\n        uniform token info:id = \"UsdUVTexture\"\n        asset inputs:file = @%s@\n        float3 outputs:rgb\n    }\n}\n"), Path);
+        };
+
+        TEST_EXPECT(WriteText(Root + TEXT("/Folders/cased.usda"), MakePainted(TEXT("./Textures/paint.<UDIM>.png"))) && WriteText(Root + TEXT("/Folders/numbered.usda"), MakePainted(TEXT("./Textures/<UDIM>/paint.png"))));
+
+        FImportScene Cased;
+        FImportScene Numbered;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Folders/cased.usda")), EMeshImportFlags::Default, Cased, Error) && Cased.Materials.Size() == 1);
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Folders/numbered.usda")), EMeshImportFlags::Default, Numbered, Error) && Numbered.Materials.Size() == 1);
+        if (Cased.Materials.Size() == 1 && Numbered.Materials.Size() == 1)
+        {
+            const TArray<FImportUDIMTile>& Named  = Cased.Materials[0].UDIMTiles;
+            const TArray<FImportUDIMTile>& Folder = Numbered.Materials[0].UDIMTiles;
+            TEST_EXPECT(Named.Size() == 2 && Named[0].Tile == 1001 && Named[1].Tile == 1003 && FPlatformFile::IsFile(*Cased.Textures[Named[0].Texture].SourcePath));
+            TEST_EXPECT(Folder.Size() == 2 && Folder[0].Tile == 1001 && Folder[1].Tile == 1012 && Numbered.Textures[Folder[1].Texture].SourcePath.EndsWith(TEXT("/1012/paint.png")));
+        }
+    }
+
+    TEST_SECTION(TEXT("A dome light's panorama inside a package goes to the environment factory as its bytes, and one missing from its package is said"));
+    {
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(GetUSDFixtures() + TEXT("dome_package.usdz")), EMeshImportFlags::Default, Scene, Error) && Scene.Environments.Size() == 1);
+        if (Scene.Environments.Size() == 1)
+        {
+            const FImportEnvironment& Sky = Scene.Environments[0];
+            TEST_EXPECT(Sky.Name == TEXT("Sky") && IsNear(Sky.Intensity, 2.0f) && Sky.SourcePath.EndsWith(TEXT(".hdr")) && Sky.EmbeddedData.Size() == 173 && Sky.EmbeddedData[0] == '#');
+        }
+
+        const FString Content = Root + TEXT("/DomeGame/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+
+        TSharedPtr<FTextureAssetFactory>         TextureFactory     = MakeSharedPtr<FTextureAssetFactory>();
+        TSharedPtr<FModelAssetFactory>           ModelFactory       = MakeSharedPtr<FModelAssetFactory>(TextureFactory);
+        TSharedPtr<FRecordingEnvironmentFactory> EnvironmentFactory = MakeSharedPtr<FRecordingEnvironmentFactory>();
+        ModelFactory->SetEnvironmentFactory(EnvironmentFactory);
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(ModelFactory);
+        TEST_EXPECT(AssetImporter.ImportFile(GetUSDFixtures() + TEXT("dome_package.usdz"), TEXT("/Project/Dome")).Error == EAssetImportError::None);
+        TEST_EXPECT(EnvironmentFactory->SourceSizes.Size() == 1 && EnvironmentFactory->SourceSizes[0] == 173 && EnvironmentFactory->SourcePaths[0].EndsWith(TEXT(".hdr")));
+
+        FImportScene Missing;
+        Importer.ImportFromFile(FStringView(GetUSDFixtures() + TEXT("dome_package_missing.usdz")), EMeshImportFlags::Default, Missing, Error);
+        TEST_EXPECT(Missing.Environments.IsEmpty() && HasWarning(Missing, TEXT("'Sky' shows '")) && HasWarning(Missing, TEXT("[skies/sky.hdr]', which isn't in its package")));
     }
 
     File::DeleteDirectoryTree(Root);

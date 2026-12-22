@@ -1,4 +1,3 @@
-#include "Core/Containers/StringConversion.h"
 #include "Core/Filesystem/File.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
@@ -8,34 +7,30 @@
 #include "AssetCore/ModelImporters/GLTFImporter.h"
 #include "FormatGLTF/GLTF.h"
 
-
-// The extensions a file may require: the ones the importer reads, and ones that change nothing it imports
-static constexpr const ANSICHAR* SupportedRequiredExtensions[] =
+struct FImportedExtension
 {
-    "KHR_mesh_quantization",
-    "KHR_texture_transform",
-    "KHR_lights_punctual",
-    "KHR_materials_pbrSpecularGlossiness",
-    "KHR_materials_emissive_strength",
-    "KHR_materials_unlit",
-    "KHR_materials_transmission",
-    "KHR_materials_ior",
-    "EXT_meshopt_compression",
-    "KHR_meshopt_compression",
+    const CHAR_T* Name;
+    bool          bMayBeRequired;
 };
 
-static constexpr const ANSICHAR* CompressedGeometryExtensions[] =
+// The extensions whose content the import applies, or warns of on its own; the others a file uses are named in one warning. A file that
+// requires an image format's has no other image for the texture
+static constexpr FImportedExtension ImportedExtensions[] =
 {
-    "KHR_draco_mesh_compression",
-};
-
-// The extensions whose content the import applies, or warns of on its own; the others a file uses are named in one warning
-static const CHAR_T* const ImportedExtensions[] =
-{
-    TEXT("KHR_mesh_quantization"), TEXT("KHR_texture_transform"), TEXT("KHR_lights_punctual"), TEXT("KHR_materials_pbrSpecularGlossiness"),
-    TEXT("KHR_materials_emissive_strength"), TEXT("KHR_materials_unlit"), TEXT("KHR_materials_transmission"), TEXT("KHR_materials_ior"),
-    TEXT("KHR_materials_volume"), TEXT("EXT_meshopt_compression"), TEXT("KHR_meshopt_compression"), TEXT("EXT_mesh_gpu_instancing"),
-    TEXT("KHR_texture_basisu"), TEXT("EXT_texture_webp"),
+    { TEXT("KHR_mesh_quantization"),               true  },
+    { TEXT("KHR_texture_transform"),               true  },
+    { TEXT("KHR_lights_punctual"),                 true  },
+    { TEXT("KHR_materials_pbrSpecularGlossiness"), true  },
+    { TEXT("KHR_materials_emissive_strength"),     true  },
+    { TEXT("KHR_materials_unlit"),                 true  },
+    { TEXT("KHR_materials_transmission"),          true  },
+    { TEXT("KHR_materials_ior"),                   true  },
+    { TEXT("KHR_materials_volume"),                true  },
+    { TEXT("EXT_meshopt_compression"),             true  },
+    { TEXT("KHR_meshopt_compression"),             true  },
+    { TEXT("EXT_mesh_gpu_instancing"),             true  },
+    { TEXT("KHR_texture_basisu"),                  false },
+    { TEXT("EXT_texture_webp"),                    false },
 };
 
 // GL's magnification filter that picks the nearest texel
@@ -51,6 +46,25 @@ static constexpr int32 NumMaterialTextureViews = 6;
 // A mesh converted to nothing, being of points or lines alone, where -1 is a mesh not yet converted
 static constexpr int32 LeftOutMesh = -2;
 
+// The most a dielectric reflects head on, about what the engine's surfaces do when they aren't metal
+static constexpr float LargestDielectricSpecular = 0.05f;
+
+// The values of one accessor, read for a primitive's attribute
+struct FAttributeValues
+{
+    int32         Accessor = -1;
+    TArray<float> Values;
+};
+
+struct FPrimitiveValues
+{
+    FAttributeValues Positions;
+    FAttributeValues Normals;
+    FAttributeValues Tangents;
+    FAttributeValues TexCoords;
+    FAttributeValues Colors;
+};
+
 // The texture coordinates a material's textures read: one set and transform for all of them, as the engine has one set of coordinates
 struct FMaterialCoordinates
 {
@@ -61,45 +75,33 @@ struct FMaterialCoordinates
     float Scale[2]     = { 1.0f, 1.0f };
 };
 
-// Room for Count more elements, grown at least by half so a mesh of many primitives doesn't reallocate for each
+// Room for Count more elements, no more than INT32_MAX in all, grown at least by half so a mesh of many primitives doesn't reallocate for each
 template<typename ElementType>
 static void ReserveMore(TArray<ElementType>& Array, int32 Count)
 {
-    if (Array.Size() + Count > Array.Capacity())
+    if (Count > Array.Capacity() - Array.Size())
     {
-        Array.Reserve(Math::Max(Array.Size() + Count, Array.Capacity() + Array.Capacity() / 2));
+        const int64 Grown = static_cast<int64>(Array.Capacity()) + Array.Capacity() / 2;
+        Array.Reserve(static_cast<int32>(Math::Max(static_cast<int64>(Array.Size()) + Count, Math::Min<int64>(Grown, INT32_MAX))));
     }
 }
 
-static bool IsListed(const FString& Name, const ANSICHAR* const* Names, int32 NumNames)
+static const FImportedExtension* FindImportedExtension(const FString& Name)
 {
-    for (int32 Index = 0; Index < NumNames; ++Index)
+    for (const FImportedExtension& Extension : ImportedExtensions)
     {
-        if (Name == StringCast<CHAR_T>(Names[Index]).ToString())
+        if (Name == Extension.Name)
         {
-            return true;
+            return &Extension;
         }
     }
 
-    return false;
+    return nullptr;
 }
 
 static FString ToString(const FString& Text, const FString& Fallback)
 {
     return Text.IsEmpty() ? Fallback : Text;
-}
-
-static void AddWarningOnce(TArray<FString>& Warnings, const FString& Warning)
-{
-    if (!Warnings.Contains(Warning))
-    {
-        Warnings.Add(Warning);
-    }
-}
-
-static void AddWarningOnce(FImportScene& Scene, const FString& Warning)
-{
-    AddWarningOnce(Scene.Warnings, Warning);
 }
 
 // A MIME type, or the start of a data URI's, names the image's format, which the texture factory reads from the bytes either way
@@ -139,6 +141,74 @@ static bool HasSameCoordinates(const FGLTFTextureInfo& First, const FGLTFTexture
     const FMaterialCoordinates B = GetCoordinates(Second);
     return A.Set == B.Set && A.bTransformed == B.bTransformed && A.Offset[0] == B.Offset[0] && A.Offset[1] == B.Offset[1] && A.Rotation == B.Rotation &&
         A.Scale[0] == B.Scale[0] && A.Scale[1] == B.Scale[1];
+}
+
+static EMaterialTextureWrap ToWrap(int32 Mode)
+{
+    return Mode == ClampToEdge ? EMaterialTextureWrap::Clamp : Mode == MirroredRepeat ? EMaterialTextureWrap::Mirror : EMaterialTextureWrap::Repeat;
+}
+
+// A node's transform from its parent, its matrix or its translation, rotation and scale composed, column by column as glTF has them
+static void GetLocalMatrix(const FGLTFNode& Node, float (&OutMatrix)[16])
+{
+    if (Node.bHasMatrix)
+    {
+        Memory::Memcpy(OutMatrix, Node.Matrix, sizeof(OutMatrix));
+        return;
+    }
+
+    const float X = Node.Rotation[0];
+    const float Y = Node.Rotation[1];
+    const float Z = Node.Rotation[2];
+    const float W = Node.Rotation[3];
+    OutMatrix[0]  = (1 - 2 * Y * Y - 2 * Z * Z) * Node.Scale[0];
+    OutMatrix[1]  = (2 * X * Y + 2 * Z * W) * Node.Scale[0];
+    OutMatrix[2]  = (2 * X * Z - 2 * Y * W) * Node.Scale[0];
+    OutMatrix[3]  = 0.0f;
+    OutMatrix[4]  = (2 * X * Y - 2 * Z * W) * Node.Scale[1];
+    OutMatrix[5]  = (1 - 2 * X * X - 2 * Z * Z) * Node.Scale[1];
+    OutMatrix[6]  = (2 * Y * Z + 2 * X * W) * Node.Scale[1];
+    OutMatrix[7]  = 0.0f;
+    OutMatrix[8]  = (2 * X * Z + 2 * Y * W) * Node.Scale[2];
+    OutMatrix[9]  = (2 * Y * Z - 2 * X * W) * Node.Scale[2];
+    OutMatrix[10] = (1 - 2 * X * X - 2 * Y * Y) * Node.Scale[2];
+    OutMatrix[11] = 0.0f;
+    OutMatrix[12] = Node.Translation[0];
+    OutMatrix[13] = Node.Translation[1];
+    OutMatrix[14] = Node.Translation[2];
+    OutMatrix[15] = 1.0f;
+}
+
+// Calculates the tangents of the submeshes that have none, each of its own vertices, leaving the others the file's
+static void CalculateMissingTangents(FMeshData& Mesh, const TArray<bool>& HasTangents)
+{
+    const TArray<FSourceVertex> Vertices = ::Move(Mesh.Vertices);
+    const TArray<uint32>        Indices  = ::Move(Mesh.Indices);
+    Mesh.Vertices.Clear();
+    Mesh.Indices.Clear();
+    for (int32 Index = 0; Index < Mesh.SubMeshes.Size(); ++Index)
+    {
+        FSubMesh& SubMesh = Mesh.SubMeshes[Index];
+        FMeshData Part;
+        Part.Vertices.Append(Vertices.Data() + SubMesh.BaseVertex, static_cast<int32>(SubMesh.VertexCount));
+        for (uint32 Corner = 0; Corner < SubMesh.IndexCount; ++Corner)
+        {
+            Part.Indices.Add(Indices[static_cast<int32>(SubMesh.StartIndex + Corner)] - SubMesh.BaseVertex);
+        }
+
+        if (!HasTangents[Index])
+        {
+            Part.CalculateTangents();
+        }
+
+        SubMesh.BaseVertex  = static_cast<uint32>(Mesh.Vertices.Size());
+        SubMesh.VertexCount = static_cast<uint32>(Part.Vertices.Size());
+        Mesh.Vertices.Append(Part.Vertices);
+        for (uint32 Vertex : Part.Indices)
+        {
+            Mesh.Indices.Add(SubMesh.BaseVertex + Vertex);
+        }
+    }
 }
 
 // Converts the parsed file into the import scene
@@ -261,8 +331,8 @@ public:
 
             if (NumOutside > 0 && !Named)
             {
-                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has %d scenes, of which the import takes the %s, so %d root nodes outside it are left out"), *Filename, Data.Scenes.Size(),
-                                                      Data.Scene >= 0 ? TEXT("default") : TEXT("first"), NumOutside));
+                Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' has %d scenes, of which the import takes the %s, so %d root nodes outside it are left out"), *Filename, Data.Scenes.Size(),
+                                                               Data.Scene >= 0 ? TEXT("default") : TEXT("first"), NumOutside));
             }
         }
         else
@@ -278,7 +348,7 @@ public:
 
         if (!Data.Animations.IsEmpty() && IsIncluded(EMeshImportFlags::ExcludeAnimations))
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has %d animations, which are left out"), *Filename, Data.Animations.Size()));
+            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' has %d animations, which are left out"), *Filename, Data.Animations.Size()));
         }
 
         return true;
@@ -317,11 +387,6 @@ private:
         return Slots;
     }
 
-    static EMaterialTextureWrap ToWrap(int32 Mode)
-    {
-        return Mode == ClampToEdge ? EMaterialTextureWrap::Clamp : Mode == MirroredRepeat ? EMaterialTextureWrap::Mirror : EMaterialTextureWrap::Repeat;
-    }
-
     int32 GetSceneTexture(int32 TextureIndex)
     {
         if (TextureIndex < 0)
@@ -332,7 +397,7 @@ private:
         const FGLTFTexture& Texture = Data.Textures[TextureIndex];
         if (Texture.Source < 0)
         {
-            AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' has textures only as %s images, which are left out"), *Filename, Texture.BasisuSource >= 0 ? TEXT("KTX2") : TEXT("WebP")));
+            GetTextureWarnings().AddUnique(FString::Printf(TEXT("'%s' has textures only as %s images, which are left out"), *Filename, Texture.BasisuSource >= 0 ? TEXT("KTX2") : TEXT("WebP")));
             return -1;
         }
 
@@ -360,7 +425,7 @@ private:
             const uint8* Bytes = GLTF::GetBufferViewData(Data, Image.BufferView);
             if (!Bytes)
             {
-                AddWarningOnce(Scene, FString::Printf(TEXT("Image %d of '%s' has no data, so it's left out"), ImageIndex, *Filename));
+                Scene.Warnings.AddUnique(FString::Printf(TEXT("Image %d of '%s' has no data, so it's left out"), ImageIndex, *Filename));
                 return -1;
             }
 
@@ -372,7 +437,7 @@ private:
             FString MimeType;
             if (!GLTF::DecodeDataUri(Image.Uri, Texture.EmbeddedData, &MimeType) || Texture.EmbeddedData.IsEmpty())
             {
-                AddWarningOnce(Scene, FString::Printf(TEXT("Image %d of '%s' is a data URI that isn't base64, so it's left out"), ImageIndex, *Filename));
+                Scene.Warnings.AddUnique(FString::Printf(TEXT("Image %d of '%s' is a data URI that isn't base64, so it's left out"), ImageIndex, *Filename));
                 return -1;
             }
 
@@ -384,7 +449,7 @@ private:
         }
         else
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("Image %d of '%s' has neither a URI nor a buffer view, so it's left out"), ImageIndex, *Filename));
+            Scene.Warnings.AddUnique(FString::Printf(TEXT("Image %d of '%s' has neither a URI nor a buffer view, so it's left out"), ImageIndex, *Filename));
             return -1;
         }
 
@@ -406,8 +471,10 @@ private:
 
         if (Source.bSpecularGlossiness)
         {
+            // The texture's glossiness is routed inverted, (1 - g) times the roughness, which gives 1 - g * factor exactly for a factor of 1
+            const bool bTextured = Source.SpecularGlossinessTexture.Texture >= 0;
             Material.Diffuse   = FVector3(Source.DiffuseFactor[0], Source.DiffuseFactor[1], Source.DiffuseFactor[2]);
-            Material.Roughness = 1.0f - Source.GlossinessFactor;
+            Material.Roughness = bTextured ? 1.0f : 1.0f - Source.GlossinessFactor;
             Material.Metallic  = 0.0f;
             BaseAlpha          = Source.DiffuseFactor[3];
 
@@ -417,6 +484,17 @@ private:
 
             Views[0] = &Source.DiffuseTexture;
             Views[2] = &Source.SpecularGlossinessTexture;
+
+            if (bTextured && Source.GlossinessFactor != 1.0f)
+            {
+                GetTextureWarnings().AddUnique(FString::Printf(TEXT("'%s' scales its glossiness texture by %g, which the import reads as 1"), *Material.Name, Source.GlossinessFactor));
+            }
+
+            const float* Specular = Source.SpecularGlossinessSpecularFactor;
+            if (Math::Max(Specular[0], Math::Max(Specular[1], Specular[2])) > LargestDielectricSpecular)
+            {
+                Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' has a specular colour, which the engine doesn't have, so it reflects as a dielectric"), *Material.Name));
+            }
         }
         else
         {
@@ -455,7 +533,7 @@ private:
             const FGLTFSampler* Sampler      = TextureIndex >= 0 && Data.Textures[TextureIndex].Sampler >= 0 ? &Data.Samplers[Data.Textures[TextureIndex].Sampler] : nullptr;
             if (TextureIndex >= 0 && !ImportScenes::SetTextureWrap(Material, ViewSlots[View], ToWrap(Sampler ? Sampler->WrapS : 0), ToWrap(Sampler ? Sampler->WrapT : 0)))
             {
-                AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Material.Name));
+                GetTextureWarnings().AddUnique(FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Material.Name));
             }
         }
 
@@ -476,7 +554,7 @@ private:
                 Views[5] = &Source.TransmissionTexture;
                 if (Material.Transmission < 1.0f)
                 {
-                    AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' scales its transmission texture by %g, which the import reads as 1"), *Material.Name, Material.Transmission));
+                    GetTextureWarnings().AddUnique(FString::Printf(TEXT("'%s' scales its transmission texture by %g, which the import reads as 1"), *Material.Name, Material.Transmission));
                 }
             }
         }
@@ -504,7 +582,7 @@ private:
 
         if (Source.bUnlit)
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' is unlit in the source, which the engine doesn't have, so it's lit"), *Material.Name));
+            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' is unlit in the source, which the engine doesn't have, so it's lit"), *Material.Name));
         }
 
         Material.NormalScale       = Source.NormalTexture.Texture >= 0 ? Source.NormalTexture.Scale : 1.0f;
@@ -516,7 +594,7 @@ private:
             Material.AttenuationColor    = FVector3(Source.AttenuationColor[0], Source.AttenuationColor[1], Source.AttenuationColor[2]);
             if (Source.ThicknessTexture.Texture >= 0)
             {
-                AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' has a thickness texture, which is left out, so its thickness is its factor"), *Material.Name));
+                GetTextureWarnings().AddUnique(FString::Printf(TEXT("'%s' has a thickness texture, which is left out, so its thickness is its factor"), *Material.Name));
             }
         }
 
@@ -544,8 +622,8 @@ private:
             {
                 // Emission and transmission go with their texture, as their factor alone would light or clear all of a surface the texture marks parts of
                 static const CHAR_T* const LeftOutWith[NumMaterialTextureViews] = { TEXT(""), TEXT(""), TEXT(""), TEXT(""), TEXT(", and so is the light it gives off"), TEXT(", and so is the light it lets through") };
-                AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' reads its %s texture through texture coordinates %d, where its first reads %d, which the engine's one set of coordinates can't, so it's left out%s"),
-                                                      *Material.Name, ViewNames[View], GetCoordinates(*Views[View]).Set, Coordinates[MaterialIndex].Set, LeftOutWith[View]));
+                GetTextureWarnings().AddUnique(FString::Printf(TEXT("'%s' reads its %s texture through texture coordinates %d, where its first reads %d, which the engine's one set of coordinates can't, so it's left out%s"),
+                                                               *Material.Name, ViewNames[View], GetCoordinates(*Views[View]).Set, Coordinates[MaterialIndex].Set, LeftOutWith[View]));
                 Material.Textures[ViewTextures[View]] = -1;
                 for (FMaterialSourceRoute& Route : Material.Routes)
                 {
@@ -563,7 +641,7 @@ private:
             }
             else if (!HasSameCoordinates(*First, *Views[View]))
             {
-                AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' transforms its textures' coordinates in different ways, so all of them take its first's"), *Material.Name));
+                GetTextureWarnings().AddUnique(FString::Printf(TEXT("'%s' transforms its textures' coordinates in different ways, so all of them take its first's"), *Material.Name));
             }
         }
 
@@ -609,37 +687,6 @@ private:
             Camera.NearPlane   = Source.ZNear;
             Camera.FarPlane    = Source.ZFar;
         }
-    }
-
-    // A node's transform from its parent, its matrix or its translation, rotation and scale composed, column by column as glTF has them
-    static void GetLocalMatrix(const FGLTFNode& Node, float (&OutMatrix)[16])
-    {
-        if (Node.bHasMatrix)
-        {
-            Memory::Memcpy(OutMatrix, Node.Matrix, sizeof(OutMatrix));
-            return;
-        }
-
-        const float X = Node.Rotation[0];
-        const float Y = Node.Rotation[1];
-        const float Z = Node.Rotation[2];
-        const float W = Node.Rotation[3];
-        OutMatrix[0]  = (1 - 2 * Y * Y - 2 * Z * Z) * Node.Scale[0];
-        OutMatrix[1]  = (2 * X * Y + 2 * Z * W) * Node.Scale[0];
-        OutMatrix[2]  = (2 * X * Z - 2 * Y * W) * Node.Scale[0];
-        OutMatrix[3]  = 0.0f;
-        OutMatrix[4]  = (2 * X * Y - 2 * Z * W) * Node.Scale[1];
-        OutMatrix[5]  = (1 - 2 * X * X - 2 * Z * Z) * Node.Scale[1];
-        OutMatrix[6]  = (2 * Y * Z + 2 * X * W) * Node.Scale[1];
-        OutMatrix[7]  = 0.0f;
-        OutMatrix[8]  = (2 * X * Z + 2 * Y * W) * Node.Scale[2];
-        OutMatrix[9]  = (2 * Y * Z - 2 * X * W) * Node.Scale[2];
-        OutMatrix[10] = (1 - 2 * X * X - 2 * Y * Y) * Node.Scale[2];
-        OutMatrix[11] = 0.0f;
-        OutMatrix[12] = Node.Translation[0];
-        OutMatrix[13] = Node.Translation[1];
-        OutMatrix[14] = Node.Translation[2];
-        OutMatrix[15] = 1.0f;
     }
 
     // A node and all under it, each before its children, which come in their order
@@ -729,7 +776,7 @@ private:
 
         if (Source.Skin >= 0 && IsIncluded(EMeshImportFlags::ExcludeSkinnedMeshes))
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has skinned meshes, which are imported in their bind pose without their skeletons"), *Filename));
+            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' has skinned meshes, which are imported in their bind pose without their skeletons"), *Filename));
         }
 
         Scene.Nodes.Add(::Move(Node));
@@ -742,26 +789,43 @@ private:
     {
         int32 Accessors[3] = { -1, -1, -1 };
         static const CHAR_T* const Names[3] = { TEXT("TRANSLATION"), TEXT("ROTATION"), TEXT("SCALE") };
-        int32 NumInstances = -1;
         for (const FGLTFAttribute& Attribute : Source.InstancingAttributes)
         {
             for (int32 Index = 0; Index < 3; ++Index)
             {
                 Accessors[Index] = Attribute.Name == Names[Index] ? Attribute.Accessor : Accessors[Index];
             }
-
-            NumInstances = Math::Max(NumInstances, Data.Accessors[Attribute.Accessor].Count);
         }
 
+        // As many instances as the transforms that are read hold; an attribute of the file's own isn't
         TArray<float> Values[3];
         const int32   Components[3] = { 3, 4, 3 };
+        int32         NumInstances  = -1;
         for (int32 Index = 0; Index < 3; ++Index)
         {
-            if (Accessors[Index] >= 0 && (!ReadFloats(Accessors[Index], Components[Index], Values[Index], OutError) || Data.Accessors[Accessors[Index]].Count != NumInstances))
+            if (Accessors[Index] < 0)
             {
-                OutError = OutError.IsEmpty() ? FString::Printf(TEXT("'%s''s instances have attributes of different counts"), *Scene.Nodes[NodeIndex].Name) : OutError;
+                continue;
+            }
+
+            const int32 Count = Data.Accessors[Accessors[Index]].Count;
+            if (NumInstances >= 0 && Count != NumInstances)
+            {
+                OutError = FString::Printf(TEXT("'%s''s instances have attributes of different counts"), *Scene.Nodes[NodeIndex].Name);
                 return false;
             }
+
+            NumInstances = Count;
+            if (!ReadFloats(Accessors[Index], Components[Index], Values[Index], OutError))
+            {
+                return false;
+            }
+        }
+
+        if (NumInstances <= 0)
+        {
+            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' is instanced without a translation, rotation or scale for any instance, so its mesh isn't placed"), *Scene.Nodes[NodeIndex].Name));
+            return true;
         }
 
         // Placed only through the instances, as the extension draws the node's mesh
@@ -782,7 +846,7 @@ private:
         // Mirroring a space along an axis negates that coordinate and the rotation's other two axes
         const bool bMirrorZ = (Flags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None;
         const bool bMirrorX = (Flags & EMeshImportFlags::InvertAxisX) != EMeshImportFlags::None;
-        for (int32 Instance = 0; Instance < Math::Max(NumInstances, 0); ++Instance)
+        for (int32 Instance = 0; Instance < NumInstances; ++Instance)
         {
             FVector3 Position = Values[0].IsEmpty() ? FVector3(0.0f, 0.0f, 0.0f) : FVector3(Values[0][Instance * 3], Values[0][Instance * 3 + 1], Values[0][Instance * 3 + 2]);
             FVector4 Rotation = Values[1].IsEmpty() ? FVector4(0.0f, 0.0f, 0.0f, 1.0f) : FVector4(Values[1][Instance * 4], Values[1][Instance * 4 + 1], Values[1][Instance * 4 + 2], Values[1][Instance * 4 + 3]);
@@ -820,6 +884,18 @@ private:
         return true;
     }
 
+    // An attribute's values, kept for the next primitive, as those of a mesh split by material often read the same ones
+    bool ReadAttribute(int32 Accessor, int32 NumComponents, FAttributeValues& OutValues, FString& OutError) const
+    {
+        if (Accessor < 0 || Accessor == OutValues.Accessor)
+        {
+            return true;
+        }
+
+        OutValues.Accessor = Accessor;
+        return ReadFloats(Accessor, NumComponents, OutValues.Values, OutError);
+    }
+
     bool ConvertMesh(int32 MeshIndex, FString& OutError)
     {
         TRACE_SCOPE(TEXT("glTF: mesh"));
@@ -829,29 +905,30 @@ private:
         TArray<int32>& Slots = MeshSlots[MeshIndex];
         Mesh.Name = ToString(Source.Name, FString::Printf(TEXT("Mesh%d"), MeshIndex));
 
-        bool bNeedsTangents = false;
+        FPrimitiveValues Values;
+        TArray<bool>     HasTangents;
         for (const FGLTFPrimitive& Primitive : Source.Primitives)
         {
             if (Primitive.Mode != EGLTFPrimitiveMode::Triangles && Primitive.Mode != EGLTFPrimitiveMode::TriangleStrip && Primitive.Mode != EGLTFPrimitiveMode::TriangleFan)
             {
-                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has points or lines, which are left out"), *Mesh.Name));
+                Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' has points or lines, which are left out"), *Mesh.Name));
                 continue;
             }
 
             if (!Primitive.Targets.IsEmpty())
             {
-                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has morph targets, which are left out"), *Mesh.Name));
+                Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' has morph targets, which are left out"), *Mesh.Name));
             }
 
             const int32 MaterialIndex = Primitive.Material;
 
             bool bPrimitiveTangents = false;
-            if (!ConvertPrimitive(Primitive, MaterialIndex, Slots.Size(), Mesh, bPrimitiveTangents, OutError))
+            if (!ConvertPrimitive(Primitive, MaterialIndex, Slots.Size(), Mesh, Values, bPrimitiveTangents, OutError))
             {
                 return false;
             }
 
-            bNeedsTangents = bNeedsTangents || !bPrimitiveTangents;
+            HasTangents.Add(bPrimitiveTangents);
             Slots.Add(MaterialIndex >= 0 ? SceneMaterials[MaterialIndex] : -1);
         }
 
@@ -865,15 +942,19 @@ private:
             Mesh.InvertAxisX();
         }
 
-        if (!Mesh.Indices.IsEmpty() && (bNeedsTangents || (Flags & EMeshImportFlags::RecalculateTangents) != EMeshImportFlags::None))
-        {
-            Mesh.CalculateTangents();
-        }
-
         if (Mesh.Indices.IsEmpty())
         {
             SceneMeshes[MeshIndex] = LeftOutMesh;
             return true;
+        }
+
+        if (!HasTangents.Contains(true) || (Flags & EMeshImportFlags::RecalculateTangents) != EMeshImportFlags::None)
+        {
+            Mesh.CalculateTangents();
+        }
+        else if (HasTangents.Contains(false))
+        {
+            CalculateMissingTangents(Mesh, HasTangents);
         }
 
         SceneMeshes[MeshIndex] = Scene.Meshes.Size();
@@ -881,7 +962,7 @@ private:
         return true;
     }
 
-    bool ConvertPrimitive(const FGLTFPrimitive& Primitive, int32 MaterialIndex, int32 Slot, FMeshData& Mesh, bool& bOutHasTangents, FString& OutError)
+    bool ConvertPrimitive(const FGLTFPrimitive& Primitive, int32 MaterialIndex, int32 Slot, FMeshData& Mesh, FPrimitiveValues& Values, bool& bOutHasTangents, FString& OutError)
     {
         const FMaterialCoordinates Coordinate = MaterialIndex >= 0 ? Coordinates[MaterialIndex] : FMaterialCoordinates();
         const int32 Positions = Primitive.FindAttribute(TEXT("POSITION"));
@@ -899,7 +980,7 @@ private:
 
         if (TexCoords < 0 && Fallback >= 0 && Coordinate.Set != 0)
         {
-            AddWarningOnce(Scene, FString::Printf(TEXT("'%s' reads texture coordinates %d, which a primitive lacks, so it uses set 0"), *Mesh.Name, Coordinate.Set));
+            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' reads texture coordinates %d, which a primitive lacks, so it uses set 0"), *Mesh.Name, Coordinate.Set));
             TexCoords = Fallback;
         }
 
@@ -913,19 +994,13 @@ private:
 
             if (bTextured)
             {
-                AddWarningOnce(GetTextureWarnings(), FString::Printf(TEXT("'%s' has a primitive of a textured material without texture coordinates, so its textures show one texel there"), *Mesh.Name));
+                GetTextureWarnings().AddUnique(FString::Printf(TEXT("'%s' has a primitive of a textured material without texture coordinates, so its textures show one texel there"), *Mesh.Name));
             }
         }
 
-        TArray<float> PositionValues;
-        TArray<float> NormalValues;
-        TArray<float> TangentValues;
-        TArray<float> TexCoordValues;
-        TArray<float> ColorValues;
-        const int32   ColorComponents = Colors >= 0 ? GLTF::GetNumComponents(Data.Accessors[Colors].Type) : 0;
-        if (!ReadFloats(Positions, 3, PositionValues, OutError) || (Normals >= 0 && !ReadFloats(Normals, 3, NormalValues, OutError)) ||
-            (Tangents >= 0 && !ReadFloats(Tangents, 4, TangentValues, OutError)) || (TexCoords >= 0 && !ReadFloats(TexCoords, 2, TexCoordValues, OutError)) ||
-            (Colors >= 0 && (ColorComponents < 3 || !ReadFloats(Colors, ColorComponents, ColorValues, OutError))))
+        const int32 ColorComponents = Colors >= 0 ? GLTF::GetNumComponents(Data.Accessors[Colors].Type) : 0;
+        if (!ReadAttribute(Positions, 3, Values.Positions, OutError) || !ReadAttribute(Normals, 3, Values.Normals, OutError) || !ReadAttribute(Tangents, 4, Values.Tangents, OutError) ||
+            !ReadAttribute(TexCoords, 2, Values.TexCoords, OutError) || (Colors >= 0 && (ColorComponents < 3 || !ReadAttribute(Colors, ColorComponents, Values.Colors, OutError))))
         {
             OutError = OutError.IsEmpty() ? FString::Printf(TEXT("a primitive of '%s' has colours of %d components"), *Mesh.Name, ColorComponents) : OutError;
             return false;
@@ -975,7 +1050,7 @@ private:
             Triangles = ::Move(Elements);
             if (Triangles.Size() % 3 != 0)
             {
-                AddWarningOnce(Scene, FString::Printf(TEXT("'%s' has a primitive of %d indices, not whole triangles, so its last %d are left out"), *Mesh.Name, Triangles.Size(), Triangles.Size() % 3));
+                Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' has a primitive of %d indices, not whole triangles, so its last %d are left out"), *Mesh.Name, Triangles.Size(), Triangles.Size() % 3));
             }
 
             Triangles.Resize(Triangles.Size() - Triangles.Size() % 3);
@@ -999,6 +1074,18 @@ private:
                 return false;
             }
         }
+
+        if (static_cast<int64>(Mesh.Vertices.Size()) + Triangles.Size() > INT32_MAX || static_cast<int64>(Mesh.Indices.Size()) + Triangles.Size() > INT32_MAX)
+        {
+            OutError = FString::Printf(TEXT("'%s' has more triangles than one mesh holds"), *Mesh.Name);
+            return false;
+        }
+
+        const TArray<float>& PositionValues = Values.Positions.Values;
+        const TArray<float>& NormalValues   = Values.Normals.Values;
+        const TArray<float>& TangentValues  = Values.Tangents.Values;
+        const TArray<float>& TexCoordValues = Values.TexCoords.Values;
+        const TArray<float>& ColorValues    = Values.Colors.Values;
 
         const float CosRotation = Math::Cos(Coordinate.Rotation);
         const float SinRotation = Math::Sin(Coordinate.Rotation);
@@ -1046,21 +1133,48 @@ private:
         SubMesh.MaterialIndex = Slot;
 
         ReserveMore(Mesh.Indices, Triangles.Size());
-        ReserveMore(Mesh.Vertices, Normals >= 0 ? NumVertices : Triangles.Size());
-        if (Normals >= 0)
+        if (Normals >= 0 && !Triangles.IsEmpty())
         {
-            for (int32 Vertex = 0; Vertex < NumVertices; ++Vertex)
+            // The vertices the triangles use, in their order, as the primitives of a mesh split by material share attributes of all of it
+            uint32 First = Triangles[0];
+            uint32 Last  = Triangles[0];
+            for (uint32 Element : Triangles)
             {
-                Mesh.Vertices.Add(MakeVertex(static_cast<uint32>(Vertex)));
+                First = Math::Min(First, Element);
+                Last  = Math::Max(Last, Element);
+            }
+
+            static constexpr uint32 Unused = 0;
+            static constexpr uint32 Used   = 1;
+            TArray<uint32> NewIndices;
+            NewIndices.Reset(static_cast<int32>(Last - First + 1), Unused);
+            int32 NumUsed = 0;
+            for (uint32 Element : Triangles)
+            {
+                uint32& NewIndex = NewIndices[static_cast<int32>(Element - First)];
+                NumUsed += NewIndex == Unused ? 1 : 0;
+                NewIndex = Used;
+            }
+
+            ReserveMore(Mesh.Vertices, NumUsed);
+            for (int32 Index = 0; Index < NewIndices.Size(); ++Index)
+            {
+                if (NewIndices[Index] == Used)
+                {
+                    NewIndices[Index] = static_cast<uint32>(Mesh.Vertices.Size());
+                    Mesh.Vertices.Add(MakeVertex(First + static_cast<uint32>(Index)));
+                }
             }
 
             for (uint32 Element : Triangles)
             {
-                Mesh.Indices.Add(SubMesh.BaseVertex + Element);
+                Mesh.Indices.Add(NewIndices[static_cast<int32>(Element - First)]);
             }
         }
         else
         {
+            ReserveMore(Mesh.Vertices, Triangles.Size());
+
             // Without normals glTF asks for flat ones, so each triangle gets its own vertices facing the way it winds
             for (int32 Index = 0; Index < Triangles.Size(); Index += 3)
             {
@@ -1129,14 +1243,14 @@ bool FGLTFImporter::ImportFromFile(const FStringView& InFilename, const FModelIm
     Bytes.Clear();
     for (const FString& Extension : Data.ExtensionsRequired)
     {
-        if (IsListed(Extension, SupportedRequiredExtensions, ARRAY_COUNT(SupportedRequiredExtensions)))
+        const FImportedExtension* Imported = FindImportedExtension(Extension);
+        if (Imported && Imported->bMayBeRequired)
         {
             continue;
         }
 
-        const bool bCompressed = IsListed(Extension, CompressedGeometryExtensions, ARRAY_COUNT(CompressedGeometryExtensions));
         OutError = FString::Printf(TEXT("'%s' requires %s, %s"), *Filename, *Extension,
-            bCompressed ? TEXT("compressed geometry the importer doesn't decode; export it without compression") : TEXT("an extension the importer doesn't support"));
+            Extension == TEXT("KHR_draco_mesh_compression") ? TEXT("compressed geometry the importer doesn't decode; export it without compression") : TEXT("an extension the importer doesn't support"));
         return false;
     }
 
@@ -1156,13 +1270,7 @@ bool FGLTFImporter::ImportFromFile(const FStringView& InFilename, const FModelIm
     FString LeftOut;
     for (const FString& Extension : Data.ExtensionsUsed)
     {
-        bool bImported = false;
-        for (const CHAR_T* Imported : ImportedExtensions)
-        {
-            bImported = bImported || Extension == Imported;
-        }
-
-        LeftOut += bImported ? FString() : FString::Printf(TEXT("%s%s"), LeftOut.IsEmpty() ? TEXT("") : TEXT(", "), *Extension);
+        LeftOut += FindImportedExtension(Extension) ? FString() : FString::Printf(TEXT("%s%s"), LeftOut.IsEmpty() ? TEXT("") : TEXT(", "), *Extension);
     }
 
     if (!LeftOut.IsEmpty())

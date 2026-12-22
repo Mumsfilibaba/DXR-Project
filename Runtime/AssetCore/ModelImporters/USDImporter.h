@@ -10,8 +10,10 @@ struct ASSETCORE_API FUSDImporter : public IModelImporter
 
     /**
      * @brief Import a USD stage, text or crate, composed and flattened: the transform hierarchy, meshes triangulated with their primvars and
-     * GeomSubsets, UsdPreviewSurface materials bound to them and their UsdUVTexture images, converted to Y-up metres from the stage's up axis
-     * and units. PointInstancers, lights, cameras and the other gprims come in later steps and are left out with a warning
+     * GeomSubsets, subdivision surfaces refined, the geometric primitives, NURBS patches and tetrahedral meshes, instancers and native
+     * instances, UsdPreviewSurface and MaterialX materials with their images, lights, cameras, dome lights, volumes, skinned meshes in their
+     * bind pose, deforming meshes as geometry caches and other animation as stubs that name what it moves, converted to Y-up metres from the
+     * stage's up axis and units. What a scene can't hold is left out with a warning
      */
     virtual bool ImportFromFile(const FStringView& Filename, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError) override final;
 

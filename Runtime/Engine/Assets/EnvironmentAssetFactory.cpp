@@ -484,9 +484,10 @@ bool FEnvironmentAssetFactory::Import(FAssetImportContext& Context, TArray<FImpo
 
     TArray<FTextureBuildJob> Jobs;
     FTextureBuildJob& Job = Jobs.Emplace();
-    Job.SourcePath = Context.GetSourcePath();
-    Job.Settings   = FTextureAssetFactory::WriteSettings(MakePanoramaSettings(Settings));
-    Job.bPanorama  = true;
+    Job.SourcePath  = Context.GetSourcePath();
+    Job.SourceBytes = Context.GetSourceBytes();
+    Job.Settings    = FTextureAssetFactory::WriteSettings(MakePanoramaSettings(Settings));
+    Job.bPanorama   = true;
 
     // Four texels of panorama for each of the sky's at its widest, around the horizon, is all the sky cube samples; a wider panorama is
     // shrunk to that before it's uploaded, and never past what the device takes

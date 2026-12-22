@@ -6,6 +6,98 @@
 
 #include <cmath>
 
+static constexpr int64 MAX_CLIPPING_STEPS = int64(1) << 32;
+
+// A polygon's corner while its ears are clipped: where it lies in the polygon's plane, its neighbours among the corners left, Next being -1
+// once it's clipped, and the corner that keeps it from being an ear for as long as that one is left, itself where it isn't convex
+struct FPolygonCorner
+{
+    double U        = 0.0;
+    double V        = 0.0;
+    int32  Previous = -1;
+    int32  Next     = -1;
+    int32  Blocker  = -1;
+};
+
+static void AddTriangle(TArray<int32>& OutCorners, int32 A, int32 B, int32 C)
+{
+    OutCorners.Add(A);
+    OutCorners.Add(B);
+    OutCorners.Add(C);
+}
+
+// Twice the area of a triangle, positive where it turns left
+static double GetTurn(const FPolygonCorner& A, const FPolygonCorner& B, const FPolygonCorner& C)
+{
+    return (B.U - A.U) * (C.V - A.V) - (B.V - A.V) * (C.U - A.U);
+}
+
+// The corners laid out in the plane the polygon's Newell normal faces most, its winding kept: twice the polygon's area there is returned
+static double ProjectCorners(const TArray<double>& Points, const int32* FacePoints, int32 NumCorners, FPolygonCorner* OutCorners)
+{
+    double Normal[3] = {};
+    for (int32 Corner = 0; Corner < NumCorners; ++Corner)
+    {
+        const double* Current = &Points[FacePoints[Corner] * 3];
+        const double* Next    = &Points[FacePoints[Corner + 1 < NumCorners ? Corner + 1 : 0] * 3];
+        Normal[0] += (Current[1] - Next[1]) * (Current[2] + Next[2]);
+        Normal[1] += (Current[2] - Next[2]) * (Current[0] + Next[0]);
+        Normal[2] += (Current[0] - Next[0]) * (Current[1] + Next[1]);
+    }
+
+    const int32 Drop  = std::fabs(Normal[0]) > std::fabs(Normal[1]) ? (std::fabs(Normal[0]) > std::fabs(Normal[2]) ? 0 : 2) : (std::fabs(Normal[1]) > std::fabs(Normal[2]) ? 1 : 2);
+    const int32 AxisU = (Drop + 1) % 3;
+    const int32 AxisV = (Drop + 2) % 3;
+    const double Sign = Normal[Drop] < 0.0 ? -1.0 : 1.0;
+    for (int32 Corner = 0; Corner < NumCorners; ++Corner)
+    {
+        OutCorners[Corner].U        = Points[FacePoints[Corner] * 3 + AxisU];
+        OutCorners[Corner].V        = Points[FacePoints[Corner] * 3 + AxisV] * Sign;
+        OutCorners[Corner].Previous = Corner > 0 ? Corner - 1 : NumCorners - 1;
+        OutCorners[Corner].Next     = Corner + 1 < NumCorners ? Corner + 1 : 0;
+    }
+
+    return std::fabs(Normal[Drop]);
+}
+
+static bool IsSamePlace(const FPolygonCorner& A, const FPolygonCorner& B)
+{
+    return A.U == B.U && A.V == B.V;
+}
+
+// Whether a corner is an ear: convex, with no other corner in its triangle. What keeps it from being one is remembered in its Blocker. A
+// corner standing on one of the triangle's own, as the two ends of a bridge to a hole do, isn't in its way: the outline goes on from there
+// outside the ear, or it would cross itself
+static bool IsEar(TArray<FPolygonCorner>& Corners, int32 Index, int64& InOutSteps)
+{
+    FPolygonCorner&       Ear = Corners[Index];
+    const FPolygonCorner& A   = Corners[Ear.Previous];
+    const FPolygonCorner& C   = Corners[Ear.Next];
+    if (GetTurn(A, Ear, C) <= 0.0)
+    {
+        Ear.Blocker = Index;
+        return false;
+    }
+
+    for (int32 Other = C.Next; Other != Ear.Previous; Other = Corners[Other].Next)
+    {
+        const FPolygonCorner& Corner = Corners[Other];
+        ++InOutSteps;
+        if (GetTurn(A, Ear, Corner) < 0.0 || GetTurn(Ear, C, Corner) < 0.0 || GetTurn(C, A, Corner) < 0.0)
+        {
+            continue;
+        }
+
+        if (!IsSamePlace(Corner, A) && !IsSamePlace(Corner, Ear) && !IsSamePlace(Corner, C))
+        {
+            Ear.Blocker = Other;
+            return false;
+        }
+    }
+
+    return true;
+}
+
 FImportMaterial::FImportMaterial()
     : Name()
     , Routes()
@@ -257,86 +349,75 @@ FMeshData ImportScenes::BakeNodeMesh(const FImportScene& Scene, int32 NodeIndex,
 
 void ImportScenes::TriangulatePolygon(const TArray<double>& Points, const int32* FacePoints, int32 NumCorners, TArray<int32>& OutCorners)
 {
-    if (NumCorners <= 4)
+    if (NumCorners < 3)
     {
-        for (int32 Corner = 1; Corner + 1 < NumCorners; ++Corner)
+        return;
+    }
+
+    if (NumCorners == 3)
+    {
+        AddTriangle(OutCorners, 0, 1, 2);
+        return;
+    }
+
+    if (NumCorners == 4)
+    {
+        // Split from its first corner unless that turns a triangle over, as in a quad whose second or fourth corner is concave
+        FPolygonCorner Quad[4];
+        const double Turned = -1.0e-9 * ProjectCorners(Points, FacePoints, NumCorners, Quad);
+        const bool   bFan   = GetTurn(Quad[0], Quad[1], Quad[2]) >= Turned && GetTurn(Quad[0], Quad[2], Quad[3]) >= Turned;
+        if (bFan || GetTurn(Quad[0], Quad[1], Quad[3]) < Turned || GetTurn(Quad[1], Quad[2], Quad[3]) < Turned)
         {
-            OutCorners.Add(0);
-            OutCorners.Add(Corner);
-            OutCorners.Add(Corner + 1);
+            AddTriangle(OutCorners, 0, 1, 2);
+            AddTriangle(OutCorners, 0, 2, 3);
+        }
+        else
+        {
+            AddTriangle(OutCorners, 0, 1, 3);
+            AddTriangle(OutCorners, 1, 2, 3);
         }
 
         return;
     }
 
-    // Newell's normal picks the plane to project onto
-    double Normal[3] = {};
-    for (int32 Corner = 0; Corner < NumCorners; ++Corner)
-    {
-        const double* Current = &Points[FacePoints[Corner] * 3];
-        const double* Next    = &Points[FacePoints[(Corner + 1) % NumCorners] * 3];
-        Normal[0] += (Current[1] - Next[1]) * (Current[2] + Next[2]);
-        Normal[1] += (Current[2] - Next[2]) * (Current[0] + Next[0]);
-        Normal[2] += (Current[0] - Next[0]) * (Current[1] + Next[1]);
-    }
+    TArray<FPolygonCorner> Corners;
+    Corners.Resize(NumCorners);
+    ProjectCorners(Points, FacePoints, NumCorners, Corners.Data());
 
-    const int32 Drop  = std::fabs(Normal[0]) > std::fabs(Normal[1]) ? (std::fabs(Normal[0]) > std::fabs(Normal[2]) ? 0 : 2) : (std::fabs(Normal[1]) > std::fabs(Normal[2]) ? 1 : 2);
-    const int32 AxisU = (Drop + 1) % 3;
-    const int32 AxisV = (Drop + 2) % 3;
-    const double Sign = Normal[Drop] < 0.0 ? -1.0 : 1.0;
-    const auto Projected = [&](int32 Corner, double& OutU, double& OutV)
+    // The first ear from the lowest corner left is clipped each time. The budget holds a polygon of tens of thousands of corners, and what
+    // one larger has left by then is fanned, as is what has no ear since its outline crosses itself
+    int32 First    = 0;
+    int32 NumLeft  = NumCorners;
+    int64 NumSteps = 0;
+    while (NumLeft > 3 && NumSteps < MAX_CLIPPING_STEPS)
     {
-        OutU = Points[FacePoints[Corner] * 3 + AxisU];
-        OutV = Points[FacePoints[Corner] * 3 + AxisV] * Sign;
-    };
-
-    TArray<int32> Remaining;
-    for (int32 Corner = 0; Corner < NumCorners; ++Corner)
-    {
-        Remaining.Add(Corner);
-    }
-
-    int32 Guard = NumCorners * NumCorners;
-    while (Remaining.Size() > 3 && Guard-- > 0)
-    {
-        bool bClipped = false;
-        for (int32 Index = 0; Index < Remaining.Size() && !bClipped; ++Index)
+        bool  bClipped = false;
+        int32 Current  = First;
+        for (int32 Tried = 0; Tried < NumLeft && !bClipped; ++Tried)
         {
-            const int32 Previous = Remaining[(Index + Remaining.Size() - 1) % Remaining.Size()];
-            const int32 Current  = Remaining[Index];
-            const int32 Next     = Remaining[(Index + 1) % Remaining.Size()];
-            double AU, AV, BU, BV, CU, CV;
-            Projected(Previous, AU, AV);
-            Projected(Current, BU, BV);
-            Projected(Next, CU, CV);
-            if ((BU - AU) * (CV - AV) - (BV - AV) * (CU - AU) <= 0.0)
-            {
-                continue;
-            }
+            FPolygonCorner& Ear = Corners[Current];
+            ++NumSteps;
 
-            bool bContains = false;
-            for (int32 Other : Remaining)
+            const bool bStillBlocked = Ear.Blocker >= 0 && Corners[Ear.Blocker].Next >= 0;
+            if (!bStillBlocked && IsEar(Corners, Current, NumSteps))
             {
-                if (Other == Previous || Other == Current || Other == Next)
-                {
-                    continue;
-                }
+                const int32 Previous = Ear.Previous;
+                const int32 Next     = Ear.Next;
+                AddTriangle(OutCorners, Previous, Current, Next);
 
-                double PU, PV;
-                Projected(Other, PU, PV);
-                const double D1 = (BU - AU) * (PV - AV) - (BV - AV) * (PU - AU);
-                const double D2 = (CU - BU) * (PV - BV) - (CV - BV) * (PU - BU);
-                const double D3 = (AU - CU) * (PV - CV) - (AV - CV) * (PU - CU);
-                bContains = bContains || (D1 >= 0.0 && D2 >= 0.0 && D3 >= 0.0);
-            }
+                Corners[Previous].Next    = Next;
+                Corners[Previous].Blocker = -1;
+                Corners[Next].Previous    = Previous;
+                Corners[Next].Blocker     = -1;
+                Ear.Next = -1;
 
-            if (!bContains)
-            {
-                OutCorners.Add(Previous);
-                OutCorners.Add(Current);
-                OutCorners.Add(Next);
-                Remaining.RemoveAt(Index);
+                First    = Current == First ? Next : First;
                 bClipped = true;
+                --NumLeft;
+            }
+            else
+            {
+                Current = Ear.Next;
             }
         }
 
@@ -346,11 +427,32 @@ void ImportScenes::TriangulatePolygon(const TArray<double>& Points, const int32*
         }
     }
 
-    for (int32 Index = 1; Index + 1 < Remaining.Size(); ++Index)
+    for (int32 Second = Corners[First].Next; Corners[Second].Next != First; Second = Corners[Second].Next)
     {
-        OutCorners.Add(Remaining[0]);
-        OutCorners.Add(Remaining[Index]);
-        OutCorners.Add(Remaining[Index + 1]);
+        AddTriangle(OutCorners, First, Second, Corners[Second].Next);
+    }
+}
+
+void ImportScenes::FitFrame(FGeometryCacheSourceFrame& Frame, const FGeometryCacheDesc& Desc)
+{
+    if (!Desc.bUVs)
+    {
+        Frame.UVs.Clear();
+        Frame.UVIndices.Clear();
+    }
+    else if (Frame.UVIndices.IsEmpty())
+    {
+        Frame.UVs.Reset(2, 0.0f);
+        Frame.UVIndices.Reset(Frame.FaceIndices.Size(), 0);
+    }
+
+    if (!Desc.bVelocities)
+    {
+        Frame.Velocities.Clear();
+    }
+    else if (Frame.Velocities.Size() != Frame.Positions.Size())
+    {
+        Frame.Velocities.Reset(Frame.Positions.Size(), 0.0f);
     }
 }
 

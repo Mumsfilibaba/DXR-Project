@@ -7,6 +7,7 @@
 #include <AssetCore/ModelImporters/MaterialXImporter.h>
 #include <AssetCore/ModelImporters/MaterialXMaterials.h>
 #include <AssetCore/ModelImporters/USDImporter.h>
+#include <Core/Containers/StringConversion.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Math/Math.h>
 #include <Core/Misc/Paths.h>
@@ -123,6 +124,36 @@ static bool IsRoute(const FImportMaterial& Material, EMaterialScalar::Type Scala
     return Route.Texture == Texture && Route.Channel == Channel && Route.bInvert == bInvert;
 }
 
+// Converts the material or surface shader M of a document's elements
+static bool ConvertText(const FString& Elements, FMaterialXTestTextures& Textures, FImportMaterial& Material)
+{
+    FMaterialXDocument Document;
+    FString            Error;
+    const FString      Source = FString(TEXT("<materialx version=\"1.39\">")) + Elements + TEXT("</materialx>");
+    const TStringConversion<ANSICHAR, CHAR_T> Text = StringCast<ANSICHAR>(*Source);
+    if (!FMaterialXDocument::Read(reinterpret_cast<const uint8*>(Text.Get()), static_cast<uint64>(Text.Length()), TArray<FString>(), Document, Error))
+    {
+        LOG_ERROR("The document can't be read: %s", *Error);
+        return false;
+    }
+
+    Document.SetDataLibrary(FMaterialXMaterialConverter::GetStandardLibrary());
+    const FMaterialXElement* Node = Document.GetRoot().GetChild(TEXT("M"));
+    if (Node)
+    {
+        FMaterialXCoordinates       Coordinates;
+        FMaterialXMaterialConverter Converter(Textures);
+        Converter.Convert(*Node, Material, Coordinates);
+    }
+
+    return Node != nullptr;
+}
+
+static bool IsColor(const FVector3& Color, float R, float G, float B)
+{
+    return IsNear(Color.X, R) && IsNear(Color.Y, G) && IsNear(Color.Z, B);
+}
+
 static bool IsTransform(const FMaterialXCoordinates& Coordinates, float A, float B, float C, float D, float E, float F)
 {
     const float Expected[6] = { A, B, C, D, E, F };
@@ -162,7 +193,12 @@ bool MaterialXMaterials_Test()
     {
         const FMaterialXElement* Node = Document.GetRoot().GetChild(Name);
         FMaterialXMaterialConverter Converter(Textures);
-        return Node && Converter.Convert(*Node, Material, Coordinates);
+        if (Node)
+        {
+            Converter.Convert(*Node, Material, Coordinates);
+        }
+
+        return Node != nullptr;
     };
 
     TEST_SECTION(TEXT("The standard libraries the engine ships are read: definitions, defaults and implementation graphs"));
@@ -300,7 +336,13 @@ bool MaterialXMaterials_Test()
             FImportMaterial             Material;
             FMaterialXMaterialConverter Converter(Textures);
             const FMaterialXElement*    Node = Said.GetRoot().GetChild(Name);
-            TEST_EXPECT(Node && Converter.Convert(*Node, Material, Coordinates));
+            TEST_EXPECT(Node != nullptr);
+            if (!Node)
+            {
+                continue;
+            }
+
+            Converter.Convert(*Node, Material, Coordinates);
             if (FString(Name) == TEXT("LB_Lobes"))
             {
                 TEST_EXPECT(Textures.HasWarning(TEXT("'LB_Lobes' sets coat, subsurface, which the import leaves out")) && !Textures.HasWarning(TEXT("sheen")));
@@ -310,6 +352,192 @@ bool MaterialXMaterials_Test()
                 TEST_EXPECT(Textures.HasWarning(TEXT("'AM_Moded' feeds its alpha_mode through a node, which the import reads as opaque")));
             }
         }
+    }
+
+    TEST_SECTION(TEXT("A node many read is followed once, so a graph that doubles at each step ends at once, as does one that reads itself, or is made of ever more nodes"));
+    {
+        // Each of 40 nodes adds the one before to itself: 2^-41 doubled 40 times is a half
+        FString Chain = TEXT("<constant name=\"n0\" type=\"float\"><input name=\"value\" type=\"float\" value=\"4.547473508864641e-13\"/></constant>");
+        for (int32 Index = 1; Index <= 40; ++Index)
+        {
+            Chain += FString::Printf(TEXT("<add name=\"n%d\" type=\"float\"><input name=\"in1\" type=\"float\" nodename=\"n%d\"/><input name=\"in2\" type=\"float\" nodename=\"n%d\"/></add>"), Index, Index - 1, Index - 1);
+        }
+
+        FMaterialXTestTextures ChainTextures;
+        FImportMaterial        ChainMaterial;
+        TEST_EXPECT(ConvertText(Chain + TEXT("<standard_surface name=\"M\" type=\"surfaceshader\"><input name=\"specular_roughness\" type=\"float\" nodename=\"n40\"/></standard_surface>"), ChainTextures, ChainMaterial));
+        TEST_EXPECT(IsNear(ChainMaterial.Roughness, 0.5f) && ChainTextures.Warnings.IsEmpty());
+
+        FMaterialXTestTextures CycleTextures;
+        FImportMaterial        CycleMaterial;
+        TEST_EXPECT(ConvertText(TEXT("<add name=\"a\" type=\"float\"><input name=\"in1\" type=\"float\" nodename=\"a\"/><input name=\"in2\" type=\"float\" nodename=\"a\"/></add>"
+                                     "<standard_surface name=\"M\" type=\"surfaceshader\"><input name=\"specular_roughness\" type=\"float\" nodename=\"a\"/></standard_surface>"), CycleTextures, CycleMaterial));
+        TEST_EXPECT(IsNear(CycleMaterial.Roughness, 0.2f) && CycleTextures.HasWarning(TEXT("a (add), which reads its own output")));
+
+        // Nodes the document defines itself, each implemented by two of the one before, are as many as 2^20 when followed
+        FString Defined = TEXT("<nodedef name=\"ND_d0\" node=\"d0\"><input name=\"in\" type=\"float\" value=\"1\"/><output name=\"out\" type=\"float\"/></nodedef>"
+                               "<nodegraph name=\"NG_d0\" nodedef=\"ND_d0\"><dot name=\"s\" type=\"float\"><input name=\"in\" type=\"float\" interfacename=\"in\"/></dot><output name=\"out\" type=\"float\" nodename=\"s\"/></nodegraph>");
+        for (int32 Index = 1; Index <= 20; ++Index)
+        {
+            Defined += FString::Printf(TEXT("<nodedef name=\"ND_d%d\" node=\"d%d\"><input name=\"in\" type=\"float\" value=\"1\"/><output name=\"out\" type=\"float\"/></nodedef>"
+                                            "<nodegraph name=\"NG_d%d\" nodedef=\"ND_d%d\"><d%d name=\"a\" type=\"float\"/><d%d name=\"b\" type=\"float\"/>"
+                                            "<add name=\"s\" type=\"float\"><input name=\"in1\" type=\"float\" nodename=\"a\"/><input name=\"in2\" type=\"float\" nodename=\"b\"/></add>"
+                                            "<output name=\"out\" type=\"float\" nodename=\"s\"/></nodegraph>"), Index, Index, Index, Index, Index - 1, Index - 1);
+        }
+
+        FMaterialXTestTextures DefinedTextures;
+        FImportMaterial        DefinedMaterial;
+        TEST_EXPECT(ConvertText(Defined + TEXT("<d3 name=\"r\" type=\"float\"/><d20 name=\"m\" type=\"float\"/><standard_surface name=\"M\" type=\"surfaceshader\">"
+                                               "<input name=\"specular_roughness\" type=\"float\" nodename=\"r\"/><input name=\"metalness\" type=\"float\" nodename=\"m\"/></standard_surface>"), DefinedTextures, DefinedMaterial));
+        TEST_EXPECT(IsNear(DefinedMaterial.Roughness, 8.0f) && IsNear(DefinedMaterial.Metallic, 0.0f));
+        TEST_EXPECT(DefinedTextures.Warnings.Size() == 1 && DefinedTextures.HasWarning(TEXT("where the graph has too many nodes")));
+    }
+
+    TEST_SECTION(TEXT("A constant colour is converted from its space to linear Rec. 709, by its own attribute, an ancestor's or a conversion node; one in a space not known is said"));
+    {
+        const auto ReadBase = [](const FString& Input, FVector3& OutColor, FMaterialXTestTextures& OutTextures, const FString& Nodes = FString())
+        {
+            FImportMaterial Material;
+            const bool bConverted = ConvertText(Nodes + TEXT("<standard_surface name=\"M\" type=\"surfaceshader\">") + Input + TEXT("</standard_surface>"), OutTextures, Material);
+            OutColor = Material.Diffuse;
+            return bConverted;
+        };
+
+        FVector3 Color;
+        FMaterialXTestTextures Textures;
+        TEST_EXPECT(ReadBase(TEXT("<input name=\"base_color\" type=\"color3\" value=\"0.5, 0.02, 1\" colorspace=\"srgb_texture\"/>"), Color, Textures) && IsColor(Color, 0.2140411f, 0.0015480f, 1.0f));
+        TEST_EXPECT(ReadBase(TEXT("<input name=\"base_color\" type=\"color3\" value=\"0.5, 0.25, 1\" colorspace=\"lin_rec709\"/>"), Color, Textures) && IsColor(Color, 0.5f, 0.25f, 1.0f));
+        TEST_EXPECT(ReadBase(TEXT("<input name=\"base_color\" type=\"color3\" value=\"0.5, 0.25, 1\" colorspace=\"g22_rec709\"/>"), Color, Textures) && IsColor(Color, 0.2176376f, 0.0473661f, 1.0f));
+        TEST_EXPECT(ReadBase(TEXT("<input name=\"base_color\" type=\"color3\" value=\"1, 0, 0\" colorspace=\"acescg\"/>"), Color, Textures) && IsColor(Color, 1.7050510f, -0.1302564f, -0.0240034f));
+        TEST_EXPECT(ReadBase(TEXT("<input name=\"base_color\" type=\"color3\" value=\"0, 0.5, 0\" colorspace=\"srgb_displayp3\"/>"), Color, Textures) && IsColor(Color, -0.0481442f, 0.2230435f, -0.0168339f));
+        TEST_EXPECT(Textures.Warnings.IsEmpty());
+
+        // On the node, on the graph the node is in, and through a conversion node; a vector isn't a colour
+        const FString Connected = TEXT("<input name=\"base_color\" type=\"color3\" nodename=\"c\"/>");
+        TEST_EXPECT(ReadBase(Connected, Color, Textures, TEXT("<constant name=\"c\" type=\"color3\" colorspace=\"srgb_texture\"><input name=\"value\" type=\"color3\" value=\"0.5, 0.5, 0.5\"/></constant>")) && IsColor(Color, 0.2140411f, 0.2140411f, 0.2140411f));
+        TEST_EXPECT(ReadBase(TEXT("<input name=\"base_color\" type=\"color3\" nodegraph=\"g\" output=\"out\"/>"), Color, Textures,
+                             TEXT("<nodegraph name=\"g\" colorspace=\"srgb_texture\"><constant name=\"c\" type=\"color3\"><input name=\"value\" type=\"color3\" value=\"0.5, 0.5, 0.5\"/></constant>"
+                                  "<output name=\"out\" type=\"color3\" nodename=\"c\"/></nodegraph>")) && IsColor(Color, 0.2140411f, 0.2140411f, 0.2140411f));
+        TEST_EXPECT(ReadBase(Connected, Color, Textures, TEXT("<constant name=\"a\" type=\"color4\" colorspace=\"srgb_texture\"><input name=\"value\" type=\"color4\" value=\"0.5, 0.02, 1, 0.5\"/></constant>"
+                                                              "<convert name=\"c\" type=\"color3\"><input name=\"in\" type=\"color4\" nodename=\"a\"/></convert>")) && IsColor(Color, 0.2140411f, 0.0015480f, 1.0f));
+        TEST_EXPECT(ReadBase(Connected, Color, Textures, TEXT("<srgb_texture_to_lin_rec709 name=\"c\" type=\"color3\"><input name=\"in\" type=\"color3\" value=\"0.5, 0.5, 0.5\"/></srgb_texture_to_lin_rec709>")) && IsColor(Color, 0.2140411f, 0.2140411f, 0.2140411f));
+        TEST_EXPECT(Textures.Warnings.IsEmpty());
+
+        TEST_EXPECT(ReadBase(TEXT("<input name=\"base_color\" type=\"color3\" value=\"0.5, 0.25, 1\" colorspace=\"lin_camera\"/>"), Color, Textures) && IsColor(Color, 0.5f, 0.25f, 1.0f));
+        TEST_EXPECT(Textures.Warnings.Size() == 1 && Textures.HasWarning(TEXT("'M' has a colour in lin_camera, which the import reads with Rec. 709 primaries")));
+
+        FMaterialXTestTextures EmissiveTextures;
+        FImportMaterial        Emissive;
+        TEST_EXPECT(ConvertText(TEXT("<standard_surface name=\"M\" type=\"surfaceshader\"><input name=\"emission\" type=\"float\" value=\"2\"/>"
+                                     "<input name=\"emission_color\" type=\"color3\" value=\"0.5, 0.5, 0.5\" colorspace=\"srgb_texture\"/></standard_surface>"), EmissiveTextures, Emissive));
+        TEST_EXPECT(IsColor(Emissive.EmissiveColor, 0.2140411f, 0.2140411f, 0.2140411f) && Emissive.EmissiveIntensity == 2.0f && EmissiveTextures.Warnings.IsEmpty());
+    }
+
+    TEST_SECTION(TEXT("An inverted opacity texture is routed inverted, a normal map keeps its scale and turned over green, and an index of refraction is read without transmission"));
+    {
+        const FString Mask = TEXT("<image name=\"mask\" type=\"float\"><input name=\"file\" type=\"filename\" value=\"mask.png\"/></image>");
+        FMaterialXTestTextures Textures;
+        FImportMaterial        Material;
+        TEST_EXPECT(ConvertText(Mask + TEXT("<invert name=\"i\" type=\"float\"><input name=\"in\" type=\"float\" nodename=\"mask\"/></invert>"
+                                            "<open_pbr_surface name=\"M\" type=\"surfaceshader\"><input name=\"geometry_opacity\" type=\"float\" nodename=\"i\"/></open_pbr_surface>"), Textures, Material));
+        TEST_EXPECT(Material.Opacity == 1.0f && Material.bAlphaBlend && IsRoute(Material, EMaterialScalar::Opacity, EMaterialTexture::AlphaMask, ETextureChannel::R, true) && Textures.Warnings.IsEmpty());
+
+        // One of the base colour's alpha, and a half of it taken from one, whose rest is left out
+        FMaterialXTestTextures AlphaTextures;
+        FImportMaterial        Alpha;
+        TEST_EXPECT(ConvertText(TEXT("<image name=\"base\" type=\"color4\"><input name=\"file\" type=\"filename\" value=\"base.png\"/></image>"
+                                     "<separate4 name=\"s\" type=\"multioutput\"><input name=\"in\" type=\"color4\" nodename=\"base\"/></separate4>"
+                                     "<combine3 name=\"c\" type=\"color3\"><input name=\"in1\" type=\"float\" nodename=\"s\" output=\"outr\"/><input name=\"in2\" type=\"float\" nodename=\"s\" output=\"outg\"/>"
+                                     "<input name=\"in3\" type=\"float\" nodename=\"s\" output=\"outb\"/></combine3>"
+                                     "<multiply name=\"h\" type=\"float\"><input name=\"in1\" type=\"float\" nodename=\"s\" output=\"outa\"/><input name=\"in2\" type=\"float\" value=\"0.5\"/></multiply>"
+                                     "<invert name=\"i\" type=\"float\"><input name=\"in\" type=\"float\" nodename=\"h\"/></invert>"
+                                     "<open_pbr_surface name=\"M\" type=\"surfaceshader\"><input name=\"base_color\" type=\"color3\" nodename=\"c\"/>"
+                                     "<input name=\"geometry_opacity\" type=\"float\" nodename=\"i\"/></open_pbr_surface>"), AlphaTextures, Alpha));
+        TEST_EXPECT(Alpha.Opacity == 0.5f && IsRoute(Alpha, EMaterialScalar::Opacity, EMaterialTexture::Diffuse, ETextureChannel::A, true) && Alpha.Textures[EMaterialTexture::AlphaMask] < 0);
+        TEST_EXPECT(AlphaTextures.Warnings.Size() == 1 && AlphaTextures.HasWarning(TEXT("'M' offsets its geometry_opacity texture, which the import leaves out")));
+
+        const FString NormalImage = TEXT("<image name=\"n\" type=\"vector3\"><input name=\"file\" type=\"filename\" value=\"normal.png\"/></image>");
+        const FString NormalShader = TEXT("<standard_surface name=\"M\" type=\"surfaceshader\"><input name=\"normal\" type=\"vector3\" nodename=\"m\"/></standard_surface>");
+        FMaterialXTestTextures ScaledTextures;
+        FImportMaterial        Scaled;
+        TEST_EXPECT(ConvertText(NormalImage + NormalShader + TEXT("<normalmap name=\"m\" type=\"vector3\"><input name=\"in\" type=\"vector3\" nodename=\"n\"/><input name=\"scale\" type=\"float\" value=\"0.5\"/></normalmap>"), ScaledTextures, Scaled));
+        TEST_EXPECT(Scaled.NormalScale == 0.5f && Scaled.Textures[EMaterialTexture::Normal] >= 0 && IsEnumFlagSet(Scaled.MaterialFlags, EMaterialFlags::NormalMapPositiveY) && ScaledTextures.Warnings.IsEmpty());
+
+        FMaterialXTestTextures UnevenTextures;
+        FImportMaterial        Uneven;
+        TEST_EXPECT(ConvertText(NormalImage + NormalShader + TEXT("<normalmap name=\"m\" type=\"vector3\"><input name=\"in\" type=\"vector3\" nodename=\"n\"/><input name=\"scale\" type=\"vector2\" value=\"0.5, 1\"/></normalmap>"), UnevenTextures, Uneven));
+        TEST_EXPECT(Uneven.NormalScale == 0.5f && UnevenTextures.Warnings.Size() == 1 && UnevenTextures.HasWarning(TEXT("scales its normal map or reads its channels unusually")));
+
+        // Green taken from one, before a normal map node and in UsdPreviewSurface's reading of a DirectX map
+        FMaterialXTestTextures DownTextures;
+        FImportMaterial        Down;
+        TEST_EXPECT(ConvertText(NormalImage + NormalShader + TEXT("<separate3 name=\"s\" type=\"multioutput\"><input name=\"in\" type=\"vector3\" nodename=\"n\"/></separate3>"
+                                     "<invert name=\"i\" type=\"float\"><input name=\"in\" type=\"float\" nodename=\"s\" output=\"outy\"/></invert>"
+                                     "<combine3 name=\"c\" type=\"vector3\"><input name=\"in1\" type=\"float\" nodename=\"s\" output=\"outx\"/><input name=\"in2\" type=\"float\" nodename=\"i\"/>"
+                                     "<input name=\"in3\" type=\"float\" nodename=\"s\" output=\"outz\"/></combine3>"
+                                     "<normalmap name=\"m\" type=\"vector3\"><input name=\"in\" type=\"vector3\" nodename=\"c\"/></normalmap>"), DownTextures, Down));
+        TEST_EXPECT(!IsEnumFlagSet(Down.MaterialFlags, EMaterialFlags::NormalMapPositiveY) && Down.NormalScale == 1.0f && Down.Textures[EMaterialTexture::Normal] >= 0 && DownTextures.Warnings.IsEmpty());
+
+        const auto ReadPreview = [](const CHAR_T* Scale, const CHAR_T* Bias, FMaterialXTestTextures& OutTextures, FImportMaterial& OutMaterial)
+        {
+            return ConvertText(FString::Printf(TEXT("<UsdUVTexture name=\"t\" type=\"multioutput\"><input name=\"file\" type=\"filename\" value=\"normal.png\"/>"
+                                                    "<input name=\"scale\" type=\"color4\" value=\"%s\"/><input name=\"bias\" type=\"color4\" value=\"%s\"/></UsdUVTexture>"
+                                                    "<UsdPreviewSurface name=\"M\" type=\"surfaceshader\"><input name=\"normal\" type=\"vector3\" nodename=\"t\" output=\"rgb\"/>"
+                                                    "<input name=\"ior\" type=\"float\" value=\"1.33\"/></UsdPreviewSurface>"), Scale, Bias), OutTextures, OutMaterial);
+        };
+
+        FMaterialXTestTextures PreviewTextures;
+        FImportMaterial        Preview;
+        TEST_EXPECT(ReadPreview(TEXT("2, -2, 2, 1"), TEXT("-1, 1, -1, 0"), PreviewTextures, Preview) && PreviewTextures.Warnings.IsEmpty());
+        TEST_EXPECT(!IsEnumFlagSet(Preview.MaterialFlags, EMaterialFlags::NormalMapPositiveY) && IsNear(Preview.IndexOfRefraction, 1.33f));
+
+        // Its constant opacity is light passing through, unless its threshold cuts it out
+        FMaterialXTestTextures ClearTextures;
+        FImportMaterial        Clear;
+        TEST_EXPECT(ConvertText(TEXT("<UsdPreviewSurface name=\"M\" type=\"surfaceshader\"><input name=\"opacity\" type=\"float\" value=\"0.25\"/></UsdPreviewSurface>"), ClearTextures, Clear));
+        TEST_EXPECT(IsNear(Clear.Transmission, 0.75f) && IsNear(Clear.Opacity, 1.0f) && !Clear.bAlphaBlend && !IsEnumFlagSet(Clear.MaterialFlags, EMaterialFlags::EnableAlpha));
+
+        FMaterialXTestTextures CutTextures;
+        FImportMaterial        Cut;
+        TEST_EXPECT(ConvertText(TEXT("<UsdPreviewSurface name=\"M\" type=\"surfaceshader\"><input name=\"opacity\" type=\"float\" value=\"0.25\"/><input name=\"opacityThreshold\" type=\"float\" value=\"0.5\"/></UsdPreviewSurface>"), CutTextures, Cut));
+        TEST_EXPECT(Cut.Transmission == 0.0f && IsNear(Cut.Opacity, 0.25f) && IsEnumFlagSet(Cut.MaterialFlags, EMaterialFlags::EnableAlpha));
+
+        FMaterialXTestTextures OddTextures;
+        FImportMaterial        Odd;
+        TEST_EXPECT(ReadPreview(TEXT("-2, 2, 2, 1"), TEXT("1, -1, -1, 0"), OddTextures, Odd) && OddTextures.HasWarning(TEXT("scales its normal map or reads its channels unusually")));
+        TEST_EXPECT(IsEnumFlagSet(Odd.MaterialFlags, EMaterialFlags::NormalMapPositiveY));
+    }
+
+    TEST_SECTION(TEXT("A transmission texture leaves a blended surface its opacity texture, and a scaled, offset or constant displacement is said"));
+    {
+        const FString Images = TEXT("<image name=\"mask\" type=\"color3\"><input name=\"file\" type=\"filename\" value=\"mask.png\"/></image>"
+                                    "<image name=\"glass\" type=\"float\"><input name=\"file\" type=\"filename\" value=\"glass.png\"/></image>");
+        FMaterialXTestTextures BothTextures;
+        FImportMaterial        Both;
+        TEST_EXPECT(ConvertText(Images + TEXT("<standard_surface name=\"M\" type=\"surfaceshader\"><input name=\"opacity\" type=\"color3\" nodename=\"mask\"/><input name=\"transmission\" type=\"float\" nodename=\"glass\"/></standard_surface>"), BothTextures, Both));
+        TEST_EXPECT(IsRoute(Both, EMaterialScalar::Opacity, EMaterialTexture::AlphaMask, ETextureChannel::R) && Both.Textures[EMaterialTexture::Transmission] >= 0 && Both.Transmission == 1.0f && Both.bAlphaBlend);
+
+        FMaterialXTestTextures GlassTextures;
+        FImportMaterial        Glass;
+        TEST_EXPECT(ConvertText(Images + TEXT("<standard_surface name=\"M\" type=\"surfaceshader\"><input name=\"transmission\" type=\"float\" nodename=\"glass\"/></standard_surface>"), GlassTextures, Glass));
+        TEST_EXPECT(IsRoute(Glass, EMaterialScalar::Opacity, EMaterialTexture::Transmission, ETextureChannel::R, true) && !Glass.bAlphaBlend);
+
+        const auto ReadDisplaced = [&Images](const CHAR_T* Inputs, FMaterialXTestTextures& OutTextures)
+        {
+            FImportMaterial Material;
+            const bool bConverted = ConvertText(Images + TEXT("<standard_surface name=\"s\" type=\"surfaceshader\"/><multiply name=\"half\" type=\"float\"><input name=\"in1\" type=\"float\" nodename=\"glass\"/>"
+                                                              "<input name=\"in2\" type=\"float\" value=\"0.5\"/></multiply><displacement name=\"d\" type=\"displacementshader\">") + Inputs +
+                                                TEXT("</displacement><surfacematerial name=\"M\" type=\"material\"><input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"s\"/>"
+                                                     "<input name=\"displacementshader\" type=\"displacementshader\" nodename=\"d\"/></surfacematerial>"), OutTextures, Material);
+            return bConverted ? OutTextures.Warnings.Size() : -1;
+        };
+
+        const CHAR_T* const Said = TEXT("'M' scales or offsets its displacement, which the import leaves out");
+        FMaterialXTestTextures Plain, Scaled, Halved, Raised;
+        TEST_EXPECT(ReadDisplaced(TEXT("<input name=\"displacement\" type=\"float\" nodename=\"glass\"/>"), Plain) == 0 && Plain.Added.Size() == 1);
+        TEST_EXPECT(ReadDisplaced(TEXT("<input name=\"displacement\" type=\"float\" nodename=\"glass\"/><input name=\"scale\" type=\"float\" value=\"0.1\"/>"), Scaled) == 1 && Scaled.HasWarning(Said));
+        TEST_EXPECT(ReadDisplaced(TEXT("<input name=\"displacement\" type=\"float\" nodename=\"half\"/>"), Halved) == 1 && Halved.HasWarning(Said));
+        TEST_EXPECT(ReadDisplaced(TEXT("<input name=\"displacement\" type=\"float\" value=\"0.2\"/>"), Raised) == 1 && Raised.HasWarning(Said));
     }
 
     TEST_SECTION(TEXT("disney_principled, an unlit surface read as a lit one of its colour, and the geometry's normal for a normal"));

@@ -441,6 +441,9 @@ public:
     /** @brief A model's transform from its parent's, without its geometric transform, as FBX composes it for row vectors */
     NODISCARD static FDoubleMatrix ComputeLocalTransform(const FFBXTransform& Transform);
 
+    /** @brief A model's transform to the scene's space from its parent's, for a model that has one, its inherit type honoured */
+    NODISCARD static FDoubleMatrix ComputeWorldTransform(const FDoubleMatrix& ParentWorld, const FFBXTransform& ParentTransform, const FFBXTransform& Transform);
+
     /** @brief The geometric transform, which places a model's geometry but not its children */
     NODISCARD static FDoubleMatrix ComputeGeometricTransform(const FFBXTransform& Transform);
 

@@ -113,6 +113,8 @@ static int32 RunAssetCoreTests()
     RUN_TEST(TEXT("FBXImporter"), FBXImporter_Test());
     RUN_TEST(TEXT("OBJImporter"), OBJImporter_Test());
     RUN_TEST(TEXT("USDImporter"), USDImporter_Test());
+    RUN_TEST(TEXT("USDInstancing"), USDInstancing_Test());
+    RUN_TEST(TEXT("USDOddValues"), USDOddValues_Test());
     RUN_TEST(TEXT("AlembicImporter"), AlembicImporter_Test());
     RUN_TEST(TEXT("MaterialXMaterials"), MaterialXMaterials_Test());
     RUN_TEST(TEXT("AssetExporter"), AssetExporter_Test());
@@ -126,6 +128,7 @@ static int32 RunAssetCoreTests()
         RUN_TEST(TEXT("TextureLarge"), TextureLarge_Test());
         RUN_TEST(TEXT("FBXLarge"), FBXLarge_Test());
         RUN_TEST(TEXT("MeshLarge"), MeshLarge_Test());
+        RUN_TEST(TEXT("USDInstancingLarge"), USDInstancingLarge_Test());
     }
 
     FTaskGraph::Release();

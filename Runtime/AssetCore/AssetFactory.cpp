@@ -22,6 +22,11 @@ FAssetImportContext::FAssetImportContext(const FString& InSourcePath, const FStr
 
 FAssetImportContext::~FAssetImportContext() = default;
 
+void FAssetImportContext::SetSourceBytes(TArray64<uint8>&& InSourceBytes)
+{
+    SourceBytes = ::Move(InSourceBytes);
+}
+
 void FAssetImportContext::SetUsedSettings(const FJsonValue& InUsedSettings)
 {
     UsedSettings = InUsedSettings;

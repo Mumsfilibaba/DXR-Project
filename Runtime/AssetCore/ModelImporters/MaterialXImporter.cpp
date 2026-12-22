@@ -24,10 +24,7 @@ public:
 
     virtual void AddWarning(const FString& Warning) override
     {
-        if (!Scene.Warnings.Contains(Warning))
-        {
-            Scene.Warnings.Add(Warning);
-        }
+        Scene.Warnings.AddUnique(Warning);
     }
 
     virtual void AddTextureWarning(const FString& Warning) override

@@ -229,8 +229,11 @@ struct FImportEnvironment
 {
     FString Name;
 
-    /** @brief The panorama a dome light shows, which imports as an environment asset */
+    /** @brief The panorama a dome light shows, which imports as an environment asset; one in a package a path beside the package naming it */
     FString SourcePath;
+
+    /** @brief The encoded panorama of one in a package; empty for a file on disk */
+    TArray64<uint8> EmbeddedData;
 
     /** @brief The dome light's intensity, its exposure applied */
     float    Intensity = 1.0f;
@@ -374,13 +377,17 @@ struct ASSETCORE_API ImportScenes
      */
     static bool SetTextureWrap(FImportMaterial& Material, EMaterialTexture::Type Texture, EMaterialTextureWrap WrapU, EMaterialTextureWrap WrapV);
 
-    /** @brief A face's corners as triangles in its own winding: a fan for triangles and quads, ear clipping in the face's plane for larger
-     *  ones; OutCorners gets three corner numbers, counted within the face, per triangle */
+    /** @brief A face's corners as triangles in its own winding: a quad split from its first corner unless that turns a triangle over, and ear
+     *  clipping in the face's plane for a larger face, which may have holes bridged to its outline by edges used twice. OutCorners gets three
+     *  corner numbers, counted within the face, per triangle */
     static void TriangulatePolygon(const TArray<double>& Points, const int32* FacePoints, int32 NumCorners, TArray<int32>& OutCorners);
 
     /** @brief A frame of triangles as the engine's mesh: a submesh per slot, each with its own vertices welded where position, normal and UV
      *  all match. Normals are taken as they are, and tangents are left to the caller, who may still mirror the mesh */
     NODISCARD static FMeshData MakeMesh(const FString& Name, const FGeometryCacheSourceFrame& Frame, int32 NumSlots);
+
+    /** @brief Gives a frame the UVs and velocities its cache holds in every frame, zero where it has none, and takes away what the cache has not */
+    static void FitFrame(FGeometryCacheSourceFrame& Frame, const FGeometryCacheDesc& Desc);
 
     /** @return Returns the node's transform relative to the scene: its local transform followed by its parents' */
     NODISCARD static FMatrix4 GetWorldTransform(const FImportScene& Scene, int32 NodeIndex);

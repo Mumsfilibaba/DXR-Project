@@ -1,0 +1,243 @@
+{
+ "1": {
+  "Gprims": {
+   "Box": {
+    "Color": null,
+    "Material": "Red",
+    "Purpose": "default"
+   },
+   "Lid": {
+    "Color": null,
+    "Material": "Own",
+    "Purpose": "default"
+   }
+  },
+  "Name": "RedFirst"
+ },
+ "10": {
+  "Gprims": {
+   "Box": {
+    "Color": null,
+    "Material": null,
+    "Purpose": "default"
+   },
+   "Lid": {
+    "Color": null,
+    "Material": "Own",
+    "Purpose": "default"
+   }
+  },
+  "Name": "Tagged"
+ },
+ "11": {
+  "Gprims": {
+   "Box": {
+    "Color": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "Material": null,
+    "Purpose": "default"
+   },
+   "Lid": {
+    "Color": null,
+    "Material": "Own",
+    "Purpose": "default"
+   }
+  },
+  "Name": "TintedBelow"
+ },
+ "12": {
+  "Gprims": {
+   "Box": {
+    "Color": null,
+    "Material": null,
+    "Purpose": "default"
+   },
+   "Lid": {
+    "Color": null,
+    "Material": "Own",
+    "Purpose": "default"
+   }
+  },
+  "Name": "TintStopped"
+ },
+ "13": {
+  "Gprims": {
+   "Box": {
+    "Color": null,
+    "Material": "Red",
+    "Purpose": "default"
+   },
+   "Lid": {
+    "Color": null,
+    "Material": "Own",
+    "Purpose": "default"
+   }
+  },
+  "Name": "InCollection"
+ },
+ "14": {
+  "Gprims": {
+   "Box": {
+    "Color": null,
+    "Material": null,
+    "Purpose": "default"
+   },
+   "Lid": {
+    "Color": null,
+    "Material": "Own",
+    "Purpose": "default"
+   }
+  },
+  "Name": "OutOfCollection"
+ },
+ "15": {
+  "Gprims": {
+   "Box": {
+    "Color": null,
+    "Material": null,
+    "Purpose": "proxy"
+   },
+   "Lid": {
+    "Color": null,
+    "Material": "Own",
+    "Purpose": "proxy"
+   }
+  },
+  "Name": "Proxy"
+ },
+ "2": {
+  "Gprims": {
+   "Box": {
+    "Color": null,
+    "Material": "Blue",
+    "Purpose": "default"
+   },
+   "Lid": {
+    "Color": null,
+    "Material": "Own",
+    "Purpose": "default"
+   }
+  },
+  "Name": "Blue"
+ },
+ "3": {
+  "Gprims": {
+   "Box": {
+    "Color": null,
+    "Material": "Red",
+    "Purpose": "default"
+   },
+   "Lid": {
+    "Color": null,
+    "Material": "Own",
+    "Purpose": "default"
+   }
+  },
+  "Name": "RedAgain"
+ },
+ "4": {
+  "Gprims": {
+   "Box": {
+    "Color": null,
+    "Material": "Red",
+    "Purpose": "default"
+   },
+   "Lid": {
+    "Color": null,
+    "Material": "Red",
+    "Purpose": "default"
+   }
+  },
+  "Name": "RedStronger"
+ },
+ "5": {
+  "Gprims": {
+   "Box": {
+    "Color": null,
+    "Material": "Blue",
+    "Purpose": "default"
+   },
+   "Lid": {
+    "Color": null,
+    "Material": "Own",
+    "Purpose": "default"
+   }
+  },
+  "Name": "BlueBelow"
+ },
+ "6": {
+  "Gprims": {
+   "Box": {
+    "Color": null,
+    "Material": null,
+    "Purpose": "default"
+   },
+   "Lid": {
+    "Color": null,
+    "Material": "Own",
+    "Purpose": "default"
+   }
+  },
+  "Name": "Plain"
+ },
+ "7": {
+  "Gprims": {
+   "Box": {
+    "Color": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "Material": null,
+    "Purpose": "default"
+   },
+   "Lid": {
+    "Color": null,
+    "Material": "Own",
+    "Purpose": "default"
+   }
+  },
+  "Name": "Painted"
+ },
+ "8": {
+  "Gprims": {
+   "Box": {
+    "Color": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "Material": null,
+    "Purpose": "default"
+   },
+   "Lid": {
+    "Color": null,
+    "Material": "Own",
+    "Purpose": "default"
+   }
+  },
+  "Name": "PaintedAgain"
+ },
+ "9": {
+  "Gprims": {
+   "Box": {
+    "Color": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "Material": null,
+    "Purpose": "default"
+   },
+   "Lid": {
+    "Color": null,
+    "Material": "Own",
+    "Purpose": "default"
+   }
+  },
+  "Name": "PaintedGreen"
+ }
+}

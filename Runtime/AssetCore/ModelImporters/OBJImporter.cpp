@@ -30,8 +30,34 @@ static FString JoinList(const TArray<FString>& Items)
     return List;
 }
 
-// A quad's two triangles split along its shorter diagonal, the one from its second corner where the two are as long. The lengths are
-// compared in doubles from the corners' float positions, which is exact for them, so the split doesn't depend on how floats round
+// Whether a quad's two triangles face the way the whole quad does, which one of them doesn't where the split runs outside a concave quad
+static bool FacesOneWay(const double (&Points)[4][3], const int32 (&Split)[6])
+{
+    double Normals[2][3];
+    double Whole[3];
+    for (int32 Axis = 0; Axis < 3; ++Axis)
+    {
+        const int32 U = (Axis + 1) % 3;
+        const int32 V = (Axis + 2) % 3;
+        for (int32 Triangle = 0; Triangle < 2; ++Triangle)
+        {
+            const double (&A)[3] = Points[Split[Triangle * 3]];
+            const double (&B)[3] = Points[Split[Triangle * 3 + 1]];
+            const double (&C)[3] = Points[Split[Triangle * 3 + 2]];
+            Normals[Triangle][Axis] = (B[U] - A[U]) * (C[V] - A[V]) - (B[V] - A[V]) * (C[U] - A[U]);
+        }
+
+        Whole[Axis] = Normals[0][Axis] + Normals[1][Axis];
+    }
+
+    const double First  = Normals[0][0] * Whole[0] + Normals[0][1] * Whole[1] + Normals[0][2] * Whole[2];
+    const double Second = Normals[1][0] * Whole[0] + Normals[1][1] * Whole[1] + Normals[1][2] * Whole[2];
+    return First >= 0.0 && Second >= 0.0;
+}
+
+// A quad's two triangles split along its shorter diagonal, the one from its second corner where the two are as long, unless that runs
+// outside a concave quad. The lengths are compared in doubles from the corners' float positions, which is exact for them, so the split
+// doesn't depend on how floats round
 static void SplitQuad(const FOBJModel& Model, const FOBJCorner* Corners, int32 (&OutCorners)[6])
 {
     double Points[4][3];
@@ -53,9 +79,65 @@ static void SplitQuad(const FOBJModel& Model, const FOBJCorner* Corners, int32 (
 
     const int32 Along02[6] = { 0, 1, 2, 0, 2, 3 };
     const int32 Along13[6] = { 0, 1, 3, 1, 2, 3 };
+    bool bAlong02 = Length02 < Length13;
+    if (!FacesOneWay(Points, bAlong02 ? Along02 : Along13) && FacesOneWay(Points, bAlong02 ? Along13 : Along02))
+    {
+        bAlong02 = !bAlong02;
+    }
+
     for (int32 Index = 0; Index < 6; ++Index)
     {
-        OutCorners[Index] = Length02 < Length13 ? Along02[Index] : Along13[Index];
+        OutCorners[Index] = bAlong02 ? Along02[Index] : Along13[Index];
+    }
+}
+
+// A shape's faces as triangles, each with its face: a quad split along its shorter diagonal and a larger face clipped in its plane
+static void TriangulateShape(const FOBJModel& Model, const FOBJShape& Shape, TArray<FOBJCorner>& OutTriangles, TArray<int32>& OutFaces)
+{
+    OutTriangles.Clear();
+    OutFaces.Clear();
+
+    TArray<int32> FacePoints;
+    TArray<int32> Clipped;
+    for (int32 Face = Shape.FirstFace; Face < Shape.FirstFace + Shape.NumFaces; ++Face)
+    {
+        const FOBJFace&   Polygon = Model.Faces[Face];
+        const FOBJCorner* Corners = &Model.Corners[Polygon.FirstCorner];
+        if (Polygon.NumCorners == 3)
+        {
+            OutTriangles.Append({ Corners[0], Corners[1], Corners[2] });
+            OutFaces.Add(Face);
+        }
+        else if (Polygon.NumCorners == 4)
+        {
+            int32 Split[6];
+            SplitQuad(Model, Corners, Split);
+            for (int32 Corner = 0; Corner < 6; ++Corner)
+            {
+                OutTriangles.Add(Corners[Split[Corner]]);
+            }
+
+            OutFaces.Append({ Face, Face });
+        }
+        else
+        {
+            FacePoints.Clear();
+            Clipped.Clear();
+            for (int32 Corner = 0; Corner < Polygon.NumCorners; ++Corner)
+            {
+                FacePoints.Add(Corners[Corner].Position);
+            }
+
+            ImportScenes::TriangulatePolygon(Model.Positions, FacePoints.Data(), Polygon.NumCorners, Clipped);
+            for (int32 Corner = 0; Corner < Clipped.Size(); ++Corner)
+            {
+                OutTriangles.Add(Corners[Clipped[Corner]]);
+                if (Corner % 3 == 0)
+                {
+                    OutFaces.Add(Face);
+                }
+            }
+        }
     }
 }
 
@@ -136,6 +218,7 @@ static FString ListUnread(const FOBJMaterial& Material, bool bSponza)
         AddIf(Options.Base != 0.0 || Options.Gain != 1.0, TEXT("-mm"));
         AddIf(Options.Turbulence[0] != 0.0 || Options.Turbulence[1] != 0.0 || Options.Turbulence[2] != 0.0, TEXT("-t"));
         AddIf(Options.Boost != 0.0, TEXT("-boost"));
+        AddIf(Options.BumpMultiplier != 1.0 && Map.Statement != TEXT("bump") && Map.Statement != TEXT("norm"), TEXT("-bm"));
         AddIf(Options.bColorCorrection, TEXT("-cc"));
         AddIf(!Options.bBlendU || !Options.bBlendV, TEXT("-blendu or -blendv off"));
         AddIf(Options.Resolution != 0, TEXT("-texres"));
@@ -453,6 +536,10 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         if (bGreyBump && MaterialData.Textures[EMaterialTexture::Height] < 0)
         {
             MaterialData.Textures[EMaterialTexture::Height] = Bump;
+            if (BumpMap->BumpMultiplier != 1.0)
+            {
+                TextureWarnings.AddUnique(FString::Printf(TEXT("'%s''s bump map is a height map, whose -bm of %g isn't applied"), *Mat.Name, BumpMap->BumpMultiplier));
+            }
         }
         else if (Bump >= 0 && UsedNormal != BumpMap)
         {
@@ -575,13 +662,41 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         return FVector3(static_cast<float>(Model.Positions[Point * 3]), static_cast<float>(Model.Positions[Point * 3 + 1]), static_cast<float>(Model.Positions[Point * 3 + 2]));
     };
 
-    // Every object and group becomes a node with an identity transform, placing its own mesh; each face is triangles, a quad split along its
-    // shorter diagonal and a larger face clipped in its plane
-    FVertexWelder      Welder;
-    TArray<FOBJCorner> Triangles;
-    TArray<int32>      TriangleFaces;
-    TArray<int32>      FacePoints;
-    TArray<int32>      Clipped;
+    const auto GetSmoothingKey = [](uint32 Group, int32 Point)
+    {
+        return (static_cast<uint64>(Group) << 32) | static_cast<uint32>(Point);
+    };
+
+    const auto GetFaceNormal = [&](const FOBJCorner* Corners)
+    {
+        const FVector3 First = GetPosition(Corners[0].Position);
+        return (GetPosition(Corners[1].Position) - First).CrossProduct(GetPosition(Corners[2].Position) - First);
+    };
+
+    // A corner without a normal of its own gets one from its face's smoothing group: the face's own in group 0, which is off, and in any
+    // other the faces of that group around the same point, each weighted by its area. A smoothing group is the file's, so it reaches across
+    // the objects and groups its faces are in
+    FVertexWelder          Welder;
+    TArray<FOBJCorner>     Triangles;
+    TArray<int32>          TriangleFaces;
+    TMap<uint64, FVector3> SmoothNormals;
+    const bool bSmoothed = bMeshes && (bGroups || Model.Corners.ContainsWithPredicate([](const FOBJCorner& Corner) { return Corner.Normal < 0; })) &&
+                           Model.Faces.ContainsWithPredicate([](const FOBJFace& Face) { return Face.SmoothingGroup != 0; });
+    for (int32 ShapeIndex = 0; bSmoothed && ShapeIndex < Model.Shapes.Size(); ++ShapeIndex)
+    {
+        TriangulateShape(Model, Model.Shapes[ShapeIndex], Triangles, TriangleFaces);
+        for (int32 Triangle = 0; Triangle < TriangleFaces.Size(); ++Triangle)
+        {
+            const FVector3 Normal = GetFaceNormal(&Triangles[Triangle * 3]);
+            const uint32   Group  = Model.Faces[TriangleFaces[Triangle]].SmoothingGroup;
+            for (int32 Corner = 0; Group != 0 && Corner < 3; ++Corner)
+            {
+                SmoothNormals.FindOrAdd(GetSmoothingKey(Group, Triangles[Triangle * 3 + Corner].Position)) += Normal;
+            }
+        }
+    }
+
+    // Every object and group becomes a node with an identity transform, placing its own mesh
     for (int32 ShapeIndex = 0; ShapeIndex < Model.Shapes.Size(); ++ShapeIndex)
     {
         const FOBJShape& Shape = Model.Shapes[ShapeIndex];
@@ -604,48 +719,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
             continue;
         }
 
-        Triangles.Clear();
-        TriangleFaces.Clear();
-        for (int32 Face = Shape.FirstFace; Face < Shape.FirstFace + Shape.NumFaces; ++Face)
-        {
-            const FOBJFace&   Polygon = Model.Faces[Face];
-            const FOBJCorner* Corners = &Model.Corners[Polygon.FirstCorner];
-            if (Polygon.NumCorners == 3)
-            {
-                Triangles.Append({ Corners[0], Corners[1], Corners[2] });
-                TriangleFaces.Add(Face);
-            }
-            else if (Polygon.NumCorners == 4)
-            {
-                int32 Split[6];
-                SplitQuad(Model, Corners, Split);
-                for (int32 Corner = 0; Corner < 6; ++Corner)
-                {
-                    Triangles.Add(Corners[Split[Corner]]);
-                }
-
-                TriangleFaces.Append({ Face, Face });
-            }
-            else
-            {
-                FacePoints.Clear();
-                Clipped.Clear();
-                for (int32 Corner = 0; Corner < Polygon.NumCorners; ++Corner)
-                {
-                    FacePoints.Add(Corners[Corner].Position);
-                }
-
-                ImportScenes::TriangulatePolygon(Model.Positions, FacePoints.Data(), Polygon.NumCorners, Clipped);
-                for (int32 Corner = 0; Corner < Clipped.Size(); ++Corner)
-                {
-                    Triangles.Add(Corners[Clipped[Corner]]);
-                    if (Corner % 3 == 0)
-                    {
-                        TriangleFaces.Add(Face);
-                    }
-                }
-            }
-        }
+        TriangulateShape(Model, Shape, Triangles, TriangleFaces);
 
         // Start a new mesh, whose submeshes pick their materials through the node's slots
         const int32 NumTriangles = TriangleFaces.Size();
@@ -654,29 +728,6 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         MeshData.Indices.Reserve(NumTriangles * 3);
         MeshData.VertexAttributes |= bHasColors ? EMeshVertexAttributes::Color : EMeshVertexAttributes::None;
         Welder.Reset();
-
-        // A corner without a normal of its own gets one from its face's smoothing group: the face's own in group 0, which is off, and in any
-        // other the faces of that group around the same point, each weighted by its area
-        TArray<FVector3>       FaceNormals;
-        TMap<uint64, FVector3> SmoothNormals;
-        bool bGenerated = bGroups;
-        for (int32 Corner = 0; Corner < Triangles.Size() && !bGenerated; ++Corner)
-        {
-            bGenerated = Triangles[Corner].Normal < 0;
-        }
-
-        for (int32 Triangle = 0; bGenerated && Triangle < NumTriangles; ++Triangle)
-        {
-            const FVector3 Corners[3] = { GetPosition(Triangles[Triangle * 3].Position), GetPosition(Triangles[Triangle * 3 + 1].Position), GetPosition(Triangles[Triangle * 3 + 2].Position) };
-            const FVector3 Normal     = (Corners[1] - Corners[0]).CrossProduct(Corners[2] - Corners[0]);
-            FaceNormals.Add(Normal);
-            const uint32 Group = Model.Faces[TriangleFaces[Triangle]].SmoothingGroup;
-            for (int32 Corner = 0; Group != 0 && Corner < 3; ++Corner)
-            {
-                const uint64 Key = (static_cast<uint64>(Group) << 32) | static_cast<uint32>(Triangles[Triangle * 3 + Corner].Position);
-                SmoothNormals.FindOrAdd(Key) += Normal;
-            }
-        }
 
         const auto GetMaterial = [&](int32 Triangle)
         {
@@ -724,9 +775,9 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
                     }
                     else
                     {
-                        const FVector3* Smooth = Group != 0 ? SmoothNormals.Find((static_cast<uint64>(Group) << 32) | static_cast<uint32>(Index.Position)) : nullptr;
+                        const FVector3* Smooth = Group != 0 ? SmoothNormals.Find(GetSmoothingKey(Group, Index.Position)) : nullptr;
                         // A face of the same plane may have -0 or +0 (B15)
-                        Vertex.Normal = FoldNegativeZero((Smooth ? *Smooth : FaceNormals[Triangle]).GetNormalized());
+                        Vertex.Normal = FoldNegativeZero((Smooth ? *Smooth : GetFaceNormal(&Triangles[Triangle * 3])).GetNormalized());
                     }
 
                     // A material's -s and -o scale and move the coordinates, which then turn v downwards

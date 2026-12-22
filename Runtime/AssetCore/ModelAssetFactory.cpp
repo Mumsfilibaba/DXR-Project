@@ -1911,7 +1911,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     // Each sky as an environment asset beside the model's, imported by the environment factory with its defaults; skies sharing a name are
     // numbered apart
     TArray<FString> EnvironmentNames;
-    for (const FImportEnvironment& Environment : Scene.Environments)
+    for (FImportEnvironment& Environment : Scene.Environments)
     {
         if (!EnvironmentFactory)
         {
@@ -1928,6 +1928,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         EnvironmentNames.Add(EnvironmentName);
 
         FAssetImportContext    EnvironmentContext(Environment.SourcePath, Context.GetDestinationFolder(), Context.GetDestinationDirectory(), FJsonValue(), FString(TEXT("Environments/")) + EnvironmentName);
+        EnvironmentContext.SetSourceBytes(::Move(Environment.EmbeddedData));
         TArray<FImportedAsset> EnvironmentAssets;
         FJsonValue             EnvironmentSettings;
         FString                EnvironmentError;

@@ -272,6 +272,43 @@ FDoubleMatrix FFBXScene::ComputeLocalTransform(const FFBXTransform& Transform)
     return Transpose(Result);
 }
 
+FDoubleMatrix FFBXScene::ComputeWorldTransform(const FDoubleMatrix& ParentWorld, const FFBXTransform& ParentTransform, const FFBXTransform& Transform)
+{
+    const FDoubleMatrix LocalTransform = ComputeLocalTransform(Transform);
+    if (Transform.InheritType == EFBXInheritType::RSrs)
+    {
+        return DoubleMatrix::Multiply(LocalTransform, ParentWorld);
+    }
+
+    // The FBX SDK's composition for the other inherit types, for column vectors: the translation through the parent's whole transform, and the
+    // rotation and scale with the parent's rotation first, its own rotation, then the parent's scale, without the parent's own local scale for
+    // Rrs, and its own scale
+    const FDoubleMatrix Parent         = Transpose(ParentWorld);
+    const FDoubleMatrix Local          = Transpose(LocalTransform);
+    const FDoubleMatrix ParentRotation = ExtractRotation(Parent);
+    FDoubleMatrix       ParentScale    = DoubleMatrix::Multiply(Transpose(ParentRotation), GetUpper(Parent));
+    if (Transform.InheritType == EFBXInheritType::Rrs)
+    {
+        double Inverse[3];
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        {
+            Inverse[Axis] = ParentTransform.Scaling[Axis] != 0.0 ? 1.0 / ParentTransform.Scaling[Axis] : 0.0;
+        }
+
+        ParentScale = DoubleMatrix::Multiply(ParentScale, MakeScaling(Inverse));
+    }
+
+    const FDoubleMatrix LocalRotation = DoubleMatrix::Multiply(DoubleMatrix::Multiply(MakeRotation(Transform.PreRotation, EFBXRotationOrder::XYZ), MakeRotation(Transform.Rotation, Transform.RotationOrder)),
+                                                               DoubleMatrix::Invert(MakeRotation(Transform.PostRotation, EFBXRotationOrder::XYZ)));
+    FDoubleMatrix World = DoubleMatrix::Multiply(DoubleMatrix::Multiply(DoubleMatrix::Multiply(ParentRotation, LocalRotation), ParentScale), MakeScaling(Transform.Scaling));
+    for (int32 Row = 0; Row < 3; ++Row)
+    {
+        World.M[Row][3] = Parent.M[Row][0] * Local.M[0][3] + Parent.M[Row][1] * Local.M[1][3] + Parent.M[Row][2] * Local.M[2][3] + Parent.M[Row][3];
+    }
+
+    return Transpose(World);
+}
+
 FDoubleMatrix FFBXScene::ComputeGeometricTransform(const FFBXTransform& Transform)
 {
     const FDoubleMatrix Result = DoubleMatrix::Multiply(DoubleMatrix::Multiply(MakeTranslation(Transform.GeometricTranslation), MakeRotation(Transform.GeometricRotation, EFBXRotationOrder::XYZ)),
@@ -489,48 +526,12 @@ FDoubleMatrix FFBXScene::ComputeWorldTransform(int32 Model) const
     FFBXTransform ParentTransform;
     for (int32 Index = Chain.Size() - 1; Index >= 0; --Index)
     {
-        const FFBXTransform Transform   = GetTransform(Objects[Chain[Index]]);
-        const FDoubleMatrix Local       = Transpose(ComputeLocalTransform(Transform));
-        const FDoubleMatrix ParentWorld = World;
-        if (Index == Chain.Size() - 1)
-        {
-            World = Local;
-        }
-        else if (Transform.InheritType == EFBXInheritType::RSrs)
-        {
-            World = DoubleMatrix::Multiply(ParentWorld, Local);
-        }
-        else
-        {
-            // The FBX SDK's composition for the other inherit types, for column vectors: the translation through the parent's whole transform,
-            // and the rotation and scale with the parent's rotation first, its own rotation, then the parent's scale, without the parent's own
-            // local scale for Rrs, and its own scale
-            const FDoubleMatrix ParentRotation = ExtractRotation(ParentWorld);
-            FDoubleMatrix ParentScale = DoubleMatrix::Multiply(Transpose(ParentRotation), GetUpper(ParentWorld));
-            if (Transform.InheritType == EFBXInheritType::Rrs)
-            {
-                double Inverse[3];
-                for (int32 Axis = 0; Axis < 3; ++Axis)
-                {
-                    Inverse[Axis] = ParentTransform.Scaling[Axis] != 0.0 ? 1.0 / ParentTransform.Scaling[Axis] : 0.0;
-                }
-
-                ParentScale = DoubleMatrix::Multiply(ParentScale, MakeScaling(Inverse));
-            }
-
-            const FDoubleMatrix LocalRotation = DoubleMatrix::Multiply(DoubleMatrix::Multiply(MakeRotation(Transform.PreRotation, EFBXRotationOrder::XYZ), MakeRotation(Transform.Rotation, Transform.RotationOrder)),
-                                                                       DoubleMatrix::Invert(MakeRotation(Transform.PostRotation, EFBXRotationOrder::XYZ)));
-            World = DoubleMatrix::Multiply(DoubleMatrix::Multiply(DoubleMatrix::Multiply(ParentRotation, LocalRotation), ParentScale), MakeScaling(Transform.Scaling));
-            for (int32 Row = 0; Row < 3; ++Row)
-            {
-                World.M[Row][3] = ParentWorld.M[Row][0] * Local.M[0][3] + ParentWorld.M[Row][1] * Local.M[1][3] + ParentWorld.M[Row][2] * Local.M[2][3] + ParentWorld.M[Row][3];
-            }
-        }
-
+        const FFBXTransform Transform = GetTransform(Objects[Chain[Index]]);
+        World           = Index == Chain.Size() - 1 ? ComputeLocalTransform(Transform) : ComputeWorldTransform(World, ParentTransform, Transform);
         ParentTransform = Transform;
     }
 
-    return Transpose(World);
+    return World;
 }
 
 bool FFBXScene::IsVisible(int32 Model) const

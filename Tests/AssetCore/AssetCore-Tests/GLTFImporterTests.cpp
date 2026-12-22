@@ -797,6 +797,147 @@ bool GLTFImporter_Test()
         TEST_EXPECT(LayeredAsset.AttenuationColor == FFloatColor(0.5f, 0.25f, 1.0f, 1.0f) && LayeredAsset.Filter == EMaterialTextureFilter::Nearest);
     }
 
+    TEST_SECTION(TEXT("Every extension the import applies may be required, instances and volumes among them, but not an image format's"));
+    {
+        // The layered file above, requiring what it uses that's imported
+        FString Required;
+        TEST_EXPECT(ReadText(Root + TEXT("/Layered/layered.gltf"), Required));
+        TEST_EXPECT(ReplaceFirst(Required, TEXT(R"("asset": { "version": "2.0" },)"),
+                                 TEXT(R"("asset": { "version": "2.0" }, "extensionsRequired": [ "EXT_mesh_gpu_instancing", "KHR_materials_volume", "KHR_materials_transmission" ],)")));
+        TEST_EXPECT(WriteText(Root + TEXT("/Layered/required.gltf"), Required));
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/required.gltf")), EMeshImportFlags::None, Scene, Error) && Scene.Instancers.Size() == 1);
+
+        TEST_EXPECT(WriteText(Root + TEXT("/Layered/basisu.gltf"), FString(TEXT(R"({ "asset": { "version": "2.0" }, "extensionsRequired": [ "KHR_texture_basisu" ] })"))));
+        FImportScene Basisu;
+        TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/basisu.gltf")), EMeshImportFlags::None, Basisu, Error) && Error.Contains(TEXT("requires KHR_texture_basisu")));
+    }
+
+    TEST_SECTION(TEXT("Instances are as many as the transforms read hold, whatever another attribute counts, and none without them"));
+    {
+        // An attribute of the file's own on an accessor without data, which claims two billion
+        FString Claimed;
+        TEST_EXPECT(ReadText(Root + TEXT("/Layered/layered.gltf"), Claimed));
+        TEST_EXPECT(ReplaceFirst(Claimed, TEXT(R"("SCALE": 5 })"), TEXT(R"("SCALE": 5, "_ID": 6 })")));
+        TEST_EXPECT(ReplaceFirst(Claimed, TEXT(R"({ "bufferView": 5, "componentType": 5126, "count": 2, "type": "VEC3" })"),
+                                 TEXT(R"({ "bufferView": 5, "componentType": 5126, "count": 2, "type": "VEC3" }, { "componentType": 5126, "count": 2147483647, "type": "SCALAR" })")));
+        TEST_EXPECT(WriteText(Root + TEXT("/Layered/claimed.gltf"), Claimed));
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/claimed.gltf")), EMeshImportFlags::None, Scene, Error));
+        TEST_EXPECT(Scene.Instancers.Size() == 1 && Scene.Instancers[0].Positions.Size() == 2);
+
+        // With that attribute alone the mesh isn't placed, and the plain node still places it
+        TEST_EXPECT(ReplaceFirst(Claimed, TEXT(R"("TRANSLATION": 3, "ROTATION": 4, "SCALE": 5, "_ID": 6)"), TEXT(R"("_ID": 6)")));
+        TEST_EXPECT(WriteText(Root + TEXT("/Layered/unplaced.gltf"), Claimed));
+        FImportScene Unplaced;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/unplaced.gltf")), EMeshImportFlags::None, Unplaced, Error));
+        TEST_EXPECT(Unplaced.Instancers.IsEmpty() && Unplaced.Nodes.Size() == 2 && Unplaced.Meshes.Size() == 1);
+        TEST_EXPECT(Unplaced.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("'Crowd' is instanced without a translation, rotation or scale")); }));
+
+        // One transform is enough, the others being the identity
+        FString Scaled;
+        TEST_EXPECT(ReadText(Root + TEXT("/Layered/layered.gltf"), Scaled) && ReplaceFirst(Scaled, TEXT(R"("TRANSLATION": 3, "ROTATION": 4, "SCALE": 5)"), TEXT(R"("SCALE": 5)")));
+        TEST_EXPECT(WriteText(Root + TEXT("/Layered/scaled.gltf"), Scaled));
+        FImportScene ScaledScene;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/scaled.gltf")), EMeshImportFlags::None, ScaledScene, Error) && ScaledScene.Instancers.Size() == 1);
+        if (ScaledScene.Instancers.Size() == 1 && ScaledScene.Instancers[0].Scales.Size() == 2 && ScaledScene.Instancers[0].Positions.Size() == 2)
+        {
+            TEST_EXPECT(ScaledScene.Instancers[0].Scales[1] == FVector3(2.0f, 2.0f, 2.0f) && ScaledScene.Instancers[0].Positions[1] == FVector3(0.0f, 0.0f, 0.0f));
+        }
+    }
+
+    TEST_SECTION(TEXT("A glossiness texture is roughness inverted, whole for a factor of one, and a specular colour the engine lacks is said"));
+    {
+        TEST_EXPECT(WriteText(Root + TEXT("/Layered/glossy.gltf"), FString(TEXT(R"({
+            "asset": { "version": "2.0" },
+            "extensionsUsed": [ "KHR_materials_pbrSpecularGlossiness" ],
+            "materials": [
+                { "name": "Whole", "extensions": { "KHR_materials_pbrSpecularGlossiness": { "specularFactor": [ 0.04, 0.04, 0.04 ], "specularGlossinessTexture": { "index": 0 } } } },
+                { "name": "Half", "extensions": { "KHR_materials_pbrSpecularGlossiness": { "specularFactor": [ 0, 0, 0 ], "glossinessFactor": 0.5, "specularGlossinessTexture": { "index": 0 } } } },
+                { "name": "Plain", "extensions": { "KHR_materials_pbrSpecularGlossiness": { "specularFactor": [ 0, 0, 0 ], "glossinessFactor": 0.75 } } },
+                { "name": "Gold", "extensions": { "KHR_materials_pbrSpecularGlossiness": { "specularFactor": [ 0.02, 0.8, 0.01 ], "glossinessFactor": 0.75 } } }
+            ],
+            "textures": [ { "source": 0 } ],
+            "images": [ { "uri": "tex.png" } ]
+        })"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/glossy.gltf")), EMeshImportFlags::None, Scene, Error) && Scene.Materials.Size() == 4);
+        if (Scene.Materials.Size() == 4)
+        {
+            const FMaterialSourceRoute& Route = Scene.Materials[0].Routes[EMaterialScalar::Roughness];
+            TEST_EXPECT(Route.Texture == EMaterialTexture::Specular && Route.Channel == ETextureChannel::A && Route.bInvert);
+            TEST_EXPECT(Scene.Materials[0].Roughness == 1.0f && Scene.Materials[0].Textures[EMaterialTexture::Specular] == 0);
+            TEST_EXPECT(Scene.Materials[1].Roughness == 1.0f && Scene.Materials[2].Roughness == 0.25f && Scene.Materials[3].Roughness == 0.25f);
+        }
+
+        TEST_EXPECT(Scene.Warnings.Size() == 2);
+        if (Scene.Warnings.Size() == 2)
+        {
+            TEST_EXPECT(Scene.Warnings[0].Contains(TEXT("'Half' scales its glossiness texture by 0.5, which the import reads as 1")));
+            TEST_EXPECT(Scene.Warnings[1].Contains(TEXT("'Gold' has a specular colour, which the engine doesn't have")));
+        }
+    }
+
+    TEST_SECTION(TEXT("Primitives of one mesh that share its attributes copy the vertices their triangles use alone, in order, and one without tangents leaves another its own"));
+    {
+        // Two quads of 8 vertices in one set of attributes, drawn by a primitive each, the second starting at its third vertex; the tangents, along y,
+        // aren't those the texture coordinates give, along x
+        TArray<uint8> Buffer;
+        AppendFloats(Buffer, { 0, 0, 0,  1, 0, 0,  1, 1, 0,  0, 1, 0,  5, 0, 0,  6, 0, 0,  6, 1, 0,  5, 1, 0 });                                         // POSITION @0
+        AppendFloats(Buffer, { 0, 0, 1,  0, 0, 1,  0, 0, 1,  0, 0, 1,  0, 0, 1,  0, 0, 1,  0, 0, 1,  0, 0, 1 });                                         // NORMAL @96
+        AppendFloats(Buffer, { 0, 0,  1, 0,  1, 1,  0, 1,  0, 0,  1, 0,  1, 1,  0, 1 });                                                                 // TEXCOORD_0 @192
+        AppendFloats(Buffer, { 0, 1, 0, 1,  0, 1, 0, 1,  0, 1, 0, 1,  0, 1, 0, 1,  0, 1, 0, 1,  0, 1, 0, 1,  0, 1, 0, 1,  0, 1, 0, 1 });                 // TANGENT @256
+        AppendShorts(Buffer, { 0, 1, 2, 0, 2, 3 });                                                                                                      // @384
+        AppendShorts(Buffer, { 6, 7, 4, 5, 6, 4 });                                                                                                      // @396
+        TEST_EXPECT(WriteBytes(Root + TEXT("/Shared/shared.bin"), Buffer));
+        TEST_EXPECT(WriteText(Root + TEXT("/Shared/shared.gltf"), FString(TEXT(R"({
+            "asset": { "version": "2.0" },
+            "nodes": [ { "mesh": 0 } ],
+            "meshes": [ { "primitives": [ { "attributes": { "POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2, "TANGENT": 3 }, "indices": 4 },
+                                          { "attributes": { "POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2 }, "indices": 5 } ] } ],
+            "buffers": [ { "uri": "shared.bin", "byteLength": 408 } ],
+            "bufferViews": [ { "buffer": 0, "byteOffset": 0, "byteLength": 96 }, { "buffer": 0, "byteOffset": 96, "byteLength": 96 }, { "buffer": 0, "byteOffset": 192, "byteLength": 64 },
+                             { "buffer": 0, "byteOffset": 256, "byteLength": 128 }, { "buffer": 0, "byteOffset": 384, "byteLength": 12 }, { "buffer": 0, "byteOffset": 396, "byteLength": 12 } ],
+            "accessors": [ { "bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3", "min": [ 0, 0, 0 ], "max": [ 6, 1, 0 ] },
+                           { "bufferView": 1, "componentType": 5126, "count": 8, "type": "VEC3" }, { "bufferView": 2, "componentType": 5126, "count": 8, "type": "VEC2" },
+                           { "bufferView": 3, "componentType": 5126, "count": 8, "type": "VEC4" }, { "bufferView": 4, "componentType": 5123, "count": 6, "type": "SCALAR" },
+                           { "bufferView": 5, "componentType": 5123, "count": 6, "type": "SCALAR" } ]
+        })"))));
+
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Shared/shared.gltf")), EMeshImportFlags::None, Scene, Error) && Scene.Meshes.Size() == 1);
+        if (Scene.Meshes.Size() == 1)
+        {
+            const FMeshData& Mesh = Scene.Meshes[0];
+            TEST_EXPECT(Mesh.Vertices.Size() == 8 && Mesh.Indices.Size() == 12 && Mesh.SubMeshes.Size() == 2);
+            if (Mesh.Vertices.Size() == 8 && Mesh.Indices.Size() == 12 && Mesh.SubMeshes.Size() == 2)
+            {
+                const uint32 Expected[] = { 0, 1, 2, 0, 2, 3, 6, 7, 4, 5, 6, 4 };
+                for (int32 Index = 0; Index < 12; ++Index)
+                {
+                    TEST_EXPECT(Mesh.Indices[Index] == Expected[Index]);
+                }
+
+                TEST_EXPECT(Mesh.SubMeshes[1].BaseVertex == 4 && Mesh.SubMeshes[1].VertexCount == 4 && Mesh.SubMeshes[1].StartIndex == 6 && Mesh.SubMeshes[1].IndexCount == 6);
+                for (int32 Vertex = 0; Vertex < 8; ++Vertex)
+                {
+                    TEST_EXPECT(Mesh.Vertices[Vertex].Position.X == static_cast<float>(Vertex % 4 == 1 || Vertex % 4 == 2) + (Vertex < 4 ? 0.0f : 5.0f));
+                    TEST_EXPECT(Mesh.Vertices[Vertex].Tangent == (Vertex < 4 ? FVector3(0.0f, 1.0f, 0.0f) : FVector3(1.0f, 0.0f, 0.0f)));
+                }
+            }
+        }
+
+        // Asked to, the import calculates every tangent
+        FImportScene Recalculated;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Shared/shared.gltf")), EMeshImportFlags::RecalculateTangents, Recalculated, Error) && Recalculated.Meshes.Size() == 1);
+        TEST_EXPECT(Recalculated.Meshes.Size() == 1 && Recalculated.Meshes[0].Vertices.Size() == 8 && Recalculated.Meshes[0].Vertices[0].Tangent == FVector3(1.0f, 0.0f, 0.0f));
+    }
+
     TEST_SECTION(TEXT("Nodes come parents first and children in order, a chain of them any length, and one a scene lists twice or under another is placed once"));
     {
         TEST_EXPECT(WriteText(Root + TEXT("/Nodes/order.gltf"), FString(TEXT(R"({ "asset": { "version": "2.0" }, "scenes": [ { "nodes": [ 3, 0, 1, 0, 4 ] } ],

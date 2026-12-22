@@ -6,6 +6,7 @@
 #include <AssetCore/TextureAssetFactory.h>
 #include <Core/Json/Json.h>
 #include <Core/Math/Math.h>
+#include <Core/Misc/OutputDeviceManager.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Platform/PlatformFile.h>
@@ -147,6 +148,95 @@ static bool WriteFBX(const FString& Filename, const FString& Objects, const FStr
     TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Filename);
     return Handle && File::WriteTextFile(Handle.Get(), FString(TEXT("; FBX 7.4.0 project file\nObjects:  {\n\tGeometry: 10, \"Geometry::Tri\", \"Mesh\" {\n")) +
         TEXT("\t\tVertices: *9 {\n\t\t\ta: 0,0,0,1,0,0,0,1,0\n\t\t}\n\t\tPolygonVertexIndex: *3 {\n\t\t\ta: 0,1,-3\n\t\t}\n\t}\n") + Objects + TEXT("}\nConnections:  {\n") + Links + TEXT("}\n"));
+}
+
+// Imports an ASCII file of the objects and connections given, and of whatever top-level nodes Rest adds
+static bool ImportFBXText(const FString& Objects, const FString& Links, EMeshImportFlags Flags, FImportScene& OutScene, const FString& Rest = FString())
+{
+    const FString Path = File::MakeAbsolute(TEXT("FBXImporterTests.Text.fbx"));
+    {
+        TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Path);
+        if (!Handle || !File::WriteTextFile(Handle.Get(), FString(TEXT("; FBX 7.4.0 project file\n")) + Rest + TEXT("Objects:  {\n") + Objects + TEXT("}\nConnections:  {\n") + Links + TEXT("}\n")))
+        {
+            return false;
+        }
+    }
+
+    FFBXImporter Importer;
+    FString      Error;
+    const bool   bImported = Importer.ImportFromFile(FStringView(Path), Flags, OutScene, Error);
+    if (!bImported)
+    {
+        LOG_ERROR("%s", *Error);
+    }
+
+    FPlatformFile::DeleteFile(*Path);
+    return bImported;
+}
+
+// An ASCII array node of the values a list has, as many as it has
+static FString MakeFBXArray(const CHAR_T* Name, const CHAR_T* Values)
+{
+    int32 NumValues = 1;
+    for (const CHAR_T* Character = Values; *Character; ++Character)
+    {
+        NumValues += *Character == TEXT(',') ? 1 : 0;
+    }
+
+    return FString::Printf(TEXT("\t\t%s: *%d {\n\t\t\ta: %s\n\t\t}\n"), Name, NumValues, Values);
+}
+
+// An ASCII mesh: its points and polygon vertices as the file lists them, each polygon's last one negated less one, and its layers
+static FString MakeFBXMesh(int32 Id, const CHAR_T* Points, const CHAR_T* Polygons, const FString& Layers = FString())
+{
+    return FString::Printf(TEXT("\tGeometry: %d, \"Geometry::Mesh\", \"Mesh\" {\n"), Id) + MakeFBXArray(TEXT("Vertices"), Points) + MakeFBXArray(TEXT("PolygonVertexIndex"), Polygons) + Layers + TEXT("\t}\n");
+}
+
+static FString MakeFBXLayer(const CHAR_T* Type, int32 Index, const CHAR_T* Name, const CHAR_T* Mapping, const CHAR_T* Array, const CHAR_T* Values)
+{
+    return FString::Printf(TEXT("\t\t%s: %d {\n\t\t\tName: \"%s\"\n\t\t\tMappingInformationType: \"%s\"\n\t\t\tReferenceInformationType: \"Direct\"\n"), Type, Index, Name, Mapping) +
+           MakeFBXArray(Array, Values) + TEXT("\t\t}\n");
+}
+
+static FString MakeFBXObject(const CHAR_T* Class, int32 Id, const CHAR_T* Name, const CHAR_T* SubClass, const FString& Properties = FString(), const FString& Nodes = FString())
+{
+    return FString::Printf(TEXT("\t%s: %d, \"%s::%s\", \"%s\" {\n\t\tProperties70:  {\n"), Class, Id, Class, Name, SubClass) + Properties + TEXT("\t\t}\n") + Nodes + TEXT("\t}\n");
+}
+
+static FString MakeFBXProperty(const CHAR_T* Name, const CHAR_T* Type, const CHAR_T* Value)
+{
+    return FString::Printf(TEXT("\t\t\tP: \"%s\", \"%s\", \"\", \"\",%s\n"), Name, Type, Value);
+}
+
+static const FMeshData* FindFBXMesh(const FImportScene& Scene, const CHAR_T* Node)
+{
+    const int32 Index = FindFBXNode(Scene, Node);
+    return Index >= 0 && Scene.Nodes[Index].Mesh >= 0 ? &Scene.Meshes[Scene.Nodes[Index].Mesh] : nullptr;
+}
+
+// Whether a mesh has a vertex at a position whose coordinate, turned back up as the source has it, is (U, V)
+static bool HasPlacedUV(const FMeshData& Mesh, const FVector3& Position, float U, float V, float Tolerance)
+{
+    return Mesh.Vertices.ContainsWithPredicate([&](const FSourceVertex& Vertex)
+    {
+        return (Vertex.Position - Position).GetLength() < 1.0e-5f && Math::Abs(Vertex.TexCoord.X - U) < Tolerance && Math::Abs(1.0f - Vertex.TexCoord.Y - V) < Tolerance;
+    });
+}
+
+// The summed area of a mesh's triangles, each negative where it turns away from Normal, or a very large one where any does
+static float GetFacingArea(const FMeshData& Mesh, const FVector3& Normal)
+{
+    float Area = 0.0f;
+    for (int32 Index = 0; Index + 2 < Mesh.Indices.Size(); Index += 3)
+    {
+        const FVector3& A      = Mesh.Vertices[Mesh.Indices[Index]].Position;
+        const FVector3& B      = Mesh.Vertices[Mesh.Indices[Index + 1]].Position;
+        const FVector3& C      = Mesh.Vertices[Mesh.Indices[Index + 2]].Position;
+        const float     Facing = (B - A).CrossProduct(C - A).DotProduct(Normal) * 0.5f;
+        Area += Facing >= 0.0f ? Facing : 1.0e6f;
+    }
+
+    return Area;
 }
 
 // The FBX importer on the engine's own reader: Blender's export of two textured planes, of two cubes sharing a mesh, Blender's rig of a
@@ -862,6 +952,270 @@ bool FBXImporter_Test()
         FImportScene Scene;
         FString      Error;
         TEST_EXPECT(!Importer.ImportFromFile(FStringView(Folder + TEXT("types.json")), EMeshImportFlags::None, Scene, Error) && Error.Contains(TEXT("isn't an FBX file")));
+    }
+
+    TEST_SECTION(TEXT("Textures moved, turned and tiled on their meshes lie as Blender's do, in meshes shared only where they lie alike"));
+    {
+        FImportScene Scene;
+        FString      Error;
+        FJsonValue   Expected;
+        TEST_EXPECT(Json::LoadFromFile(Folder + TEXT("fbx_placement.json"), Expected));
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Folder + TEXT("blender_placement.fbx")), EMeshImportFlags::None, Scene, Error));
+        for (const CHAR_T* Name : { TEXT("Sheet"), TEXT("Twin"), TEXT("Copy") })
+        {
+            const FMeshData*  Mesh    = FindFBXMesh(Scene, Name);
+            const FJsonValue* Corners = Expected.Find(Name);
+            TEST_EXPECT(Mesh && Corners && Corners->Num() == 8 && Mesh->Vertices.Size() == 8);
+            for (int32 Corner = 0; Mesh && Corners && Corner < Corners->Num(); ++Corner)
+            {
+                // Cycles bakes a little inside each corner
+                const FJsonValue& Values = (*Corners)[Corner];
+                TEST_EXPECT(HasPlacedUV(*Mesh, ReadVector3(Values), static_cast<float>(Values[3].GetDoubleOr(0.0)), static_cast<float>(Values[4].GetDoubleOr(0.0)), 2.0e-3f));
+            }
+        }
+
+        TEST_EXPECT(FindFBXMesh(Scene, TEXT("Sheet")) == FindFBXMesh(Scene, TEXT("Copy")) && FindFBXMesh(Scene, TEXT("Sheet")) != FindFBXMesh(Scene, TEXT("Twin")));
+    }
+
+    TEST_SECTION(TEXT("A texture reads the UV set it names, or the first, with its halves swapped and its own pivots, and tangents of its own where it lies otherwise"));
+    {
+        const CHAR_T* Points  = TEXT("0,0,0,1,0,0,0,1,0");
+        const FString Layers  = MakeFBXLayer(TEXT("LayerElementUV"), 0, TEXT("First"), TEXT("ByPolygonVertex"), TEXT("UV"), TEXT("0,0,1,0,0,1")) +
+                                MakeFBXLayer(TEXT("LayerElementUV"), 1, TEXT("Second"), TEXT("ByPolygonVertex"), TEXT("UV"), TEXT("0.25,0,0.5,0.25,0.75,1")) +
+                                MakeFBXLayer(TEXT("LayerElementTangent"), 0, TEXT(""), TEXT("AllSame"), TEXT("Tangents"), TEXT("0,1,0"));
+        FString       Objects = MakeFBXMesh(10, Points, TEXT("0,1,-3"), Layers);
+        FString       Links   = TEXT("\tC: \"OP\",49,30, \"NormalMap\"\n");
+        const FString Texture = TEXT("\t\tRelativeFilename: \"paint.png\"\n");
+        const FString Placed[4] =
+        {
+            MakeFBXProperty(TEXT("UVSet"), TEXT("KString"), TEXT("\"Second\"")),
+            MakeFBXProperty(TEXT("UVSet"), TEXT("KString"), TEXT("\"default\"")),
+            MakeFBXProperty(TEXT("UVSet"), TEXT("KString"), TEXT("\"First\"")),
+            MakeFBXProperty(TEXT("UVSet"), TEXT("KString"), TEXT("\"Second\"")) + MakeFBXProperty(TEXT("UVSwap"), TEXT("bool"), TEXT("1")) +
+                MakeFBXProperty(TEXT("Rotation"), TEXT("Vector"), TEXT("0,0,53.13010235415598")) + MakeFBXProperty(TEXT("Scaling"), TEXT("Vector"), TEXT("2,4,1")) +
+                MakeFBXProperty(TEXT("TextureRotationPivot"), TEXT("Vector3D"), TEXT("0.5,0.5,0")) + MakeFBXProperty(TEXT("TextureScalingPivot"), TEXT("Vector3D"), TEXT("0.5,0.25,0")),
+        };
+
+        const CHAR_T* Names[4] = { TEXT("Second"), TEXT("Default"), TEXT("First"), TEXT("Swapped") };
+        for (int32 Index = 0; Index < 4; ++Index)
+        {
+            Objects += MakeFBXObject(TEXT("Model"), 20 + Index, Names[Index], TEXT("Mesh")) + MakeFBXObject(TEXT("Material"), 30 + Index, Names[Index], TEXT(""));
+            Objects += MakeFBXObject(TEXT("Texture"), 40 + Index, Names[Index], TEXT(""), Placed[Index], Texture);
+            Links   += FString::Printf(TEXT("\tC: \"OO\",%d,0\n\tC: \"OO\",10,%d\n\tC: \"OO\",%d,%d\n\tC: \"OP\",%d,%d, \"DiffuseColor\"\n"), 20 + Index, 20 + Index, 30 + Index, 20 + Index, 40 + Index, 30 + Index);
+        }
+
+        Objects += MakeFBXObject(TEXT("Texture"), 49, TEXT("Normal"), TEXT(""), FString(), TEXT("\t\tRelativeFilename: \"normal.png\"\n"));
+
+        FImportScene Scene;
+        TEST_EXPECT(ImportFBXText(Objects, Links, EMeshImportFlags::None, Scene) && Scene.Meshes.Size() == 3);
+        const FMeshData* Second  = FindFBXMesh(Scene, TEXT("Second"));
+        const FMeshData* Default = FindFBXMesh(Scene, TEXT("Default"));
+        const FMeshData* Swapped = FindFBXMesh(Scene, TEXT("Swapped"));
+        TEST_EXPECT(Second && HasPlacedUV(*Second, FVector3(0.0f, 0.0f, 0.0f), 0.25f, 0.0f, 1.0e-6f) && HasPlacedUV(*Second, FVector3(1.0f, 0.0f, 0.0f), 0.5f, 0.25f, 1.0e-6f));
+        TEST_EXPECT(Default && Default == FindFBXMesh(Scene, TEXT("First")) && HasPlacedUV(*Default, FVector3(1.0f, 0.0f, 0.0f), 1.0f, 0.0f, 1.0e-6f));
+
+        // (0.25, 0) swapped is (0, 0.25), a turn of cosine 0.6 and sine 0.8 about (0.5, 0.5) takes it to (0.4, -0.05), and scaling by (2, 4) about
+        // (0.5, 0.25) to (0.3, -0.95), and likewise (0.5, 0.25) to (0.2, 0.45)
+        TEST_EXPECT(Swapped && HasPlacedUV(*Swapped, FVector3(0.0f, 0.0f, 0.0f), 0.3f, -0.95f, 1.0e-6f) && HasPlacedUV(*Swapped, FVector3(1.0f, 0.0f, 0.0f), 0.2f, 0.45f, 1.0e-6f));
+
+        // The file's tangents, up the first set's v, are kept with that set alone; the second set's u grows along (3, 1), or so
+        TEST_EXPECT(Default && Default->Vertices[0].Tangent == FVector3(0.0f, 1.0f, 0.0f) && Second && Second->Vertices[0].Tangent.X > 0.5f);
+
+        // The normal map lies on no set by name, unlike the base colour, whose way the material takes
+        TEST_EXPECT(HasFBXWarning(Scene, TEXT("'Second' lays its textures on its meshes in more than one way")) && !HasFBXWarning(Scene, TEXT("'Default' lays its textures")));
+
+        // A corner whose index is -1 has no coordinate, which reads as zero rather than as the first one
+        const FString Indexed = TEXT("\t\tLayerElementUV: 0 {\n\t\t\tName: \"\"\n\t\t\tMappingInformationType: \"ByPolygonVertex\"\n\t\t\tReferenceInformationType: \"IndexToDirect\"\n") +
+                                MakeFBXArray(TEXT("UV"), TEXT("0.25,0.75,0.5,0.5")) + MakeFBXArray(TEXT("UVIndex"), TEXT("0,-1,1")) + TEXT("\t\t}\n");
+        FImportScene  Loose;
+        TEST_EXPECT(ImportFBXText(MakeFBXMesh(10, Points, TEXT("0,1,-3"), Indexed) + MakeFBXObject(TEXT("Model"), 20, TEXT("Loose"), TEXT("Mesh")), TEXT("\tC: \"OO\",20,0\n\tC: \"OO\",10,20\n"), EMeshImportFlags::None, Loose));
+        const FMeshData* Mesh = FindFBXMesh(Loose, TEXT("Loose"));
+        TEST_EXPECT(Mesh && HasPlacedUV(*Mesh, FVector3(0.0f, 0.0f, 0.0f), 0.25f, 0.75f, 1.0e-6f) && HasPlacedUV(*Mesh, FVector3(1.0f, 0.0f, 0.0f), 0.0f, 0.0f, 1.0e-6f));
+    }
+
+    TEST_SECTION(TEXT("Models under an unevenly scaled parent stand where their inherit types put them"));
+    {
+        FJsonValue Expected;
+        TEST_EXPECT(Json::LoadFromFile(Folder + TEXT("inherit_types.json"), Expected));
+        const auto Placed = [](int32 Id, const CHAR_T* Name, const CHAR_T* Translation, const CHAR_T* Rotation, const CHAR_T* Scaling, const CHAR_T* Inherit)
+        {
+            return MakeFBXObject(TEXT("Model"), Id, Name, TEXT("Mesh"), MakeFBXProperty(TEXT("Lcl Translation"), TEXT("Lcl Translation"), Translation) +
+                MakeFBXProperty(TEXT("Lcl Rotation"), TEXT("Lcl Rotation"), Rotation) + MakeFBXProperty(TEXT("Lcl Scaling"), TEXT("Lcl Scaling"), Scaling) + MakeFBXProperty(TEXT("InheritType"), TEXT("enum"), Inherit));
+        };
+
+        const FString Objects = MakeFBXMesh(10, TEXT("0,0,0,1,0,0,0,1,0"), TEXT("0,1,-3")) + Placed(20, TEXT("Parent"), TEXT("1,2,3"), TEXT("10,20,30"), TEXT("2,1,0.5"), TEXT("1")) +
+            Placed(21, TEXT("ChildRrSs"), TEXT("0.5,-1,2"), TEXT("45,0,0"), TEXT("1,3,1"), TEXT("0")) + Placed(22, TEXT("ChildRSrs"), TEXT("0.5,-1,2"), TEXT("45,0,0"), TEXT("1,3,1"), TEXT("1")) +
+            Placed(23, TEXT("ChildRrs"), TEXT("0.5,-1,2"), TEXT("45,0,0"), TEXT("1,3,1"), TEXT("2")) + Placed(24, TEXT("Grandchild"), TEXT("1,1,1"), TEXT("0,0,15"), TEXT("1,1,1"), TEXT("1"));
+        const FString Links = TEXT("\tC: \"OO\",20,0\n\tC: \"OO\",21,20\n\tC: \"OO\",22,20\n\tC: \"OO\",23,20\n\tC: \"OO\",24,21\n")
+                              TEXT("\tC: \"OO\",10,20\n\tC: \"OO\",10,21\n\tC: \"OO\",10,22\n\tC: \"OO\",10,23\n\tC: \"OO\",10,24\n");
+        FImportScene Scene;
+        TEST_EXPECT(ImportFBXText(Objects, Links, EMeshImportFlags::None, Scene) && Scene.Nodes.Size() == 5);
+        for (const CHAR_T* Name : { TEXT("Parent"), TEXT("ChildRrSs"), TEXT("ChildRSrs"), TEXT("ChildRrs"), TEXT("Grandchild") })
+        {
+            const int32       Node  = FindFBXNode(Scene, Name);
+            const FJsonValue* Model = Expected.Find(Name);
+            const FJsonValue* World = Model ? Model->Find(TEXT("world")) : nullptr;
+            TEST_EXPECT(Node >= 0 && World && World->Num() == 16);
+            const FMatrix4 Read = Node >= 0 ? ImportScenes::GetWorldTransform(Scene, Node) : FMatrix4::Identity();
+            for (int32 Index = 0; World && Index < World->Num(); ++Index)
+            {
+                TEST_EXPECT(Math::Abs(Read.M[Index / 4][Index % 4] - static_cast<float>((*World)[Index].GetDoubleOr(0.0))) < 1.0e-5f);
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("Hidden meshes, lights and cameras are left out with a warning, unless what's invisible is kept"));
+    {
+        const FString Hidden  = MakeFBXProperty(TEXT("Show"), TEXT("bool"), TEXT("0"));
+        const FString Objects = MakeFBXMesh(10, TEXT("0,0,0,1,0,0,0,1,0"), TEXT("0,1,-3")) + MakeFBXObject(TEXT("Model"), 20, TEXT("Seen"), TEXT("Mesh")) +
+            MakeFBXObject(TEXT("Model"), 21, TEXT("Unseen"), TEXT("Mesh"), Hidden) + MakeFBXObject(TEXT("Model"), 22, TEXT("Group"), TEXT("Null"), MakeFBXProperty(TEXT("Visibility"), TEXT("Visibility"), TEXT("0"))) +
+            MakeFBXObject(TEXT("Model"), 23, TEXT("Below"), TEXT("Mesh")) + MakeFBXObject(TEXT("Model"), 24, TEXT("Apart"), TEXT("Mesh"), MakeFBXProperty(TEXT("Visibility Inheritance"), TEXT("Visibility Inheritance"), TEXT("0"))) +
+            MakeFBXObject(TEXT("Model"), 25, TEXT("Lamp"), TEXT("Light"), Hidden) + MakeFBXObject(TEXT("Model"), 26, TEXT("Eye"), TEXT("Camera"), Hidden);
+        const FString Links = TEXT("\tC: \"OO\",20,0\n\tC: \"OO\",21,0\n\tC: \"OO\",22,0\n\tC: \"OO\",23,22\n\tC: \"OO\",24,22\n\tC: \"OO\",25,0\n\tC: \"OO\",26,0\n")
+                              TEXT("\tC: \"OO\",10,20\n\tC: \"OO\",10,21\n\tC: \"OO\",10,23\n\tC: \"OO\",10,24\n");
+        FImportScene Shown;
+        TEST_EXPECT(ImportFBXText(Objects, Links, EMeshImportFlags::None, Shown) && HasFBXWarning(Shown, TEXT("has 4 hidden meshes, lights and cameras, which are left out")));
+        TEST_EXPECT(FindFBXMesh(Shown, TEXT("Seen")) && FindFBXMesh(Shown, TEXT("Apart")) && FindFBXNode(Shown, TEXT("Unseen")) < 0 && FindFBXNode(Shown, TEXT("Below")) < 0);
+        TEST_EXPECT(Shown.Lights.IsEmpty() && Shown.Cameras.IsEmpty());
+
+        FImportScene All;
+        TEST_EXPECT(ImportFBXText(Objects, Links, EMeshImportFlags::KeepInvisible, All) && !HasFBXWarning(All, TEXT("hidden")));
+        TEST_EXPECT(FindFBXMesh(All, TEXT("Unseen")) && FindFBXMesh(All, TEXT("Below")) && All.Lights.Size() == 1 && All.Cameras.Size() == 1);
+    }
+
+    TEST_SECTION(TEXT("A geometry's polygons keep the materials they name whichever of the models sharing it comes first"));
+    {
+        const FString Layer = TEXT("\t\tLayerElementMaterial: 0 {\n\t\t\tMappingInformationType: \"ByPolygon\"\n\t\t\tReferenceInformationType: \"IndexToDirect\"\n\t\t\tMaterials: *2 {\n\t\t\t\ta: 0,1\n\t\t\t}\n\t\t}\n");
+        const FString Mesh  = MakeFBXMesh(10, TEXT("0,0,0,1,0,0,0,1,0,1,1,0"), TEXT("0,1,-3,1,3,-3"), Layer);
+        const FString One   = MakeFBXObject(TEXT("Model"), 20, TEXT("One"), TEXT("Mesh"));
+        const FString Two   = MakeFBXObject(TEXT("Model"), 21, TEXT("Two"), TEXT("Mesh"));
+        const FString Rest  = MakeFBXObject(TEXT("Material"), 30, TEXT("A"), TEXT("")) + MakeFBXObject(TEXT("Material"), 31, TEXT("B"), TEXT(""));
+        const FString Links = TEXT("\tC: \"OO\",20,0\n\tC: \"OO\",21,0\n\tC: \"OO\",10,20\n\tC: \"OO\",10,21\n\tC: \"OO\",30,20\n\tC: \"OO\",30,21\n\tC: \"OO\",31,21\n");
+        for (const bool bOneFirst : { true, false })
+        {
+            FImportScene Scene;
+            TEST_EXPECT(ImportFBXText(Mesh + (bOneFirst ? One + Two : Two + One) + Rest, Links, EMeshImportFlags::None, Scene) && Scene.Meshes.Size() == 1);
+            const int32 NodeOne = FindFBXNode(Scene, TEXT("One"));
+            const int32 NodeTwo = FindFBXNode(Scene, TEXT("Two"));
+            const FImportMaterial* MaterialA = FindMaterial(Scene, TEXT("A"));
+            const FImportMaterial* MaterialB = FindMaterial(Scene, TEXT("B"));
+            TEST_EXPECT(NodeOne >= 0 && NodeTwo >= 0 && MaterialA && MaterialB && Scene.Meshes[0].SubMeshes.Size() == 2);
+            if (NodeOne >= 0 && NodeTwo >= 0 && MaterialA && MaterialB && Scene.Meshes.Size() == 1 && Scene.Meshes[0].SubMeshes.Size() == 2)
+            {
+                const int32 IndexA = static_cast<int32>(MaterialA - Scene.Materials.Data());
+                const int32 IndexB = static_cast<int32>(MaterialB - Scene.Materials.Data());
+                TEST_EXPECT(Scene.Nodes[NodeOne].Materials == TArray<int32>({ IndexA, -1 }) && Scene.Nodes[NodeTwo].Materials == TArray<int32>({ IndexA, IndexB }));
+                TEST_EXPECT(Scene.Meshes[0].SubMeshes[0].IndexCount == 3 && Scene.Meshes[0].SubMeshes[1].IndexCount == 3);
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("Concave polygons are split without covering their notches"));
+    {
+        // An L of six corners from the one its notch hides others from, and a dart whose second corner is concave
+        const FString Objects = MakeFBXMesh(10, TEXT("2,1,0,1,1,0,1,2,0,0,2,0,0,0,0,2,0,0"), TEXT("0,1,2,3,4,-6")) + MakeFBXMesh(11, TEXT("2,0,0,0.5,0.5,0,0,2,0,0,0,0"), TEXT("0,1,2,-4")) +
+                                MakeFBXObject(TEXT("Model"), 20, TEXT("L"), TEXT("Mesh")) + MakeFBXObject(TEXT("Model"), 21, TEXT("Dart"), TEXT("Mesh"));
+        FImportScene Scene;
+        TEST_EXPECT(ImportFBXText(Objects, TEXT("\tC: \"OO\",20,0\n\tC: \"OO\",21,0\n\tC: \"OO\",10,20\n\tC: \"OO\",11,21\n"), EMeshImportFlags::None, Scene));
+        const FMeshData* Bent = FindFBXMesh(Scene, TEXT("L"));
+        const FMeshData* Dart = FindFBXMesh(Scene, TEXT("Dart"));
+        TEST_EXPECT(Bent && Bent->Indices.Size() == 12 && Math::Abs(GetFacingArea(*Bent, FVector3(0.0f, 0.0f, 1.0f)) - 3.0f) < 1.0e-5f);
+        TEST_EXPECT(Dart && Dart->Indices.Size() == 6 && Math::Abs(GetFacingArea(*Dart, FVector3(0.0f, 0.0f, 1.0f)) - 1.0f) < 1.0e-5f);
+    }
+
+    TEST_SECTION(TEXT("A geometric transform that scales a mesh keeps its normals and tangents of unit length and on its surface, and one that mirrors it turns its triangles over"));
+    {
+        const FString Layers = MakeFBXLayer(TEXT("LayerElementNormal"), 0, TEXT(""), TEXT("AllSame"), TEXT("Normals"), TEXT("0.6,0.8,0")) +
+                               MakeFBXLayer(TEXT("LayerElementTangent"), 0, TEXT(""), TEXT("AllSame"), TEXT("Tangents"), TEXT("0.8,-0.6,0"));
+        const FString Mesh   = MakeFBXMesh(10, TEXT("0,0,0,1,0,0,0,1,0"), TEXT("0,1,-3"), Layers);
+        const auto Import = [&Mesh](const CHAR_T* Scaling, FImportScene& OutScene)
+        {
+            return ImportFBXText(Mesh + MakeFBXObject(TEXT("Model"), 20, TEXT("Scaled"), TEXT("Mesh"), MakeFBXProperty(TEXT("GeometricScaling"), TEXT("Vector3D"), Scaling)),
+                                 TEXT("\tC: \"OO\",20,0\n\tC: \"OO\",10,20\n"), EMeshImportFlags::None, OutScene) && OutScene.Meshes.Size() == 1 && OutScene.Meshes[0].Vertices.Size() == 3;
+        };
+
+        FImportScene Inches;
+        TEST_EXPECT(Import(TEXT("2.54,2.54,2.54"), Inches) && IsNear(Inches.Meshes[0].Vertices[0].Normal, 0.6f, 0.8f, 0.0f) && IsNear(Inches.Meshes[0].Vertices[0].Tangent, 0.8f, -0.6f, 0.0f));
+
+        FImportScene Tall;
+        const float  NormalLength  = std::sqrt(0.6f * 0.6f + 0.4f * 0.4f);
+        const float  TangentLength = std::sqrt(0.8f * 0.8f + 1.2f * 1.2f);
+        TEST_EXPECT(Import(TEXT("1,2,1"), Tall) && IsNear(Tall.Meshes[0].Vertices[0].Normal, 0.6f / NormalLength, 0.4f / NormalLength, 0.0f) &&
+                    IsNear(Tall.Meshes[0].Vertices[0].Tangent, 0.8f / TangentLength, -1.2f / TangentLength, 0.0f));
+
+        FImportScene Mirrored;
+        TEST_EXPECT(Import(TEXT("-1,1,1"), Mirrored) && IsNear(Mirrored.Meshes[0].Vertices[0].Normal, -0.6f, 0.8f, 0.0f));
+        TEST_EXPECT(Mirrored.Meshes.Size() == 1 && Math::Abs(GetFacingArea(Mirrored.Meshes[0], FVector3(0.0f, 0.0f, 1.0f)) - 0.5f) < 1.0e-6f);
+
+        // Flattened, it still imports, with normals that are numbers
+        FImportScene Flat;
+        TEST_EXPECT(ImportFBXText(Mesh + MakeFBXObject(TEXT("Model"), 20, TEXT("Scaled"), TEXT("Mesh"), MakeFBXProperty(TEXT("GeometricScaling"), TEXT("Vector3D"), TEXT("1,0,1"))),
+                                  TEXT("\tC: \"OO\",20,0\n\tC: \"OO\",10,20\n"), EMeshImportFlags::None, Flat) && Flat.Meshes.Size() == 1);
+        for (int32 Index = 0; Flat.Meshes.Size() == 1 && Index < Flat.Meshes[0].Vertices.Size(); ++Index)
+        {
+            TEST_EXPECT(!Math::IsNaN(Flat.Meshes[0].Vertices[Index].Normal.X) && Flat.Meshes[0].Vertices[Index].Normal.GetLength() < 1.001f);
+        }
+    }
+
+    TEST_SECTION(TEXT("Smoothing groups are read as bits whether a file keeps them signed or not, and a value that's neither has none"));
+    {
+        // Two triangles at right angles, facing +Z and +Y, sharing the edge along X
+        const auto Import = [](const CHAR_T* Groups, FImportScene& OutScene)
+        {
+            return ImportFBXText(MakeFBXMesh(10, TEXT("0,0,0,1,0,0,0,1,0,0,0,1"), TEXT("0,1,-3,1,0,-4"), MakeFBXLayer(TEXT("LayerElementSmoothing"), 0, TEXT(""), TEXT("ByPolygon"), TEXT("Smoothing"), Groups)) +
+                                 MakeFBXObject(TEXT("Model"), 20, TEXT("Bent"), TEXT("Mesh")), TEXT("\tC: \"OO\",20,0\n\tC: \"OO\",10,20\n"), EMeshImportFlags::NormalsFromSmoothingGroups, OutScene) && OutScene.Meshes.Size() == 1;
+        };
+
+        FImportScene Smooth;
+        FImportScene Flat;
+        TEST_EXPECT(Import(TEXT("-1,2147483648"), Smooth) && Smooth.Meshes[0].Vertices.Size() == 4);
+        TEST_EXPECT(Import(TEXT("30000000000,-1"), Flat) && Flat.Meshes[0].Vertices.Size() == 6);
+    }
+
+    TEST_SECTION(TEXT("Embedded images sharing a name stay apart where they differ, and a texture whose image is lost takes the one of its name"));
+    {
+        const CHAR_T* Contents[4] = { TEXT(""), TEXT("\t\tContent: , \"AAAA\"\n"), TEXT("\t\tContent: , \"BBBB\"\n"), TEXT("\t\tContent: , \"AAAA\"\n") };
+        FString       Objects     = MakeFBXMesh(10, TEXT("0,0,0,1,0,0,0,1,0"), TEXT("0,1,-3"));
+        FString       Links;
+        for (int32 Index = 0; Index < 4; ++Index)
+        {
+            const FString Name = FString::Printf(TEXT("Part%d"), Index);
+            Objects += MakeFBXObject(TEXT("Model"), 20 + Index, *Name, TEXT("Mesh")) + MakeFBXObject(TEXT("Material"), 30 + Index, *Name, TEXT(""));
+            Objects += MakeFBXObject(TEXT("Texture"), 40 + Index, *Name, TEXT(""), FString(), TEXT("\t\tRelativeFilename: \"embedded_paint.png\"\n"));
+            Objects += MakeFBXObject(TEXT("Video"), 50 + Index, *Name, TEXT("Clip"), FString(), FString(TEXT("\t\tRelativeFilename: \"embedded_paint.png\"\n")) + Contents[Index]);
+            Links   += FString::Printf(TEXT("\tC: \"OO\",%d,0\n\tC: \"OO\",10,%d\n\tC: \"OO\",%d,%d\n\tC: \"OP\",%d,%d, \"DiffuseColor\"\n\tC: \"OO\",%d,%d\n"), 20 + Index, 20 + Index, 30 + Index, 20 + Index, 40 + Index, 30 + Index, 50 + Index, 40 + Index);
+        }
+
+        FImportScene Scene;
+        TEST_EXPECT(ImportFBXText(Objects, Links, EMeshImportFlags::None, Scene) && Scene.Textures.Size() == 2 && Scene.Materials.Size() == 4);
+        const int32 Expected[4] = { 0, 0, 1, 0 };
+        for (int32 Index = 0; Scene.Materials.Size() == 4 && Index < 4; ++Index)
+        {
+            TEST_EXPECT(Scene.Materials[Index].Textures[EMaterialTexture::Diffuse] == Expected[Index]);
+        }
+
+        TEST_EXPECT(Scene.Textures.Size() == 2 && Scene.Textures[0].EmbeddedData.Size() == 3 && Scene.Textures[0].EmbeddedData[0] == 0 && Scene.Textures[1].EmbeddedData.Size() == 3 && Scene.Textures[1].EmbeddedData[0] == 4);
+    }
+
+    TEST_SECTION(TEXT("Blend shapes, surfaces and curves that aren't polygons, procedural textures, and units and zooms that can't be are warned about"));
+    {
+        const FString Objects = MakeFBXMesh(10, TEXT("0,0,0,1,0,0,0,1,0"), TEXT("0,1,-3")) + MakeFBXObject(TEXT("Model"), 20, TEXT("Face"), TEXT("Mesh")) + MakeFBXObject(TEXT("Deformer"), 60, TEXT("Smile"), TEXT("BlendShape")) +
+            MakeFBXObject(TEXT("Geometry"), 12, TEXT("Hull"), TEXT("NurbsSurface")) + MakeFBXObject(TEXT("Model"), 22, TEXT("Hull"), TEXT("Nurb")) + MakeFBXObject(TEXT("Model"), 23, TEXT("Rope"), TEXT("Line")) +
+            MakeFBXObject(TEXT("Material"), 30, TEXT("Marble"), TEXT("")) + MakeFBXObject(TEXT("ProceduralTexture"), 40, TEXT("Noise"), TEXT("")) +
+            MakeFBXObject(TEXT("Model"), 24, TEXT("Eye"), TEXT("Camera")) + MakeFBXObject(TEXT("NodeAttribute"), 25, TEXT("Eye"), TEXT("Camera"), MakeFBXProperty(TEXT("CameraProjectionType"), TEXT("enum"), TEXT("1")) + MakeFBXProperty(TEXT("OrthoZoom"), TEXT("double"), TEXT("0")));
+        const FString Links = TEXT("\tC: \"OO\",20,0\n\tC: \"OO\",10,20\n\tC: \"OO\",60,10\n\tC: \"OO\",22,0\n\tC: \"OO\",12,22\n\tC: \"OO\",23,0\n\tC: \"OO\",30,20\n\tC: \"OP\",40,30, \"DiffuseColor\"\n\tC: \"OO\",24,0\n\tC: \"OO\",25,24\n");
+        const FString Units = FString(TEXT("GlobalSettings:  {\n\tProperties70:  {\n")) + MakeFBXProperty(TEXT("UnitScaleFactor"), TEXT("double"), TEXT("0")) + TEXT("\t}\n}\n");
+        FImportScene Scene;
+        TEST_EXPECT(ImportFBXText(Objects, Links, EMeshImportFlags::ApplyScaleFactor, Scene, Units));
+        TEST_EXPECT(HasFBXWarning(Scene, TEXT("has 1 meshes with blend shapes, imported in their base shape")));
+        TEST_EXPECT(HasFBXWarning(Scene, TEXT("has 2 surfaces and curves that aren't polygon meshes, which are left out: 'Hull' (NurbsSurface), 'Rope' (Line)")));
+        TEST_EXPECT(HasFBXWarning(Scene, TEXT("has 1 procedural textures, which are left out: the DiffuseColor of 'Marble'")));
+        TEST_EXPECT(HasFBXWarning(Scene, TEXT("gives its unit as 0 centimetres, which no unit is, so it's taken as in centimetres")));
+
+        // Taken as centimetres, a unit is 0.01 metres, and a zoom of none is 1, so the camera sees 30 units across
+        const FMeshData* Face = FindFBXMesh(Scene, TEXT("Face"));
+        TEST_EXPECT(Face && Face->Vertices.ContainsWithPredicate([](const FSourceVertex& Vertex) { return Math::Abs(Vertex.Position.X - 0.01f) < 1.0e-6f; }));
+        TEST_EXPECT(Scene.Cameras.Size() == 1 && Math::Abs(Scene.Cameras[0].OrthographicWidth - 0.15f) < 1.0e-6f);
     }
 
     TEST_END();

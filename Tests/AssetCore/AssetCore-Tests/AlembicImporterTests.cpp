@@ -191,6 +191,82 @@ static int32 FindBytes(const TArray<uint8>& Bytes, const char* Text)
     return -1;
 }
 
+// A property's samples, one per 1/24 s from 1/24 s, each stored apart
+template<typename ValueType>
+static FTestProperty MakeAnimated(const FString& Name, EAlembicDataType DataType, uint8 Extent, const TArray<TArray<ValueType>>& Samples, const FString& MetaData = FString())
+{
+    TArray<TArray<uint8>> Blocks;
+    for (int32 Sample = 0; Sample < Samples.Size(); ++Sample)
+    {
+        Blocks.Add(MakeBlock(static_cast<uint8>(20 + Sample), ToBytes(Samples[Sample])));
+        Blocks.Add({});
+    }
+
+    FTestProperty Property = MakeSampled(Name, EAlembicPropertyType::Array, DataType, Extent, static_cast<uint32>(Samples.Size()), Blocks, MetaData);
+    Property.TimeSampling = 1;
+    return Property;
+}
+
+// Two unit squares side by side along X in the XY plane, sharing an edge, clockwise as Alembic winds them, whose points move up a unit a frame
+static const TArray<int32> TwoQuadIndices = { 0, 3, 4, 1, 1, 4, 5, 2 };
+
+static TArray<float> MakeTwoQuadPoints(float Height)
+{
+    return { 0, 0, Height, 1, 0, Height, 2, 0, Height, 0, 1, Height, 1, 1, Height, 2, 1, Height };
+}
+
+static FTestObject MakeMovingQuads(int32 NumFrames)
+{
+    FTestObject           Mesh = MakeMesh(TEXT("Mesh"), {}, TwoQuadIndices, { 4, 4 });
+    TArray<TArray<float>> Points;
+    for (int32 Frame = 0; Frame < NumFrames; ++Frame)
+    {
+        Points.Add(MakeTwoQuadPoints(static_cast<float>(Frame)));
+    }
+
+    Mesh.Properties[0].Children[0] = MakeAnimated<float>(TEXT("P"), EAlembicDataType::Float32, 3, Points);
+    return Mesh;
+}
+
+// An archive of one object imported through the factory, and the frames of the geometry cache it writes; false when anything fails
+static bool ImportFrames(FAssetImporter& Importer, const FString& Root, const CHAR_T* Name, const FTestObject& Object, uint32 NumSamples, TArray<FGeometryCacheFrame>& OutFrames, FAssetImportResult& OutResult)
+{
+    FTestArchive Archive = MakeArchive(FString(), NumSamples);
+    Archive.Top.Children.Add(Object);
+    const FString Filename = Root + TEXT("/") + Name + TEXT(".abc");
+    if (!WriteBytes(Filename, WriteArchive(Archive)))
+    {
+        return false;
+    }
+
+    OutResult = Importer.ImportFile(Filename, FString(TEXT("/Project/")) + Name);
+    if (OutResult.Error != EAssetImportError::None)
+    {
+        LOG_ERROR("'%s' doesn't import: %s", Name, *OutResult.Message);
+        return false;
+    }
+
+    FGeometryCacheReader Reader;
+    FString              Error;
+    OutFrames.Clear();
+    if (!Reader.OpenAsset(Root + TEXT("/Game/Content/") + Name + TEXT("/GeometryCaches/Mesh.dxrasset"), Error))
+    {
+        LOG_ERROR("'%s' has no cache: %s", Name, *Error);
+        return false;
+    }
+
+    for (int32 Frame = 0; Frame < Reader.GetNumFrames(); ++Frame)
+    {
+        if (!Reader.ReadFrame(Frame, OutFrames.Emplace(), Error))
+        {
+            LOG_ERROR("'%s''s frame %d doesn't read: %s", Name, Frame, *Error);
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool AlembicImporter_Test()
 {
     TEST_BEGIN();
@@ -616,6 +692,151 @@ bool AlembicImporter_Test()
         // A few of its samples are a cache all the same
         FImportScene Window;
         TEST_EXPECT(CountFrames(Root + TEXT("/many.abc"), 1000.0 / 24.0, 1009.0 / 24.0, Window) == 10);
+    }
+
+    TEST_SECTION(TEXT("What may change over a deforming mesh's frames without its faces changing: holes, UV and normal indices, the number of UVs, face sets, velocities, and faces that only come later"));
+    {
+        const FString Content = Root + TEXT("/Game/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+        TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(TextureFactory);
+        AssetImporter.RegisterFactory(MakeSharedPtr<FModelAssetFactory>(TextureFactory));
+        TArray<FGeometryCacheFrame> Frames;
+        FAssetImportResult          Result;
+
+        // A SubD's second frame makes its first quad a hole, so level 2 has half the triangles
+        FTestObject SubD = MakeMovingQuads(2);
+        SubD.MetaData               = TEXT("schema=AbcGeom_SubD_v1;schemaBaseType=AbcGeom_GeomBase_v1");
+        SubD.Properties[0].MetaData = TEXT("schema=AbcGeom_SubD_v1");
+        SubD.Properties[0].Children.Add(MakeAnimated<int32>(TEXT(".holes"), EAlembicDataType::Int32, 1, { {}, { 0 } }));
+        TEST_EXPECT(ImportFrames(AssetImporter, Root, TEXT("Holes"), SubD, 2, Frames, Result) && Frames.Size() == 2);
+        TEST_EXPECT(Frames.Size() == 2 && Frames[0].Indices.Size() == 2 * 16 * 2 * 3 && Frames[1].Indices.Size() == 16 * 2 * 3);
+
+        // A boundary rule of none leaves the faces along the boundary out, here all of them
+        FTestObject   Boundary = SubD;
+        FTestProperty Rule     = MakeSampled(TEXT(".interpolateBoundary"), EAlembicPropertyType::Scalar, EAlembicDataType::Int32, 1, 2, { MakeBlock(30, ToBytes(TArray<int32>({ 1 }))), MakeBlock(31, ToBytes(TArray<int32>({ 0 }))) });
+        Rule.TimeSampling = 1;
+        Boundary.Properties[0].Children.Last() = Rule;
+        TEST_EXPECT(ImportFrames(AssetImporter, Root, TEXT("Boundary"), Boundary, 2, Frames, Result) && Frames.Size() == 2);
+        TEST_EXPECT(Frames.Size() == 2 && Frames[0].Indices.Size() == 2 * 16 * 2 * 3 && Frames[1].Indices.IsEmpty());
+
+        // Kept as its cage, it leaves the hole out too
+        FTestObject Cage = SubD;
+        Cage.Properties[0].Children.Last() = MakeSampled(TEXT(".holes"), EAlembicPropertyType::Array, EAlembicDataType::Int32, 1, 1, { MakeBlock(9, ToBytes(TArray<int32>({ 1, 7, -1 }))), {} });
+        {
+            FTestArchive Archive = MakeArchive(FString(), 2);
+            Archive.Top.Children.Add(Cage);
+            FModelImportOptions Options;
+            Options.bSubdivisionCages = true;
+            FAlembicImporter Importer;
+            FImportScene     Scene;
+            FString          Error;
+            TEST_EXPECT(WriteBytes(Root + TEXT("/cage.abc"), WriteArchive(Archive)) && Import(Importer, Root + TEXT("/cage.abc"), Options, Scene, Error));
+            TEST_EXPECT(Scene.Meshes.Size() == 1 && Scene.Meshes[0].Indices.Size() == 6 && Scene.GeometryCaches.Size() == 1 && Scene.GeometryCaches[0].Desc.bConstantTopology);
+            for (const FSourceVertex& Vertex : Scene.Meshes.IsEmpty() ? TArray<FSourceVertex>() : Scene.Meshes[0].Vertices)
+            {
+                TEST_EXPECT(Vertex.Position.X <= 1.0f);
+            }
+        }
+
+        // The second frame's UVs swap the squares, by their indices or by naming fewer of them, and its normals are per point rather than per corner
+        const FString FaceVarying = TEXT("isGeomParam=true;geoScope=fvr");
+        FTestObject   Indexed     = MakeMovingQuads(2);
+        FTestProperty UVs         = MakeProperty(TEXT("uv"), EAlembicPropertyType::Compound, FaceVarying);
+        UVs.Children = { MakeSampled(TEXT(".vals"), EAlembicPropertyType::Array, EAlembicDataType::Float32, 2, 1, { MakeBlock(7, ToBytes(TArray<float>({ 0.25f, 0.0f, 0.75f, 0.0f }))), {} }, FaceVarying),
+                         MakeAnimated<uint32>(TEXT(".indices"), EAlembicDataType::UInt32, 1, { { 0, 0, 0, 0, 1, 1, 1, 1 }, { 1, 1, 1, 1, 0, 0, 0, 0 } }) };
+        Indexed.Properties[0].Children.Add(UVs);
+        TEST_EXPECT(ImportFrames(AssetImporter, Root, TEXT("UVIndices"), Indexed, 2, Frames, Result) && Frames.Size() == 2);
+        for (int32 Frame = 0; Frame < Frames.Size(); ++Frame)
+        {
+            // The first square's outer edge is at X 0, the second's at X 2
+            bool bPlaced = Frames[Frame].UVs.Size() == Frames[Frame].Positions.Size() / 3 * 2 && Frames[Frame].Positions.Size() == 8 * 3;
+            for (int32 Vertex = 0; bPlaced && Vertex < 8; ++Vertex)
+            {
+                const float X = Frames[Frame].Positions[Vertex * 3];
+                bPlaced = X == 1.0f || Frames[Frame].UVs[Vertex * 2] == ((X == 0.0f) == (Frame == 0) ? 0.25f : 0.75f);
+            }
+
+            TEST_EXPECT(bPlaced);
+        }
+
+        // UVs without indices, one per corner and then too few of them: the second frame's are zero, with a warning
+        FTestObject Fewer = MakeMovingQuads(2);
+        Fewer.Properties[0].Children.Add(MakeAnimated<float>(TEXT("uv"), EAlembicDataType::Float32, 2, { { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }, { 1, 1, 1, 1 } }, FaceVarying));
+        TEST_EXPECT(ImportFrames(AssetImporter, Root, TEXT("FewerUVs"), Fewer, 2, Frames, Result) && Frames.Size() == 2 && Frames[0].UVs[0] == 1.0f && Frames[1].UVs[0] == 0.0f);
+        TEST_EXPECT(Result.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("its UVs don't map onto its faces")); }));
+
+        // As many UVs at every frame, though they move, keep one topology
+        FTestObject Sliding = MakeMovingQuads(3);
+        Sliding.Properties[0].Children.Add(MakeAnimated<float>(TEXT("uv"), EAlembicDataType::Float32, 2, { TArray<float>(16, 0.0f), TArray<float>(16, 0.5f), TArray<float>(16, 1.0f) }, FaceVarying));
+        {
+            FTestArchive Archive = MakeArchive(FString(), 3);
+            Archive.Top.Children.Add(Sliding);
+            FAlembicImporter Importer;
+            FImportScene     Scene;
+            FString          Error;
+            TEST_EXPECT(WriteBytes(Root + TEXT("/sliding.abc"), WriteArchive(Archive)) && Import(Importer, Root + TEXT("/sliding.abc"), EMeshImportFlags::Default, Scene, Error));
+            TEST_EXPECT(Scene.GeometryCaches.Size() == 1 && Scene.GeometryCaches[0].Desc.bConstantTopology && Scene.GeometryCaches[0].Desc.bUVs);
+        }
+
+        // Velocities for some of the second frame's points only are zero for all of them
+        FTestObject Moving = MakeMovingQuads(2);
+        Moving.Properties[0].Children.Add(MakeAnimated<float>(TEXT(".velocities"), EAlembicDataType::Float32, 3, { TArray<float>(18, 2.0f), TArray<float>(6, 2.0f) }));
+        TEST_EXPECT(ImportFrames(AssetImporter, Root, TEXT("Velocities"), Moving, 2, Frames, Result) && Frames.Size() == 2);
+        TEST_EXPECT(Frames.Size() == 2 && Frames[0].Velocities.Size() == Frames[0].Positions.Size() && Frames[0].Velocities[0] == 2.0f && Frames[1].Velocities.Size() == Frames[1].Positions.Size() && Frames[1].Velocities[0] == 0.0f);
+
+        // Two face sets that swap their squares at the second frame
+        FTestObject Swapping = MakeMovingQuads(2);
+        for (int32 Set = 0; Set < 2; ++Set)
+        {
+            FTestObject   FaceSet = MakeObject(Set == 0 ? TEXT("Red") : TEXT("Blue"), TEXT("schema=AbcGeom_FaceSet_v1;schemaBaseType="));
+            FTestProperty Faces   = MakeProperty(TEXT(".faceset"), EAlembicPropertyType::Compound, TEXT("schema=AbcGeom_FaceSet_v1"));
+            Faces.Children.Add(MakeAnimated<int32>(TEXT(".faces"), EAlembicDataType::Int32, 1, { { Set }, { 1 - Set } }));
+            FaceSet.Properties.Add(Faces);
+            Swapping.Children.Add(FaceSet);
+        }
+
+        TEST_EXPECT(ImportFrames(AssetImporter, Root, TEXT("FaceSets"), Swapping, 2, Frames, Result) && Frames.Size() == 2);
+        for (int32 Frame = 0; Frame < Frames.Size(); ++Frame)
+        {
+            TEST_EXPECT(Frames[Frame].SubMeshes.Size() == 2);
+            for (const FGeometryCacheSubMesh& SubMesh : Frames[Frame].SubMeshes)
+            {
+                // The square of the submesh by its lowest X
+                float Lowest = 2.0f;
+                for (uint32 Index = 0; Index < SubMesh.NumIndices; ++Index)
+                {
+                    Lowest = Math::Min(Lowest, Frames[Frame].Positions[Frames[Frame].Indices[SubMesh.FirstIndex + Index] * 3]);
+                }
+
+                TEST_EXPECT(Lowest == static_cast<float>(Frame == 0 ? SubMesh.Slot : 1 - SubMesh.Slot));
+            }
+        }
+
+        // Nothing at first, then two squares, nothing again, and one square: a cache of all four frames, the mesh its second
+        const TArray<int32> None;
+        FTestObject         Filling = MakeMovingQuads(4);
+        Filling.Properties[0].Children[0] = MakeAnimated<float>(TEXT("P"), EAlembicDataType::Float32, 3, { {}, MakeTwoQuadPoints(1.0f), {}, MakeTwoQuadPoints(3.0f) });
+        Filling.Properties[0].Children[1] = MakeAnimated<int32>(TEXT(".faceIndices"), EAlembicDataType::Int32, 1, { None, TwoQuadIndices, None, { 0, 3, 4, 1 } });
+        Filling.Properties[0].Children[2] = MakeAnimated<int32>(TEXT(".faceCounts"), EAlembicDataType::Int32, 1, { None, { 4, 4 }, None, { 4 } });
+        TEST_EXPECT(ImportFrames(AssetImporter, Root, TEXT("Filling"), Filling, 4, Frames, Result) && Frames.Size() == 4);
+        TEST_EXPECT(Frames.Size() == 4 && Frames[0].Indices.IsEmpty() && Frames[1].Indices.Size() == 12 && Frames[2].Indices.IsEmpty() && Frames[3].Indices.Size() == 6);
+        TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Filling/Meshes/Mesh.dxrasset"))));
+
+        // UV indices for one of the squares only leave the UVs out, with a warning
+        FTestObject Short = MakeMovingQuads(1);
+        UVs.Children[1] = MakeSampled(TEXT(".indices"), EAlembicPropertyType::Array, EAlembicDataType::UInt32, 1, 1, { MakeBlock(8, ToBytes(TArray<uint32>({ 1, 1, 1, 1 }))), {} });
+        Short.Properties[0].Children.Add(UVs);
+        FTestArchive Archive = MakeArchive(FString(), 1);
+        Archive.Top.Children.Add(Short);
+        FAlembicImporter Importer;
+        FImportScene     Scene;
+        FString          Error;
+        TEST_EXPECT(WriteBytes(Root + TEXT("/short.abc"), WriteArchive(Archive)) && Import(Importer, Root + TEXT("/short.abc"), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(HasWarning(Scene, TEXT("its UVs don't map onto its faces")) && Scene.Meshes.Size() == 1 && Scene.Meshes[0].Vertices[0].TexCoord == FVector2(0.0f, 0.0f));
     }
 
     TEST_SECTION(TEXT("Instances of instances, doubling at every level: 2^22 of the objects they place, the rest left out with a warning"));

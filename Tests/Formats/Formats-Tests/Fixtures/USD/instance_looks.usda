@@ -1,0 +1,247 @@
+#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+class Xform "_Source"
+{
+    def Mesh "Box"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "Lid" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        rel material:binding = </_Source/Looks/Own>
+        point3f[] points = [(0, 0, 1), (1, 0, 1), (0, 1, 1)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Own"
+        {
+            token outputs:surface.connect = </_Source/Looks/Own/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                token outputs:surface
+            }
+        }
+    }
+}
+
+def Scope "Looks"
+{
+    def Material "Red"
+    {
+        token outputs:surface.connect = </Looks/Red/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (1, 0, 0)
+            token outputs:surface
+        }
+    }
+
+    def Material "Blue"
+    {
+        token outputs:surface.connect = </Looks/Blue/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 1)
+            token outputs:surface
+        }
+    }
+}
+
+def Xform "RedFirst" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+    instanceable = true
+    references = </_Source>
+)
+{
+    rel material:binding = </Looks/Red>
+    double3 xformOp:translate = (1, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "Blue" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+    instanceable = true
+    references = </_Source>
+)
+{
+    rel material:binding = </Looks/Blue>
+    double3 xformOp:translate = (2, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "RedAgain" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+    instanceable = true
+    references = </_Source>
+)
+{
+    rel material:binding = </Looks/Red>
+    color3f[] primvars:displayColor = [(0, 1, 0)]
+    double3 xformOp:translate = (3, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "RedStronger" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+    instanceable = true
+    references = </_Source>
+)
+{
+    rel material:binding = </Looks/Red> (
+        bindMaterialAs = "strongerThanDescendants"
+    )
+    double3 xformOp:translate = (4, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "Blues" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    rel material:binding = </Looks/Blue>
+
+    def Xform "BlueBelow" (
+        instanceable = true
+        references = </_Source>
+    )
+    {
+        double3 xformOp:translate = (5, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+
+def Xform "Plain" (
+    instanceable = true
+    references = </_Source>
+)
+{
+    double3 xformOp:translate = (6, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "Painted" (
+    instanceable = true
+    references = </_Source>
+)
+{
+    color3f[] primvars:displayColor = [(1, 0, 0)]
+    double3 xformOp:translate = (7, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "PaintedAgain" (
+    instanceable = true
+    references = </_Source>
+)
+{
+    color3f[] primvars:displayColor = [(1, 0, 0)] (
+        interpolation = "constant"
+    )
+    double3 xformOp:translate = (8, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "PaintedGreen" (
+    instanceable = true
+    references = </_Source>
+)
+{
+    color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)]
+    int[] primvars:displayColor:indices = [1]
+    double3 xformOp:translate = (9, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "Tagged" (
+    instanceable = true
+    references = </_Source>
+)
+{
+    int[] primvars:tag = [5]
+    color3f[] primvars:displayColor = None
+    double3 xformOp:translate = (10, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "Tinted"
+{
+    color3f[] primvars:displayColor = [(0, 0, 1)]
+
+    def Xform "TintedBelow" (
+        instanceable = true
+        references = </_Source>
+    )
+    {
+        double3 xformOp:translate = (11, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "TintStopped" (
+        instanceable = true
+        references = </_Source>
+    )
+    {
+        color3f[] primvars:displayColor = [(1, 1, 0)] (
+            interpolation = "vertex"
+        )
+        double3 xformOp:translate = (12, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+
+def Xform "Collected" (
+    prepend apiSchemas = ["MaterialBindingAPI", "CollectionAPI:boxes"]
+)
+{
+    uniform token collection:boxes:expansionRule = "expandPrims"
+    rel collection:boxes:includes = </Collected/InCollection/Box>
+    rel material:binding:collection:boxes = [</Collected.collection:boxes>, </Looks/Red>]
+
+    def Xform "InCollection" (
+        instanceable = true
+        references = </_Source>
+    )
+    {
+        double3 xformOp:translate = (13, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "OutOfCollection" (
+        instanceable = true
+        references = </_Source>
+    )
+    {
+        double3 xformOp:translate = (14, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+
+def Xform "Proxy" (
+    instanceable = true
+    references = </_Source>
+)
+{
+    uniform token purpose = "proxy"
+    double3 xformOp:translate = (15, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}

@@ -122,9 +122,236 @@ static FMatrix4 ToMatrix4(const FDoubleMatrix& Matrix)
     return Result;
 }
 
+// An opacity texture's route: the base colour's own alpha where it's the same image, else its red
+static void RouteOpacity(FImportMaterial& Data, int32 AlphaTexture)
+{
+    if (AlphaTexture >= 0 && AlphaTexture == Data.Textures[EMaterialTexture::Diffuse])
+    {
+        Data.Textures[EMaterialTexture::AlphaMask] = -1;
+        Data.Routes[EMaterialScalar::Opacity]      = FMaterialSourceRoute(EMaterialTexture::Diffuse, ETextureChannel::A);
+    }
+    else if (AlphaTexture >= 0)
+    {
+        Data.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute(EMaterialTexture::AlphaMask, ETextureChannel::R);
+    }
+}
+
+// A scalar a texture routes takes a factor of 1, as a routed texture is scaled by it; without one, the value
+static void RouteScalar(FImportMaterial& Data, EMaterialScalar::Type Scalar, EMaterialTexture::Type Texture, bool bInvert, float& OutFactor, double Value)
+{
+    if (Data.Textures[Texture] >= 0)
+    {
+        Data.Routes[Scalar] = FMaterialSourceRoute(Texture, ETextureChannel::R, bInvert);
+        OutFactor = 1.0f;
+        return;
+    }
+
+    OutFactor = static_cast<float>(Math::Clamp(Value, 0.0, 1.0));
+}
+
+static double GetShininessRoughness(double Exponent)
+{
+    return Math::Clamp(1.0 - Math::Sqrt(Math::Max(Exponent, 0.0)) / 10.0, 0.0, 1.0);
+}
+
+static const FFBXLayerElement* FindElement(const FFBXMesh& Mesh, const CHAR_T* Type, int32 TypedIndex)
+{
+    for (const FFBXLayerElement& Element : Mesh.Elements)
+    {
+        if (Element.Type == Type && (TypedIndex < 0 || Element.TypedIndex == TypedIndex))
+        {
+            return &Element;
+        }
+    }
+
+    return nullptr;
+}
+
+// A layer element that gives every polygon vertex a value or none, as ResolveElement accepts one, or nullptr for one it refuses, so each
+// corner's value can be looked up where it's needed rather than copied per corner
+static const FFBXLayerElement* CheckCornerElement(const FFBXMesh& Mesh, const FFBXLayerElement* Element)
+{
+    if (!Element || Element->NumComponents <= 0)
+    {
+        return nullptr;
+    }
+
+    const int32 NumCorners  = Mesh.PolygonVertices.Size();
+    const int32 NumPolygons = Mesh.PolygonStarts.Size() - 1;
+    int32       MaxSource   = -1;
+    switch (Element->Mapping)
+    {
+        case EFBXMapping::ByPolygonVertex: MaxSource = NumCorners - 1; break;
+        case EFBXMapping::ByPolygon:       MaxSource = NumCorners > 0 ? NumPolygons - 1 : -1; break;
+        case EFBXMapping::AllSame:         MaxSource = NumCorners > 0 ? 0 : -1; break;
+        case EFBXMapping::ByControlPoint:
+        {
+            for (int32 Point : Mesh.PolygonVertices)
+            {
+                MaxSource = Math::Max(MaxSource, Point);
+            }
+
+            break;
+        }
+
+        default: return nullptr;
+    }
+
+    const int32 NumSources = Element->Reference == EFBXReference::IndexToDirect ? Element->Indices.Size() : Element->Values.Size() / Element->NumComponents;
+    return NumCorners > 0 && MaxSource < NumSources ? Element : nullptr;
+}
+
+// A component of the value a corner of Polygon reads from a checked element, zero where its index is -1
+static float GetCornerComponent(const FFBXMesh& Mesh, const FFBXLayerElement& Element, int32 Corner, int32 Polygon, int32 Component)
+{
+    int32 Source = Corner;
+    if (Element.Mapping == EFBXMapping::AllSame)
+    {
+        Source = 0;
+    }
+    else if (Element.Mapping == EFBXMapping::ByControlPoint)
+    {
+        Source = Mesh.PolygonVertices[Corner];
+    }
+    else if (Element.Mapping == EFBXMapping::ByPolygon)
+    {
+        Source = Polygon;
+    }
+
+    const int32 Value = Element.Reference == EFBXReference::IndexToDirect ? Element.Indices[Source] : Source;
+    return Value >= 0 ? static_cast<float>(Element.Values[Value * Element.NumComponents + Component]) : 0.0f;
+}
+
+// A polygon's normal as Newell's method gives it, as long as twice its area
+static FVector3 GetPolygonNormal(const FFBXMesh& Mesh, int32 Polygon)
+{
+    const int32 First  = Mesh.PolygonStarts[Polygon];
+    const int32 Count  = Mesh.PolygonStarts[Polygon + 1] - First;
+    double      Sum[3] = {};
+    for (int32 Corner = 0; Corner < Count; ++Corner)
+    {
+        const double* Current = &Mesh.Points[Mesh.PolygonVertices[First + Corner] * 3];
+        const double* Next    = &Mesh.Points[Mesh.PolygonVertices[First + (Corner + 1 < Count ? Corner + 1 : 0)] * 3];
+        Sum[0] += (Current[1] - Next[1]) * (Current[2] + Next[2]);
+        Sum[1] += (Current[2] - Next[2]) * (Current[0] + Next[0]);
+        Sum[2] += (Current[0] - Next[0]) * (Current[1] + Next[1]);
+    }
+
+    return FVector3(static_cast<float>(Sum[0]), static_cast<float>(Sum[1]), static_cast<float>(Sum[2]));
+}
+
+// A smoothing value's groups, a bit each, which files keep signed or not, or none for a value that can't be either
+static uint32 GetSmoothingGroups(double Value)
+{
+    return Value >= -2147483648.0 && Value <= 4294967295.0 ? static_cast<uint32>(static_cast<int64>(Value)) : 0;
+}
+
+// Whether a transform is the same as another but for rounding, relative to the larger of 1 and each value
+static bool IsNearlySame(const FDoubleMatrix& Left, const FDoubleMatrix& Right)
+{
+    bool bSame = true;
+    for (int32 Row = 0; Row < 4; ++Row)
+    {
+        for (int32 Column = 0; Column < 4; ++Column)
+        {
+            bSame = bSame && std::fabs(Left.M[Row][Column] - Right.M[Row][Column]) <= 1.0e-6 * Math::Max(1.0, std::fabs(Right.M[Row][Column]));
+        }
+    }
+
+    return bSame;
+}
+
+// How a material's textures lie on its meshes: the UV set they name, and what takes a coordinate into the image. Its two halves are swapped
+// when asked, moved back by the translation, turned about one pivot and tiled about the other by the scale, as Blender reads and writes them;
+// the FBX SDK doesn't say, and readers disagree on whether the scale tiles or stretches
+struct FFBXPlacement
+{
+    /** @brief The slot of the texture that gave it, or -1 without one */
+    int32   Texture = -1;
+
+    FString UVSet;
+    double  Translation[2]   = { 0.0, 0.0 };
+
+    /** @brief In radians */
+    double  Rotation         = 0.0;
+    double  Tiling[2]        = { 1.0, 1.0 };
+    double  RotationPivot[2] = { 0.0, 0.0 };
+    double  TilingPivot[2]   = { 0.0, 0.0 };
+    bool    bSwap            = false;
+};
+
+// A texture's own placement. Its rotation is in degrees, but Blender writes radians, and reads them back as such
+static FFBXPlacement GetPlacement(const FFBXTexture& Texture, bool bBlenderFile)
+{
+    FFBXPlacement Placement;
+    Placement.UVSet    = Texture.UVSet;
+    Placement.Rotation = Texture.Rotation[2] * (bBlenderFile ? 1.0 : DegreesToRadians);
+    Placement.bSwap    = Texture.bSwapUV;
+    for (int32 Axis = 0; Axis < 2; ++Axis)
+    {
+        Placement.Translation[Axis]   = Texture.Translation[Axis];
+        Placement.Tiling[Axis]        = Texture.Scaling[Axis] != 0.0 ? Texture.Scaling[Axis] : 1.0;
+        Placement.RotationPivot[Axis] = Texture.RotationPivot[Axis];
+        Placement.TilingPivot[Axis]   = Texture.ScalingPivot[Axis];
+    }
+
+    return Placement;
+}
+
+static bool IsMoved(const FFBXPlacement& Placement)
+{
+    return Placement.Translation[0] != 0.0 || Placement.Translation[1] != 0.0 || Placement.Rotation != 0.0 || Placement.Tiling[0] != 1.0 || Placement.Tiling[1] != 1.0 || Placement.bSwap;
+}
+
+// Whether two placements move a coordinate alike, whichever UV sets they name
+static bool MovesAlike(const FFBXPlacement& Left, const FFBXPlacement& Right)
+{
+    bool bAlike = Left.Rotation == Right.Rotation && Left.bSwap == Right.bSwap;
+    for (int32 Axis = 0; Axis < 2; ++Axis)
+    {
+        bAlike = bAlike && Left.Translation[Axis] == Right.Translation[Axis] && Left.Tiling[Axis] == Right.Tiling[Axis] &&
+                 Left.RotationPivot[Axis] == Right.RotationPivot[Axis] && Left.TilingPivot[Axis] == Right.TilingPivot[Axis];
+    }
+
+    return bAlike || (!IsMoved(Left) && !IsMoved(Right));
+}
+
+// A partition's coordinates: the mesh's UV layer they come from, counted among its UV layers, and how they're moved
+struct FFBXPartitionUVs
+{
+    int32         Layer = 0;
+    FFBXPlacement Placement;
+};
+
+// What a placement does to a coordinate: each half of the result from its u, its v and 1
+struct FFBXUVTransform
+{
+    double U[3] = { 1.0, 0.0, 0.0 };
+    double V[3] = { 0.0, 1.0, 0.0 };
+};
+
+static FFBXUVTransform MakeUVTransform(const FFBXPlacement& Placement)
+{
+    const double Cosine = std::cos(Placement.Rotation);
+    const double Sine   = std::sin(Placement.Rotation);
+    const double MovedU = -Placement.Translation[0] - Placement.RotationPivot[0];
+    const double MovedV = -Placement.Translation[1] - Placement.RotationPivot[1];
+    const int32  FromU  = Placement.bSwap ? 1 : 0;
+    const int32  FromV  = Placement.bSwap ? 0 : 1;
+
+    FFBXUVTransform Result;
+    Result.U[FromU] = Cosine * Placement.Tiling[0];
+    Result.U[FromV] = -Sine * Placement.Tiling[0];
+    Result.U[2]     = (MovedU * Cosine - MovedV * Sine + Placement.RotationPivot[0] - Placement.TilingPivot[0]) * Placement.Tiling[0] + Placement.TilingPivot[0];
+    Result.V[FromU] = Sine * Placement.Tiling[1];
+    Result.V[FromV] = Cosine * Placement.Tiling[1];
+    Result.V[2]     = (MovedU * Sine + MovedV * Cosine + Placement.RotationPivot[1] - Placement.TilingPivot[1]) * Placement.Tiling[1] + Placement.TilingPivot[1];
+    return Result;
+}
+
 // Imports through the engine's own FBX reader: each mesh model a node under its parent models, its geometry split by the material each
-// polygon names, the polygons fanned into triangles, with the first normal, tangent and UV layers
-class FFBXSceneConverter
+// polygon names, the polygons made into triangles, with the first normal and tangent layers and the UV layer its textures name
+class FFBXSceneConverter : private FNonCopyable
 {
 public:
     FFBXSceneConverter(const FFBXScene& InSource, const FString& InFilename, const FModelImportOptions& InOptions, bool bInBlenderFile, FImportScene& InScene)
@@ -147,11 +374,19 @@ public:
         bLights              = (InFlags & EMeshImportFlags::ExcludeLights) == EMeshImportFlags::None;
         bCameras             = (InFlags & EMeshImportFlags::ExcludeCameras) == EMeshImportFlags::None;
         bAnimations          = (InFlags & EMeshImportFlags::ExcludeAnimations) == EMeshImportFlags::None;
+        bKeepInvisible       = (InFlags & EMeshImportFlags::KeepInvisible) != EMeshImportFlags::None;
         bSmoothingGroups     = (InFlags & EMeshImportFlags::NormalsFromSmoothingGroups) != EMeshImportFlags::None;
         SmoothingAngle       = InOptions.NormalSmoothingAngle;
         Scene.bSmoothingGroups = bSmoothingGroups;
         bBlenderFile         = bInBlenderFile;
-        MetresPerUnit        = bApplyScaleFactor ? static_cast<float>(Settings.UnitScaleFactor) / CentimetresPerMetre : 1.0f;
+        CentimetresPerUnit   = Settings.UnitScaleFactor;
+        if (!(CentimetresPerUnit > 0.0) || !std::isfinite(CentimetresPerUnit))
+        {
+            Scene.Warnings.Add(FString::Printf(TEXT("'%s' gives its unit as %g centimetres, which no unit is, so it's taken as in centimetres"), *InFilename, CentimetresPerUnit));
+            CentimetresPerUnit = 1.0;
+        }
+
+        MetresPerUnit        = bApplyScaleFactor ? static_cast<float>(CentimetresPerUnit) / CentimetresPerMetre : 1.0f;
         bReverseHandedness   = (InFlags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None;
 
         // The file's axes as the engine's Y-up: its side axis becomes X, its up axis Y and its front axis Z, each with its sign, so a Z-up
@@ -191,9 +426,13 @@ public:
         for (int32 Object = 1; Object < Source.GetNumObjects(); ++Object)
         {
             const FFBXObject& Model = Source.GetObjectAt(Object);
-            if (Model.Class == TEXT("Model") && Model.SubClass == TEXT("Mesh"))
+            if (Model.Class == TEXT("Model") && Model.SubClass == TEXT("Mesh") && IsShown(Object))
             {
                 ConvertMesh(Object);
+            }
+            else if (Model.Class == TEXT("Model") && Model.SubClass != TEXT("Mesh"))
+            {
+                CheckOtherGeometry(Object);
             }
         }
 
@@ -202,7 +441,7 @@ public:
             // Version 6 lists the viewport's producer cameras among the models, which aren't the scene's
             const FFBXObject& Model     = Source.GetObjectAt(Object);
             const bool        bProducer = bVersion6 && Model.SubClass == TEXT("Camera") && Model.Name.StartsWith(TEXT("Producer "));
-            if (Model.Class == TEXT("Model") && (Model.SubClass == TEXT("Light") || Model.SubClass == TEXT("Camera")) && !bProducer)
+            if (Model.Class == TEXT("Model") && (Model.SubClass == TEXT("Light") || Model.SubClass == TEXT("Camera")) && !bProducer && IsShown(Object))
             {
                 ConvertLightOrCamera(Object);
             }
@@ -218,10 +457,22 @@ public:
         AddListWarning(EmptyMeshes, TEXT("meshes with no polygon of three or more corners, which are left out"));
         AddListWarning(UnreadableLayers, TEXT("layers that can't be read, which the meshes go without"));
         AddListWarning(LayeredMaterials, TEXT("layered textures, of which the first layer alone is imported"));
+        AddListWarning(ProceduralMaterials, TEXT("procedural textures, which are left out"));
+        AddListWarning(OtherGeometries, TEXT("surfaces and curves that aren't polygon meshes, which are left out"));
         AddListWarning(MeshesWithoutSmoothing, TEXT("meshes without smoothing groups, whose normals are computed from their faces"));
         if (NumShortPolygons > 0)
         {
             Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d polygons of fewer than three corners, lines and points, which are left out"), *Filename, NumShortPolygons));
+        }
+
+        if (NumHidden > 0)
+        {
+            Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d hidden meshes, lights and cameras, which are left out"), *Filename, NumHidden));
+        }
+
+        if (NumBlendShapes > 0)
+        {
+            Scene.Warnings.Add(FString::Printf(TEXT("'%s' has %d meshes with blend shapes, imported in their base shape"), *Filename, NumBlendShapes));
         }
 
         if (NumSkinned > 0)
@@ -236,6 +487,42 @@ public:
     }
 
 private:
+    // A geometry as it was imported: its mesh, the partitions a node using it gives materials to, the one of no material, or -1, the names of
+    // its UV sets, and the coordinates each partition took
+    struct FSharedGeometry
+    {
+        int32                    Mesh             = -1;
+        int32                    NumPartitions    = 1;
+        int32                    UnnamedPartition = -1;
+        TArray<FString>          UVSets;
+        TArray<FFBXPartitionUVs> UVs;
+    };
+
+    // Whether a model is imported: one the file hides is counted and left out, unless hidden content is kept
+    bool IsShown(int32 Model)
+    {
+        const bool bShown = bKeepInvisible || Source.IsVisible(Model);
+        NumHidden += bShown ? 0 : 1;
+        return bShown;
+    }
+
+    // Names a model for the import's warnings whose geometry is a surface or a curve that isn't a polygon mesh, its own in version 7 and the
+    // model's kind in version 6
+    void CheckOtherGeometry(int32 Model)
+    {
+        TArray<int32> Geometries;
+        Source.GetChildren(Model, TEXT("Geometry"), nullptr, Geometries);
+        const FFBXObject& Object = Source.GetObjectAt(Model);
+        const FString&    Kind   = Geometries.IsEmpty() ? Object.SubClass : Source.GetObjectAt(Geometries[0]).SubClass;
+        for (const CHAR_T* Other : { TEXT("Nurb"), TEXT("NurbsSurface"), TEXT("TrimNurbsSurface"), TEXT("NurbsCurve"), TEXT("Patch"), TEXT("Line"), TEXT("Boundary") })
+        {
+            if (Kind == Other && (bKeepInvisible || Source.IsVisible(Model)))
+            {
+                OtherGeometries.Add(FString::Printf(TEXT("'%s' (%s)"), *Object.Name, Other));
+            }
+        }
+    }
+
     // One warning for a list of what the import loses, naming the first five
     void AddListWarning(const TArray<FString>& Items, const CHAR_T* What)
     {
@@ -293,16 +580,27 @@ private:
             }
         }
 
-        if (const int32* Existing = UniqueTextures.Find(Path))
+        // Two embedded images may share a name, as those of two folders do whose own paths the file lost, and stay apart where they differ
+        TArray<int32>& SamePath = UniqueTextures.FindOrAdd(Path);
+        for (int32 Existing : SamePath)
         {
-            return *Existing;
+            TArray64<uint8>& Held = Scene.Textures[Existing].EmbeddedData;
+            if (Held.IsEmpty() || Embedded.IsEmpty() || Held == Embedded)
+            {
+                if (Held.IsEmpty())
+                {
+                    Held = ::Move(Embedded);
+                }
+
+                return Existing;
+            }
         }
 
         const int32     Index    = Scene.Textures.Size();
         FImportTexture& Imported = Scene.Textures.Emplace();
         Imported.SourcePath   = Path;
         Imported.EmbeddedData = ::Move(Embedded);
-        UniqueTextures.Add(Path, Index);
+        SamePath.Add(Index);
         return Index;
     }
 
@@ -353,6 +651,7 @@ private:
         if (!bMaterials)
         {
             UniqueMaterials.Add(Material, Scene.Materials.Size());
+            MaterialPlacements.Emplace();
             Scene.Materials.Add(::Move(Data));
             return Scene.Materials.Size() - 1;
         }
@@ -360,20 +659,29 @@ private:
         // 3ds Max's Physical Material keeps its own parameters beside the classic ones it also writes
         const bool bPhysical = Source.FindProperty(Object, TEXT("3dsMax|Parameters|base_color")) != nullptr;
 
+        FFBXPlacement           Placement;
         TArray<FFBXTextureLink> Links;
         Source.GetTextureLinks(Material, Links);
+        for (const FFBXTextureLink& Link : Links)
+        {
+            if (Source.GetObjectAt(Link.Texture).Class == TEXT("ProceduralTexture"))
+            {
+                ProceduralMaterials.Add(FString::Printf(TEXT("the %s of '%s'"), *Link.Property, *Data.Name));
+            }
+        }
+
         if (bPhysical)
         {
-            LinkTextures(Object, Links, PhysicalTextureSlots, Data);
+            LinkTextures(Object, Links, PhysicalTextureSlots, Data, Placement);
         }
         else if (bBlenderFile)
         {
-            LinkTextures(Object, Links, BlenderTextureSlots, Data);
+            LinkTextures(Object, Links, BlenderTextureSlots, Data, Placement);
         }
 
         // A Physical Material's cutout comes from its cutout map alone, not a transparency texture the exporter also linked the classic way
         const int32 Cutout = Data.Textures[EMaterialTexture::AlphaMask];
-        LinkTextures(Object, Links, TextureSlots, Data);
+        LinkTextures(Object, Links, TextureSlots, Data, Placement);
         if (bPhysical)
         {
             Data.Textures[EMaterialTexture::AlphaMask] = Cutout;
@@ -450,6 +758,7 @@ private:
 
         const int32 Index = Scene.Materials.Size();
         UniqueMaterials.Add(Material, Index);
+        MaterialPlacements.Add(::Move(Placement));
         Scene.Materials.Add(::Move(Data));
         return Index;
     }
@@ -457,7 +766,7 @@ private:
     // Each slot's first texture among the links to the properties Slots names, a slot already filled kept; a 3ds Max map switched off by
     // its _on flag is left out, and its bump map is a height map when its texture's name doesn't say normal
     template<int32 NumSlots>
-    void LinkTextures(const FFBXObject& Object, const TArray<FFBXTextureLink>& Links, const FFBXTextureSlot (&Slots)[NumSlots], FImportMaterial& Data)
+    void LinkTextures(const FFBXObject& Object, const TArray<FFBXTextureLink>& Links, const FFBXTextureSlot (&Slots)[NumSlots], FImportMaterial& Data, FFBXPlacement& InOutPlacement)
     {
         for (const FFBXTextureSlot& Slot : Slots)
         {
@@ -498,8 +807,10 @@ private:
                     LayeredMaterials.Add(FString::Printf(TEXT("the %s of '%s'"), *Link.Property, *Data.Name));
                 }
 
-                // WrapModeU and WrapModeV: 0 repeats and 1 clamps
                 Data.Textures[Target] = AddTexture(FileTexture);
+                PlaceTexture(Data, Target, FileTexture, InOutPlacement);
+
+                // WrapModeU and WrapModeV: 0 repeats and 1 clamps
                 const FFBXObject&        Texture = Source.GetObjectAt(FileTexture);
                 const FFBXPropertyValue* WrapU   = Source.FindProperty(Texture, TEXT("WrapModeU"));
                 const FFBXPropertyValue* WrapV   = Source.FindProperty(Texture, TEXT("WrapModeV"));
@@ -510,6 +821,23 @@ private:
                     Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' wraps its textures in more than one way, which its one sampler can't, so it wraps them as its base colour does"), *Data.Name));
                 }
             }
+        }
+    }
+
+    // The material's placement from a texture's: a mesh has one set of coordinates for all of them, so the base colour's wins, or else the
+    // first that has one, as the material's one sampler does
+    void PlaceTexture(const FImportMaterial& Data, EMaterialTexture::Type Slot, int32 FileTexture, FFBXPlacement& InOutPlacement)
+    {
+        FFBXPlacement Placement = GetPlacement(Source.ReadTexture(FileTexture), bBlenderFile);
+        Placement.Texture = Slot;
+        if (InOutPlacement.Texture >= 0 && bTextures && (!MovesAlike(InOutPlacement, Placement) || InOutPlacement.UVSet != Placement.UVSet))
+        {
+            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' lays its textures on its meshes in more than one way, which their one set of coordinates can't, so they lie as its base colour does"), *Data.Name));
+        }
+
+        if (InOutPlacement.Texture < 0 || (Slot == EMaterialTexture::Diffuse && InOutPlacement.Texture != EMaterialTexture::Diffuse))
+        {
+            InOutPlacement = ::Move(Placement);
         }
     }
 
@@ -540,20 +868,6 @@ private:
         }
 
         return -1;
-    }
-
-    // An opacity texture's route: the base colour's own alpha where it's the same image, else its red
-    static void RouteOpacity(FImportMaterial& Data, int32 AlphaTexture)
-    {
-        if (AlphaTexture >= 0 && AlphaTexture == Data.Textures[EMaterialTexture::Diffuse])
-        {
-            Data.Textures[EMaterialTexture::AlphaMask] = -1;
-            Data.Routes[EMaterialScalar::Opacity]      = FMaterialSourceRoute(EMaterialTexture::Diffuse, ETextureChannel::A);
-        }
-        else if (AlphaTexture >= 0)
-        {
-            Data.Routes[EMaterialScalar::Opacity] = FMaterialSourceRoute(EMaterialTexture::AlphaMask, ETextureChannel::R);
-        }
     }
 
     double GetNumber(const FFBXObject& Object, const CHAR_T* Name, int32 Component, double Default) const
@@ -651,24 +965,6 @@ private:
         }
     }
 
-    // A scalar a texture routes takes a factor of 1, as a routed texture is scaled by it; without one, the value
-    static void RouteScalar(FImportMaterial& Data, EMaterialScalar::Type Scalar, EMaterialTexture::Type Texture, bool bInvert, float& OutFactor, double Value)
-    {
-        if (Data.Textures[Texture] >= 0)
-        {
-            Data.Routes[Scalar] = FMaterialSourceRoute(Texture, ETextureChannel::R, bInvert);
-            OutFactor = 1.0f;
-            return;
-        }
-
-        OutFactor = static_cast<float>(Math::Clamp(Value, 0.0, 1.0));
-    }
-
-    static double GetShininessRoughness(double Exponent)
-    {
-        return Math::Clamp(1.0 - Math::Sqrt(Math::Max(Exponent, 0.0)) / 10.0, 0.0, 1.0);
-    }
-
     // A node's transform from its parent as the import places it: its translation in metres, as the meshes' points are, so a mesh in its
     // own space is in metres too; at the roots turned from the file's axes to the engine's; and mirrored with the meshes, which are mirrored
     // in their own space
@@ -718,20 +1014,11 @@ private:
         PolygonOf.Resize(NumCorners);
         for (int32 Polygon = 0; Polygon < NumPolygons; ++Polygon)
         {
-            const int32 First = Mesh.PolygonStarts[Polygon];
-            const int32 Count = Mesh.PolygonStarts[Polygon + 1] - First;
-            double      Sum[3] = {};
-            for (int32 Corner = 0; Corner < Count; ++Corner)
+            PolygonNormals[Polygon] = GetPolygonNormal(Mesh, Polygon);
+            for (int32 Corner = Mesh.PolygonStarts[Polygon]; Corner < Mesh.PolygonStarts[Polygon + 1]; ++Corner)
             {
-                const double* Current = &Mesh.Points[Mesh.PolygonVertices[First + Corner] * 3];
-                const double* Next    = &Mesh.Points[Mesh.PolygonVertices[First + (Corner + 1 < Count ? Corner + 1 : 0)] * 3];
-                Sum[0] += (Current[1] - Next[1]) * (Current[2] + Next[2]);
-                Sum[1] += (Current[2] - Next[2]) * (Current[0] + Next[0]);
-                Sum[2] += (Current[0] - Next[0]) * (Current[1] + Next[1]);
-                PolygonOf[First + Corner] = Polygon;
+                PolygonOf[Corner] = Polygon;
             }
-
-            PolygonNormals[Polygon] = FVector3(static_cast<float>(Sum[0]), static_cast<float>(Sum[1]), static_cast<float>(Sum[2]));
         }
 
         // Corners smoothing together are joined into sets, each at one point
@@ -767,7 +1054,7 @@ private:
 
         if (Element.Mapping == EFBXMapping::ByPolygon)
         {
-            // The corners at each point, which join where their polygons share a group
+            // The corners at each point, which join where their polygons share a group: each to the first with a group's bit
             TArray<TArray<int32>> PointCorners;
             PointCorners.Resize(Mesh.Points.Size() / 3);
             for (int32 Corner = 0; Corner < NumCorners; ++Corner)
@@ -777,16 +1064,25 @@ private:
 
             for (const TArray<int32>& Corners : PointCorners)
             {
-                for (int32 First = 0; First < Corners.Size(); ++First)
+                int32  FirstOfGroup[32] = {};
+                uint32 Seen             = 0;
+                for (int32 Corner : Corners)
                 {
-                    for (int32 Second = First + 1; Second < Corners.Size(); ++Second)
+                    const uint32 Groups = GetSmoothingGroups(Values[PolygonOf[Corner]]);
+                    for (int32 Group = 0; Group < 32; ++Group)
                     {
-                        const uint64 Groups = static_cast<uint64>(Values[PolygonOf[Corners[First]]]) & static_cast<uint64>(Values[PolygonOf[Corners[Second]]]);
-                        if (Groups != 0)
+                        const uint32 Bit = Groups & (1u << Group);
+                        if ((Seen & Bit) != 0)
                         {
-                            Join(Corners[First], Corners[Second]);
+                            Join(FirstOfGroup[Group], Corner);
+                        }
+                        else if (Bit != 0)
+                        {
+                            FirstOfGroup[Group] = Corner;
                         }
                     }
+
+                    Seen |= Groups;
                 }
             }
         }
@@ -963,8 +1259,26 @@ private:
         int32 Index = Existing ? *Existing : -1;
         for (int32 Depth = Added.Size() - 1; Depth >= 0; --Depth)
         {
-            const FFBXObject& Object = Source.GetObjectAt(Added[Depth]);
-            const FMatrix4    Local  = ToEngineLocal(AimLocal(Added[Depth], FFBXScene::ComputeLocalTransform(Source.GetTransform(Object))), Index < 0);
+            // The scene's nodes pass their parents' whole transforms on, as only the inherit type RSrs does, so under another the transform
+            // from the parent is the one that puts the model where the file has it. It keeps its own where that's the same, or where the
+            // parent's flattens the scene and has no inverse
+            const FFBXObject&   Object      = Source.GetObjectAt(Added[Depth]);
+            const FFBXTransform Transform   = Source.GetTransform(Object);
+            const FDoubleMatrix ParentWorld = Index >= 0 ? NodeWorlds[Index] : DoubleMatrix::MakeIdentity();
+            FDoubleMatrix       FromParent  = FFBXScene::ComputeLocalTransform(Transform);
+            FDoubleMatrix       World       = DoubleMatrix::Multiply(FromParent, ParentWorld);
+            if (Index >= 0 && Transform.InheritType != EFBXInheritType::RSrs)
+            {
+                World = FFBXScene::ComputeWorldTransform(ParentWorld, Source.GetTransform(Source.GetObjectAt(Source.GetParentModel(Added[Depth]))), Transform);
+                const FDoubleMatrix Exact = DoubleMatrix::Multiply(World, DoubleMatrix::Invert(ParentWorld));
+                if (IsNearlySame(DoubleMatrix::Multiply(Exact, ParentWorld), World) && !IsNearlySame(Exact, FromParent))
+                {
+                    FromParent = Exact;
+                }
+            }
+
+            NodeWorlds.Add(World);
+            const FMatrix4 Local = ToEngineLocal(AimLocal(Added[Depth], FromParent), Index < 0);
             FImportNode& Node = Scene.Nodes.Emplace();
             Node.Name           = Object.Name;
             Node.Parent         = Index;
@@ -1145,9 +1459,10 @@ private:
 
         if (Source.GetInteger(Attribute, TEXT("CameraProjectionType"), 0) == 1)
         {
-            const double Zoom = Source.GetNumber(Attribute, TEXT("OrthoZoom"), 1.0);
-            const double FileMetresPerUnit = Source.GetGlobalSettings().UnitScaleFactor / CentimetresPerMetre;
-            const double Size = bBlenderFile ? Zoom * MetresPerUnit / FileMetresPerUnit : OrthographicUnitsPerZoom * Zoom * MetresPerUnit;
+            const double OrthoZoom         = Source.GetNumber(Attribute, TEXT("OrthoZoom"), 1.0);
+            const double Zoom              = OrthoZoom > 0.0 ? OrthoZoom : 1.0;
+            const double FileMetresPerUnit = CentimetresPerUnit / CentimetresPerMetre;
+            const double Size              = bBlenderFile ? Zoom * MetresPerUnit / FileMetresPerUnit : OrthographicUnitsPerZoom * Zoom * MetresPerUnit;
             Camera.bOrthographic      = true;
             Camera.OrthographicWidth  = static_cast<float>(0.5 * (GateFit == 1 ? Size * Aspect : Size));
             Camera.OrthographicHeight = static_cast<float>(0.5 * (GateFit == 2 ? Size / Aspect : Size));
@@ -1195,53 +1510,6 @@ private:
         Scene.Nodes[NodeIndex].Camera = Scene.Cameras.Size() - 1;
     }
 
-    static const FFBXLayerElement* FindElement(const FFBXMesh& Mesh, const CHAR_T* Type, int32 TypedIndex)
-    {
-        for (const FFBXLayerElement& Element : Mesh.Elements)
-        {
-            if (Element.Type == Type && (TypedIndex < 0 || Element.TypedIndex == TypedIndex))
-            {
-                return &Element;
-            }
-        }
-
-        return nullptr;
-    }
-
-    // A layer element that gives every polygon vertex a value or none, as ResolveElement accepts one, or nullptr for one it refuses, so each
-    // corner's value can be looked up where it's needed rather than copied per corner
-    static const FFBXLayerElement* CheckCornerElement(const FFBXMesh& Mesh, const FFBXLayerElement* Element)
-    {
-        if (!Element || Element->NumComponents <= 0)
-        {
-            return nullptr;
-        }
-
-        const int32 NumCorners  = Mesh.PolygonVertices.Size();
-        const int32 NumPolygons = Mesh.PolygonStarts.Size() - 1;
-        int32       MaxSource   = -1;
-        switch (Element->Mapping)
-        {
-            case EFBXMapping::ByPolygonVertex: MaxSource = NumCorners - 1; break;
-            case EFBXMapping::ByPolygon:       MaxSource = NumCorners > 0 ? NumPolygons - 1 : -1; break;
-            case EFBXMapping::AllSame:         MaxSource = NumCorners > 0 ? 0 : -1; break;
-            case EFBXMapping::ByControlPoint:
-            {
-                for (int32 Point : Mesh.PolygonVertices)
-                {
-                    MaxSource = Math::Max(MaxSource, Point);
-                }
-
-                break;
-            }
-
-            default: return nullptr;
-        }
-
-        const int32 NumSources = Element->Reference == EFBXReference::IndexToDirect ? Element->Indices.Size() : Element->Values.Size() / Element->NumComponents;
-        return NumCorners > 0 && MaxSource < NumSources ? Element : nullptr;
-    }
-
     // A layer element checked as CheckCornerElement does, one the mesh has but that can't be read named for the import's warnings
     const FFBXLayerElement* CheckLayer(const FFBXMesh& Mesh, const FFBXLayerElement* Element, const CHAR_T* Kind, const FString& Name)
     {
@@ -1254,25 +1522,68 @@ private:
         return Checked;
     }
 
-    // A component of the value a corner of Polygon reads from a checked element, zero where its index is -1
-    static float GetCornerComponent(const FFBXMesh& Mesh, const FFBXLayerElement& Element, int32 Corner, int32 Polygon, int32 Component)
+    // The most materials of any model placing a geometry, which its polygons may name whichever model is converted first
+    int32 GetNumMaterials(int32 Geometry)
     {
-        int32 Source = Corner;
-        if (Element.Mapping == EFBXMapping::AllSame)
+        if (const int32* Known = GeometryMaterials.Find(Geometry))
         {
-            Source = 0;
-        }
-        else if (Element.Mapping == EFBXMapping::ByControlPoint)
-        {
-            Source = Mesh.PolygonVertices[Corner];
-        }
-        else if (Element.Mapping == EFBXMapping::ByPolygon)
-        {
-            Source = Polygon;
+            return *Known;
         }
 
-        const int32 Value = Element.Reference == EFBXReference::IndexToDirect ? Element.Indices[Source] : Source;
-        return Value >= 0 ? static_cast<float>(Element.Values[Value * Element.NumComponents + Component]) : 0.0f;
+        TArray<int32> Models;
+        TArray<int32> Materials;
+        int32         NumMaterials = 0;
+        Source.GetParents(Geometry, TEXT("Model"), Models);
+        for (int32 Model : Models)
+        {
+            Source.GetChildren(Model, TEXT("Material"), nullptr, Materials);
+            NumMaterials = Math::Max(NumMaterials, Materials.Size());
+        }
+
+        GeometryMaterials.Add(Geometry, NumMaterials);
+        return NumMaterials;
+    }
+
+    // The coordinates each partition reads as the material a model gives it lays its textures: the UV layer of the set they name, or the first
+    // where the mesh has none of that name
+    void GetPartitionUVs(const TArray<int32>& Materials, int32 NumPartitions, int32 UnnamedPartition, const TArray<FString>& UVSets, TArray<FFBXPartitionUVs>& OutUVs) const
+    {
+        OutUVs.Clear();
+        for (int32 Partition = 0; Partition < NumPartitions; ++Partition)
+        {
+            FFBXPartitionUVs& UVs      = OutUVs.Emplace();
+            const int32*      Material = Partition < Materials.Size() && Partition != UnnamedPartition ? UniqueMaterials.Find(Materials[Partition]) : nullptr;
+            if (Material)
+            {
+                UVs.Placement = MaterialPlacements[*Material];
+                UVs.Layer     = Math::Max(UVs.Placement.UVSet.IsEmpty() ? 0 : UVSets.Find(UVs.Placement.UVSet), 0);
+            }
+        }
+    }
+
+    // The mesh a geometry was imported as whose coordinates are what a model of these materials needs, or nullptr
+    const FSharedGeometry* FindSharedGeometry(int64 Key, const TArray<int32>& Materials) const
+    {
+        const TArray<FSharedGeometry>* Imported = UniqueGeometries.Find(Key);
+        TArray<FFBXPartitionUVs>       Needed;
+        for (int32 Index = 0; Imported && Index < Imported->Size(); ++Index)
+        {
+            const FSharedGeometry& Shared = (*Imported)[Index];
+            GetPartitionUVs(Materials, Shared.NumPartitions, Shared.UnnamedPartition, Shared.UVSets, Needed);
+
+            bool bSame = true;
+            for (int32 Partition = 0; Partition < Shared.NumPartitions; ++Partition)
+            {
+                bSame = bSame && Needed[Partition].Layer == Shared.UVs[Partition].Layer && MovesAlike(Needed[Partition].Placement, Shared.UVs[Partition].Placement);
+            }
+
+            if (bSame)
+            {
+                return &Shared;
+            }
+        }
+
+        return nullptr;
     }
 
     void ConvertMesh(int32 Model)
@@ -1290,6 +1601,7 @@ private:
         const int32 Geometry = Geometries.IsEmpty() ? -1 : Geometries[0];
         if (Geometry < 0 || Source.GetObjectAt(Geometry).SubClass != TEXT("Mesh"))
         {
+            CheckOtherGeometry(Model);
             return;
         }
 
@@ -1311,11 +1623,11 @@ private:
         }
 
         // The geometric transform places the geometry alone, not child nodes, so it's part of the mesh; geometry shared by several nodes
-        // imports once, unless their geometric transforms differ, and is read only the first time
+        // imports once, unless their geometric transforms or how their textures lie on it differ, and is read only the first time
         const FFBXTransform    Transform = Source.GetTransform(Source.GetObjectAt(Model));
         const FMatrix4         Geometric = ToMatrix4(FFBXScene::ComputeGeometricTransform(Transform));
         const int64            SharedKey = Geometric == FMatrix4::Identity() ? Source.GetObjectAt(Geometry).Id : Source.GetObjectAt(Model).Id;
-        const FSharedGeometry* Shared    = UniqueGeometries.Find(SharedKey);
+        const FSharedGeometry* Shared    = FindSharedGeometry(SharedKey, Materials);
 
         // Only the layer elements the mesh is made from are read
         static const TArray<FString> MeshElements     = { TEXT("LayerElementNormal"), TEXT("LayerElementTangent"), TEXT("LayerElementUV"), TEXT("LayerElementColor"), TEXT("LayerElementMaterial") };
@@ -1339,8 +1651,13 @@ private:
         Scene.Nodes[NodeIndex].bSkinned = bSkinned;
         NumSkinned += bSkinned ? 1 : 0;
 
-        // Polygons go to the partition of the material they name, by polygon or one for all; those that name none, or a material past the
-        // model's, to a partition of no material after the others; without names, every polygon to the first
+        TArray<int32> BlendShapes;
+        Source.GetDeformers(Geometry, TEXT("BlendShape"), BlendShapes);
+        NumBlendShapes += BlendShapes.IsEmpty() ? 0 : 1;
+
+        // Polygons go to the partition of the material they name, by polygon or one for all; those that name none, or a material past those of
+        // every model placing the geometry, to a partition of no material after the others; without names, every polygon to the first
+        const int32    NumNamed = GetNumMaterials(Geometry);
         TArray<double> PolygonMaterials;
         const FFBXLayerElement* MaterialElement = Shared ? nullptr : FindElement(Mesh, TEXT("LayerElementMaterial"), -1);
         const bool bPartitioned = MaterialElement && FFBXScene::ResolveElement(Mesh, *MaterialElement, EFBXMapping::ByPolygon, PolygonMaterials, Error);
@@ -1355,7 +1672,7 @@ private:
         for (int32 Polygon = 0; bPartitioned && Polygon < PolygonMaterials.Size(); ++Polygon)
         {
             const double Value = PolygonMaterials[Polygon];
-            const bool   bNamed = Value >= 0.0 && Value < static_cast<double>(Materials.Size());
+            const bool   bNamed = Value >= 0.0 && Value < static_cast<double>(NumNamed);
             NumPartitions = bNamed ? Math::Max(NumPartitions, static_cast<int32>(Value) + 1) : NumPartitions;
             bUnnamed      = bUnnamed || !bNamed;
         }
@@ -1398,7 +1715,7 @@ private:
         {
             const double Value = bPartitioned ? PolygonMaterials[Polygon] : 0.0;
             const int32  Count = Mesh.PolygonStarts[Polygon + 1] - Mesh.PolygonStarts[Polygon];
-            PolygonPartitions[Polygon] = !bPartitioned ? 0 : Value >= 0.0 && Value < static_cast<double>(Materials.Size()) ? static_cast<int32>(Value) : UnnamedPartition;
+            PolygonPartitions[Polygon] = !bPartitioned ? 0 : Value >= 0.0 && Value < static_cast<double>(NumNamed) ? static_cast<int32>(Value) : UnnamedPartition;
             if (Count >= 3)
             {
                 ++PartitionStarts[PolygonPartitions[Polygon] + 1];
@@ -1428,9 +1745,48 @@ private:
 
         const FFBXLayerElement* NormalElement  = CheckLayer(Mesh, FindElement(Mesh, TEXT("LayerElementNormal"), -1), TEXT("normals"), Name);
         const FFBXLayerElement* TangentElement = CheckLayer(Mesh, FindElement(Mesh, TEXT("LayerElementTangent"), -1), TEXT("tangents"), Name);
-        const FFBXLayerElement* UVElement      = CheckLayer(Mesh, FindElement(Mesh, TEXT("LayerElementUV"), 0), TEXT("UVs"), Name);
         const FFBXLayerElement* ColorElement   = CheckLayer(Mesh, FindElement(Mesh, TEXT("LayerElementColor"), 0), TEXT("colours"), Name);
-        const bool              bTangents      = TangentElement != nullptr;
+
+        // The UV layers, the first ahead of the rest, of which each partition reads one
+        TArray<const FFBXLayerElement*> UVElements;
+        TArray<FString>                 UVSets;
+        if (const FFBXLayerElement* First = FindElement(Mesh, TEXT("LayerElementUV"), 0))
+        {
+            UVElements.Add(First);
+            for (const FFBXLayerElement& Element : Mesh.Elements)
+            {
+                if (Element.Type == TEXT("LayerElementUV") && &Element != First)
+                {
+                    UVElements.Add(&Element);
+                }
+            }
+        }
+
+        for (const FFBXLayerElement* Element : UVElements)
+        {
+            UVSets.Add(Element->Name);
+        }
+
+        // The file's tangents follow its first UV layer as it is, so textures laid otherwise need tangents of their own
+        TArray<FFBXPartitionUVs> PartitionUVs;
+        GetPartitionUVs(Materials, NumPartitions, UnnamedPartition, UVSets, PartitionUVs);
+        bool bTangents = TangentElement != nullptr;
+        for (const FFBXPartitionUVs& UVs : PartitionUVs)
+        {
+            bTangents = bTangents && (UVElements.IsEmpty() || (UVs.Layer == 0 && !IsMoved(UVs.Placement)));
+        }
+
+        TangentElement = bTangents ? TangentElement : nullptr;
+
+        TArray<const FFBXLayerElement*> CheckedUVs;
+        CheckedUVs.Reset(UVElements.Size(), nullptr);
+        for (int32 Layer = 0; Layer < UVElements.Size(); ++Layer)
+        {
+            if (PartitionUVs.ContainsWithPredicate([Layer](const FFBXPartitionUVs& UVs) { return UVs.Layer == Layer; }))
+            {
+                CheckedUVs[Layer] = CheckLayer(Mesh, UVElements[Layer], TEXT("UVs"), Name);
+            }
+        }
 
         // From the smoothing groups, as asked, the file's normals and tangents not read; a mesh without groups has its normals computed
         const FFBXLayerElement* SmoothingElement = bSmoothingGroups ? FindElement(Mesh, TEXT("LayerElementSmoothing"), -1) : nullptr;
@@ -1447,21 +1803,10 @@ private:
             PointNormals.Reset(Mesh.Points.Size() / 3, FVector3(0.0f, 0.0f, 0.0f));
             for (int32 Polygon = 0; Polygon < NumPolygons; ++Polygon)
             {
-                const int32 First = Mesh.PolygonStarts[Polygon];
-                const int32 Count = Mesh.PolygonStarts[Polygon + 1] - First;
-                double      Sum[3] = {};
-                for (int32 Corner = 0; Corner < Count; ++Corner)
+                const FVector3 Normal = GetPolygonNormal(Mesh, Polygon);
+                for (int32 Corner = Mesh.PolygonStarts[Polygon]; Corner < Mesh.PolygonStarts[Polygon + 1]; ++Corner)
                 {
-                    const double* Current = &Mesh.Points[Mesh.PolygonVertices[First + Corner] * 3];
-                    const double* Next    = &Mesh.Points[Mesh.PolygonVertices[First + (Corner + 1 < Count ? Corner + 1 : 0)] * 3];
-                    Sum[0] += (Current[1] - Next[1]) * (Current[2] + Next[2]);
-                    Sum[1] += (Current[2] - Next[2]) * (Current[0] + Next[0]);
-                    Sum[2] += (Current[0] - Next[0]) * (Current[1] + Next[1]);
-                }
-
-                for (int32 Corner = 0; Corner < Count; ++Corner)
-                {
-                    PointNormals[Mesh.PolygonVertices[First + Corner]] += FVector3(static_cast<float>(Sum[0]), static_cast<float>(Sum[1]), static_cast<float>(Sum[2]));
+                    PointNormals[Mesh.PolygonVertices[Corner]] += Normal;
                 }
             }
 
@@ -1479,8 +1824,20 @@ private:
         // chunks while the source mesh is held, and into one array once it's freed, so a mesh of millions isn't held twice as its array grows
         FVertexWelder Welder;
         FVertexChunks Vertices;
+        TArray<int32> PolygonCorners;
+
+        // Normals stand on a surface the geometric transform stretches as its inverse does, and tangents along it, neither keeping its length;
+        // a turn alone leaves both as they are. One that mirrors the mesh turns its triangles over too
+        const bool     bStretched      = Transform.GeometricScaling[0] != 1.0 || Transform.GeometricScaling[1] != 1.0 || Transform.GeometricScaling[2] != 1.0;
+        const double   Stretch         = Transform.GeometricScaling[0] * Transform.GeometricScaling[1] * Transform.GeometricScaling[2];
+        const FMatrix4 NormalTransform = bStretched && Stretch != 0.0 ? ToMatrix4(DoubleMatrix::Invert(FFBXScene::ComputeGeometricTransform(Transform))).GetTranspose() : Geometric;
         for (int32 Partition = 0; Partition < NumPartitions; ++Partition)
         {
+            const FFBXPartitionUVs& UVs         = PartitionUVs[Partition];
+            const FFBXLayerElement* UVElement   = CheckedUVs.IsEmpty() ? nullptr : CheckedUVs[UVs.Layer];
+            const bool              bMovedUVs   = IsMoved(UVs.Placement);
+            const FFBXUVTransform   UVTransform = MakeUVTransform(UVs.Placement);
+
             Welder.Reset();
             FSubMesh& SubMesh = Data.SubMeshes[Partition];
             SubMesh.BaseVertex    = Vertices.Size();
@@ -1492,28 +1849,30 @@ private:
                 const int32 First   = Mesh.PolygonStarts[Polygon];
                 const int32 Count   = Mesh.PolygonStarts[Polygon + 1] - First;
 
-                // Fanned from the polygon's first vertex
-                for (int32 Triangle = 0; Triangle < Count - 2; ++Triangle)
+                PolygonCorners.Clear();
+                ImportScenes::TriangulatePolygon(Mesh.Points, Mesh.PolygonVertices.Data() + First, Count, PolygonCorners);
+                for (int32 Triangle = 0; Triangle < PolygonCorners.Size(); Triangle += 3)
                 {
-                    const int32 Corners[3] = { First, First + 1 + Triangle, First + 2 + Triangle };
-                    for (int32 Corner : Corners)
+                    const int32 Corners[3] = { PolygonCorners[Triangle], PolygonCorners[Triangle + (Stretch < 0.0 ? 2 : 1)], PolygonCorners[Triangle + (Stretch < 0.0 ? 1 : 2)] };
+                    for (int32 PolygonCorner : Corners)
                     {
-                        const int32 Point = Mesh.PolygonVertices[Corner];
+                        const int32 Corner = First + PolygonCorner;
+                        const int32 Point  = Mesh.PolygonVertices[Corner];
                         FSourceVertex Vertex;
                         const FVector3 Position(static_cast<float>(Mesh.Points[Point * 3]), static_cast<float>(Mesh.Points[Point * 3 + 1]), static_cast<float>(Mesh.Points[Point * 3 + 2]));
                         Vertex.Position = Geometric.Transform(Position) * MetresPerUnit;
                         if (!GroupNormals.IsEmpty())
                         {
-                            Vertex.Normal = Geometric.TransformNormal(GroupNormals[Corner]);
+                            Vertex.Normal = NormalTransform.TransformNormal(GroupNormals[Corner]);
                         }
                         else if (NormalElement)
                         {
                             const FFBXLayerElement& Element = *NormalElement;
-                            Vertex.Normal = Geometric.TransformNormal(FVector3(GetCornerComponent(Mesh, Element, Corner, Polygon, 0), GetCornerComponent(Mesh, Element, Corner, Polygon, 1), GetCornerComponent(Mesh, Element, Corner, Polygon, 2)));
+                            Vertex.Normal = NormalTransform.TransformNormal(FVector3(GetCornerComponent(Mesh, Element, Corner, Polygon, 0), GetCornerComponent(Mesh, Element, Corner, Polygon, 1), GetCornerComponent(Mesh, Element, Corner, Polygon, 2)));
                         }
                         else
                         {
-                            Vertex.Normal = Geometric.TransformNormal(PointNormals[Point]);
+                            Vertex.Normal = NormalTransform.TransformNormal(PointNormals[Point]);
                         }
 
                         if (TangentElement)
@@ -1522,9 +1881,25 @@ private:
                             Vertex.Tangent = Geometric.TransformNormal(FVector3(GetCornerComponent(Mesh, Element, Corner, Polygon, 0), GetCornerComponent(Mesh, Element, Corner, Polygon, 1), GetCornerComponent(Mesh, Element, Corner, Polygon, 2)));
                         }
 
+                        if (bStretched)
+                        {
+                            Vertex.Normal  = Vertex.Normal.GetNormalized();
+                            Vertex.Tangent = Vertex.Tangent.GetNormalized();
+                        }
+
                         if (UVElement)
                         {
-                            Vertex.TexCoord = FVector2(GetCornerComponent(Mesh, *UVElement, Corner, Polygon, 0), 1.0f - GetCornerComponent(Mesh, *UVElement, Corner, Polygon, 1));
+                            float U = GetCornerComponent(Mesh, *UVElement, Corner, Polygon, 0);
+                            float V = GetCornerComponent(Mesh, *UVElement, Corner, Polygon, 1);
+                            if (bMovedUVs)
+                            {
+                                const double SourceU = U;
+                                const double SourceV = V;
+                                U = static_cast<float>(SourceU * UVTransform.U[0] + SourceV * UVTransform.U[1] + UVTransform.U[2]);
+                                V = static_cast<float>(SourceU * UVTransform.V[0] + SourceV * UVTransform.V[1] + UVTransform.V[2]);
+                            }
+
+                            Vertex.TexCoord = FVector2(U, 1.0f - V);
                         }
 
                         // Colour layers hold sRGB-encoded values, as Blender and the DCCs write them
@@ -1592,16 +1967,14 @@ private:
         }
 
         Scene.Nodes[NodeIndex].Mesh = MeshIndex;
-        UniqueGeometries.Add(SharedKey, FSharedGeometry{ MeshIndex, NumPartitions, UnnamedPartition });
-    }
 
-    // A geometry imported once: its mesh, the partitions a node using it gives materials to, and the one of no material, or -1
-    struct FSharedGeometry
-    {
-        int32 Mesh             = -1;
-        int32 NumPartitions    = 1;
-        int32 UnnamedPartition = -1;
-    };
+        FSharedGeometry& Imported = UniqueGeometries.FindOrAdd(SharedKey).Emplace();
+        Imported.Mesh             = MeshIndex;
+        Imported.NumPartitions    = NumPartitions;
+        Imported.UnnamedPartition = UnnamedPartition;
+        Imported.UVSets           = ::Move(UVSets);
+        Imported.UVs              = ::Move(PartitionUVs);
+    }
 
     const FFBXScene& Source;
     FString          Directory;
@@ -1620,30 +1993,43 @@ private:
     bool             bLights              = true;
     bool             bCameras             = true;
     bool             bAnimations          = true;
+    bool             bKeepInvisible       = false;
     bool             bSmoothingGroups     = false;
     float            SmoothingAngle       = 60.0f;
     bool             bBlenderFile         = false;
     int32            NumSkinned           = 0;
     int32            NumTargeted          = 0;
     int32            NumShortPolygons     = 0;
+    int32            NumHidden            = 0;
+    int32            NumBlendShapes       = 0;
 
     // What the meshes lose, each named, for the warnings the import ends with
     TArray<FString> MeshesWithoutMaterial;
     TArray<FString> EmptyMeshes;
     TArray<FString> UnreadableLayers;
     TArray<FString> LayeredMaterials;
+    TArray<FString> ProceduralMaterials;
+    TArray<FString> OtherGeometries;
     TArray<FString> MeshesWithoutSmoothing;
 
     // Metres in one of the file's units, from its UnitScaleFactor in centimetres, or 1 to keep its own units; and its axes as the engine's
-    float    MetresPerUnit = 1.0f;
+    double   CentimetresPerUnit = 1.0;
+    float    MetresPerUnit      = 1.0f;
     FMatrix4 AxisConversion;
 
-    TMap<int32, int32>   UniqueMaterials;
-    TMap<FString, int32> UniqueTextures;
-    TMap<FString, FString> FilesByName;
-    bool                   bListedFiles = false;
-    TMap<int32, int32>   UniqueNodes;
-    TMap<int64, FSharedGeometry> UniqueGeometries;
+    TMap<int32, int32>                   UniqueMaterials;
+    TMap<FString, TArray<int32>>         UniqueTextures;
+    TMap<FString, FString>               FilesByName;
+    bool                                 bListedFiles = false;
+    TMap<int32, int32>                   UniqueNodes;
+    TMap<int64, TArray<FSharedGeometry>> UniqueGeometries;
+
+    /** @brief How each scene material's textures lie on its meshes, and the most materials of any model placing a geometry */
+    TArray<FFBXPlacement> MaterialPlacements;
+    TMap<int32, int32>    GeometryMaterials;
+
+    /** @brief Each node's transform to the file's scene, before the import turns or scales anything */
+    TArray<FDoubleMatrix> NodeWorlds;
 };
 
 // The application that wrote the file, as its SceneInfo's Original|ApplicationName gives it, or LastSaved|ApplicationName, or empty

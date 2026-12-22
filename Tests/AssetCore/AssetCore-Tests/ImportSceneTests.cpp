@@ -8,6 +8,8 @@
 
 #include "TestCommon/TestMacros.h"
 
+#include <cmath>
+
 static bool WriteText(const FString& Filename, const FString& Text)
 {
     File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
@@ -48,6 +50,66 @@ static FMeshData MakeTriangle()
     SubMesh.IndexCount    = 3;
     SubMesh.MaterialIndex = 0;
     return Mesh;
+}
+
+// Whether a polygon laid to face along +X, +Y, +Z, -X, -Y or -Z, by Facing, splits into triangles that cover it once: as many as its corners
+// less two, none turned over, their areas adding up to its own
+static bool SplitsWhole(const TArray<double>& Outline, int32 Facing = 2)
+{
+    const int32   Across     = (Facing + (Facing < 3 ? 1 : 2)) % 3;
+    const int32   Up         = (Facing + (Facing < 3 ? 2 : 1)) % 3;
+    const int32   NumCorners = Outline.Size() / 2;
+    TArray<double> Points;
+    TArray<int32>  FacePoints;
+    double         Area = 0.0;
+    for (int32 Corner = 0; Corner < NumCorners; ++Corner)
+    {
+        const int32 Next = (Corner + 1) % NumCorners;
+        Area += Outline[Corner * 2] * Outline[Next * 2 + 1] - Outline[Corner * 2 + 1] * Outline[Next * 2];
+
+        double Point[3] = {};
+        Point[Across] = Outline[Corner * 2];
+        Point[Up]     = Outline[Corner * 2 + 1];
+        Points.Append(Point, 3);
+        FacePoints.Add(Corner);
+    }
+
+    TArray<int32> Triangles;
+    ImportScenes::TriangulatePolygon(Points, FacePoints.Data(), NumCorners, Triangles);
+    if (Triangles.Size() != (NumCorners - 2) * 3)
+    {
+        return false;
+    }
+
+    double Covered = 0.0;
+    for (int32 Index = 0; Index < Triangles.Size(); Index += 3)
+    {
+        const double* A = &Outline[Triangles[Index] * 2];
+        const double* B = &Outline[Triangles[Index + 1] * 2];
+        const double* C = &Outline[Triangles[Index + 2] * 2];
+        const double  Turn = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
+        if (Turn < -1.0e-9 * Area)
+        {
+            return false;
+        }
+
+        Covered += Turn;
+    }
+
+    return Math::Abs(Covered - Area) <= 1.0e-6 * Area;
+}
+
+static bool SplitsInto(const TArray<double>& Points, const TArray<int32>& Expected)
+{
+    TArray<int32> FacePoints;
+    for (int32 Corner = 0; Corner < Points.Size() / 3; ++Corner)
+    {
+        FacePoints.Add(Corner);
+    }
+
+    TArray<int32> Triangles;
+    ImportScenes::TriangulatePolygon(Points, FacePoints.Data(), FacePoints.Size(), Triangles);
+    return Triangles == Expected;
 }
 
 bool ImportScene_Test()
@@ -158,6 +220,89 @@ bool ImportScene_Test()
         }
 
         TEST_EXPECT(Scene.Meshes.Size() == 1 && IsNear(Scene.Meshes[0].Vertices[1].Position, FVector3(1.0f, 0.0f, 0.0f)));
+    }
+
+    TEST_SECTION(TEXT("A quad splits from its first corner, or its second where that would turn a triangle over, whichever way it faces"));
+    {
+        TEST_EXPECT(SplitsInto({ 0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0 }, { 0, 1, 2, 0, 2, 3 }));
+        TEST_EXPECT(SplitsInto({ 0, 0, 0, 2, 0, 0, 0.5, 0.5, 0, 0, 2, 0 }, { 0, 1, 2, 0, 2, 3 }));
+        TEST_EXPECT(SplitsInto({ 0, 0, 0, 0, -2, 0, 2, 0, 0, 0.5, -0.5, 0 }, { 0, 1, 3, 1, 2, 3 }));
+
+        // A corner halfway along an edge leaves a triangle without an area, which isn't turned over
+        TEST_EXPECT(SplitsInto({ 0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 2, 0 }, { 0, 1, 2, 0, 2, 3 }));
+        for (int32 Facing = 0; Facing < 6; ++Facing)
+        {
+            TEST_EXPECT(SplitsWhole({ 0, 0, 2, 0, 2, 2, 0, 2 }, Facing));
+            for (int32 Concave = 0; Concave < 4; ++Concave)
+            {
+                const double Dart[4][2] = { { 0.5, 0.5 }, { 2, 0 }, { 4, 4 }, { 0, 2 } };
+                TArray<double> Outline;
+                for (int32 Corner = 0; Corner < 4; ++Corner)
+                {
+                    Outline.Append(Dart[(Corner + Concave) % 4], 2);
+                }
+
+                TEST_EXPECT(SplitsWhole(Outline, Facing));
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("A larger face is clipped from its lowest ear, with holes bridged to its outline, crossed outlines and thousands of corners"));
+    {
+        TEST_EXPECT(SplitsInto({ 0, 0, 0, 4, 0, 0, 4, 1, 0, 1, 1, 0, 1, 4, 0, 0, 4, 0 }, { 0, 1, 2, 0, 2, 3, 5, 0, 3, 3, 4, 5 }));
+        for (int32 Facing = 0; Facing < 6; ++Facing)
+        {
+            TEST_EXPECT(SplitsWhole({ 0, 0, 4, 0, 4, 1, 1, 1, 1, 4, 0, 4 }, Facing));
+        }
+
+        // A square's hole bridged from the outline's first corner to one of its own and then another, and two holes with a bridge each
+        TEST_EXPECT(SplitsWhole({ 0, 0, 3, 3, 3, 7, 7, 7, 7, 3, 3, 3, 0, 0, 10, 0, 10, 10, 0, 10 }));
+        TEST_EXPECT(SplitsWhole({ 0, 0, 3, 7, 7, 7, 7, 3, 3, 3, 3, 7, 0, 0, 10, 0, 10, 10, 0, 10 }));
+        TEST_EXPECT(SplitsWhole({ 0, 0, 1, 1, 1, 4, 4, 4, 4, 1, 1, 1, 0, 0, 20, 0, 20, 10, 16, 6, 16, 3, 12, 3, 12, 6, 16, 6, 20, 10, 0, 10 }));
+
+        // Clipping a corner frees the one before it as well as the one after, or the next ear is found further on
+        TEST_EXPECT(SplitsInto({ 4, 6, 0, 2, 0, 0, 4, 5, 0, 3, 0, 0, 6, 1, 0, 5, 1, 0 }, { 0, 1, 2, 5, 0, 2, 5, 2, 3, 3, 4, 5 }));
+
+        // Two holes bridged from one corner of the outline, which then stands there three times
+        TEST_EXPECT(SplitsWhole({ 0, 0, 8, 2, 8, 4, 12, 4, 12, 2, 8, 2, 0, 0, 20, 0, 20, 20, 0, 20, 0, 0, 2, 8, 2, 12, 4, 12, 4, 8, 2, 8 }));
+
+        // A thin ring of 32 corners a side, cut open once
+        TArray<double> Ring;
+        for (int32 Corner = 0; Corner <= 32; ++Corner)
+        {
+            const double Angle = 2.0 * 3.14159265358979323846 * (Corner % 32) / 32.0;
+            Ring.Append({ 5.0 * std::cos(Angle), 5.0 * std::sin(Angle) });
+        }
+
+        for (int32 Corner = 32; Corner >= 0; --Corner)
+        {
+            const double Angle = 2.0 * 3.14159265358979323846 * (Corner % 32) / 32.0;
+            Ring.Append({ 4.9 * std::cos(Angle), 4.9 * std::sin(Angle) });
+        }
+
+        TEST_EXPECT(SplitsWhole(Ring));
+
+        // A crossed outline has no ears at some point, and still gives its triangles
+        const TArray<double> Crossed = { 0, 0, 0, 4, 4, 0, 4, 0, 0, 0, 4, 0, 2, 6, 0, 2, -2, 0 };
+        const int32          Corners[6] = { 0, 1, 2, 3, 4, 5 };
+        TArray<int32>        Triangles;
+        ImportScenes::TriangulatePolygon(Crossed, Corners, 6, Triangles);
+        TEST_EXPECT(Triangles.Size() == 12);
+
+        // 3,000 corners in a star of 50 points
+        TArray<double> Star;
+        for (int32 Corner = 0; Corner < 3000; ++Corner)
+        {
+            const double Angle  = 2.0 * 3.14159265358979323846 * Corner / 3000.0;
+            const double Radius = 1.0 + 0.3 * std::sin(50.0 * Angle);
+            Star.Append({ Radius * std::cos(Angle), Radius * std::sin(Angle) });
+        }
+
+        TEST_EXPECT(SplitsWhole(Star));
+
+        Triangles.Reset();
+        ImportScenes::TriangulatePolygon(Crossed, Corners, 2, Triangles);
+        TEST_EXPECT(Triangles.IsEmpty());
     }
 
     TEST_SECTION(TEXT("A transform mirrored with its meshes places them where the original did, mirrored"));

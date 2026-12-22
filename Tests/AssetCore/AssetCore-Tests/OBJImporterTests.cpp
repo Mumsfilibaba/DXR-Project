@@ -109,6 +109,57 @@ bool OBJImporter_Test()
         }
     }
 
+    TEST_SECTION(TEXT("A bump map that's a height map, and a disp map, name the multiplier the import doesn't apply"));
+    {
+        const FString Textures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/OBJ/images/");
+        TEST_EXPECT(WriteText(Root + TEXT("/heights.obj"), TEXT("mtllib heights.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Bump\nf 1 2 3\nusemtl Plain\nf 1 2 3\nusemtl Disp\nf 1 2 3\n")));
+        TEST_EXPECT(WriteText(Root + TEXT("/heights.mtl"), FString(TEXT("newmtl Bump\nbump -bm 0.5 ")) + Textures + TEXT("grey_bump.png\nnewmtl Plain\nbump ") + Textures +
+                                                           TEXT("grey_bump.png\nnewmtl Disp\ndisp -bm 2 ") + Textures + TEXT("grey_bump.png\n")));
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/heights.obj")), EMeshImportFlags::None, Scene, Error) && Scene.Materials.Size() == 3);
+        for (const FImportMaterial& Material : Scene.Materials)
+        {
+            TEST_EXPECT(Material.Textures[EMaterialTexture::Height] == 0 && Material.Textures[EMaterialTexture::Normal] < 0);
+        }
+
+        TEST_EXPECT(Scene.Warnings.Size() == 2 && Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("'Bump''s bump map is a height map, whose -bm of 0.5 isn't applied")); }) &&
+                    Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("'Disp' sets -bm, which the import doesn't read")); }));
+    }
+
+    TEST_SECTION(TEXT("A smoothing group reaches across the file's objects and groups, so an edge they share has one normal"));
+    {
+        // The fold above with a face in each group; the third face is of the same group but off the edge, and keeps its own normal
+        TEST_EXPECT(WriteText(Root + TEXT("/groups.obj"), TEXT("v 1 0 0\nv 0 0 0\nv 0 1 0\nv 0 0 1\nv 5 0 0\nv 6 0 0\nv 5 1 0\ns 1\ng left\nf 1 3 2\ng right\nf 2 3 4\ng apart\nf 5 6 7\n")));
+        FImportScene Scene;
+        FString      Error;
+        TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/groups.obj")), EMeshImportFlags::None, Scene, Error) && Scene.Meshes.Size() == 3);
+        if (Scene.Meshes.Size() == 3)
+        {
+            const auto FindNormal = [](const FMeshData& Mesh, const FVector3& Position)
+            {
+                for (const FSourceVertex& Vertex : Mesh.Vertices)
+                {
+                    if (Vertex.Position == Position)
+                    {
+                        return Vertex.Normal;
+                    }
+                }
+
+                return FVector3(0.0f, 0.0f, 0.0f);
+            };
+
+            const float    Half = 1.0f / std::sqrt(2.0f);
+            const FVector3 Edge(Half, 0.0f, Half);
+            for (const FVector3& Point : { FVector3(0.0f, 0.0f, 0.0f), FVector3(0.0f, 1.0f, 0.0f) })
+            {
+                TEST_EXPECT((FindNormal(Scene.Meshes[0], Point) - Edge).GetLength() < 1.0e-5f && FindNormal(Scene.Meshes[0], Point) == FindNormal(Scene.Meshes[1], Point));
+            }
+
+            TEST_EXPECT(FindNormal(Scene.Meshes[2], FVector3(5.0f, 0.0f, 0.0f)) == FVector3(0.0f, 0.0f, 1.0f));
+        }
+    }
+
     TEST_SECTION(TEXT("A quad splits along its shorter diagonal, from its second corner when the two are as long, and a larger face keeps every corner"));
     {
         // The first quad's 1-3 diagonal is shorter, the second's 0-2, and the third is a square, whose diagonals are as long
@@ -124,6 +175,23 @@ bool OBJImporter_Test()
             const bool bAlong02 = Indices.Size() == 6 && Indices[0] == 0 && Indices[1] == 1 && Indices[2] == 2 && Indices[3] == 0 && Indices[4] == 2 && Indices[5] == 3;
             const bool bAlong13 = Indices.Size() == 6 && Indices[0] == 0 && Indices[1] == 1 && Indices[2] == 2 && Indices[3] == 1 && Indices[4] == 3 && Indices[5] == 2;
             TEST_EXPECT(Scene.Meshes[Mesh].Name == TEXT("skew") ? bAlong13 : Scene.Meshes[Mesh].Name == TEXT("tall") ? bAlong02 : bAlong13);
+        }
+
+        // A dart whose 1-3 diagonal is far the shorter but runs outside it, wound both ways
+        for (const CHAR_T* Face : { TEXT("f 1 2 3 4\n"), TEXT("f 4 3 2 1\n") })
+        {
+            FImportScene Dart;
+            TEST_EXPECT(WriteText(Root + TEXT("/dart.obj"), FString(TEXT("v 0 10 0\nv -1 0 0\nv 0 1 0\nv 1 0 0\n")) + Face));
+            TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/dart.obj")), EMeshImportFlags::None, Dart, Error) && Dart.Meshes.Size() == 1);
+            float Area = 0.0f;
+            for (int32 Index = 0; Dart.Meshes.Size() == 1 && Index + 2 < Dart.Meshes[0].Indices.Size(); Index += 3)
+            {
+                const TArray<FSourceVertex>& Vertices = Dart.Meshes[0].Vertices;
+                const TArray<uint32>&        Indices  = Dart.Meshes[0].Indices;
+                Area += (Vertices[Indices[Index + 1]].Position - Vertices[Indices[Index]].Position).CrossProduct(Vertices[Indices[Index + 2]].Position - Vertices[Indices[Index]].Position).GetLength() * 0.5f;
+            }
+
+            TEST_EXPECT(Math::Abs(Area - 9.0f) < 1.0e-4f);
         }
 
         TEST_EXPECT(WriteText(Root + TEXT("/pentagon.obj"), TEXT("v 12 2 0\nv 10 1.5 0\nv 9.5 0 0\nv 10 -1.5 0\nv 12 -2 0\nvn 0 0 1\nf 1//1 2//1 3//1 4//1 5//1\n")));

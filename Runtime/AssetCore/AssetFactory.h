@@ -84,6 +84,9 @@ public:
      */
     void AddCompanionFile(const FString& DiskPath);
 
+    /** @brief Give the source's bytes for one that isn't a file on disk, such as an image in a model's package, which the source path only names */
+    void SetSourceBytes(TArray64<uint8>&& InSourceBytes);
+
     /** @brief Declare the settings the import uses, as the factory will return them, which lets FinishAsset write each asset as it's finished */
     void SetUsedSettings(const FJsonValue& InUsedSettings);
 
@@ -139,6 +142,12 @@ public:
         return DestinationFolder;
     }
 
+    /** @return Returns the bytes SetSourceBytes gave, or none for a source on disk */
+    FORCEINLINE const TArray64<uint8>& GetSourceBytes() const
+    {
+        return SourceBytes;
+    }
+
     /** @return Returns the directory on disk the assets are written to */
     FORCEINLINE const FString& GetDestinationDirectory() const
     {
@@ -159,6 +168,7 @@ public:
 
 private:
     FString              SourcePath;
+    TArray64<uint8>      SourceBytes;
     FString              DestinationFolder;
     FString              DestinationDirectory;
     FJsonValue           Settings;
