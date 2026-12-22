@@ -18,8 +18,9 @@ static void InitCRunTime()
 
 static void WaitForKeyWhenConsoleIsOurs()
 {
+    // A program started hidden has a console of its own too, but no window anyone could press a key in
     DWORD ConsoleProcessId = 0;
-    if (::GetConsoleProcessList(&ConsoleProcessId, 1) != 1)
+    if (::GetConsoleProcessList(&ConsoleProcessId, 1) != 1 || !::GetConsoleWindow())
     {
         return;
     }

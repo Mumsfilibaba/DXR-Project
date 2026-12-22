@@ -18,11 +18,13 @@
 #include <Core/Math/Float.h>
 #include <Core/Math/Math.h>
 #include <Core/Memory/Memory.h>
+#include <Core/Misc/CommandLine.h>
 #include <Core/Misc/CRC.h>
 #include <Core/Misc/FrameProfiler.h>
 #include <Core/Misc/ProfilerReport.h>
 #include <Core/Platform/PlatformFile.h>
 #include <Core/Platform/PlatformMisc.h>
+#include <Core/Platform/PlatformProcess.h>
 #include <Core/Platform/PlatformThread.h>
 #include <Core/Platform/PlatformThreadMisc.h>
 #include <Core/Platform/PlatformTime.h>
@@ -43,11 +45,16 @@
 // The opt-in sweep over the sample scenes and packages (3.17c): it runs only when DXR_SAMPLE_ROOTS names folders, separated by ';', and
 // imports every file of them a factory takes through the texture, model and volume factories, reporting each file's result, warnings, time
 // and peak memory to DXR_SAMPLE_REPORT (SampleSweep.md by default); a file another import took as a companion, such as a sublayer, a
-// texture or a sequence's next frame, isn't imported again. Each import is a frame of the profiler (3.17d): the report adds the scope open
-// at its peak, its top scopes, its bytes, its refinements and cache frames, a Chrome trace for an import over 30 s or 4 GB, and every
-// asset's payload CRC in a JSON file beside it; DXR_SAMPLE_FILTER keeps only the paths holding one of its parts. Then the checks earlier steps promised once the packages were here: the
-// JungleRuins TIFFs and DWA OpenEXRs against the references write_sample_references.py makes with Blender (DXR_SAMPLE_REFERENCES), the
-// JungleRuins instance count, and the explosion's first frame, sequences, quantized size and read time
+// texture or a sequence's next frame, isn't imported again. Each import runs in a process of its own (3.27e), this program started with
+// -SampleImport, so its peak counts no heap an earlier import kept, and one that crashes fails alone. It's a frame of the profiler (3.17d):
+// the report adds the scope open at its peak, its top scopes, its bytes, its refinements and cache frames, a Chrome trace for an import
+// over 30 s or 4 GB, and every asset's payload CRC in a JSON file beside it; DXR_SAMPLE_FILTER keeps only the paths holding one of its
+// parts. Then the checks earlier steps promised once the packages were here: the JungleRuins TIFFs and DWA OpenEXRs against the references
+// write_sample_references.py makes with Blender (DXR_SAMPLE_REFERENCES), the JungleRuins instance count, and the explosion's first frame,
+// sequences, quantized size and read time
+
+// What an import's process leaves in its folder, beside the assets it wrote
+static constexpr const CHAR_T* RecordName = TEXT("/Record.json");
 
 static FString GetSweepVariable(const CHAR_T* Name)
 {
@@ -364,6 +371,14 @@ static TArray<FString> SplitSweepList(const FString& List)
     return Items;
 }
 
+// Whether DXR_SAMPLE_FILTER is empty or one of its parts is in the path, so one case can be timed alone
+static bool IsSampleSelected(const FString& Path)
+{
+    const FString         Normal  = NormalizeSweepPath(Path);
+    const TArray<FString> Filters = SplitSweepList(NormalizeSweepPath(GetSweepVariable(TEXT("DXR_SAMPLE_FILTER"))));
+    return Filters.IsEmpty() || Filters.ContainsWithPredicate([&Normal](const FString& Filter) { return Normal.Contains(Filter); });
+}
+
 static int32 GetFactoryOrder(const FString& Factory)
 {
     return Factory == TEXT("Model") ? 0 : Factory == TEXT("Volume") ? 1 : 2;
@@ -407,6 +422,302 @@ static bool BuildSweepTexture(const FTextureAssetFactory& Factory, const FString
     return true;
 }
 
+static FJsonValue WriteSweepRecord(const FSweepRecord& Record)
+{
+    FJsonValue Entry  = FJsonValue::MakeObject();
+    FJsonValue Assets = FJsonValue::MakeArray();
+    for (const FSweepAsset& Asset : Record.Assets)
+    {
+        FJsonValue Item = FJsonValue::MakeObject();
+        Item.AddMember(TEXT("Path"), FJsonValue(Asset.Path));
+        Item.AddMember(TEXT("Bytes"), FJsonValue(Asset.Bytes));
+        Item.AddMember(TEXT("DataBytes"), FJsonValue(Asset.DataBytes));
+        Item.AddMember(TEXT("DataCRC"), FJsonValue(static_cast<int64>(Asset.DataCRC)));
+        Item.AddMember(TEXT("StableCRC"), FJsonValue(static_cast<int64>(Asset.StableCRC)));
+        Assets.Add(::Move(Item));
+    }
+
+    FJsonValue Frames = FJsonValue::MakeArray();
+    for (const TPair<uint32, uint32>& Frame : Record.CacheFrames)
+    {
+        FJsonValue Pair = FJsonValue::MakeArray();
+        Pair.Add(FJsonValue(static_cast<int64>(Frame.First)));
+        Pair.Add(FJsonValue(static_cast<int64>(Frame.Second)));
+        Frames.Add(::Move(Pair));
+    }
+
+    FJsonValue Warnings = FJsonValue::MakeArray();
+    for (const FString& Warning : Record.Warnings)
+    {
+        Warnings.Add(FJsonValue(Warning));
+    }
+
+    FJsonValue Scopes = FJsonValue::MakeArray();
+    for (const FProfilerScopeAggregate& Scope : Record.TopScopes)
+    {
+        FJsonValue Item = FJsonValue::MakeObject();
+        Item.AddMember(TEXT("Name"), FJsonValue(Scope.Name));
+        Item.AddMember(TEXT("Calls"), FJsonValue(Scope.Calls));
+        Item.AddMember(TEXT("InclusiveNanoseconds"), FJsonValue(static_cast<int64>(Scope.InclusiveNanoseconds)));
+        Item.AddMember(TEXT("ExclusiveNanoseconds"), FJsonValue(static_cast<int64>(Scope.ExclusiveNanoseconds)));
+        Scopes.Add(::Move(Item));
+    }
+
+    Entry.AddMember(TEXT("File"), FJsonValue(Record.File));
+    Entry.AddMember(TEXT("Failed"), FJsonValue(Record.bFailed));
+    Entry.AddMember(TEXT("NothingToImport"), FJsonValue(Record.bNothingToImport));
+    Entry.AddMember(TEXT("Message"), FJsonValue(Record.Message));
+    Entry.AddMember(TEXT("Warnings"), ::Move(Warnings));
+    Entry.AddMember(TEXT("Seconds"), FJsonValue(Record.Seconds));
+    Entry.AddMember(TEXT("PeakBytes"), FJsonValue(static_cast<int64>(Record.PeakBytes)));
+    Entry.AddMember(TEXT("PeakOutsideTexturesBytes"), FJsonValue(static_cast<int64>(Record.PeakOutsideTextures)));
+    Entry.AddMember(TEXT("PeakScope"), FJsonValue(Record.PeakScope));
+    Entry.AddMember(TEXT("SourceBytes"), FJsonValue(Record.SourceBytes));
+    Entry.AddMember(TEXT("WrittenBytes"), FJsonValue(Record.WrittenBytes));
+    Entry.AddMember(TEXT("Assets"), ::Move(Assets));
+    Entry.AddMember(TEXT("CacheFrames"), ::Move(Frames));
+    Entry.AddMember(TEXT("TopScopes"), ::Move(Scopes));
+    Entry.AddMember(TEXT("Refinements"), FJsonValue(Record.Refinements));
+    Entry.AddMember(TEXT("CageTriangles"), FJsonValue(Record.CageTriangles));
+    Entry.AddMember(TEXT("RefinedTriangles"), FJsonValue(Record.RefinedTriangles));
+    return Entry;
+}
+
+static int64 GetRecordInteger(const FJsonValue& Entry, const CHAR_T* Name)
+{
+    const FJsonValue* Member = Entry.Find(Name);
+    return Member ? Member->GetInt64Or(0) : 0;
+}
+
+static FString GetRecordString(const FJsonValue& Entry, const CHAR_T* Name)
+{
+    const FJsonValue* Member = Entry.Find(Name);
+    return Member ? Member->GetStringOr(TEXT("")) : FString();
+}
+
+// What an import's process knows of it; its file, factory and source's bytes are the sweep's own
+static bool ReadSweepRecord(const FJsonValue& Entry, FSweepRecord& OutRecord)
+{
+    const FJsonValue* Seconds     = Entry.Find(TEXT("Seconds"));
+    const FJsonValue* Failed      = Entry.Find(TEXT("Failed"));
+    const FJsonValue* Nothing     = Entry.Find(TEXT("NothingToImport"));
+    const FJsonValue* Warnings    = Entry.Find(TEXT("Warnings"));
+    const FJsonValue* Assets      = Entry.Find(TEXT("Assets"));
+    const FJsonValue* CacheFrames = Entry.Find(TEXT("CacheFrames"));
+    const FJsonValue* TopScopes   = Entry.Find(TEXT("TopScopes"));
+    if (!Seconds || !Failed || !Nothing || !Warnings || !Assets || !CacheFrames || !TopScopes)
+    {
+        return false;
+    }
+
+    OutRecord.Seconds             = Seconds->GetDoubleOr(0.0);
+    OutRecord.bFailed             = Failed->GetBoolOr(true);
+    OutRecord.bNothingToImport    = Nothing->GetBoolOr(false);
+    OutRecord.Message             = GetRecordString(Entry, TEXT("Message"));
+    OutRecord.PeakBytes           = static_cast<uint64>(GetRecordInteger(Entry, TEXT("PeakBytes")));
+    OutRecord.PeakOutsideTextures = static_cast<uint64>(GetRecordInteger(Entry, TEXT("PeakOutsideTexturesBytes")));
+    OutRecord.PeakScope           = GetRecordString(Entry, TEXT("PeakScope"));
+    OutRecord.WrittenBytes        = GetRecordInteger(Entry, TEXT("WrittenBytes"));
+    OutRecord.Refinements         = GetRecordInteger(Entry, TEXT("Refinements"));
+    OutRecord.CageTriangles       = GetRecordInteger(Entry, TEXT("CageTriangles"));
+    OutRecord.RefinedTriangles    = GetRecordInteger(Entry, TEXT("RefinedTriangles"));
+    for (int32 Index = 0; Index < Warnings->Num(); ++Index)
+    {
+        OutRecord.Warnings.Add((*Warnings)[Index].GetStringOr(TEXT("")));
+    }
+
+    for (int32 Index = 0; Index < Assets->Num(); ++Index)
+    {
+        const FJsonValue& Item  = (*Assets)[Index];
+        FSweepAsset&      Asset = OutRecord.Assets.Emplace();
+        Asset.Path      = GetRecordString(Item, TEXT("Path"));
+        Asset.Bytes     = GetRecordInteger(Item, TEXT("Bytes"));
+        Asset.DataBytes = GetRecordInteger(Item, TEXT("DataBytes"));
+        Asset.DataCRC   = static_cast<uint32>(GetRecordInteger(Item, TEXT("DataCRC")));
+        Asset.StableCRC = static_cast<uint32>(GetRecordInteger(Item, TEXT("StableCRC")));
+    }
+
+    for (int32 Index = 0; Index < CacheFrames->Num(); ++Index)
+    {
+        const FJsonValue& Frame = (*CacheFrames)[Index];
+        OutRecord.CacheFrames.Add(TPair<uint32, uint32>(static_cast<uint32>(Frame[0].GetInt64Or(0)), static_cast<uint32>(Frame[1].GetInt64Or(0))));
+    }
+
+    for (int32 Index = 0; Index < TopScopes->Num(); ++Index)
+    {
+        const FJsonValue&        Item  = (*TopScopes)[Index];
+        FProfilerScopeAggregate& Scope = OutRecord.TopScopes.Emplace();
+        Scope.Name                 = GetRecordString(Item, TEXT("Name"));
+        Scope.Calls                = static_cast<int32>(GetRecordInteger(Item, TEXT("Calls")));
+        Scope.InclusiveNanoseconds = static_cast<uint64>(GetRecordInteger(Item, TEXT("InclusiveNanoseconds")));
+        Scope.ExclusiveNanoseconds = static_cast<uint64>(GetRecordInteger(Item, TEXT("ExclusiveNanoseconds")));
+    }
+
+    return true;
+}
+
+// The factories AssetCore registers; returns the texture factory, which some checks build textures with themselves
+static TSharedPtr<FTextureAssetFactory> RegisterSweepFactories(FAssetImporter& AssetImporter)
+{
+    TSharedPtr<FTextureAssetFactory> Textures = MakeSharedPtr<FTextureAssetFactory>();
+    TSharedPtr<FModelAssetFactory>   Models   = MakeSharedPtr<FModelAssetFactory>(Textures);
+    TSharedPtr<FVolumeAssetFactory>  Volumes  = MakeSharedPtr<FVolumeAssetFactory>();
+    Models->SetVolumeFactory(Volumes);
+    AssetImporter.RegisterFactory(Textures);
+    AssetImporter.RegisterFactory(Models);
+    AssetImporter.RegisterFactory(Volumes);
+    return Textures;
+}
+
+// This program again, to import one file; returns whether it ended well, and what it printed
+static bool RunSampleImport(const FString& SourcePath, const FString& Folder, const FString& TracePath, FString& OutOutput)
+{
+    FProcessDesc Desc;
+    Desc.Executable     = FPlatformFile::GetExecutablePath();
+    Desc.bCaptureOutput = true;
+    Desc.Arguments.Add(TEXT("-SampleImport=") + SourcePath);
+    Desc.Arguments.Add(TEXT("-SampleFolder=") + Folder);
+    Desc.Arguments.Add(TEXT("-SampleTrace=") + TracePath);
+
+    TUniquePtr<IPlatformProcessHandle> Process = FPlatformProcess::LaunchProcess(Desc);
+    while (Process && Process->ReadOutput(OutOutput))
+    {
+        FPlatformThreadMisc::Sleep(FTimespan::Milliseconds(5));
+    }
+
+    int32 ExitCode = -1;
+    return Process && Process->GetExitCode(ExitCode) && ExitCode == 0;
+}
+
+bool SampleImport_Run()
+{
+    FStringView SourcePath;
+    FStringView Folder;
+    FStringView TracePath;
+    CommandLine::FindOption(TEXT("SampleImport"), SourcePath);
+    CommandLine::FindOption(TEXT("SampleFolder"), Folder);
+    CommandLine::FindOption(TEXT("SampleTrace"), TracePath);
+
+    const FString  Content = FString(Folder) + TEXT("/Content");
+    FContentMounts Mounts;
+    if (SourcePath.IsEmpty() || Folder.IsEmpty() || !File::CreateDirectoryTree(Content) || !Mounts.Mount(FContentMounts::ProjectRoot, Content))
+    {
+        LOG_ERROR("[SampleSweep] -SampleImport needs a file, and -SampleFolder a folder to import it to");
+        return false;
+    }
+
+    FAssetImporter AssetImporter(Mounts);
+    RegisterSweepFactories(AssetImporter);
+
+    // The whole import is one frame of the profiler
+    FSweepRecord    Record;
+    FMemorySampler  Sampler;
+    FFrameProfiler& Profiler = FFrameProfiler::Get();
+    Profiler.SetRetainAllFrames(true);
+    Profiler.Enable();
+    Profiler.Reset();
+    SubdivisionStats::Reset();
+    Sampler.Begin();
+    const double             Start  = GetSweepSeconds();
+    const FAssetImportResult Result = AssetImporter.ImportFile(FString(SourcePath), TEXT("/Project/Sweep"));
+    Record.Seconds = GetSweepSeconds() - Start;
+    Sampler.End();
+    Profiler.Tick();
+    const TPair<uint64, uint64> Peak = Sampler.GetPeak();
+    Record.PeakBytes = Peak.Second;
+    Record.PeakOutsideTextures = GetPeakOutsideTextureBuild(Sampler);
+    Record.PeakScope = FindOpenScope(Peak.First);
+    Record.TopScopes = GetTopScopes(10);
+    Record.bNothingToImport = Result.Error == EAssetImportError::NothingToImport;
+    Record.bFailed   = Result.Error != EAssetImportError::None && !Record.bNothingToImport;
+    Record.Message   = Result.Message;
+    Record.Warnings  = Result.Warnings;
+    SubdivisionStats::Get(Record.Refinements, Record.CageTriangles, Record.RefinedTriangles);
+
+    // Each asset's bytes and its payload's CRC, and a geometry cache's frames
+    FSweepGuids Known;
+    for (const FString& Written : Result.WrittenAssets)
+    {
+        FSweepAsset& Asset = Record.Assets.Emplace();
+        const FString Disk = Content + Written.SubString(8, Written.Length() - 8);
+        Asset.Path  = Written;
+        Asset.bText = !Written.EndsWith(FAssetFile::FileExtension);
+        Asset.Bytes = GetSweepFileBytes(Disk);
+        Record.WrittenBytes += Asset.Bytes;
+        FAssetFileReader Reader;
+        FString          Error;
+        FJsonValue       Document;
+        FGuid            TextGuid;
+        if (Asset.bText && Json::LoadFromFile(Disk, Document) && Document.IsObject() && Document.Find(TEXT("Guid")) &&
+            FGuid::Parse(Document.Find(TEXT("Guid"))->GetStringOr(TEXT("")), TextGuid))
+        {
+            Known.Guids.Add(TextGuid);
+            Known.Paths.Add(Written);
+        }
+
+        if (!Asset.bText && Reader.Open(Disk, Error))
+        {
+            Asset.Type = Reader.GetType();
+            Known.Guids.Add(Reader.GetGuid());
+            Known.Paths.Add(Written);
+            if (const FAssetChunkEntry* Data = Reader.FindChunk(AssetChunk::Data))
+            {
+                Asset.DataBytes = static_cast<int64>(Data->Size);
+                Asset.DataCRC   = Data->CRC;
+            }
+
+            FGeometryCacheReader Cache;
+            if (Reader.GetType() == EAssetType::GeometryCache && Cache.OpenAsset(Disk, Error))
+            {
+                for (int32 Frame = 0; Frame < Cache.GetNumFrames(); ++Frame)
+                {
+                    Record.CacheFrames.Add(TPair<uint32, uint32>(Cache.GetNumVertices(Frame), Cache.GetNumIndices(Frame)));
+                }
+            }
+        }
+    }
+
+    // Then each payload's stable CRC: a text asset's JSON, and the binary payloads that reference other assets by GUID
+    Known.Filter = TBitArray<uint64>(1 << 24, false);
+    for (const FGuid& Guid : Known.Guids)
+    {
+        Known.Filter.AssignBit(static_cast<int32>(GetGuidFilterKey(reinterpret_cast<const uint8*>(&Guid))), true);
+    }
+
+    for (FSweepAsset& Asset : Record.Assets)
+    {
+        const FString Disk = Content + Asset.Path.SubString(8, Asset.Path.Length() - 8);
+        FJsonValue    Document;
+        Asset.StableCRC = Asset.DataCRC;
+        if (Asset.bText && Json::LoadFromFile(Disk, Document))
+        {
+            Document.RemoveMember(FAssetImporter::ImportHashMember);
+            Document.RemoveMember(AssetMetadata::TextMember);
+            ReplaceGuidText(Document, Known);
+            const FString Text = Json::ToString(Document);
+            Asset.StableCRC = CRC32::Generate(*Text, static_cast<uint64>(Text.Length()) * sizeof(CHAR_T));
+        }
+
+        const bool bReferences = Asset.Type == EAssetType::Mesh || Asset.Type == EAssetType::InstanceList || Asset.Type == EAssetType::Model || Asset.Type == EAssetType::Scene;
+        FAssetFileReader Reader;
+        TArray<uint8>    Bytes;
+        FString          Error;
+        if (bReferences && Asset.DataBytes > 0 && Asset.DataBytes < (int64(1) << 30) && Reader.Open(Disk, Error) && Reader.ReadChunk(AssetChunk::Data, Bytes, Error))
+        {
+            Asset.StableCRC = GetStableBinaryCRC(Bytes, Known);
+        }
+    }
+
+    // A long or large import also gets its trace, which chrome://tracing and Perfetto open, and every one does when DXR_SAMPLE_TRACE is set
+    bool bSaved = true;
+    if (Record.Seconds > 30.0 || Record.PeakBytes > (4ull << 30) || !GetSweepVariable(TEXT("DXR_SAMPLE_TRACE")).IsEmpty())
+    {
+        bSaved = WriteSweepTrace(FString(TracePath), Sampler);
+    }
+
+    return Json::SaveToFile(FString(Folder) + RecordName, WriteSweepRecord(Record)) && bSaved;
+}
+
 bool SampleSweep_Test()
 {
     TEST_BEGIN();
@@ -424,28 +735,20 @@ bool SampleSweep_Test()
     TEST_EXPECT(File::CreateDirectoryTree(Content));
     FContentMounts Mounts;
     TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
-    TSharedPtr<FTextureAssetFactory> Textures = MakeSharedPtr<FTextureAssetFactory>();
-    TSharedPtr<FModelAssetFactory>   Models   = MakeSharedPtr<FModelAssetFactory>(Textures);
-    TSharedPtr<FVolumeAssetFactory>  Volumes  = MakeSharedPtr<FVolumeAssetFactory>();
-    Models->SetVolumeFactory(Volumes);
-    FAssetImporter AssetImporter(Mounts);
-    AssetImporter.RegisterFactory(Textures);
-    AssetImporter.RegisterFactory(Models);
-    AssetImporter.RegisterFactory(Volumes);
+    FAssetImporter                         AssetImporter(Mounts);
+    const TSharedPtr<FTextureAssetFactory> Textures = RegisterSweepFactories(AssetImporter);
 
     TArray<FSweepRecord> Records;
     TEST_SECTION(TEXT("Every file of the sample roots a factory takes imports, each with its warnings, time and peak memory reported, files another import took as companions skipped"));
     {
         // Models first, shallowest first, so a stage comes before its sublayers and a model before its textures; then volumes, then
-        // textures. DXR_SAMPLE_FILTER keeps only paths holding one of its parts, so one case can be timed alone
-        const TArray<FString> Filters = SplitSweepList(NormalizeSweepPath(GetSweepVariable(TEXT("DXR_SAMPLE_FILTER"))));
+        // textures
         TArray<FString> Files;
         for (const FString& Root : Roots)
         {
-            File::IterateDirectoryTree(Root, [&Files, &AssetImporter, &Filters](const FString& Path, bool bIsDirectory)
+            File::IterateDirectoryTree(Root, [&Files, &AssetImporter](const FString& Path, bool bIsDirectory)
             {
-                const FString Normal = NormalizeSweepPath(Path);
-                if (!bIsDirectory && AssetImporter.FindFactory(Path) && (Filters.IsEmpty() || Filters.ContainsWithPredicate([&Normal](const FString& Filter) { return Normal.Contains(Filter); })))
+                if (!bIsDirectory && AssetImporter.FindFactory(Path) && IsSampleSelected(Path))
                 {
                     Files.Add(Path);
                 }
@@ -466,13 +769,9 @@ bool SampleSweep_Test()
             return GetPathDepth(Left) != GetPathDepth(Right) ? GetPathDepth(Left) < GetPathDepth(Right) : NormalizeSweepPath(Left) < NormalizeSweepPath(Right);
         });
 
-        // Each import is one frame of the profiler: reset before it, ticked after it
         const FString ReportPath = GetSweepVariable(TEXT("DXR_SAMPLE_REPORT")).IsEmpty() ? File::MakeAbsolute(TEXT("SampleSweep.md")) : GetSweepVariable(TEXT("DXR_SAMPLE_REPORT"));
-        FFrameProfiler& Profiler = FFrameProfiler::Get();
-        Profiler.SetRetainAllFrames(true);
-        Profiler.Enable();
+        const FString ImportFolder = Scratch + TEXT("/Import");
         TMap<FString, bool> Handled;
-        FMemorySampler      Sampler;
         for (const FString& Path : Files)
         {
             if (Handled.Find(NormalizeSweepPath(Path)))
@@ -493,104 +792,16 @@ bool SampleSweep_Test()
                 Record.SourceBytes += GetSweepFileBytes(Companion);
             }
 
-            Profiler.Reset();
-            SubdivisionStats::Reset();
-            Sampler.Begin();
-            const double             Start  = GetSweepSeconds();
-            const FAssetImportResult Result = AssetImporter.ImportFile(Path, TEXT("/Project/Sweep"));
-            Record.Seconds = GetSweepSeconds() - Start;
-            Sampler.End();
-            Profiler.Tick();
-            const TPair<uint64, uint64> Peak = Sampler.GetPeak();
-            Record.PeakBytes = Peak.Second;
-            Record.PeakOutsideTextures = GetPeakOutsideTextureBuild(Sampler);
-            Record.PeakScope = FindOpenScope(Peak.First);
-            Record.TopScopes = GetTopScopes(10);
-            Record.bNothingToImport = Result.Error == EAssetImportError::NothingToImport;
-            Record.bFailed   = Result.Error != EAssetImportError::None && !Record.bNothingToImport;
-            Record.Message   = Result.Message;
-            Record.Warnings  = Result.Warnings;
-            SubdivisionStats::Get(Record.Refinements, Record.CageTriangles, Record.RefinedTriangles);
-
-            // Each asset's bytes and its payload's CRC, and a geometry cache's frames
-            FSweepGuids Known;
-            for (const FString& Written : Result.WrittenAssets)
+            // The import's own process tells what it did in a record; it crashed or was never started when there's none, or when it didn't end well
+            const FString Trace = File::GetDirectoryOf(ReportPath) + FString::Printf(TEXT("/Traces/%03d_%s.json"), Records.Size(), *File::ExtractFilenameWithoutExtension(Path));
+            FJsonValue    Entry;
+            FString       Output;
+            File::DeleteDirectoryTree(ImportFolder);
+            if (!RunSampleImport(Path, ImportFolder, Trace, Output) || !Json::LoadFromFile(ImportFolder + RecordName, Entry) || !ReadSweepRecord(Entry, Record))
             {
-                FSweepAsset& Asset = Record.Assets.Emplace();
-                const FString Disk = Content + Written.SubString(8, Written.Length() - 8);
-                Asset.Path  = Written;
-                Asset.bText = !Written.EndsWith(FAssetFile::FileExtension);
-                Asset.Bytes = GetSweepFileBytes(Disk);
-                Record.WrittenBytes += Asset.Bytes;
-                FAssetFileReader Reader;
-                FString          Error;
-                FJsonValue       Document;
-                FGuid            TextGuid;
-                if (Asset.bText && Json::LoadFromFile(Disk, Document) && Document.IsObject() && Document.Find(TEXT("Guid")) &&
-                    FGuid::Parse(Document.Find(TEXT("Guid"))->GetStringOr(TEXT("")), TextGuid))
-                {
-                    Known.Guids.Add(TextGuid);
-                    Known.Paths.Add(Written);
-                }
-
-                if (!Asset.bText && Reader.Open(Disk, Error))
-                {
-                    Asset.Type = Reader.GetType();
-                    Known.Guids.Add(Reader.GetGuid());
-                    Known.Paths.Add(Written);
-                    if (const FAssetChunkEntry* Data = Reader.FindChunk(AssetChunk::Data))
-                    {
-                        Asset.DataBytes = static_cast<int64>(Data->Size);
-                        Asset.DataCRC   = Data->CRC;
-                    }
-
-                    FGeometryCacheReader Cache;
-                    if (Reader.GetType() == EAssetType::GeometryCache && Cache.OpenAsset(Disk, Error))
-                    {
-                        for (int32 Frame = 0; Frame < Cache.GetNumFrames(); ++Frame)
-                        {
-                            Record.CacheFrames.Add(TPair<uint32, uint32>(Cache.GetNumVertices(Frame), Cache.GetNumIndices(Frame)));
-                        }
-                    }
-                }
-            }
-
-            // Then each payload's stable CRC: a text asset's JSON, and the binary payloads that reference other assets by GUID
-            Known.Filter = TBitArray<uint64>(1 << 24, false);
-            for (const FGuid& Guid : Known.Guids)
-            {
-                Known.Filter.AssignBit(static_cast<int32>(GetGuidFilterKey(reinterpret_cast<const uint8*>(&Guid))), true);
-            }
-
-            for (FSweepAsset& Asset : Record.Assets)
-            {
-                const FString Disk = Content + Asset.Path.SubString(8, Asset.Path.Length() - 8);
-                FJsonValue    Document;
-                Asset.StableCRC = Asset.DataCRC;
-                if (Asset.bText && Json::LoadFromFile(Disk, Document))
-                {
-                    Document.RemoveMember(FAssetImporter::ImportHashMember);
-                    Document.RemoveMember(AssetMetadata::TextMember);
-                    ReplaceGuidText(Document, Known);
-                    const FString Text = Json::ToString(Document);
-                    Asset.StableCRC = CRC32::Generate(*Text, static_cast<uint64>(Text.Length()) * sizeof(CHAR_T));
-                }
-
-                const bool bReferences = Asset.Type == EAssetType::Mesh || Asset.Type == EAssetType::InstanceList || Asset.Type == EAssetType::Model || Asset.Type == EAssetType::Scene;
-                FAssetFileReader Reader;
-                TArray<uint8>    Bytes;
-                FString          Error;
-                if (bReferences && Asset.DataBytes > 0 && Asset.DataBytes < (int64(1) << 30) && Reader.Open(Disk, Error) && Reader.ReadChunk(AssetChunk::Data, Bytes, Error))
-                {
-                    Asset.StableCRC = GetStableBinaryCRC(Bytes, Known);
-                }
-            }
-
-            // A long or large import also gets its trace, which chrome://tracing and Perfetto open, and every one does when DXR_SAMPLE_TRACE is set
-            if (Record.Seconds > 30.0 || Record.PeakBytes > (4ull << 30) || !GetSweepVariable(TEXT("DXR_SAMPLE_TRACE")).IsEmpty())
-            {
-                const FString Trace = File::GetDirectoryOf(ReportPath) + FString::Printf(TEXT("/Traces/%03d_%s.json"), Records.Size(), *File::ExtractFilenameWithoutExtension(Path));
-                TEST_EXPECT(WriteSweepTrace(Trace, Sampler));
+                Record.bFailed = true;
+                Record.Message = TEXT("its process crashed, or ended without a record");
+                LOG_ERROR("[SampleSweep] the import's process said:\n%s", *Output);
             }
 
             const CHAR_T* Outcome = Record.bFailed ? TEXT("FAILED") : Record.bNothingToImport ? TEXT("nothing to import") : TEXT("ok");
@@ -602,12 +813,8 @@ bool SampleSweep_Test()
             }
 
             // Each import's assets go before the next, so the sweep needs the disk of one import at a time
-            File::DeleteDirectoryTree(Content);
-            File::CreateDirectoryTree(Content);
+            File::DeleteDirectoryTree(ImportFolder);
         }
-
-        Profiler.Disable();
-        Profiler.Reset();
 
         // The report: a line per import; for each over 10 s or 2 GB its peak's scope, top scopes, refinements and cache frames; then each
         // warning with the number of imports that gave it. Beside it, every asset's bytes and payload CRC as JSON, the baseline a change
@@ -660,38 +867,7 @@ bool SampleSweep_Test()
                 }
             }
 
-            FJsonValue Entry  = FJsonValue::MakeObject();
-            FJsonValue Assets = FJsonValue::MakeArray();
-            for (const FSweepAsset& Asset : Record.Assets)
-            {
-                FJsonValue Item = FJsonValue::MakeObject();
-                Item.AddMember(TEXT("Path"), FJsonValue(Asset.Path));
-                Item.AddMember(TEXT("Bytes"), FJsonValue(Asset.Bytes));
-                Item.AddMember(TEXT("DataBytes"), FJsonValue(Asset.DataBytes));
-                Item.AddMember(TEXT("DataCRC"), FJsonValue(static_cast<int64>(Asset.DataCRC)));
-                Item.AddMember(TEXT("StableCRC"), FJsonValue(static_cast<int64>(Asset.StableCRC)));
-                Assets.Add(::Move(Item));
-            }
-
-            FJsonValue Frames = FJsonValue::MakeArray();
-            for (const TPair<uint32, uint32>& Frame : Record.CacheFrames)
-            {
-                FJsonValue Pair = FJsonValue::MakeArray();
-                Pair.Add(FJsonValue(static_cast<int64>(Frame.First)));
-                Pair.Add(FJsonValue(static_cast<int64>(Frame.Second)));
-                Frames.Add(::Move(Pair));
-            }
-
-            Entry.AddMember(TEXT("File"), FJsonValue(Record.File));
-            Entry.AddMember(TEXT("Seconds"), FJsonValue(Record.Seconds));
-            Entry.AddMember(TEXT("PeakBytes"), FJsonValue(static_cast<int64>(Record.PeakBytes)));
-            Entry.AddMember(TEXT("PeakOutsideTexturesBytes"), FJsonValue(static_cast<int64>(Record.PeakOutsideTextures)));
-            Entry.AddMember(TEXT("PeakScope"), FJsonValue(Record.PeakScope));
-            Entry.AddMember(TEXT("SourceBytes"), FJsonValue(Record.SourceBytes));
-            Entry.AddMember(TEXT("WrittenBytes"), FJsonValue(Record.WrittenBytes));
-            Entry.AddMember(TEXT("Assets"), ::Move(Assets));
-            Entry.AddMember(TEXT("CacheFrames"), ::Move(Frames));
-            Baseline.Add(::Move(Entry));
+            Baseline.Add(WriteSweepRecord(Record));
         }
 
         Report += TEXT("\n## Imports over 10 s or 2 GB\n") + Details + TEXT("\n## Warnings\n\n");
@@ -722,6 +898,11 @@ bool SampleSweep_Test()
                 const FString Kind   = List[Entry].Find(TEXT("kind"))->GetStringOr(TEXT(""));
                 const int32   Width  = static_cast<int32>(List[Entry].Find(TEXT("width"))->GetInt64Or(0));
                 const int32   Height = static_cast<int32>(List[Entry].Find(TEXT("height"))->GetInt64Or(0));
+                if (!IsSampleSelected(File))
+                {
+                    continue;
+                }
+
                 FTextureAssetData Texture;
                 FString           Error;
                 const bool        bBuilt = BuildSweepTexture(*Textures, File, Kind == TEXT("dwa"), Texture, Error);
@@ -776,8 +957,8 @@ bool SampleSweep_Test()
         {
             File::IterateDirectoryTree(Root, [&](const FString& Path, bool bIsDirectory)
             {
-                const FString Name = File::ExtractFilename(Path);
-                if (!bIsDirectory && Name == TEXT("JungleRuins_Karma.usda"))
+                const FString Name = !bIsDirectory && IsSampleSelected(Path) ? File::ExtractFilename(Path) : FString();
+                if (Name == TEXT("JungleRuins_Karma.usda"))
                 {
                     FUSDImporter Importer;
                     FImportScene Scene;
@@ -795,7 +976,7 @@ bool SampleSweep_Test()
                              Scene.Materials.Size(), Scene.Textures.Size(), GetSweepSeconds() - Start);
                 }
 
-                if (!bIsDirectory && Name == TEXT("explosion_v0007.0001.vdb"))
+                if (Name == TEXT("explosion_v0007.0001.vdb"))
                 {
                     // The first frame's density grid, counted from its tree, and every grid read whole, timed
                     FOpenVDBFile Source;

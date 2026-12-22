@@ -55,7 +55,8 @@ IMPLEMENT_NEW_AND_DELETE_OPERATORS();
 
 static int32 RunAssetCoreTests()
 {
-    TestHarness::Initialize(TEXT("TestResults_AssetCore.log"));
+    const bool bSampleImport = CommandLine::FindOption(TEXT("SampleImport"));
+    TestHarness::Initialize(bSampleImport ? TEXT("TestResults_SampleImport.log") : TEXT("TestResults_AssetCore.log"));
     LOG_INFO("=== AssetCore Tests ===");
 
     FThreadManager::Initialize();
@@ -66,6 +67,15 @@ static int32 RunAssetCoreTests()
         FThreadManager::Release();
         TestHarness::Shutdown();
         return -1;
+    }
+
+    if (bSampleImport)
+    {
+        const bool bImported = SampleImport_Run();
+        FTaskGraph::Release();
+        FThreadManager::Release();
+        TestHarness::Shutdown();
+        return bImported ? 0 : 1;
     }
 
     RUN_TEST(TEXT("AssetFile"), AssetFile_Test());
