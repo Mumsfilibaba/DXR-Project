@@ -91,7 +91,7 @@ static EFormat GetRHIFormat(ETextureFormat Format, bool bSRGB)
     }
 }
 
-static bool ReadAssetData(const FAssetRegistry& Registry, const FAssetData& Asset, TArray<uint8>& OutPayload, uint64& OutContentHash, FString& OutError)
+static bool ReadAssetData(const FAssetRegistry& Registry, const FAssetData& Asset, TArray64<uint8>& OutPayload, uint64& OutContentHash, FString& OutError)
 {
     FString DiskPath;
     if (!Registry.GetMounts().ToDiskPath(Asset.Path, DiskPath))
@@ -120,7 +120,7 @@ static FMaskTexture* FindOrReadTexture(const FAssetRegistry& Registry, const FAs
     TUniquePtr<FMaskTexture> Texture = MakeUniquePtr<FMaskTexture>();
 
     FString           Error;
-    TArray<uint8>     Payload;
+    TArray64<uint8>   Payload;
     const FAssetData* Asset = Ref.Resolve(Registry, &Error);
     if (!Asset || Asset->Type != EAssetType::Texture || !ReadAssetData(Registry, *Asset, Payload, Texture->ContentHash, Error) || !TextureAssets::Read(Payload, Texture->Data, Error) ||
         Texture->Data.Mips.IsEmpty())
@@ -275,10 +275,10 @@ static FDiskAccelerationStructureCacheBackend* GetCache(const FString& MeshPath,
 static void BakeMesh(const FAssetRegistry& Registry, const FAssetData& MeshAsset, const FOpacityMicromapBakerOptions& Options, const FOpacityMicromapBakeSettings& Settings,
     FOpacityMicromapBaker* GPUBaker, TMap<FGuid, TUniquePtr<FMaskTexture>>& Textures, TMap<FString, TUniquePtr<FDiskAccelerationStructureCacheBackend>>& Caches, FBakeTotals& Totals)
 {
-    FString        Error;
-    TArray<uint8>  Payload;
-    uint64         MeshContentHash = 0;
-    FMeshAssetData Mesh;
+    FString         Error;
+    TArray64<uint8> Payload;
+    uint64          MeshContentHash = 0;
+    FMeshAssetData  Mesh;
     if (!ReadAssetData(Registry, MeshAsset, Payload, MeshContentHash, Error) || !MeshAssets::Read(Payload, Mesh, Error))
     {
         LOG_ERROR("[OpacityMicromapBaker] %s can't be read: %s", *MeshAsset.Path, *Error);
@@ -355,11 +355,11 @@ static void BakeMesh(const FAssetRegistry& Registry, const FAssetData& MeshAsset
         return;
     }
 
-    const uint16         Stride = Mesh.Mesh.GetStreamLayout().GetStreamStride(TexCoords->StreamIndex);
-    const TArray<uint8>& Stream = Mesh.Mesh.PackedStreams[TexCoords->StreamIndex];
+    const uint16           Stride = Mesh.Mesh.GetStreamLayout().GetStreamStride(TexCoords->StreamIndex);
+    const TArray64<uint8>& Stream = Mesh.Mesh.PackedStreams[TexCoords->StreamIndex];
 
     TArray<FVector2> VertexTexCoords;
-    VertexTexCoords.Resize(Stride > 0 ? Stream.Size() / Stride : 0);
+    VertexTexCoords.Resize(Stride > 0 ? static_cast<int32>(Stream.Size() / Stride) : 0);
     for (int32 Vertex = 0; Vertex < VertexTexCoords.Size(); ++Vertex)
     {
         Memory::Memcpy(&VertexTexCoords[Vertex], Stream.Data() + int64(Vertex) * Stride + TexCoords->ByteOffset, sizeof(FVector2));
