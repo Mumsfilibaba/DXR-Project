@@ -204,7 +204,7 @@ struct SOURCEFORMATS_API OBJ
 
     /**
      * @brief Write materials as ReadMaterials reads them back: each value that's present and every map in order, with the options that aren't
-     * their defaults. Refused where a name, a map's statement or its file doesn't read back as it is
+     * their defaults and a bump map's multiplier always. Refused where a name, a map's statement or its file doesn't read back as it is
      */
     static bool WriteMaterials(const TArray<FOBJMaterial>& Materials, TArray64<ANSICHAR>& OutText, FString& OutError, const FOBJWriteOptions& Options = FOBJWriteOptions());
 

@@ -53,6 +53,9 @@ struct ASSETCORE_API FMeshData
 
     bool PackVertexStreams(TArray64<uint8> (&OutStreams)[MESH_MAX_STREAMS]) const;
 
+    /** @brief The vertices PackedStreams holds, with the defaults for what they leave out and normals and tangents within a step of what was packed */
+    void UnpackVertexStreams(TArray<FSourceVertex>& OutVertices) const;
+
     TArray<uint16> GetSmallIndices() const;
 
     FORCEINLINE const FMeshStreamLayout& GetStreamLayout() const

@@ -1635,7 +1635,14 @@ static void WriteMap(const FOBJMaterialMap& Map, FOBJTextWriter& Output)
     }
 
     WriteNumbers(" -boost", &Options.Boost, 1, 0.0);
-    WriteNumbers(" -bm", &Options.BumpMultiplier, 1, 1.0);
+
+    // Blender takes a bump map without a multiplier at none, not at 1
+    if (Map.Statement == TEXT("bump") || Options.BumpMultiplier != 1.0)
+    {
+        Output.Append(" -bm");
+        Output.AppendNumber(Options.BumpMultiplier);
+    }
+
     WriteWord(" -type ", Options.Type);
     WriteWord(" -colorspace ", Options.ColorSpace);
     Output.Append(" ");

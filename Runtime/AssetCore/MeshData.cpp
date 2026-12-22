@@ -1,6 +1,7 @@
 #include "AssetCore/MeshData.h"
 #include "AssetCore/VertexWelder.h"
 #include "Core/Containers/Map.h"
+#include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Misc/OutputDeviceManager.h"
 
@@ -129,6 +130,51 @@ bool FMeshData::PackVertexStreams(TArray64<uint8> (&OutStreams)[MESH_MAX_STREAMS
     }
 
     return true;
+}
+
+void FMeshData::UnpackVertexStreams(TArray<FSourceVertex>& OutVertices) const
+{
+    OutVertices.Clear();
+    OutVertices.Resize(PackedVertexCount);
+
+    const FMeshStreamLayout& Layout = GetStreamLayout();
+    for (const FMeshStreamElement& Attribute : Layout.GetElements())
+    {
+        const uint16 Stride = Layout.GetStreamStride(Attribute.StreamIndex);
+        const uint8* Source = PackedStreams[Attribute.StreamIndex].Data() + Attribute.ByteOffset;
+        for (int32 Index = 0; Index < PackedVertexCount; ++Index, Source += Stride)
+        {
+            FSourceVertex& Vertex = OutVertices[Index];
+            if (Attribute.Element == EMeshVertexElement::Position)
+            {
+                Memory::Memcpy(&Vertex.Position, Source, sizeof(Vertex.Position));
+            }
+            else if (Attribute.Element == EMeshVertexElement::TexCoord0)
+            {
+                Memory::Memcpy(&Vertex.TexCoord, Source, sizeof(Vertex.TexCoord));
+            }
+            else if (Attribute.Element == EMeshVertexElement::Color)
+            {
+                Memory::Memcpy(&Vertex.Color, Source, sizeof(Vertex.Color));
+            }
+            else
+            {
+                FRGBA16Snorm Packed;
+                Memory::Memcpy(&Packed, Source, sizeof(Packed));
+
+                const FVector3 Direction = FVector3(FRGBA16Snorm::DecodeChannel(Packed.R), FRGBA16Snorm::DecodeChannel(Packed.G), FRGBA16Snorm::DecodeChannel(Packed.B));
+                if (Attribute.Element == EMeshVertexElement::Normal)
+                {
+                    Vertex.Normal = Direction;
+                }
+                else
+                {
+                    Vertex.Tangent     = Direction;
+                    Vertex.TangentSign = Packed.A < 0 ? -1.0f : 1.0f;
+                }
+            }
+        }
+    }
 }
 
 TArray<uint16> FMeshData::GetSmallIndices() const

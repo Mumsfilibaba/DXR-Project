@@ -16,6 +16,7 @@
 #include "AssetRefTests.h"
 #include "AssetLoaderTests.h"
 #include "AssetImporterTests.h"
+#include "AssetExporterTests.h"
 #include "TextureAssetTests.h"
 #include "TextureDecodingTests.h"
 #include "EnvironmentAssetTests.h"
@@ -114,6 +115,9 @@ static int32 RunAssetCoreTests()
     RUN_TEST(TEXT("USDImporter"), USDImporter_Test());
     RUN_TEST(TEXT("AlembicImporter"), AlembicImporter_Test());
     RUN_TEST(TEXT("MaterialXMaterials"), MaterialXMaterials_Test());
+    RUN_TEST(TEXT("AssetExporter"), AssetExporter_Test());
+    RUN_TEST(TEXT("TextureExporter"), TextureExporter_Test());
+    RUN_TEST(TEXT("MeshExporter"), MeshExporter_Test());
 
     if (CommandLine::FindOption(TEXT("LargeFiles")))
     {

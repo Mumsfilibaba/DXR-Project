@@ -156,12 +156,18 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         return false;
     }
 
-    // Normal maps are green-down unless Blender wrote the file, which its first comment says, as it renders them green-up alone
-    static constexpr ANSICHAR BlenderComment[] = "# Blender";
-    ANSICHAR         Start[sizeof(BlenderComment) - 1] = {};
+    // Normal maps are green-down unless Blender or our own exporter wrote the file, which its first comment says, as both take them green-up
+    static constexpr const ANSICHAR* GreenUpComments[] = { "# Blender", "# DXR-Engine" };
     FFileBlockReader Head;
-    const bool bBlender = Head.Open(Filename) && Head.Read(0, Start, sizeof(Start)) && Memory::Memcmp(Start, BlenderComment, sizeof(Start)) == 0;
-    const bool bSponza  = (Flags & EMeshImportFlags::OBJSponzaConvention) != EMeshImportFlags::None;
+    bool             bGreenUp = false;
+    for (const ANSICHAR* Comment : GreenUpComments)
+    {
+        ANSICHAR     Start[16] = {};
+        const uint64 Length    = static_cast<uint64>(TCString<ANSICHAR>::Strlen(Comment));
+        bGreenUp = bGreenUp || ((Head.IsOpen() || Head.Open(Filename)) && Head.Read(0, Start, Length) && Memory::Memcmp(Start, Comment, Length) == 0);
+    }
+
+    const bool bSponza = (Flags & EMeshImportFlags::OBJSponzaConvention) != EMeshImportFlags::None;
 
     // Materials left out are still read, quietly, for the coordinates their maps move, so the meshes are the same without them; textures left
     // out are named but not looked for or read, so the materials read as they do with them
@@ -483,7 +489,7 @@ bool FOBJImporter::ImportFromFile(const FStringView& InFilename, EMeshImportFlag
         const float IndexOfRefraction = static_cast<float>(Mat.IndexOfRefraction.GetValueOrDefault(1.5));
         MaterialData.IndexOfRefraction = IndexOfRefraction > 0.0f ? IndexOfRefraction : 1.5f;
         MaterialData.AmbientFactor     = 1.0f;
-        MaterialData.MaterialFlags     = bBlender ? EMaterialFlags::NormalMapPositiveY : EMaterialFlags::None;
+        MaterialData.MaterialFlags     = bGreenUp ? EMaterialFlags::NormalMapPositiveY : EMaterialFlags::None;
         MaterialData.Name              = Mat.Name.IsEmpty() ? FString::Printf(TEXT("%s_material_%d"), *FilenameWithoutPath, Index) : Mat.Name;
 
         const FOBJColor Grey    = { 0.8, 0.8, 0.8 };

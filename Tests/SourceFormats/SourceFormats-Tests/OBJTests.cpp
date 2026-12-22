@@ -478,7 +478,7 @@ bool OBJ_Test()
         const char Text[] = "# By a test\nnewmtl Painted Wood\nNs 250\nKa 0.5 0.5 0.5\nKd 0.1 0.2 0.3\nKs 1 0.9 0.8\nKe 1 2 3\nTf 0.9 0.8 0.7\nNi 1.45\nsharpness 60\nd -halo 0.75\nTr 0.1\nillum 2\n"
                             "Pr 0.4\nPm 0.9\nPs 0.2\nPc 0.3\nPcr 0.05\naniso 0.5\nanisor 0.25\n"
                             "map_Kd -blendu off -blendv off -cc on -clamp on -imfchan r -mm 0.1 0.9 -o 1 2 3 -s 2 1 1 -t 0.1 0.2 0 -texres 512 -boost 2.5 -bm 0.5 -type sphere -colorspace linear textures/base colour.png\n"
-                            "map_Bump -bm 0.5 bump.png\nmap_Bump other.png\ndisp height.png\nmap_refl -type cube_top top.png\nmap_refl -type cube_left left.png\nnorm normal.png\n"
+                            "map_Bump -bm 0.5 bump.png\nmap_Bump -bm 1 other.png\ndisp height.png\nmap_refl -type cube_top top.png\nmap_refl -type cube_left left.png\nnorm normal.png\n"
                             "map_Ka a\nmap_Ks a\nmap_Ke a\nmap_Ns a\nmap_Pr a\nmap_Pm a\nmap_Ps a\nmap_Pc a\nmap_Pcr a\ndecal a\nmap_d -file.png\nmap_tr a\n"
                             "\nnewmtl Empty\n\nnewmtl Clear\nd 0.5\n";
         TArray<FOBJMaterial> Materials;

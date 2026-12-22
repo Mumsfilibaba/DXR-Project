@@ -17,6 +17,7 @@ SearchForBuildFiles()
 
 SetWorkspaceName("DXR-Engine Tools")
 
+AddTarget("AssetExporter")
 AddTarget("BlueNoiseGen")
 AddTarget("LocCount")
 AddTarget("OpacityMicromapBaker")
