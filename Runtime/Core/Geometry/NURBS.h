@@ -52,7 +52,7 @@ struct FNURBSTessellation
     TArray<int32>  Triangles;
 };
 
-struct SOURCEFORMATS_API NURBS
+struct CORE_API NURBS
 {
     /**
      * @brief Tessellate a rational or polynomial B-spline surface over its range: a grid of SegmentsPerSpan steps across each knot span

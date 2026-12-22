@@ -3,7 +3,7 @@
 
 // Reads a span of bytes front to back. A read past the end, or a Fail from the format's own checks, sets an error that sticks: every read after
 // it returns zero or empty, so a reader can read a whole structure and check HasError once
-class SOURCEFORMATS_API FBinaryReader
+class CORE_API FBinaryReader
 {
 public:
     FBinaryReader();

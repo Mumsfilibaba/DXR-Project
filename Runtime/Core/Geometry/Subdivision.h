@@ -83,8 +83,8 @@ struct FSubdivisionCage
 
 struct FSubdivisionLevel;
 
-// What every refiner has refined since the last reset, kept for import profiles, which read it around each import
-struct SOURCEFORMATS_API SubdivisionStats
+// What every refiner has refined since the last reset, for whoever measures the work around a call to one
+struct CORE_API SubdivisionStats
 {
     static void Reset();
 
@@ -92,10 +92,9 @@ struct SOURCEFORMATS_API SubdivisionStats
     static void Get(int64& OutRefinements, int64& OutCageTriangles, int64& OutRefinedTriangles);
 };
 
-// Refines a cage uniformly by the Catmull-Clark, Loop or bilinear scheme as OpenSubdiv does, so a surface comes out as USD, Alembic and the
-// applications that author them show it: sharp and semi-sharp creases and corners, holes, boundaries and face-varying data such as UVs
-// split along seams
-class SOURCEFORMATS_API FSubdivisionRefiner : public FNonCopyable
+// Refines a cage uniformly by the Catmull-Clark, Loop or bilinear scheme as OpenSubdiv does, so a surface comes out as the applications
+// that author them show it: sharp and semi-sharp creases and corners, holes, boundaries and face-varying data such as UVs split along seams
+class CORE_API FSubdivisionRefiner : public FNonCopyable
 {
 public:
     FSubdivisionRefiner();

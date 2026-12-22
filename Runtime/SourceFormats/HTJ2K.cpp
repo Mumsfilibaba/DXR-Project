@@ -1,7 +1,7 @@
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/BinaryReader.h"
 #include "Core/Templates/NumericLimits.h"
-#include "SourceFormats/BinaryReader.h"
 #include "SourceFormats/HTJ2K.h"
 #include "SourceFormats/HTJ2KInternal.h"
 

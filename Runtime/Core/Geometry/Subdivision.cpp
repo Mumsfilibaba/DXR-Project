@@ -1,8 +1,8 @@
 #include "Core/Containers/Map.h"
+#include "Core/Geometry/Subdivision.h"
 #include "Core/Math/Math.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Threading/Atomic/AtomicInt.h"
-#include "SourceFormats/Subdivision.h"
 
 #include <cmath>
 

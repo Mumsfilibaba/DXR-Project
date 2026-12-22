@@ -1,5 +1,5 @@
 #include "Core/Memory/Memory.h"
-#include "SourceFormats/Base64.h"
+#include "Core/Misc/Base64.h"
 #include "SourceFormats/FBXScene.h"
 
 // Materials, textures and videos as the FBX SDK writes them: a material's properties, with the textures connected to them by "OP"

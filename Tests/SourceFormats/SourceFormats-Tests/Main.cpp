@@ -29,9 +29,7 @@ static int32 RunSourceFormatsTests()
         return -1;
     }
 
-    RUN_TEST(TEXT("BinaryReader"), BinaryReader_Test());
-    RUN_TEST(TEXT("FileBlockReader"), FileBlockReader_Test());
-    RUN_TEST(TEXT("Compression"), Compression_Test());
+    RUN_TEST(TEXT("Blosc"), Blosc_Test());
     RUN_TEST(TEXT("OpenEXR"), OpenEXR_Test());
     RUN_TEST(TEXT("BlockDecoding"), BlockDecoding_Test());
     RUN_TEST(TEXT("DDS"), DDS_Test());
@@ -48,9 +46,7 @@ static int32 RunSourceFormatsTests()
     RUN_TEST(TEXT("OBJ"), OBJ_Test());
     RUN_TEST(TEXT("GLTF"), GLTF_Test());
     RUN_TEST(TEXT("USD"), USD_Test());
-    RUN_TEST(TEXT("NURBS"), NURBS_Test());
     RUN_TEST(TEXT("MaterialX"), MaterialX_Test());
-    RUN_TEST(TEXT("Subdivision"), Subdivision_Test());
     RUN_TEST(TEXT("USDSkel"), USDSkel_Test());
     RUN_TEST(TEXT("FBX"), FBX_Test());
     RUN_TEST(TEXT("Alembic"), Alembic_Test());

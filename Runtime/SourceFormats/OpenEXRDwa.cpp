@@ -1,8 +1,8 @@
+#include "Core/Compression/Inflate.h"
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
-#include "SourceFormats/BinaryReader.h"
-#include "SourceFormats/Compression.h"
+#include "Core/Misc/BinaryReader.h"
 #include "SourceFormats/OpenEXRCodecs.h"
 
 // DWAA and DWAB, ported from OpenEXRCore's internal_dwa_compressor, internal_dwa_decoder, internal_dwa_classifier, internal_dwa_simd and

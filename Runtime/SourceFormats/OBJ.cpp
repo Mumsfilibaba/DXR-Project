@@ -1,9 +1,9 @@
 #include "Core/Containers/StringConversion.h"
 #include "Core/Filesystem/File.h"
+#include "Core/Filesystem/FileBlockReader.h"
 #include "Core/Math/Math.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Templates/Utility/NonCopyable.h"
-#include "SourceFormats/FileBlockReader.h"
 #include "SourceFormats/OBJ.h"
 
 #include <charconv>

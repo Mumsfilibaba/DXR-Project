@@ -4,9 +4,9 @@
 #include <Core/Filesystem/File.h>
 #include <Core/Memory/Memory.h>
 #include <Core/Json/Json.h>
+#include <Core/Misc/Base64.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/Base64.h>
 #include <SourceFormats/GLTF.h>
 #include <SourceFormats/Meshopt.h>
 

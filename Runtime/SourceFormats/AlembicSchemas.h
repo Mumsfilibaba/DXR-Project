@@ -1,6 +1,6 @@
 #pragma once
+#include "Core/Math/DoubleMatrix.h"
 #include "SourceFormats/Alembic.h"
-#include "SourceFormats/DoubleMatrix.h"
 
 // The schemas Alembic's geometry, material and collection libraries write, by an object's "schema" metadata
 enum class EAlembicSchema : uint8

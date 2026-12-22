@@ -3,11 +3,11 @@
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Filesystem/File.h"
+#include "Core/Filesystem/FileBlockReader.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Misc/OutputDeviceManager.h"
 #include "AssetCore/VertexWelder.h"
 #include "AssetCore/ModelImporters/OBJImporter.h"
-#include "SourceFormats/FileBlockReader.h"
 #include "SourceFormats/ImageFile.h"
 #include "SourceFormats/OBJ.h"
 

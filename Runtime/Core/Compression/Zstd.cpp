@@ -1,8 +1,8 @@
+#include "Core/Compression/MatchCopy.h"
+#include "Core/Compression/Zstd.h"
 #include "Core/Containers/Array.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
-#include "SourceFormats/MatchCopy.h"
-#include "SourceFormats/Zstd.h"
 
 #include <bit>
 

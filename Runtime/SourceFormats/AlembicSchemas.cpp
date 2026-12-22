@@ -1,7 +1,7 @@
+#include "Core/Geometry/NURBS.h"
+#include "Core/Geometry/Subdivision.h"
 #include "Core/Math/Math.h"
 #include "SourceFormats/AlembicSchemas.h"
-#include "SourceFormats/NURBS.h"
-#include "SourceFormats/Subdivision.h"
 
 #include <cmath>
 

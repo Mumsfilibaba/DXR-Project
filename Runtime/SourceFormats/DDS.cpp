@@ -2,9 +2,9 @@
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/BinaryReader.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Templates/NumericLimits.h"
-#include "SourceFormats/BinaryReader.h"
 #include "SourceFormats/BlockDecoding.h"
 #include "SourceFormats/DDS.h"
 

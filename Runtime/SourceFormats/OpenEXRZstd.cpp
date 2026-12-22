@@ -1,9 +1,9 @@
+#include "Core/Compression/Zstd.h"
 #include "Core/Containers/Array.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/BinaryReader.h"
 #include "Core/Templates/NumericLimits.h"
-#include "SourceFormats/BinaryReader.h"
 #include "SourceFormats/OpenEXRCodecs.h"
-#include "SourceFormats/Zstd.h"
 
 // ZSTD, ported from OpenEXRCore's internal_zstd, internal_zstd_delta and internal_zstd_shuffle (BSD-3-Clause, Copyright Contributors to the
 // OpenEXR Project, see LICENSE-OpenEXR.md), but for the Zstandard frame, which Zstd decodes. A chunk starts with "zstd-exr" as a 64-bit

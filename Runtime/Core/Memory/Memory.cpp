@@ -90,31 +90,6 @@ void Memory::Free(void* Block) noexcept
     GMalloc->Free(Block);
 }
 
-void* Memory::Memset(void* Dst, uint8 Value, uint64 Size) noexcept
-{
-    return ::memset(Dst, static_cast<int>(Value), Size);
-}
-
-void* Memory::Memzero(void* Dst, uint64 Size) noexcept
-{
-    return ::memset(Dst, 0, Size);
-}
-
-void* Memory::Memcpy(void* RESTRICT Dst, const void* RESTRICT Src, uint64 Size) noexcept
-{
-    return ::memcpy(Dst, Src, Size);
-}
-
-void* Memory::Memmove(void* Dst, const void* Src, uint64 Size) noexcept
-{
-    return ::memmove(Dst, Src, Size);
-}
-
-int32 Memory::Memcmp(const void* LHS, const void* RHS, uint64 Size)  noexcept
-{
-    return ::memcmp(LHS, RHS, Size);
-}
-
 void Memory::Memswap(void* RESTRICT LHS, void* RESTRICT RHS, uint64 Size) noexcept
 {
     CHECK(LHS != nullptr && RHS != nullptr);

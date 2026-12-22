@@ -1,6 +1,6 @@
-#include "SourceFormatsTests.h"
+#include "BinaryReaderTests.h"
 
-#include <SourceFormats/BinaryReader.h>
+#include <Core/Misc/BinaryReader.h>
 
 #include "TestCommon/TestMacros.h"
 

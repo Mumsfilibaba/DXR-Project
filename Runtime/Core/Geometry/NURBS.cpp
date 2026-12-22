@@ -1,7 +1,7 @@
 #include "Core/Containers/Map.h"
+#include "Core/Geometry/NURBS.h"
 #include "Core/Math/Math.h"
 #include "Core/Templates/TypeHash.h"
-#include "SourceFormats/NURBS.h"
 
 #include <cmath>
 

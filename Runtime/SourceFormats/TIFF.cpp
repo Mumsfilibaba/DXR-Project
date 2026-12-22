@@ -1,3 +1,5 @@
+#include "Core/Compression/Inflate.h"
+#include "Core/Compression/Zstd.h"
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
@@ -6,10 +8,8 @@
 #include "Core/Tasks/ParallelFor.h"
 #include "Core/Templates/NumericLimits.h"
 #include "Core/Threading/ScopedLock.h"
-#include "SourceFormats/Compression.h"
 #include "SourceFormats/JPEG.h"
 #include "SourceFormats/TIFF.h"
-#include "SourceFormats/Zstd.h"
 
 // After the TIFF 6.0 specification (Adobe, 1992), and the BigTIFF and later compression and predictor extensions as libtiff reads them
 

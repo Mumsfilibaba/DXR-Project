@@ -2,7 +2,7 @@
 #include "Core/Core.h"
 #include "Core/Containers/String.h"
 
-struct SOURCEFORMATS_API Zstd
+struct CORE_API Zstd
 {
     /**
      * @brief Decode Zstandard frames (RFC 8878), one after another and without what's in skippable ones, into Output. A frame's content size

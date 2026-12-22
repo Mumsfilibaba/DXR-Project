@@ -1,4 +1,4 @@
-#include "SourceFormats/Base64.h"
+#include "Core/Misc/Base64.h"
 
 static int32 DecodeBase64Character(uint8 Character)
 {

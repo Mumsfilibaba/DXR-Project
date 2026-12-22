@@ -1,8 +1,8 @@
 #pragma once
 #include "Core/Containers/Array.h"
 #include "Core/Containers/String.h"
+#include "Core/Filesystem/FileBlockReader.h"
 #include "Core/Templates/Utility/NonCopyable.h"
-#include "SourceFormats/FileBlockReader.h"
 
 // A metadata value's type as OpenVDB names it, or Unknown for one this reader doesn't know, whose bytes are kept as they are
 enum class EOpenVDBMetadataType : uint8

@@ -1,5 +1,5 @@
 #pragma once
-#include "SourceFormats/FileBlockReader.h"
+#include "Core/Filesystem/FileBlockReader.h"
 
 // A child of an Ogawa group, a group or a data block at an offset in the file, where offset 0 is an empty one of either kind
 struct FOgawaChild

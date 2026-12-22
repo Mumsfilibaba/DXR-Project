@@ -1,5 +1,5 @@
 #include "Core/Memory/Memory.h"
-#include "SourceFormats/BinaryReader.h"
+#include "Core/Misc/BinaryReader.h"
 #include "SourceFormats/OpenEXRCodecs.h"
 
 // PIZ and OpenEXR's Huffman coder, ported from OpenEXR's ImfPizCompressor, ImfHuf and ImfWav (BSD-3-Clause, Copyright Contributors to the

@@ -1,8 +1,8 @@
+#include "Core/Compression/Inflate.h"
 #include "Core/Containers/StringConversion.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/BinaryReader.h"
 #include "Core/Misc/FrameProfiler.h"
-#include "SourceFormats/BinaryReader.h"
-#include "SourceFormats/Compression.h"
 #include "SourceFormats/FBX.h"
 
 #include <cerrno>

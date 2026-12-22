@@ -1,7 +1,7 @@
 #include "Core/Containers/StringConversion.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
-#include "SourceFormats/BinaryReader.h"
+#include "Core/Misc/BinaryReader.h"
 
 // Values are assembled from their bytes, so the reads don't depend on the machine's own byte order
 template<typename T>

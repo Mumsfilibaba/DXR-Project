@@ -1,8 +1,6 @@
 #pragma once
 
-bool BinaryReader_Test();
-bool FileBlockReader_Test();
-bool Compression_Test();
+bool Blosc_Test();
 bool OpenEXR_Test();
 bool BlockDecoding_Test();
 bool DDS_Test();
@@ -19,9 +17,7 @@ bool PIC_Test();
 bool OBJ_Test();
 bool GLTF_Test();
 bool USD_Test();
-bool NURBS_Test();
 bool MaterialX_Test();
-bool Subdivision_Test();
 bool USDSkel_Test();
 bool FBX_Test();
 bool Alembic_Test();

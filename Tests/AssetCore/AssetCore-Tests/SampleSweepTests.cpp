@@ -1,19 +1,9 @@
 #include "SampleSweepTests.h"
 
-#include <AssetCore/AssetFile.h>
-#include <AssetCore/AssetMetadata.h>
-#include <AssetCore/AssetImporter.h>
-#include <AssetCore/GeometryCacheAsset.h>
-#include <AssetCore/ImportScene.h>
-#include <AssetCore/MaterialAsset.h>
-#include <AssetCore/ModelAssetFactory.h>
-#include <AssetCore/ModelImporters/USDImporter.h>
-#include <AssetCore/TextureAsset.h>
-#include <AssetCore/TextureAssetFactory.h>
-#include <AssetCore/VolumeAssetFactory.h>
 #include <Core/Containers/BitArray.h>
 #include <Core/Containers/Map.h>
 #include <Core/Filesystem/File.h>
+#include <Core/Geometry/Subdivision.h>
 #include <Core/Json/Json.h>
 #include <Core/Math/Float.h>
 #include <Core/Math/Math.h>
@@ -30,8 +20,18 @@
 #include <Core/Platform/PlatformTime.h>
 #include <Core/Threading/Atomic/AtomicBool.h>
 #include <Core/Threading/Runnable.h>
+#include <AssetCore/AssetFile.h>
+#include <AssetCore/AssetMetadata.h>
+#include <AssetCore/AssetImporter.h>
+#include <AssetCore/GeometryCacheAsset.h>
+#include <AssetCore/ImportScene.h>
+#include <AssetCore/MaterialAsset.h>
+#include <AssetCore/ModelAssetFactory.h>
+#include <AssetCore/ModelImporters/USDImporter.h>
+#include <AssetCore/TextureAsset.h>
+#include <AssetCore/TextureAssetFactory.h>
+#include <AssetCore/VolumeAssetFactory.h>
 #include <SourceFormats/OpenVDB.h>
-#include <SourceFormats/Subdivision.h>
 
 #include "TestCommon/TestMacros.h"
 

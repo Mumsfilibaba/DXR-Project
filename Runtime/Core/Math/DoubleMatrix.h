@@ -7,7 +7,7 @@ struct FDoubleMatrix
     double M[4][4];
 };
 
-struct SOURCEFORMATS_API DoubleMatrix
+struct CORE_API DoubleMatrix
 {
     NODISCARD static FDoubleMatrix MakeIdentity();
 

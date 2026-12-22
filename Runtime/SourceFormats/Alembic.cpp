@@ -3,9 +3,9 @@
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/BinaryReader.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "SourceFormats/Alembic.h"
-#include "SourceFormats/BinaryReader.h"
 
 #include <cmath>
 #include <cstdlib>

@@ -1,5 +1,5 @@
 #pragma once
-#include "SourceFormats/DoubleMatrix.h"
+#include "Core/Math/DoubleMatrix.h"
 #include "SourceFormats/USD.h"
 
 struct FUSDSkeleton

@@ -1,19 +1,16 @@
 #pragma once
-#include "Core/Core.h"
+#include "Core/Memory/Memory.h"
 
-#include <cstring>
-
-// These copy with memcpy itself, which compiles to a load and a store where the size is known, while Memory::Memcpy is always a call
 NODISCARD FORCEINLINE uint64 LoadWord(const uint8* Bytes)
 {
     uint64 Word;
-    std::memcpy(&Word, Bytes, sizeof(Word));
+    Memory::Memcpy(&Word, Bytes, sizeof(Word));
     return Word;
 }
 
 FORCEINLINE void StoreWord(uint8* Bytes, uint64 Word)
 {
-    std::memcpy(Bytes, &Word, sizeof(Word));
+    Memory::Memcpy(Bytes, &Word, sizeof(Word));
 }
 
 /** @brief Copy bytes that don't overlap sixteen at a time, which reads and writes up to 16 past their end */
@@ -22,7 +19,7 @@ FORCEINLINE void CopyBytesFast(uint8* Output, const uint8* Source, uint64 Size)
     const uint8* const End = Output + Size;
     do
     {
-        std::memcpy(Output, Source, 2 * sizeof(uint64));
+        Memory::Memcpy(Output, Source, 2 * sizeof(uint64));
         Output += 2 * sizeof(uint64);
         Source += 2 * sizeof(uint64);
     } while (Output < End);

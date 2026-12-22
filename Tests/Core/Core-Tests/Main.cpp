@@ -20,6 +20,12 @@
 #include "JsonArchiveTests.h"
 #include "XmlReaderTests.h"
 #include "XmlWriterTests.h"
+#include "BinaryReaderTests.h"
+#include "FileBlockReaderTests.h"
+#include "Base64Tests.h"
+#include "CompressionTests.h"
+#include "SubdivisionTests.h"
+#include "NURBSTests.h"
 #include "BlueNoiseGeneratorTests.h"
 #include "PlatformTimeTests.h"
 #include "PlatformMiscTests.h"
@@ -74,6 +80,12 @@ static int32 RunCoreTests()
     RUN_TEST(TEXT("JsonArchive"), JsonArchive_Test());
     RUN_TEST(TEXT("XmlReader"), XmlReader_Test());
     RUN_TEST(TEXT("XmlWriter"), XmlWriter_Test());
+    RUN_TEST(TEXT("BinaryReader"), BinaryReader_Test());
+    RUN_TEST(TEXT("FileBlockReader"), FileBlockReader_Test());
+    RUN_TEST(TEXT("Base64"), Base64_Test());
+    RUN_TEST(TEXT("Compression"), Compression_Test());
+    RUN_TEST(TEXT("Subdivision"), Subdivision_Test());
+    RUN_TEST(TEXT("NURBS"), NURBS_Test());
     RUN_TEST(TEXT("BlueNoiseGenerator"), BlueNoiseGenerator_Test());
     RUN_TEST(TEXT("PlatformTime"), PlatformTime_Test());
     RUN_TEST(TEXT("PlatformMisc"), PlatformMisc_Test());

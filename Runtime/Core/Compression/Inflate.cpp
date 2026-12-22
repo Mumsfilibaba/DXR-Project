@@ -1,7 +1,7 @@
+#include "Core/Compression/Inflate.h"
+#include "Core/Compression/MatchCopy.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/CRC.h"
-#include "SourceFormats/Compression.h"
-#include "SourceFormats/MatchCopy.h"
 
 // The largest prime below 2^16, and the most bytes Adler-32 sums before its 32-bit sums could overflow
 static constexpr uint32 AdlerModulus   = 65521;

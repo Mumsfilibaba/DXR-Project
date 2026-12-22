@@ -1,5 +1,6 @@
 #include "SourceFormatsTests.h"
 
+#include <Core/Compression/Inflate.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Math/IntVector2.h>
 #include <Core/Math/Math.h>
@@ -7,7 +8,6 @@
 #include <Core/Misc/CRC.h>
 #include <Core/Platform/PlatformFile.h>
 #include <Core/Templates/Utility/Swap.h>
-#include <SourceFormats/Compression.h>
 #include <SourceFormats/PNG.h>
 
 #include "TestCommon/TestMacros.h"

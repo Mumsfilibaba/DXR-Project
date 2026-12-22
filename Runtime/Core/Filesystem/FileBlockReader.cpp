@@ -1,6 +1,6 @@
+#include "Core/Filesystem/FileBlockReader.h"
 #include "Core/Math/Math.h"
 #include "Core/Templates/NumericLimits.h"
-#include "SourceFormats/FileBlockReader.h"
 
 // The most one platform read asks for, which an int32 result can report
 static constexpr uint64 MaxReadSize = 1ull << 30;

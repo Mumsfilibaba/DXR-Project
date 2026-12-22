@@ -1,6 +1,6 @@
 #pragma once
 #include "Core/Containers/Map.h"
-#include "SourceFormats/DoubleMatrix.h"
+#include "Core/Math/DoubleMatrix.h"
 #include "SourceFormats/FBX.h"
 
 // A property as Properties70, or version 6's Properties60, holds it: its name, type, label and flags, and its values, which are the

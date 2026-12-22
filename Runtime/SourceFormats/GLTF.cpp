@@ -3,9 +3,9 @@
 #include "Core/Json/Json.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/Base64.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Platform/PlatformFile.h"
-#include "SourceFormats/Base64.h"
 #include "SourceFormats/GLTF.h"
 #include "SourceFormats/Meshopt.h"
 

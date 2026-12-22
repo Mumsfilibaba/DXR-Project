@@ -6,7 +6,7 @@
 
 // Reads blocks from anywhere in a file of any size, such as the chunks an offset table points at, in pieces the platform file reads at once.
 // It seeks and reads, so one reader is used from one thread at a time
-class SOURCEFORMATS_API FFileBlockReader : public FNonCopyable
+class CORE_API FFileBlockReader : public FNonCopyable
 {
 public:
     FFileBlockReader();

@@ -1,9 +1,9 @@
-#include "SourceFormatsTests.h"
+#include "SubdivisionTests.h"
 
 #include <Core/Containers/Map.h>
+#include <Core/Geometry/Subdivision.h>
 #include <Core/Json/Json.h>
 #include <Core/Misc/Paths.h>
-#include <SourceFormats/Subdivision.h>
 
 #include "TestCommon/TestMacros.h"
 
@@ -19,7 +19,7 @@ static constexpr double UVTolerance       = 1e-5;
 
 static FString GetSubdivisionFixturePath(const FString& Name)
 {
-    return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/Subdivision/") + Name;
+    return Paths::GetEngineDir() + TEXT("/Tests/Core/Core-Tests/Fixtures/Subdivision/") + Name;
 }
 
 // Blender hands OpenSubdiv an edge or vertex crease c as the sharpness 10 c²

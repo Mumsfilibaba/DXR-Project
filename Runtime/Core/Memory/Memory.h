@@ -1,6 +1,8 @@
 #pragma once
 #include "Core/Core.h"
 
+#include <cstring>
+
 struct CORE_API Memory
 {
     template<typename T>
@@ -64,7 +66,10 @@ struct CORE_API Memory
      * @param Size Size of the memory to move
      * @return Returns the destination pointer
      */
-    static void* Memmove(void* Dst, const void* Src, uint64 Size) noexcept;
+    static FORCEINLINE void* Memmove(void* Dst, const void* Src, uint64 Size) noexcept
+    {
+        return ::memmove(Dst, Src, Size);
+    }
 
     /**
      * @brief Copy memory from one memory range to another
@@ -73,7 +78,10 @@ struct CORE_API Memory
      * @param Size Size of the memory to copy
      * @return Returns the destination pointer
      */
-    static void* Memcpy(void* RESTRICT Dst, const void* RESTRICT Src, uint64 Size) noexcept;
+    static FORCEINLINE void* Memcpy(void* RESTRICT Dst, const void* RESTRICT Src, uint64 Size) noexcept
+    {
+        return ::memcpy(Dst, Src, Size);
+    }
 
     /**
      * @brief Set memory to a byte value
@@ -82,7 +90,10 @@ struct CORE_API Memory
      * @param Size Size of the memory to set
      * @return Returns the destination pointer
      */
-    static void* Memset(void* Dst, uint8 Value, uint64 Size) noexcept;
+    static FORCEINLINE void* Memset(void* Dst, uint8 Value, uint64 Size) noexcept
+    {
+        return ::memset(Dst, static_cast<int>(Value), Size);
+    }
 
     /**
      * @brief Set memory to zero
@@ -90,7 +101,10 @@ struct CORE_API Memory
      * @param Size Size of the memory to set
      * @return Returns the destination pointer
      */
-    static void* Memzero(void* Dst, uint64 Size) noexcept;
+    static FORCEINLINE void* Memzero(void* Dst, uint64 Size) noexcept
+    {
+        return ::memset(Dst, 0, Size);
+    }
 
     /**
      * @brief Compare two memory ranges
@@ -99,7 +113,10 @@ struct CORE_API Memory
      * @param Size Size of the memory ranges
      * @return Returns the position that was not equal
      */
-    static int32 Memcmp(const void* LHS, const void* RHS, uint64 Size) noexcept;
+    static FORCEINLINE int32 Memcmp(const void* LHS, const void* RHS, uint64 Size) noexcept
+    {
+        return ::memcmp(LHS, RHS, Size);
+    }
 
     /**
      * @brief Swaps the contents of two memory ranges

@@ -1580,7 +1580,7 @@ def Xform "Rig"
 
     TEST_SECTION(TEXT("Subdivision surfaces Blender wrote refine to the settings' level as its Subdivision modifier refines them, their UVs too"));
     {
-        const FString Folder = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/Subdivision");
+        const FString Folder = Paths::GetEngineDir() + TEXT("/Tests/Core/Core-Tests/Fixtures/Subdivision");
         FJsonValue Expected;
         TEST_EXPECT(Json::LoadFromFile(Folder + TEXT("/subdivision_blender_usd.json"), Expected) && Expected.Find(TEXT("meshes")));
 

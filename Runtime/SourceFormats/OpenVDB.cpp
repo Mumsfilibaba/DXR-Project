@@ -1,9 +1,10 @@
+#include "Core/Compression/Inflate.h"
 #include "Core/Containers/StringConversion.h"
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
-#include "SourceFormats/Compression.h"
+#include "SourceFormats/Blosc.h"
 #include "SourceFormats/OpenVDB.h"
 
 #include <cmath>

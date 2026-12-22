@@ -1,7 +1,7 @@
+#include "Core/Compression/Inflate.h"
 #include "Core/Containers/Array.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Templates/NumericLimits.h"
-#include "SourceFormats/Compression.h"
 #include "SourceFormats/OpenEXRCodecs.h"
 
 // PXR24, ported from OpenEXRCore's internal_pxr24 (BSD-3-Clause, Copyright Contributors to the OpenEXR Project, see LICENSE-OpenEXR.md).

@@ -1,8 +1,8 @@
-#include "SourceFormatsTests.h"
+#include "FileBlockReaderTests.h"
 
 #include <Core/Filesystem/File.h>
+#include <Core/Filesystem/FileBlockReader.h>
 #include <Core/Platform/PlatformFile.h>
-#include <SourceFormats/FileBlockReader.h>
 
 #if PLATFORM_WINDOWS
     #include <Core/Windows/Windows.h>

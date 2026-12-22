@@ -1,6 +1,6 @@
-#include "SourceFormatsTests.h"
+#include "NURBSTests.h"
 
-#include <SourceFormats/NURBS.h>
+#include <Core/Geometry/NURBS.h>
 
 #include "TestCommon/TestMacros.h"
 
