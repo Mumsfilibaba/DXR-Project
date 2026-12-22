@@ -196,7 +196,7 @@ bool OBJImporter_Test()
 
     TEST_SECTION(TEXT("MTL's classic statements and PBR extension, and Blender's own export, import as Blender reads them, but for what the importer reads that Blender doesn't"));
     {
-        const FString Folder = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/OBJ/");
+        const FString Folder = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/OBJ/");
         FJsonValue    Expected;
         TEST_EXPECT(Json::LoadFromFile(Folder + TEXT("obj_materials.json"), Expected) && Expected.NumMembers() == 2);
         for (int32 File = 0; File < Expected.NumMembers(); ++File)

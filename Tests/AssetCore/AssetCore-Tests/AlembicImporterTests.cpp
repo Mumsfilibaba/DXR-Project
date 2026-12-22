@@ -26,7 +26,7 @@
 
 static FString GetFixturePath(const FString& Name)
 {
-    return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/Alembic/") + Name;
+    return Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/Alembic/") + Name;
 }
 
 static bool Import(IModelImporter& Importer, const FString& Path, EMeshImportFlags Flags, FImportScene& OutScene, FString& OutError)

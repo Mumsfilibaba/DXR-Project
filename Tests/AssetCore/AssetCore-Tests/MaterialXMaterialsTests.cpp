@@ -151,7 +151,7 @@ bool MaterialXMaterials_Test()
 
     FMaterialXDocument Document;
     FString Error;
-    if (!FMaterialXDocument::ReadFile(Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/MaterialX/materials.mtlx"), TArray<FString>(), Document, Error))
+    if (!FMaterialXDocument::ReadFile(Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/MaterialX/materials.mtlx"), TArray<FString>(), Document, Error))
     {
         LOG_ERROR("materials.mtlx can't be read: %s", *Error);
         return false;
@@ -335,7 +335,7 @@ bool MaterialXMaterials_Test()
 
     TEST_SECTION(TEXT("A .mtlx file imported on its own: each material with the textures it reads, found beside the file, and no geometry"));
     {
-        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/MaterialX");
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/MaterialX");
         FMaterialXImporter Importer;
         FImportScene Scene;
         TEST_EXPECT(Importer.MatchExtenstion(FStringView(TEXT("Sample.MTLX"))) && !Importer.MatchExtenstion(FStringView(TEXT("sample.mtl"))));
@@ -356,7 +356,7 @@ bool MaterialXMaterials_Test()
     {
         FUSDImporter Importer;
         FImportScene Scene;
-        const FString Fixture = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/materialx_network.usda");
+        const FString Fixture = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/USD/materialx_network.usda");
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixture), EMeshImportFlags::Default, Scene, Error));
 
         const int32 Brick = FindSceneMaterial(Scene, TEXT("Brick"));
@@ -400,7 +400,7 @@ bool MaterialXMaterials_Test()
     {
         FUSDImporter Importer;
         FImportScene Scene;
-        const FString Fixture = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/materialx_reference.usda");
+        const FString Fixture = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/USD/materialx_reference.usda");
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixture), EMeshImportFlags::Default, Scene, Error));
 
         const int32 Wood = FindSceneMaterial(Scene, TEXT("M_Wood"));

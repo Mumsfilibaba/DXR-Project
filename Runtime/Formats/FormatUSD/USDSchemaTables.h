@@ -1,7 +1,7 @@
 #pragma once
 #include "FormatUSD/USDSchemas.h"
 
-// Written by Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/write_usd_schema_tables.py from OpenUSD 26.03's schema registry, with the
+// Written by Tests/Formats/Formats-Tests/Fixtures/USD/write_usd_schema_tables.py from OpenUSD 26.03's schema registry, with the
 // schema libraries Blender 5.2 ships (Apache 2.0 modified, Copyright Pixar, see LICENSE-OpenUSD.md)
 
 static constexpr FUSDTypedSchema TypedSchemas[] =

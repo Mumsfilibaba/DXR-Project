@@ -1095,7 +1095,7 @@ bool TextureAsset_Test()
 
     TEST_SECTION(TEXT("An OpenEXR image builds as half floats with its colour unpremultiplied, or as 8-bit data its name or settings ask for"));
     {
-        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/EXR/");
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/EXR/");
         TEST_EXPECT(File::CreateDirectoryTree(Sources));
         TEST_EXPECT(FPlatformFile::CopyFile(*(Fixtures + TEXT("rgba_half_zip.exr")), *(Sources + TEXT("/Panel.exr")), true));
         TEST_EXPECT(FPlatformFile::CopyFile(*(Fixtures + TEXT("bw_half_zip.exr")), *(Sources + TEXT("/Panel_rough.exr")), true));
@@ -1121,7 +1121,7 @@ bool TextureAsset_Test()
 
     TEST_SECTION(TEXT("An OpenEXR imports its display window, in Rec. 709, the picture its Layer setting names, and an environment's cube as a panorama"));
     {
-        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/EXR/");
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/EXR/");
         for (const CHAR_T* Name : { TEXT("windows_inside"), TEXT("windows_outside"), TEXT("chromaticities_aces"), TEXT("multipart_views"), TEXT("envmap_cube"), TEXT("deep_tiled_zips") })
         {
             TEST_EXPECT(FPlatformFile::CopyFile(*(Fixtures + Name + TEXT(".exr")), *(Sources + TEXT("/") + Name + TEXT(".exr")), true));
@@ -1189,7 +1189,7 @@ bool TextureAsset_Test()
         // Level l of the tiled fixtures holds red ((x + 2y + l * 9) % 64) / 64. A generated mip 1 of the odd 69 x 37 averages each texel's area
         // (3.22f): columns 0, 1 and 2 at 34, 34 and 1 over 69, rows at 18, 18 and 1 over 37, so its first red is (36/69 + 2 * 20/37) / 64.
         // The mipmap rounding up halves 69 x 37 into 35 x 19, not a mip's 34 x 18
-        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/EXR/");
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/EXR/");
         TEST_EXPECT(FPlatformFile::CopyFile(*(Fixtures + TEXT("tiled_mipdown_zip.exr")), *(Sources + TEXT("/Tiles.exr")), true));
         TEST_EXPECT(FPlatformFile::CopyFile(*(Fixtures + TEXT("tiled_mipup_zip.exr")), *(Sources + TEXT("/TilesUp.exr")), true));
 
@@ -1476,7 +1476,7 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Panoramas.dds"), MakeSettings(TEXT("ArrayLayer"), FJsonValue(2)), Missing, &Error, true) && Error.Contains(TEXT("of 2 layers, so it has no layer 2")));
 
         // An OpenEXR's view reaches a panorama as it does a texture
-        const FString     Views = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/EXR/multipart_views.exr");
+        const FString     Views = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/EXR/multipart_views.exr");
         FTextureAssetData Left;
         FTextureAssetData Right;
         TEST_EXPECT(BuildOne(Factory, Views, FJsonValue(), Left, nullptr, true) && BuildOne(Factory, Views, MakeSettings(TEXT("View"), FJsonValue(TEXT("right"))), Right, nullptr, true));
@@ -1487,7 +1487,7 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
     {
         FTextureAssetFactory Factory;
         FTextureAssetData    Texture;
-        const FString        Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/TIFF");
+        const FString        Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/TIFF");
 
         // rgba8.tif's samples are (x * 7 + y * 13 + c * 61 + 5) & 255
         TEST_EXPECT(BuildOne(Factory, Fixtures + TEXT("/rgba8.tif"), FJsonValue(), Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm && Texture.Usage == ETextureUsage::Color);
@@ -1525,7 +1525,7 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
     {
         FTextureAssetFactory Factory;
         FTextureAssetData    Texture;
-        const FString        Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/JPEG/");
+        const FString        Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/JPEG/");
         const FJsonValue     Settings = MakeSettings(TEXT("GenerateMips"), FJsonValue(false));
 
         auto Decode = [&](const CHAR_T* Name, FJPEGImage& OutImage)
@@ -1600,7 +1600,7 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
     {
         FTextureAssetFactory Factory;
         FTextureAssetData    Texture;
-        const FString        Source = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/GIF/animated_disposal.gif");
+        const FString        Source = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/GIF/animated_disposal.gif");
 
         TArray64<uint8>         Bytes;
         FGIFImage               Image;
@@ -1625,7 +1625,7 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
     TEST_SECTION(TEXT("A colour texture warns of an ICC profile other than sRGB, a PNG's gAMA against the curve it's read with and its cHRM, and any texture of an Exif orientation; none is applied (3.22a)"));
     {
         FTextureAssetFactory Factory;
-        const FString        Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/JPEG/");
+        const FString        Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/JPEG/");
         TArray64<uint8> Original;
         {
             TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Fixtures + TEXT("baseline_4x2.jpg"));
@@ -1991,7 +1991,7 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         FTextureAssetFactory Factory;
         FTextureAssetData    Divided;
         FTextureAssetData    Straight;
-        const FString        Source = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/EXR/rgba_float_none.exr");
+        const FString        Source = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/EXR/rgba_float_none.exr");
         FJsonValue           Settings = MakeSettings(TEXT("Compress"), FJsonValue(false));
         Settings.AddMember(TEXT("GenerateMips"), FJsonValue(false));
         TEST_EXPECT(BuildOne(Factory, Source, Settings, Divided));
@@ -2123,7 +2123,7 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         TEST_EXPECT(HasWarning(BuildWarnings(Factory, Sources + TEXT("/WidePage.tif"), MakeSettings(TEXT("Page"), FJsonValue(1))), TEXT("16385x1"), TEXT("shrunk to fit")));
 
         // multipart_views: the right view is its own part, picture 1, beside the left's 0
-        const FString     Views = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/EXR/multipart_views.exr");
+        const FString     Views = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/EXR/multipart_views.exr");
         FTextureAssetData Left;
         FTextureAssetData Right;
         TEST_EXPECT(BuildOne(Factory, Views, MakeSettings(TEXT("Compress"), FJsonValue(false)), Left) && BuildOne(Factory, Views, MakeSettings(TEXT("View"), FJsonValue(TEXT("right"))), Right));
@@ -2134,7 +2134,7 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
     TEST_SECTION(TEXT("A Photoshop document's layer as the Layer setting names it, with its transparency, from a document without a composite too, and a name none has refused (3.26d)"));
     {
         FTextureAssetFactory Factory;
-        const FString        Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/PSD/");
+        const FString        Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/PSD/");
         FTextureAssetData    Composite;
         FTextureAssetData    Layer;
         FTextureAssetData    Missing;

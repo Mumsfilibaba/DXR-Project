@@ -30,7 +30,7 @@
 
 static FString GetAlembicFixturePath(const FString& Name)
 {
-    return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/Alembic/") + Name;
+    return Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/Alembic/") + Name;
 }
 
 // A frame's corner indices into a parameter's values: its own indices, the corners themselves, or the corners' points

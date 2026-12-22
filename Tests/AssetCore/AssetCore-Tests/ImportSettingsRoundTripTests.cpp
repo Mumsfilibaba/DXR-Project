@@ -119,7 +119,7 @@ bool ImportSettingsRoundTrip_Test()
     const FString Content = Root + TEXT("/Game/Content");
     const FString Sources = Root + TEXT("/Sources");
     const FString Corpus  = Paths::GetEngineDir() + TEXT("/Tests/AssetCore/AssetCore-Tests/Fixtures/Corpus/");
-    const FString Formats = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/");
+    const FString Formats = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/");
     File::DeleteDirectoryTree(Root);
 
     TEST_SECTION(TEXT("Every format's settings recorded in META with their guesses filled in, an import given them making the same assets, a reimport reading them back, and a setting changed kept by the next reimport (3.26f)"));

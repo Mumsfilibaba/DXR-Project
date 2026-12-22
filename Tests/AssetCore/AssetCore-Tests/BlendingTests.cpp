@@ -261,7 +261,7 @@ bool Blending_Test()
 
         // Blender declares its alpha whenever it has one, so its materials are never guessed at
         FImportScene Blender;
-        TEST_EXPECT(FBX.ImportFromFile(FStringView(Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/FBX/blender_pbr.fbx")), EMeshImportFlags::Default, Blender, Error));
+        TEST_EXPECT(FBX.ImportFromFile(FStringView(Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/FBX/blender_pbr.fbx")), EMeshImportFlags::Default, Blender, Error));
         TEST_EXPECT(!Blender.Materials.IsEmpty() && !Blender.Materials.ContainsWithPredicate([](const FImportMaterial& Material) { return Material.bAlphaFromBaseColor; }));
 
         FContentMounts Mounts;

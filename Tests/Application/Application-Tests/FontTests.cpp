@@ -44,7 +44,7 @@ static bool ReadBytes(const FString& Path, TArray<uint8>& OutBytes)
 
 static FString GetFontFixture(const FString& Name)
 {
-    return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/Font/") + Name;
+    return Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/Font/") + Name;
 }
 
 static bool HaveSameCoverage(const FFontAtlas& Atlas, const FGlyph& First, const FGlyph& Second)

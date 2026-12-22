@@ -621,7 +621,7 @@ bool GLTFImporter_Test()
 
     TEST_SECTION(TEXT("Blender's EXT and KHR meshopt exports import as its uncompressed export does, the same triangles and coordinates, positions and normals within the filter's precision"));
     {
-        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/GLTF/");
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/GLTF/");
         FImportScene  Plain;
         FString       Error;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("meshopt_plain.glb")), EMeshImportFlags::None, Plain, Error) && Plain.Meshes.Size() == 2);

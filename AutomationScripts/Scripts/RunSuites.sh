@@ -161,8 +161,8 @@ Core-Math-Tests-SSSE3 Core-Math-Tests-SSE4_1 Core-Math-Tests-SSE4_2"
             Application)
                 TARGETS="Application-Tests"
                 ;;
-            SourceFormats)
-                TARGETS="SourceFormats-Tests"
+            Formats)
+                TARGETS="Formats-Tests"
                 ;;
             AssetCore)
                 TARGETS="AssetCore-Tests"

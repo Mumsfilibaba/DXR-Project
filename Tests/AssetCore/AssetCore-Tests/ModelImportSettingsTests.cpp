@@ -382,7 +382,7 @@ bool ModelImportSettings_Test()
     // and a crowd of GPU instances
     const FString Extras = Root + TEXT("/Extras");
     TEST_EXPECT(File::CreateDirectoryTree(Extras));
-    TEST_EXPECT(FPlatformFile::CopyFile(*(Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/OpenVDB/fluid_zip_16.vdb")), *(Extras + TEXT("/smoke.vdb")), true));
+    TEST_EXPECT(FPlatformFile::CopyFile(*(Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/OpenVDB/fluid_zip_16.vdb")), *(Extras + TEXT("/smoke.vdb")), true));
     TEST_EXPECT(WriteText(Extras + TEXT("/sky.hdr"), TEXT("#?RADIANCE\n")));
     TEST_EXPECT(WriteText(Extras + TEXT("/yard.usda"), TEXT(R"(#usda 1.0
 (
@@ -690,7 +690,7 @@ def Xform "Yard"
         }
 
         // Lights and cameras aimed at targets: the warning of them goes with them, and so does Blender's light that casts nothing
-        const FString Lights = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/FBX/lights_hand.fbx");
+        const FString Lights = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/FBX/lights_hand.fbx");
         FImportScene  Aimed;
         FImportScene  Unaimed;
         FString       Error;
@@ -826,7 +826,7 @@ def Xform "Yard"
 
     TEST_SECTION(TEXT("USD's purposes one by one through the settings, as OpenUSD shows them, and the older KeepProxiesAndGuides read as proxies and guides"));
     {
-        const FString Purposes = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/purposes.usda");
+        const FString Purposes = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/USD/purposes.usda");
         FJsonValue    Expected;
         TEST_EXPECT(Json::LoadFromFile(File::GetDirectoryOf(Purposes) + TEXT("/purposes.results.json"), Expected));
 

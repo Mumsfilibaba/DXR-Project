@@ -1125,7 +1125,7 @@ def Xform "Rig"
     {
         FImportScene Scene;
         FString      Error;
-        const FString Blender = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/blender_scene.usda");
+        const FString Blender = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/USD/blender_scene.usda");
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Blender), EMeshImportFlags::Default, Scene, Error));
 
         TEST_EXPECT(Scene.Meshes.Size() == 1 && Scene.Meshes[0].Indices.Size() == 36 && Scene.Meshes[0].Vertices.Size() == 24);
@@ -1153,7 +1153,7 @@ def Xform "Rig"
     {
         FImportScene  Scene;
         FString       Error;
-        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/");
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/USD/");
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("bindings.usda")), EMeshImportFlags::Default, Scene, Error));
 
         FJsonValue Expected;
@@ -1175,7 +1175,7 @@ def Xform "Rig"
     {
         FImportScene  Scene;
         FString       Error;
-        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/");
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/USD/");
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("expression_bindings.usda")), EMeshImportFlags::Default, Scene, Error));
 
         FJsonValue Expected;
@@ -1203,7 +1203,7 @@ def Xform "Rig"
     {
         FImportScene  Scene;
         FString       Error;
-        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/");
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/USD/");
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("geometry.usda")), EMeshImportFlags::Default, Scene, Error));
 
         // The rational cylinder lies on its circle with radial normals, and its st blends as its points do: the control point at a double
@@ -1278,7 +1278,7 @@ def Xform "Rig"
 
     TEST_SECTION(TEXT("Purpose and visibility as UsdGeomImageable computes them: proxies, guides and what's invisible left out unless the import keeps them"));
     {
-        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/");
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/USD/");
         FJsonValue    Expected;
         TEST_EXPECT(Json::LoadFromFile(Fixtures + TEXT("purposes.results.json"), Expected) && Expected.NumMembers() == 11);
 
@@ -1340,7 +1340,7 @@ def Xform "Rig"
     {
         FImportScene  Scene;
         FString       Error;
-        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/");
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/USD/");
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("native_instances.usda")), EMeshImportFlags::Default, Scene, Error));
         TEST_EXPECT(Scene.Instancers.Size() == 2);
         if (Scene.Instancers.Size() == 2)
@@ -1441,7 +1441,7 @@ def Xform "Rig"
     {
         FImportScene  Scene;
         FString       Error;
-        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/");
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/USD/");
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("gprims.usda")), EMeshImportFlags::Default, Scene, Error));
         TEST_EXPECT(Scene.Meshes.Size() == 7);
 
@@ -1564,7 +1564,7 @@ def Xform "Rig"
     {
         FImportScene  Scene;
         FString       Error;
-        const FString Package = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD/package.usdz");
+        const FString Package = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/USD/package.usdz");
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Package), EMeshImportFlags::Default, Scene, Error));
         TEST_EXPECT(Scene.Meshes.Size() == 1 && Scene.Materials.Size() == 1 && Scene.Textures.Size() == 1);
         TEST_EXPECT(Scene.Textures[0].EmbeddedData.Size() == 75 && Scene.Textures[0].SourcePath.EndsWith(TEXT("Fixtures/USD/textures/checker.png")));
@@ -1950,7 +1950,7 @@ def Mesh "Surface"
 
     TEST_SECTION(TEXT("Blender's deforming meshes as geometry caches: a grid that keeps its faces and an Array cube whose faces change, every frame against Blender's own evaluation"));
     {
-        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD");
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/USD");
         FJsonValue Expected;
         TEST_EXPECT(Json::LoadFromFile(Fixtures + TEXT("/blender_deforming.json"), Expected) && Expected.Find(TEXT("frames")));
 
@@ -2145,7 +2145,7 @@ def SkelRoot "Character"
         }
 
         // Blender's rig binds its cylinder where it already is, so the bind pose leaves it as authored: radius 0.3, 3 long, Z-up turned Y-up
-        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/USD");
+        const FString Fixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/USD");
         FImportScene Blender;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Fixtures + TEXT("/skel_blender.usda")), EMeshImportFlags::None, Blender, Error) && Blender.Meshes.Size() == 1);
         float Longest = 0.0f;

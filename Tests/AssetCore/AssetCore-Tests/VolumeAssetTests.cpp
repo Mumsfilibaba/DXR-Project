@@ -23,7 +23,7 @@
 
 static FString GetVolumeFixturePath(const FString& Name)
 {
-    return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/OpenVDB/") + Name;
+    return Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/OpenVDB/") + Name;
 }
 
 static bool ReadVolumeBytes(const FString& Filename, TArray<uint8>& OutBytes)
@@ -351,7 +351,7 @@ bool VolumeAsset_Test()
             Options.Settings = FJsonValue::MakeObject();
             Options.Settings.AddMember(TEXT("Grids"), FJsonValue::MakeArray());
             Options.Settings.Find(TEXT("Grids"))->Add(FJsonValue(Name));
-            return AssetImporter.ImportFile(Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/OpenVDB/points_openvdb.vdb"), Folder, Options);
+            return AssetImporter.ImportFile(Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/OpenVDB/points_openvdb.vdb"), Folder, Options);
         };
 
         const FAssetImportResult Paged   = PickMixed(TEXT("paged"), TEXT("/Project/Paged"));

@@ -22,7 +22,7 @@
 
 static FString GetPointFixturePath(const FString& Name)
 {
-    return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/OpenVDB/") + Name;
+    return Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/OpenVDB/") + Name;
 }
 
 static bool ReadPointBytes(const FString& Filename, TArray<uint8>& OutBytes)

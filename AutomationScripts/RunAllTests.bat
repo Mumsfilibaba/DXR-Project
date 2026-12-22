@@ -31,7 +31,7 @@ call :RunModule RHI
 call :RunModule ShaderCore
 call :RunModule ShaderCompiler
 call :RunModule Application
-call :RunModule SourceFormats
+call :RunModule Formats
 call :RunModule AssetCore
 call :RunModule Engine
 

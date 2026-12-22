@@ -147,7 +147,7 @@ bool FBXImporter_Test()
 {
     TEST_BEGIN();
 
-    const FString Folder = Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/FBX/");
+    const FString Folder = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/FBX/");
     FFBXImporter Importer;
 
     TEST_SECTION(TEXT("Two planes, each its own material whose base colour texture fills the diffuse slot"));
@@ -840,7 +840,7 @@ bool FBXLarge_Test()
         File::CreateDirectoryTree(Root);
 
         TArray64<uint8>         Scene;
-        TFileRef<IPlatformFile> Source = FPlatformFile::OpenForRead(Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/FBX/blender_shared.fbx"));
+        TFileRef<IPlatformFile> Source = FPlatformFile::OpenForRead(Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/FBX/blender_shared.fbx"));
         TEST_EXPECT(Source && File::ReadFile(Source.Get(), Scene) && Scene.Size() > 27);
 
         // A record of one raw property, 3 GB and 4 bytes long so the record keeps the footer's 16-byte alignment; the file only grows to hold it

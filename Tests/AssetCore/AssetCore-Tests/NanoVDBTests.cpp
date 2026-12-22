@@ -27,7 +27,7 @@
 
 static FString GetVDBFixturePath(const FString& Name)
 {
-    return Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/OpenVDB/") + Name;
+    return Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/OpenVDB/") + Name;
 }
 
 // A value as the NanoVDB grid type holds it, from the tree's own value: floats for float-like and vector values, halves kept, integers kept
