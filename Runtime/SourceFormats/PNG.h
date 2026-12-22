@@ -2,6 +2,7 @@
 #include "Core/Containers/Array.h"
 #include "Core/Containers/Optional.h"
 #include "Core/Containers/String.h"
+#include "Core/Image/ImageView.h"
 
 enum class EPNGColorType : uint8
 {
@@ -72,6 +73,20 @@ struct FPNGImage
     bool bAnimated = false;
 };
 
+// What a written PNG says about its colours, each chunk only when it's set
+struct FPNGWriteOptions
+{
+    /** @brief gAMA: the gamma the samples were encoded with, 1/2.2 as 0.45455 for sRGB-like images */
+    TOptional<float> Gamma;
+
+    /** @brief sRGB: its rendering intent, 0 to 3; not beside an ICC profile */
+    TOptional<uint8> SRGBIntent;
+
+    /** @brief iCCP: an ICC profile and its name, 1 to 79 printable ASCII characters; without a profile there's no chunk */
+    FString       ICCProfileName;
+    TArray<uint8> ICCProfile;
+};
+
 struct SOURCEFORMATS_API PNG
 {
     /** @return Returns true when the bytes start with the PNG signature */
@@ -84,4 +99,13 @@ struct SOURCEFORMATS_API PNG
      * @param bDecode Decode the pixels; without it only the header and the chunks before the image data are read
      */
     static bool Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage, FString& OutError);
+
+    /**
+     * @brief Write a PNG: 8 or 16 bits a sample, of grey, grey and alpha, RGB or RGBA by the image's channels
+     * @param OutBytes Receives the file, replacing what it held
+     */
+    static bool Write(const FImageView& Image, TArray64<uint8>& OutBytes, FString& OutError, const FPNGWriteOptions& Options = FPNGWriteOptions());
+
+    /** @brief Write a PNG to a file, creating the directories its path names */
+    static bool WriteFile(const FString& Filename, const FImageView& Image, FString& OutError, const FPNGWriteOptions& Options = FPNGWriteOptions());
 };

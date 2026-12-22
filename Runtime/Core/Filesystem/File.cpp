@@ -26,7 +26,7 @@ struct FPathParts
 
 // The bytes from the file's position to its end, or -1 for more than File::MaxReadSize
 // A read takes what an int32 counts at most, so a larger file is read this much at a time
-static constexpr int64 ReadBlockSize = int64(1) << 30;
+static constexpr int64 FileBlockSize = int64(1) << 30;
 
 static int32 GetRemainingBytes(IPlatformFile* InFile)
 {
@@ -273,7 +273,7 @@ bool File::ReadFile(IPlatformFile* InFile, TArray64<uint8>& OutData)
     OutData.ResizeUninitialized(NumBytes);
     for (int64 Offset = 0; Offset < NumBytes;)
     {
-        const uint32 Count = static_cast<uint32>(Math::Min(NumBytes - Offset, ReadBlockSize));
+        const uint32 Count = static_cast<uint32>(Math::Min(NumBytes - Offset, FileBlockSize));
         if (InFile->Read(OutData.Data() + Offset, Count) != static_cast<int32>(Count))
         {
             OutData.Clear(true);
@@ -355,6 +355,34 @@ bool File::WriteTextFile(IPlatformFile* InFile, const CHAR_T* Text, int32 Length
 #endif
 
     return InFile->Write(reinterpret_cast<const uint8*>(Bytes), static_cast<uint32>(NumBytes)) == NumBytes;
+}
+
+bool File::WriteFile(const FString& Filename, const uint8* Data, int64 Size)
+{
+    const FString Directory = GetDirectoryOf(Filename);
+    if (!Directory.IsEmpty() && !CreateDirectoryTree(Directory))
+    {
+        return false;
+    }
+
+    TFileRef<IPlatformFile> Output = FPlatformFile::OpenForWrite(Filename);
+    if (!Output)
+    {
+        return false;
+    }
+
+    for (int64 Offset = 0; Offset < Size;)
+    {
+        const uint32 Count = static_cast<uint32>(Math::Min(Size - Offset, FileBlockSize));
+        if (Output->Write(Data + Offset, Count) != static_cast<int32>(Count))
+        {
+            return false;
+        }
+
+        Offset += Count;
+    }
+
+    return true;
 }
 
 FString File::GetDirectoryOf(const FString& Filepath)

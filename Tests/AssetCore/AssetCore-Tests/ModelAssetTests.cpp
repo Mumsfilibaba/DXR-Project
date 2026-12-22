@@ -5,12 +5,12 @@
 #include <AssetCore/AssetMetadata.h>
 #include <AssetCore/TextureAssetFactory.h>
 #include <Core/Filesystem/File.h>
-#include <Core/Image/PngWriter.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 #include <AssetCore/MaterialAsset.h>
 #include <AssetCore/MeshAsset.h>
 #include <AssetCore/ModelAssetFactory.h>
+#include <SourceFormats/PNG.h>
 
 #include "TestCommon/TestMacros.h"
 
@@ -53,8 +53,8 @@ static bool WritePng(const FString& Filename, uint8 Shade = 128, bool bHalfClear
 
     File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
 
-    FPngWriter Writer;
-    return Writer.WriteToFile(Filename, FImageView(Pixels.Data(), 8, 8));
+    FString Error;
+    return PNG::WriteFile(Filename, FImageView(Pixels.Data(), 8, 8), Error);
 }
 
 // A Radiance header of non-square pixels and no pixels after it, which warns as it's measured and then can't be decoded

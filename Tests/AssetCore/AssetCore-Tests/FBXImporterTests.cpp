@@ -4,12 +4,12 @@
 #include <AssetCore/ModelImporters/FBXImporter.h>
 #include <AssetCore/TextureAsset.h>
 #include <AssetCore/TextureAssetFactory.h>
-#include <Core/Image/PngWriter.h>
 #include <Core/Json/Json.h>
 #include <Core/Math/Math.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Platform/PlatformFile.h>
+#include <SourceFormats/PNG.h>
 
 #include "TestCommon/TestMacros.h"
 
@@ -393,8 +393,7 @@ bool FBXImporter_Test()
         TArray<uint8> Pixels;
         Pixels.Resize(4 * 4 * 4);
         Memory::Memset(Pixels.Data(), 0x7F, Pixels.Size());
-        FPngWriter Writer;
-        TEST_EXPECT(Writer.WriteToFile(Root + TEXT("/blender_pbr.fbm/TexturedBase.png"), FImageView(Pixels.Data(), 4, 4)));
+        TEST_EXPECT(PNG::WriteFile(Root + TEXT("/blender_pbr.fbm/TexturedBase.png"), FImageView(Pixels.Data(), 4, 4), Error));
 
         FImportScene Beside;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/blender_pbr.fbx")), EMeshImportFlags::Default, Beside, Error));
@@ -412,10 +411,10 @@ bool FBXImporter_Test()
         TArray<uint8> Pixels;
         Pixels.Resize(4 * 4 * 4);
         Memory::Memset(Pixels.Data(), 0x40, Pixels.Size());
-        FPngWriter Writer;
-        TEST_EXPECT(Writer.WriteToFile(Root + TEXT("/maps/deep/STONE.png"), FImageView(Pixels.Data(), 4, 4)));
-        TEST_EXPECT(Writer.WriteToFile(Root + TEXT("/elsewhere/placed.png"), FImageView(Pixels.Data(), 4, 4)));
-        TEST_EXPECT(Writer.WriteToFile(Root + TEXT("/other/farther/away/Stone.png"), FImageView(Pixels.Data(), 4, 4)));
+        FString Error;
+        TEST_EXPECT(PNG::WriteFile(Root + TEXT("/maps/deep/STONE.png"), FImageView(Pixels.Data(), 4, 4), Error));
+        TEST_EXPECT(PNG::WriteFile(Root + TEXT("/elsewhere/placed.png"), FImageView(Pixels.Data(), 4, 4), Error));
+        TEST_EXPECT(PNG::WriteFile(Root + TEXT("/other/farther/away/Stone.png"), FImageView(Pixels.Data(), 4, 4), Error));
         {
             TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Root + TEXT("/moved.fbx"));
             TEST_EXPECT(Handle && File::WriteTextFile(Handle.Get(), FString(TEXT("; FBX 7.4.0 project file\nObjects:  {\n\tGeometry: 10, \"Geometry::Tri\", \"Mesh\" {\n")
@@ -428,7 +427,6 @@ bool FBXImporter_Test()
         }
 
         FImportScene Scene;
-        FString      Error;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/moved.fbx")), EMeshImportFlags::Default, Scene, Error) && Scene.Textures.Size() == 3);
         const FImportMaterial* Stone = FindMaterial(Scene, TEXT("Stone"));
         const FImportMaterial* Lost  = FindMaterial(Scene, TEXT("Lost"));

@@ -8,8 +8,8 @@
 #include "Core/Math/Math.h"
 #include "RHI/RHITexture.h"
 #include "Core/Misc/OutputDeviceManager.h"
-#include "Core/Image/PngWriter.h"
 #include "Core/Platform/PlatformFile.h"
+#include "SourceFormats/PNG.h"
 
 static FORCEINLINE float EdgeFunction(const FVector2& A, const FVector2& B, const FVector2& C)
 {
@@ -343,9 +343,10 @@ bool WriteSnapshotPng(const FSnapshotImage& Image, const FString& Filename)
 
     const FImageView View(reinterpret_cast<const uint8*>(Image.Pixels.Data()), Image.Width, Image.Height);
 
-    FPngWriter Writer;
-    if (!Writer.WriteToFile(Filename, View))
+    FString Error;
+    if (!PNG::WriteFile(Filename, View, Error))
     {
+        LOG_ERROR("[UISnapshot]: Failed to write '%s': %s", *Filename, *Error);
         return false;
     }
 

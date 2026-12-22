@@ -9,12 +9,12 @@
 #include "Core/Misc/ConsoleManager.h"
 #include "Core/Misc/OutputDeviceManager.h"
 #include "Core/Misc/Paths.h"
-#include "Core/Image/PngWriter.h"
 #include "RHI/RHI.h"
 #include "RHI/RHICommandList.h"
 #include "RHI/RHIFence.h"
 #include "RHI/RHITexture.h"
 #include "RHI/RHIBuffer.h"
+#include "SourceFormats/PNG.h"
 
 constexpr int32 BYTES_PER_PIXEL = 4;
 
@@ -155,12 +155,17 @@ static bool WriteTextureToPng(const FRHITextureRef& Texture, const FString& File
 
     const FImageView Image(reinterpret_cast<const uint8*>(Mapped),
         static_cast<int32>(Width), static_cast<int32>(Height),
-        EImageFormat::R8G8B8A8, static_cast<int32>(RowStride));
+        EImageFormat::R8G8B8A8, static_cast<int64>(RowStride));
 
-    FPngWriter Writer;
-    const bool bResult = Writer.WriteToFile(Filename, Image);
+    FString    Error;
+    const bool bResult = PNG::WriteFile(Filename, Image, Error);
 
     ReadbackBuffer->Unmap(0, ReadbackSize);
+    if (!bResult)
+    {
+        LOG_ERROR("[UIScreenshot]: Failed to write '%s': %s", *Filename, *Error);
+    }
+
     return bResult;
 }
 

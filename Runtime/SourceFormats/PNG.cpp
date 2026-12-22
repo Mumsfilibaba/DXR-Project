@@ -1,4 +1,5 @@
 #include "Core/Containers/StringConversion.h"
+#include "Core/Filesystem/File.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/CRC.h"
@@ -33,6 +34,9 @@ static constexpr uint64 MaxProfileSize = uint64(64) << 20;
 
 // Room past the image data's size for a stream that holds a little more, which libpng only warns of
 static constexpr uint64 ExtraDataRoom = uint64(64) << 10;
+
+// The most of the image data one IDAT chunk takes when writing; a chunk's length can't pass 2^31 - 1
+static constexpr int64 MaxWrittenChunk = int64(1) << 30;
 
 // Where each of Adam7's passes starts and how far apart its pixels are
 struct FAdam7Pass
@@ -724,4 +728,210 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
     }
 
     return !bDecode || DecodeImage(Header, Compressed, OutImage, OutError);
+}
+
+static void AppendBigEndian32(TArray64<uint8>& Bytes, uint32 Value)
+{
+    for (int32 Shift = 24; Shift >= 0; Shift -= 8)
+    {
+        Bytes.Add(static_cast<uint8>(Value >> Shift));
+    }
+}
+
+static void AppendChunk(TArray64<uint8>& Bytes, uint32 Type, const uint8* Data, int64 Size)
+{
+    AppendBigEndian32(Bytes, static_cast<uint32>(Size));
+    const int64 Start = Bytes.Size();
+    AppendBigEndian32(Bytes, Type);
+    Bytes.Append(Data, Size);
+
+    // The CRC covers the type and the data, but not the length before them
+    AppendBigEndian32(Bytes, CRC32::Generate(Bytes.Data() + Start, static_cast<uint64>(Size) + 4));
+}
+
+// A row as PNG stores it: red first, and 16-bit samples big-endian
+static void StoreRow(const FImageView& Image, int32 Y, uint8* OutRow)
+{
+    const uint8* Source   = Image.GetRow(Y);
+    const int64  RowBytes = Image.GetRowBytes();
+    if (Image.Format == EImageFormat::B8G8R8A8)
+    {
+        for (int64 Index = 0; Index < RowBytes; Index += 4)
+        {
+            OutRow[Index]     = Source[Index + 2];
+            OutRow[Index + 1] = Source[Index + 1];
+            OutRow[Index + 2] = Source[Index];
+            OutRow[Index + 3] = Source[Index + 3];
+        }
+    }
+    else if (Image.GetBytesPerChannel() == 2)
+    {
+        for (int64 Index = 0; Index < RowBytes; Index += 2)
+        {
+            uint16 Sample = 0;
+            Memory::Memcpy(&Sample, Source + Index, sizeof(Sample));
+            OutRow[Index]     = static_cast<uint8>(Sample >> 8);
+            OutRow[Index + 1] = static_cast<uint8>(Sample);
+        }
+    }
+    else
+    {
+        Memory::Memcpy(OutRow, Source, static_cast<uint64>(RowBytes));
+    }
+}
+
+// Every row after its filter byte. Each takes the one of the filters None, Sub and Up that leaves the smallest sum of bytes, which is what
+// tends to compress best
+static void FilterRows(const FImageView& Image, TArray64<uint8>& OutFiltered)
+{
+    TRACE_SCOPE(TEXT("PNG: filter"));
+    const int64 RowBytes   = Image.GetRowBytes();
+    const int64 PixelBytes = Image.GetBytesPerPixel();
+    OutFiltered.ResizeUninitialized((RowBytes + 1) * Image.Height);
+
+    TArray64<uint8> Row;
+    TArray64<uint8> Above;
+    Row.ResizeUninitialized(RowBytes);
+    Above.Reset(RowBytes, 0);
+    uint8* Output = OutFiltered.Data();
+    for (int32 Y = 0; Y < Image.Height; ++Y)
+    {
+        StoreRow(Image, Y, Row.Data());
+
+        uint64 NoneSum = 0;
+        uint64 SubSum  = 0;
+        uint64 UpSum   = 0;
+        for (int64 Index = 0; Index < RowBytes; ++Index)
+        {
+            const uint8 Left = Index >= PixelBytes ? Row[Index - PixelBytes] : uint8(0);
+            NoneSum += Row[Index];
+            SubSum  += static_cast<uint8>(Row[Index] - Left);
+            UpSum   += static_cast<uint8>(Row[Index] - Above[Index]);
+        }
+
+        const uint8 Filter = SubSum < NoneSum && SubSum <= UpSum ? uint8(1) : UpSum < NoneSum ? uint8(2) : uint8(0);
+        *Output++ = Filter;
+        for (int64 Index = 0; Index < RowBytes; ++Index)
+        {
+            const uint8 Left      = Index >= PixelBytes ? Row[Index - PixelBytes] : uint8(0);
+            const uint8 Predicted = Filter == 1 ? Left : Filter == 2 ? Above[Index] : uint8(0);
+            *Output++ = static_cast<uint8>(Row[Index] - Predicted);
+        }
+
+        ::Swap(Row, Above);
+    }
+}
+
+static bool IsProfileName(const FString& Name)
+{
+    if (Name.IsEmpty() || Name.Length() > 79)
+    {
+        return false;
+    }
+
+    for (int32 Index = 0; Index < Name.Length(); ++Index)
+    {
+        if (Name[Index] < 32 || Name[Index] > 126)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool PNG::Write(const FImageView& Image, TArray64<uint8>& OutBytes, FString& OutError, const FPNGWriteOptions& Options)
+{
+    TRACE_SCOPE(TEXT("PNG: write"));
+    OutBytes.Clear();
+    if (!Image.IsValid())
+    {
+        OutError = FString::Printf(TEXT("a %dx%d image with rows of %lld bytes isn't one that can be written"), Image.Width, Image.Height, Image.RowPitch);
+        return false;
+    }
+
+    if (Options.SRGBIntent && (*Options.SRGBIntent > 3 || !Options.ICCProfile.IsEmpty()))
+    {
+        OutError = FString(TEXT("sRGB's intent is 0 to 3, and it can't be written beside an ICC profile"));
+        return false;
+    }
+
+    if (!Options.ICCProfile.IsEmpty() && !IsProfileName(Options.ICCProfileName))
+    {
+        OutError = FString(TEXT("an ICC profile's name is 1 to 79 printable ASCII characters"));
+        return false;
+    }
+
+    static constexpr EPNGColorType ColorTypes[4] = { EPNGColorType::Grey, EPNGColorType::GreyAlpha, EPNGColorType::RGB, EPNGColorType::RGBA };
+    TArray64<uint8> Header;
+    AppendBigEndian32(Header, static_cast<uint32>(Image.Width));
+    AppendBigEndian32(Header, static_cast<uint32>(Image.Height));
+    Header.Add(static_cast<uint8>(Image.GetBytesPerChannel() * 8));
+    Header.Add(static_cast<uint8>(ColorTypes[Image.GetNumChannels() - 1]));
+
+    // Deflate, the five filters, and not interlaced
+    Header.Add(0);
+    Header.Add(0);
+    Header.Add(0);
+
+    OutBytes.Append(Signature, sizeof(Signature));
+    AppendChunk(OutBytes, ChunkIHDR, Header.Data(), Header.Size());
+    if (Options.Gamma)
+    {
+        TArray64<uint8> Gamma;
+        AppendBigEndian32(Gamma, static_cast<uint32>(*Options.Gamma * 100000.0f + 0.5f));
+        AppendChunk(OutBytes, ChunkGAMA, Gamma.Data(), Gamma.Size());
+    }
+
+    if (Options.SRGBIntent)
+    {
+        AppendChunk(OutBytes, ChunkSRGB, &*Options.SRGBIntent, 1);
+    }
+
+    if (!Options.ICCProfile.IsEmpty())
+    {
+        // Its name, a zero, the compression method 0, then the profile deflated
+        TArray64<uint8> Profile;
+        for (int32 Index = 0; Index < Options.ICCProfileName.Length(); ++Index)
+        {
+            Profile.Add(static_cast<uint8>(Options.ICCProfileName[Index]));
+        }
+
+        Profile.Add(0);
+        Profile.Add(0);
+        Deflate::CompressZlib(Options.ICCProfile.Data(), static_cast<uint64>(Options.ICCProfile.Size()), Profile);
+        AppendChunk(OutBytes, ChunkICCP, Profile.Data(), Profile.Size());
+    }
+
+    TArray64<uint8> Compressed;
+    {
+        TArray64<uint8> Filtered;
+        FilterRows(Image, Filtered);
+        Deflate::CompressZlib(Filtered.Data(), static_cast<uint64>(Filtered.Size()), Compressed);
+    }
+
+    for (int64 Offset = 0; Offset < Compressed.Size(); Offset += MaxWrittenChunk)
+    {
+        AppendChunk(OutBytes, ChunkIDAT, Compressed.Data() + Offset, Math::Min(MaxWrittenChunk, Compressed.Size() - Offset));
+    }
+
+    AppendChunk(OutBytes, ChunkIEND, nullptr, 0);
+    return true;
+}
+
+bool PNG::WriteFile(const FString& Filename, const FImageView& Image, FString& OutError, const FPNGWriteOptions& Options)
+{
+    TArray64<uint8> Bytes;
+    if (!Write(Image, Bytes, OutError, Options))
+    {
+        return false;
+    }
+
+    if (!File::WriteFile(Filename, Bytes.Data(), Bytes.Size()))
+    {
+        OutError = FString(TEXT("the file couldn't be written"));
+        return false;
+    }
+
+    return true;
 }

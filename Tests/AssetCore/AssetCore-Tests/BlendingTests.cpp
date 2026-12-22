@@ -9,10 +9,10 @@
 #include <AssetCore/ModelImporters/OBJImporter.h>
 #include <AssetCore/ModelImporters/USDImporter.h>
 #include <Core/Filesystem/File.h>
-#include <Core/Image/PngWriter.h>
 #include <Core/Json/Json.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
+#include <SourceFormats/PNG.h>
 
 #include "TestCommon/TestMacros.h"
 
@@ -76,8 +76,8 @@ static bool WriteAlphaPng(const FString& Filename, const GetAlphaType& GetAlpha)
         }
     }
 
-    FPngWriter Writer;
-    return Writer.WriteToFile(Filename, FImageView(Pixels.Data(), 8, 8));
+    FString Error;
+    return PNG::WriteFile(Filename, FImageView(Pixels.Data(), 8, 8), Error);
 }
 
 bool Blending_Test()
@@ -305,9 +305,8 @@ bool Blending_Test()
             BarelyClear.Append({ 90, 70, 50, static_cast<uint8>(Index == 0 ? 0 : 255) });
         }
 
-        FPngWriter Writer;
         FMaterialAssetData Sparse;
-        TEST_EXPECT(Writer.WriteToFile(Source + TEXT("/cutout.png"), FImageView(BarelyClear.Data(), 32, 32)));
+        TEST_EXPECT(PNG::WriteFile(Source + TEXT("/cutout.png"), FImageView(BarelyClear.Data(), 32, 32), Error));
         TEST_EXPECT(Importer.ImportFile(Source + TEXT("/foliage.fbx"), TEXT("/Project/Barely")).Error == EAssetImportError::None);
         TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/Barely/Materials/Leaf.dxrmaterial"), Sparse, Error));
         TEST_EXPECT((Sparse.Info.MaterialFlags & (EMaterialFlags::EnableAlpha | EMaterialFlags::Translucent | EMaterialFlags::DoubleSided)) == EMaterialFlags::None);

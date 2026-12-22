@@ -79,6 +79,12 @@ public:
         return WriteTextFile(InFile, Text.Data(), Text.Length());
     }
 
+    /**
+     * @brief Write a file of any size whole, creating the directories its path names; a file that was there is replaced
+     * @return Returns false if a directory or the file couldn't be created, or not every byte could be written
+     */
+    static bool WriteFile(const FString& Filename, const uint8* Data, int64 Size);
+
     /** @return Returns the directory containing the file, or an empty string when the path has no directory component */
     static FString GetDirectoryOf(const FString& Filepath);
 

@@ -1,8 +1,12 @@
 #include "SourceFormatsTests.h"
 
+#include <Core/Filesystem/File.h>
+#include <Core/Math/IntVector2.h>
 #include <Core/Math/Math.h>
 #include <Core/Memory/Memory.h>
 #include <Core/Misc/CRC.h>
+#include <Core/Platform/PlatformFile.h>
+#include <Core/Templates/Utility/Swap.h>
 #include <SourceFormats/Compression.h>
 #include <SourceFormats/PNG.h>
 
@@ -150,6 +154,93 @@ static TArray<uint8> MakeInterlacedRows(const TArray<uint8>& Pixels, int32 Width
     return Rows;
 }
 
+// An image of any format with a bit of everything a filter and a match search meet: flat rows, a gradient, noise and a repeated tile
+static TArray<uint8> MakeWritePixels(EImageFormat Format, int32 Width, int32 Height, int64 RowPitch)
+{
+    const FImageView Layout(nullptr, Width, Height, Format);
+    const int32      SampleBytes = Layout.GetBytesPerChannel();
+    TArray<uint8>    Pixels;
+    Pixels.Reset(static_cast<int32>(RowPitch * Height), uint8(0xCD));
+    uint32 Noise = 12345;
+    for (int32 Y = 0; Y < Height; ++Y)
+    {
+        for (int32 Sample = 0; Sample < Width * Layout.GetNumChannels(); ++Sample)
+        {
+            Noise = Noise * 1664525u + 1013904223u;
+            uint32 Value = 0x4321u;
+            switch ((Y / 4) % 4)
+            {
+                case 1: Value = static_cast<uint32>(Sample * 257 + Y * 771); break;
+                case 2: Value = Noise >> 16; break;
+                case 3: Value = static_cast<uint32>(((Sample % 24) * 1103 + (Y % 4) * 7919) & 0xFFFF); break;
+            }
+
+            const uint16 Deep  = static_cast<uint16>(Value);
+            uint8* const Bytes = &Pixels[static_cast<int32>(Y * RowPitch + int64(Sample) * SampleBytes)];
+            if (SampleBytes == 2)
+            {
+                Memory::Memcpy(Bytes, &Deep, sizeof(Deep));
+            }
+            else
+            {
+                *Bytes = static_cast<uint8>(Value >> 8);
+            }
+        }
+    }
+
+    return Pixels;
+}
+
+// Whether what was read back is what was written, as RGBA with the channels the format has
+static bool IsWritten(const FImageView& Image, const FPNGImage& Read)
+{
+    static constexpr EPNGColorType ColorTypes[4] = { EPNGColorType::Grey, EPNGColorType::GreyAlpha, EPNGColorType::RGB, EPNGColorType::RGBA };
+    const int32 NumChannels = Image.GetNumChannels();
+    const bool  bDeep       = Image.GetBytesPerChannel() == 2;
+    const int64 NumSamples  = int64(Image.Width) * Image.Height * 4;
+    if (Read.Width != Image.Width || Read.Height != Image.Height || Read.NumChannels != NumChannels || Read.ColorType != ColorTypes[NumChannels - 1] ||
+        Read.BitDepth != (bDeep ? 16 : 8) || Read.bInterlaced || Read.Pixels.Size() != (bDeep ? 0 : NumSamples) || Read.Samples.Size() != (bDeep ? NumSamples : 0))
+    {
+        return false;
+    }
+
+    for (int32 Y = 0; Y < Image.Height; ++Y)
+    {
+        for (int32 X = 0; X < Image.Width; ++X)
+        {
+            uint32 Stored[4] = { 0, 0, 0, bDeep ? 0xFFFFu : 0xFFu };
+            for (int32 Channel = 0; Channel < NumChannels; ++Channel)
+            {
+                const uint8* Bytes = Image.GetRow(Y) + (int64(X) * NumChannels + Channel) * Image.GetBytesPerChannel();
+                uint16       Deep  = 0;
+                Memory::Memcpy(&Deep, Bytes, bDeep ? 2 : 1);
+                Stored[Channel] = Deep;
+            }
+
+            const bool   bBlueFirst = Image.Format == EImageFormat::B8G8R8A8;
+            const uint32 Red        = Stored[bBlueFirst ? 2 : 0];
+            const uint32 Expected[4] =
+            {
+                Red,
+                NumChannels < 3 ? Red : Stored[1],
+                NumChannels < 3 ? Red : Stored[bBlueFirst ? 0 : 2],
+                NumChannels == 2 ? Stored[1] : Stored[3],
+            };
+
+            for (int32 Channel = 0; Channel < 4; ++Channel)
+            {
+                const int64 Index = (int64(Y) * Image.Width + X) * 4 + Channel;
+                if ((bDeep ? uint32(Read.Samples[Index]) : uint32(Read.Pixels[Index])) != Expected[Channel])
+                {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
 bool PNG_Test()
 {
     TEST_BEGIN();
@@ -293,6 +384,142 @@ bool PNG_Test()
         TEST_EXPECT(Image.Chromaticities.HasValue() && Image.Chromaticities.GetValue().RedX == 0.64f && Image.Chromaticities.GetValue().BlueY == 0.06f);
         TEST_EXPECT(Image.SRGBIntent.HasValue() && Image.SRGBIntent.GetValue() == 1 && Image.bAnimated);
         TEST_EXPECT(Image.ICCProfileName == TEXT("Scanner") && Image.ICCProfile == TArray<uint8>({ 1, 2, 3, 4, 5 }) && Image.Exif.Size() == 4);
+    }
+
+    TEST_SECTION(TEXT("Written and read back exactly: every format, from a single pixel up, with packed rows and padded ones"));
+    {
+        for (const EImageFormat Format : { EImageFormat::R8, EImageFormat::R8G8, EImageFormat::R8G8B8, EImageFormat::R8G8B8A8, EImageFormat::B8G8R8A8,
+                                           EImageFormat::R16, EImageFormat::R16G16, EImageFormat::R16G16B16, EImageFormat::R16G16B16A16 })
+        {
+            for (const FIntVector2& Size : { FIntVector2(1, 1), FIntVector2(1, 9), FIntVector2(13, 1), FIntVector2(37, 21), FIntVector2(300, 130) })
+            {
+                for (const int64 Padding : { 0, 12 })
+                {
+                    const int64         RowPitch = FImageView(nullptr, Size.X, Size.Y, Format).GetRowBytes() + Padding;
+                    const TArray<uint8> Pixels   = MakeWritePixels(Format, Size.X, Size.Y, RowPitch);
+                    const FImageView    Image(Pixels.Data(), Size.X, Size.Y, Format, Padding > 0 ? RowPitch : 0);
+                    TArray64<uint8>     Bytes;
+                    FPNGImage           Read;
+                    FString             Error;
+                    TEST_EXPECT(PNG::Write(Image, Bytes, Error) && PNG::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, Read, Error) && IsWritten(Image, Read));
+                    TEST_EXPECT(!Read.Gamma.HasValue() && !Read.SRGBIntent.HasValue() && Read.ICCProfile.IsEmpty());
+                }
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("Written colour chunks read back, each only when asked for, and what a PNG can't say is refused"));
+    {
+        const uint8     Pixels[4] = { 10, 20, 30, 40 };
+        const FImageView Image(Pixels, 1, 1);
+        TArray64<uint8> Bytes;
+        FPNGImage       Read;
+        FString         Error;
+
+        FPNGWriteOptions Curve;
+        Curve.Gamma      = 0.45455f;
+        Curve.SRGBIntent = uint8(1);
+        TEST_EXPECT(PNG::Write(Image, Bytes, Error, Curve) && PNG::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, Read, Error));
+        TEST_EXPECT(Read.Gamma.HasValue() && Math::Abs(Read.Gamma.GetValue() - 0.45455f) < 1.0e-6f && Read.SRGBIntent.HasValue() && Read.SRGBIntent.GetValue() == 1);
+
+        FPNGWriteOptions Profile;
+        Profile.ICCProfileName = TEXT("Scanner of ours");
+        for (int32 Index = 0; Index < 3000; ++Index)
+        {
+            Profile.ICCProfile.Add(static_cast<uint8>((Index * Index) >> 5));
+        }
+
+        TEST_EXPECT(PNG::Write(Image, Bytes, Error, Profile) && PNG::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, Read, Error));
+        TEST_EXPECT(Read.ICCProfileName == Profile.ICCProfileName && Read.ICCProfile == Profile.ICCProfile && !Read.Gamma.HasValue() && !Read.SRGBIntent.HasValue());
+
+        FPNGWriteOptions Both = Profile;
+        Both.SRGBIntent = uint8(0);
+        FPNGWriteOptions Intent;
+        Intent.SRGBIntent = uint8(4);
+        TEST_EXPECT(!PNG::Write(Image, Bytes, Error, Both) && Error.Contains(TEXT("beside an ICC profile")) && Bytes.IsEmpty());
+        TEST_EXPECT(!PNG::Write(Image, Bytes, Error, Intent) && Error.Contains(TEXT("0 to 3")));
+
+        FString Longest;
+        for (int32 Index = 0; Index < 79; ++Index)
+        {
+            Longest.Append('n');
+        }
+
+        for (const FString& Name : { FString(), FString(TEXT("two\nlines")), Longest + TEXT("n") })
+        {
+            FPNGWriteOptions Named = Profile;
+            Named.ICCProfileName = Name;
+            TEST_EXPECT(!PNG::Write(Image, Bytes, Error, Named) && Error.Contains(TEXT("79 printable")));
+        }
+
+        Profile.ICCProfileName = Longest;
+        TEST_EXPECT(PNG::Write(Image, Bytes, Error, Profile) && PNG::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, Read, Error) && Read.ICCProfileName == Longest);
+
+        TEST_EXPECT(!PNG::Write(FImageView(nullptr, 4, 4), Bytes, Error) && !PNG::Write(FImageView(Pixels, 0, 1), Bytes, Error));
+        TEST_EXPECT(!PNG::Write(FImageView(Pixels, 4, 1, EImageFormat::R8G8B8A8, 15), Bytes, Error) && Error.Contains(TEXT("rows of 15 bytes")));
+    }
+
+    TEST_SECTION(TEXT("A row takes no filter unless one is smaller, and Sub rather than Up where they're the same"));
+    {
+        // The first row is its own difference from nothing above it, and the second is 3 off from the left once and from above once
+        const uint8     Pixels[4] = { 0, 3, 3, 3 };
+        TArray64<uint8> Bytes;
+        TArray64<uint8> Rows;
+        FString         Error;
+        Rows.Resize(6);
+        TEST_EXPECT(PNG::Write(FImageView(Pixels, 2, 2, EImageFormat::R8), Bytes, Error) && Bytes.Size() > 57);
+
+        // The only IDAT follows the signature and IHDR, and the CRC of it and IEND come after
+        TEST_EXPECT(Inflate::DecompressZlib(Bytes.Data() + 41, static_cast<uint64>(Bytes.Size() - 57), Rows.Data(), 6));
+        TEST_EXPECT(Rows == TArray64<uint8>({ 0, 0, 3, 1, 3, 0 }));
+    }
+
+    TEST_SECTION(TEXT("Blue first is swapped from the first row on"));
+    {
+        const uint8     Pixels[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+        TArray64<uint8> Bytes;
+        FPNGImage       Read;
+        FString         Error;
+        TEST_EXPECT(PNG::Write(FImageView(Pixels, 1, 2, EImageFormat::B8G8R8A8), Bytes, Error) && PNG::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, Read, Error));
+        TEST_EXPECT(Read.Pixels == TArray64<uint8>({ 3, 2, 1, 4, 7, 6, 5, 8 }));
+    }
+
+    TEST_SECTION(TEXT("The bytes written are the ones FPngWriter wrote, so what was saved before compares equal"));
+    {
+        const TArray<uint8> Pixels = MakeWritePixels(EImageFormat::R8G8B8A8, 300, 130, 1200);
+        TArray64<uint8>     Bytes;
+        TArray64<uint8>     Swapped;
+        FString             Error;
+        TEST_EXPECT(PNG::Write(FImageView(Pixels.Data(), 300, 130), Bytes, Error) && Bytes.Size() == 41895);
+        TEST_EXPECT(CRC32::Generate(Bytes.Data(), static_cast<uint64>(Bytes.Size())) == 0x969EF129u);
+
+        // The same image stored blue first is the same file
+        TArray<uint8> BlueFirst = Pixels;
+        for (int32 Index = 0; Index < BlueFirst.Size(); Index += 4)
+        {
+            ::Swap(BlueFirst[Index], BlueFirst[Index + 2]);
+        }
+
+        TEST_EXPECT(PNG::Write(FImageView(BlueFirst.Data(), 300, 130, EImageFormat::B8G8R8A8), Swapped, Error) && Swapped == Bytes);
+    }
+
+    TEST_SECTION(TEXT("WriteFile writes the same bytes to a file in directories it makes, and says when it can't"));
+    {
+        const FString    Folder(TEXT("PNGTests.Written"));
+        const FString    Filename  = Folder + TEXT("/a/image.png");
+        const uint8      Pixels[4] = { 1, 2, 3, 4 };
+        const FImageView Image(Pixels, 1, 1);
+        TArray64<uint8>  Bytes;
+        TArray64<uint8>  Read;
+        FString          Error;
+        TEST_EXPECT(PNG::Write(Image, Bytes, Error) && PNG::WriteFile(Filename, Image, Error));
+        {
+            TFileRef<IPlatformFile> Written = FPlatformFile::OpenForRead(Filename);
+            TEST_EXPECT(Written && File::ReadFile(Written.Get(), Read) && Read == Bytes);
+        }
+
+        TEST_EXPECT(!PNG::WriteFile(Folder + TEXT("/a"), Image, Error) && Error.Contains(TEXT("couldn't be written")));
+        TEST_EXPECT(File::DeleteDirectoryTree(Folder));
     }
 
     TEST_SECTION(TEXT("Refused by name: a chunk failing its CRC, an unknown critical chunk, CgBI, a filter PNG doesn't have, image data split by another chunk or missing, and too little of it; an unknown ancillary chunk is passed over"));

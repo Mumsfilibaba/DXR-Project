@@ -233,6 +233,69 @@ bool Compression_Test()
         TEST_EXPECT(Inflate::Adler32(nullptr, 0) == 1);
     }
 
+    TEST_SECTION(TEXT("What's compressed inflates back: nothing, too few bytes for a match, runs longer than one, repeats at the window's edge and past it, and noise"));
+    {
+        const auto RoundTrips = [](const TArray<uint8>& Bytes, int64& OutSize)
+        {
+            TArray64<uint8> Stream = { 1, 2, 3 };
+            Deflate::CompressZlib(Bytes.Data(), static_cast<uint64>(Bytes.Size()), Stream);
+            OutSize = Stream.Size() - 3;
+            TArray<uint8> Inflated;
+            Inflated.Resize(Bytes.Size() + 1);
+            uint64 Written = 0;
+            return Stream[0] == 1 && Stream[2] == 3 && Inflate::DecompressZlib(Stream.Data() + 3, static_cast<uint64>(OutSize), Inflated.Data(), static_cast<uint64>(Inflated.Size()), &Written) &&
+                Written == static_cast<uint64>(Bytes.Size()) && Memory::Memcmp(Inflated.Data(), Bytes.Data(), Written) == 0;
+        };
+
+        int64 Size = 0;
+        for (int32 Count = 0; Count < 6; ++Count)
+        {
+            TArray<uint8> Few;
+            Few.Reset(Count, uint8(200));
+            TEST_EXPECT(RoundTrips(Few, Size));
+        }
+
+        // The lengths around the longest match, each as one literal and matches of the byte before
+        for (const int32 Count : { 4, 11, 131, 257, 258, 259, 260, 262, 517, 100000 })
+        {
+            TArray<uint8> Run;
+            Run.Reset(Count, uint8(7));
+            TEST_EXPECT(RoundTrips(Run, Size) && Size < 20 + Count / 100);
+        }
+
+        // Noise, then its first bytes again at every distance about the window's: found up to 32 KiB back and not past it
+        TArray<uint8> Noise;
+        uint32        Seed = 99;
+        for (int32 Index = 0; Index < 40000; ++Index)
+        {
+            Seed = Seed * 1664525u + 1013904223u;
+            Noise.Add(static_cast<uint8>(Seed >> 24));
+        }
+
+        int64 Sizes[3] = {};
+        for (int32 Index = 0; Index < 3; ++Index)
+        {
+            const int32   Distance = 32767 + Index;
+            TArray<uint8> Repeated(Noise.Data(), Distance);
+            Repeated.Append(Noise.Data(), 200);
+            TEST_EXPECT(RoundTrips(Repeated, Sizes[Index]));
+        }
+
+        TEST_EXPECT(RoundTrips(Noise, Size));
+        TEST_EXPECT(Math::Abs(Sizes[1] - Sizes[0]) < 10 && Sizes[2] > Sizes[1] + 150);
+
+        // Text repeated far past the window
+        TArray<uint8> Sentences;
+        for (int32 Index = 0; Index < 200; ++Index)
+        {
+            Sentences.Append(Noise.Data() + Index, 1);
+            Sentences.Append(ZlibStored, static_cast<int32>(sizeof(ZlibStored)));
+            Sentences.Append(Noise.Data(), 900);
+        }
+
+        TEST_EXPECT(RoundTrips(Sentences, Size) && Size < Sentences.Size() / 20);
+    }
+
     TEST_SECTION(TEXT("LZ4 blocks, assembled from the block format's specification, decode"));
     {
         uint8  Output[512] = {};

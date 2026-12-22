@@ -3,7 +3,6 @@
 #include <Core/Filesystem/File.h>
 #include <Core/Containers/String.h>
 #include <Core/Image/ImageView.h>
-#include <Core/Image/PngWriter.h>
 #include <Core/Json/Json.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
@@ -201,17 +200,29 @@ bool File_Test()
         TEST_EXPECT(FPlatformFile::DeleteFile(*Filename));
     }
 
-    TEST_SECTION(TEXT("FPngWriter writes a file that has no directory in its name"));
+    TEST_SECTION(TEXT("WriteFile writes a file without a directory in its name, creates the ones a name has, replaces a longer file, and fails where a directory is"));
     {
-        const FString Filename(TEXT("FileTests.NoDirectory.png"));
-        const uint8   Pixel[FImageView::BytesPerPixel] = { 255, 0, 0, 255 };
+        const auto ReadBack = [&](const FString& Name)
+        {
+            TArray<uint8> Bytes;
+            TFileRef<IPlatformFile> Written = FPlatformFile::OpenForRead(Name);
+            TEST_EXPECT(Written && File::ReadFile(Written.Get(), Bytes));
+            return Bytes;
+        };
 
-        FPngWriter Writer;
-        TEST_EXPECT(Writer.WriteToFile(Filename, FImageView(Pixel, 1, 1)));
-        TEST_EXPECT(!FPlatformFile::IsDirectory(*Filename));
-        TEST_EXPECT(FPlatformFile::IsFile(*Filename));
-
+        const FString Filename(TEXT("FileTests.NoDirectory.bin"));
+        const FString Folder(TEXT("FileTests.WriteFile"));
+        const FString Nested = Folder + TEXT("/a/b/file.bin");
+        const uint8   Bytes[5] = { 1, 0, 2, 13, 10 };
+        TEST_EXPECT(File::WriteFile(Filename, Bytes, 5) && ReadBack(Filename) == TArray<uint8>({ 1, 0, 2, 13, 10 }));
+        TEST_EXPECT(File::WriteFile(Filename, Bytes + 1, 2) && ReadBack(Filename) == TArray<uint8>({ 0, 2 }));
+        TEST_EXPECT(File::WriteFile(Filename, nullptr, 0) && ReadBack(Filename).IsEmpty());
         TEST_EXPECT(FPlatformFile::DeleteFile(*Filename));
+
+        TEST_EXPECT(File::WriteFile(Nested, Bytes, 5) && ReadBack(Nested).Size() == 5);
+        TEST_EXPECT(!File::WriteFile(Folder + TEXT("/a/b"), Bytes, 5));
+        TEST_EXPECT(!File::WriteFile(Nested + TEXT("/below.bin"), Bytes, 5));
+        TEST_EXPECT(File::DeleteDirectoryTree(Folder));
     }
 
     TEST_SECTION(TEXT("A short or failed read fails and leaves the output empty"));

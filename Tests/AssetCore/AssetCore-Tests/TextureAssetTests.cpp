@@ -5,7 +5,6 @@
 #include <AssetCore/AssetMetadata.h>
 #include <AssetCore/TextureAssetFactory.h>
 #include <Core/Filesystem/File.h>
-#include <Core/Image/PngWriter.h>
 #include <Core/Math/Float.h>
 #include <Core/Math/Math.h>
 #include <Core/Memory/Memory.h>
@@ -18,6 +17,7 @@
 #include <Core/Threading/ScopedLock.h>
 #include <SourceFormats/GIF.h>
 #include <SourceFormats/JPEG.h>
+#include <SourceFormats/PNG.h>
 #include <SourceFormats/PSD.h>
 
 #include "TestCommon/TestMacros.h"
@@ -194,8 +194,8 @@ static bool HasBytes(const FTextureMip& Mip, const TArray<uint8>& Source, int32 
 
 static bool WritePng(const FString& Filename, int32 Width, int32 Height, const TArray<uint8>& Pixels)
 {
-    FPngWriter Writer;
-    return Writer.WriteToFile(Filename, FImageView(Pixels.Data(), Width, Height));
+    FString Error;
+    return PNG::WriteFile(Filename, FImageView(Pixels.Data(), Width, Height), Error);
 }
 
 static bool WriteGreyTga(const FString& Filename, int32 Width, int32 Height, const TArray<uint8>& Values)
@@ -1661,9 +1661,10 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         TArray<uint8> Pixels;
         Pixels.Resize(4 * 4 * 4);
         Memory::Memset(Pixels.Data(), 0x80, Pixels.Size());
-        FPngWriter    Writer;
-        TArray<uint8> PNG;
-        TEST_EXPECT(Writer.Encode(FImageView(Pixels.Data(), 4, 4), PNG));
+        TArray64<uint8> Written;
+        FString         Error;
+        TEST_EXPECT(PNG::Write(FImageView(Pixels.Data(), 4, 4), Written, Error));
+        const TArray<uint8> Plain(Written.Data(), static_cast<int32>(Written.Size()));
         const uint32  AdobePrimaries[8] = { 31270, 32900, 64000, 33000, 21000, 71000, 15000, 6000 };
         TArray<uint8> Chromaticities;
         for (uint32 Value : AdobePrimaries)
@@ -1675,9 +1676,9 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         }
 
         const TArray<uint8> LinearGamma = { 0, 1, 0x86, 0xA0 };
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Primaries.png"), InsertPNGChunk(PNG, "cHRM", Chromaticities)));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Intent.png"), InsertPNGChunk(InsertPNGChunk(PNG, "gAMA", LinearGamma), "sRGB", { 0 })));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Mirrored.png"), InsertPNGChunk(PNG, "eXIf", MakeExifOrientation(2))));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Primaries.png"), InsertPNGChunk(Plain, "cHRM", Chromaticities)));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Intent.png"), InsertPNGChunk(InsertPNGChunk(Plain, "gAMA", LinearGamma), "sRGB", { 0 })));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Mirrored.png"), InsertPNGChunk(Plain, "eXIf", MakeExifOrientation(2))));
         Warnings = BuildWarnings(Factory, Sources + TEXT("/Primaries.png"), Color);
         TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("Primaries.png"), TEXT("cHRM")));
         TEST_EXPECT(BuildWarnings(Factory, Sources + TEXT("/Intent.png"), Color).IsEmpty());

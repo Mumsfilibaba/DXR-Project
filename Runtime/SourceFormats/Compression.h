@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/Core.h"
+#include "Core/Containers/Array.h"
 #include "Core/Containers/String.h"
 
 struct SOURCEFORMATS_API Inflate
@@ -18,6 +19,15 @@ struct SOURCEFORMATS_API Inflate
 
     /** @return Returns the Adler-32 checksum of the bytes, as a zlib stream ends with it */
     NODISCARD static uint32 Adler32(const uint8* Bytes, uint64 Size);
+};
+
+struct SOURCEFORMATS_API Deflate
+{
+    /**
+     * @brief Compress bytes into a zlib stream (RFC 1950) appended to Output: one DEFLATE block (RFC 1951) of matches from the last 32 KiB and
+     * the fixed codes, quick to make rather than the smallest
+     */
+    static void CompressZlib(const uint8* Input, uint64 InputSize, TArray64<uint8>& Output);
 };
 
 struct SOURCEFORMATS_API LZ4

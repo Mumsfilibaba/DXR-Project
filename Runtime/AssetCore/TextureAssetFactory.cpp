@@ -2,7 +2,6 @@
 #include "Core/Containers/ArrayView.h"
 #include "Core/Containers/StringConversion.h"
 #include "Core/Filesystem/File.h"
-#include "Core/Image/PngWriter.h"
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
@@ -1800,8 +1799,15 @@ static bool EncodeThumbnail(const FImageLevel& Level, ETextureUsage Usage, TArra
         Destination[3] = (Usage == ETextureUsage::Color) ? Source[3] : 255;
     }
 
-    FPngWriter Writer;
-    return Writer.Encode(FImageView(Pixels.Data(), Level.Width, Level.Height), OutPng);
+    TArray64<uint8> Bytes;
+    FString         Error;
+    if (!PNG::Write(FImageView(Pixels.Data(), Level.Width, Level.Height), Bytes, Error))
+    {
+        return false;
+    }
+
+    OutPng.Reset(Bytes.Data(), static_cast<int32>(Bytes.Size()));
+    return true;
 }
 
 static bool HasMipSizes(const TArray<FTextureMip>& Mips, const TArray<FTextureMip>& SourceMips, ETextureFormat Format)

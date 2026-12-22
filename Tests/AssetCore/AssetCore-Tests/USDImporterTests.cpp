@@ -11,10 +11,10 @@
 #include <AssetCore/ModelImporters/USDImporter.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Json/Json.h>
-#include <Core/Image/PngWriter.h>
 #include <Core/Math/Math.h>
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
+#include <SourceFormats/PNG.h>
 
 #include "TestCommon/TestMacros.h"
 
@@ -37,8 +37,8 @@ static bool WritePng(const FString& Filename)
 
     File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
 
-    FPngWriter Writer;
-    return Writer.WriteToFile(Filename, FImageView(Pixels.Data(), 4, 4));
+    FString Error;
+    return PNG::WriteFile(Filename, FImageView(Pixels.Data(), 4, 4), Error);
 }
 
 static bool IsNear(float Value, float Expected)
