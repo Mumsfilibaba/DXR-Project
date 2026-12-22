@@ -1,6 +1,8 @@
 #include "Core/Containers/StringConversion.h"
+#include "Core/Filesystem/File.h"
 #include "Core/Math/Math.h"
 #include "Core/Misc/FrameProfiler.h"
+#include "Core/Templates/Utility/NonCopyable.h"
 #include "SourceFormats/FileBlockReader.h"
 #include "SourceFormats/OBJ.h"
 
@@ -21,6 +23,29 @@ static const ANSICHAR* const IgnoredStatements[] =
 {
     "mg", "usemap", "maplib", "lod", "shadow_obj", "trace_obj", "ctech", "stech", "bevel", "c_interp", "d_interp",
 };
+
+// The options a map statement's file comes after, so a file whose name starts with one reads as it
+static const ANSICHAR* const MapOptions[] =
+{
+    "-blendu", "-blendv", "-cc", "-clamp", "-bm", "-boost", "-mm", "-o", "-s", "-t", "-texres", "-imfchan", "-type", "-colorspace",
+};
+
+// A map's statement as Wavefront and the readers that mind the case spell it
+struct FMapKeyword
+{
+    const CHAR_T*   Statement;
+    const ANSICHAR* Keyword;
+};
+
+static constexpr FMapKeyword MapKeywords[] =
+{
+    { TEXT("map_ka"), "map_Ka" }, { TEXT("map_kd"), "map_Kd" }, { TEXT("map_ks"), "map_Ks" }, { TEXT("map_ke"), "map_Ke" }, { TEXT("map_ns"), "map_Ns" },
+    { TEXT("map_pr"), "map_Pr" }, { TEXT("map_pm"), "map_Pm" }, { TEXT("map_ps"), "map_Ps" }, { TEXT("map_pc"), "map_Pc" }, { TEXT("map_pcr"), "map_Pcr" },
+    { TEXT("bump"), "map_Bump" }, { TEXT("refl"), "map_refl" }, { TEXT("disp"), "disp" }, { TEXT("decal"), "decal" }, { TEXT("norm"), "norm" },
+};
+
+// How much text WriteFile gathers before it writes it
+static constexpr int64 WrittenBlockSize = 1024 * 1024;
 
 // CIE XYZ to linear sRGB, D65, for a colour MTL gives as Kd xyz
 static constexpr double XYZToRGB[3][3] =
@@ -1100,4 +1125,637 @@ void OBJ::SplitLibraries(const FString& Statement, TArray<FString>& OutFiles)
     {
         OutFiles.Add(::Move(Current));
     }
+}
+
+// Whether the text after a keyword reads back as it is: on one line, with nothing a reader trims, joins or takes for a comment
+static bool ReadsBack(const FString& Text)
+{
+    std::string Line = "o ";
+    const auto  Converted = StringCast<ANSICHAR>(*Text, Text.Length());
+    Line.append(Converted.Get(), static_cast<size_t>(Converted.Length()));
+
+    FOBJLineReader  Lines(Line.data(), static_cast<int64>(Line.size()));
+    const ANSICHAR* Begin = nullptr;
+    const ANSICHAR* End   = nullptr;
+    if (!Lines.Next(Begin, End))
+    {
+        return false;
+    }
+
+    FOBJStatement Statement(Begin, End);
+    Statement.NextToken(Begin, End);
+    Statement.Rest(Begin, End);
+    return MakeString(Begin, End) == Text;
+}
+
+static bool IsToken(const FString& Text)
+{
+    return !Text.IsEmpty() && ReadsBack(Text) && !Text.Contains(' ') && !Text.Contains('\t') && !Text.Contains('\v') && !Text.Contains('\f');
+}
+
+// Statements as text, written on to a file, where there's one, whenever there's a block of them
+class FOBJTextWriter : public FNonCopyable
+{
+public:
+    FOBJTextWriter(TArray64<ANSICHAR>& InText, IPlatformFile* InFile, bool bInFloats)
+        : Text(InText)
+        , File(InFile)
+        , bFloats(bInFloats)
+        , bFailed(false)
+    {
+    }
+
+    ~FOBJTextWriter() = default;
+
+    void Append(const ANSICHAR* String)
+    {
+        Text.Append(String, static_cast<int64>(std::strlen(String)));
+    }
+
+    void Append(const FString& String)
+    {
+        const auto Converted = StringCast<ANSICHAR>(*String, String.Length());
+        Text.Append(Converted.Get(), Converted.Length());
+    }
+
+    // A space and the number in the fewest digits that read back as it
+    void AppendNumber(double Value)
+    {
+        ANSICHAR Buffer[32];
+        const std::to_chars_result Result = bFloats ? std::to_chars(Buffer, Buffer + sizeof(Buffer), static_cast<float>(Value)) : std::to_chars(Buffer, Buffer + sizeof(Buffer), Value);
+        Text.Add(' ');
+        Text.Append(Buffer, Result.ptr - Buffer);
+    }
+
+    void AppendInteger(int64 Value)
+    {
+        ANSICHAR Buffer[32];
+        const std::to_chars_result Result = std::to_chars(Buffer, Buffer + sizeof(Buffer), Value);
+        Text.Append(Buffer, Result.ptr - Buffer);
+    }
+
+    void EndLine()
+    {
+        Text.Add('\n');
+        if (File && Text.Size() >= WrittenBlockSize)
+        {
+            Flush();
+        }
+    }
+
+    bool Flush()
+    {
+        if (File && !Text.IsEmpty())
+        {
+            const uint32 Count = static_cast<uint32>(Text.Size());
+            bFailed = bFailed || File->Write(reinterpret_cast<const uint8*>(Text.Data()), Count) != static_cast<int32>(Count);
+            Text.Clear(false);
+        }
+
+        return !bFailed;
+    }
+
+private:
+    TArray64<ANSICHAR>& Text;
+    IPlatformFile*      File;
+    bool                bFloats;
+    bool                bFailed;
+};
+
+// The name of the first string that doesn't read back, or false where all do
+static bool FindUnwritable(const TArray<FString>& Strings, FString& OutString)
+{
+    for (const FString& String : Strings)
+    {
+        if (!ReadsBack(String))
+        {
+            OutString = String;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Whether OBJ can say all that's in a model, checked before any of it is written
+static bool CheckModel(const FOBJModel& Model, const FOBJWriteOptions& Options, FString& OutError)
+{
+    const int32 NumPositions = Model.Positions.Size() / 3;
+    const int32 NumTexCoords = Model.TexCoords.Size() / 3;
+    const int32 NumNormals   = Model.Normals.Size() / 3;
+    if (Model.Positions.Size() % 3 != 0 || Model.TexCoords.Size() % 3 != 0 || Model.Normals.Size() % 3 != 0 || Model.ParameterVertices.Size() % 3 != 0 ||
+        (!Model.Weights.IsEmpty() && Model.Weights.Size() != NumPositions) || (!Model.Colors.IsEmpty() && Model.Colors.Size() != int64(NumPositions) * 4))
+    {
+        OutError = FString(TEXT("its vertices, weights, colours, texture coordinates and normals aren't whole, or not one for each vertex"));
+        return false;
+    }
+
+    for (int32 Vertex = 0; Vertex < NumPositions && !Model.Weights.IsEmpty() && !Model.Colors.IsEmpty(); ++Vertex)
+    {
+        const float* Color = &Model.Colors[Vertex * 4];
+        if (Model.Weights[Vertex] != 1.0 && (Color[0] != 1.0f || Color[1] != 1.0f || Color[2] != 1.0f || Color[3] != 1.0f))
+        {
+            OutError = FString::Printf(TEXT("vertex %d has a weight and a colour, and OBJ has room for one of them"), Vertex + 1);
+            return false;
+        }
+    }
+
+    // Names are read as the rest of their statement
+    FString Name;
+    bool    bUnwritable = !ReadsBack(Options.Comment);
+    if (bUnwritable)
+    {
+        Name = Options.Comment;
+    }
+
+    bUnwritable = bUnwritable || FindUnwritable(Model.MaterialLibraries, Name) || FindUnwritable(Model.MaterialNames, Name);
+    for (int32 Shape = 0; Shape < Model.Shapes.Size() && !bUnwritable; ++Shape)
+    {
+        bUnwritable = !ReadsBack(Model.Shapes[Shape].Name);
+        Name        = Model.Shapes[Shape].Name;
+    }
+
+    if (bUnwritable)
+    {
+        OutError = FString::Printf(TEXT("'%s' isn't a name that would read back as it is"), *Name);
+        return false;
+    }
+
+    int32 NumShapeFaces = 0;
+    for (int32 Shape = 0; Shape < Model.Shapes.Size(); ++Shape)
+    {
+        if (Model.Shapes[Shape].FirstFace != NumShapeFaces || Model.Shapes[Shape].NumFaces < 0 || Model.Shapes[Shape].NumFaces > Model.Faces.Size() - NumShapeFaces)
+        {
+            OutError = FString::Printf(TEXT("shape %d doesn't hold the faces after the shape before it"), Shape + 1);
+            return false;
+        }
+
+        NumShapeFaces += Model.Shapes[Shape].NumFaces;
+    }
+
+    if (!Model.Shapes.IsEmpty() && NumShapeFaces != Model.Faces.Size())
+    {
+        OutError = FString::Printf(TEXT("%d of its faces are in no shape"), Model.Faces.Size() - NumShapeFaces);
+        return false;
+    }
+
+    int32 Material = -1;
+    for (int32 Index = 0; Index < Model.Faces.Size(); ++Index)
+    {
+        const FOBJFace& Face = Model.Faces[Index];
+        if (Face.NumCorners < 3 || Face.FirstCorner < 0 || Face.FirstCorner > Model.Corners.Size() - Face.NumCorners)
+        {
+            OutError = FString::Printf(TEXT("face %d doesn't have three corners or more"), Index + 1);
+            return false;
+        }
+
+        for (int32 Corner = Face.FirstCorner; Corner < Face.FirstCorner + Face.NumCorners; ++Corner)
+        {
+            const FOBJCorner& Indices = Model.Corners[Corner];
+            if (Indices.Position < 0 || Indices.Position >= NumPositions || Indices.TexCoord < -1 || Indices.TexCoord >= NumTexCoords || Indices.Normal < -1 || Indices.Normal >= NumNormals)
+            {
+                OutError = FString::Printf(TEXT("face %d names a vertex, texture coordinate or normal the model doesn't have"), Index + 1);
+                return false;
+            }
+        }
+
+        if (Face.Material >= Model.MaterialNames.Size() || (Face.Material < 0 && Material >= 0))
+        {
+            OutError = Face.Material < 0 ? FString::Printf(TEXT("face %d has no material after one that has, which OBJ can't say"), Index + 1)
+                                         : FString::Printf(TEXT("face %d has a material without a name"), Index + 1);
+            return false;
+        }
+
+        Material = Face.Material;
+    }
+
+    return true;
+}
+
+static void WriteModel(const FOBJModel& Model, const FOBJWriteOptions& Options, FOBJTextWriter& Output)
+{
+    if (!Options.Comment.IsEmpty())
+    {
+        Output.Append("# ");
+        Output.Append(Options.Comment);
+        Output.EndLine();
+    }
+
+    for (const FString& Library : Model.MaterialLibraries)
+    {
+        Output.Append("mtllib ");
+        Output.Append(Library);
+        Output.EndLine();
+    }
+
+    // A vertex has room for a weight or a colour; where the model has both, one that's neither gives its white, so the model has colours
+    for (int32 Vertex = 0; Vertex < Model.Positions.Size() / 3; ++Vertex)
+    {
+        Output.Append("v");
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        {
+            Output.AppendNumber(Model.Positions[Vertex * 3 + Axis]);
+        }
+
+        if (!Model.Weights.IsEmpty() && (Model.Colors.IsEmpty() || Model.Weights[Vertex] != 1.0))
+        {
+            Output.AppendNumber(Model.Weights[Vertex]);
+        }
+        else if (!Model.Colors.IsEmpty())
+        {
+            const int32 NumChannels = Model.Colors[Vertex * 4 + 3] != 1.0f ? 4 : 3;
+            for (int32 Channel = 0; Channel < NumChannels; ++Channel)
+            {
+                Output.AppendNumber(Model.Colors[Vertex * 4 + Channel]);
+            }
+        }
+
+        Output.EndLine();
+    }
+
+    for (int32 TexCoord = 0; TexCoord < Model.TexCoords.Size(); TexCoord += 3)
+    {
+        Output.Append("vt");
+        Output.AppendNumber(Model.TexCoords[TexCoord]);
+        Output.AppendNumber(Model.TexCoords[TexCoord + 1]);
+        if (Model.TexCoords[TexCoord + 2] != 0.0)
+        {
+            Output.AppendNumber(Model.TexCoords[TexCoord + 2]);
+        }
+
+        Output.EndLine();
+    }
+
+    const auto WriteTriples = [&Output](const ANSICHAR* Keyword, const TArray<double>& Values)
+    {
+        for (int32 Value = 0; Value < Values.Size(); Value += 3)
+        {
+            Output.Append(Keyword);
+            Output.AppendNumber(Values[Value]);
+            Output.AppendNumber(Values[Value + 1]);
+            Output.AppendNumber(Values[Value + 2]);
+            Output.EndLine();
+        }
+    };
+
+    WriteTriples("vn", Model.Normals);
+    WriteTriples("vp", Model.ParameterVertices);
+
+    int32  Material       = -1;
+    uint32 SmoothingGroup = 0;
+    int32  Shape          = 0;
+    for (int32 Index = 0; Index <= Model.Faces.Size(); ++Index)
+    {
+        // The shapes that start here, of which those without faces give their name alone; a first one of no name needs no statement
+        for (; Shape < Model.Shapes.Size() && Model.Shapes[Shape].FirstFace == Index; ++Shape)
+        {
+            if (Shape > 0 || !Model.Shapes[Shape].Name.IsEmpty())
+            {
+                Output.Append("o ");
+                Output.Append(Model.Shapes[Shape].Name);
+                Output.EndLine();
+            }
+        }
+
+        if (Index == Model.Faces.Size())
+        {
+            break;
+        }
+
+        const FOBJFace& Face = Model.Faces[Index];
+        if (Face.Material != Material)
+        {
+            Material = Face.Material;
+            Output.Append("usemtl ");
+            Output.Append(Model.MaterialNames[Material]);
+            Output.EndLine();
+        }
+
+        if (Face.SmoothingGroup != SmoothingGroup)
+        {
+            SmoothingGroup = Face.SmoothingGroup;
+            Output.Append("s ");
+            if (SmoothingGroup == 0)
+            {
+                Output.Append("off");
+            }
+            else
+            {
+                Output.AppendInteger(SmoothingGroup);
+            }
+
+            Output.EndLine();
+        }
+
+        Output.Append("f");
+        for (int32 Corner = Face.FirstCorner; Corner < Face.FirstCorner + Face.NumCorners; ++Corner)
+        {
+            const FOBJCorner& Indices = Model.Corners[Corner];
+            Output.Append(" ");
+            Output.AppendInteger(int64(Indices.Position) + 1);
+            if (Indices.TexCoord >= 0 || Indices.Normal >= 0)
+            {
+                Output.Append("/");
+            }
+
+            if (Indices.TexCoord >= 0)
+            {
+                Output.AppendInteger(int64(Indices.TexCoord) + 1);
+            }
+
+            if (Indices.Normal >= 0)
+            {
+                Output.Append("/");
+                Output.AppendInteger(int64(Indices.Normal) + 1);
+            }
+        }
+
+        Output.EndLine();
+    }
+}
+
+bool OBJ::Write(const FOBJModel& Model, TArray64<ANSICHAR>& OutText, FString& OutError, const FOBJWriteOptions& Options)
+{
+    TRACE_SCOPE(TEXT("OBJ: write"));
+    OutText.Clear();
+    if (!CheckModel(Model, Options, OutError))
+    {
+        return false;
+    }
+
+    FOBJTextWriter Output(OutText, nullptr, Options.bFloats);
+    WriteModel(Model, Options, Output);
+    return true;
+}
+
+bool OBJ::WriteFile(const FString& Filename, const FOBJModel& Model, FString& OutError, const FOBJWriteOptions& Options)
+{
+    TRACE_SCOPE(TEXT("OBJ: write file"));
+    if (!CheckModel(Model, Options, OutError))
+    {
+        return false;
+    }
+
+    const FString Directory = File::GetDirectoryOf(Filename);
+    bool          bWritten  = Directory.IsEmpty() || File::CreateDirectoryTree(Directory);
+    if (bWritten)
+    {
+        TFileRef<IPlatformFile> Target = FPlatformFile::OpenForWrite(Filename);
+        bWritten = Target.IsValid();
+        if (bWritten)
+        {
+            TArray64<ANSICHAR> Text;
+            FOBJTextWriter     Output(Text, Target.Get(), Options.bFloats);
+            WriteModel(Model, Options, Output);
+            bWritten = Output.Flush();
+        }
+    }
+
+    if (!bWritten)
+    {
+        OutError = FString(TEXT("the file couldn't be written"));
+    }
+
+    return bWritten;
+}
+
+// Whether a map's statement, options and file read back as they are
+static bool CheckMap(const FOBJMaterialMap& Map, FString& OutError)
+{
+    const FString& Statement  = Map.Statement;
+    const bool     bNamed     = Statement == TEXT("bump") || Statement == TEXT("disp") || Statement == TEXT("decal") || Statement == TEXT("refl") || Statement == TEXT("norm");
+    if (!bNamed && (!Statement.StartsWith(TEXT("map_")) || Statement.Length() == 4 || !IsToken(Statement)))
+    {
+        OutError = FString::Printf(TEXT("'%s' isn't a map's statement"), *Statement);
+        return false;
+    }
+
+    if ((Map.Map.Channel != 0 && !IsToken(FString(&Map.Map.Channel, 1))) || (!Map.Map.Type.IsEmpty() && !IsToken(Map.Map.Type)) || (!Map.Map.ColorSpace.IsEmpty() && !IsToken(Map.Map.ColorSpace)))
+    {
+        OutError = FString::Printf(TEXT("the channel, type and colour space of '%s' are a word each"), *Statement);
+        return false;
+    }
+
+    // The file is what's left after the options, so its first word can't be one
+    const auto      Path  = StringCast<ANSICHAR>(*Map.Map.Path, Map.Map.Path.Length());
+    const ANSICHAR* Begin = Path.Get();
+    const ANSICHAR* End   = Begin;
+    while (End < Path.Get() + Path.Length() && !IsBlank(*End))
+    {
+        ++End;
+    }
+
+    bool bOption = false;
+    for (const ANSICHAR* Option : MapOptions)
+    {
+        bOption = bOption || EqualsLowerCase(Begin, End, Option);
+    }
+
+    if (Map.Map.Path.IsEmpty() || bOption || !ReadsBack(Map.Map.Path))
+    {
+        OutError = FString::Printf(TEXT("'%s' isn't a file that would read back as it is"), *Map.Map.Path);
+        return false;
+    }
+
+    return true;
+}
+
+static void WriteMap(const FOBJMaterialMap& Map, FOBJTextWriter& Output)
+{
+    const FMapKeyword* Known = nullptr;
+    for (const FMapKeyword& Keyword : MapKeywords)
+    {
+        Known = Map.Statement == Keyword.Statement ? &Keyword : Known;
+    }
+
+    if (Known)
+    {
+        Output.Append(Known->Keyword);
+    }
+    else
+    {
+        Output.Append(Map.Statement);
+    }
+
+    const FOBJTextureMap& Options = Map.Map;
+    const auto WriteSwitch = [&Output](bool bWrite, const ANSICHAR* Option)
+    {
+        if (bWrite)
+        {
+            Output.Append(Option);
+        }
+    };
+
+    const auto WriteNumbers = [&Output](const ANSICHAR* Option, const double* Values, int32 Count, double Default)
+    {
+        bool bDefault = true;
+        for (int32 Index = 0; Index < Count; ++Index)
+        {
+            bDefault = bDefault && Values[Index] == Default;
+        }
+
+        if (!bDefault)
+        {
+            Output.Append(Option);
+            for (int32 Index = 0; Index < Count; ++Index)
+            {
+                Output.AppendNumber(Values[Index]);
+            }
+        }
+    };
+
+    const auto WriteWord = [&Output](const ANSICHAR* Option, const FString& Word)
+    {
+        if (!Word.IsEmpty())
+        {
+            Output.Append(Option);
+            Output.Append(Word);
+        }
+    };
+
+    WriteSwitch(!Options.bBlendU, " -blendu off");
+    WriteSwitch(!Options.bBlendV, " -blendv off");
+    WriteSwitch(Options.bColorCorrection, " -cc on");
+    WriteSwitch(Options.bClamp, " -clamp on");
+    WriteWord(" -imfchan ", Options.Channel != 0 ? FString(&Options.Channel, 1) : FString());
+    if (Options.Base != 0.0 || Options.Gain != 1.0)
+    {
+        Output.Append(" -mm");
+        Output.AppendNumber(Options.Base);
+        Output.AppendNumber(Options.Gain);
+    }
+
+    WriteNumbers(" -o", Options.Offset, 3, 0.0);
+    WriteNumbers(" -s", Options.Scale, 3, 1.0);
+    WriteNumbers(" -t", Options.Turbulence, 3, 0.0);
+    if (Options.Resolution != 0)
+    {
+        Output.Append(" -texres ");
+        Output.AppendInteger(Options.Resolution);
+    }
+
+    WriteNumbers(" -boost", &Options.Boost, 1, 0.0);
+    WriteNumbers(" -bm", &Options.BumpMultiplier, 1, 1.0);
+    WriteWord(" -type ", Options.Type);
+    WriteWord(" -colorspace ", Options.ColorSpace);
+    Output.Append(" ");
+    Output.Append(Options.Path);
+    Output.EndLine();
+}
+
+bool OBJ::WriteMaterials(const TArray<FOBJMaterial>& Materials, TArray64<ANSICHAR>& OutText, FString& OutError, const FOBJWriteOptions& Options)
+{
+    OutText.Clear();
+    if (!ReadsBack(Options.Comment))
+    {
+        OutError = FString::Printf(TEXT("'%s' isn't a name that would read back as it is"), *Options.Comment);
+        return false;
+    }
+
+    for (const FOBJMaterial& Material : Materials)
+    {
+        if (!ReadsBack(Material.Name))
+        {
+            OutError = FString::Printf(TEXT("'%s' isn't a name that would read back as it is"), *Material.Name);
+            return false;
+        }
+
+        for (const FOBJMaterialMap& Map : Material.Maps)
+        {
+            FString Error;
+            if (!CheckMap(Map, Error))
+            {
+                OutError = FString::Printf(TEXT("'%s': %s"), *Material.Name, *Error);
+                return false;
+            }
+        }
+    }
+
+    FOBJTextWriter Output(OutText, nullptr, Options.bFloats);
+    if (!Options.Comment.IsEmpty())
+    {
+        Output.Append("# ");
+        Output.Append(Options.Comment);
+        Output.EndLine();
+    }
+
+    const auto WriteColor = [&Output](const ANSICHAR* Keyword, const TOptional<FOBJColor>& Color)
+    {
+        if (Color.HasValue())
+        {
+            Output.Append(Keyword);
+            Output.AppendNumber(Color.GetValue().Red);
+            Output.AppendNumber(Color.GetValue().Green);
+            Output.AppendNumber(Color.GetValue().Blue);
+            Output.EndLine();
+        }
+    };
+
+    const auto WriteNumber = [&Output](const ANSICHAR* Keyword, const TOptional<double>& Value)
+    {
+        if (Value.HasValue())
+        {
+            Output.Append(Keyword);
+            Output.AppendNumber(Value.GetValue());
+            Output.EndLine();
+        }
+    };
+
+    for (int32 Index = 0; Index < Materials.Size(); ++Index)
+    {
+        const FOBJMaterial& Material = Materials[Index];
+        if (Index > 0)
+        {
+            Output.EndLine();
+        }
+
+        Output.Append("newmtl ");
+        Output.Append(Material.Name);
+        Output.EndLine();
+        WriteNumber("Ns", Material.SpecularExponent);
+        WriteColor("Ka", Material.Ambient);
+        WriteColor("Kd", Material.Diffuse);
+        WriteColor("Ks", Material.Specular);
+        WriteColor("Ke", Material.Emissive);
+        WriteColor("Tf", Material.TransmissionFilter);
+        WriteNumber("Ni", Material.IndexOfRefraction);
+        WriteNumber("sharpness", Material.Sharpness);
+        WriteNumber(Material.bDissolveHalo ? "d -halo" : "d", Material.Dissolve);
+        WriteNumber("Tr", Material.Transparency);
+        if (Material.Illumination.HasValue())
+        {
+            Output.Append("illum ");
+            Output.AppendInteger(Material.Illumination.GetValue());
+            Output.EndLine();
+        }
+
+        WriteNumber("Pr", Material.Roughness);
+        WriteNumber("Pm", Material.Metallic);
+        WriteNumber("Ps", Material.Sheen);
+        WriteNumber("Pc", Material.ClearcoatThickness);
+        WriteNumber("Pcr", Material.ClearcoatRoughness);
+        WriteNumber("aniso", Material.Anisotropy);
+        WriteNumber("anisor", Material.AnisotropyRotation);
+        for (const FOBJMaterialMap& Map : Material.Maps)
+        {
+            WriteMap(Map, Output);
+        }
+    }
+
+    return true;
+}
+
+FString OBJ::MakeName(const FString& Name)
+{
+    FString Result = Name;
+    for (int32 Index = 0; Index < Result.Length(); ++Index)
+    {
+        const CHAR_T Character = Result[Index];
+        if ((Character >= 0 && Character <= ' ') || Character == 127 || Character == '#' || (Character == '\\' && Index == Result.Length() - 1))
+        {
+            Result[Index] = '_';
+        }
+    }
+
+    return Result;
 }

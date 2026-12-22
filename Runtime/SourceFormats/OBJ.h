@@ -157,6 +157,18 @@ struct SOURCEFORMATS_API FOBJMaterial
     NODISCARD const FOBJTextureMap* FindMap(const CHAR_T* Statement) const;
 };
 
+struct FOBJWriteOptions
+{
+    /** @brief A comment on the first line, such as what wrote the file, or empty for none */
+    FString Comment;
+
+    /**
+     * @brief Write each number in the fewest digits that read back as the same float rather than the same double, for values that were floats
+     * to begin with, whose extra digits say nothing
+     */
+    bool bFloats = false;
+};
+
 struct SOURCEFORMATS_API OBJ
 {
     /**
@@ -178,4 +190,24 @@ struct SOURCEFORMATS_API OBJ
 
     /** @brief The file names an mtllib statement's text gives, split at white space, a backslash keeping the space after it */
     static void SplitLibraries(const FString& Statement, TArray<FString>& OutFiles);
+
+    /**
+     * @brief Write a model as Read reads it back: every mtllib, v with its weight or colour, vt, vn and vp, then each shape as an o with its
+     * faces, a usemtl and an s where they change. Numbers read back exactly; what Read only counts isn't in the model, so it isn't written.
+     * Refused, with why in OutError, where OBJ can't say it: a name that doesn't read back as it is (see MakeName), a vertex with both a
+     * weight and a colour, a face without a material after one with one, or faces, corners and shapes that don't fit each other
+     */
+    static bool Write(const FOBJModel& Model, TArray64<ANSICHAR>& OutText, FString& OutError, const FOBJWriteOptions& Options = FOBJWriteOptions());
+
+    /** @brief Write a model to a file as Write does, a block at a time, creating the directories its path names. Nothing is written if it's refused */
+    static bool WriteFile(const FString& Filename, const FOBJModel& Model, FString& OutError, const FOBJWriteOptions& Options = FOBJWriteOptions());
+
+    /**
+     * @brief Write materials as ReadMaterials reads them back: each value that's present and every map in order, with the options that aren't
+     * their defaults. Refused where a name, a map's statement or its file doesn't read back as it is
+     */
+    static bool WriteMaterials(const TArray<FOBJMaterial>& Materials, TArray64<ANSICHAR>& OutText, FString& OutError, const FOBJWriteOptions& Options = FOBJWriteOptions());
+
+    /** @return Returns Name with _ for white space, control characters, # and a \ at its end, so it reads back whole in any reader */
+    NODISCARD static FString MakeName(const FString& Name);
 };
