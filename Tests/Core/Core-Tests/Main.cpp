@@ -18,6 +18,7 @@
 #include "JsonParserTests.h"
 #include "JsonWriterTests.h"
 #include "JsonArchiveTests.h"
+#include "XmlReaderTests.h"
 #include "BlueNoiseGeneratorTests.h"
 #include "PlatformTimeTests.h"
 #include "PlatformMiscTests.h"
@@ -70,6 +71,7 @@ static int32 RunCoreTests()
     RUN_TEST(TEXT("JsonParser"), JsonParser_Test());
     RUN_TEST(TEXT("JsonWriter"), JsonWriter_Test());
     RUN_TEST(TEXT("JsonArchive"), JsonArchive_Test());
+    RUN_TEST(TEXT("XmlReader"), XmlReader_Test());
     RUN_TEST(TEXT("BlueNoiseGenerator"), BlueNoiseGenerator_Test());
     RUN_TEST(TEXT("PlatformTime"), PlatformTime_Test());
     RUN_TEST(TEXT("PlatformMisc"), PlatformMisc_Test());

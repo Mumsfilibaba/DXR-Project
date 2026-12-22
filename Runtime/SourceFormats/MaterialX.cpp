@@ -1,7 +1,8 @@
 #include "Core/Filesystem/File.h"
 #include "Core/Platform/PlatformFile.h"
+#include "Core/Templates/NumericLimits.h"
+#include "Core/Xml/XmlReader.h"
 #include "SourceFormats/MaterialXInternal.h"
-#include "SourceFormats/XML.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -1590,11 +1591,11 @@ public:
             return false;
         }
 
-        FXMLDocument XML;
-        FString ParseError;
-        if (!FXMLDocument::Parse(Bytes.Data(), static_cast<uint64>(Bytes.Size()), XML, ParseError, EXMLStrictness::AsPugiXML))
+        FXmlDocument XML;
+        FXmlError ParseError;
+        if (!ParseXML(Bytes.Data(), static_cast<uint64>(Bytes.Size()), XML, ParseError))
         {
-            OutError = FString::Printf(TEXT("XML parse error in %s (%s)"), *Filename, *ParseError);
+            OutError = FString::Printf(TEXT("XML parse error in %s (%s)"), *Filename, *ParseError.ToString());
             return false;
         }
 
@@ -1610,7 +1611,14 @@ public:
         return ReadDocument(Document, XML, SearchPaths, ParentIncludes, OutError);
     }
 
-    static bool ReadDocument(FMaterialXDocument& Document, const FXMLDocument& XML, const TArray<FString>& SearchPaths, const TArray<FString>& ParentIncludes, FString& OutError)
+    // Any depth is parsed, as it's MaterialX's own limit that a document nested too deep is refused by
+    static bool ParseXML(const uint8* Data, uint64 Size, FXmlDocument& OutXML, FXmlError& OutError)
+    {
+        FXmlReader Reader(EXmlParseFlags::AsPugiXML, TNumericLimits<int32>::Max());
+        return Reader.Parse(Data, Size, OutXML, &OutError);
+    }
+
+    static bool ReadDocument(FMaterialXDocument& Document, const FXmlDocument& XML, const TArray<FString>& SearchPaths, const TArray<FString>& ParentIncludes, FString& OutError)
     {
         if (XML.GetElements().IsEmpty() || XML.GetElement(0).Name != TEXT("materialx"))
         {
@@ -1666,10 +1674,10 @@ public:
 private:
     // The element's attributes but its name, then its child elements but xi:include ones, a child named like an earlier one passed over.
     // Character data isn't read: MaterialX keeps none, and only a malformed document has any
-    static bool ReadElement(const FXMLDocument& XML, int32 Index, FMaterialXElement& Element, int32 Depth, FString& OutError)
+    static bool ReadElement(const FXmlDocument& XML, int32 Index, FMaterialXElement& Element, int32 Depth, FString& OutError)
     {
-        const FXMLElement& Source = XML.GetElement(Index);
-        for (const FXMLAttribute& Attribute : Source.Attributes)
+        const FXmlElement& Source = XML.GetElement(Index);
+        for (const FXmlAttribute& Attribute : Source.Attributes)
         {
             if (Attribute.Name != TEXT("name"))
             {
@@ -1679,7 +1687,7 @@ private:
 
         for (const int32 Child : Source.Children)
         {
-            const FXMLElement& ChildSource = XML.GetElement(Child);
+            const FXmlElement& ChildSource = XML.GetElement(Child);
             if (ChildSource.Name == TEXT("xi:include"))
             {
                 continue;
@@ -1716,11 +1724,11 @@ bool FMaterialXDocument::ReadFile(const FString& Filename, const TArray<FString>
 
 bool FMaterialXDocument::Read(const uint8* Data, uint64 Size, const TArray<FString>& SearchPaths, FMaterialXDocument& OutDocument, FString& OutError)
 {
-    FXMLDocument XML;
-    FString ParseError;
-    if (!FXMLDocument::Parse(Data, Size, XML, ParseError, EXMLStrictness::AsPugiXML))
+    FXmlDocument XML;
+    FXmlError ParseError;
+    if (!FMaterialXReader::ParseXML(Data, Size, XML, ParseError))
     {
-        OutError = FString::Printf(TEXT("XML parse error (%s)"), *ParseError);
+        OutError = FString::Printf(TEXT("XML parse error (%s)"), *ParseError.ToString());
         return false;
     }
 

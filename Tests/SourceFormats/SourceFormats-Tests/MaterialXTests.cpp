@@ -1,5 +1,6 @@
 #include "SourceFormatsTests.h"
 
+#include <Core/Containers/StringConversion.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Json/Json.h>
 #include <Core/Misc/Paths.h>
@@ -215,6 +216,31 @@ bool MaterialX_Test()
         const FMaterialXElement* Leaf = Found.GetRoot().GetChild(TEXT("ND_leaf"));
         TEST_EXPECT(Leaf && Leaf->GetAttribute(TEXT("geomprefix")) == TEXT("/leaf") && Found.GetRoot().GetChildren().Size() == 2);
         TEST_EXPECT(Found.GetRoot().GetSourceURI().IsEmpty() && Leaf->GetSourceURI() == TEXT("include_leaf.mtlx"));
+    }
+
+    TEST_SECTION(TEXT("Elements nested as deep as MaterialX allows are read, and deeper ones refused by its own limit however deep they go"));
+    {
+        for (const int32 Depth : { 256, 257, 20000 })
+        {
+            FString Text = TEXT("<materialx version=\"1.39\">");
+            for (int32 Level = 1; Level < Depth; ++Level)
+            {
+                Text += TEXT("<nodegraph name=\"n\">");
+            }
+
+            for (int32 Level = 1; Level < Depth; ++Level)
+            {
+                Text += TEXT("</nodegraph>");
+            }
+
+            Text += TEXT("</materialx>");
+
+            FMaterialXDocument Document;
+            FString            Error;
+            const bool         bIsRead = FMaterialXDocument::Read(reinterpret_cast<const uint8*>(*StringCast<ANSICHAR>(Text).ToString()), static_cast<uint64>(Text.Length()), TArray<FString>(), Document, Error);
+            TEST_EXPECT_EQ(bIsRead, Depth == 256);
+            TEST_EXPECT(bIsRead || Error == TEXT("Maximum tree depth exceeded."));
+        }
     }
 
     TEST_SECTION(TEXT("The files a document's includes read are recorded, an include's own includes too, as the search paths found them"));
