@@ -145,6 +145,12 @@ bool ICC::IsSRGB(const FICCProfile& Profile)
         return false;
     }
 
+    // Linear sRGB goes by nearly the same name, "g10" being a gamma of 1.0 in the elle profiles, as do scRGB (IEC 61966-2-2) and opRGB (2-5)
     const FString Description = Profile.Description.ToLower();
-    return Description.Contains(TEXT("srgb")) || Description.Contains(TEXT("61966-2"));
+    if (Description.Contains(TEXT("linear")) || Description.Contains(TEXT("g10")))
+    {
+        return false;
+    }
+
+    return Description.Contains(TEXT("srgb")) || Description.Contains(TEXT("61966-2.1")) || Description.Contains(TEXT("61966-2-1"));
 }

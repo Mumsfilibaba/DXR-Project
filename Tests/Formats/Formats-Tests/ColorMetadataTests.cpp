@@ -146,6 +146,16 @@ bool ColorMetadata_Test()
         Bytes = MakeProfile(2, "RGB ", "sRGB built-in");
         TEST_EXPECT(ICC::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), Profile, Error) && ICC::IsSRGB(Profile));
 
+        // Those whose names have sRGB or its standard's number in them without being it
+        for (const char* Name : { "GIMP built-in Linear sRGB", "sRGB-elle-V2-g10.icc", "scRGB IEC61966-2-2", "opRGB IEC 61966-2-5" })
+        {
+            Bytes = MakeProfile(2, "RGB ", Name);
+            TEST_EXPECT(ICC::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), Profile, Error) && !ICC::IsSRGB(Profile));
+        }
+
+        Bytes = MakeProfile(2, "RGB ", "IEC 61966-2-1 Default RGB Colour Space");
+        TEST_EXPECT(ICC::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), Profile, Error) && ICC::IsSRGB(Profile));
+
         Bytes = MakeProfile(2, "GRAY", "sRGB-like grey");
         TEST_EXPECT(ICC::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), Profile, Error) && Profile.ColorSpace == 0x47524159 && !ICC::IsSRGB(Profile));
     }

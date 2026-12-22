@@ -124,6 +124,7 @@ bool PNM_Test()
         TEST_EXPECT(PNMRefusesWith(MakeBytes("P7\nWIDTH 1\nHEIGHT 1\nDEPTH 3\nMAXVAL 255\nTUPLTYPE GRAYSCALE_ALPHA\nENDHDR\n"), TEXT("rather than its 2")));
         TEST_EXPECT(PNMRefusesWith(MakeBytes("P5\n1 1\n70000\n"), TEXT("70000")) && PNMRefusesWith(MakeBytes("P5\n1 1\n0\n"), TEXT("outside 1 to 65535")));
         TEST_EXPECT(PNMRefusesWith(MakeBytes("P5\n0 1\n255\n"), TEXT("0 x 1")));
+        TEST_EXPECT(PNMRefusesWith(MakeBytes("P6 1048576 1048576 255\n"), TEXT("isn't a size")) && PNMRefusesWith(MakeBytes("PF\n1048576 1048576\n-1\n"), TEXT("isn't a size")));
         TEST_EXPECT(PNMRefusesWith(MakeBytes("PF\n1 1\n0\n"), TEXT("scale is 0")));
         TEST_EXPECT(!PNM::IsPNM(reinterpret_cast<const uint8*>("P6x"), 3) && PNM::IsPNM(reinterpret_cast<const uint8*>("P6\n"), 3));
     }

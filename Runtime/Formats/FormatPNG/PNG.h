@@ -2,6 +2,7 @@
 #include "Core/Containers/Array.h"
 #include "Core/Containers/Optional.h"
 #include "Core/Containers/String.h"
+#include "Core/Image/Chromaticities.h"
 #include "Core/Image/ImageView.h"
 
 enum class EPNGColorType : uint8
@@ -13,17 +14,13 @@ enum class EPNGColorType : uint8
     RGBA      = 6,
 };
 
-// cHRM: the white point's and the primaries' x and y
-struct FPNGChromaticities
+// cICP: the colour space by ITU-T H.273's code points, sRGB being primaries 1 and transfer 13
+struct FPNGCodingPoints
 {
-    float WhiteX = 0.0f;
-    float WhiteY = 0.0f;
-    float RedX   = 0.0f;
-    float RedY   = 0.0f;
-    float GreenX = 0.0f;
-    float GreenY = 0.0f;
-    float BlueX  = 0.0f;
-    float BlueY  = 0.0f;
+    uint8 Primaries  = 0;
+    uint8 Transfer   = 0;
+    uint8 Matrix     = 0;
+    bool  bFullRange = false;
 };
 
 struct FPNGImage
@@ -54,10 +51,13 @@ struct FPNGImage
     TOptional<float> Gamma;
 
     /** @brief cHRM */
-    TOptional<FPNGChromaticities> Chromaticities;
+    TOptional<FChromaticities> Chromaticities;
 
     /** @brief sRGB: its rendering intent, 0 to 3 */
     TOptional<uint8> SRGBIntent;
+
+    /** @brief cICP, which overrides every other colour chunk */
+    TOptional<FPNGCodingPoints> CodingPoints;
 
     /** @brief iCCP: the embedded ICC profile's name, and the profile inflated; empty without one */
     FString       ICCProfileName;
@@ -71,6 +71,9 @@ struct FPNGImage
 
     /** @brief An APNG: acTL says it's animated. Its default image, the IDAT one, is what's decoded */
     bool bAnimated = false;
+
+    /** @brief Damage read past: an ICC profile that doesn't inflate */
+    TArray<FString> Warnings;
 };
 
 // What a written PNG says about its colours, each chunk only when it's set

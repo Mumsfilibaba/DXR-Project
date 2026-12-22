@@ -53,7 +53,7 @@ struct FJPEGImage
     /** @brief The channels the image has, counted as stb_image counts them: 1 for grey, 3 for anything in colour */
     int32 NumChannels = 0;
 
-    /** @brief RGBA bytes, row by row from the top, for samples of 8 bits or fewer; alpha is always opaque */
+    /** @brief RGBA bytes, row by row from the top, for samples of 8 bits or fewer, scaled to 8; alpha is always opaque */
     TArray64<uint8> Pixels;
 
     /** @brief RGBA samples at the image's own precision instead, 0 to 2^Precision - 1, for samples of more than 8 bits */

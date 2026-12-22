@@ -1,3 +1,4 @@
+#include "Core/Image/ImageMemory.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
@@ -273,8 +274,13 @@ bool TGA::Read(const uint8* Data, uint64 Size, bool bDecode, FTGAImage& OutImage
     const bool  bRightLeft = (Header.Descriptor & DescriptorRightToLeft) != 0;
     const bool  bTopDown   = (Header.Descriptor & DescriptorTopToBottom) != 0;
     bool        bBadIndex  = false;
+    bool        bAllZero   = true;
 
-    OutImage.Pixels.Reset(NumPixels * 4, uint8(0));
+    if (!ImageMemory::AllocateFilled(Width, Height, 4, uint8(0), OutImage.Pixels, OutError))
+    {
+        return false;
+    }
+
     uint8* Out = OutImage.Pixels.Data();
 
     // A stored pixel into its place: rows come bottom first unless the descriptor says top first, columns left first unless it says right
@@ -297,10 +303,13 @@ bool TGA::Read(const uint8* Data, uint64 Size, bool bDecode, FTGAImage& OutImage
             }
 
             Memory::Memcpy(Pixel, Map.Data() + Entry * 4, 4);
-            return;
+        }
+        else
+        {
+            DecodePixel(Bytes, Header.PixelDepth, bGrey, Pixel);
         }
 
-        DecodePixel(Bytes, Header.PixelDepth, bGrey, Pixel);
+        bAllZero = bAllZero && Pixel[3] == 0;
     };
 
     uint64 Position = DataAt;
@@ -356,19 +365,10 @@ bool TGA::Read(const uint8* Data, uint64 Size, bool bDecode, FTGAImage& OutImage
 
     // Alpha the header doesn't give bits for and that's zero everywhere was never written, and a 16-bit attribute bit that's never set
     // isn't alpha either, unless the extension area says it is
-    if (bAlpha && Attribute < 0 && (OutImage.AlphaBits == 0 || bHasBit))
+    if (bAlpha && bAllZero && Attribute < 0 && (OutImage.AlphaBits == 0 || bHasBit))
     {
-        bool bAllZero = true;
-        for (int64 Pixel = 0; bAllZero && Pixel < NumPixels; ++Pixel)
-        {
-            bAllZero = Out[Pixel * 4 + 3] == 0;
-        }
-
-        if (bAllZero)
-        {
-            bAlpha               = false;
-            OutImage.NumChannels = bGrey ? 1 : 3;
-        }
+        bAlpha               = false;
+        OutImage.NumChannels = bGrey ? 1 : 3;
     }
 
     for (int64 Pixel = 0; Pixel < NumPixels; ++Pixel)

@@ -6,6 +6,7 @@
 #include "Core/Templates/TypeTraits.h"
 #include "Core/Templates/ObjectHandling.h"
 #include "Core/Templates/Functional.h"
+#include "Core/Templates/NumericLimits.h"
 
 template<typename InElementType, typename AllocatorType = TDefaultArrayAllocator<InElementType>>
 class TArray
@@ -295,6 +296,39 @@ public:
             CHECK(NumElementsToDestruct > 0);
             Pop(NumElementsToDestruct);
         }
+    }
+
+    /**
+     * @brief Resizes the container without calling any constructors, for a size that comes from a file and may be more than there's memory for
+     * @param NewSize The new size of the array
+     * @return Returns false, with the array as it was, when the size is negative or there isn't memory for it
+     */
+    NODISCARD bool TryResizeUninitialized(SizeType NewSize)
+    {
+        if (NewSize < 0 || static_cast<uint64>(NewSize) > static_cast<uint64>(TNumericLimits<int64>::Max()) / sizeof(ElementType))
+        {
+            return false;
+        }
+
+        if (NewSize > ArrayMax)
+        {
+            AllocatorType NewAllocator;
+            if (!NewAllocator.Realloc(0, NewSize))
+            {
+                return false;
+            }
+
+            if (ArraySize)
+            {
+                ::RelocateObjects<ElementType>(NewAllocator.GetAllocation(), Allocator.GetAllocation(), ArraySize);
+            }
+
+            Allocator.MoveFrom(Move(NewAllocator), ArraySize);
+            ArrayMax = NewSize;
+        }
+
+        ResizeUninitialized(NewSize);
+        return true;
     }
 
     /**
@@ -1496,7 +1530,9 @@ private:
 
         if (CurrentCapacity)
         {
-            SizeType NewCapacity = CurrentCapacity + (CurrentCapacity >> 1);
+            // Half more, or as many as can be counted, as a sum that wrapped would leave an array this large growing one element at a time
+            const SizeType Growth      = CurrentCapacity >> 1;
+            SizeType       NewCapacity = CurrentCapacity > TNumericLimits<SizeType>::Max() - Growth ? TNumericLimits<SizeType>::Max() : static_cast<SizeType>(CurrentCapacity + Growth);
             if (NewCapacity < RequiredCapacity)
             {
                 NewCapacity = RequiredCapacity;

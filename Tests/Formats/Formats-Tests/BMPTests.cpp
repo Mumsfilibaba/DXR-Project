@@ -6,6 +6,7 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 #include <FormatBMP/BMP.h>
+#include <FormatPNG/PNG.h>
 
 #include "TestCommon/TestMacros.h"
 
@@ -130,6 +131,55 @@ bool BMP_Test()
         Indexed[10] = 14 + 40 + 4;
         TEST_EXPECT(ReadBMP(Indexed, Image, Error) && Image.Warnings.Size() == 1 && Image.Warnings[0].Contains(TEXT("past the palette's end")));
         TEST_EXPECT(Image.Pixels.Size() == 8 && Image.Pixels[0] == 30 && Image.Pixels[1] == 20 && Image.Pixels[2] == 10 && Image.Pixels[4] == 0 && Image.Pixels[7] == 255);
+
+        // A 32-bit bitmap missing its last row, its fourth bytes all zero in the row it has, so they aren't alpha
+        TEST_EXPECT(ReadBMP(MakeBMP("BM", 40, 2, 2, 32, 0, { 1, 2, 3, 0, 4, 5, 6, 0 }), Image, Error) && Image.Warnings.Size() == 1 && Image.NumChannels == 3 && Image.Pixels.Size() == 16);
+        TEST_EXPECT(Image.Pixels.Size() == 16 && Image.Pixels[3] == 255 && Image.Pixels[7] == 255 && Image.Pixels[8] == 3 && Image.Pixels[11] == 255 && Image.Pixels[15] == 255);
+    }
+
+    TEST_SECTION(TEXT("Bitfields leaving a channel out give it zero, and those with gaps take the bits up to the highest"));
+    {
+        FBMPImage Image;
+        FString   Error;
+        TArray64<uint8> RedOnly = MakeBMP("BM", 40, 1, 1, 32, 3, { 0, 0, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0 });
+        RedOnly[10] = 14 + 40 + 12;
+        TEST_EXPECT(ReadBMP(RedOnly, Image, Error) && Image.Pixels.Size() == 4 && Image.Pixels[0] == 255 && Image.Pixels[1] == 0 && Image.Pixels[2] == 0 && Image.Pixels[3] == 255);
+
+        // Red's mask is binary 1011, its largest value 11, so 1010 is 10 of 11
+        TArray64<uint8> Gapped = MakeBMP("BM", 40, 1, 1, 32, 3, { 0x0B, 0, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0xFF, 0, 0x0A, 0, 0, 0 });
+        Gapped[10] = 14 + 40 + 12;
+        TEST_EXPECT(ReadBMP(Gapped, Image, Error) && Image.Pixels.Size() == 4 && Image.Pixels[0] > 100 && Image.Pixels[1] == 0 && Image.Pixels[2] == 0);
+    }
+
+    TEST_SECTION(TEXT("An embedded PNG's ICC profile and orientation come with it"));
+    {
+        const uint8      Pixel[] = { 10, 20, 30 };
+        const FImageView View(Pixel, 1, 1, EImageFormat::R8G8B8);
+
+        FPNGWriteOptions Options;
+        Options.ICCProfileName = TEXT("Scanner");
+        Options.ICCProfile     = { 1, 2, 3, 4, 5 };
+
+        TArray64<uint8> PNGBytes;
+        FString         Error;
+        TEST_EXPECT(PNG::Write(View, PNGBytes, Error, Options));
+
+        FBMPImage       Image;
+        TArray64<uint8> Bytes = MakeBMP("BM", 40, 1, 1, 0, 5, {});
+        Bytes.Append(PNGBytes.Data(), PNGBytes.Size());
+        TEST_EXPECT(ReadBMP(Bytes, Image, Error) && Image.ICCProfile == Options.ICCProfile && Image.Orientation == 0 && Image.Pixels.Size() == 4 && Image.Pixels[0] == 10);
+
+        // An Exif orientation of 6 and a profile put into the fixture's JPEG after its SOI
+        const uint8 Segments[] = { 0xFF, 0xE1, 0, 34, 'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0,
+            0xFF, 0xE2, 0, 19, 'I', 'C', 'C', '_', 'P', 'R', 'O', 'F', 'I', 'L', 'E', 0, 1, 1, 7, 8, 9 };
+        TArray64<uint8> Whole;
+        TEST_EXPECT(ReadBMPFixture(TEXT("embedded_jpeg.bmp"), Whole) && Whole.Size() > 100);
+        const int64 SOI = Whole.Size() > 100 ? int64(Whole[10]) | (int64(Whole[11]) << 8) : 0;
+        Bytes.Clear();
+        Bytes.Append(Whole.Data(), SOI + 2);
+        Bytes.Append(Segments, ARRAY_COUNT(Segments));
+        Bytes.Append(Whole.Data() + SOI + 2, Whole.Size() - SOI - 2);
+        TEST_EXPECT(ReadBMP(Bytes, Image, Error) && Image.Orientation == 6 && Image.ICCProfile == TArray<uint8>({ 7, 8, 9 }) && Image.Warnings.IsEmpty());
     }
 
     TEST_SECTION(TEXT("Refused by name: OS/2 bitmap arrays and icons, header sizes BMP doesn't have, CMYK, 64-bit scRGB, OS/2's Huffman fax bitmaps, depths a compression can't have and no pixels"));
@@ -142,6 +192,7 @@ bool BMP_Test()
         TEST_EXPECT(RefusesWith(MakeBMP("BM", 64, 1, 1, 1, 3, { 0, 0, 0, 0 }), TEXT("Huffman")));
         TEST_EXPECT(RefusesWith(MakeBMP("BM", 40, 1, 1, 4, 1, { 0, 0, 0, 0 }), TEXT("4 bits a pixel with compression 1")));
         TEST_EXPECT(RefusesWith(MakeBMP("BM", 40, 0, 1, 24, 0, { 0, 0, 0, 0 }), TEXT("without pixels")));
+        TEST_EXPECT(RefusesWith(MakeBMP("BM", 40, 2147483647, 2147483647, 24, 0, {}), TEXT("isn't a size")));
         TEST_EXPECT(RefusesWith({ 0x89, 0x50, 0x4E, 0x47 }, TEXT("\"BM\"")));
 
         const TArray64<uint8> Valid = MakeBMP("BM", 40, 1, 1, 24, 0, { 1, 2, 3, 0 });

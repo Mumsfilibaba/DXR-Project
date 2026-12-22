@@ -646,6 +646,26 @@ bool TArray_Test()
         }
     }
 
+    TEST_SECTION(TEXT("A resize there isn't memory for says so and leaves the array as it was"));
+    {
+        TArray64<uint64> Numbers = { 1, 2, 3 };
+        TEST_EXPECT(!Numbers.TryResizeUninitialized(int64(1) << 57) && !Numbers.TryResizeUninitialized(int64(1) << 61) && !Numbers.TryResizeUninitialized(-1));
+        TEST_EXPECT(Numbers.Size() == 3 && Numbers[0] == 1 && Numbers[2] == 3);
+        TEST_EXPECT(Numbers.TryResizeUninitialized(5) && Numbers.Size() == 5 && Numbers[0] == 1 && Numbers[2] == 3);
+        TEST_EXPECT(Numbers.TryResizeUninitialized(2) && Numbers.Size() == 2 && Numbers[1] == 2);
+
+        TArray<FString> Names = { TEXT("A name too long to be kept inside the string"), TEXT("b") };
+        TEST_EXPECT(Names.TryResizeUninitialized(2) && Names.Size() == 2 && Names[0].Length() == 44 && Names[1] == TEXT("b"));
+    }
+
+    TEST_SECTION(TEXT("An array near the most its size can count still grows by more than what it's asked for"));
+    {
+        TArray<uint8, TDefaultArrayAllocator<uint8, int16>> Bytes;
+        Bytes.Resize(25000);
+        Bytes.Add(1);
+        TEST_EXPECT(Bytes.Size() == 25001 && Bytes.Capacity() == 32767 && Bytes[25000] == 1);
+    }
+
     TEST_SECTION(TEXT("TArray64 counts in int64, so it holds more than 2^31 elements"));
     {
         static_assert(sizeof(TArray64<uint8>::SizeType) == 8, "TArray64's size is an int64");

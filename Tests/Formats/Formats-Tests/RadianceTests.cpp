@@ -368,6 +368,11 @@ bool Radiance_Test()
         TEST_EXPECT(RefusesWith("#?RADIANCE\n\n-Y 2 -Y 3\n", None, TEXT("isn't two axes")));
         TEST_EXPECT(RefusesWith("#?RADIANCE\n\n-Y 0 +X 3\n", None, TEXT("0x3")) || RefusesWith("#?RADIANCE\n\n-Y 0 +X 3\n", None, TEXT("3x0")));
 
+        // 2^30 + 4 texels a scanline, whose bytes would wrap to 16 in 32 bits
+        TArray<uint8> Texels;
+        Texels.Reset(64, uint8(1));
+        TEST_EXPECT(RefusesWith("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 8 -X 1073741828\n", Texels, TEXT("isn't a size")));
+
         const TArray<uint8> Short = { 2, 2, 0, 8, 136, 50 };
         TEST_EXPECT(RefusesWith("#?RADIANCE\n\n-Y 1 +X 8\n", Short, TEXT("ends inside a scanline")));
 

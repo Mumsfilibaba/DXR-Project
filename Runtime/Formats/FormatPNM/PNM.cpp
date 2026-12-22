@@ -1,11 +1,11 @@
 #include "Core/Containers/StringConversion.h"
+#include "Core/Image/ImageMemory.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "FormatPNM/PNM.h"
 
 #include <cstdlib>
-#include <cstring>
 
 // After Netpbm's PBM, PGM, PPM and PAM specifications, and Paul Debevec's PFM
 
@@ -308,7 +308,11 @@ bool PNM::Read(const uint8* Data, uint64 Size, bool bDecode, FPNMImage& OutImage
     if (OutImage.Kind == EPNMKind::FloatGrey || OutImage.Kind == EPNMKind::FloatColor)
     {
         // Rows bottom first; each sample 4 bytes in the scale's byte order
-        OutImage.Colors.Reset(NumPixels * 4, 0.0f);
+        if (!ImageMemory::AllocateFilled(int64(Width), int64(Height), 4, 0.0f, OutImage.Colors, OutError))
+        {
+            return false;
+        }
+
         for (int64 Row = 0; Row < int64(Height); ++Row)
         {
             float* Out = OutImage.Colors.Data() + (int64(Height) - 1 - Row) * int64(Width) * 4;
@@ -358,17 +362,14 @@ bool PNM::Read(const uint8* Data, uint64 Size, bool bDecode, FPNMImage& OutImage
     const uint32 Target  = bWide ? 65535u : 255u;
     const bool   bASCII  = Magic == '1' || Magic == '2' || Magic == '3';
     const bool   bPacked = Magic == '4';
-    if (bWide)
+    if (!(bWide ? ImageMemory::AllocateFilled(int64(Width), int64(Height), 4, uint16(0), OutImage.Samples, OutError)
+                : ImageMemory::AllocateFilled(int64(Width), int64(Height), 4, uint8(0), OutImage.Pixels, OutError)))
     {
-        OutImage.Samples.Reset(NumPixels * 4, uint16(0));
-    }
-    else
-    {
-        OutImage.Pixels.Reset(NumPixels * 4, uint8(0));
+        return false;
     }
 
     // A PBM is a bitmap whose 1 is black; everything else a sample from 0 to the largest value
-    auto Scale16 = [&](uint64 Value) -> uint32
+    auto Scale = [&](uint64 Value) -> uint32
     {
         if (bBitmapBlackIsOne)
         {
@@ -442,7 +443,7 @@ bool PNM::Read(const uint8* Data, uint64 Size, bool bDecode, FPNMImage& OutImage
                 }
             }
 
-            Values[Channel] = Scale16(Value);
+            Values[Channel] = Scale(Value);
         }
 
         // Grey fills red, green and blue, and its alpha, the second sample, moves to the fourth

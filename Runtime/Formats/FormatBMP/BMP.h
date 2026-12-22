@@ -35,8 +35,11 @@ struct FBMPImage
     /** @brief RGBA bytes, row by row from the top, 255 without alpha */
     TArray64<uint8> Pixels;
 
-    /** @brief A V5 header's embedded ICC profile, empty without one */
+    /** @brief A V5 header's embedded ICC profile, or an embedded PNG or JPEG's; empty without one */
     TArray<uint8> ICCProfile;
+
+    /** @brief An embedded PNG or JPEG's Exif orientation, 1 to 8, or 0 without one */
+    uint16 Orientation = 0;
 
     /** @brief Damage read past: pixel data cut short, palette indices past the palette's end */
     TArray<FString> Warnings;

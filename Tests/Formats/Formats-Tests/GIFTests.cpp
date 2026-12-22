@@ -107,6 +107,10 @@ bool GIF_Test()
 
         // Index 3 in a two-entry table: clear (4), 3, end (5)
         TEST_EXPECT(ReadGIF(MakeTinyGIF(0x80, 2, { 0x5C, 0x01 }), 0, Image, Error) && Image.Warnings.Size() == 2 && Image.Warnings[1].Contains(TEXT("past its colour table")));
+
+        // A minimum code width of 1: clear (2) and 1 at 2 bits, then 0, 4 (1 0) and end (3) at 3, as the first entry added needs them
+        TEST_EXPECT(ReadGIF(MakeTinyGIF(0x80, 1, { 0x06, 0x0E }), 0, Image, Error) && Image.Warnings.IsEmpty());
+        TEST_EXPECT(Image.Pixels.Size() == 16 && Image.Pixels[0] == 255 && Image.Pixels[4] == 0 && Image.Pixels[8] == 255 && Image.Pixels[12] == 0);
     }
 
     TEST_SECTION(TEXT("Refused by name: not a GIF, no images, a frame past the last, no colour table and a code width LZW can't start at"));

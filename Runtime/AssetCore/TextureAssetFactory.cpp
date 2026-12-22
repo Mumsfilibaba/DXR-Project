@@ -1694,8 +1694,8 @@ static void DecodeRadiance(const FRadianceImage& Image, bool bFloat, bool bSRGB,
     TRACE_SCOPE(TEXT("Texture: decode Radiance"));
     if (Width < Image.Width)
     {
-        TArray<float> Row;
-        Row.ResizeUninitialized(Image.Width * 4);
+        TArray64<float> Row;
+        Row.ResizeUninitialized(int64(Image.Width) * 4);
         const auto GetRow = [&Image, &Row](int32 Y)
         {
             Radiance::GetRowColors(Image, Y, Row.Data());
@@ -1861,8 +1861,8 @@ static void AddOrientationWarning(uint16 Orientation, FTextureBuildJob& Job)
     }
 }
 
-// A PNG's sRGB chunk says all there is; without it an ICC profile overrides gAMA and cHRM, as the PNG specification orders them, and
-// gAMA is checked against the curve the texture is read with
+// A PNG's cICP chunk says all there is; without it an ICC profile does, then an sRGB chunk, and then gAMA and cHRM, as the PNG
+// specification orders them. gAMA is checked against the curve the texture is read with
 static void AddPNGColorWarnings(const FPNGImage& Image, bool bColorSamples, bool bReadAsSRGB, FTextureBuildJob& Job)
 {
     static constexpr float SRGBGamma          = 1.0f / 2.2f;
@@ -1870,14 +1870,37 @@ static void AddPNGColorWarnings(const FPNGImage& Image, bool bColorSamples, bool
     static constexpr float PrimariesTolerance = 0.01f;
 
     AddOrientationWarning(Image.Orientation, Job);
-    if (!bColorSamples || Image.SRGBIntent.HasValue())
+    for (const FString& Warning : Image.Warnings)
     {
+        Job.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Job.SourcePath, *Warning));
+    }
+
+    if (!bColorSamples)
+    {
+        return;
+    }
+
+    if (Image.CodingPoints.HasValue())
+    {
+        // Rec. 709's primaries with sRGB's curve or none, as RGB of the full range
+        const FPNGCodingPoints Points = Image.CodingPoints.GetValue();
+        if (Points.Primaries != 1 || Points.Transfer != (bReadAsSRGB ? 13 : 8) || Points.Matrix != 0 || !Points.bFullRange)
+        {
+            Job.Warnings.Add(FString::Printf(TEXT("'%s' says in its cICP chunk its colours are in H.273's %u/%u/%u, which isn't applied: it's read as %s"), *Job.SourcePath,
+                uint32(Points.Primaries), uint32(Points.Transfer), uint32(Points.Matrix), bReadAsSRGB ? TEXT("sRGB") : TEXT("linear")));
+        }
+
         return;
     }
 
     if (!Image.ICCProfile.IsEmpty())
     {
         AddICCWarning(Image.ICCProfile, bColorSamples, Job);
+        return;
+    }
+
+    if (Image.SRGBIntent.HasValue())
+    {
         return;
     }
 
@@ -1894,12 +1917,12 @@ static void AddPNGColorWarnings(const FPNGImage& Image, bool bColorSamples, bool
 
     if (Image.Chromaticities.HasValue())
     {
-        const FPNGChromaticities& Chromaticities = Image.Chromaticities.GetValue();
-        const float Found[8]    = { Chromaticities.RedX, Chromaticities.RedY, Chromaticities.GreenX, Chromaticities.GreenY, Chromaticities.BlueX, Chromaticities.BlueY, Chromaticities.WhiteX, Chromaticities.WhiteY };
-        const float Expected[8] = { 0.64f, 0.33f, 0.30f, 0.60f, 0.15f, 0.06f, 0.3127f, 0.3290f };
-        for (int32 Index = 0; Index < 8; ++Index)
+        const FChromaticities Found = Image.Chromaticities.GetValue();
+        const FChromaticities SRGB;
+        const FChromaticity   Pairs[4][2] = { { Found.Red, SRGB.Red }, { Found.Green, SRGB.Green }, { Found.Blue, SRGB.Blue }, { Found.White, SRGB.White } };
+        for (const FChromaticity (&Pair)[2] : Pairs)
         {
-            if (Math::Abs(Found[Index] - Expected[Index]) > PrimariesTolerance)
+            if (Math::Abs(Pair[0].X - Pair[1].X) > PrimariesTolerance || Math::Abs(Pair[0].Y - Pair[1].Y) > PrimariesTolerance)
             {
                 Job.Warnings.Add(FString::Printf(TEXT("'%s' names primaries or a white point other than sRGB's in its cHRM chunk, which aren't converted"), *Job.SourcePath));
                 break;
@@ -2415,6 +2438,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
                 Job.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Job.SourcePath, *Warning));
             }
 
+            AddOrientationWarning(BMPImage.Orientation, Job);
             AddICCWarning(BMPImage.ICCProfile, bColorSamples, Job);
             ConvertRGBA8(::Move(BMPImage.Pixels), BMPImage.Width, BMPImage.Height, bFloat, Levels.Emplace());
         }

@@ -3,6 +3,7 @@
 #include "Core/Containers/StringConversion.h"
 #include "Core/Filesystem/File.h"
 #include "Core/Image/Exif.h"
+#include "Core/Image/ImageMemory.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/CRC.h"
@@ -27,6 +28,7 @@ static constexpr uint32 ChunkCHRM = MakeChunkType('c', 'H', 'R', 'M');
 static constexpr uint32 ChunkSRGB = MakeChunkType('s', 'R', 'G', 'B');
 static constexpr uint32 ChunkICCP = MakeChunkType('i', 'C', 'C', 'P');
 static constexpr uint32 ChunkEXIF = MakeChunkType('e', 'X', 'I', 'f');
+static constexpr uint32 ChunkCICP = MakeChunkType('c', 'I', 'C', 'P');
 static constexpr uint32 ChunkACTL = MakeChunkType('a', 'c', 'T', 'L');
 static constexpr uint32 ChunkCGBI = MakeChunkType('C', 'g', 'B', 'I');
 
@@ -343,6 +345,11 @@ static bool InflateProfile(const uint8* Data, uint64 Size, TArray<uint8>& OutPro
 static bool DecodeImage(const FPNGHeader& Header, const TArray64<uint8>& Compressed, FPNGImage& OutImage, FString& OutError)
 {
     TRACE_SCOPE(TEXT("PNG: decode"));
+    if (!ImageMemory::CheckSize(Header.Width, Header.Height, OutError))
+    {
+        return false;
+    }
+
     const int32 PixelBytes = Math::Max((GetStoredChannels(Header.ColorType) * Header.BitDepth) / 8, 1);
     const int32 NumPasses  = Header.bInterlaced ? 7 : 1;
 
@@ -359,8 +366,20 @@ static bool DecodeImage(const FPNGHeader& Header, const TArray64<uint8>& Compres
         }
     }
 
+    // DEFLATE makes at most 1032 bytes of each one, so a size past that is a lie the rows needn't be made room for
     TArray64<uint8> Raw;
-    Raw.ResizeUninitialized(static_cast<int64>(RawSize + ExtraDataRoom));
+    if (RawSize / 1032 > static_cast<uint64>(Compressed.Size()))
+    {
+        OutError = FString::Printf(TEXT("its image data doesn't inflate to the %llu bytes its header says it takes"), RawSize);
+        return false;
+    }
+
+    if (!Raw.TryResizeUninitialized(static_cast<int64>(RawSize + ExtraDataRoom)))
+    {
+        OutError = FString::Printf(TEXT("there isn't memory for its %llu bytes of image data"), RawSize);
+        return false;
+    }
+
     uint64 Written = 0;
     {
         TRACE_SCOPE(TEXT("PNG: inflate"));
@@ -371,15 +390,10 @@ static bool DecodeImage(const FPNGHeader& Header, const TArray64<uint8>& Compres
         }
     }
 
-    const int64 NumTexels = int64(Header.Width) * Header.Height;
-    const bool  bDeep     = Header.BitDepth == 16;
-    if (bDeep)
+    const bool bDeep = Header.BitDepth == 16;
+    if (!(bDeep ? ImageMemory::Allocate(Header.Width, Header.Height, 4, OutImage.Samples, OutError) : ImageMemory::Allocate(Header.Width, Header.Height, 4, OutImage.Pixels, OutError)))
     {
-        OutImage.Samples.ResizeUninitialized(NumTexels * 4);
-    }
-    else
-    {
-        OutImage.Pixels.ResizeUninitialized(NumTexels * 4);
+        return false;
     }
 
     TArray64<uint8> ZeroRow;
@@ -569,8 +583,9 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
 
             case ChunkTRNS:
             {
-                // An alpha for each palette entry up to its length, or the one grey or RGB colour that's transparent; the colour types with
-                // alpha can't have one, which libpng ignores
+                // An alpha for each palette entry up to its length, or the one grey or RGB colour that's transparent, in the low bits of 16;
+                // the colour types with alpha can't have one, which libpng ignores
+                const uint32 KeyMask = (1u << Header.BitDepth) - 1;
                 if (Header.ColorType == EPNGColorType::Palette && Header.NumPaletteEntries > 0 && Length <= static_cast<uint32>(Header.NumPaletteEntries))
                 {
                     for (uint32 Entry = 0; Entry < Length; ++Entry)
@@ -582,14 +597,14 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
                 }
                 else if (Header.ColorType == EPNGColorType::Grey && Length == 2)
                 {
-                    Header.Key[0]        = ReadBigEndian16(Chunk);
+                    Header.Key[0]        = ReadBigEndian16(Chunk) & KeyMask;
                     Header.bTransparency = true;
                 }
                 else if (Header.ColorType == EPNGColorType::RGB && Length == 6)
                 {
-                    Header.Key[0]        = ReadBigEndian16(Chunk);
-                    Header.Key[1]        = ReadBigEndian16(Chunk + 2);
-                    Header.Key[2]        = ReadBigEndian16(Chunk + 4);
+                    Header.Key[0]        = ReadBigEndian16(Chunk) & KeyMask;
+                    Header.Key[1]        = ReadBigEndian16(Chunk + 2) & KeyMask;
+                    Header.Key[2]        = ReadBigEndian16(Chunk + 4) & KeyMask;
                     Header.bTransparency = true;
                 }
 
@@ -647,7 +662,12 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
                         Values[Index] = static_cast<float>(ReadBigEndian32(Chunk + Index * 4)) / 100000.0f;
                     }
 
-                    OutImage.Chromaticities = FPNGChromaticities{ Values[0], Values[1], Values[2], Values[3], Values[4], Values[5], Values[6], Values[7] };
+                    FChromaticities Chromaticities;
+                    Chromaticities.White    = { Values[0], Values[1] };
+                    Chromaticities.Red      = { Values[2], Values[3] };
+                    Chromaticities.Green    = { Values[4], Values[5] };
+                    Chromaticities.Blue     = { Values[6], Values[7] };
+                    OutImage.Chromaticities = Chromaticities;
                 }
 
                 break;
@@ -675,7 +695,20 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
                 if (NameLength + 2 <= Length && Chunk[NameLength] == 0 && Chunk[NameLength + 1] == 0)
                 {
                     OutImage.ICCProfileName = StringCast<CHAR_T>(reinterpret_cast<const ANSICHAR*>(Chunk), static_cast<int32>(NameLength)).ToString();
-                    InflateProfile(Chunk + NameLength + 2, Length - NameLength - 2, OutImage.ICCProfile);
+                    if (!InflateProfile(Chunk + NameLength + 2, Length - NameLength - 2, OutImage.ICCProfile))
+                    {
+                        OutImage.Warnings.Add(FString(TEXT("Its ICC profile doesn't inflate, so it's left out")));
+                    }
+                }
+
+                break;
+            }
+
+            case ChunkCICP:
+            {
+                if (Length == 4)
+                {
+                    OutImage.CodingPoints = FPNGCodingPoints{ Chunk[0], Chunk[1], Chunk[2], Chunk[3] != 0 };
                 }
 
                 break;

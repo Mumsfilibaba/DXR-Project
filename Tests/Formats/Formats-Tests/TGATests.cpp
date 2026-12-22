@@ -98,6 +98,10 @@ bool TGA_Test()
         First5[3] = 5;
         TEST_EXPECT(ReadTGA(First5, Image, Error) && Image.Warnings.Size() == 1 && Image.Warnings[0].Contains(TEXT("past the map's end")));
         TEST_EXPECT(Image.Pixels.Size() == 8 && Image.Pixels[0] == 60 && Image.Pixels[1] == 50 && Image.Pixels[2] == 40 && Image.Pixels[4] == 0 && Image.Pixels[7] == 255);
+
+        // A 32-bit map without alpha and an index past its end, which doesn't make the zero in the map alpha
+        TEST_EXPECT(ReadTGA(MakeTGA(1, 1, 1, 32, 2, 1, 8, 0x20, { 10, 20, 30, 0, 0, 5 }), Image, Error) && Image.Warnings.Size() == 1 && Image.NumChannels == 3);
+        TEST_EXPECT(Image.Pixels.Size() == 8 && Image.Pixels[0] == 30 && Image.Pixels[3] == 255 && Image.Pixels[7] == 255);
     }
 
     TEST_SECTION(TEXT("Refused by name: no image data, the obsolete Huffman and quadtree types, a colour-mapped image without a map, depths a type can't have, no pixels and interleaved rows; IsTGA turns down what isn't a header"));

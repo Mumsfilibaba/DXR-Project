@@ -1,5 +1,6 @@
 #include "Core/Containers/StringConversion.h"
 #include "Core/Image/Chromaticities.h"
+#include "Core/Image/ImageMemory.h"
 #include "Core/Math/Math.h"
 #include "Core/Math/Matrix3.h"
 #include "Core/Memory/Memory.h"
@@ -9,7 +10,6 @@
 
 #include <cmath>
 #include <cstdlib>
-#include <string>
 
 // A header line longer than this isn't a Radiance header, whatever follows
 static constexpr int32 MaxHeaderLine = 4096;
@@ -33,17 +33,17 @@ public:
     {
     }
 
-    bool ReadLine(std::string& OutLine)
+    bool ReadLine(FAnsiString& OutLine)
     {
-        OutLine.clear();
+        const uint64 Start = Offset;
         while (Offset < Size && Data[Offset] != '\n')
         {
-            if (OutLine.size() >= static_cast<size_t>(MaxHeaderLine))
+            if (Offset - Start >= static_cast<uint64>(MaxHeaderLine))
             {
                 return false;
             }
 
-            OutLine.push_back(static_cast<char>(Data[Offset++]));
+            ++Offset;
         }
 
         if (Offset >= Size)
@@ -51,12 +51,9 @@ public:
             return false;
         }
 
+        const uint64 Length = Offset > Start && Data[Offset - 1] == '\r' ? Offset - 1 - Start : Offset - Start;
+        OutLine = FAnsiString(reinterpret_cast<const ANSICHAR*>(Data + Start), static_cast<int32>(Length));
         ++Offset;
-        if (!OutLine.empty() && OutLine.back() == '\r')
-        {
-            OutLine.pop_back();
-        }
-
         return true;
     }
 
@@ -89,15 +86,10 @@ private:
     uint64       Offset = 0;
 };
 
-static bool StartsWith(const std::string& Line, const char* Prefix)
-{
-    return Line.compare(0, std::char_traits<char>::length(Prefix), Prefix) == 0;
-}
-
 // Reads Count numbers after a variable's name, as atof reads each
-static bool ReadNumbers(const std::string& Line, size_t Start, float* OutValues, int32 Count)
+static bool ReadNumbers(const FAnsiString& Line, int32 Start, float* OutValues, int32 Count)
 {
-    const char* Cursor = Line.c_str() + Start;
+    const char* Cursor = *Line + Start;
     for (int32 Index = 0; Index < Count; ++Index)
     {
         char*        End   = nullptr;
@@ -300,34 +292,28 @@ bool Radiance::Read(const uint8* Data, uint64 Size, bool bDecode, FRadianceImage
     }
 
     FRadianceCursor Cursor(Data, Size);
-    std::string     Line;
+    FAnsiString     Line;
     bool            bEnded = false;
     while (Cursor.ReadLine(Line))
     {
-        if (Line.empty())
+        if (Line.IsEmpty())
         {
             bEnded = true;
             break;
         }
 
-        if (StartsWith(Line, "FORMAT="))
+        if (Line.StartsWith("FORMAT="))
         {
-            size_t Start = 7;
-            while (Start < Line.size() && (Line[Start] == ' ' || Line[Start] == '\t'))
-            {
-                ++Start;
-            }
-
-            const std::string Format = Line.substr(Start, Line.find_last_not_of(" \t") + 1 - Start);
+            const FAnsiString Format = Line.SubString(7, Line.Length() - 7).Trim();
             if (Format != "32-bit_rle_rgbe" && Format != "32-bit_rle_xyze")
             {
-                OutError = FString::Printf(TEXT("its format is '%s' rather than 32-bit_rle_rgbe or 32-bit_rle_xyze"), *StringCast<CHAR_T>(Format.c_str()).ToString());
+                OutError = FString::Printf(TEXT("its format is '%s' rather than 32-bit_rle_rgbe or 32-bit_rle_xyze"), *StringCast<CHAR_T>(*Format).ToString());
                 return false;
             }
 
             OutImage.bXYZ = Format == "32-bit_rle_xyze";
         }
-        else if (StartsWith(Line, "EXPOSURE="))
+        else if (Line.StartsWith("EXPOSURE="))
         {
             float Exposure = 1.0f;
             if (ReadNumbers(Line, 9, &Exposure, 1))
@@ -335,7 +321,7 @@ bool Radiance::Read(const uint8* Data, uint64 Size, bool bDecode, FRadianceImage
                 OutImage.Exposure *= Exposure;
             }
         }
-        else if (StartsWith(Line, "COLORCORR="))
+        else if (Line.StartsWith("COLORCORR="))
         {
             float Correction[3] = { 1.0f, 1.0f, 1.0f };
             if (ReadNumbers(Line, 10, Correction, 3))
@@ -343,7 +329,7 @@ bool Radiance::Read(const uint8* Data, uint64 Size, bool bDecode, FRadianceImage
                 OutImage.ColorCorrection = OutImage.ColorCorrection * FVector3(Correction[0], Correction[1], Correction[2]);
             }
         }
-        else if (StartsWith(Line, "PIXASPECT="))
+        else if (Line.StartsWith("PIXASPECT="))
         {
             float Aspect = 1.0f;
             if (ReadNumbers(Line, 10, &Aspect, 1))
@@ -351,7 +337,7 @@ bool Radiance::Read(const uint8* Data, uint64 Size, bool bDecode, FRadianceImage
                 OutImage.PixelAspect *= Aspect;
             }
         }
-        else if (StartsWith(Line, "PRIMARIES="))
+        else if (Line.StartsWith("PRIMARIES="))
         {
             float Primaries[8];
             if (ReadNumbers(Line, 10, Primaries, 8) && IsTriangle(Primaries))
@@ -370,10 +356,10 @@ bool Radiance::Read(const uint8* Data, uint64 Size, bool bDecode, FRadianceImage
     // The resolution line gives the axis scanlines step along first, then the one each scanline runs along
     FResolutionAxis Major;
     FResolutionAxis Minor;
-    const char*     Resolution = Line.c_str();
+    const char*     Resolution = *Line;
     if (!ReadResolutionAxis(Resolution, Major) || !ReadResolutionAxis(Resolution, Minor) || Major.Axis == Minor.Axis)
     {
-        OutError = FString::Printf(TEXT("its resolution line '%s' isn't two axes such as -Y 512 +X 768"), *StringCast<CHAR_T>(Line.c_str()).ToString());
+        OutError = FString::Printf(TEXT("its resolution line '%s' isn't two axes such as -Y 512 +X 768"), *StringCast<CHAR_T>(*Line).ToString());
         return false;
     }
 
@@ -393,15 +379,19 @@ bool Radiance::Read(const uint8* Data, uint64 Size, bool bDecode, FRadianceImage
         return true;
     }
 
-    OutImage.Texels.ResizeUninitialized(Width * Height);
+    if (!ImageMemory::Allocate(Width, Height, 1, OutImage.Texels, OutError))
+    {
+        return false;
+    }
+
     uint8* Texels = reinterpret_cast<uint8*>(OutImage.Texels.Data());
 
     // Scanlines that run left to right along a row go straight into place; any other order is gathered first
-    const bool    bInPlace = bRows && Minor.bPositive;
-    TArray<uint8> Scanline;
-    if (!bInPlace)
+    const bool      bInPlace = bRows && Minor.bPositive;
+    TArray64<uint8> Scanline;
+    if (!bInPlace && !ImageMemory::Allocate(Minor.Count, 1, 4, Scanline, OutError))
     {
-        Scanline.ResizeUninitialized(static_cast<int32>(Minor.Count * 4));
+        return false;
     }
 
     for (int64 Index = 0; Index < Major.Count; ++Index)

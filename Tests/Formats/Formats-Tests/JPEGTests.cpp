@@ -69,6 +69,23 @@ static TArray64<uint8> MakeTinyJPEG(uint8 Marker = 0xC0, TArray<uint8> Frame = {
     return Bytes;
 }
 
+// A lossless stream of Frame, its tables' one DC table given as the 16 counts and symbols of a DHT, and its one scan's components
+static TArray64<uint8> MakeLosslessJPEG(const TArray<uint8>& Frame, const TArray<uint8>& Table, const TArray<uint8>& Scan, const TArray<uint8>& Data, bool bJFIF = false)
+{
+    TArray64<uint8> Bytes = { 0xFF, 0xD8 };
+    if (bJFIF)
+    {
+        AppendMarker(Bytes, 0xE0, { 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0 });
+    }
+
+    AppendMarker(Bytes, 0xC3, Frame);
+    AppendMarker(Bytes, 0xC4, Table);
+    AppendMarker(Bytes, 0xDA, Scan);
+    Bytes.Append(Data.Data(), Data.Size());
+    Bytes.Append({ 0xFF, 0xD9 });
+    return Bytes;
+}
+
 bool JPEG_Test()
 {
     TEST_BEGIN();
@@ -230,6 +247,69 @@ bool JPEG_Test()
             && Split.Pixels != Expected.Pixels);
     }
 
+    TEST_SECTION(TEXT("Damage in the image data costs what it touches: a marker made inside a scan ends it with a warning, and after a lost restart marker the next one is back in step"));
+    {
+        TArray64<uint8> Bytes;
+        FJPEGImage      Whole;
+        FJPEGImage      Image;
+        FString         Error;
+
+        // A stuffed zero after 0xFF turned into a marker, whose length would be the image data after it
+        TEST_EXPECT(ReadJPEGFixture(TEXT("oiio_422.jpg"), Bytes) && ReadJPEG(Bytes, Whole, Error) && Bytes.Size() > 1744 && Bytes[1743] == 0xFF && Bytes[1744] == 0);
+        Bytes[1744] = 0x5A;
+        TEST_EXPECT(ReadJPEG(Bytes, Image, Error) && !Image.Warnings.IsEmpty() && Image.Pixels.Size() == Whole.Pixels.Size());
+        TEST_EXPECT(Image.Pixels.Size() == Whole.Pixels.Size() && Memory::Memcmp(Image.Pixels.Data(), Whole.Pixels.Data(), int64(Whole.Width) * 8 * 4) == 0);
+
+        // RST0 lost: the second interval is gone, and the rows from the sixth on are as they were
+        TEST_EXPECT(ReadJPEGFixture(TEXT("baseline_440_restart_std.jpg"), Bytes) && ReadJPEG(Bytes, Whole, Error) && Bytes.Size() > 399 && Bytes[398] == 0xFF && Bytes[399] == 0xD0);
+        Bytes[398] = 0;
+        TEST_EXPECT(ReadJPEG(Bytes, Image, Error) && !Image.Warnings.IsEmpty() && Image.Pixels.Size() == Whole.Pixels.Size() && Image.Pixels != Whole.Pixels);
+        const int64 Rows34 = int64(Whole.Width) * 34 * 4;
+        TEST_EXPECT(Image.Pixels.Size() == Whole.Pixels.Size() && Memory::Memcmp(Image.Pixels.Data() + Rows34, Whole.Pixels.Data() + Rows34, Whole.Pixels.Size() - Rows34) == 0);
+
+        // The same marker turned into one no scan can have, which is passed over
+        Bytes[398] = 0xFF;
+        Bytes[399] = 0x5A;
+        TEST_EXPECT(ReadJPEG(Bytes, Image, Error) && Image.Pixels.Size() == Whole.Pixels.Size()
+            && Memory::Memcmp(Image.Pixels.Data() + Rows34, Whole.Pixels.Data() + Rows34, Whole.Pixels.Size() - Rows34) == 0);
+    }
+
+    TEST_SECTION(TEXT("Lossless samples stay within their precision whatever the differences, and those of fewer than 8 bits are scaled to 8"));
+    {
+        // Every difference 32768, on 12 bits
+        const TArray<uint8> Frame = { 12, 0, 8, 0, 8, 3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0 };
+        const TArray<uint8> Table = { 0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16 };
+        const TArray<uint8> Scan  = { 3, 1, 0, 2, 0, 3, 0, 1, 0, 0 };
+        TArray<uint8>       Zeros;
+        Zeros.Resize(24);
+
+        FJPEGImage Image;
+        FString    Error;
+        for (const bool bJFIF : { false, true })
+        {
+            TEST_EXPECT(ReadJPEG(MakeLosslessJPEG(Frame, Table, Scan, Zeros, bJFIF), Image, Error) && Image.Samples.Size() == 256
+                && Image.ColorSpace == (bJFIF ? EJPEGColorSpace::YCbCr : EJPEGColorSpace::RGB));
+            bool bWithin = true;
+            for (const uint16 Sample : Image.Samples)
+            {
+                bWithin = bWithin && Sample <= 4095;
+            }
+
+            TEST_EXPECT(bWithin);
+        }
+
+        // 4-bit grey: 8 and a difference of 7, then none, so white
+        const TArray<uint8> Table4 = { 0x00, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0 };
+        TEST_EXPECT(ReadJPEG(MakeLosslessJPEG({ 4, 0, 1, 0, 8, 1, 1, 0x11, 0 }, Table4, { 1, 1, 0, 1, 0, 0 }, { 0x7A, 0xAA, 0xBF }), Image, Error) && Image.Precision == 4 && Image.Pixels.Size() == 32);
+        bool bWhite = true;
+        for (const uint8 Value : Image.Pixels)
+        {
+            bWhite = bWhite && Value == 255;
+        }
+
+        TEST_EXPECT(bWhite);
+    }
+
     TEST_SECTION(TEXT("Refused by name: not a JPEG, hierarchical and lossless arithmetic frames, a height left to DNL, two components, fractional sampling, a missing quantization table, a Huffman table with more codes than room, and a bad progression"));
     {
         TEST_EXPECT(RefusesWith({ 0x89, 0x50, 0x4E, 0x47 }, TEXT("SOI")));
@@ -259,6 +339,23 @@ bool JPEG_Test()
         }
 
         TEST_EXPECT(RefusesWith(Bogus, TEXT("more codes")));
+
+        // 255 codes of one bit, which filling the lookup before counting would write far past its end
+        TArray<uint8> TooMany = { 0x00, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+        TooMany.Resize(17 + 255);
+        TArray64<uint8> Overfull = { 0xFF, 0xD8 };
+        AppendMarker(Overfull, 0xC4, TooMany);
+        Overfull.Append({ 0xFF, 0xD9 });
+        TEST_EXPECT(RefusesWith(Overfull, TEXT("more codes")));
+
+        // One component read as the three a caller says it has, as a TIFF's strips are
+        for (const EJPEGColorSpace ColorSpace : { EJPEGColorSpace::RGB, EJPEGColorSpace::YCbCr, EJPEGColorSpace::CMYK })
+        {
+            FJPEGDecodeOptions Options;
+            Options.ColorSpace = ColorSpace;
+            Error.Clear();
+            TEST_EXPECT(!ReadJPEG(MakeTinyJPEG(), Image, Error, Options) && Error.Contains(TEXT("1 components rather than")));
+        }
 
         // A progressive AC scan of two components
         TArray64<uint8> Progressive = MakeTinyJPEG(0xC2, { 8, 0, 8, 0, 8, 3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0 });

@@ -95,6 +95,7 @@ bool PIC_Test()
         TEST_EXPECT(ReadPIC(MakePIC(2, { 0, 8, 0, 0xE0 }, { 1, 2, 3 }), Image, Error) && Image.Warnings.Size() == 1 && Image.Warnings[0].Contains(TEXT("ends early")));
         TEST_EXPECT(ReadPIC(MakePIC(2, { 0, 8, 2, 0x80 }, { 130, 9 }), Image, Error) && Image.Warnings.Size() == 1 && Image.Warnings[0].Contains(TEXT("past the end of their row")));
         TEST_EXPECT(Image.Pixels.Size() == 8 && Image.Pixels[0] == 9 && Image.Pixels[4] == 9 && Image.Pixels[5] == 255);
+        TEST_EXPECT(ReadPIC(MakePIC(4, { 0, 8, 1, 0x80 }, { 10, 9 }), Image, Error) && Image.Warnings.Size() == 1 && Image.Warnings[0].Contains(TEXT("past the end of their row")));
     }
 
     TEST_SECTION(TEXT("Refused by name: not a PIC, channels of other than 8 bits, a compression PIC doesn't have, no pixels, and packets running past the end"));

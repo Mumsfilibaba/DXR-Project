@@ -96,6 +96,7 @@ bool ImageFile::Read(const uint8* Data, uint64 Size, FDecodedImage& OutImage, FS
             OutImage.Width       = Image.Width;
             OutImage.Height      = Image.Height;
             OutImage.NumChannels = Image.NumChannels;
+            OutImage.Warnings    = ::Move(Image.Warnings);
             TakeSamples(::Move(Image.Pixels), ::Move(Image.Samples), ::Move(NoColors), OutImage);
             return true;
         }

@@ -363,6 +363,26 @@ bool PNG_Test()
         TEST_EXPECT(PNG::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, Image, Error) && Image.Width == 4 && Image.BitDepth == 2 && Image.Pixels.IsEmpty());
     }
 
+    TEST_SECTION(TEXT("Only a tRNS key's low bits count, as the specification has it"));
+    {
+        FPNGImage Image;
+        FString   Error;
+        TEST_EXPECT(ReadPNG(MakePNG(MakeHeader(2, 1, 8, 0), { { "tRNS", { 0xFF, 7 } } }, { 0, 7, 8 }), Image, Error) && Image.Pixels.Size() == 8 && Image.Pixels[3] == 0 && Image.Pixels[7] == 255);
+        TEST_EXPECT(ReadPNG(MakePNG(MakeHeader(1, 1, 8, 2), { { "tRNS", { 0xFF, 7, 1, 8, 2, 9 } } }, { 0, 7, 8, 9 }), Image, Error) && Image.Pixels.Size() == 4 && Image.Pixels[3] == 0);
+    }
+
+    TEST_SECTION(TEXT("cICP's code points are kept, and an ICC profile that doesn't inflate is warned of"));
+    {
+        FPNGImage Image;
+        FString   Error;
+        TEST_EXPECT(ReadPNG(MakePNG(MakeHeader(1, 1, 8, 0), { { "cICP", { 9, 16, 0, 1 } } }, { 0, 7 }), Image, Error) && Image.CodingPoints.HasValue() && Image.Warnings.IsEmpty());
+        const FPNGCodingPoints Points = Image.CodingPoints.HasValue() ? Image.CodingPoints.GetValue() : FPNGCodingPoints();
+        TEST_EXPECT(Points.Primaries == 9 && Points.Transfer == 16 && Points.Matrix == 0 && Points.bFullRange);
+
+        TEST_EXPECT(ReadPNG(MakePNG(MakeHeader(1, 1, 8, 0), { { "iCCP", { 'a', 0, 0, 1, 2, 3 } } }, { 0, 7 }), Image, Error) && !Image.CodingPoints.HasValue());
+        TEST_EXPECT(Image.ICCProfile.IsEmpty() && Image.Warnings.Size() == 1 && Image.Warnings[0].Contains(TEXT("ICC profile doesn't inflate")));
+    }
+
     TEST_SECTION(TEXT("The colour and metadata chunks are kept: gAMA, cHRM, sRGB, iCCP's name and inflated profile, eXIf, and acTL"));
     {
         TArray<uint8> Gamma;
@@ -381,7 +401,7 @@ bool PNG_Test()
         FString   Error;
         TEST_EXPECT(ReadPNG(MakePNG(MakeHeader(1, 1, 8, 0), { { "gAMA", Gamma }, { "cHRM", Chromaticities }, { "sRGB", { 1 } }, { "iCCP", Profile }, { "eXIf", { 'M', 'M', 0, 42 } }, { "acTL", Animation } }, { 0, 7 }), Image, Error));
         TEST_EXPECT(Image.Gamma.HasValue() && Math::Abs(Image.Gamma.GetValue() - 0.45455f) < 1.0e-6f);
-        TEST_EXPECT(Image.Chromaticities.HasValue() && Image.Chromaticities.GetValue().RedX == 0.64f && Image.Chromaticities.GetValue().BlueY == 0.06f);
+        TEST_EXPECT(Image.Chromaticities.HasValue() && Image.Chromaticities.GetValue().Red.X == 0.64f && Image.Chromaticities.GetValue().Blue.Y == 0.06f);
         TEST_EXPECT(Image.SRGBIntent.HasValue() && Image.SRGBIntent.GetValue() == 1 && Image.bAnimated);
         TEST_EXPECT(Image.ICCProfileName == TEXT("Scanner") && Image.ICCProfile == TArray<uint8>({ 1, 2, 3, 4, 5 }) && Image.Exif.Size() == 4);
     }
@@ -555,6 +575,8 @@ bool PNG_Test()
         AppendChunk(Empty, "IEND", {});
         TEST_EXPECT(RefusesWith(Empty, TEXT("no image data")));
         TEST_EXPECT(RefusesWith(MakePNG(MakeHeader(1, 1, 3, 0), {}, { 0, 7 }), TEXT("colour type 0 at 3 bits")));
+        TEST_EXPECT(RefusesWith(MakePNG(MakeHeader(2147483647, 2147483647, 8, 0), {}, { 0, 7 }), TEXT("isn't a size")));
+        TEST_EXPECT(RefusesWith(MakePNG(MakeHeader(60000, 60000, 16, 6), {}, { 0, 7 }), TEXT("doesn't inflate")));
     }
 
     TEST_END();

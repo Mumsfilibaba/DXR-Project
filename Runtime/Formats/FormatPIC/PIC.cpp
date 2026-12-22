@@ -1,3 +1,4 @@
+#include "Core/Image/ImageMemory.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
@@ -112,7 +113,11 @@ bool PIC::Read(const uint8* Data, uint64 Size, bool bDecode, FPICImage& OutImage
     }
 
     const int64 Width = OutImage.Width;
-    OutImage.Pixels.Reset(Width * OutImage.Height * 4, uint8(255));
+    if (!ImageMemory::AllocateFilled(Width, OutImage.Height, 4, uint8(255), OutImage.Pixels, OutError))
+    {
+        return false;
+    }
+
     bool bShort   = false;
     bool bOverrun = false;
     for (int64 Y = 0; Y < OutImage.Height && !bShort; ++Y)
@@ -148,7 +153,8 @@ bool PIC::Read(const uint8* Data, uint64 Size, bool bDecode, FPICImage& OutImage
                 if (Packet.Compression == PureRuns)
                 {
                     // A count and one pixel repeated that many times
-                    bShort = !ReadChannels(Data, Size, Position, Packet.Channels, Values);
+                    bShort   = !ReadChannels(Data, Size, Position, Packet.Channels, Values);
+                    bOverrun = bOverrun || X + Count > Width;
                     for (int64 Repeat = 0; Repeat < Count && X < Width && !bShort; ++Repeat)
                     {
                         StoreChannels(Row + X++ * 4, Packet.Channels, Values);

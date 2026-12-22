@@ -1,5 +1,6 @@
 #include "Core/Containers/StringConversion.h"
 #include "Core/Image/Exif.h"
+#include "Core/Image/ImageMemory.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
@@ -161,6 +162,11 @@ static bool BuildHuffmanTable(const uint8* Counts, const uint8* Symbols, int32 N
     int32 Index = 0;
     for (int32 Length = 1; Length <= 16; ++Length)
     {
+        if (Counts[Length - 1] != 0 && Code + Counts[Length - 1] >= (1 << Length))
+        {
+            return false;
+        }
+
         OutTable.ValueOffset[Length] = Index - Code;
         for (int32 Count = 0; Count < Counts[Length - 1]; ++Count, ++Code, ++Index)
         {
@@ -177,11 +183,6 @@ static bool BuildHuffmanTable(const uint8* Counts, const uint8* Symbols, int32 N
         }
 
         OutTable.MaxCode[Length] = Counts[Length - 1] != 0 ? Code - 1 : -1;
-        if (Counts[Length - 1] != 0 && Code >= (1 << Length))
-        {
-            return false;
-        }
-
         Code <<= 1;
     }
 
@@ -218,6 +219,7 @@ public:
         Size           = InSize;
         Position       = InPosition;
         MarkerPosition = InSize;
+        NextRestart    = 0;
         bAtMarker      = false;
     }
 
@@ -284,18 +286,35 @@ public:
         return MarkerPosition;
     }
 
-    // At a restart: the RSTn marker that should be next read past, true when it was there
+    // At a restart: the RSTn marker that should be next read past, true when it was there. As libjpeg gets back in step after damage, one
+    // of the two after it is left for its own restart, and one of the two before it, or what isn't a marker, is passed over
     bool ReadRestartMarker()
     {
-        const uint64 At = FindMarker();
-        if (At + 1 < Size && Data[At + 1] >= MarkerRST0 && Data[At + 1] <= MarkerRST7)
+        const int32 Due = NextRestart;
+        NextRestart = (NextRestart + 1) & 7;
+        while (true)
         {
+            const uint64 At = FindMarker();
+            if (At + 1 >= Size)
+            {
+                return false;
+            }
+
+            const uint8 Marker   = Data[At + 1];
+            const bool  bRestart = Marker >= MarkerRST0 && Marker <= MarkerRST7;
+            const int32 Ahead    = (Marker - MarkerRST0 - Due) & 7;
+            if (Marker >= MarkerSOF0 && (!bRestart || Ahead == 1 || Ahead == 2))
+            {
+                return false;
+            }
+
             Position  = At + 2;
             bAtMarker = false;
-            return true;
+            if (bRestart && Ahead < 6)
+            {
+                return true;
+            }
         }
-
-        return false;
     }
 
 private:
@@ -324,6 +343,7 @@ private:
     uint64       Size           = 0;
     uint64       Position       = 0;
     uint64       MarkerPosition = 0;
+    int32        NextRestart    = 0;
     bool         bAtMarker      = false;
 };
 
@@ -471,6 +491,7 @@ public:
     {
         const bool bFound = Bytes.ReadRestartMarker();
         Reset();
+        bExhausted = !bFound;
         return bFound;
     }
 
@@ -914,6 +935,7 @@ public:
 
 private:
     bool ReadTableStream(const uint8* Stream, uint64 StreamSize);
+    bool ReadNextSegment(bool bDecode, const FJPEGDecodeOptions& Options, uint64& InOutPosition, bool& bOutEnded);
     bool ReadSegment(const uint8* Stream, uint64 StreamSize, uint8 Marker, uint64 Position, uint64& OutNext);
     bool ReadQuantTables(const uint8* Segment, int32 Length);
     bool ReadHuffmanTables(const uint8* Segment, int32 Length);
@@ -922,9 +944,9 @@ private:
     bool ReadFrame(uint8 Marker, const uint8* Segment, int32 Length);
     bool ReadScanHeader(const uint8* Segment, int32 Length, FScanHeader& OutScan);
     bool PrepareScan(const FScanHeader& Scan);
-    bool DecodeScan(const FScanHeader& Scan, uint64 Position, uint64& OutNext);
-    void ChooseColorSpace(EJPEGColorSpace Requested);
-    void AllocatePlanes();
+    uint64 DecodeScan(const FScanHeader& Scan, uint64 Position);
+    bool ChooseColorSpace(EJPEGColorSpace Requested);
+    bool AllocatePlanes();
     void FinishProgressive();
     bool Convert();
 
@@ -945,7 +967,7 @@ private:
     void StoreBlock(FFrameComponent& Component, int32 BlockX, int32 BlockY, const int16* Block);
 
     template<typename SampleType>
-    void ConvertRows(TArray64<SampleType>& OutRGBA);
+    bool ConvertRows(TArray64<SampleType>& OutRGBA);
 
     void Warn(const CHAR_T* Message)
     {
@@ -1227,10 +1249,17 @@ bool FJPEGDecoder::ReadFrame(uint8 Marker, const uint8* Segment, int32 Length)
     return true;
 }
 
-void FJPEGDecoder::ChooseColorSpace(EJPEGColorSpace Requested)
+bool FJPEGDecoder::ChooseColorSpace(EJPEGColorSpace Requested)
 {
     if (Requested != EJPEGColorSpace::Unknown)
     {
+        const int32 Needed = Requested == EJPEGColorSpace::Grey ? 1 : (Requested == EJPEGColorSpace::CMYK || Requested == EJPEGColorSpace::YCCK ? 4 : 3);
+        if (NumComponents != Needed)
+        {
+            Error = FString::Printf(TEXT("it has %d components rather than the %d of the colour space it's read as"), NumComponents, Needed);
+            return false;
+        }
+
         Image.ColorSpace = Requested;
     }
     else if (NumComponents == 1)
@@ -1267,9 +1296,11 @@ void FJPEGDecoder::ChooseColorSpace(EJPEGColorSpace Requested)
     }
 
     Image.NumChannels = Image.ColorSpace == EJPEGColorSpace::Grey ? 1 : 3;
+    return true;
 }
 
-void FJPEGDecoder::AllocatePlanes()
+// Planes and coefficients take the whole MCUs a file of a few bytes can claim, so they may not fit in memory
+bool FJPEGDecoder::AllocatePlanes()
 {
     // DCT planes start at the sample a block of zeros gives, so a component no scan reaches reads as libjpeg leaves it
     const bool   bDeep  = Image.Precision > 8 || bLossless;
@@ -1277,21 +1308,20 @@ void FJPEGDecoder::AllocatePlanes()
     for (int32 Index = 0; Index < NumComponents; ++Index)
     {
         FFrameComponent& Component = Components[Index];
-        const int64      Samples   = Component.PlaneWidth * int64(Component.BlocksHigh) * BlockSize;
-        if (bDeep)
+        const int64      Rows      = int64(Component.BlocksHigh) * BlockSize;
+        if (!(bDeep ? ImageMemory::AllocateFilled(Component.PlaneWidth, Rows, 1, Center, Component.Plane16, Error)
+                    : ImageMemory::AllocateFilled(Component.PlaneWidth, Rows, 1, static_cast<uint8>(Center), Component.Plane8, Error)))
         {
-            Component.Plane16.Reset(Samples, Center);
-        }
-        else
-        {
-            Component.Plane8.Reset(Samples, static_cast<uint8>(Center));
+            return false;
         }
 
-        if (bProgressive)
+        if (bProgressive && !ImageMemory::AllocateFilled(Component.PlaneWidth, Rows, 1, int16(0), Component.Coefficients, Error))
         {
-            Component.Coefficients.Reset(int64(Component.BlocksWide) * Component.BlocksHigh * BlockArea, int16(0));
+            return false;
         }
     }
+
+    return true;
 }
 
 bool FJPEGDecoder::ReadScanHeader(const uint8* Segment, int32 Length, FScanHeader& OutScan)
@@ -2114,18 +2144,20 @@ void FJPEGDecoder::DecodeLossless(const FScanHeader& Scan, FBitReader& Reader)
         Warn(TEXT("Its image data ends early or is damaged, so the samples after that point are only predicted from the ones before them"));
     }
 
-    // The point transform: samples were coded shifted down by Al
-    for (int32 Index = 0; Index < Scan.NumComponents && Scan.Al > 0; ++Index)
+    // The point transform: samples were coded shifted down by Al. Differences are taken modulo 2^16, so damaged ones can pass the precision
+    const uint32 SampleMask = (1u << Image.Precision) - 1;
+    for (int32 Index = 0; Index < Scan.NumComponents && (Scan.Al > 0 || Image.Precision < 16); ++Index)
     {
         FFrameComponent& Component = Components[Scan.Components[Index]];
         for (uint16& Sample : Component.Plane16)
         {
-            Sample = static_cast<uint16>(Sample << Scan.Al);
+            Sample = static_cast<uint16>((uint32(Sample) << Scan.Al) & SampleMask);
         }
     }
 }
 
-bool FJPEGDecoder::DecodeScan(const FScanHeader& Scan, uint64 Position, uint64& OutNext)
+// Where the marker after the scan is
+uint64 FJPEGDecoder::DecodeScan(const FScanHeader& Scan, uint64 Position)
 {
     TRACE_SCOPE(TEXT("JPEG: scan"));
 
@@ -2143,8 +2175,7 @@ bool FJPEGDecoder::DecodeScan(const FScanHeader& Scan, uint64 Position, uint64& 
             DecodeSequentialArithmetic(Scan, Decoder);
         }
 
-        OutNext = Decoder.FindMarker();
-        return true;
+        return Decoder.FindMarker();
     }
 
     FBitReader Reader;
@@ -2162,8 +2193,7 @@ bool FJPEGDecoder::DecodeScan(const FScanHeader& Scan, uint64 Position, uint64& 
         DecodeSequentialHuffman(Scan, Reader);
     }
 
-    OutNext = Reader.FindMarker();
-    return true;
+    return Reader.FindMarker();
 }
 
 void FJPEGDecoder::FinishProgressive()
@@ -2418,7 +2448,7 @@ static FORCEINLINE int32 MultiplyInks(int32 Ink, int32 Black, int32 MaxSample)
 }
 
 template<typename SampleType>
-void FJPEGDecoder::ConvertRows(TArray64<SampleType>& OutRGBA)
+bool FJPEGDecoder::ConvertRows(TArray64<SampleType>& OutRGBA)
 {
     TRACE_SCOPE(TEXT("JPEG: upsample and convert"));
 
@@ -2431,7 +2461,10 @@ void FJPEGDecoder::ConvertRows(TArray64<SampleType>& OutRGBA)
         Tables.Initialize(Image.Precision);
     }
 
-    OutRGBA.ResizeUninitialized(int64(Width) * Image.Height * 4);
+    if (!ImageMemory::Allocate(Width, Image.Height, 4, OutRGBA, Error))
+    {
+        return false;
+    }
 
     // Room for a row upsampled, with a sample to spare for the last pair of a 2 x 1 row
     TArray<SampleType> Scratch[MaxComponents];
@@ -2478,7 +2511,7 @@ void FJPEGDecoder::ConvertRows(TArray64<SampleType>& OutRGBA)
 #if PLATFORM_SUPPORT_AVX2_INTRIN
                 if constexpr (sizeof(SampleType) == 1)
                 {
-                    for (; X + 8 <= Width; X += 8)
+                    for (; X + 8 <= Width && Image.Precision == 8; X += 8)
                     {
                         ConvertYCbCrVector(Rows[0] + X, Rows[1] + X, Rows[2] + X, Out + X * 4);
                     }
@@ -2542,6 +2575,8 @@ void FJPEGDecoder::ConvertRows(TArray64<SampleType>& OutRGBA)
                 break;
         }
     }
+
+    return true;
 }
 
 bool FJPEGDecoder::Convert()
@@ -2554,7 +2589,11 @@ bool FJPEGDecoder::Convert()
             for (int32 Index = 0; Index < NumComponents; ++Index)
             {
                 FFrameComponent& Component = Components[Index];
-                Component.Plane8.ResizeUninitialized(Component.Plane16.Size());
+                if (!ImageMemory::Allocate(Component.PlaneWidth, int64(Component.BlocksHigh) * BlockSize, 1, Component.Plane8, Error))
+                {
+                    return false;
+                }
+
                 for (int64 Sample = 0; Sample < Component.Plane16.Size(); ++Sample)
                 {
                     Component.Plane8[Sample] = static_cast<uint8>(Component.Plane16[Sample]);
@@ -2564,14 +2603,25 @@ bool FJPEGDecoder::Convert()
             }
         }
 
-        ConvertRows<uint8>(Image.Pixels);
-    }
-    else
-    {
-        ConvertRows<uint16>(Image.Samples);
+        if (!ConvertRows<uint8>(Image.Pixels))
+        {
+            return false;
+        }
+
+        // A lossless image of fewer bits reaches 255 at its largest sample
+        if (Image.Precision < 8)
+        {
+            const uint32 MaxSample = (1u << Image.Precision) - 1;
+            for (uint8& Sample : Image.Pixels)
+            {
+                Sample = static_cast<uint8>((uint32(Sample) * 255 + MaxSample / 2) / MaxSample);
+            }
+        }
+
+        return true;
     }
 
-    return true;
+    return ConvertRows<uint16>(Image.Samples);
 }
 
 bool FJPEGDecoder::ReadSegment(const uint8* Stream, uint64 StreamSize, uint8 Marker, uint64 Position, uint64& OutNext)
@@ -2663,6 +2713,196 @@ bool FJPEGDecoder::ReadTableStream(const uint8* Stream, uint64 StreamSize)
     return true;
 }
 
+// The next marker and what belongs to it, a scan's image data included
+bool FJPEGDecoder::ReadNextSegment(bool bDecode, const FJPEGDecodeOptions& Options, uint64& InOutPosition, bool& bOutEnded)
+{
+    // The next marker, passing over fill bytes, and over anything else libjpeg passes over with a warning
+    uint64 Skipped = 0;
+    while (InOutPosition + 1 < Size && (Data[InOutPosition] != 0xFF || Data[InOutPosition + 1] == 0xFF || Data[InOutPosition + 1] == 0x00))
+    {
+        if (Data[InOutPosition] != 0xFF || Data[InOutPosition + 1] == 0x00)
+        {
+            ++Skipped;
+        }
+
+        ++InOutPosition;
+    }
+
+    if (Skipped > 0)
+    {
+        Warn(TEXT("Bytes that aren't a marker were passed over between segments"));
+    }
+
+    if (InOutPosition + 1 >= Size)
+    {
+        if (NumScans == 0 || !bDecode)
+        {
+            Error = bFrame ? FString(TEXT("it ends before its first scan")) : FString(TEXT("it ends before its frame header"));
+            return false;
+        }
+
+        Warn(TEXT("It ends without an EOI marker"));
+        bOutEnded = true;
+        return true;
+    }
+
+    const uint8 Marker = Data[InOutPosition + 1];
+    switch (Marker)
+    {
+        case MarkerSOF0:
+        case MarkerSOF1:
+        case MarkerSOF2:
+        case MarkerSOF3:
+        case MarkerSOF9:
+        case MarkerSOF10:
+        {
+            if (bFrame)
+            {
+                Error = FString(TEXT("it has a second frame header"));
+                return false;
+            }
+
+            if (InOutPosition + 4 > Size)
+            {
+                Error = FString(TEXT("its frame header is cut short"));
+                return false;
+            }
+
+            const int32 Length = ReadBigEndian16(Data + InOutPosition + 2);
+            if (Length < 2 || InOutPosition + 2 + uint64(Length) > Size || !ReadFrame(Marker, Data + InOutPosition + 4, Length - 2))
+            {
+                if (Error.IsEmpty())
+                {
+                    Error = FString(TEXT("its frame header runs past the end of the file"));
+                }
+
+                return false;
+            }
+
+            if (!ChooseColorSpace(Options.ColorSpace))
+            {
+                return false;
+            }
+
+            if (!bDecode)
+            {
+                bOutEnded = true;
+                return true;
+            }
+
+            if (!AllocatePlanes())
+            {
+                return false;
+            }
+
+            InOutPosition += 2 + uint64(Length);
+            break;
+        }
+
+        case MarkerSOF11:
+        {
+            Error = FString(TEXT("its frame is lossless and arithmetic coded (SOF11), which libjpeg doesn't read either"));
+            return false;
+        }
+
+        case 0xC5:
+        case 0xC6:
+        case 0xC7:
+        case 0xCD:
+        case 0xCE:
+        case 0xCF:
+        case MarkerDHP:
+        case MarkerEXP:
+        {
+            Error = FString::Printf(TEXT("it's hierarchical (marker 0x%02X), which libjpeg doesn't read either"), Marker);
+            return false;
+        }
+
+        case 0xC8:
+        {
+            Error = FString(TEXT("its frame uses the reserved JPG marker (0xC8), a JPEG extension no decoder reads"));
+            return false;
+        }
+
+        case MarkerSOS:
+        {
+            if (!bFrame)
+            {
+                Error = FString(TEXT("it has a scan before its frame header"));
+                return false;
+            }
+
+            if (InOutPosition + 4 > Size)
+            {
+                Error = FString(TEXT("its scan header is cut short"));
+                return false;
+            }
+
+            const int32 Length = ReadBigEndian16(Data + InOutPosition + 2);
+            FScanHeader Scan;
+            if (Length < 2 || InOutPosition + 2 + uint64(Length) > Size)
+            {
+                Error = FString(TEXT("its scan header runs past the end of the file"));
+                return false;
+            }
+
+            if (!ReadScanHeader(Data + InOutPosition + 4, Length - 2, Scan) || !PrepareScan(Scan))
+            {
+                return false;
+            }
+
+            InOutPosition = DecodeScan(Scan, InOutPosition + 2 + uint64(Length));
+            ++NumScans;
+            break;
+        }
+
+        case MarkerEOI:
+        {
+            if (NumScans == 0)
+            {
+                Error = bFrame ? FString(TEXT("it ends before its first scan")) : FString(TEXT("it ends before its frame header"));
+                return false;
+            }
+
+            bOutEnded = true;
+            break;
+        }
+
+        case MarkerSOI:
+        case MarkerTEM:
+        {
+            InOutPosition += 2;
+            break;
+        }
+
+        case MarkerDNL:
+        {
+            InOutPosition += InOutPosition + 4 <= Size ? 2 + uint64(ReadBigEndian16(Data + InOutPosition + 2)) : 2;
+            break;
+        }
+
+        default:
+        {
+            if (Marker >= MarkerRST0 && Marker <= MarkerRST7)
+            {
+                InOutPosition += 2;
+                break;
+            }
+
+            uint64 Next = 0;
+            if (!ReadSegment(Data, Size, Marker, InOutPosition, Next))
+            {
+                return false;
+            }
+
+            InOutPosition = Next;
+            break;
+        }
+    }
+
+    return true;
+}
+
 bool FJPEGDecoder::Read(bool bDecode, const FJPEGDecodeOptions& Options)
 {
     if (Size < 4 || Data[0] != 0xFF || Data[1] != MarkerSOI)
@@ -2680,185 +2920,23 @@ bool FJPEGDecoder::Read(bool bDecode, const FJPEGDecodeOptions& Options)
     uint64 Position = 2;
     while (!bEnded)
     {
-        // The next marker, passing over fill bytes, and over anything else libjpeg passes over with a warning
-        uint64 Skipped = 0;
-        while (Position + 1 < Size && (Data[Position] != 0xFF || Data[Position + 1] == 0xFF || Data[Position + 1] == 0x00))
+        if (!ReadNextSegment(bDecode, Options, Position, bEnded))
         {
-            if (Data[Position] != 0xFF || Data[Position + 1] == 0x00)
+            if (NumScans == 0)
             {
-                ++Skipped;
-            }
-
-            ++Position;
-        }
-
-        if (Skipped > 0)
-        {
-            Warn(TEXT("Bytes that aren't a marker were passed over between segments"));
-        }
-
-        if (Position + 1 >= Size)
-        {
-            if (NumScans == 0 || !bDecode)
-            {
-                Error = bFrame ? FString(TEXT("it ends before its first scan")) : FString(TEXT("it ends before its frame header"));
                 return false;
             }
 
-            Warn(TEXT("It ends without an EOI marker"));
-            break;
+            // Damage in a scan can look like a marker: the image is what was read before it, as libjpeg has handed it over by then
+            Image.Warnings.Add(FString::Printf(TEXT("What follows its image data can't be read: %s"), *Error));
+            Error.Clear();
+            bEnded = true;
         }
+    }
 
-        const uint8 Marker = Data[Position + 1];
-        switch (Marker)
-        {
-            case MarkerSOF0:
-            case MarkerSOF1:
-            case MarkerSOF2:
-            case MarkerSOF3:
-            case MarkerSOF9:
-            case MarkerSOF10:
-            {
-                if (bFrame)
-                {
-                    Error = FString(TEXT("it has a second frame header"));
-                    return false;
-                }
-
-                if (Position + 4 > Size)
-                {
-                    Error = FString(TEXT("its frame header is cut short"));
-                    return false;
-                }
-
-                const int32 Length = ReadBigEndian16(Data + Position + 2);
-                if (Length < 2 || Position + 2 + uint64(Length) > Size || !ReadFrame(Marker, Data + Position + 4, Length - 2))
-                {
-                    if (Error.IsEmpty())
-                    {
-                        Error = FString(TEXT("its frame header runs past the end of the file"));
-                    }
-
-                    return false;
-                }
-
-                ChooseColorSpace(Options.ColorSpace);
-                if (!bDecode)
-                {
-                    return true;
-                }
-
-                AllocatePlanes();
-                Position += 2 + uint64(Length);
-                break;
-            }
-
-            case MarkerSOF11:
-            {
-                Error = FString(TEXT("its frame is lossless and arithmetic coded (SOF11), which libjpeg doesn't read either"));
-                return false;
-            }
-
-            case 0xC5:
-            case 0xC6:
-            case 0xC7:
-            case 0xCD:
-            case 0xCE:
-            case 0xCF:
-            case MarkerDHP:
-            case MarkerEXP:
-            {
-                Error = FString::Printf(TEXT("it's hierarchical (marker 0x%02X), which libjpeg doesn't read either"), Marker);
-                return false;
-            }
-
-            case 0xC8:
-            {
-                Error = FString(TEXT("its frame uses the reserved JPG marker (0xC8), a JPEG extension no decoder reads"));
-                return false;
-            }
-
-            case MarkerSOS:
-            {
-                if (!bFrame)
-                {
-                    Error = FString(TEXT("it has a scan before its frame header"));
-                    return false;
-                }
-
-                if (Position + 4 > Size)
-                {
-                    Error = FString(TEXT("its scan header is cut short"));
-                    return false;
-                }
-
-                const int32 Length = ReadBigEndian16(Data + Position + 2);
-                FScanHeader Scan;
-                if (Length < 2 || Position + 2 + uint64(Length) > Size)
-                {
-                    Error = FString(TEXT("its scan header runs past the end of the file"));
-                    return false;
-                }
-
-                if (!ReadScanHeader(Data + Position + 4, Length - 2, Scan) || !PrepareScan(Scan))
-                {
-                    return false;
-                }
-
-                uint64 Next = 0;
-                if (!DecodeScan(Scan, Position + 2 + uint64(Length), Next))
-                {
-                    return false;
-                }
-
-                ++NumScans;
-                Position = Next;
-                break;
-            }
-
-            case MarkerEOI:
-            {
-                if (NumScans == 0)
-                {
-                    Error = bFrame ? FString(TEXT("it ends before its first scan")) : FString(TEXT("it ends before its frame header"));
-                    return false;
-                }
-
-                bEnded = true;
-                break;
-            }
-
-            case MarkerSOI:
-            case MarkerTEM:
-            {
-                Position += 2;
-                break;
-            }
-
-            case MarkerDNL:
-            {
-                Position += Position + 4 <= Size ? 2 + uint64(ReadBigEndian16(Data + Position + 2)) : 2;
-                break;
-            }
-
-            default:
-            {
-                if (Marker >= MarkerRST0 && Marker <= MarkerRST7)
-                {
-                    Position += 2;
-                    break;
-                }
-
-                uint64 Next = 0;
-                if (!ReadSegment(Data, Size, Marker, Position, Next))
-                {
-                    return false;
-                }
-
-                Position = Next;
-                break;
-            }
-        }
+    if (!bDecode)
+    {
+        return true;
     }
 
     // The ICC profile, its pieces put in their order when every one is there

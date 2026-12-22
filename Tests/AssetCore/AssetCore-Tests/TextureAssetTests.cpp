@@ -1762,6 +1762,35 @@ bool FTextureAssetTest::TestColor()
         Warnings = BuildWarnings(Factory, Sources + TEXT("/Mirrored.png"), Normal);
         TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("Mirrored.png"), TEXT("mirrored left to right")));
 
+        // cICP: HDR10's PQ warns as colour alone, sRGB's own says nothing and silences the primaries; linear ones are read as they say
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/PQ.png"), InsertPNGChunk(Plain, "cICP", { 9, 16, 0, 1 })));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Coded.png"), InsertPNGChunk(InsertPNGChunk(Plain, "cHRM", Chromaticities), "cICP", { 1, 13, 0, 1 })));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/CodedLinear.png"), InsertPNGChunk(Plain, "cICP", { 1, 8, 0, 1 })));
+        Warnings = BuildWarnings(Factory, Sources + TEXT("/PQ.png"), Color);
+        TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("PQ.png"), TEXT("9/16/0")) && BuildWarnings(Factory, Sources + TEXT("/PQ.png"), Normal).IsEmpty());
+        TEST_EXPECT(BuildWarnings(Factory, Sources + TEXT("/Coded.png"), Color).IsEmpty() && BuildWarnings(Factory, Sources + TEXT("/CodedLinear.png"), Linear).IsEmpty());
+        TEST_EXPECT(BuildWarnings(Factory, Sources + TEXT("/CodedLinear.png"), Color).Size() == 1);
+
+        // A profile goes before an sRGB chunk, and one that doesn't inflate is said to be left out
+        FPNGWriteOptions Profiled;
+        Profiled.ICCProfileName = TEXT("Adobe");
+        Profiled.ICCProfile     = MakeICCProfile("RGB ", "Adobe RGB (1998)");
+        TEST_EXPECT(PNG::Write(FImageView(Pixels.Data(), 4, 4), Written, Error, Profiled));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Profiled.png"), InsertPNGChunk(TArray<uint8>(Written.Data(), static_cast<int32>(Written.Size())), "sRGB", { 0 })));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Damaged.png"), InsertPNGChunk(Plain, "iCCP", { 'a', 0, 0, 1, 2, 3 })));
+        Warnings = BuildWarnings(Factory, Sources + TEXT("/Profiled.png"), Color);
+        TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("Profiled.png"), TEXT("'Adobe RGB (1998)'")));
+        Warnings = BuildWarnings(Factory, Sources + TEXT("/Damaged.png"), Color);
+        TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("Damaged.png"), TEXT("doesn't inflate")));
+
+        // A bitmap's embedded PNG warns as one of its own does
+        TArray<uint8> Bitmap = { 'B', 'M', 0, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0 };
+        Bitmap.Resize(54);
+        Bitmap.Append(InsertPNGChunk(Plain, "eXIf", MakeExifOrientation(6)));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Turned.bmp"), Bitmap));
+        Warnings = BuildWarnings(Factory, Sources + TEXT("/Turned.bmp"), Color);
+        TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("Turned.bmp"), TEXT("Exif")));
+
         // RockySoil's height map embeds Photoshop's grey "Dot Gain 15%": data as a height map, a warning as colour
         const FString Height = Paths::GetEngineDir() + TEXT("/Assets/Textures/RockySoil_Height.tif");
         TEST_EXPECT(BuildWarnings(Factory, Height, FJsonValue::MakeObject()).IsEmpty());

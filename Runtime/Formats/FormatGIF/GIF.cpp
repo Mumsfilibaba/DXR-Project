@@ -1,3 +1,4 @@
+#include "Core/Image/ImageMemory.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
@@ -108,7 +109,7 @@ private:
 };
 
 // An image's LZW data as its palette indices in the order they're stored; false when the data ends early or holds a code it can't
-static bool DecodeLZW(const uint8* Data, uint64 Size, uint64& InOutPosition, int32 MinCodeWidth, int64 NumIndices, TArray64<uint8>& OutIndices)
+static bool DecodeLZW(const uint8* Data, uint64 Size, uint64& InOutPosition, int32 MinCodeWidth, TArray64<uint8>& OutIndices)
 {
     const int32 Clear = 1 << MinCodeWidth;
     const int32 End   = Clear + 1;
@@ -126,7 +127,7 @@ static bool DecodeLZW(const uint8* Data, uint64 Size, uint64& InOutPosition, int
     }
 
     FSubBlockReader Reader(Data, Size, InOutPosition);
-    OutIndices.Reset(NumIndices, uint8(0));
+    const int64     NumIndices = OutIndices.Size();
     int64 Count     = 0;
     int32 Width     = MinCodeWidth + 1;
     int32 Next      = End + 1;
@@ -178,6 +179,13 @@ static bool DecodeLZW(const uint8* Data, uint64 Size, uint64& InOutPosition, int
 
             Emit(Code);
             Previous = Code;
+
+            // At a code width of 1 the first entry added already takes a bit more than the clear and end codes do
+            if (Next == (1 << Width))
+            {
+                ++Width;
+            }
+
             continue;
         }
 
@@ -350,7 +358,11 @@ bool GIF::Read(const uint8* Data, uint64 Size, bool bDecode, int32 Frame, FGIFIm
         return true;
     }
 
-    OutImage.Pixels.Reset(int64(Width) * Height * 4, uint8(0));
+    if (!ImageMemory::AllocateFilled(Width, Height, 4, uint8(0), OutImage.Pixels, OutError))
+    {
+        return false;
+    }
+
     uint8*          Canvas = OutImage.Pixels.Data();
     TArray64<uint8> Before;
     TArray64<uint8> Indices;
@@ -381,8 +393,16 @@ bool GIF::Read(const uint8* Data, uint64 Size, bool bDecode, int32 Frame, FGIFIm
         }
 
         const int32 MinCodeWidth = Data[DataAt++];
-        const int64 NumIndices   = int64(FrameWidth) * FrameHeight;
-        if (!DecodeLZW(Data, Size, DataAt, MinCodeWidth, NumIndices, Indices))
+        if (FrameWidth == 0 || FrameHeight == 0)
+        {
+            Indices.Clear();
+        }
+        else if (!ImageMemory::AllocateFilled(FrameWidth, FrameHeight, 1, uint8(0), Indices, OutError))
+        {
+            return false;
+        }
+
+        if (!DecodeLZW(Data, Size, DataAt, MinCodeWidth, Indices))
         {
             OutImage.Warnings.Add(FString::Printf(TEXT("Its frame %d's image data ends early or holds a code LZW can't have, so the rest of it is drawn with index 0"), Index));
         }

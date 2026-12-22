@@ -1,3 +1,4 @@
+#include "Core/Image/ImageMemory.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
@@ -85,9 +86,11 @@ public:
             ++Shift;
         }
 
-        while (Shift + Width < 32 && ((Mask >> (Shift + Width)) & 1) != 0)
+        // Up to its highest bit, so a mask with gaps, which none should have, reads them as zeros
+        Width = 32 - Shift;
+        while (((Mask >> (Shift + Width - 1)) & 1) == 0)
         {
-            ++Width;
+            --Width;
         }
 
         if (Width >= 8)
@@ -124,7 +127,7 @@ private:
     uint32 Mask  = 0;
     int32  Shift = 0;
     int32  Width = 0;
-    uint8  Expanded[256];
+    uint8  Expanded[256] = {};
 };
 
 // An embedded PNG or JPEG read by its own reader, and decoded into the bitmap's RGBA bytes: 16-bit PNG samples to their top 8 bits as the
@@ -143,6 +146,13 @@ static bool DecodeEmbedded(const uint8* Data, uint64 Size, bool bPNG, bool bDeco
         OutImage.Width       = Image.Width;
         OutImage.Height      = Image.Height;
         OutImage.NumChannels = Image.NumChannels;
+        OutImage.Orientation = Image.Orientation;
+        OutImage.Warnings    = ::Move(Image.Warnings);
+        if (OutImage.ICCProfile.IsEmpty())
+        {
+            OutImage.ICCProfile = ::Move(Image.ICCProfile);
+        }
+
         if (!bDecode)
         {
             return true;
@@ -173,7 +183,13 @@ static bool DecodeEmbedded(const uint8* Data, uint64 Size, bool bPNG, bool bDeco
     OutImage.Width       = Image.Width;
     OutImage.Height      = Image.Height;
     OutImage.NumChannels = Image.NumChannels;
+    OutImage.Orientation = Image.Orientation;
     OutImage.Warnings    = ::Move(Image.Warnings);
+    if (OutImage.ICCProfile.IsEmpty())
+    {
+        OutImage.ICCProfile = ::Move(Image.ICCProfile);
+    }
+
     if (!bDecode)
     {
         return true;
@@ -384,7 +400,11 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
     const int64 Width     = OutImage.Width;
     const int64 Rows      = OutImage.Height;
     const int64 NumPixels = Width * Rows;
-    OutImage.Pixels.Reset(NumPixels * 4, uint8(0));
+    if (!ImageMemory::AllocateFilled(Width, Rows, 4, uint8(0), OutImage.Pixels, OutError))
+    {
+        return false;
+    }
+
     uint8* Out = OutImage.Pixels.Data();
 
     // Rows go into the image from the bottom unless the height is negative
@@ -393,7 +413,8 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
         return Out + (OutImage.bTopDown ? StoredRow : Rows - 1 - StoredRow) * Width * 4;
     };
 
-    bool bBadIndex = false;
+    int64 NumStoredRows = Rows;
+    bool  bBadIndex     = false;
     auto StoreIndex = [&](uint8* Pixel, uint32 Index)
     {
         if (int32(Index) >= NumEntries)
@@ -580,6 +601,7 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
 
         if (StoredRow < Rows)
         {
+            NumStoredRows = StoredRow;
             OutImage.Warnings.Add(FString::Printf(TEXT("Its pixel data ends after %lld of its %lld rows, so the rest are left black"), StoredRow, Rows));
             for (int64 Row = StoredRow; Row < Rows; ++Row)
             {
@@ -597,13 +619,17 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
         OutImage.Warnings.Add(FString(TEXT("Some of its palette indices are past the palette's end, and are read as black")));
     }
 
-    // The unused byte of a 32-bit pixel is taken as alpha unless it's zero everywhere, as writers that don't use it leave it
+    // The unused byte of a 32-bit pixel is taken as alpha unless it's zero in every row stored, as writers that don't use it leave it
     if (bUnusedByte)
     {
         bool bAllZero = true;
-        for (int64 Pixel = 0; bAllZero && Pixel < NumPixels; ++Pixel)
+        for (int64 Row = 0; bAllZero && Row < NumStoredRows; ++Row)
         {
-            bAllZero = Out[Pixel * 4 + 3] == 0;
+            const uint8* Stored = RowStart(Row);
+            for (int64 X = 0; bAllZero && X < Width; ++X)
+            {
+                bAllZero = Stored[X * 4 + 3] == 0;
+            }
         }
 
         if (bAllZero)
