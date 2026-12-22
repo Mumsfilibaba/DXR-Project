@@ -737,16 +737,15 @@ static bool MatchesAnimatedValue(const FJsonValue& Expected, bool bHasValue, con
     return true;
 }
 
-// Every attribute of the animation fixture at every time, linear and held, against OpenUSD's values for it
-static bool MatchesAnimation(const CHAR_T* Name, FString& OutDifference)
+// Every attribute of an animation fixture at every time, linear and held, against OpenUSD's values for it
+static bool MatchesAnimation(const CHAR_T* Name, const CHAR_T* ValuesName, bool bCompose, FString& OutDifference)
 {
-    FJsonValue Expected;
-    TArray<uint8> Bytes;
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(GetFixturePath(Name));
-    FUSDLayer Layer;
-    FString   Error;
-    if (!Json::LoadFromFile(GetFixturePath(TEXT("animation_values.json")), Expected) || !FileHandle || !File::ReadFile(FileHandle.Get(), Bytes) ||
-        !USD::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), Layer, Error))
+    FJsonValue      Expected;
+    FUSDLayer       Layer;
+    TArray<FString> Warnings;
+    FString         Error;
+    const bool bRead = bCompose ? USD::Compose(GetFixturePath(Name), FUSDComposeOptions(), Layer, Warnings, Error) : ReadText(Name, Layer, Error);
+    if (!bRead || !Json::LoadFromFile(GetFixturePath(ValuesName), Expected))
     {
         OutDifference = FString::Printf(TEXT("%s or its values couldn't be read: %s"), Name, *Error);
         return false;
@@ -868,7 +867,24 @@ bool USD_Test()
         for (const CHAR_T* Name : { TEXT("animation.usda"), TEXT("animation.usdc") })
         {
             FString Difference;
-            const bool bMatches = MatchesAnimation(Name, Difference);
+            const bool bMatches = MatchesAnimation(Name, TEXT("animation_values.json"), false, Difference);
+            if (!bMatches)
+            {
+                LOG_ERROR("%s", *Difference);
+            }
+
+            TEST_EXPECT(bMatches);
+        }
+    }
+
+    TEST_SECTION(TEXT("Loops that start or end at a boundary time, as OpenUSD 26.08 writes them in text and crate 0.15 and resolves them, and moved by a layer offset"));
+    {
+        TEST_EXPECT(MatchesCrate(TEXT("loop_boundaries.usdc"), TEXT("loop_boundaries.usda"), false));
+        for (const CHAR_T* Name : { TEXT("loop_boundaries.usda"), TEXT("loop_boundaries.usdc"), TEXT("loop_boundaries_offset.usda") })
+        {
+            const bool bOffset = CString::Strcmp(Name, TEXT("loop_boundaries_offset.usda")) == 0;
+            FString Difference;
+            const bool bMatches = MatchesAnimation(Name, bOffset ? TEXT("loop_boundaries_offset_values.json") : TEXT("loop_boundaries_values.json"), bOffset, Difference);
             if (!bMatches)
             {
                 LOG_ERROR("%s", *Difference);

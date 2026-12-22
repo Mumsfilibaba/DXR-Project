@@ -5,8 +5,9 @@
 #include "FormatUSD/USDValues.h"
 
 #include <cmath>
+#include <limits>
 
-// Values over time as OpenUSD 26.03 resolves them, following its interpolators.cpp and Ts's eval.cpp, knotData.cpp and
+// Values over time as OpenUSD 26.08 resolves them, following its interpolators.cpp and Ts's eval.cpp, knotData.cpp and
 // regressionPreventer.cpp (Apache 2.0 modified, Copyright Pixar, see LICENSE-OpenUSD.md). Time samples interpolate as UsdStage does:
 // linearly for the floating-point types, quaternions by slerp, arrays only between arrays of one size, everything else held. Splines
 // evaluate as Ts does: their tangents first rebuilt as TsSpline rebuilds them when a layer is read (automatic ease tangents, Hermite widths
@@ -60,6 +61,10 @@ struct FUSDSplineData
     EUSDExtrapolation PostMode  = EUSDExtrapolation::Held;
     double            PreSlope  = 0.0;
     double            PostSlope = 0.0;
+
+    // The time a looping extrapolation's loop ends at before the first knot, or starts at after the last one; NaN for every knot
+    double PreLoopBoundary  = std::numeric_limits<double>::quiet_NaN();
+    double PostLoopBoundary = std::numeric_limits<double>::quiet_NaN();
 
     double ProtoStart   = 0.0;
     double ProtoEnd     = 0.0;
@@ -194,6 +199,9 @@ static bool ReadSplineData(const FUSDValue& Spline, FUSDSplineData& OutData)
     OutData.PostMode  = ParseExtrapolation(Spline.Strings[static_cast<int32>(EUSDSplineText::PostExtrapolation)]);
     OutData.PreSlope  = GetNumber(Spline, static_cast<int32>(EUSDSplineNumber::PreSlope));
     OutData.PostSlope = GetNumber(Spline, static_cast<int32>(EUSDSplineNumber::PostSlope));
+
+    OutData.PreLoopBoundary  = GetNumber(Spline, static_cast<int32>(EUSDSplineNumber::PreLoopBoundary));
+    OutData.PostLoopBoundary = GetNumber(Spline, static_cast<int32>(EUSDSplineNumber::PostLoopBoundary));
     if (GetNumber(Spline, static_cast<int32>(EUSDSplineNumber::HasInnerLoops)) != 0.0)
     {
         OutData.ProtoStart   = GetNumber(Spline, static_cast<int32>(EUSDSplineNumber::ProtoStart));
@@ -449,6 +457,7 @@ public:
     double GetEvalTime() const { return EvalTime; }
     bool   IsPre() const { return bPre; }
     double GetValueOffset() const { return ValueOffset; }
+    bool   HasNoValue() const { return bNoValue; }
     bool   IsBetweenLastProtoAndEnd() const { return bBetweenLastProtoAndEnd; }
 
     void ReplaceBoundaryKnots(FUSDKnot& Previous, FUSDKnot& Next) const
@@ -601,17 +610,40 @@ private:
         const bool bDoPost = bPostExtrapLoops && EvalTime > FirstTime;
         if (bDoPre)
         {
-            Extrapolate(Data.PreMode, FirstTime - EvalTime, true);
+            Extrapolate(Data.PreMode, Data.PreLoopBoundary, FirstTime - EvalTime, true);
         }
         else if (bDoPost)
         {
-            Extrapolate(Data.PostMode, EvalTime - LastTime, false);
+            Extrapolate(Data.PostMode, Data.PostLoopBoundary, EvalTime - LastTime, false);
         }
     }
 
-    void Extrapolate(EUSDExtrapolation Mode, double Offset, bool bIsPre)
+    void Extrapolate(EUSDExtrapolation Mode, double Boundary, double Offset, bool bIsPre)
     {
-        const double Span          = LastTime - FirstTime;
+        double LoopStart = FirstTime;
+        double LoopEnd   = LastTime;
+        if (!Math::IsNaN(Boundary))
+        {
+            // A boundary that isn't at a knot leaves the extrapolated side without a value
+            const int32 Index = LowerBound(Boundary, 0, Data.Knots.Size());
+            if (Index == Data.Knots.Size() || Data.Knots[Index].Time != Boundary)
+            {
+                bNoValue = true;
+                return;
+            }
+
+            (bIsPre ? LoopEnd : LoopStart) = Boundary;
+        }
+
+        // A loop of no length holds the value at its end
+        const double Span = LoopEnd - LoopStart;
+        if (Span == 0.0)
+        {
+            EvalTime = bIsPre ? FirstTime : LastTime;
+            bPre     = bIsPre;
+            return;
+        }
+
         const double Fraction      = Offset / Span;
         const int32  Truncated     = static_cast<int32>(Fraction);
         const bool   bBoundary     = Truncated == Fraction;
@@ -621,25 +653,40 @@ private:
         EvalTime += Hop * Span;
         if (Mode == EUSDExtrapolation::LoopRepeat)
         {
-            ValueOffset -= Hop * GetExtrapolationValueOffset();
+            ValueOffset -= Hop * (GetLoopValue(LoopEnd, bIsPre) - GetLoopValue(LoopStart, bIsPre));
         }
         else if (Mode == EUSDExtrapolation::LoopOscillate && Hop % 2 != 0)
         {
-            EvalTime = FirstTime + (Span - (EvalTime - FirstTime));
+            EvalTime = LoopStart + (Span - (EvalTime - LoopStart));
             bPre     = !bPre;
         }
     }
 
-    double GetExtrapolationValueOffset() const
+    // The value at an end of an extrapolation's loop, a knot's or its copy's where inner loops reach past the authored knots. OpenUSD 26.08
+    // takes the values before both knots when extrapolating backwards and the ones after both forwards, where older versions mixed them.
+    double GetLoopValue(double Time, bool bIsPre) const
     {
-        const double FirstValue = !bFirstTimeLooped ? GetPreValue(Data.Knots[0]) : GetPreValue(Data.Knots[FirstProtoIndex]) - Data.NumPreLoops * Data.ValueOffset;
-        const double LastValue  = !bLastTimeLooped ? Data.Knots.Last().Value : Data.Knots[FirstProtoIndex].Value + (Data.NumPostLoops + 1) * Data.ValueOffset;
-        return LastValue - FirstValue;
+        FUSDKnot Knot;
+        if (bFirstTimeLooped && Time == FirstTime)
+        {
+            Knot = CopyProtoKnot(FirstProtoIndex, -Data.NumPreLoops);
+        }
+        else if (bLastTimeLooped && Time == LastTime)
+        {
+            Knot = CopyProtoKnot(FirstProtoIndex, Data.NumPostLoops + 1);
+        }
+        else
+        {
+            Knot = Data.Knots[LowerBound(Time, 0, Data.Knots.Size())];
+        }
+
+        return bIsPre ? GetPreValue(Knot) : Knot.Value;
     }
 
     const FUSDSplineData& Data;
     double EvalTime;
     bool   bPre        = false;
+    bool   bNoValue    = false;
     double ValueOffset = 0.0;
 
     bool   bInnerLoops      = false;
@@ -801,7 +848,7 @@ bool USD::EvaluateSpline(const FUSDValue& Spline, double Time, double& OutValue)
 
     const FUSDLoopResolver Loops(Data, Time);
     double Value = 0.0;
-    if (!EvaluateMain(Data, Loops, Value))
+    if (Loops.HasNoValue() || !EvaluateMain(Data, Loops, Value))
     {
         return false;
     }

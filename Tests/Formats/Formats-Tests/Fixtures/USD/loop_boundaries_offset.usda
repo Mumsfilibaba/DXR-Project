@@ -1,0 +1,7 @@
+#usda 1.0
+(
+    subLayers = [
+        @./loop_boundaries.usda@ (offset = 5; scale = 2)
+    ]
+    timeCodesPerSecond = 24
+)

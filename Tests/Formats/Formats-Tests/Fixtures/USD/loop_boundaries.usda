@@ -1,0 +1,400 @@
+#usda 1.3
+(
+    endTimeCode = 30
+    startTimeCode = 0
+    timeCodesPerSecond = 24
+)
+
+def Xform "Loops"
+{
+    double both.spline = {
+        bezier,
+        pre: loop repeat(4),
+        post: loop oscillate(2),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.17578125; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    float bothFloat.spline = {
+        bezier,
+        pre: loop reset(2),
+        post: loop repeat(4),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.180664; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    half bothHalf.spline = {
+        hermite,
+        pre: loop oscillate(2),
+        post: loop reset(2),
+        0: 7 & 1; pre (0); post linear,
+        2: 5 & 4; post curve (2),
+        4: 2.1875; pre (-1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double innerLoopsPost.spline = {
+        bezier,
+        post: loop repeat,
+        loop: (0, 4, 1, 2, 1.5),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.201171875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double innerLoopsPre.spline = {
+        bezier,
+        pre: loop repeat,
+        loop: (0, 4, 1, 2, 1.5),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1962890625; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double oneSide.spline = {
+        bezier,
+        post: loop repeat(4),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.19140625; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double oscillatePost.spline = {
+        bezier,
+        post: loop oscillate,
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1240234375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double oscillatePostAfter.spline = {
+        bezier,
+        post: loop oscillate(8),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1708984375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double oscillatePostBefore.spline = {
+        bezier,
+        post: loop oscillate(-1),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1630859375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double oscillatePostBetween.spline = {
+        bezier,
+        post: loop oscillate(3),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1474609375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double oscillatePostFirst.spline = {
+        bezier,
+        post: loop oscillate(0),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1318359375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double oscillatePostKnot.spline = {
+        bezier,
+        post: loop oscillate(2),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1396484375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double oscillatePostLast.spline = {
+        bezier,
+        post: loop oscillate(6),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1552734375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double oscillatePre.spline = {
+        bezier,
+        pre: loop oscillate,
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1201171875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double oscillatePreAfter.spline = {
+        bezier,
+        pre: loop oscillate(8),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1669921875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double oscillatePreBefore.spline = {
+        bezier,
+        pre: loop oscillate(-1),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1591796875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double oscillatePreBetween.spline = {
+        bezier,
+        pre: loop oscillate(3),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1435546875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double oscillatePreFirst.spline = {
+        bezier,
+        pre: loop oscillate(0),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1279296875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double oscillatePreKnot.spline = {
+        bezier,
+        pre: loop oscillate(2),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1357421875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double oscillatePreLast.spline = {
+        bezier,
+        pre: loop oscillate(6),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1513671875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double repeatPost.spline = {
+        bezier,
+        post: loop repeat,
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0146484375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double repeatPostAfter.spline = {
+        bezier,
+        post: loop repeat(8),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0615234375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double repeatPostBefore.spline = {
+        bezier,
+        post: loop repeat(-1),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0537109375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double repeatPostBetween.spline = {
+        bezier,
+        post: loop repeat(3),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0380859375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double repeatPostFirst.spline = {
+        bezier,
+        post: loop repeat(0),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0224609375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double repeatPostKnot.spline = {
+        bezier,
+        post: loop repeat(2),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0302734375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double repeatPostLast.spline = {
+        bezier,
+        post: loop repeat(6),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0458984375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double repeatPre.spline = {
+        bezier,
+        pre: loop repeat,
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0107421875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double repeatPreAfter.spline = {
+        bezier,
+        pre: loop repeat(8),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0576171875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double repeatPreBefore.spline = {
+        bezier,
+        pre: loop repeat(-1),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0498046875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double repeatPreBetween.spline = {
+        bezier,
+        pre: loop repeat(3),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0341796875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double repeatPreFirst.spline = {
+        bezier,
+        pre: loop repeat(0),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0185546875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double repeatPreKnot.spline = {
+        bezier,
+        pre: loop repeat(2),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0263671875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double repeatPreLast.spline = {
+        bezier,
+        pre: loop repeat(6),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0419921875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double resetPost.spline = {
+        bezier,
+        post: loop reset,
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0693359375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double resetPostAfter.spline = {
+        bezier,
+        post: loop reset(8),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1162109375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double resetPostBefore.spline = {
+        bezier,
+        post: loop reset(-1),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1083984375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double resetPostBetween.spline = {
+        bezier,
+        post: loop reset(3),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0927734375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double resetPostFirst.spline = {
+        bezier,
+        post: loop reset(0),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0771484375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double resetPostKnot.spline = {
+        bezier,
+        post: loop reset(2),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0849609375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double resetPostLast.spline = {
+        bezier,
+        post: loop reset(6),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1005859375; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double resetPre.spline = {
+        bezier,
+        pre: loop reset,
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0654296875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double resetPreAfter.spline = {
+        bezier,
+        pre: loop reset(8),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1123046875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double resetPreBefore.spline = {
+        bezier,
+        pre: loop reset(-1),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.1044921875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double resetPreBetween.spline = {
+        bezier,
+        pre: loop reset(3),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0888671875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double resetPreFirst.spline = {
+        bezier,
+        pre: loop reset(0),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0732421875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double resetPreKnot.spline = {
+        bezier,
+        pre: loop reset(2),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0810546875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+    double resetPreLast.spline = {
+        bezier,
+        pre: loop reset(6),
+        0: 7 & 1; pre (0, 0); post linear,
+        2: 5 & 4; post curve (0.5, 2),
+        4: 2.0966796875; pre (0.75, -1); post linear,
+        6: 3 & 11; post linear,
+    }
+}
+
