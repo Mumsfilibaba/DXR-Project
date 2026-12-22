@@ -17,6 +17,12 @@ struct SOURCEFORMATS_API Inflate
      */
     static bool DecompressZlib(const uint8* Input, uint64 InputSize, uint8* Output, uint64 OutputSize, uint64* OutWritten = nullptr);
 
+    /**
+     * @brief Inflate a gzip stream (RFC 1952) into Output: each of its members one after another, their checksums and sizes checked
+     * @param OutWritten Receives how many bytes the data held; when nullptr, the data must fill all of Output
+     */
+    static bool DecompressGzip(const uint8* Input, uint64 InputSize, uint8* Output, uint64 OutputSize, uint64* OutWritten = nullptr);
+
     /** @return Returns the Adler-32 checksum of the bytes, as a zlib stream ends with it */
     NODISCARD static uint32 Adler32(const uint8* Bytes, uint64 Size);
 };

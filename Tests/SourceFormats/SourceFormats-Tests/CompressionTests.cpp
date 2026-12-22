@@ -1,9 +1,15 @@
 #include "SourceFormatsTests.h"
 
 #include <Core/Containers/String.h>
+#include <Core/Filesystem/File.h>
 #include <Core/Math/Math.h>
 #include <Core/Memory/Memory.h>
+#include <Core/Misc/CRC.h>
+#include <Core/Misc/Paths.h>
+#include <Core/Platform/PlatformFile.h>
+#include <SourceFormats/BinaryReader.h>
 #include <SourceFormats/Compression.h>
+#include <SourceFormats/Zstd.h>
 
 #include "TestCommon/TestMacros.h"
 
@@ -35,6 +41,212 @@ static constexpr uint8 RawDeflate[] =
     0x01, 0x4A, 0xE7, 0x24, 0x56, 0x55, 0x2A, 0xA4, 0xE4, 0xA7, 0xEB, 0x29, 0x84, 0x8C, 0x2A, 0x1E,
     0x55, 0x3C, 0xAA, 0x98, 0xDA, 0x8A, 0x01,
 };
+
+enum class EStreamKind : uint8
+{
+    Zlib = 0,
+    Raw,
+    Gzip,
+    Zstd,
+    ZstdRefused,
+};
+
+// A stream of write_compression_fixtures.py's, with the size and CRC-32 of what it holds
+struct FStreamFixture
+{
+    EStreamKind   Kind = EStreamKind::Zlib;
+    FString       Name;
+    uint32        Size = 0;
+    uint32        CRC  = 0;
+    TArray<uint8> Stream;
+};
+
+static bool ReadStreamFixtures(const CHAR_T* File, TArray<FStreamFixture>& OutFixtures)
+{
+    TArray64<uint8>         Bytes;
+    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Paths::GetEngineDir() + TEXT("/Tests/SourceFormats/SourceFormats-Tests/Fixtures/Compression/") + File);
+    if (!Handle || !File::ReadFile(Handle.Get(), Bytes))
+    {
+        return false;
+    }
+
+    FBinaryReader Reader(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+    OutFixtures.Resize(Reader.ReadInt32());
+    for (FStreamFixture& Fixture : OutFixtures)
+    {
+        Fixture.Kind = static_cast<EStreamKind>(Reader.ReadUInt8());
+        Fixture.Name = Reader.ReadString(Reader.ReadUInt8());
+        Fixture.Size = Reader.ReadUInt32();
+        Fixture.CRC  = Reader.ReadUInt32();
+
+        const int32  Size  = Reader.ReadInt32();
+        const uint8* Start = Reader.ReadView(static_cast<uint64>(Size));
+        if (!Start)
+        {
+            return false;
+        }
+
+        Fixture.Stream = TArray<uint8>(Start, Size);
+    }
+
+    return !Reader.HasError() && Reader.IsAtEnd();
+}
+
+// How many streams have written past the room they were given, which none may, refused or not
+static int32 NumOverruns = 0;
+
+static bool DecodeStream(EStreamKind Kind, const uint8* Stream, uint64 StreamSize, uint64 Room, TArray64<uint8>& OutBytes, uint64& OutWritten, FString& OutError)
+{
+    static constexpr int32 GuardSize = 64;
+    static constexpr uint8 Guard     = 0xC7;
+
+    // From the heap at its own size, so that a reader checking memory sees what's read past it
+    const TArray<uint8> Exact(Stream, static_cast<int32>(StreamSize));
+    OutBytes.Reset(static_cast<int64>(Room) + GuardSize, Guard);
+    OutWritten = 0;
+
+    bool bDecoded = false;
+    switch (Kind)
+    {
+        case EStreamKind::Zlib: bDecoded = Inflate::DecompressZlib(Exact.Data(), StreamSize, OutBytes.Data(), Room, &OutWritten); break;
+        case EStreamKind::Raw:  bDecoded = Inflate::DecompressRaw(Exact.Data(), StreamSize, OutBytes.Data(), Room, &OutWritten);  break;
+        case EStreamKind::Gzip: bDecoded = Inflate::DecompressGzip(Exact.Data(), StreamSize, OutBytes.Data(), Room, &OutWritten); break;
+        default:                bDecoded = Zstd::Decompress(Exact.Data(), StreamSize, OutBytes.Data(), Room, OutWritten, OutError); break;
+    }
+
+    for (int64 Index = static_cast<int64>(Room); Index < OutBytes.Size(); ++Index)
+    {
+        if (OutBytes[Index] != Guard)
+        {
+            LOG_ERROR("Byte %lld after the room for what's decoded was written", Index - static_cast<int64>(Room));
+            ++NumOverruns;
+            return false;
+        }
+    }
+
+    OutBytes.Resize(static_cast<int64>(OutWritten));
+    return bDecoded;
+}
+
+static bool DecodesTo(const FStreamFixture& Fixture, uint64 Room)
+{
+    TArray64<uint8> Bytes;
+    uint64          Written = 0;
+    FString         Error;
+    if (!DecodeStream(Fixture.Kind, Fixture.Stream.Data(), static_cast<uint64>(Fixture.Stream.Size()), Room, Bytes, Written, Error) || Written != Fixture.Size || CRC32::Generate(Bytes.Data(), Written) != Fixture.CRC)
+    {
+        LOG_ERROR("'%s' in room for %llu bytes gives %llu of its %u, or others: %s", *Fixture.Name, Room, Written, Fixture.Size, *Error);
+        return false;
+    }
+
+    return true;
+}
+
+// Whether a damaged stream is refused, or gives less than it held, or, where bMayDiffer, something else
+static bool SurvivesDamage(const FStreamFixture& Fixture, const TArray<uint8>& Damaged, int32 Size, bool bMayDiffer)
+{
+    TArray64<uint8> Bytes;
+    uint64          Written = 0;
+    FString         Error;
+    return !DecodeStream(Fixture.Kind, Damaged.Data(), static_cast<uint64>(Size), Fixture.Size, Bytes, Written, Error) || bMayDiffer || Written < Fixture.Size ||
+        CRC32::Generate(Bytes.Data(), Written) == Fixture.CRC;
+}
+
+// Writes DEFLATE by hand: numbers from their lowest bit on, and codes from their highest
+class FDeflateWriter
+{
+public:
+    void Write(uint32 Value, int32 NumBits)
+    {
+        for (int32 Bit = 0; Bit < NumBits; ++Bit)
+        {
+            if (Position % 8 == 0)
+            {
+                Bytes.Add(uint8(0));
+            }
+
+            Bytes.Last() |= static_cast<uint8>(((Value >> Bit) & 1) << (Position++ % 8));
+        }
+    }
+
+    void WriteCode(uint32 Code, int32 NumBits)
+    {
+        for (int32 Bit = NumBits - 1; Bit >= 0; --Bit)
+        {
+            Write(Code >> Bit, 1);
+        }
+    }
+
+    // A literal or length symbol in the code a block of type 1 has
+    void WriteFixed(uint32 Symbol)
+    {
+        const bool bNine = Symbol >= 144 && Symbol < 256;
+        const bool bLow  = Symbol >= 256 && Symbol < 280;
+        WriteCode(Symbol < 144 ? 0x30 + Symbol : bNine ? 0x190 + Symbol - 144 : bLow ? Symbol - 256 : 0xC0 + Symbol - 280, bNine ? 9 : bLow ? 7 : 8);
+    }
+
+    // The start of a last block of type 2, its lengths in a code of 4 bits for those up to 12 and 5 for the others and the repeats
+    void WriteDynamicHeader(uint32 NumLiterals, uint32 NumDistances)
+    {
+        Write(5, 3);
+        Write(NumLiterals - 257, 5);
+        Write(NumDistances - 1, 5);
+        Write(15, 4);
+        for (const uint32 Length : { 5, 5, 5, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 4, 5, 4, 5 })
+        {
+            Write(Length, 3);
+        }
+    }
+
+    void WriteLength(uint32 Symbol, uint32 Repeats = 0)
+    {
+        WriteCode(Symbol < 13 ? Symbol : 26 + Symbol - 13, Symbol < 13 ? 4 : 5);
+        if (Symbol >= 16)
+        {
+            Write(Repeats - (Symbol == 18 ? 11 : 3), Symbol == 16 ? 2 : Symbol == 17 ? 3 : 7);
+        }
+    }
+
+    TArray<uint8> Bytes;
+    int32         Position = 0;
+};
+
+// What raw DEFLATE data holds, as text, or "refused"
+static FString InflateText(const TArray<uint8>& Stream, uint64 Room = 64, EStreamKind Kind = EStreamKind::Raw)
+{
+    TArray64<uint8> Bytes;
+    uint64          Written = 0;
+    FString         Error;
+    return DecodeStream(Kind, Stream.Data(), static_cast<uint64>(Stream.Size()), Room, Bytes, Written, Error) ? FBinaryReader(Bytes.Data(), Written).ReadString(Written) : FString(TEXT("refused"));
+}
+
+struct FZstdBlock
+{
+    uint32        Type = 0;
+    TArray<uint8> Bytes;
+
+    // How large the block says it is, or -1 for as large as it is
+    int32         Size = -1;
+};
+
+// What a Zstandard frame of these blocks holds, as text, or "refused". Header is what comes after the magic
+static FString DecodeZstdText(const TArray<uint8>& Header, const TArray<FZstdBlock>& Blocks, FString& OutError, uint64 Room = 2048)
+{
+    TArray<uint8> Frame = { 0x28, 0xB5, 0x2F, 0xFD };
+    Frame.Append(Header);
+    for (int32 Index = 0; Index < Blocks.Size(); ++Index)
+    {
+        const uint32 Size  = static_cast<uint32>(Blocks[Index].Size < 0 ? Blocks[Index].Bytes.Size() : Blocks[Index].Size);
+        const uint32 Value = (Size << 3) | (Blocks[Index].Type << 1) | (Index == Blocks.Size() - 1 ? 1u : 0u);
+        Frame.Append({ static_cast<uint8>(Value), static_cast<uint8>(Value >> 8), static_cast<uint8>(Value >> 16) });
+        Frame.Append(Blocks[Index].Bytes);
+    }
+
+    TArray64<uint8> Bytes;
+    uint64          Written = 0;
+    OutError.Clear();
+    return DecodeStream(EStreamKind::Zstd, Frame.Data(), static_cast<uint64>(Frame.Size()), Room, Bytes, Written, OutError) ? FBinaryReader(Bytes.Data(), Written).ReadString(Written) : FString(TEXT("refused"));
+}
 
 static constexpr const ANSICHAR* Sentence = "The quick brown fox jumps over the lazy dog. ";
 
@@ -233,6 +445,399 @@ bool Compression_Test()
         TEST_EXPECT(Inflate::Adler32(nullptr, 0) == 1);
     }
 
+    TArray<FStreamFixture> DeflateFixtures;
+    TArray<FStreamFixture> ZstdFixtures;
+    TEST_SECTION(TEXT("Every stream zlib and Zstandard's library wrote decodes to what it held, in room for just that and for more"));
+    {
+        TEST_EXPECT(ReadStreamFixtures(TEXT("deflate.streams"), DeflateFixtures) && DeflateFixtures.Size() > 50);
+        TEST_EXPECT(ReadStreamFixtures(TEXT("zstd.streams"), ZstdFixtures) && ZstdFixtures.Size() > 130);
+        for (const TArray<FStreamFixture>* Fixtures : { &DeflateFixtures, &ZstdFixtures })
+        {
+            for (const FStreamFixture& Fixture : *Fixtures)
+            {
+                if (Fixture.Kind == EStreamKind::ZstdRefused)
+                {
+                    continue;
+                }
+
+                TEST_EXPECT(DecodesTo(Fixture, Fixture.Size));
+                TEST_EXPECT(DecodesTo(Fixture, Fixture.Size + 1));
+                TEST_EXPECT(DecodesTo(Fixture, Fixture.Size + 1000));
+            }
+        }
+
+        // Without a count to give, what a stream holds has to be as much as there's room for
+        for (const FStreamFixture& Fixture : DeflateFixtures)
+        {
+            TArray64<uint8> Bytes;
+            Bytes.Resize(static_cast<int64>(Fixture.Size) + 1);
+            const auto Fills = [&](uint64 Room)
+            {
+                const uint8* Stream = Fixture.Stream.Data();
+                const uint64 Size   = static_cast<uint64>(Fixture.Stream.Size());
+                return Fixture.Kind == EStreamKind::Zlib ? Inflate::DecompressZlib(Stream, Size, Bytes.Data(), Room) :
+                    Fixture.Kind == EStreamKind::Raw ? Inflate::DecompressRaw(Stream, Size, Bytes.Data(), Room) : Inflate::DecompressGzip(Stream, Size, Bytes.Data(), Room);
+            };
+
+            TEST_EXPECT(Fills(Fixture.Size) && CRC32::Generate(Bytes.Data(), Fixture.Size) == Fixture.CRC && !Fills(Fixture.Size + 1));
+        }
+    }
+
+    TEST_SECTION(TEXT("Streams cut short anywhere, given a byte less room than they need, or with a bit flipped are refused, or give less or what they held, and nothing is written past the room"));
+    {
+        for (const TArray<FStreamFixture>* Fixtures : { &DeflateFixtures, &ZstdFixtures })
+        {
+            uint32 Seed = 7;
+            for (const FStreamFixture& Fixture : *Fixtures)
+            {
+                if (Fixture.Size == 0 || Fixture.Kind == EStreamKind::ZstdRefused)
+                {
+                    continue;
+                }
+
+                TArray64<uint8> Bytes;
+                uint64          Written = 0;
+                FString         Error;
+                TEST_EXPECT(!DecodeStream(Fixture.Kind, Fixture.Stream.Data(), static_cast<uint64>(Fixture.Stream.Size()), Fixture.Size - 1, Bytes, Written, Error));
+
+                // What's after the last frame or member is padding in two of them, whose end can go
+                const bool  bPadded = Fixture.Name.Contains(TEXT("padded")) || Fixture.Name.Contains(TEXT("skippable"));
+                const int32 Step    = Math::Max(Fixture.Stream.Size() / 200, 1);
+                bool        bCuts   = true;
+                for (int32 Size = 0; Size < Fixture.Stream.Size(); Size += Step)
+                {
+                    bCuts &= DecodeStream(Fixture.Kind, Fixture.Stream.Data(), static_cast<uint64>(Size), Fixture.Size, Bytes, Written, Error) ? Written < Fixture.Size || bPadded : true;
+                }
+
+                // A flipped bit is caught by a checksum where the stream has one, which most of the Zstandard ones don't
+                const bool bUnchecked = Fixture.Kind == EStreamKind::Raw || (Fixture.Kind == EStreamKind::Zstd && (Fixture.Stream[4] & 4) == 0);
+                bool       bFlips     = true;
+                for (int32 Index = 0; Index < 200; ++Index)
+                {
+                    Seed = Seed * 1664525u + 1013904223u;
+                    const int32   Bit     = static_cast<int32>((Seed >> 4) % static_cast<uint32>(Fixture.Stream.Size() * 8));
+                    TArray<uint8> Flipped = Fixture.Stream;
+                    Flipped[Bit / 8] ^= static_cast<uint8>(1 << (Bit % 8));
+                    bFlips &= SurvivesDamage(Fixture, Flipped, Flipped.Size(), bUnchecked);
+                }
+
+                if (!bCuts || !bFlips)
+                {
+                    LOG_ERROR("'%s' %s", *Fixture.Name, bCuts ? TEXT("decodes with a bit flipped") : TEXT("decodes cut short"));
+                }
+
+                TEST_EXPECT(bCuts && bFlips);
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("DEFLATE blocks made by hand: codes that don't fill up or overflow, symbols nothing has, matches from before the start and lengths that repeat nothing or run past the end are refused"));
+    {
+        const auto MakeFixed = [](uint32 LengthSymbol, uint32 DistanceSymbol, int32 NumAfter = 0)
+        {
+            FDeflateWriter Writer;
+            Writer.Write(3, 3);
+            Writer.WriteFixed('a');
+            Writer.WriteFixed('c');
+            Writer.WriteFixed('b');
+            Writer.WriteFixed(LengthSymbol);
+            Writer.WriteCode(DistanceSymbol, 5);
+            for (int32 Index = 0; Index < NumAfter; ++Index)
+            {
+                Writer.WriteFixed('d');
+            }
+
+            Writer.WriteFixed(256);
+            return Writer.Bytes;
+        };
+
+        TEST_EXPECT(InflateText(MakeFixed(257, 2)) == TEXT("acbacb") && InflateText(MakeFixed(258, 0)) == TEXT("acbbbbb"));
+        TEST_EXPECT(InflateText(MakeFixed(257, 3)) == TEXT("refused") && InflateText(MakeFixed(286, 0)) == TEXT("refused") && InflateText(MakeFixed(287, 0)) == TEXT("refused"));
+        TEST_EXPECT(InflateText(MakeFixed(257, 30)) == TEXT("refused") && InflateText(MakeFixed(257, 31)) == TEXT("refused"));
+
+        // The same far from the ends of the input and the room, where they're decoded many bits at a time
+        TEST_EXPECT(InflateText(MakeFixed(257, 2, 40), 1024).StartsWith(TEXT("acbacbdddd")) && InflateText(MakeFixed(257, 2, 40), 1024).Length() == 46);
+        for (const uint32 LengthSymbol : { 257, 286, 287 })
+        {
+            for (const uint32 DistanceSymbol : { 2, 3, 29, 30, 31 })
+            {
+                TEST_EXPECT((InflateText(MakeFixed(LengthSymbol, DistanceSymbol, 40), 1024) == TEXT("refused")) == (LengthSymbol != 257 || DistanceSymbol != 2));
+            }
+        }
+
+        TEST_EXPECT(InflateText({ 0x07, 0x00, 0x00 }) == TEXT("refused"));
+        TEST_EXPECT(InflateText({ 0x01, 0x02, 0x00, 0xFD, 0xFF, 'a', 'b' }, 2) == TEXT("ab") && InflateText({ 0x01, 0x02, 0x00, 0xFD, 0xFF, 'a', 'b' }, 1) == TEXT("refused"));
+        TEST_EXPECT(InflateText({ 0x01, 0x01, 0x00, 0xFE, 0xFF, 'a' }) == TEXT("a") && InflateText({ 0x01, 0x01, 0x00, 0xFF, 0xFF, 'a' }) == TEXT("refused"));
+        TEST_EXPECT(InflateText({ 0x01, 0x02, 0x00, 0xFD, 0xFF, 'a' }) == TEXT("refused"));
+
+        // Literals 'a' and 'b' of a and b bits, the end of the block of c, a match of three of d, and distances of a list of lengths; then
+        // 'a', 'b', what bits are given and the end
+        const auto MakeDynamic = [](uint32 LengthA, uint32 LengthB, uint32 LengthEnd, uint32 LengthMatch, const TArray<uint32>& Distances, const TArray<uint32>& Bits)
+        {
+            FDeflateWriter Writer;
+            Writer.WriteDynamicHeader(258, static_cast<uint32>(Distances.Size()));
+            Writer.WriteLength(18, 97);
+            Writer.WriteLength(LengthA);
+            Writer.WriteLength(LengthB);
+            Writer.WriteLength(18, 138);
+            Writer.WriteLength(18, 19);
+            Writer.WriteLength(LengthEnd);
+            Writer.WriteLength(LengthMatch);
+            for (const uint32 Distance : Distances)
+            {
+                Writer.WriteLength(Distance);
+            }
+
+            for (const uint32 Bit : Bits)
+            {
+                Writer.Write(Bit, 1);
+            }
+
+            return Writer.Bytes;
+        };
+
+        // The codes are 00, 01, 10 and 11, and a distance alone has 0
+        TArray<uint8> Block = MakeDynamic(2, 2, 2, 2, { 1 }, { 0, 0, 0, 1, 1, 1, 0, 1, 0 });
+        TEST_EXPECT(InflateText(Block) == TEXT("abbbb"));
+
+        // As a block of type 3, which there's none of
+        Block[0] |= 2;
+        TEST_EXPECT(InflateText(Block) == TEXT("refused"));
+        TEST_EXPECT(InflateText(MakeDynamic(2, 2, 2, 2, { 1 }, { 0, 0, 0, 1, 1, 1, 1, 1, 0 })) == TEXT("refused"));
+        TEST_EXPECT(InflateText(MakeDynamic(2, 2, 2, 2, { 1, 1 }, { 0, 0, 0, 1, 1, 1, 1, 1, 0 })) == TEXT("ababa"));
+        TEST_EXPECT(InflateText(MakeDynamic(2, 2, 2, 2, { 2, 2 }, { 0, 0, 0, 1, 1, 0 })) == TEXT("refused"));
+        TEST_EXPECT(InflateText(MakeDynamic(2, 2, 2, 2, { 2 }, { 0, 0, 0, 1, 1, 0 })) == TEXT("refused"));
+        TEST_EXPECT(InflateText(MakeDynamic(2, 2, 2, 2, { 0 }, { 0, 0, 0, 1, 1, 0 })) == TEXT("ab"));
+        TEST_EXPECT(InflateText(MakeDynamic(2, 2, 2, 2, { 0 }, { 0, 0, 0, 1, 1, 1, 0, 1, 0 })) == TEXT("refused"));
+        TEST_EXPECT(InflateText(MakeDynamic(2, 2, 2, 2, { 1, 1, 1 }, { 0, 0, 0, 1, 1, 0 })) == TEXT("refused"));
+        TEST_EXPECT(InflateText(MakeDynamic(2, 2, 2, 0, { 1 }, { 0, 0, 0, 1, 1, 0 })) == TEXT("refused"));
+        TEST_EXPECT(InflateText(MakeDynamic(1, 2, 2, 2, { 1 }, { 0, 1, 0, 1, 1 })) == TEXT("refused"));
+        TEST_EXPECT(InflateText(MakeDynamic(0, 0, 1, 0, { 1 }, { 0 })).IsEmpty());
+
+        FDeflateWriter Many;
+        FDeflateWriter Far;
+        for (FDeflateWriter* Writer : { &Many, &Far })
+        {
+            // Codes for the block's end and a distance alone, and more zeros than there can be symbols
+            Writer->WriteDynamicHeader(Writer == &Many ? 287 : 257, Writer == &Many ? 1 : 31);
+            Writer->WriteLength(18, 138);
+            Writer->WriteLength(18, 118);
+            Writer->WriteLength(1);
+            Writer->WriteLength(18, 30);
+            Writer->WriteLength(1);
+            Writer->Write(0, 8);
+            TEST_EXPECT(InflateText(Writer->Bytes) == TEXT("refused"));
+        }
+
+        const auto MakeLengths = [](uint32 First, uint32 Repeats, uint32 Last)
+        {
+            FDeflateWriter Writer;
+            Writer.WriteDynamicHeader(257, 1);
+            Writer.WriteLength(First, Repeats);
+            Writer.WriteLength(18, 138);
+            Writer.WriteLength(18, 115);
+            Writer.WriteLength(1);
+            Writer.WriteLength(Last, 3);
+            Writer.Write(0, 8);
+            return Writer.Bytes;
+        };
+
+        // 257 lengths and a distance's: three zeros, 253, a one for the block's end and a zero
+        TEST_EXPECT(InflateText(MakeLengths(17, 3, 0)).IsEmpty() && InflateText(MakeLengths(16, 3, 0)) == TEXT("refused") && InflateText(MakeLengths(17, 3, 17)) == TEXT("refused"));
+    }
+
+    TEST_SECTION(TEXT("A gzip member made by hand: its header's checksum, its content's and its content's size are each checked"));
+    {
+        const auto InflateGzip = [](int32 HeaderError, int32 ContentError, int32 SizeError)
+        {
+            TArray<uint8> Stream = { 0x1F, 0x8B, 0x08, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF };
+            const uint32  HeaderCRC  = CRC32::Generate(Stream.Data(), static_cast<uint64>(Stream.Size())) ^ static_cast<uint32>(HeaderError);
+            const uint32  ContentCRC = CRC32::Generate("ab", 2) ^ static_cast<uint32>(ContentError);
+            const uint32  Size       = 2u ^ static_cast<uint32>(SizeError);
+            Stream.Append({ static_cast<uint8>(HeaderCRC), static_cast<uint8>(HeaderCRC >> 8), 0x01, 0x02, 0x00, 0xFD, 0xFF, 'a', 'b' });
+            for (const uint32 Value : { ContentCRC, Size })
+            {
+                Stream.Append({ static_cast<uint8>(Value), static_cast<uint8>(Value >> 8), static_cast<uint8>(Value >> 16), static_cast<uint8>(Value >> 24) });
+            }
+
+            return InflateText(Stream, 64, EStreamKind::Gzip);
+        };
+
+        TEST_EXPECT(InflateGzip(0, 0, 0) == TEXT("ab"));
+        TEST_EXPECT(InflateGzip(1, 0, 0) == TEXT("refused") && InflateGzip(0x8000, 0, 0) == TEXT("refused"));
+        TEST_EXPECT(InflateGzip(0, 1, 0) == TEXT("refused") && InflateGzip(0, 0, 1) == TEXT("refused") && InflateGzip(0, 0, 1 << 24) == TEXT("refused"));
+    }
+
+    TEST_SECTION(TEXT("Zstandard frames made by hand: each kind of block, literals and header, and what's reserved, too large, missing or repeats nothing refused, a dictionary by its number"));
+    {
+        FString Error;
+        const FZstdBlock Hello = { 0, { 'h', 'e', 'l', 'l', 'o' } };
+        TEST_EXPECT(DecodeZstdText({ 0x20, 5 }, { Hello }, Error) == TEXT("hello") && DecodeZstdText({ 0x30, 5 }, { Hello }, Error) == TEXT("hello"));
+        TEST_EXPECT(DecodeZstdText({ 0x00, 0x00 }, { Hello }, Error) == TEXT("hello") && DecodeZstdText({ 0x02, 0x00, 0, 0 }, { Hello }, Error) == TEXT("hello"));
+        TEST_EXPECT(DecodeZstdText({ 0x28, 5 }, { Hello }, Error) == TEXT("refused") && Error.Contains(TEXT("reserved")));
+        TEST_EXPECT(DecodeZstdText({ 0x22, 0x67, 0x12, 5 }, { Hello }, Error) == TEXT("refused") && Error.Contains(TEXT("dictionary 4711")));
+        TEST_EXPECT(DecodeZstdText({ 0x23, 0x67, 0x12, 0, 1, 5 }, { Hello }, Error) == TEXT("refused") && Error.Contains(TEXT("dictionary 16781927")));
+        TEST_EXPECT(DecodeZstdText({ 0x23, 0, 0, 0, 0, 5 }, { Hello }, Error) == TEXT("hello"));
+        TEST_EXPECT(DecodeZstdText({ 0x20, 6 }, { Hello }, Error) == TEXT("refused") && Error.Contains(TEXT("not the 6")));
+        TEST_EXPECT(DecodeZstdText({ 0x00, 0x00 }, { FZstdBlock{ 0, Hello.Bytes, 6 } }, Error) == TEXT("refused") && DecodeZstdText({ 0x00, 0x00 }, { Hello }, Error, 4) == TEXT("refused"));
+        TEST_EXPECT(DecodeZstdText({ 0x00, 0x00 }, { FZstdBlock{ 1, { 'a' }, 5 } }, Error, 5) == TEXT("aaaaa") && DecodeZstdText({ 0x00, 0x00 }, { FZstdBlock{ 1, { 'a' }, 5 } }, Error, 4) == TEXT("refused"));
+        TEST_EXPECT(DecodeZstdText({ 0x20, 4 }, { Hello }, Error) == TEXT("refused") && Error.Contains(TEXT("block 0")));
+        TEST_EXPECT(DecodeZstdText({ 0x20, 5 }, { Hello }, Error, 4) == TEXT("refused") && Error.Contains(TEXT("room")));
+        TEST_EXPECT(DecodeZstdText({ 0x00, 0x00 }, { Hello, FZstdBlock{ 3, { 0x10, 'h', 'i', 0 } } }, Error) == TEXT("refused") && Error.Contains(TEXT("block 1")));
+        TEST_EXPECT(DecodeZstdText({ 0x00, 0x00 }, { Hello, FZstdBlock{ 1, { 'a' }, 3 }, FZstdBlock{ 0, {} } }, Error) == TEXT("helloaaa"));
+
+        // A window of 1 KiB, and one of nine eighths of it
+        TEST_EXPECT(DecodeZstdText({ 0x00, 0x00 }, { FZstdBlock{ 1, { 'a' }, 1024 } }, Error).Length() == 1024 && DecodeZstdText({ 0x00, 0x00 }, { FZstdBlock{ 1, { 'a' }, 1025 } }, Error) == TEXT("refused"));
+        TEST_EXPECT(DecodeZstdText({ 0x00, 0x01 }, { FZstdBlock{ 1, { 'a' }, 1152 } }, Error).Length() == 1152 && DecodeZstdText({ 0x00, 0x01 }, { FZstdBlock{ 1, { 'a' }, 1153 } }, Error) == TEXT("refused"));
+
+        // Literals alone, as they are and one repeated, each with a header of one, two and three bytes, and no sequences
+        const auto DecodeBlock = [&Error](const TArray<uint8>& Bytes, const TArray<uint8>& Before = {}) { return DecodeZstdText({ 0x00, 0x00 }, { FZstdBlock{ 0, Before }, FZstdBlock{ 2, Bytes } }, Error); };
+        TEST_EXPECT(DecodeBlock({ 0x10, 'h', 'i', 0 }) == TEXT("hi") && DecodeBlock({ 0x24, 0x00, 'h', 'i', 0 }) == TEXT("hi") && DecodeBlock({ 0x2C, 0x00, 0x00, 'h', 'i', 0 }) == TEXT("hi"));
+        TEST_EXPECT(DecodeBlock({ 0x19, 'h', 0 }) == TEXT("hhh") && DecodeBlock({ 0x35, 0x00, 'h', 0 }) == TEXT("hhh") && DecodeBlock({ 0x3D, 0x00, 0x00, 'h', 0 }) == TEXT("hhh"));
+        TEST_EXPECT(DecodeBlock({ 0x10, 'h', 'i', 0, 0 }) == TEXT("refused") && DecodeBlock({ 0x10, 'h', 'i' }) == TEXT("refused") && DecodeBlock({ 0x18, 'h', 'i' }) == TEXT("refused") && DecodeBlock({}) == TEXT("refused"));
+
+        // A compressed block can't be more than the window either, even one that holds no more
+        TArray<uint8> Kilobyte = { 0x0C, 0x40, 0x00 };
+        for (int32 Index = 0; Index < 1024; ++Index)
+        {
+            Kilobyte.Add(uint8('k'));
+        }
+
+        Kilobyte.Add(uint8(0));
+        TEST_EXPECT(DecodeBlock(Kilobyte) == TEXT("refused") && DecodeZstdText({ 0x00, 0x01 }, { FZstdBlock{ 2, Kilobyte } }, Error).Length() == 1024);
+
+        // More literals than there's room for
+        TEST_EXPECT(DecodeBlock({ 0xFD, 0xFF, 0xFF, 'h', 0 }) == TEXT("refused") && Error.Contains(TEXT("literals")));
+
+        // Codes of the block before without one, even for no literals, and tables of it, or one of them, though the others are there
+        TEST_EXPECT(DecodeBlock({ 0x13, 0x40, 0x00, 0x01, 0 }) == TEXT("refused") && Error.Contains(TEXT("literals")));
+        TEST_EXPECT(DecodeBlock({ 0x03, 0x40, 0x00, 0x01, 0 }) == TEXT("refused") && Error.Contains(TEXT("literals")));
+        TEST_EXPECT(DecodeBlock({ 0x08, 'a', 1, 0xFC, 0x01 }) == TEXT("refused") && Error.Contains(TEXT("sequences")));
+        for (const uint8 Types : { 0xD4, 0x74, 0x5C })
+        {
+            TEST_EXPECT(DecodeBlock({ 0x08, 'a', 1, Types, 0, 0, 0x01 }, { 'a', 'b', 'c', 'd' }) == TEXT("refused") && Error.Contains(TEXT("sequences")));
+        }
+
+        // Literals coded in the weights of 'a' on, two to a byte with the first's higher, and the last one's left out: with 1, 1 and 2 left,
+        // 'a' is 00, 'b' is 01 and 'c' is 1. A stream's bits follow the highest one set
+        const auto MakeCoded = [](uint32 Format, uint32 Size, uint32 NumWeights, const TArray<uint8>& Weights, const TArray<uint8>& Streams)
+        {
+            TArray<uint8> Bytes = { static_cast<uint8>(127 + 96 + 1 + NumWeights) };
+            for (int32 Index = 0; Index < 48; ++Index)
+            {
+                Bytes.Add(uint8(0));
+            }
+
+            Bytes.Append(Weights);
+            Bytes.Append(Streams);
+
+            const uint32  Header = 2 | (Format << 2) | (Size << 4) | (static_cast<uint32>(Bytes.Size()) << 14);
+            TArray<uint8> Block  = { static_cast<uint8>(Header), static_cast<uint8>(Header >> 8), static_cast<uint8>(Header >> 16) };
+            Block.Append(Bytes);
+            Block.Add(uint8(0));
+            return Block;
+        };
+
+        TEST_EXPECT(DecodeBlock(MakeCoded(0, 3, 2, { 0x01, 0x10 }, { 0x23 })) == TEXT("abc"));
+        TEST_EXPECT(DecodeBlock(MakeCoded(0, 2, 2, { 0x01, 0x10 }, { 0x23 })) == TEXT("refused") && DecodeBlock(MakeCoded(0, 4, 2, { 0x01, 0x10 }, { 0x23 })) == TEXT("refused"));
+        TEST_EXPECT(DecodeBlock(MakeCoded(0, 1, 2, { 0x00, 0x00 }, { 0x04 })) == TEXT("refused"));
+
+        // Many of a bit each, in room for them and in less, and codes that go on past the block
+        TArray<uint8> Ones;
+        Ones.Reset(100, uint8(0xFF));
+        Ones.Last() = 1;
+        const TArray<uint8> Many = MakeCoded(0, 792, 2, { 0x01, 0x10 }, Ones);
+        TEST_EXPECT(DecodeBlock(Many).Length() == 792 && DecodeZstdText({ 0x00, 0x00 }, { FZstdBlock{ 2, Many } }, Error, 16) == TEXT("refused") && Error.Contains(TEXT("literals")));
+        TArray<uint8> PastBlock = MakeCoded(0, 3, 2, { 0x01, 0x10 }, { 0x23 });
+        PastBlock[2] = 0xFF;
+        TEST_EXPECT(DecodeBlock(PastBlock) == TEXT("refused") && Error.Contains(TEXT("literals")));
+
+        // Weights that leave three of eight, which no last one fills, and ones whose longest codes would be none
+        TEST_EXPECT(DecodeBlock(MakeCoded(0, 1, 4, { 0x01, 0x11, 0x20 }, { 0x08 })) == TEXT("refused") && DecodeBlock(MakeCoded(0, 1, 2, { 0x02, 0x20 }, { 0x04 })) == TEXT("refused"));
+
+        // Four streams, of two, two, two and none, which fewer than six can't have
+        TEST_EXPECT(DecodeBlock(MakeCoded(1, 6, 2, { 0x01, 0x10 }, { 1, 0, 1, 0, 1, 0, 0x11, 0x14, 0x11, 0x01 })) == TEXT("abbaab"));
+        TEST_EXPECT(DecodeBlock(MakeCoded(1, 5, 2, { 0x01, 0x10 }, { 1, 0, 1, 0, 1, 0, 0x11, 0x14, 0x11, 0x01 })) == TEXT("refused"));
+        TEST_EXPECT(DecodeBlock(MakeCoded(1, 6, 2, { 0x01, 0x10 }, { 1, 0, 1, 0, 9, 0, 0x11, 0x14, 0x11, 0x01 })) == TEXT("refused"));
+
+        // One sequence of a table of one symbol each: a literal, an offset's code and a match of three
+        const auto MakeSequence = [](uint8 LiteralLength, uint8 Offset, uint8 Bits, uint8 Types = 0x54)
+        {
+            return TArray<uint8>{ 0x08, 'x', 1, Types, LiteralLength, Offset, 0, Bits };
+        };
+
+        TEST_EXPECT(DecodeBlock(MakeSequence(1, 0, 0x01)) == TEXT("xxxx") && DecodeBlock(MakeSequence(1, 0, 0x01, 0x55)) == TEXT("refused"));
+        TEST_EXPECT(DecodeBlock(MakeSequence(1, 0, 0x02)) == TEXT("refused") && DecodeBlock(MakeSequence(1, 0, 0x00)) == TEXT("refused") && DecodeBlock(MakeSequence(36, 0, 0x01)) == TEXT("refused"));
+        TEST_EXPECT(DecodeBlock(MakeSequence(1, 32, 0x01)) == TEXT("refused") && DecodeBlock(MakeSequence(1, 2, 0x05), { 'a', 'b' }) == TEXT("abxbxb"));
+        TEST_EXPECT(DecodeBlock(MakeSequence(1, 2, 0x05)) == TEXT("refused"));
+
+        // The literals left after it, in room for them and in less
+        const TArray<uint8> Left = { 0x10, 'x', 'y', 1, 0x54, 1, 0, 0, 0x01 };
+        TEST_EXPECT(DecodeZstdText({ 0x00, 0x00 }, { FZstdBlock{ 2, Left } }, Error, 5) == TEXT("xxxxy") && DecodeZstdText({ 0x00, 0x00 }, { FZstdBlock{ 2, Left } }, Error, 4) == TEXT("refused"));
+
+        // The longest code of literals, 65536 and 16 bits more, of which there are 65541, and a match of three
+        TArray<uint8> Longest = { 0x5C, 0x00, 0x10 };
+        for (int32 Index = 0; Index < 65541; ++Index)
+        {
+            Longest.Add(static_cast<uint8>('a' + Index % 23));
+        }
+
+        Longest.Append({ 1, 0x54, 35, 0, 0, 0x05, 0x00, 0x01 });
+        const FString Text  = DecodeZstdText({ 0x00, 0x38 }, { FZstdBlock{ 2, Longest } }, Error, 70000);
+        const CHAR_T  Final = static_cast<CHAR_T>('a' + 65540 % 23);
+        TEST_EXPECT(Text.Length() == 65544 && Text[65539] == Final - 1 && Text[65540] == Final && Text[65541] == Final && Text[65543] == Final);
+
+        // Offsets of 1 to 3 after a literal are the last ones, 1, 4 and 8 to start with, and without one the second, the third and the first less one
+        const TArray<uint8> Letters = { 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h' };
+        TEST_EXPECT(DecodeBlock(MakeSequence(1, 1, 0x02), Letters) == TEXT("abcdefghxfgh") && DecodeBlock(MakeSequence(1, 1, 0x03), Letters) == TEXT("abcdefghxbcd"));
+        const auto MakeMatch = [](uint8 Offset, uint8 Bits) { return TArray<uint8>{ 0x00, 1, 0x54, 0, Offset, 0, Bits }; };
+        TEST_EXPECT(DecodeBlock(MakeMatch(0, 0x01), Letters) == TEXT("abcdefghefg") && DecodeBlock(MakeMatch(1, 0x02), Letters) == TEXT("abcdefghabc") && DecodeBlock(MakeMatch(1, 0x03), Letters) == TEXT("refused"));
+
+        // As many sequences as take three bytes to count: matches of three from 4 and 1 back in turns
+        TArray<uint8> Turns = Letters;
+        for (int32 Index = 0; Index < 0x7F05 * 3; ++Index)
+        {
+            Turns.Add(uint8(Turns[Turns.Size() - ((Index / 3) % 2 == 0 ? 4 : 1)]));
+        }
+
+        const FString Turned = DecodeZstdText({ 0x00, 0x38 }, { FZstdBlock{ 0, Letters }, FZstdBlock{ 2, { 0x00, 0xFF, 5, 0, 0x54, 0, 0, 0, 0x01 } } }, Error, 100000);
+        TEST_EXPECT(Turned == FBinaryReader(Turns.Data(), static_cast<uint64>(Turns.Size())).ReadString(static_cast<uint64>(Turns.Size())));
+
+        // Which are kept from block to block: 5, then the one before it, 1, then that less one of 4, and the tables again
+        const FZstdBlock First = { 2, MakeMatch(3, 0x08) };
+        TEST_EXPECT(DecodeZstdText({ 0x00, 0x00 }, { FZstdBlock{ 0, Letters }, First }, Error) == TEXT("abcdefghdef"));
+        TEST_EXPECT(DecodeZstdText({ 0x00, 0x00 }, { FZstdBlock{ 0, Letters }, First, FZstdBlock{ 2, MakeMatch(0, 0x01) } }, Error) == TEXT("abcdefghdeffff"));
+        TEST_EXPECT(DecodeZstdText({ 0x00, 0x00 }, { FZstdBlock{ 0, Letters }, First, FZstdBlock{ 2, MakeMatch(1, 0x02) } }, Error) == TEXT("abcdefghdefhde"));
+        TEST_EXPECT(DecodeZstdText({ 0x00, 0x00 }, { FZstdBlock{ 0, Letters }, First, FZstdBlock{ 2, MakeMatch(1, 0x03) } }, Error) == TEXT("abcdefghdefhde"));
+        TEST_EXPECT(DecodeZstdText({ 0x00, 0x00 }, { FZstdBlock{ 0, Letters }, First, FZstdBlock{ 2, { 0x00, 1, 0xFC, 0x08 } } }, Error) == TEXT("abcdefghdefghd"));
+
+        // Frames to skip, whose size mustn't pass the data
+        const auto Skips = [&Error](const TArray<uint8>& Stream)
+        {
+            TArray64<uint8> Bytes;
+            uint64          Written = 1;
+            return DecodeStream(EStreamKind::Zstd, Stream.Data(), static_cast<uint64>(Stream.Size()), 16, Bytes, Written, Error) && Written == 0;
+        };
+
+        TEST_EXPECT(Skips({ 0x50, 0x2A, 0x4D, 0x18, 4, 0, 0, 0, 1, 2, 3, 4 }) && Skips({ 0x5F, 0x2A, 0x4D, 0x18, 0, 0, 0, 0 }));
+        TEST_EXPECT(!Skips({ 0x50, 0x2A, 0x4D, 0x18, 5, 0, 0, 0, 1, 2, 3, 4 }) && !Skips({ 0x50, 0x2A, 0x4D, 0x18, 4, 0, 0 }) && !Skips({ 0x60, 0x2A, 0x4D, 0x18, 0, 0, 0, 0 }));
+
+        // A dictionary's frame of the library's own
+        TEST_EXPECT(!ZstdFixtures.IsEmpty() && ZstdFixtures.Last().Kind == EStreamKind::ZstdRefused);
+        if (!ZstdFixtures.IsEmpty())
+        {
+            const TArray<uint8>& Stream = ZstdFixtures.Last().Stream;
+            TArray64<uint8>      Bytes;
+            uint64               Written = 0;
+            TEST_EXPECT(!DecodeStream(EStreamKind::Zstd, Stream.Data(), static_cast<uint64>(Stream.Size()), 1000, Bytes, Written, Error) && Error.Contains(TEXT("dictionary 4711")));
+        }
+    }
+
+    TEST_SECTION(TEXT("None of these streams, refused or not, was written past the room it was given"));
+    {
+        TEST_EXPECT(NumOverruns == 0);
+    }
+
     TEST_SECTION(TEXT("What's compressed inflates back: nothing, too few bytes for a match, runs longer than one, repeats at the window's edge and past it, and noise"));
     {
         const auto RoundTrips = [](const TArray<uint8>& Bytes, int64& OutSize)
@@ -283,6 +888,19 @@ bool Compression_Test()
 
         TEST_EXPECT(RoundTrips(Noise, Size));
         TEST_EXPECT(Math::Abs(Sizes[1] - Sizes[0]) < 10 && Sizes[2] > Sizes[1] + 150);
+
+        // The same bytes again and again, from two on to more than are copied at once, with noise after them so that they aren't at the end
+        for (int32 Period = 2; Period < 40; ++Period)
+        {
+            TArray<uint8> Periodic;
+            for (int32 Index = 0; Index < 1000; ++Index)
+            {
+                Periodic.Add(Noise[Index % Period]);
+            }
+
+            Periodic.Append(Noise.Data() + 100, 600);
+            TEST_EXPECT(RoundTrips(Periodic, Size) && Size < 720);
+        }
 
         // Text repeated far past the window
         TArray<uint8> Sentences;

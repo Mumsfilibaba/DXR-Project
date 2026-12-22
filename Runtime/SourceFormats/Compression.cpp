@@ -1,21 +1,10 @@
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
-#include "Core/Templates/Utility/NonCopyable.h"
 #include "SourceFormats/Compression.h"
-
-#include <libdeflate.h>
-#include <zstd.h>
+#include "SourceFormats/Zstd.h"
 
 #include <limits>
-
-// The largest prime below 2^16, and the most bytes Adler-32 sums before its 32-bit sums could overflow
-static constexpr uint32 AdlerModulus   = 65521;
-static constexpr uint64 AdlerBlockSize = 5552;
-
-// A zlib header names DEFLATE with method 8, and its two bytes as a big-endian number are a multiple of 31
-static constexpr uint8 ZlibMethodDeflate = 8;
-static constexpr uint8 ZlibPresetDictionaryBit = 0x20;
 
 // DEFLATE: a match is 3 to 258 bytes from at most 32 KiB back, its length and distance each a code and the extra bits past the code's base
 static constexpr uint64 DeflateWindowSize    = 32768;
@@ -55,63 +44,6 @@ static constexpr uint64 LZ4MinMatch          = 4;
 static constexpr uint64 LZ4NibbleContinues   = 15;
 static constexpr uint8  LZ4ByteContinues     = 255;
 
-// A thread's decompressor, made on its first inflate and kept, as one is reusable and each costs a few tens of kilobytes to make
-class FThreadDecompressor : public FNonCopyable
-{
-public:
-    FThreadDecompressor()
-        : Handle(libdeflate_alloc_decompressor())
-    {
-    }
-
-    ~FThreadDecompressor()
-    {
-        if (Handle)
-        {
-            libdeflate_free_decompressor(Handle);
-        }
-    }
-
-    libdeflate_decompressor* Get() const
-    {
-        return Handle;
-    }
-
-private:
-    libdeflate_decompressor* Handle;
-};
-
-static bool InflateWith(const uint8* Input, uint64 InputSize, uint8* Output, uint64 OutputSize, uint64* OutConsumed, uint64* OutWritten)
-{
-    static thread_local FThreadDecompressor Decompressor;
-    if (!Decompressor.Get())
-    {
-        return false;
-    }
-
-    size_t Consumed = 0;
-    size_t Written  = 0;
-    const libdeflate_result Result = libdeflate_deflate_decompress_ex(Decompressor.Get(), Input, static_cast<size_t>(InputSize), Output, static_cast<size_t>(OutputSize),
-        &Consumed, OutWritten ? &Written : nullptr);
-
-    if (Result != LIBDEFLATE_SUCCESS)
-    {
-        return false;
-    }
-
-    if (OutConsumed)
-    {
-        *OutConsumed = Consumed;
-    }
-
-    if (OutWritten)
-    {
-        *OutWritten = Written;
-    }
-
-    return true;
-}
-
 // Reads a length that continues in bytes of 255, adding them to Length
 static bool ReadLZ4Length(const uint8* Input, uint64 InputSize, uint64& InOutPosition, uint64& InOutLength)
 {
@@ -128,75 +60,6 @@ static bool ReadLZ4Length(const uint8* Input, uint64 InputSize, uint64& InOutPos
     }
 
     return true;
-}
-
-bool Inflate::DecompressRaw(const uint8* Input, uint64 InputSize, uint8* Output, uint64 OutputSize, uint64* OutWritten)
-{
-    return InflateWith(Input, InputSize, Output, OutputSize, nullptr, OutWritten);
-}
-
-bool Inflate::DecompressZlib(const uint8* Input, uint64 InputSize, uint8* Output, uint64 OutputSize, uint64* OutWritten)
-{
-    if (InputSize < 6)
-    {
-        return false;
-    }
-
-    const uint8 MethodAndInfo = Input[0];
-    const uint8 Flags         = Input[1];
-    if ((MethodAndInfo & 0x0F) != ZlibMethodDeflate || (MethodAndInfo >> 4) > 7 || ((uint32(MethodAndInfo) << 8) | Flags) % 31 != 0 || (Flags & ZlibPresetDictionaryBit) != 0)
-    {
-        return false;
-    }
-
-    uint64 Consumed = 0;
-    uint64 Written  = OutputSize;
-    if (!InflateWith(Input + 2, InputSize - 2, Output, OutputSize, &Consumed, OutWritten ? &Written : nullptr))
-    {
-        return false;
-    }
-
-    const uint64 TrailerOffset = 2 + Consumed;
-    if (InputSize - TrailerOffset < 4)
-    {
-        return false;
-    }
-
-    const uint8* Trailer  = Input + TrailerOffset;
-    const uint32 Expected = (uint32(Trailer[0]) << 24) | (uint32(Trailer[1]) << 16) | (uint32(Trailer[2]) << 8) | uint32(Trailer[3]);
-    if (Adler32(Output, Written) != Expected)
-    {
-        return false;
-    }
-
-    if (OutWritten)
-    {
-        *OutWritten = Written;
-    }
-
-    return true;
-}
-
-uint32 Inflate::Adler32(const uint8* Bytes, uint64 Size)
-{
-    uint32 A = 1;
-    uint32 B = 0;
-    while (Size > 0)
-    {
-        const uint64 Block = Size < AdlerBlockSize ? Size : AdlerBlockSize;
-        for (uint64 Index = 0; Index < Block; ++Index)
-        {
-            A += Bytes[Index];
-            B += A;
-        }
-
-        A     %= AdlerModulus;
-        B     %= AdlerModulus;
-        Bytes += Block;
-        Size  -= Block;
-    }
-
-    return (B << 16) | A;
 }
 
 // DEFLATE's bits, the first in each byte's lowest
@@ -687,6 +550,7 @@ bool Blosc::Decompress(const uint8* Input, uint64 InputSize, uint8* Output, uint
             uint8* const Into    = Target + static_cast<uint64>(Split) * SplitSize;
             uint64       Written = 0;
             bool         bDecoded = true;
+            FString      Reason;
             if (StreamSize == static_cast<uint32>(SplitSize))
             {
                 Memory::Memcpy(Into, Stream, StreamSize);
@@ -702,14 +566,12 @@ bool Blosc::Decompress(const uint8* Input, uint64 InputSize, uint8* Output, uint
             }
             else
             {
-                const size_t Result = ZSTD_decompress(Into, static_cast<size_t>(SplitSize), Stream, StreamSize);
-                bDecoded = !ZSTD_isError(Result);
-                Written  = bDecoded ? Result : 0;
+                bDecoded = Zstd::Decompress(Stream, StreamSize, Into, static_cast<uint64>(SplitSize), Written, Reason);
             }
 
             if (!bDecoded || Written != static_cast<uint64>(SplitSize))
             {
-                OutError = FString::Printf(TEXT("a Blosc chunk's block %u doesn't decode to its %d bytes"), Block, SplitSize);
+                OutError = FString::Printf(TEXT("a Blosc chunk's block %u doesn't decode to its %d bytes%s%s"), Block, SplitSize, Reason.IsEmpty() ? TEXT("") : TEXT(": "), *Reason);
                 return false;
             }
 

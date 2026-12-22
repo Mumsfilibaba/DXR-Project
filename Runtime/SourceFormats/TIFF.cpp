@@ -9,8 +9,7 @@
 #include "SourceFormats/Compression.h"
 #include "SourceFormats/JPEG.h"
 #include "SourceFormats/TIFF.h"
-
-#include <zstd.h>
+#include "SourceFormats/Zstd.h"
 
 // After the TIFF 6.0 specification (Adobe, 1992), and the BigTIFF and later compression and predictor extensions as libtiff reads them
 
@@ -615,13 +614,12 @@ static bool DecompressBlock(uint32 Compression, const uint8* Data, uint64 Size, 
 
         case CompressionZSTD:
         {
-            const size_t Result = ZSTD_decompress(InOutBlock.Data(), size_t(InOutBlock.Size()), Data, size_t(Size));
-            if (ZSTD_isError(Result))
+            FString Reason;
+            if (!Zstd::Decompress(Data, Size, InOutBlock.Data(), uint64(InOutBlock.Size()), Written, Reason))
             {
                 return false;
             }
 
-            Written = Result;
             break;
         }
 

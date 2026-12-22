@@ -3,11 +3,10 @@
 #include "Core/Templates/NumericLimits.h"
 #include "SourceFormats/BinaryReader.h"
 #include "SourceFormats/OpenEXRCodecs.h"
-
-#include <zstd.h>
+#include "SourceFormats/Zstd.h"
 
 // ZSTD, ported from OpenEXRCore's internal_zstd, internal_zstd_delta and internal_zstd_shuffle (BSD-3-Clause, Copyright Contributors to the
-// OpenEXR Project, see LICENSE-OpenEXR.md), decompressed by zstd's own decoder (ThirdParty/zstd). A chunk starts with "zstd-exr" as a 64-bit
+// OpenEXR Project, see LICENSE-OpenEXR.md), but for the Zstandard frame, which Zstd decodes. A chunk starts with "zstd-exr" as a 64-bit
 // number, a format, flags and the size of the Zstandard frame that follows. The frame holds the chunk's rows sorted into every 2-byte
 // channel's and then every 4-byte channel's, line by line, each group as a 64-bit size and its bytes shuffled into planes, every value's
 // first byte first. Format 2 with its delta flag stores each row's values as differences from the one before
@@ -60,11 +59,8 @@ bool EXRCodecs::DecompressZSTD(const FEXRChunkLines& Lines, const uint8* Packed,
         return false;
     }
 
-    // The frame can name its own size, which mustn't be trusted past what the chunk can hold
-    const uint8*             Frame       = Packed + ZstdHeaderSize;
-    const uint64             Capacity    = OutputSize + ZstdGroupSizes;
-    const unsigned long long ContentSize = ZSTD_getFrameContentSize(Frame, FrameSize);
-    if (ContentSize == ZSTD_CONTENTSIZE_ERROR || (ContentSize != ZSTD_CONTENTSIZE_UNKNOWN && ContentSize > Capacity) || Capacity > uint64(TNumericLimits<int32>::Max()))
+    const uint64 Capacity = OutputSize + ZstdGroupSizes;
+    if (Capacity > uint64(TNumericLimits<int32>::Max()))
     {
         return false;
     }
@@ -72,8 +68,9 @@ bool EXRCodecs::DecompressZSTD(const FEXRChunkLines& Lines, const uint8* Packed,
     TArray<uint8> Groups;
     Groups.Resize(static_cast<int32>(Capacity));
 
-    const size_t GroupsSize = ZSTD_decompress(Groups.Data(), Capacity, Frame, FrameSize);
-    if (ZSTD_isError(GroupsSize))
+    uint64  GroupsSize = 0;
+    FString Reason;
+    if (!Zstd::Decompress(Packed + ZstdHeaderSize, FrameSize, Groups.Data(), Capacity, GroupsSize, Reason))
     {
         return false;
     }
