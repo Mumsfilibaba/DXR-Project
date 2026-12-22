@@ -35,3 +35,36 @@ bool Xml::LoadFromFile(const FString& Filename, FXmlDocument& OutDocument, FXmlE
 
     return Xml::Parse(Bytes.Data(), static_cast<uint64>(Bytes.Size()), OutDocument, OutError, Flags);
 }
+
+bool Xml::ToString(const FXmlDocument& Document, FString& OutText, FString* OutError, EXmlWriteFlags Flags)
+{
+    FString Text;
+    if (!FXmlWriter(Flags).Write(Document, Text, OutError))
+    {
+        return false;
+    }
+
+    OutText = ::Move(Text);
+    return true;
+}
+
+bool Xml::SaveToFile(const FString& Filename, const FXmlDocument& Document, FString* OutError, EXmlWriteFlags Flags)
+{
+    FString Text;
+    if (!Xml::ToString(Document, Text, OutError, Flags))
+    {
+        return false;
+    }
+
+    if (!File::ReplaceTextFile(Filename, Text))
+    {
+        if (OutError)
+        {
+            *OutError = TEXT("the file could not be written");
+        }
+
+        return false;
+    }
+
+    return true;
+}

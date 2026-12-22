@@ -232,7 +232,10 @@ bool FXmlReader::Parse(const uint8* Data, uint64 Size, FXmlDocument& OutDocument
     bHasError              = false;
 
     FXmlDocument Document;
-    bool         bResult = Source.Decode(Data, Size, IsLenient(), Error);
+    Document.bKeepsNodes         = KeepsNodes();
+    Document.bResolvesNamespaces = IsEnumFlagSet(Flags, EXmlParseFlags::Namespaces);
+
+    bool bResult = Source.Decode(Data, Size, IsLenient(), Error);
     if (bResult)
     {
         const TArray<ANSICHAR>& Text = Source.GetText();
@@ -244,6 +247,8 @@ bool FXmlReader::Parse(const uint8* Data, uint64 Size, FXmlDocument& OutDocument
         CountedLine     = 1;
         MaxExpandedSize = Math::Max<int64>(GMinExpandedSizeLimit, static_cast<int64>(Text.Size()) * GMaxExpansionRatio);
         bResult         = ParseDocument(Document);
+
+        Document.bIsStandalone = bIsStandalone;
     }
 
     if (bResult)

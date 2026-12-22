@@ -53,7 +53,8 @@ struct FXmlElement
     int32 Line = 0;
 };
 
-// An XML 1.0 document as a tree of elements, the root first: what a well-formed document says, without validating it against a DTD
+// An XML 1.0 document as a tree of elements, the root first: what a well-formed document says, without validating it against a DTD. What's
+// added to one goes in as it is, and what XML can't hold is refused when it's written
 class CORE_API FXmlDocument
 {
 public:
@@ -74,6 +75,42 @@ public:
     FXmlDocument& operator=(const FXmlDocument& Other);
     FXmlDocument& operator=(FXmlDocument&& Other);
 
+    /** @brief Make the root element of a document that has none, which is element 0 */
+    int32 CreateRoot(const FString& Name);
+
+    /**
+     * @brief Add an element to another, after everything in it or before one of its child elements. It's in the namespace its prefix is
+     * declared with around it, so declare one before adding what's in it
+     * @return Returns the index of the element
+     */
+    int32 AddElement(int32 Parent, const FString& Name, int32 Before = -1);
+
+    /** @brief Take an element out of the one it's in. It and what's in it keep their indices, and so does every other element */
+    void RemoveElement(int32 Element);
+
+    /** @brief Add a comment after everything in an element, or after everything in the document with -1 */
+    void AddComment(int32 Parent, const FString& Text);
+
+    /** @brief Add text after everything in an element */
+    void AddText(int32 Element, const FString& Text);
+
+    /** @brief Replace all the text directly inside an element, which then comes before the elements in it */
+    void SetText(int32 Element, const FString& Text);
+
+    /** @brief Change an element's attribute, or add it after its others */
+    void SetAttribute(int32 Element, const FString& Name, const FString& Value);
+
+    /** @return Returns false if the element has no such attribute */
+    bool RemoveAttribute(int32 Element, const FString& Name);
+
+    /** @return Returns the first child element with a name, or -1 */
+    NODISCARD int32 FindChild(int32 Parent, const CHAR_T* Name) const;
+    NODISCARD int32 FindChild(int32 Parent, const CHAR_T* NamespaceName, const CHAR_T* LocalName) const;
+
+    /** @return Returns every child element with a name, in document order */
+    NODISCARD TArray<int32> FindChildren(int32 Parent, const CHAR_T* Name) const;
+    NODISCARD TArray<int32> FindChildren(int32 Parent, const CHAR_T* NamespaceName, const CHAR_T* LocalName) const;
+
     /** @return Returns an element's attribute by name, or nullptr */
     NODISCARD const FString* FindAttribute(int32 Element, const CHAR_T* Name) const;
 
@@ -83,6 +120,16 @@ public:
     /** @return Returns true if an element has this name in this namespace, whatever its prefix, with an empty namespace for none */
     NODISCARD bool IsElement(int32 Element, const CHAR_T* NamespaceName, const CHAR_T* LocalName) const;
 
+    /** @return Returns true if the document's DOCTYPE is among its nodes, which writes the defaults it gives attributes */
+    NODISCARD bool HasDoctype() const;
+
+    /** @return Returns true if the document says it can be read without the declarations outside it */
+    NODISCARD FORCEINLINE bool IsStandalone() const
+    {
+        return bIsStandalone;
+    }
+
+    /** @return Returns every element there is, the ones taken out of the document included */
     NODISCARD FORCEINLINE const TArray<FXmlElement>& GetElements() const
     {
         return Elements;
@@ -93,7 +140,7 @@ public:
         return Elements[Index];
     }
 
-    /** @return Returns what's outside the root element in document order, the root included, when nodes are kept */
+    /** @return Returns what's outside the root element in document order, the root included, when nodes are kept, as a new document's are */
     NODISCARD FORCEINLINE const TArray<FXmlNode>& GetNodes() const
     {
         return Nodes;
@@ -108,9 +155,18 @@ public:
 private:
     friend class FXmlReader;
 
+    // Adds an element's node to the ones it's among, before another's or last
+    void InsertNode(TArray<FXmlNode>& OutNodes, int32 Element, int32 Before);
+
+    // The namespace a prefix is declared with in an element or the ones around it, or -1
+    NODISCARD int32 FindNamespace(int32 Element, const FString& Name, bool bIsAttribute);
+
     NODISCARD bool IsNamed(const FString& Name, int32 Namespace, const CHAR_T* NamespaceName, const CHAR_T* LocalName) const;
 
     TArray<FXmlElement> Elements;
     TArray<FXmlNode>    Nodes;
     TArray<FString>     Namespaces;
+    bool                bKeepsNodes;
+    bool                bResolvesNamespaces;
+    bool                bIsStandalone;
 };

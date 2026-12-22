@@ -385,6 +385,40 @@ bool File::WriteFile(const FString& Filename, const uint8* Data, int64 Size)
     return true;
 }
 
+bool File::ReplaceTextFile(const FString& Filename, const FString& Text)
+{
+    const FString Directory = GetDirectoryOf(Filename);
+    if (!Directory.IsEmpty() && !CreateDirectoryTree(Directory))
+    {
+        return false;
+    }
+
+    const FString TempFilename = Filename + TEXT(".tmp");
+
+    {
+        TFileRef<IPlatformFile> TempFile = FPlatformFile::OpenForWrite(TempFilename);
+        if (!TempFile.IsValid())
+        {
+            return false;
+        }
+
+        if (!WriteTextFile(TempFile.Get(), Text))
+        {
+            TempFile.Close();
+            FPlatformFile::DeleteFile(TempFilename.Data());
+            return false;
+        }
+    }
+
+    if (!FPlatformFile::MoveFile(TempFilename.Data(), Filename.Data()))
+    {
+        FPlatformFile::DeleteFile(TempFilename.Data());
+        return false;
+    }
+
+    return true;
+}
+
 FString File::GetDirectoryOf(const FString& Filepath)
 {
     const int32 LastSeparator = FindLastSeparator(Filepath);

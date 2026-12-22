@@ -85,6 +85,13 @@ public:
      */
     static bool WriteFile(const FString& Filename, const uint8* Data, int64 Size);
 
+    /**
+     * @brief Write text as a whole file, in UTF-8 and creating the directories its path names. It's written to a temporary file beside it
+     * that then takes its place, so nobody reads half of it
+     * @return Returns false if it couldn't be written, with a file that was there left as it was
+     */
+    static bool ReplaceTextFile(const FString& Filename, const FString& Text);
+
     /** @return Returns the directory containing the file, or an empty string when the path has no directory component */
     static FString GetDirectoryOf(const FString& Filepath);
 

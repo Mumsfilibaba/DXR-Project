@@ -39,38 +39,7 @@ bool Json::LoadFromFile(const FString& Filename, FJsonValue& OutValue, FJsonErro
 
 bool Json::SaveToFile(const FString& Filename, const FJsonValue& Value, EJsonWriteFlags Flags)
 {
-    const FString Text = Json::ToString(Value, Flags);
-
-    const FString Directory = File::GetDirectoryOf(Filename);
-    if (!Directory.IsEmpty() && !File::CreateDirectoryTree(Directory))
-    {
-        return false;
-    }
-
-    const FString TempFilename = Filename + TEXT(".tmp");
-
-    {
-        TFileRef<IPlatformFile> TempFile = FPlatformFile::OpenForWrite(TempFilename);
-        if (!TempFile.IsValid())
-        {
-            return false;
-        }
-
-        if (!File::WriteTextFile(TempFile.Get(), Text))
-        {
-            TempFile.Close();
-            FPlatformFile::DeleteFile(TempFilename.Data());
-            return false;
-        }
-    }
-
-    if (!FPlatformFile::MoveFile(TempFilename.Data(), Filename.Data()))
-    {
-        FPlatformFile::DeleteFile(TempFilename.Data());
-        return false;
-    }
-
-    return true;
+    return File::ReplaceTextFile(Filename, Json::ToString(Value, Flags));
 }
 
 FString Json::ToString(const FJsonValue& Value, EJsonWriteFlags Flags)

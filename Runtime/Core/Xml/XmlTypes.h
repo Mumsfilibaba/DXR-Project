@@ -22,6 +22,17 @@ enum class EXmlParseFlags : uint8
 
 ENUM_CLASS_OPERATORS(EXmlParseFlags);
 
+enum class EXmlWriteFlags : uint8
+{
+    None          = 0,
+    Indent        = FLAG(1), // Put what's in an element whose text is only whitespace on lines of its own, unless xml:space keeps it
+    NoDeclaration = FLAG(2), // Leave out the XML declaration, for a document that goes inside something else
+    Compact       = None,    // Nothing added, so that it reads back as exactly the same document
+    Pretty        = Indent,  // Readable, diff-friendly output
+};
+
+ENUM_CLASS_OPERATORS(EXmlWriteFlags);
+
 enum class EXmlNodeType : uint8
 {
     Element,
