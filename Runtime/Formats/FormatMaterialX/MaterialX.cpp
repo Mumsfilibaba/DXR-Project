@@ -18,6 +18,13 @@ static constexpr int32 MaxTreeDepth    = 256;
 // Past this many steps a connection that refers back to itself is given up on, where MaterialX would recurse without end
 static constexpr int32 MaxConnectionDepth = 256;
 
+// Tokens in tokens deeper than this, and values longer than this with their tokens replaced, keep the rest of their tokens as written
+static constexpr int32 MaxTokenDepth     = 64;
+static constexpr int64 MaxResolvedLength = 65536;
+
+// The least number that rounds to infinity as a float
+static constexpr double FloatOverflow = 3.4028235677973366e+38;
+
 static const FString EmptyString;
 static const FString DefaultTypeString     = TEXT("color3");
 static const FString MultiOutputTypeString = TEXT("multioutput");
@@ -119,6 +126,23 @@ TArray<FString> FMaterialXStrings::Split(const FString& Text, const CHAR_T* Sepa
     return Parts;
 }
 
+FString FMaterialXStrings::TrimSpaces(const FString& Text)
+{
+    int32 Start = 0;
+    int32 End = Text.Length();
+    while (Start < End && Text[Start] == ' ')
+    {
+        ++Start;
+    }
+
+    while (End > Start && Text[End - 1] == ' ')
+    {
+        --End;
+    }
+
+    return Text.SubString(Start, End - Start);
+}
+
 FString FMaterialXStrings::Join(const TArray<FString>& Parts, const CHAR_T* Separator)
 {
     FString Result;
@@ -193,7 +217,7 @@ FString FMaterialXStrings::IncrementName(const FString& Name)
 
     int32 Number = 0;
     ParseLeadingInt(Name.SubString(Split, Name.Length() - Split), Number);
-    return Name.SubString(0, Split) + FString::Printf(TEXT("%d"), Number + 1);
+    return Name.SubString(0, Split) + FString::Printf(TEXT("%lld"), static_cast<int64>(Number) + 1);
 }
 
 bool FMaterialXStrings::ParseLeadingInt(const FString& Text, int32& OutValue)
@@ -303,7 +327,7 @@ static bool ParseLeadingFloat(const FString& Text, double& OutValue)
 
     const std::string Number = Characters.substr(Start, Index - Start);
     const double Value = std::strtod(Number.c_str(), nullptr);
-    if (std::isinf(Value) || (Value != 0.0 && std::fabs(Value) < 1.17549435e-38))
+    if (std::fabs(Value) >= FloatOverflow || (Value != 0.0 && std::fabs(Value) < 1.17549435e-38))
     {
         return false;
     }
@@ -383,23 +407,9 @@ bool FMaterialXStrings::ParseValue(const FString& Text, const FString& Type, dou
     {
         for (const FString& Token : Split(Text, TEXT(",")))
         {
-            // trimSpaces: spaces only
-            int32 Start = 0;
-            int32 End = Token.Length();
-            while (Start < End && Token[Start] == ' ')
-            {
-                ++Start;
-            }
-
-            while (End > Start && Token[End - 1] == ' ')
-            {
-                --End;
-            }
-
-            const FString Trimmed = Token.SubString(Start, End - Start);
             double Element = 0.0;
             const FString ElementType = Type == TEXT("integerarray") ? FString(TEXT("integer")) : Type == TEXT("floatarray") ? FString(TEXT("float")) : FString(TEXT("boolean"));
-            if (!ParseValue(Trimmed, ElementType, Element))
+            if (!ParseValue(TrimSpaces(Token), ElementType, Element))
             {
                 return false;
             }
@@ -431,7 +441,7 @@ bool FMaterialXStrings::TargetStringsMatch(const FString& Target1, const FString
     return false;
 }
 
-bool FMaterialXStrings::GeomStringsMatch(const FString& Geom1, const FString& Geom2, bool bContains)
+bool FMaterialXStrings::GeomStringsMatch(const FString& Geom1, const FString& Geom2)
 {
     TArray<TArray<FString>> Paths1;
     for (const FString& Name : Split(Geom1, TEXT(", ")))
@@ -444,11 +454,6 @@ bool FMaterialXStrings::GeomStringsMatch(const FString& Geom1, const FString& Ge
         const TArray<FString> Path2 = Split(Name, TEXT("/"));
         for (const TArray<FString>& Path1 : Paths1)
         {
-            if (bContains && Path1.Size() > Path2.Size())
-            {
-                continue;
-            }
-
             bool bMatching = true;
             for (int32 Index = 0; Index < Path1.Size() && Index < Path2.Size(); ++Index)
             {
@@ -526,6 +531,7 @@ bool FMaterialXElement::SetName(const FString& InName)
     InvalidateCache();
     if (Parent)
     {
+        Parent->CountedNames.Clear();
         Parent->ChildMap.Remove(Name);
         Parent->ChildMap.Add(NewName, this);
     }
@@ -709,6 +715,7 @@ void FMaterialXElement::RemoveChild(const FString& ChildName)
     }
 
     InvalidateCache();
+    CountedNames.Clear();
     ChildMap.Remove(ChildName);
     for (int32 Index = 0; Index < Children.Size(); ++Index)
     {
@@ -747,12 +754,18 @@ void FMaterialXElement::CopyContentFrom(const FMaterialXElement& Source)
 FString FMaterialXElement::CreateValidChildName(FString ChildName) const
 {
     ChildName = ChildName.IsEmpty() ? FString(TEXT("_")) : FMaterialXStrings::CreateValidName(ChildName);
-    while (ChildMap.Contains(ChildName))
+    if (!ChildMap.Contains(ChildName))
     {
-        ChildName = FMaterialXStrings::IncrementName(ChildName);
+        return ChildName;
     }
 
-    return ChildName;
+    FString& Counted = CountedNames.FindOrAdd(ChildName, ChildName);
+    while (ChildMap.Contains(Counted))
+    {
+        Counted = FMaterialXStrings::IncrementName(Counted);
+    }
+
+    return Counted;
 }
 
 FString FMaterialXElement::GetQualifiedName(const FString& InName) const
@@ -912,6 +925,12 @@ const FString& FMaterialXElement::GetType() const
 
 FString FMaterialXElement::GetResolvedValueString(bool bFilePrefix) const
 {
+    TMap<const FMaterialXElement*, FString> Tokens;
+    return ResolveValueString(bFilePrefix, 0, Tokens);
+}
+
+FString FMaterialXElement::ResolveValueString(bool bFilePrefix, int32 Depth, TMap<const FMaterialXElement*, FString>& InOutTokens) const
+{
     const FString& Type = GetType();
     const bool bFilename = Type == TEXT("filename");
     if (!bFilename && Type != TEXT("geomname"))
@@ -924,18 +943,43 @@ FString FMaterialXElement::GetResolvedValueString(bool bFilePrefix) const
         return GetActiveGeomPrefix() + GetValueString();
     }
 
-    // Tokens of the interfaces above, nearer ones first, and of a functional node graph's definition, as StringResolver gathers them
+    // Tokens of the interfaces above, nearer ones first, and of a functional node graph's definition, each replaced in what those before it
+    // gave as StringResolver does. A token can be a filename itself, among the tokens it's resolved with: until it is, it stands for its key
+    FString Value = GetValueString();
     TArray<FString> Keys;
-    TArray<FString> Values;
-    const auto AddTokens = [&](const TArray<FMaterialXElement*>& Tokens)
+    const auto ReplaceTokens = [&](const TArray<FMaterialXElement*>& Tokens)
     {
         for (const FMaterialXElement* Token : Tokens)
         {
             const FString Key = TEXT("[") + Token->Name + TEXT("]");
-            if (!Keys.Contains(Key))
+            if (Keys.Contains(Key))
             {
-                Keys.Add(Key);
-                Values.Add(Token->GetResolvedValueString());
+                continue;
+            }
+
+            Keys.Add(Key);
+            int64 NumUses = 0;
+            for (int32 Use = Value.Find(Key); Use >= 0; Use = Value.Find(Key, Use + Key.Length()))
+            {
+                ++NumUses;
+            }
+
+            if (NumUses == 0)
+            {
+                continue;
+            }
+
+            if (!InOutTokens.Contains(Token))
+            {
+                InOutTokens.Add(Token, Key);
+                const FString Resolved = Depth < MaxTokenDepth ? Token->ResolveValueString(true, Depth + 1, InOutTokens) : Key;
+                InOutTokens[Token] = Resolved;
+            }
+
+            const FString& Replacement = InOutTokens[Token];
+            if (Value.Length() + NumUses * (Replacement.Length() - Key.Length()) <= MaxResolvedLength)
+            {
+                Value = FMaterialXStrings::Replace(Value, Key, Replacement);
             }
         }
     };
@@ -944,21 +988,15 @@ FString FMaterialXElement::GetResolvedValueString(bool bFilePrefix) const
     {
         if (Ancestor->IsInterfaceElement())
         {
-            AddTokens(Ancestor->GetActiveTokens());
+            ReplaceTokens(Ancestor->GetActiveTokens());
             if (Ancestor->Class == EMaterialXElementClass::NodeGraph)
             {
                 if (const FMaterialXElement* NodeDef = Ancestor->GetNodeDef())
                 {
-                    AddTokens(NodeDef->GetActiveTokens());
+                    ReplaceTokens(NodeDef->GetActiveTokens());
                 }
             }
         }
-    }
-
-    FString Value = GetValueString();
-    for (int32 Index = 0; Index < Keys.Size(); ++Index)
-    {
-        Value = FMaterialXStrings::Replace(Value, Keys[Index], Values[Index]);
     }
 
     return bFilePrefix ? GetActiveFilePrefix() + Value : Value;
@@ -1089,11 +1127,6 @@ FMaterialXElement* FMaterialXElement::GetActiveOutput(const FString& OutputName)
     return FindActive(ClassBit(EMaterialXElementClass::Output), OutputName);
 }
 
-FMaterialXElement* FMaterialXElement::GetActiveValueElement(const FString& ValueName) const
-{
-    return FindActive(ValueElementClasses, ValueName);
-}
-
 void FMaterialXElement::GetVersionIntegers(int32& OutMajor, int32& OutMinor) const
 {
     if (Class == EMaterialXElementClass::Document && !HasAttribute(TEXT("version")))
@@ -1181,27 +1214,6 @@ FMaterialXElement* FMaterialXElement::GetNodeDef(const FString& Target, bool bAl
     }
 
     return RoughMatch;
-}
-
-const FMaterialXElement* FMaterialXElement::GetDeclaration(const FString& Target) const
-{
-    switch (Class)
-    {
-    case EMaterialXElementClass::Node:
-    case EMaterialXElementClass::Implementation:
-        return GetNodeDef(Target);
-    case EMaterialXElementClass::NodeDef:
-        return this;
-    case EMaterialXElementClass::NodeGraph:
-        if (const FMaterialXElement* NodeDef = GetNodeDef())
-        {
-            return NodeDef;
-        }
-
-        return HasAttribute(TEXT("nodedef")) ? nullptr : this;
-    default:
-        return nullptr;
-    }
 }
 
 bool FMaterialXElement::IsVersionCompatible(const FString& Version) const

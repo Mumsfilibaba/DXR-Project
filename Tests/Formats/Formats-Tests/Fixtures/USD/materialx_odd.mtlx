@@ -1,0 +1,64 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <!-- What usdMtlx reads with a warning: value curves and ranges that do and do not fit, a value no float holds, collections that
+       include one another in circles, inputs without a type, a look that names a collection there is not, and
+       materials made of material nodes two deep, one of them used twice -->
+  <nodedef name="ND_surf" node="surf">
+    <input name="base" type="color3" value="0.5, 0.5, 0.5"/>
+    <input name="amount" type="float" value="0.25"/>
+    <input name="count" type="integer" value="2"/>
+    <output name="out" type="surfaceshader"/>
+  </nodedef>
+  <surf name="s" type="surfaceshader">
+    <input name="amount" type="float" value="0.75" valuecurve="0.5, 0.25,1" valuerange="-1, 1"/>
+    <input name="base" type="color3" value="1e39, 0, 0"/>
+  </surf>
+  <surf name="curves" type="surfaceshader">
+    <input name="amount" type="float" value="1" valuecurve="," valuerange="-2147483648,2147483647"/>
+    <input name="count" type="integer" value="3" valuecurve="7,8" valuerange="2147483646,2147483647"/>
+  </surf>
+  <surf name="wrong" type="surfaceshader">
+    <input name="amount" type="float" value="1e39" valuecurve="0.5,0.25" valuerange="1,3"/>
+  </surf>
+  <surfacematerial name="M" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s"/></surfacematerial>
+  <surfacematerial name="N" type="material"><input name="surfaceshader" type="surfaceshader" nodename="curves"/></surfacematerial>
+  <surfacematerial name="W" type="material"><input name="surfaceshader" type="surfaceshader" nodename="wrong"/></surfacematerial>
+  <collection name="first" includecollection="second , third" includegeom="/a , /b "/>
+  <collection name="second" includecollection="fourth" includegeom="/c"/>
+  <collection name="third" includecollection="fourth,second" includegeom="/d" excludegeom="/d/e"/>
+  <collection name="fourth" includegeom="/f"/>
+  <collection name="x" includecollection="a,c"/>
+  <collection name="a" includecollection="y"/>
+  <collection name="y" includecollection="x,c"/>
+  <collection name="c" includegeom="/g"/>
+  <collection name="self" includecollection="self"/>
+  <collection name="n:a" includegeom="/j"/>
+  <collection name="n__a" includegeom="/k" excludegeom="/k/l"/>
+  <look name="L">
+    <materialassign name="one" material="M" collection="first"/>
+    <materialassign name="two" material="N" collection="x"/>
+    <materialassign name="three" material="W" geom="/h, /i"/>
+    <materialassign name="four" material="M" geom="/i,/h"/>
+    <materialassign name="five" material="M" collection="none"/>
+  </look>
+  <surf name="untyped" type="surfaceshader">
+    <input name="base" doc="An input without a type"/>
+    <input name="amount" nodename="s"/>
+    <input name="third" value="1"/>
+  </surf>
+  <surfacematerial name="U" type="material"><input name="surfaceshader" type="surfaceshader" nodename="untyped"/></surfacematerial>
+  <nodedef name="ND_inner" node="inner"><output name="out" type="material"/></nodedef>
+  <nodegraph name="NG_inner" nodedef="ND_inner">
+    <standard_surface name="s" type="surfaceshader"><input name="base" type="float" value="0.5"/></standard_surface>
+    <surfacematerial name="m" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s"/></surfacematerial>
+    <output name="out" type="material" nodename="m"/>
+  </nodegraph>
+  <nodedef name="ND_outer" node="outer"><output name="out" type="material"/></nodedef>
+  <nodegraph name="NG_outer" nodedef="ND_outer">
+    <inner name="i" type="material"/>
+    <output name="out" type="material" nodename="i"/>
+  </nodegraph>
+  <inner name="A" type="material"/>
+  <outer name="B" type="material"/>
+  <outer name="C" type="material"/>
+</materialx>

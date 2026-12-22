@@ -15,7 +15,7 @@ static constexpr double MinVectorLength     = 1.0e-10;
 static constexpr double FactorEpsilon       = 1.0e-10;
 static constexpr double JointScaleTolerance = 1.0e-6;
 static constexpr float  BlendShapeEpsilon   = 1.0e-6f;
-static constexpr int32  MaxForwardingDepth  = 16;
+static constexpr int64  MaxFlattenedValues  = int64(1) << 28;
 static constexpr int32  MaxOrthogonalizeIterations = 20;
 static constexpr int32  MaxJacobiSweeps     = 50;
 
@@ -170,12 +170,6 @@ private:
     TArray<int32> IndexMap;
 };
 
-static FString GetParentPath(const FString& Path)
-{
-    const int32 Slash = Path.FindLast(TEXT("/"));
-    return Slash <= 0 ? FString(TEXT("/")) : Path.SubString(0, Slash);
-}
-
 static const FUSDValue* GetField(const FUSDLayer& Stage, const FString& Path, const CHAR_T* Field)
 {
     const FUSDSpec* Spec = USD::FindSpec(Stage, Path);
@@ -214,7 +208,7 @@ static bool IsA(const FString& TypeName, const CHAR_T* Schema)
 
 static bool IsActive(const FUSDLayer& Stage, const FString& Path)
 {
-    for (FString Current = Path; Current.Length() > 1; Current = GetParentPath(Current))
+    for (FString Current = Path; Current.Length() > 1; Current = USD::GetParentPrimPath(Current))
     {
         const FUSDValue* Active = GetField(Stage, Current, TEXT("active"));
         if (Active && !Active->Data.IsEmpty() && Active->Data[0] == 0)
@@ -292,36 +286,12 @@ static void ReadMatrices(const FUSDValue& Value, TArray<FDoubleMatrix>& OutMatri
     }
 }
 
-// UsdRelationship::GetForwardedTargets: a target that's itself a relationship gives its own targets in its place
-static void AppendForwardedTargets(const FUSDLayer& Stage, const FString& RelationshipPath, int32 Depth, TArray<FString>& OutTargets)
-{
-    const FUSDValue* ListOp = GetField(Stage, RelationshipPath, TEXT("targetPaths"));
-    if (!ListOp || !ListOp->Children || ListOp->Children->IsEmpty())
-    {
-        return;
-    }
-
-    for (const FString& Target : (*ListOp->Children)[0].Strings)
-    {
-        const FUSDSpec* Spec = Depth < MaxForwardingDepth ? USD::FindSpec(Stage, Target) : nullptr;
-        if (Spec && Spec->Type == EUSDSpecType::Relationship)
-        {
-            AppendForwardedTargets(Stage, Target, Depth + 1, OutTargets);
-        }
-        else if (!OutTargets.Contains(Target))
-        {
-            OutTargets.Add(Target);
-        }
-    }
-}
-
 // UsdSkelBindingAPI::GetSkeleton and GetAnimationSource: true when the relationship authors targets, even none, its first target the prim
 // it names when that's of Schema and empty otherwise
 static bool GetBindingTarget(const FUSDLayer& Stage, const FString& RelationshipPath, const CHAR_T* Schema, FString& OutTarget)
 {
     OutTarget = FString();
-    TArray<FString> Targets;
-    AppendForwardedTargets(Stage, RelationshipPath, 0, Targets);
+    const TArray<FString> Targets = USD::GetForwardedTargets(Stage, RelationshipPath);
     if (Targets.IsEmpty() && !GetField(Stage, RelationshipPath, TEXT("targetPaths")))
     {
         return false;
@@ -948,43 +918,6 @@ static void ConvertToDualQuaternions(const TArray<FDoubleMatrix>& Transforms, TA
     }
 }
 
-// UsdSkelSkinningQuery::ComputeVaryingJointInfluences: constant influences repeated for every point
-static bool GetVaryingInfluences(const FUSDSkinBinding& Binding, int32 NumPoints, TArray<int32>& OutIndices, TArray<float>& OutWeights, FString& OutError)
-{
-    if (!Binding.bJointInfluences)
-    {
-        OutError = FString(TEXT("it has no valid joint influences"));
-        return false;
-    }
-
-    const int32 Count = Binding.InfluencesPerPoint;
-    if (Binding.bConstant)
-    {
-        OutIndices.Reset(NumPoints * Count, 0);
-        OutWeights.Reset(NumPoints * Count, 0.0f);
-        for (int32 Point = 0; Point < NumPoints; ++Point)
-        {
-            for (int32 Influence = 0; Influence < Count; ++Influence)
-            {
-                OutIndices[Point * Count + Influence] = Binding.JointIndices[Influence];
-                OutWeights[Point * Count + Influence] = Binding.JointWeights[Influence];
-            }
-        }
-
-        return true;
-    }
-
-    if (Binding.JointIndices.Size() != NumPoints * Count)
-    {
-        OutError = FString::Printf(TEXT("it has %d joint influences, but %d points of %d influences need %d"), Binding.JointIndices.Size(), NumPoints, Count, NumPoints * Count);
-        return false;
-    }
-
-    OutIndices = Binding.JointIndices;
-    OutWeights = Binding.JointWeights;
-    return true;
-}
-
 // The skinning transforms in the order the binding's joint indices count in: through its own joint order when it has one
 static void OrderTransforms(const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const TArray<FDoubleMatrix>& Transforms, TArray<FDoubleMatrix>& OutTransforms)
 {
@@ -999,13 +932,28 @@ static void OrderTransforms(const FUSDSkinBinding& Binding, const FUSDSkeleton& 
     Mapper.Remap(Transforms, OutTransforms, DoubleMatrix::MakeIdentity());
 }
 
-static bool CheckJointIndices(const TArray<int32>& Indices, int32 NumJoints, FString& OutError)
+// Whether the binding has joint influences for NumPoints points, one set for them all when they're constant, and each of a joint there is
+static bool CheckInfluences(const FUSDSkinBinding& Binding, int32 NumPoints, int32 NumJoints, FString& OutError)
 {
-    for (int32 Index = 0; Index < Indices.Size(); ++Index)
+    if (!Binding.bJointInfluences)
     {
-        if (Indices[Index] < 0 || Indices[Index] >= NumJoints)
+        OutError = FString(TEXT("it has no valid joint influences"));
+        return false;
+    }
+
+    const int64 NumSets   = Binding.bConstant ? 1 : NumPoints;
+    const int64 NumNeeded = NumSets * Binding.InfluencesPerPoint;
+    if (Binding.JointIndices.Size() != NumNeeded || Binding.JointWeights.Size() != NumNeeded)
+    {
+        OutError = FString::Printf(TEXT("it has %d joint influences, but %lld points of %d influences need %lld"), Binding.JointIndices.Size(), NumSets, Binding.InfluencesPerPoint, NumNeeded);
+        return false;
+    }
+
+    for (int32 Index = 0; Index < Binding.JointIndices.Size(); ++Index)
+    {
+        if (Binding.JointIndices[Index] < 0 || Binding.JointIndices[Index] >= NumJoints)
         {
-            OutError = FString::Printf(TEXT("joint index %d at influence %d isn't one of its %d joints"), Indices[Index], Index, NumJoints);
+            OutError = FString::Printf(TEXT("joint index %d at influence %d isn't one of its %d joints"), Binding.JointIndices[Index], Index, NumJoints);
             return false;
         }
     }
@@ -1035,11 +983,18 @@ static bool ComputeFlattened(const FUSDLayer& Stage, const FString& AttributePat
         return true;
     }
 
+    const int32 NumIndices = USD::GetNumElements(Indices);
+    if (static_cast<int64>(NumIndices) * ElementSize > MaxFlattenedValues)
+    {
+        return false;
+    }
+
     OutValues.Clear();
-    for (int32 Index = 0; Index < USD::GetNumElements(Indices); ++Index)
+    OutValues.Reserve(NumIndices * ElementSize);
+    for (int32 Index = 0; Index < NumIndices; ++Index)
     {
         const int32 Element = static_cast<int32>(USD::GetComponent(Indices, Index));
-        if (Element < 0 || (Element + 1) * ElementSize > NumValues)
+        if (Element < 0 || (static_cast<int64>(Element) + 1) * ElementSize > NumValues)
         {
             return false;
         }
@@ -1099,12 +1054,6 @@ bool USDSkel::ReadSkeleton(const FUSDLayer& Stage, const FString& Path, FUSDSkel
     for (int32 Joint = 0; Joint < OutSkeleton.Parents.Size(); ++Joint)
     {
         const int32 Parent = OutSkeleton.Parents[Joint];
-        if (Parent == Joint)
-        {
-            OutError = FString::Printf(TEXT("'%s' has joint %d as its own parent"), *Path, Joint);
-            return false;
-        }
-
         if (Parent > Joint)
         {
             OutError = FString::Printf(TEXT("'%s' lists joint %d before its parent %d, where parents must come first"), *Path, Joint, Parent);
@@ -1134,7 +1083,7 @@ bool USDSkel::ReadSkeleton(const FUSDLayer& Stage, const FString& Path, FUSDSkel
     }
 
     // UsdSkelBindingAPI::GetInheritedAnimationSource, from the skeleton up
-    for (FString Current = Path; Current.Length() > 1; Current = GetParentPath(Current))
+    for (FString Current = Path; Current.Length() > 1; Current = USD::GetParentPrimPath(Current))
     {
         FString Animation;
         if (HasBindingAPI(Stage, Current) && GetBindingTarget(Stage, Current + TEXT(".skel:animationSource"), TEXT("SkelAnimation"), Animation))
@@ -1153,7 +1102,7 @@ bool USDSkel::GetBinding(const FUSDLayer& Stage, const FString& Path, double Tim
 
     // UsdSkelCache populates from each SkelRoot down, the outermost first, so a prim under nested roots takes the outermost's traversal
     FString Root;
-    for (FString Current = GetParentPath(Path); Current.Length() > 1; Current = GetParentPath(Current))
+    for (FString Current = USD::GetParentPrimPath(Path); Current.Length() > 1; Current = USD::GetParentPrimPath(Current))
     {
         if (IsA(GetTypeName(Stage, Current), TEXT("SkelRoot")))
         {
@@ -1167,7 +1116,7 @@ bool USDSkel::GetBinding(const FUSDLayer& Stage, const FString& Path, double Tim
     }
 
     TArray<FString> Chain;
-    for (FString Current = Path; Current != Root; Current = GetParentPath(Current))
+    for (FString Current = Path; Current != Root; Current = USD::GetParentPrimPath(Current))
     {
         Chain.Insert(0, Current);
     }
@@ -1636,16 +1585,9 @@ bool USDSkel::ApplyBlendShapes(const FUSDLayer& Stage, const FUSDSkinBinding& Bi
 
 bool USDSkel::SkinPoints(const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const TArray<FDoubleMatrix>& SkinningTransforms, float* InOutPoints, int32 NumPoints, FString& OutError)
 {
-    TArray<int32> Indices;
-    TArray<float> Weights;
     TArray<FDoubleMatrix> Transforms;
-    if (!GetVaryingInfluences(Binding, NumPoints, Indices, Weights, OutError))
-    {
-        return false;
-    }
-
     OrderTransforms(Binding, Skeleton, SkinningTransforms, Transforms);
-    if (!CheckJointIndices(Indices, Transforms.Size(), OutError))
+    if (!CheckInfluences(Binding, NumPoints, Transforms.Size(), OutError))
     {
         return false;
     }
@@ -1666,7 +1608,8 @@ bool USDSkel::SkinPoints(const FUSDSkinBinding& Binding, const FUSDSkeleton& Ske
     }
 
     const FDoubleMatrix& GeomBind = Binding.GeomBindTransform;
-    const int32       Count    = Binding.InfluencesPerPoint;
+    const int32          Count    = Binding.InfluencesPerPoint;
+    const int32          Stride   = Binding.bConstant ? 0 : Count;
     for (int32 Point = 0; Point < NumPoints; ++Point)
     {
         float* const P = &InOutPoints[Point * 3];
@@ -1680,8 +1623,8 @@ bool USDSkel::SkinPoints(const FUSDSkinBinding& Binding, const FUSDSkeleton& Ske
         W += P[0] * GeomBind.M[0][3] + P[1] * GeomBind.M[1][3] + P[2] * GeomBind.M[2][3];
         const float Initial[3] = { static_cast<float>(Bound[0] / W), static_cast<float>(Bound[1] / W), static_cast<float>(Bound[2] / W) };
 
-        const int32* PointIndices = &Indices[Point * Count];
-        const float* PointWeights = &Weights[Point * Count];
+        const int32* PointIndices = Binding.JointIndices.Data() + Point * Stride;
+        const float* PointWeights = Binding.JointWeights.Data() + Point * Stride;
         if (bLinear)
         {
             float Skinned[3] = {};
@@ -1768,17 +1711,17 @@ bool USDSkel::SkinPoints(const FUSDSkinBinding& Binding, const FUSDSkeleton& Ske
 bool USDSkel::SkinNormals(const FUSDSkinBinding& Binding, const FUSDSkeleton& Skeleton, const TArray<FDoubleMatrix>& SkinningTransforms, const int32* PointIndices, int32 NumPoints,
                           float* InOutNormals, int32 NumNormals, FString& OutError)
 {
-    TArray<int32> Indices;
-    TArray<float> Weights;
+    const int32 NumInfluencedPoints = PointIndices ? NumPoints : NumNormals;
     TArray<FDoubleMatrix> Transforms;
-    if (!GetVaryingInfluences(Binding, PointIndices ? NumPoints : NumNormals, Indices, Weights, OutError))
+    OrderTransforms(Binding, Skeleton, SkinningTransforms, Transforms);
+    if (!CheckInfluences(Binding, NumInfluencedPoints, Transforms.Size(), OutError))
     {
         return false;
     }
 
-    OrderTransforms(Binding, Skeleton, SkinningTransforms, Transforms);
-    if (!CheckJointIndices(Indices, Transforms.Size(), OutError))
+    if (NumInfluencedPoints == 0 && NumNormals > 0)
     {
+        OutError = FString::Printf(TEXT("it has %d normals but no points"), NumNormals);
         return false;
     }
 
@@ -1810,7 +1753,7 @@ bool USDSkel::SkinNormals(const FUSDSkinBinding& Binding, const FUSDSkeleton& Sk
 
     const FMatrix3d GeomBind = GetNormalTransform(Binding.GeomBindTransform);
     const int32     Count    = Binding.InfluencesPerPoint;
-    const int32     NumInfluencedPoints = Indices.Size() / Math::Max(Count, 1);
+    const int32     Stride   = Binding.bConstant ? 0 : Count;
     for (int32 Normal = 0; Normal < NumNormals; ++Normal)
     {
         float* const N = &InOutNormals[Normal * 3];
@@ -1823,8 +1766,8 @@ bool USDSkel::SkinNormals(const FUSDSkinBinding& Binding, const FUSDSkeleton& Sk
         // A face-varying normal whose point is out of range is skinned by the first point, as UsdSkel does
         int32 Point = PointIndices ? PointIndices[Normal] : Normal;
         Point = Point >= 0 && Point < NumInfluencedPoints ? Point : 0;
-        const int32* NormalIndices = &Indices[Point * Count];
-        const float* NormalWeights = &Weights[Point * Count];
+        const int32* NormalIndices = Binding.JointIndices.Data() + Point * Stride;
+        const float* NormalWeights = Binding.JointWeights.Data() + Point * Stride;
         if (bLinear)
         {
             float Skinned[3] = {};
@@ -1850,17 +1793,7 @@ bool USDSkel::SkinNormals(const FUSDSkinBinding& Binding, const FUSDSkeleton& Sk
             continue;
         }
 
-        int32 Pivot = -1;
-        float Most  = -1.0f;
-        for (int32 Influence = 0; Influence < Count; ++Influence)
-        {
-            if (NormalIndices[Influence] >= 0 && NormalIndices[Influence] < Rotations.Size() && (Pivot < 0 || Most < NormalWeights[Influence]))
-            {
-                Most  = NormalWeights[Influence];
-                Pivot = NormalIndices[Influence];
-            }
-        }
-
+        const int32 Pivot = GetPivotJoint(NormalIndices, NormalWeights, Count, Rotations.Size());
         FQuaternion PivotRotation;
         if (Pivot >= 0)
         {

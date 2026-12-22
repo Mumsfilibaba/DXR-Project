@@ -1,4 +1,5 @@
 #include "Core/Containers/Map.h"
+#include "Core/Containers/Set.h"
 #include "Core/Filesystem/File.h"
 #include "Core/Geometry/NURBS.h"
 #include "Core/Geometry/Subdivision.h"
@@ -40,6 +41,12 @@ static int64 GetSourceFrameBytes(const FGeometryCacheSourceFrame& Frame)
 
 static constexpr double Pi               = 3.14159265358979323846;
 static constexpr double DegreesToRadians = Pi / 180.0;
+
+// How deep collections may include or refer to one another, how often one membership query may come back to a collection it has expanded, and
+// how many patterns an expression may have once those it refers to are part of it
+static constexpr int32 MaxCollectionDepth    = 64;
+static constexpr int32 MaxCollectionRepeats  = 1000;
+static constexpr int64 MaxCollectionPatterns = 1 << 17;
 
 // UsdGeom's fallbacks for a stage that doesn't author its units or up axis
 static constexpr double DefaultMetersPerUnit = 0.01;
@@ -97,12 +104,6 @@ static FMatrix4 ToMatrix4(const FDoubleMatrix& Matrix)
     }
 
     return FMatrix4(Values);
-}
-
-static FString GetParentPath(const FString& Path)
-{
-    const int32 Slash = Path.FindLast(TEXT("/"));
-    return Slash <= 0 ? FString(TEXT("/")) : Path.SubString(0, Slash);
 }
 
 static FString GetName(const FString& Path)
@@ -843,6 +844,20 @@ struct FUSDCollection
     TMap<FString, FString>                  Rules;
     TSharedPtr<FUSDPathExpressionEvaluator> Evaluator;
     bool                                    bRelationships = true;
+};
+
+// The collections a membership query came through to the one it's expanding, outermost first
+struct FUSDCollectionWalk
+{
+    struct FStep
+    {
+        FString Path;
+        int32   Outermost = INT32_MAX;  // The first step whose collection was mentioned again below this one and left out there
+    };
+
+    TArray<FStep> Steps;
+    TSet<FString> Expanded;
+    int32         NumRepeats = 0;
 };
 
 // What a primvar's elements follow: one for the mesh, one per face, one per point (vertex and varying), or one per face corner
@@ -1914,7 +1929,7 @@ private:
         else if (TypeName == TEXT("GeometryLight"))
         {
             // Its geometry gives off its light, now if converted already or else when it is
-            for (const FString& Target : GetForwardedTargets(Path + TEXT(".geometry")))
+            for (const FString& Target : USD::GetForwardedTargets(Stage, Path + TEXT(".geometry")))
             {
                 if (const int32* Gprim = GprimNodes.Find(Target))
                 {
@@ -2395,26 +2410,6 @@ private:
     }
 
 
-    // A binding relationship's targets, a target that's itself a relationship forwarded to its own targets
-    TArray<FString> GetForwardedTargets(const FString& RelationshipPath, int32 Depth = 0) const
-    {
-        TArray<FString> Result;
-        for (const FString& Target : GetPaths(RelationshipPath, TEXT("targetPaths")))
-        {
-            const FUSDSpec* Spec = Depth < 16 ? USD::FindSpec(Stage, Target) : nullptr;
-            if (Spec && Spec->Type == EUSDSpecType::Relationship)
-            {
-                Result.Append(GetForwardedTargets(Target, Depth + 1));
-            }
-            else
-            {
-                Result.Add(Target);
-            }
-        }
-
-        return Result;
-    }
-
     static bool IsPrimPathOnly(const FString& Path)
     {
         return Path.StartsWith(TEXT("/")) && Path.FindChar('.') < 0 && Path.FindChar('[') < 0;
@@ -2423,7 +2418,7 @@ private:
     bool MakeBinding(const FString& Owner, const FString& Name, bool bCollection, FUSDBinding& OutBinding) const
     {
         const FString         Relationship = Owner + TEXT(".") + Name;
-        const TArray<FString> Targets      = GetForwardedTargets(Relationship);
+        const TArray<FString> Targets      = USD::GetForwardedTargets(Stage, Relationship);
         OutBinding.Owner = Owner;
         const FUSDSpec*  Spec     = USD::FindSpec(Stage, Relationship);
         const FUSDValue* Strength = Spec ? USD::FindField(*Spec, TEXT("bindMaterialAs")) : nullptr;
@@ -2519,7 +2514,7 @@ private:
             FString Bound;
             FString Winner;
             bool    bValid = false;
-            for (FString Path = PrimPath; Path != TEXT("/") && !Path.IsEmpty(); Path = GetParentPath(Path))
+            for (FString Path = PrimPath; Path != TEXT("/") && !Path.IsEmpty(); Path = USD::GetParentPrimPath(Path))
             {
                 const FUSDBindingsAtPrim& Bindings = GetBindingsAtPrim(Path);
                 if (Bindings.bDirect && Bindings.Direct.Purpose == Purpose && (!bValid || Bindings.Direct.bStronger))
@@ -2571,7 +2566,7 @@ private:
             return Collection->Evaluator && Collection->Evaluator->Match(PrimPath);
         }
 
-        for (FString Path = PrimPath;; Path = GetParentPath(Path))
+        for (FString Path = PrimPath;; Path = USD::GetParentPrimPath(Path))
         {
             if (const FString* Rule = Collection->Rules.Find(Path))
             {
@@ -2615,16 +2610,15 @@ private:
         FUSDCollection Collection;
         if (Mode != TEXT("expression"))
         {
-            TArray<FString> Chain;
-            CollectRules(CollectionPath, Chain, Collection.Rules);
+            FUSDCollectionWalk Walk;
+            CollectRules(CollectionPath, Walk, Collection.Rules);
         }
 
         Collection.bRelationships = Mode == TEXT("relationship") || (Mode != TEXT("expression") && Collection.Rules.Size() > 0);
         if (!Collection.bRelationships)
         {
-            TArray<FString> Visited;
-            Visited.Add(CollectionPath);
-            const FUSDPathExpression Expression = ResolveMembershipExpression(CollectionPath, CollectionPath, Visited);
+            FUSDCollectionWalk Walk;
+            const FUSDPathExpression Expression = ResolveMembershipExpression(CollectionPath, Walk);
             Collection.Evaluator = MakeSharedPtr<FUSDPathExpressionEvaluator>(Expression, [this](const FUSDPredicateCall& Call) { return BindPredicate(Call); });
         }
 
@@ -2632,86 +2626,188 @@ private:
         return CollectionQueries.Find(CollectionPath);
     }
 
-    void CollectRules(const FString& CollectionPath, TArray<FString>& Chain, TMap<FString, FString>& InOutRules) const
+    // Whether a collection is being expanded already, which makes it no part of what's in it: what the steps down to this mention find is then
+    // only so for a query that came through it
+    static bool IsBeingExpanded(const FString& CollectionPath, FUSDCollectionWalk& InOutWalk)
     {
-        Chain.Add(CollectionPath);
-        const FString ExpansionRule = GetToken(CollectionPath + TEXT(":expansionRule"), TEXT("expandPrims"));
-        TArray<FString> Includes = GetForwardedTargets(CollectionPath + TEXT(":includes"));
-        if (ExpansionRule != TEXT("explicitOnly") && GetNumber(CollectionPath + TEXT(":includeRoot"), 0.0) != 0.0)
+        for (int32 Index = 0; Index < InOutWalk.Steps.Size(); ++Index)
         {
-            Includes.Add(FString(TEXT("/")));
+            if (InOutWalk.Steps[Index].Path == CollectionPath)
+            {
+                InOutWalk.Steps.Last().Outermost = Math::Min(InOutWalk.Steps.Last().Outermost, Index);
+                return true;
+            }
         }
 
-        for (const FString& Included : Includes)
+        return false;
+    }
+
+    bool EnterCollection(const FString& CollectionPath, FUSDCollectionWalk& InOutWalk) const
+    {
+        bool bExpanded = false;
+        InOutWalk.Expanded.Add(CollectionPath, &bExpanded);
+        InOutWalk.NumRepeats += bExpanded ? 1 : 0;
+        if (InOutWalk.Steps.Size() >= MaxCollectionDepth || InOutWalk.NumRepeats > MaxCollectionRepeats)
         {
-            const int32 Dot = Included.FindChar('.');
-            if (Dot >= 0 && Included.SubString(Dot + 1, 11) == TEXT("collection:"))
+            AddWarningOnce(Scene, FString::Printf(TEXT("%s is made of collections more than %d deep, or that name one another in too many ways, so some of them are left out of it"),
+                *InOutWalk.Steps[0].Path, MaxCollectionDepth));
+            InOutWalk.Steps.Last().Outermost = 0;
+            return false;
+        }
+
+        InOutWalk.Steps.Add({ CollectionPath });
+        return true;
+    }
+
+    // Leave the last collection, returning whether what it was found to have is so however a query comes to it
+    static bool LeaveCollection(FUSDCollectionWalk& InOutWalk)
+    {
+        const int32 Outermost = InOutWalk.Steps.Last().Outermost;
+        InOutWalk.Steps.Pop();
+        if (Outermost >= InOutWalk.Steps.Size())
+        {
+            return true;
+        }
+
+        InOutWalk.Steps.Last().Outermost = Math::Min(InOutWalk.Steps.Last().Outermost, Outermost);
+        return false;
+    }
+
+    void CollectRules(const FString& CollectionPath, FUSDCollectionWalk& InOutWalk, TMap<FString, FString>& InOutRules) const
+    {
+        TMap<FString, FString>        Found;
+        const TMap<FString, FString>* Rules = CollectionRules.Find(CollectionPath);
+        if (!Rules)
+        {
+            if (!EnterCollection(CollectionPath, InOutWalk))
             {
-                if (Chain.Contains(Included))
-                {
-                    AddWarningOnce(Scene, FString::Printf(TEXT("%s includes itself through other collections, so that inclusion is ignored"), *Included));
-                    continue;
-                }
-
-                if (USD::FindSpec(Stage, Included.SubString(0, Dot)))
-                {
-                    CollectRules(Included, Chain, InOutRules);
-                }
-
-                continue;
+                return;
             }
 
-            InOutRules.Add(Included, ExpansionRule);
+            const FString ExpansionRule = GetToken(CollectionPath + TEXT(":expansionRule"), TEXT("expandPrims"));
+            TArray<FString> Includes = USD::GetForwardedTargets(Stage, CollectionPath + TEXT(":includes"));
+            if (ExpansionRule != TEXT("explicitOnly") && GetNumber(CollectionPath + TEXT(":includeRoot"), 0.0) != 0.0)
+            {
+                Includes.Add(FString(TEXT("/")));
+            }
+
+            for (const FString& Included : Includes)
+            {
+                const int32 Dot = Included.FindChar('.');
+                if (Dot < 0 || Included.SubString(Dot + 1, 11) != TEXT("collection:"))
+                {
+                    Found.Add(Included, ExpansionRule);
+                }
+                else if (IsBeingExpanded(Included, InOutWalk))
+                {
+                    AddWarningOnce(Scene, FString::Printf(TEXT("%s includes itself through other collections, so that inclusion is ignored"), *Included));
+                }
+                else if (USD::FindSpec(Stage, Included.SubString(0, Dot)))
+                {
+                    CollectRules(Included, InOutWalk, Found);
+                }
+            }
+
+            for (const FString& Excluded : USD::GetForwardedTargets(Stage, CollectionPath + TEXT(":excludes")))
+            {
+                Found.Add(Excluded, FString(TEXT("exclude")));
+            }
+
+            if (LeaveCollection(InOutWalk))
+            {
+                CollectionRules.Add(CollectionPath, Found);
+            }
+
+            Rules = &Found;
         }
 
-        for (const FString& Excluded : GetForwardedTargets(CollectionPath + TEXT(":excludes")))
+        for (const TPair<const FString&, const FString&>& Rule : *Rules)
         {
-            InOutRules.Add(Excluded, FString(TEXT("exclude")));
+            InOutRules.Add(Rule.First, Rule.Second);
         }
-
-        Chain.Pop();
     }
 
     // ResolveCompleteMembershipExpression: references to other collections, %/path:name or %:name for one on the same prim, replaced by
     // their own resolved expressions; the weaker reference, a missing collection and one already being resolved mean nothing
-    FUSDPathExpression ResolveMembershipExpression(const FString& Original, const FString& CollectionPath, TArray<FString>& Visited) const
+    FUSDPathExpression ResolveMembershipExpression(const FString& CollectionPath, FUSDCollectionWalk& InOutWalk) const
     {
+        if (const FUSDPathExpression* Known = CollectionExpressions.Find(CollectionPath))
+        {
+            return *Known;
+        }
+
+        if (!EnterCollection(CollectionPath, InOutWalk))
+        {
+            return FUSDPathExpression();
+        }
+
         const FUSDValue* Value = GetValue(CollectionPath + TEXT(":membershipExpression"));
         FUSDPathExpression Expression;
         FString            ExpressionError;
         if (!Value || Value->Type != EUSDValueType::PathExpression || Value->Strings.IsEmpty() ||
             !FUSDPathExpression::Parse(Value->Strings[0], Expression, ExpressionError))
         {
-            return FUSDPathExpression();
+            Expression = FUSDPathExpression();
         }
 
         const FString Prim = CollectionPath.SubString(0, CollectionPath.FindChar('.'));
-        return Expression.ResolveReferences([&](const FUSDExpressionReference& Reference)
+        const auto GetReferenced = [&Prim](const FUSDExpressionReference& Reference)
         {
-            if (Reference.Name.IsEmpty() || Reference.Name == TEXT("_"))
+            return Reference.Name.IsEmpty() || Reference.Name == TEXT("_") ? FString() : (Reference.Path.IsEmpty() ? Prim : Reference.Path) + TEXT(".collection:") + Reference.Name;
+        };
+
+        // Each collection the expression refers to, once however often it does
+        TMap<FString, FUSDPathExpression> Resolved;
+        int64 NumPatterns = Expression.GetNumPatterns();
+        Expression.Walk([](EUSDPathExpressionOp, int32) { }, [&](const FUSDExpressionReference& Reference)
+        {
+            const FString Referenced = GetReferenced(Reference);
+            if (Referenced.IsEmpty())
             {
-                return FUSDPathExpression();
+                return;
             }
 
-            const FString ReferencedPrim = Reference.Path.IsEmpty() ? Prim : Reference.Path;
-            const FString Referenced     = ReferencedPrim + TEXT(".collection:") + Reference.Name;
-            if (!USD::FindSpec(Stage, ReferencedPrim))
+            if (!Resolved.Contains(Referenced))
             {
-                AddWarningOnce(Scene, FString::Printf(TEXT("%s refers to %s, which isn't on the stage, so that reference matches nothing"), *Original, *Referenced));
-                return FUSDPathExpression();
+                FUSDPathExpression Found;
+                if (!USD::FindSpec(Stage, Referenced.SubString(0, Referenced.FindChar('.'))))
+                {
+                    AddWarningOnce(Scene, FString::Printf(TEXT("%s refers to %s, which isn't on the stage, so that reference matches nothing"), *CollectionPath, *Referenced));
+                }
+                else if (IsBeingExpanded(Referenced, InOutWalk))
+                {
+                    AddWarningOnce(Scene, FString::Printf(TEXT("%s refers to %s through itself, so that reference matches nothing"), *CollectionPath, *Referenced));
+                }
+                else
+                {
+                    Found = ResolveMembershipExpression(Referenced, InOutWalk);
+                }
+
+                Resolved.Add(Referenced, ::Move(Found));
             }
 
-            if (Visited.Contains(Referenced))
-            {
-                AddWarningOnce(Scene, FString::Printf(TEXT("%s refers to %s through itself, so that reference matches nothing"), *Original, *Referenced));
-                return FUSDPathExpression();
-            }
+            NumPatterns += Resolved.Find(Referenced)->GetNumPatterns();
+        },
+        [](const FUSDPathPattern&) { });
 
-            Visited.Add(Referenced);
-            FUSDPathExpression Resolved = ResolveMembershipExpression(Original, Referenced, Visited);
-            Visited.Remove(Referenced);
-            return Resolved;
+        if (!Resolved.IsEmpty() && NumPatterns > MaxCollectionPatterns)
+        {
+            AddWarningOnce(Scene, FString::Printf(TEXT("%s has more than %lld patterns with those of the collections it refers to, so it matches nothing"), *CollectionPath, MaxCollectionPatterns));
+            Expression = FUSDPathExpression();
+        }
+
+        Expression = Expression.ResolveReferences([&](const FUSDExpressionReference& Reference)
+        {
+            const FUSDPathExpression* Found = Resolved.Find(GetReferenced(Reference));
+            return Found ? *Found : FUSDPathExpression();
         });
+
+        if (LeaveCollection(InOutWalk))
+        {
+            CollectionExpressions.Add(CollectionPath, Expression);
+        }
+
+        return Expression;
     }
 
     // The collection predicates as UsdGetCollectionPredicateLibrary defines them, bound to their arguments; a call that names none of them,
@@ -2943,12 +3039,12 @@ private:
     // every ancestor are def or class
     bool IsAbstractPrim(const FString& Path) const
     {
-        return Path != TEXT("/") && !Path.IsEmpty() && (GetSpecifier(Path) == 2 || IsAbstractPrim(GetParentPath(Path)));
+        return Path != TEXT("/") && !Path.IsEmpty() && (GetSpecifier(Path) == 2 || IsAbstractPrim(USD::GetParentPrimPath(Path)));
     }
 
     bool IsDefinedPrim(const FString& Path) const
     {
-        return Path == TEXT("/") || Path.IsEmpty() || (GetSpecifier(Path) != 1 && IsDefinedPrim(GetParentPath(Path)));
+        return Path == TEXT("/") || Path.IsEmpty() || (GetSpecifier(Path) != 1 && IsDefinedPrim(USD::GetParentPrimPath(Path)));
     }
 
     // A model, or with bGroup a group, as Usd_PrimData decides: only under a group, the pseudo-root being one, by its kind
@@ -2959,7 +3055,7 @@ private:
             return true;
         }
 
-        if (!IsModelPrim(GetParentPath(Path), true))
+        if (!IsModelPrim(USD::GetParentPrimPath(Path), true))
         {
             return false;
         }
@@ -2984,7 +3080,7 @@ private:
 
     FString ComputePurpose(const FString& Path) const
     {
-        for (FString Current = Path; !Current.IsEmpty() && Current != TEXT("/"); Current = GetParentPath(Current))
+        for (FString Current = Path; !Current.IsEmpty() && Current != TEXT("/"); Current = USD::GetParentPrimPath(Current))
         {
             if (IsImageable(Current) && USD::FindSpec(Stage, Current + TEXT(".purpose")))
             {
@@ -3002,7 +3098,7 @@ private:
     FString ComputePurposeVisibility(const FString& Path, const FString& Purpose) const
     {
         const FString Attribute = FString(TEXT(".")) + Purpose + TEXT("Visibility");
-        for (FString Current = Path; !Current.IsEmpty() && Current != TEXT("/"); Current = GetParentPath(Current))
+        for (FString Current = Path; !Current.IsEmpty() && Current != TEXT("/"); Current = USD::GetParentPrimPath(Current))
         {
             const FString Visibility = IsImageable(Current) ? GetToken(Current + Attribute, TEXT("")) : FString();
             if (!Visibility.IsEmpty())
@@ -3489,7 +3585,7 @@ private:
         for (int32 Property = 0; Properties && Property < Properties->Strings.Size(); ++Property)
         {
             const FString& Relationship = Properties->Strings[Property];
-            const TArray<FString> Targets = Relationship.StartsWith(TEXT("field:")) ? GetForwardedTargets(Path + TEXT(".") + Relationship) : TArray<FString>();
+            const TArray<FString> Targets = Relationship.StartsWith(TEXT("field:")) ? USD::GetForwardedTargets(Stage, Path + TEXT(".") + Relationship) : TArray<FString>();
             if (Targets.IsEmpty())
             {
                 continue;
@@ -3846,7 +3942,7 @@ private:
     FDoubleMatrix ComputeWorldTransform(const FString& Path)
     {
         FDoubleMatrix World = DoubleMatrix::MakeIdentity();
-        for (FString Current = Path; Current.Length() > 1; Current = GetParentPath(Current))
+        for (FString Current = Path; Current.Length() > 1; Current = USD::GetParentPrimPath(Current))
         {
             bool bResetsStack = false;
             World = DoubleMatrix::Multiply(World, ComputeLocalTransform(Current, bResetsStack));
@@ -5792,6 +5888,10 @@ private:
     TMap<FString, FString> PendingGeometryLights;
     mutable TMap<FString, FUSDBindingsAtPrim>     BindingsCache;
     mutable TMap<FString, FUSDCollection>         CollectionQueries;
+
+    /** @brief The rules and resolved expressions of collections other than what a query came through made no difference to */
+    mutable TMap<FString, TMap<FString, FString>> CollectionRules;
+    mutable TMap<FString, FUSDPathExpression>     CollectionExpressions;
     FUSDZPackageCache Packages;
     FImportTextureFiles                     TextureFiles;
 

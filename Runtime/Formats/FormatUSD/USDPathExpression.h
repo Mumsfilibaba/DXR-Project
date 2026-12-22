@@ -216,6 +216,11 @@ public:
 
     NODISCARD bool operator==(const FUSDPathExpression& Other) const;
 
+    NODISCARD FORCEINLINE int32 GetNumPatterns() const
+    {
+        return Patterns.Size();
+    }
+
     NODISCARD FORCEINLINE bool IsEmpty() const
     {
         return Ops.IsEmpty();

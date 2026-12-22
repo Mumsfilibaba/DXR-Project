@@ -152,6 +152,12 @@ static bool MatchesElement(const FMaterialXElement& Element, const FJsonValue& E
     return true;
 }
 
+static bool ReadMaterialXText(const FString& Text, FMaterialXDocument& OutDocument, FString& OutError)
+{
+    const auto Narrow = StringCast<ANSICHAR>(Text.Data(), Text.Length());
+    return FMaterialXDocument::Read(reinterpret_cast<const uint8*>(Narrow.Get()), static_cast<uint64>(Narrow.Length()), TArray<FString>(), OutDocument, OutError);
+}
+
 bool MaterialX_Test()
 {
     TEST_BEGIN();
@@ -281,6 +287,99 @@ bool MaterialX_Test()
         Copy->CopyContentFrom(*Mystery);
         TEST_EXPECT(Copy->GetAttribute(TEXT("kept")).IsEmpty() && Copy->GetChildren().Size() == 2 && Copy->GetChild(TEXT("q"))->GetAttribute(TEXT("kept")) == TEXT("yes"));
         TEST_EXPECT(Copy->GetChild(TEXT("r"))->GetValueString() == TEXT("1") && Copy->GetChild(TEXT("q"))->GetCategory() == TEXT("input"));
+    }
+
+    TEST_SECTION(TEXT("Filename tokens that hold themselves or one another end, and those that double the text again and again stop at a limit"));
+    {
+        const auto Resolve = [](const FString& Tokens, const CHAR_T* Value)
+        {
+            FMaterialXDocument Document;
+            FString            Error;
+            const FString      Text = TEXT("<materialx version=\"1.39\" fileprefix=\"p/\"><nodegraph name=\"g\">") + Tokens +
+                TEXT("<image name=\"i\" type=\"color3\"><input name=\"file\" type=\"filename\" value=\"") + Value + TEXT("\"/></image></nodegraph></materialx>");
+            if (!ReadMaterialXText(Text, Document, Error))
+            {
+                LOG_ERROR("%s", *Error);
+                return FString(TEXT("?"));
+            }
+
+            return Document.GetRoot().GetChild(TEXT("g"))->GetChild(TEXT("i"))->GetInput(TEXT("file"))->GetResolvedValueString(false);
+        };
+
+        // MaterialX itself runs out of stack on the first three. A filename's prefix goes before a token's value too
+        TEST_EXPECT(Resolve(TEXT("<token name=\"t\" type=\"filename\" value=\"a.png\"/>"), TEXT("[t]")) == TEXT("p/a.png"));
+        TEST_EXPECT(Resolve(TEXT("<token name=\"t\" type=\"filename\" value=\"[t].png\"/>"), TEXT("[t]")) == TEXT("p/[t].png"));
+        TEST_EXPECT(Resolve(TEXT("<token name=\"t\" type=\"filename\" value=\"[u]\"/><token name=\"u\" type=\"filename\" value=\"[t]\"/>"), TEXT("[t]")) == TEXT("p/p/[t]"));
+        TEST_EXPECT(Resolve(TEXT("<token name=\"t\" type=\"string\" value=\"wood\"/><token name=\"u\" type=\"string\" value=\"[v]\"/><token name=\"v\" type=\"string\" value=\"4k\"/>"),
+                            TEXT("[t]_[u]_[t].png")) == TEXT("wood_4k_wood.png"));
+
+        FString Doubling;
+        for (int32 Index = 0; Index < 32; ++Index)
+        {
+            Doubling += FString::Printf(TEXT("<token name=\"t%d\" type=\"string\" value=\"[t%d][t%d]\"/>"), Index, Index + 1, Index + 1);
+        }
+
+        const FString Doubled = Resolve(Doubling, TEXT("[t0]"));
+        TEST_EXPECT(Doubled.Length() > 1000 && Doubled.Length() <= 65536);
+    }
+
+    TEST_SECTION(TEXT("A thin-film layer over nodes that each name the next twice is upgraded in one walk, however long their chain"));
+    {
+        for (const int32 NumMixes : { 45, 20000 })
+        {
+            FString Text = TEXT("<materialx version=\"1.38\"><thin_film_bsdf name=\"film\" type=\"BSDF\"><input name=\"thickness\" type=\"float\" value=\"500\"/></thin_film_bsdf>");
+            Text += TEXT("<layer name=\"l\" type=\"BSDF\"><input name=\"top\" type=\"BSDF\" nodename=\"film\"/><input name=\"base\" type=\"BSDF\" nodename=\"n0\"/></layer>");
+            for (int32 Index = 0; Index < NumMixes; ++Index)
+            {
+                Text += FString::Printf(TEXT("<mix name=\"n%d\" type=\"BSDF\"><input name=\"fg\" type=\"BSDF\" nodename=\"n%d\"/><input name=\"bg\" type=\"BSDF\" nodename=\"n%d\"/></mix>"), Index, Index + 1, Index + 1);
+            }
+
+            Text += FString::Printf(TEXT("<dielectric_bsdf name=\"n%d\" type=\"BSDF\"/></materialx>"), NumMixes);
+            FMaterialXDocument Document;
+            FString            Error;
+            TEST_EXPECT(ReadMaterialXText(Text, Document, Error));
+            const FMaterialXElement* Last      = Document.GetRoot().GetChild(FString::Printf(TEXT("n%d"), NumMixes));
+            const FMaterialXElement* Thickness = Last ? Last->GetInput(TEXT("thinfilm_thickness")) : nullptr;
+            TEST_EXPECT(Thickness && Thickness->GetValueString() == TEXT("500"));
+        }
+
+        // Nodes that name each other are refused as MaterialX refuses them
+        FMaterialXDocument Document;
+        FString            Error;
+        TEST_EXPECT(!ReadMaterialXText(FString(TEXT("<materialx version=\"1.38\"><thin_film_bsdf name=\"film\" type=\"BSDF\"/><layer name=\"l\" type=\"BSDF\"><input name=\"top\" type=\"BSDF\" nodename=\"film\"/>"
+            "<input name=\"base\" type=\"BSDF\" nodename=\"a\"/></layer><mix name=\"a\" type=\"BSDF\"><input name=\"fg\" type=\"BSDF\" nodename=\"b\"/></mix><mix name=\"b\" type=\"BSDF\"><input name=\"fg\" type=\"BSDF\" nodename=\"a\"/></mix></materialx>")), Document, Error));
+        TEST_EXPECT(Error.Contains(TEXT("Encountered cycle at element")));
+    }
+
+    TEST_SECTION(TEXT("Elements without names are counted up from the last of their name, past the ones a file names itself"));
+    {
+        static constexpr int32 NUM_UNNAMED = 100000;
+        FString Text;
+        Text.Reserve(NUM_UNNAMED * 11 + 200);
+        Text += TEXT("<materialx version=\"1.39\"><mystery name=\"mystery3\"/>");
+        for (int32 Index = 0; Index < NUM_UNNAMED; ++Index)
+        {
+            Text += TEXT("<mystery/>");
+        }
+
+        Text += TEXT("</materialx>");
+        FMaterialXDocument Document;
+        FString            Error;
+        TEST_EXPECT(ReadMaterialXText(Text, Document, Error));
+        const TArray<TUniquePtr<FMaterialXElement>>& Children = Document.GetRoot().GetChildren();
+        TEST_EXPECT(Children.Size() == NUM_UNNAMED + 1);
+        TEST_EXPECT(Children.Size() == NUM_UNNAMED + 1 && Children[1]->GetName() == TEXT("mystery1") && Children[2]->GetName() == TEXT("mystery2") && Children[3]->GetName() == TEXT("mystery4"));
+        TEST_EXPECT(Children.Size() == NUM_UNNAMED + 1 && Children[NUM_UNNAMED]->GetName() == FString::Printf(TEXT("mystery%d"), NUM_UNNAMED + 1));
+
+        // A name given up is free again
+        FMaterialXElement& Root = Document.GetRoot();
+        Root.RemoveChild(TEXT("mystery2"));
+        TEST_EXPECT(Root.CreateValidChildName(TEXT("mystery2")) == TEXT("mystery2"));
+        TEST_EXPECT(Root.AddChildOfCategory(TEXT("mystery"), FString())->GetName() == TEXT("mystery2"));
+
+        // The number after the last a 32-bit integer holds
+        Root.AddChildOfCategory(TEXT("mystery"), TEXT("last2147483647"));
+        TEST_EXPECT(Root.CreateValidChildName(TEXT("last2147483647")) == TEXT("last2147483648"));
     }
 
     TEST_END();

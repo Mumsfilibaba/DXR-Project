@@ -8,6 +8,9 @@ struct FORMATMATERIALX_API FMaterialXStrings
     /** @return Returns the pieces between runs of separators, none of them empty, as splitString does */
     static TArray<FString> Split(const FString& Text, const CHAR_T* Separators);
 
+    /** @return Returns a text without the spaces at either end, and only spaces, as trimSpaces does */
+    static FString TrimSpaces(const FString& Text);
+
     static FString Join(const TArray<FString>& Parts, const CHAR_T* Separator);
 
     /** @return Returns a text with every occurrence of a piece replaced, scanning on after each replacement */
@@ -29,7 +32,7 @@ struct FORMATMATERIALX_API FMaterialXStrings
     static bool TargetStringsMatch(const FString& Target1, const FString& Target2);
 
     /** @return Returns whether two geometry strings name a path in common, as geomStringsMatch does */
-    static bool GeomStringsMatch(const FString& Geom1, const FString& Geom2, bool bContains = false);
+    static bool GeomStringsMatch(const FString& Geom1, const FString& Geom2);
 };
 
 // MaterialX's TreeIterator: depth first from an element, its children found by position each step, so the walk follows the tree as it

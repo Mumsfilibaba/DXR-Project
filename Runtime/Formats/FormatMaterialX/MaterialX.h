@@ -166,16 +166,12 @@ public:
 
     NODISCARD FMaterialXElement* GetActiveInput(const FString& InputName) const;
     NODISCARD FMaterialXElement* GetActiveOutput(const FString& OutputName) const;
-    NODISCARD FMaterialXElement* GetActiveValueElement(const FString& ValueName) const;
 
     /** @return Returns an interface's version as major and minor numbers, 0.0 when it can't be read; a document without one is 1.39 */
     void GetVersionIntegers(int32& OutMajor, int32& OutMinor) const;
 
     /** @return Returns the definition of a node, a node graph or an implementation; a node is matched by category, type and inputs */
     NODISCARD FMaterialXElement* GetNodeDef(const FString& Target = FString(), bool bAllowRoughMatch = false) const;
-
-    /** @return Returns the declaration an interface's inputs are checked against: a node's definition, or a node graph's */
-    NODISCARD const FMaterialXElement* GetDeclaration(const FString& Target = FString()) const;
 
     /** @return Returns whether a node definition's version matches, or it's the default version and none is asked for */
     NODISCARD bool IsVersionCompatible(const FString& Version) const;
@@ -185,12 +181,6 @@ public:
 
     /** @return Returns a graph's node by name */
     NODISCARD FMaterialXElement* GetNode(const FString& NodeName) const;
-
-    NODISCARD FORCEINLINE bool IsTypedElement() const
-    {
-        return IsValueElement() || IsInterfaceElement() || Class == EMaterialXElementClass::TargetDef || Class == EMaterialXElementClass::AttributeDef
-            || Class == EMaterialXElementClass::GeomPropDef;
-    }
 
     NODISCARD FORCEINLINE bool IsValueElement() const
     {
@@ -212,12 +202,6 @@ public:
     NODISCARD FORCEINLINE bool IsGraphElement() const
     {
         return Class == EMaterialXElementClass::NodeGraph || Class == EMaterialXElementClass::Document;
-    }
-
-    NODISCARD FORCEINLINE bool IsGeomElement() const
-    {
-        return Class == EMaterialXElementClass::GeomInfo || Class == EMaterialXElementClass::MaterialAssign || Class == EMaterialXElementClass::Visibility
-            || Class == EMaterialXElementClass::PropertySetAssign;
     }
 
     NODISCARD FORCEINLINE FMaterialXDocument& GetDocument() const
@@ -285,6 +269,7 @@ private:
     TArray<FMaterialXElement*> GatherActive(uint64 Classes, bool bUniqueNames) const;
 
     bool HasExactInputMatch(const FMaterialXElement& Declaration) const;
+    FString ResolveValueString(bool bFilePrefix, int32 Depth, TMap<const FMaterialXElement*, FString>& InOutTokens) const;
     FMaterialXElement* FindConnectedNode(int32 Depth) const;
     FMaterialXElement* ResolveNameReference(uint64 Classes, const FString& Reference, const FMaterialXElement* Scope = nullptr) const;
 
@@ -302,6 +287,9 @@ private:
 
     TArray<TUniquePtr<FMaterialXElement>> Children;
     TMap<FString, FMaterialXElement*>     ChildMap;
+
+    // For each name that was taken, the name it was last counted up to: every name before that one is taken, until a child is removed or renamed
+    mutable TMap<FString, FString> CountedNames;
 };
 
 // A MaterialX document as MaterialX 1.39.4 holds one: the element tree under a root of class Document, the libraries its xi:include

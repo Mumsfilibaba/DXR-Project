@@ -1,3 +1,4 @@
+#include "Core/Containers/Set.h"
 #include "Core/Math/Float.h"
 #include "Core/Memory/Memory.h"
 #include "FormatUSD/USDValues.h"
@@ -90,6 +91,52 @@ const FUSDValue* USD::FindField(const FUSDSpec& Spec, const CHAR_T* Name)
     }
 
     return nullptr;
+}
+
+FString USD::GetParentPrimPath(const FString& Path)
+{
+    const int32 Slash = Path.FindLast(TEXT("/"));
+    return Slash <= 0 ? FString(TEXT("/")) : Path.SubString(0, Slash);
+}
+
+TArray<FString> USD::GetForwardedTargets(const FUSDLayer& Stage, const FString& RelationshipPath)
+{
+    TArray<FString> Result;
+    TSet<FString>   Seen;
+    TArray<FString> Stack;
+    const auto AddTargets = [&Stage, &Stack](const FString& Path)
+    {
+        const FUSDSpec* Spec = FindSpec(Stage, Path);
+        if (!Spec || Spec->Type != EUSDSpecType::Relationship)
+        {
+            return false;
+        }
+
+        // Onto the stack last first, so that they're taken in their order, each before the ones after it
+        const FUSDValue* ListOp = FindField(*Spec, TEXT("targetPaths"));
+        for (int32 Index = ListOp && ListOp->Children && !ListOp->Children->IsEmpty() ? (*ListOp->Children)[0].Strings.Size() - 1 : -1; Index >= 0; --Index)
+        {
+            Stack.Add((*ListOp->Children)[0].Strings[Index]);
+        }
+
+        return true;
+    };
+
+    // The one it starts at isn't marked as followed: one that forwards back to it follows it again, as OpenUSD does
+    AddTargets(RelationshipPath);
+    while (!Stack.IsEmpty())
+    {
+        const FString Path = Stack.Last();
+        Stack.Pop();
+        bool bSeen = false;
+        Seen.Add(Path, &bSeen);
+        if (!bSeen && !AddTargets(Path))
+        {
+            Result.Add(Path);
+        }
+    }
+
+    return Result;
 }
 
 int32 USD::GetComponentSize(EUSDValueType Type)
@@ -208,7 +255,7 @@ void USD::GetComponents(const FUSDValue& Value, TArray<double>& OutValues)
 double USD::GetComponent(const FUSDValue& Value, int32 Index)
 {
     const int32 Size = GetComponentSize(Value.Type);
-    if (Size == 0 || (Index + 1) * Size > Value.Data.Size())
+    if (Size == 0 || Index < 0 || (static_cast<int64>(Index) + 1) * Size > Value.Data.Size())
     {
         return 0.0;
     }

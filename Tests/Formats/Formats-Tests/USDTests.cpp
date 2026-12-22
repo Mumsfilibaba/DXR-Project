@@ -1381,42 +1381,56 @@ bool USD_Test()
             TEST_EXPECT(FMaterialXDocument::ReadFile(Path, TArray<FString>(), File, Error) && Library.ImportLibrary(File, Error));
         }
 
-        const FString Source = GetFixturePath(TEXT("materialx_layer.mtlx"));
-        FMaterialXDocument Document;
-        TEST_EXPECT(FMaterialXDocument::ReadFile(Source, TArray<FString>(), Document, Error));
-        Document.FlattenFilenames();
-        FUSDLayer Layer;
-        TArray<FString> Warnings;
-        TEST_EXPECT(USD::ReadMaterialX(Document, &Library, Layer, Warnings));
-
-        // The dump holds the fixture's path, which a local custom node's source asset is, as {FIXTURE}; it's the path read, in Windows' form
-        FString Native = Source;
-        for (int32 Index = 0; Index < Native.Length(); ++Index)
+        const auto MatchesMaterialX = [&Library](const CHAR_T* Name, int32 NumSpecs, TArray<FString>& OutWarnings)
         {
-            Native[Index] = Native[Index] == '/' ? '\\' : Native[Index];
-        }
-
-        FString Escaped;
-        for (int32 Index = 0; Index < Native.Length(); ++Index)
-        {
-            if (Native[Index] == '\\')
+            const FString      Source = GetFixturePath(Name);
+            FMaterialXDocument Document;
+            FString            Difference;
+            if (!FMaterialXDocument::ReadFile(Source, TArray<FString>(), Document, Difference))
             {
-                Escaped += '\\';
+                LOG_ERROR("%s: %s", Name, *Difference);
+                return false;
             }
 
-            Escaped += Native[Index];
-        }
+            Document.FlattenFilenames();
+            FUSDLayer Layer;
+            USD::ReadMaterialX(Document, &Library, Layer, OutWarnings);
 
-        FJsonValue Expected;
-        FString Difference;
-        TEST_EXPECT(ReadDump(Source + TEXT(".json"), FString(TEXT("{FIXTURE}")), Escaped, Expected));
-        const bool bMatches = MatchesCanonical(Expected, MakeCanonicalLayer(Layer), FString(TEXT("materialx_layer.mtlx")), Difference);
-        if (!bMatches)
+            // The dump holds the fixture's path, which a local custom node's source asset is, as {FIXTURE}; it's the path read, in Windows' form
+            FString Escaped;
+            for (int32 Index = 0; Index < Source.Length(); ++Index)
+            {
+                if (Source[Index] == '/' || Source[Index] == '\\')
+                {
+                    Escaped += TEXT("\\\\");
+                }
+                else
+                {
+                    Escaped += Source[Index];
+                }
+            }
+
+            FJsonValue Expected;
+            if (!ReadDump(Source + TEXT(".json"), FString(TEXT("{FIXTURE}")), Escaped, Expected) || !MatchesCanonical(Expected, MakeCanonicalLayer(Layer), FString(Name), Difference) || Layer.Specs.Size() != NumSpecs)
+            {
+                LOG_ERROR("%s, %d specs: %s", Name, Layer.Specs.Size(), *Difference);
+                return false;
+            }
+
+            return true;
+        };
+
+        TArray<FString> Warnings;
+        TEST_EXPECT(MatchesMaterialX(TEXT("materialx_layer.mtlx"), 449, Warnings));
+
+        // Value curves that don't fit their ranges, numbers no float holds, collections in circles, untyped inputs and a collection there isn't
+        TArray<FString> OddWarnings;
+        TEST_EXPECT(MatchesMaterialX(TEXT("materialx_odd.mtlx"), 533, OddWarnings));
+        for (const CHAR_T* Warning : { TEXT("Failed to parse valuecurve ',' on 'curves/amount'"), TEXT("valuerange '1,3' doesn't fit valuecurve on 'wrong/amount'"), TEXT("Found a collection cycle at 'self'"),
+                                       TEXT("Unknown collection 'none' in L/five") })
         {
-            LOG_ERROR("%s", *Difference);
+            TEST_EXPECT(HasWarning(OddWarnings, Warning));
         }
-
-        TEST_EXPECT(bMatches && Layer.Specs.Size() == 449);
     }
 
     TEST_END();
@@ -1831,6 +1845,194 @@ bool USDLimits_Test()
         TEST_EXPECT(WriteBytes(TEXT("Cars [old]/Car.usdz"), Plain.Data(), Plain.Size()) && WriteText(TEXT("cars.usda"), TEXT("#usda 1.0\ndef \"P\" ( references = [@./Cars [old]/Car.usdz@, @./Cars [old]/Car.usdz[root.usda]@] )\n{\n}\n")));
         TEST_EXPECT(USD::Compose(Root + TEXT("/Cars [old]/Car.usdz"), Stage, Warnings, Error) && FindValue(Stage, TEXT("/A.x"), TEXT("default")));
         TEST_EXPECT(USD::Compose(Root + TEXT("/cars.usda"), Stage, Warnings, Error) && FindValue(Stage, TEXT("/P.x"), TEXT("default")) && Warnings.IsEmpty());
+    }
+
+    TEST_SECTION(TEXT("MaterialX documents that name themselves, have names USD can't or nest without end are read for what they mean, with a warning for the rest"));
+    {
+        const auto ReadLayer = [](const FString& Body, FUSDLayer& OutLayer, TArray<FString>& OutWarnings)
+        {
+            const FString      Text   = TEXT("<materialx version=\"1.39\">") + Body + TEXT("</materialx>");
+            const auto         Narrow = StringCast<char>(Text.Data(), Text.Length());
+            FMaterialXDocument Document;
+            FString            Error;
+            OutLayer = FUSDLayer();
+            OutWarnings.Clear();
+            if (!FMaterialXDocument::Read(reinterpret_cast<const uint8*>(Narrow.Get()), static_cast<uint64>(Narrow.Length()), TArray<FString>(), Document, Error))
+            {
+                LOG_ERROR("%s", *Error);
+                return false;
+            }
+
+            Document.FlattenFilenames();
+            USD::ReadMaterialX(Document, nullptr, OutLayer, OutWarnings);
+            return true;
+        };
+
+        // A material node whose graph holds itself, 40 levels of definitions that each use the next twice, and a chain of 70
+        FUSDLayer       Layer;
+        TArray<FString> Warnings;
+        TEST_EXPECT(ReadLayer(FString(TEXT("<nodedef name=\"ND_m\" node=\"mymat\"><output name=\"out\" type=\"material\"/></nodedef><nodegraph name=\"NG\" nodedef=\"ND_m\">"
+            "<mymat name=\"x\" type=\"material\"/><output name=\"out\" type=\"material\" nodename=\"x\"/></nodegraph><mymat name=\"M\" type=\"material\"/>")), Layer, Warnings));
+        TEST_EXPECT(USD::FindSpec(Layer, TEXT("/MaterialX/Materials/M")) && !HasWarning(Warnings, TEXT("nested deeper than")));
+        const auto MakeNested = [](int32 NumLevels, bool bTwice)
+        {
+            FString Body = TEXT("<m0 name=\"M\" type=\"material\"/>");
+            for (int32 Level = 0; Level < NumLevels; ++Level)
+            {
+                Body += FString::Printf(TEXT("<nodedef name=\"ND%d\" node=\"m%d\"><output name=\"out\" type=\"material\"/></nodedef><nodegraph name=\"NG%d\" nodedef=\"ND%d\">"), Level, Level, Level, Level);
+                Body += FString::Printf(TEXT("<m%d name=\"a\" type=\"material\"/>"), Level + 1);
+                Body += bTwice ? FString::Printf(TEXT("<m%d name=\"b\" type=\"material\"/>"), Level + 1) : FString();
+                Body += TEXT("<output name=\"out\" type=\"material\" nodename=\"a\"/></nodegraph>");
+            }
+
+            return Body;
+        };
+
+        TEST_EXPECT(ReadLayer(MakeNested(40, true), Layer, Warnings) && !HasWarning(Warnings, TEXT("nested deeper than")) && USD::FindSpec(Layer, TEXT("/MaterialX/Materials/M")));
+        TEST_EXPECT(ReadLayer(MakeNested(70, false), Layer, Warnings) && HasWarning(Warnings, TEXT("nested deeper than 64")) && USD::FindSpec(Layer, TEXT("/MaterialX/Materials/M")));
+
+        // Inputs without a type, one with documentation and one connected, on a shader found by its definition's name
+        static const CHAR_T* const SURFACE = TEXT("<nodedef name=\"ND_s\" node=\"surf\"><input name=\"base\" type=\"color3\" value=\"1,1,1\"/><input name=\"amount\" type=\"float\" value=\"1\"/><output name=\"out\" type=\"surfaceshader\"/></nodedef>");
+        TEST_EXPECT(ReadLayer(FString(SURFACE) + TEXT("<constant name=\"c\" type=\"color3\"/><surf name=\"s\" type=\"surfaceshader\" nodedef=\"ND_s\"><input name=\"base\" doc=\"d\"/><input name=\"other\" nodename=\"c\"/></surf>"
+            "<surfacematerial name=\"M\" type=\"material\"><input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"s\"/></surfacematerial>"), Layer, Warnings));
+        TEST_EXPECT(HasWarning(Warnings, TEXT("'s/base' has no type")) && HasWarning(Warnings, TEXT("'s/other' has no type")));
+        TEST_EXPECT(USD::FindSpec(Layer, TEXT("/MaterialX/Materials/M/s")) && !USD::FindSpec(Layer, TEXT("/MaterialX/Materials/M/s.inputs:other")));
+
+        // A shader two materials use is warned of once
+        TEST_EXPECT(ReadLayer(FString(SURFACE) + TEXT("<surf name=\"s\" type=\"surfaceshader\" nodedef=\"ND_s\"><input name=\"base\" doc=\"d\"/></surf>"
+            "<surfacematerial name=\"M\" type=\"material\"><input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"s\"/></surfacematerial>"
+            "<surfacematerial name=\"N\" type=\"material\"><input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"s\"/></surfacematerial>"), Layer, Warnings));
+        TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("'s/base' has no type")) && USD::FindSpec(Layer, TEXT("/MaterialX/Materials/N/s")));
+
+        // A range that ends at the last integer, and one that starts there
+        const auto ReadCurve = [&](const CHAR_T* Curve, const CHAR_T* Range)
+        {
+            const bool bRead = ReadLayer(FString(SURFACE) + TEXT("<surf name=\"s\" type=\"surfaceshader\"><input name=\"amount\" type=\"float\" value=\"1\" valuecurve=\"") + Curve + TEXT("\" valuerange=\"") + Range +
+                TEXT("\"/></surf><surfacematerial name=\"M\" type=\"material\"><input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"s\"/></surfacematerial>"), Layer, Warnings);
+            const FUSDValue* Samples = FindValue(Layer, TEXT("/MaterialX/Materials/M.inputs:amount"), TEXT("timeSamples"));
+            return bRead ? Samples ? 1 : 0 : -1;
+        };
+
+        TEST_EXPECT(ReadCurve(TEXT("0.5"), TEXT("2147483647,2147483647")) == 1 && Warnings.IsEmpty());
+        TEST_EXPECT(ReadCurve(TEXT("0.5"), TEXT("-2147483648,2147483647")) == 0 && HasWarning(Warnings, TEXT("doesn't fit valuecurve")));
+        TEST_EXPECT(ReadCurve(TEXT("1,2"), TEXT("2147483647,-2147483648")) == 0 && HasWarning(Warnings, TEXT("doesn't fit valuecurve")));
+        TEST_EXPECT(ReadCurve(TEXT(","), TEXT("-2147483648,2147483647")) == 0 && HasWarning(Warnings, TEXT("Failed to parse valuecurve")));
+        TEST_EXPECT(ReadCurve(TEXT("1,x,3"), TEXT("1,1")) == 0 && HasWarning(Warnings, TEXT("Failed to parse valuecurve")));
+
+        // Names that aren't prims', one of them 60,000 characters of folders; OpenUSD warns of the first three and leaves them out too
+        FString Folders;
+        for (int32 Index = 0; Index < 30000; ++Index)
+        {
+            Folders += TEXT("a/");
+        }
+
+        FString Named = FString(SURFACE) + TEXT("<surf name=\"s\" type=\"surfaceshader\"/>");
+        for (const FString& Name : { FString(TEXT("a/b")), FString(TEXT("c d")), FString(TEXT("e.f")), Folders, FString(TEXT("g:h")), FString(TEXT("good")) })
+        {
+            Named += TEXT("<surfacematerial name=\"") + Name + TEXT("\" type=\"material\"><input name=\"surfaceshader\" type=\"surfaceshader\" nodename=\"s\"/></surfacematerial>");
+        }
+
+        TEST_EXPECT(ReadLayer(Named, Layer, Warnings) && Warnings.Size() == 4);
+        TEST_EXPECT(HasWarning(Warnings, TEXT("'a/b' can't be the name of a prim")) && HasWarning(Warnings, TEXT("'c d' can't be the name of a prim")) && HasWarning(Warnings, TEXT("'e.f' can't be the name of a prim")));
+        TEST_EXPECT(USD::FindSpec(Layer, TEXT("/MaterialX/Materials/good")) && USD::FindSpec(Layer, TEXT("/MaterialX/Materials/g__h")));
+        TEST_EXPECT(!USD::FindSpec(Layer, TEXT("/MaterialX/Materials/a")) && !USD::FindSpec(Layer, TEXT("/MaterialX/Materials/a/b")) && !USD::FindSpec(Layer, TEXT("/MaterialX/Materials/c d")) &&
+                    !USD::FindSpec(Layer, TEXT("/MaterialX/Materials/e.f")));
+
+        // 20,000 collections that each include the next, and a look for them to be read for
+        static constexpr int32 NUM_COLLECTIONS = 20000;
+        FString Chained;
+        for (int32 Index = 0; Index < NUM_COLLECTIONS; ++Index)
+        {
+            Chained += Index + 1 < NUM_COLLECTIONS ? FString::Printf(TEXT("<collection name=\"c%d\" includecollection=\"c%d\"/>"), Index, Index + 1) : FString::Printf(TEXT("<collection name=\"c%d\" includegeom=\"/a\"/>"), Index);
+        }
+
+        TEST_EXPECT(ReadLayer(Chained + TEXT("<look name=\"L\"/>"), Layer, Warnings) && Warnings.IsEmpty());
+        TEST_EXPECT(FindValue(Layer, TEXT("/MaterialX/Collections.collection:c0:includes"), TEXT("targetPaths")) && FindValue(Layer, TEXT("/MaterialX/Collections.collection:c19999:includes"), TEXT("targetPaths")));
+    }
+
+    TEST_SECTION(TEXT("Path expressions of nested groups parse in one pass, and those nested too deep are refused"));
+    {
+        const auto Repeat = [](const CHAR_T* Text, int32 Count)
+        {
+            FString Result;
+            for (int32 Index = 0; Index < Count; ++Index)
+            {
+                Result += Text;
+            }
+
+            return Result;
+        };
+
+        const auto Parses = [](const FString& Text, FString& OutText)
+        {
+            FUSDPathExpression Expression;
+            FString            Error;
+            const bool         bParsed = FUSDPathExpression::Parse(Text, Expression, Error);
+            OutText = bParsed ? Expression.GetText() : Error;
+            return bParsed;
+        };
+
+        // The innermost group is of one path, which is written without its parentheses
+        FString Text;
+        TEST_EXPECT(Parses(Repeat(TEXT("a ("), 60) + TEXT("a") + Repeat(TEXT(")"), 60), Text) && Text == Repeat(TEXT("a ("), 59) + TEXT("a a") + Repeat(TEXT(")"), 59));
+        TEST_EXPECT(Parses(TEXT("a{") + Repeat(TEXT("(b) ("), 60) + TEXT("b") + Repeat(TEXT(")"), 60) + TEXT("}"), Text) && Text == TEXT("a{") + Repeat(TEXT("b ("), 59) + TEXT("b b") + Repeat(TEXT(")"), 59) + TEXT("}"));
+        TEST_EXPECT(Parses(Repeat(TEXT("("), 128) + TEXT("a") + Repeat(TEXT(")"), 128), Text) && Text == TEXT("a"));
+        TEST_EXPECT(Parses(Repeat(TEXT("(a) "), 300) + TEXT("a"), Text) && Text == Repeat(TEXT("a "), 300) + TEXT("a"));
+        TEST_EXPECT(Parses(TEXT("a{") + Repeat(TEXT("(b) "), 300) + TEXT("b}"), Text) && Text == TEXT("a{") + Repeat(TEXT("b "), 300) + TEXT("b}"));
+        for (const int32 Depth : { 129, 100000 })
+        {
+            TEST_EXPECT(!Parses(Repeat(TEXT("("), Depth) + TEXT("a") + Repeat(TEXT(")"), Depth), Text) && Text.Contains(TEXT("groups nested too deep")));
+            TEST_EXPECT(!Parses(TEXT("a{") + Repeat(TEXT("("), Depth) + TEXT("b") + Repeat(TEXT(")"), Depth) + TEXT("}"), Text) && Text.Contains(TEXT("groups nested too deep")));
+        }
+    }
+
+    TEST_SECTION(TEXT("Relationships forward to others' targets as UsdRelationship::GetForwardedTargets gives them, each followed once, and a component past a value's end is 0"));
+    {
+        FString Text = TEXT("#usda 1.0\ndef \"A\"\n{\n");
+        for (int32 Index = 0; Index < 10; ++Index)
+        {
+            Text += FString::Printf(TEXT("    rel r%d = ["), Index);
+            for (int32 Target = 0; Target < 10; ++Target)
+            {
+                Text += FString::Printf(TEXT("</A.r%d>, "), Target);
+            }
+
+            Text += FString::Printf(TEXT("</T%d>%s]\n"), Index, Index > 0 ? TEXT(", </T0>") : TEXT(""));
+        }
+
+        Text += TEXT("    rel one = </A.two>\n    rel two = [</A.three>, </A.x>]\n    rel three = [</T1>, </Missing.rel>]\n    rel self = </A.self>\n    rel loop = [</A.back>, </T3>]\n    rel back = [</A.loop>, </T4>]\n");
+        for (int32 Index = 0; Index < 5000; ++Index)
+        {
+            Text += Index < 4999 ? FString::Printf(TEXT("    rel c%d = </A.c%d>\n"), Index, Index + 1) : FString::Printf(TEXT("    rel c%d = </T5>\n"), Index);
+        }
+
+        Text += TEXT("    double x = 1\n    float[] y = [1, 2]\n}\n");
+        FUSDLayer  Layer;
+        FString    Error;
+        const auto Narrow = StringCast<char>(Text.Data(), Text.Length());
+        TEST_EXPECT(USD::ReadUSDA(reinterpret_cast<const uint8*>(Narrow.Get()), Narrow.Length(), Layer, Error));
+        const auto Forwards = [&Layer](const CHAR_T* Path, std::initializer_list<const CHAR_T*> Expected)
+        {
+            const TArray<FString> Targets = USD::GetForwardedTargets(Layer, FString(Path));
+            bool  bMatches = Targets.Size() == static_cast<int32>(Expected.size());
+            int32 Index    = 0;
+            for (const CHAR_T* Target : Expected)
+            {
+                bMatches = bMatches && Targets[Index++] == Target;
+            }
+
+            return bMatches;
+        };
+
+        TEST_EXPECT(Forwards(TEXT("/A.r0"), { TEXT("/T9"), TEXT("/T0"), TEXT("/T8"), TEXT("/T7"), TEXT("/T6"), TEXT("/T5"), TEXT("/T4"), TEXT("/T3"), TEXT("/T2"), TEXT("/T1") }));
+        TEST_EXPECT(Forwards(TEXT("/A.one"), { TEXT("/T1"), TEXT("/Missing.rel"), TEXT("/A.x") }));
+        TEST_EXPECT(Forwards(TEXT("/A.self"), {}) && Forwards(TEXT("/A.loop"), { TEXT("/T3"), TEXT("/T4") }) && Forwards(TEXT("/A.back"), { TEXT("/T4"), TEXT("/T3") }));
+        TEST_EXPECT(Forwards(TEXT("/A.c0"), { TEXT("/T5") }) && Forwards(TEXT("/A.x"), {}) && Forwards(TEXT("/B.r"), {}));
+
+        const FUSDValue* Values = FindValue(Layer, TEXT("/A.y"), TEXT("default"));
+        TEST_EXPECT(Values && USD::GetComponent(*Values, 1) == 2.0 && USD::GetComponent(*Values, 2) == 0.0);
+        TEST_EXPECT(Values && USD::GetComponent(*Values, 2147483647) == 0.0 && USD::GetComponent(*Values, -1) == 0.0);
+        TEST_EXPECT(USD::GetParentPrimPath(TEXT("/A/B")) == TEXT("/A") && USD::GetParentPrimPath(TEXT("/A")) == TEXT("/"));
     }
 
     File::DeleteDirectoryTree(Root);

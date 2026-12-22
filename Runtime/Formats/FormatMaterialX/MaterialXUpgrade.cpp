@@ -1520,29 +1520,51 @@ private:
     }
 
     // GraphIterator's walk from a node up its connections, the node first; false on a cycle, where MaterialX throws
-    bool GatherUpstream(FMaterialXElement* Node, TArray<FMaterialXElement*>& Path, TArray<FMaterialXElement*>& OutNodes)
+    bool GatherUpstream(FMaterialXElement* Start, TArray<FMaterialXElement*>& OutNodes)
     {
-        if (Path.Contains(Node))
+        struct FStep
         {
-            return Fail(TEXT("Encountered cycle at element: ") + Node->GetNamePath());
-        }
+            FMaterialXElement*         Node = nullptr;
+            TArray<FMaterialXElement*> Inputs;
+            int32                      NextInput = 0;
+        };
 
-        if (!OutNodes.Contains(Node))
+        // Each node walked, and whether it's on the path to where the walk is
+        TMap<FMaterialXElement*, bool> OnPath;
+        TArray<FStep> Path;
+        const auto Enter = [&](FMaterialXElement* Node)
         {
             OutNodes.Add(Node);
-        }
+            OnPath.Add(Node, true);
+            FStep& Step = Path.Emplace();
+            Step.Node   = Node;
+            Step.Inputs = Node->GetInputs();
+        };
 
-        Path.Add(Node);
-        for (const FMaterialXElement* Input : Node->GetInputs())
+        Enter(Start);
+        while (!Path.IsEmpty())
         {
-            FMaterialXElement* Upstream = Input->GetConnectedNode();
-            if (Upstream && !GatherUpstream(Upstream, Path, OutNodes))
+            FStep& Step = Path.Last();
+            if (Step.NextInput == Step.Inputs.Size())
             {
-                return false;
+                OnPath[Step.Node] = false;
+                Path.Pop();
+                continue;
+            }
+
+            FMaterialXElement* Upstream = Step.Inputs[Step.NextInput++]->GetConnectedNode();
+            const bool* bOnPath = Upstream ? OnPath.Find(Upstream) : nullptr;
+            if (bOnPath && *bOnPath)
+            {
+                return Fail(TEXT("Encountered cycle at element: ") + Upstream->GetNamePath());
+            }
+
+            if (Upstream && !bOnPath)
+            {
+                Enter(Upstream);
             }
         }
 
-        Path.Pop();
         return true;
     }
 
@@ -1627,9 +1649,8 @@ private:
                     continue;
                 }
 
-                TArray<FMaterialXElement*> Path;
                 TArray<FMaterialXElement*> UpstreamNodes;
-                if (!GatherUpstream(Node, Path, UpstreamNodes))
+                if (!GatherUpstream(Node, UpstreamNodes))
                 {
                     return false;
                 }

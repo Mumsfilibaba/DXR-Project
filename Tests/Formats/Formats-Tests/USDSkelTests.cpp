@@ -1,5 +1,6 @@
 #include "FormatsTests.h"
 
+#include <Core/Containers/StringConversion.h>
 #include <Core/Json/Json.h>
 #include <Core/Misc/Paths.h>
 #include <FormatUSD/USDSkel.h>
@@ -7,6 +8,7 @@
 #include "TestCommon/TestMacros.h"
 
 #include <cmath>
+#include <cstring>
 
 // UsdSkel's evaluation checked against OpenUSD's own (write_skel_fixtures.py): skeleton transforms as UsdSkelSkeletonQuery computes them,
 // bindings as UsdSkelCache finds them, and points and normals as UsdSkelBakeSkinning bakes them; and against Blender's own evaluated mesh
@@ -298,6 +300,113 @@ bool USDSkel_Test()
 
             TEST_EXPECT(bBaked && PointError <= BlenderTolerance);
         }
+    }
+
+    TEST_SECTION(TEXT("Influences, indices and joints that can't be right are refused before anything is read or written past them"));
+    {
+        // Influences left out with why, given the primvars a mesh of one skeleton has
+        const auto LeavesOut = [](const CHAR_T* Primvars, const CHAR_T* Warning)
+        {
+            const FString Text = FString(TEXT("#usda 1.0\ndef SkelRoot \"R\"\n{\n    def Skeleton \"S\"\n    {\n        uniform token[] joints = [\"A\", \"A/B\"]\n    }\n    def Mesh \"M\" ( apiSchemas = [\"SkelBindingAPI\"] )\n    {\n        rel skel:skeleton = </R.forward>\n        ")) +
+                Primvars + TEXT("\n    }\n    custom rel forward = [</R.second>, </R.forward>]\n    custom rel second = </R/S>\n}\n");
+            const auto      Narrow = StringCast<char>(Text.Data(), Text.Length());
+            FUSDLayer       Layer;
+            FString         Reason;
+            FUSDSkinBinding Binding;
+            TArray<FString> Reasons;
+            if (!USD::ReadUSDA(reinterpret_cast<const uint8*>(Narrow.Get()), Narrow.Length(), Layer, Reason) || !USDSkel::GetBinding(Layer, FString(TEXT("/R/M")), 1.0, Binding, Reasons) || Binding.SkeletonPath != TEXT("/R/S"))
+            {
+                LOG_ERROR("%s: %s, bound to '%s'", Primvars, *Reason, *Binding.SkeletonPath);
+                return false;
+            }
+
+            const bool bLeftOut = Reasons.Size() == 1 && Warning && Reasons[0].Contains(Warning);
+            if (Warning ? !bLeftOut || Binding.bJointInfluences : !Reasons.IsEmpty() || !Binding.bJointInfluences)
+            {
+                LOG_ERROR("%s: '%s'", Primvars, Reasons.IsEmpty() ? TEXT("") : *Reasons[0]);
+                return false;
+            }
+
+            return true;
+        };
+
+        static const CHAR_T* const WEIGHTS = TEXT("\n        float[] primvars:skel:jointWeights = [1] ( interpolation = \"vertex\" )");
+        TEST_EXPECT(LeavesOut(*(FString(TEXT("int[] primvars:skel:jointIndices = [0] ( interpolation = \"vertex\" )\n        int[] primvars:skel:jointIndices:indices = [0]")) + WEIGHTS), nullptr));
+        for (const CHAR_T* Indices : { TEXT("2147483647"), TEXT("-1"), TEXT("1") })
+        {
+            TEST_EXPECT(LeavesOut(*(FString(TEXT("int[] primvars:skel:jointIndices = [0] ( interpolation = \"vertex\" )\n        int[] primvars:skel:jointIndices:indices = [")) + Indices + TEXT("]") + WEIGHTS), TEXT("whose values or indices can't be read")));
+        }
+
+        static const CHAR_T* const HUGE_SIZE = TEXT("int[] primvars:skel:jointIndices = [0] ( elementSize = 1073741824 interpolation = \"vertex\" )\n        int[] primvars:skel:jointIndices:indices = [%s]\n        "
+            "float[] primvars:skel:jointWeights = [1] ( elementSize = 1073741824 interpolation = \"vertex\" )");
+        TEST_EXPECT(LeavesOut(*FString::Printf(HUGE_SIZE, TEXT("1")), TEXT("whose values or indices can't be read")) && LeavesOut(*FString::Printf(HUGE_SIZE, TEXT("0, 0, 0, 0")), TEXT("whose values or indices can't be read")));
+
+        // 20,000 indices of one element of 20,000 joints, more than an index primvar is flattened to
+        FString Zeros = TEXT("0");
+        for (int32 Index = 1; Index < 20000; ++Index)
+        {
+            Zeros += TEXT(", 0");
+        }
+
+        TEST_EXPECT(LeavesOut(*(FString(TEXT("int[] primvars:skel:jointIndices = [")) + Zeros + TEXT("] ( elementSize = 20000 interpolation = \"vertex\" )\n        int[] primvars:skel:jointIndices:indices = [") + Zeros + TEXT("]\n        "
+            "float[] primvars:skel:jointWeights = [") + Zeros + TEXT("] ( elementSize = 20000 interpolation = \"vertex\" )")), TEXT("whose values or indices can't be read")));
+        TEST_EXPECT(LeavesOut(*(FString(TEXT("int[] primvars:skel:jointIndices = [0] ( elementSize = 0 interpolation = \"vertex\" )\n        float[] primvars:skel:jointWeights = [1] ( elementSize = 0 interpolation = \"vertex\" )"))), TEXT("element size 0")));
+        TEST_EXPECT(LeavesOut(*(FString(TEXT("int[] primvars:skel:jointIndices = [0, 0] ( elementSize = 2 interpolation = \"vertex\" )")) + WEIGHTS), TEXT("element size 2 but joint weights of 1")));
+        TEST_EXPECT(LeavesOut(*(FString(TEXT("int[] primvars:skel:jointIndices = [0]")) + WEIGHTS), TEXT("of constant interpolation but joint weights of vertex")));
+        TEST_EXPECT(LeavesOut(*(FString(TEXT("int[] primvars:skel:jointIndices = [0, 1] ( interpolation = \"vertex\" )")) + WEIGHTS), TEXT("has 2 joint indices and 1 joint weights")));
+
+        // Two joints, the second moved up by 1, and sizes whose product wraps to what there is
+        FUSDSkeleton Skeleton;
+        Skeleton.Joints = { FString(TEXT("A")), FString(TEXT("A/B")) };
+        Skeleton.Parents = { -1, 0 };
+        TArray<FDoubleMatrix> Transforms;
+        Transforms.Add(DoubleMatrix::MakeIdentity());
+        Transforms.Add(DoubleMatrix::MakeIdentity());
+        Transforms[1].M[3][1] = 1.0;
+
+        TArray<float>   Values = { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f };
+        FUSDSkinBinding Binding;
+        const auto Refuses = [&](int32 NumPoints, const CHAR_T* Expected)
+        {
+            FString Reason;
+            const bool bSkinned = USDSkel::SkinPoints(Binding, Skeleton, Transforms, Values.Data(), NumPoints, Reason);
+            return !bSkinned && Reason.Contains(Expected) && Values[1] == 2.0f;
+        };
+
+        TEST_EXPECT(Refuses(2, TEXT("no valid joint influences")));
+        Binding.bJointInfluences   = true;
+        Binding.InfluencesPerPoint = 65536;
+        Binding.JointIndices.Reset(65536, 0);
+        Binding.JointWeights.Reset(65536, 0.0f);
+        TEST_EXPECT(Refuses(65536, TEXT("65536 points of 65536 influences need 4294967296")) && Refuses(65537, TEXT("65537 points of 65536 influences need 4295032832")) && Refuses(2, TEXT("need 131072")));
+        Binding.InfluencesPerPoint = 1;
+        Binding.JointWeights       = { 1.0f, 1.0f };
+        Binding.JointIndices       = { 1, 2 };
+        TEST_EXPECT(Refuses(2, TEXT("joint index 2 at influence 1 isn't one of its 2 joints")));
+        Binding.JointIndices = { -1, 1 };
+        TEST_EXPECT(Refuses(2, TEXT("joint index -1 at influence 0 isn't one of its 2 joints")));
+        Binding.JointIndices = { 0, 1 };
+        Binding.JointWeights = { 1.0f };
+        TEST_EXPECT(Refuses(2, TEXT("2 joint influences")) || Refuses(2, TEXT("need 2")));
+
+        // One set of influences for every point, half of each joint
+        Binding.bConstant          = true;
+        Binding.InfluencesPerPoint = 2;
+        Binding.JointWeights       = { 0.5f, 0.5f };
+        FString Reason;
+        TEST_EXPECT(USDSkel::SkinPoints(Binding, Skeleton, Transforms, Values.Data(), 2, Reason));
+        TEST_EXPECT(Values[0] == 1.0f && Values[1] == 2.5f && Values[2] == 3.0f && Values[3] == 4.0f && Values[4] == 5.5f && Values[5] == 6.0f);
+
+        TArray<float> Normals = { 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f };
+        TEST_EXPECT(USDSkel::SkinNormals(Binding, Skeleton, Transforms, nullptr, 2, Normals.Data(), 2, Reason) && Normals[1] == 1.0f && Normals[3] == 1.0f);
+        static constexpr int32 FIRST_POINTS[2] = { 0, 0 };
+        TEST_EXPECT(!USDSkel::SkinNormals(Binding, Skeleton, Transforms, FIRST_POINTS, 0, Normals.Data(), 2, Reason) && Reason.Contains(TEXT("2 normals but no points")));
+
+        // Parents listed after their children
+        const char* Backwards = "#usda 1.0\ndef Skeleton \"S\"\n{\n    uniform token[] joints = [\"A/B\", \"A\"]\n}\n";
+        FUSDLayer   Layer;
+        TEST_EXPECT(USD::ReadUSDA(reinterpret_cast<const uint8*>(Backwards), static_cast<int64>(std::strlen(Backwards)), Layer, Reason));
+        TEST_EXPECT(!USDSkel::ReadSkeleton(Layer, FString(TEXT("/S")), Skeleton, Reason) && Reason.Contains(TEXT("lists joint 0 before its parent 1")));
     }
 
     TEST_END();

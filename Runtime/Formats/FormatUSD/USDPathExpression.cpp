@@ -1125,8 +1125,12 @@ private:
     TArray<FGroup> Groups;
 };
 
+// Groups in groups deeper than this are refused
+static constexpr int32 MaxGroupDepth = 128;
+
 // A recursive descent over SdfPathExpression's PEG grammar, its ordered choices and lookaheads kept: a lookahead runs with its actions off,
-// and a failure after a committing point, where the grammar says must, stops the parse with its message
+// and a failure after a committing point, where the grammar says must, stops the parse with its message. Inside a lookahead what's looked for
+// next is taken where it's found, as looking for it first would double the work with every group it's in
 class FPathExpressionParser
 {
 public:
@@ -1290,14 +1294,20 @@ private:
             }
 
             Position = Saved;
-            if (IsBlank(Peek()) && Lookahead([this]() { SkipBlanks(); return ParsePathFactor(); }))
+            if (IsBlank(Peek()) && !bActions)
             {
                 SkipBlanks();
-                if (bActions)
+                if (ParsePathFactor())
                 {
-                    PathBuilder.PushOp(EUSDPathExpressionOp::ImpliedUnion);
+                    continue;
                 }
 
+                Position = Saved;
+            }
+            else if (IsBlank(Peek()) && Lookahead([this]() { SkipBlanks(); return ParsePathFactor(); }))
+            {
+                SkipBlanks();
+                PathBuilder.PushOp(EUSDPathExpressionOp::ImpliedUnion);
                 if (!ParsePathFactor())
                 {
                     return false;
@@ -1350,6 +1360,11 @@ private:
         }
 
         ++Position;
+        if (++GroupDepth > MaxGroupDepth)
+        {
+            return Fail(TEXT("groups nested too deep"));
+        }
+
         if (bActions)
         {
             PathBuilder.OpenGroup();
@@ -1368,6 +1383,7 @@ private:
         }
 
         ++Position;
+        --GroupDepth;
         if (bActions)
         {
             PathBuilder.CloseGroup();
@@ -1788,14 +1804,20 @@ private:
             }
 
             Position = Saved;
-            if (IsBlank(Peek()) && Lookahead([this]() { SkipBlanks(); return ParsePredicateFactor(); }))
+            if (IsBlank(Peek()) && !bActions)
             {
                 SkipBlanks();
-                if (bActions)
+                if (ParsePredicateFactor())
                 {
-                    Predicate.PushOp(EUSDPredicateOp::ImpliedAnd);
+                    continue;
                 }
 
+                Position = Saved;
+            }
+            else if (IsBlank(Peek()) && Lookahead([this]() { SkipBlanks(); return ParsePredicateFactor(); }))
+            {
+                SkipBlanks();
+                Predicate.PushOp(EUSDPredicateOp::ImpliedAnd);
                 if (!ParsePredicateFactor())
                 {
                     return false;
@@ -1926,6 +1948,11 @@ private:
         }
 
         ++Position;
+        if (++GroupDepth > MaxGroupDepth)
+        {
+            return Fail(TEXT("groups nested too deep"));
+        }
+
         if (bActions)
         {
             Predicate.OpenGroup();
@@ -1944,6 +1971,7 @@ private:
         }
 
         ++Position;
+        --GroupDepth;
         if (bActions)
         {
             Predicate.CloseGroup();
@@ -2216,6 +2244,7 @@ private:
 
     const FString&    Text;
     int32             Position = 0;
+    int32             GroupDepth = 0;
     bool              bFailed = false;
     bool              bActions = true;
     FString           Error;

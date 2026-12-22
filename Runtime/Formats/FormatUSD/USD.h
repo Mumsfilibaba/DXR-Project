@@ -477,7 +477,16 @@ struct FORMATUSD_API USD
      * shaders in /MaterialX/Shaders, node graphs in /MaterialX/NodeGraphs referenced where they're connected, collections, material variants,
      * and looks as the LookVariant set of /ModelRoot; nodes matched to definitions in the document and then the standard library
      */
-    static bool ReadMaterialX(const FMaterialXDocument& Document, const FMaterialXDocument* StandardLibrary, FUSDLayer& OutLayer, TArray<FString>& OutWarnings);
+    static void ReadMaterialX(const FMaterialXDocument& Document, const FMaterialXDocument* StandardLibrary, FUSDLayer& OutLayer, TArray<FString>& OutWarnings);
+
+    /** @return Returns the path of the prim above a prim on a flattened stage, / for one at the root */
+    NODISCARD static FString GetParentPrimPath(const FString& Path);
+
+    /**
+     * @return Returns a relationship's targets as UsdRelationship::GetForwardedTargets gives them: a target that is a relationship itself is
+     * replaced by its own targets, each relationship followed once and each target given once
+     */
+    NODISCARD static TArray<FString> GetForwardedTargets(const FUSDLayer& Stage, const FString& RelationshipPath);
 
     NODISCARD static const FUSDSpec* FindSpec(const FUSDLayer& Layer, const FString& Path);
 

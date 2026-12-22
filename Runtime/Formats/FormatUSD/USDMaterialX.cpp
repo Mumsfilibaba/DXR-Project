@@ -1,8 +1,8 @@
+#include "Core/Containers/Set.h"
 #include "FormatMaterialX/MaterialXInternal.h"
 #include "FormatUSD/USDValues.h"
 
 #include <cstdlib>
-#include <cstring>
 #include <string>
 
 // A MaterialX document read into a USD layer as usdMtlx's file format reads one, ported from OpenUSD 26.08's usdMtlx reader.cpp and
@@ -11,15 +11,30 @@
 // variants, and looks as the LookVariant set of /ModelRoot. The specs and fields are those UsdStage authors through UsdShade, so the layer
 // composes as OpenUSD's
 
-// A layer authored as UsdStage authors one: prims defined with their ancestors, properties created once, connections and references added
+// Material definitions made of material nodes nested deeper than this give no shaders
+static constexpr int32 MaxMaterialDepth = 64;
+
+// A layer authored as UsdStage authors one: prims defined with their ancestors, properties created once, connections and references added. A
+// name no prim or property can have is warned of and gives an empty path, and nothing is authored at an empty path or for one
 class FUSDLayerAuthor
 {
 public:
-    explicit FUSDLayerAuthor(FUSDLayer& InLayer)
+    FUSDLayerAuthor(FUSDLayer& InLayer, TArray<FString>& InWarnings)
         : Layer(InLayer)
+        , Warnings(InWarnings)
     {
         bool bAdded = false;
         FindOrAddSpec(TEXT("/"), EUSDSpecType::PseudoRoot, bAdded);
+    }
+
+    void Warn(const FString& Warning)
+    {
+        bool bWarned = false;
+        Warned.Add(Warning, &bWarned);
+        if (!bWarned)
+        {
+            Warnings.Add(Warning);
+        }
     }
 
     FUSDSpec* Find(const FString& Path)
@@ -49,8 +64,14 @@ public:
 
     FUSDValue& SetField(const FString& Path, const CHAR_T* Name, FUSDValue&& Value)
     {
-        FUSDSpec& Spec = *Find(Path);
-        for (FUSDField& Field : Spec.Fields)
+        FUSDSpec* Spec = Find(Path);
+        if (!Spec)
+        {
+            Ignored = ::Move(Value);
+            return Ignored;
+        }
+
+        for (FUSDField& Field : Spec->Fields)
         {
             if (Field.Name == Name)
             {
@@ -59,7 +80,7 @@ public:
             }
         }
 
-        FUSDField& Field = Spec.Fields.Emplace();
+        FUSDField& Field = Spec->Fields.Emplace();
         Field.Name  = FString(Name);
         Field.Value = ::Move(Value);
         return Field.Value;
@@ -81,7 +102,12 @@ public:
     // UsdStage::DefinePrim: the prim and any missing ancestors defined, the prim given its type when one is asked for
     void DefinePrim(const FString& Path, const FString& TypeName = FString())
     {
-        const FString Parent = GetParentPath(Path);
+        if (Path.IsEmpty())
+        {
+            return;
+        }
+
+        const FString Parent = USD::GetParentPrimPath(Path);
         if (Parent != TEXT("/") && !Find(Parent))
         {
             DefinePrim(Parent);
@@ -104,12 +130,12 @@ public:
     // SdfCreatePrimInLayer's specs for a path: an over for each prim the layer has no spec for yet
     void EnsureOver(const FString& Path)
     {
-        if (Path == TEXT("/") || Find(Path))
+        if (Path.IsEmpty() || Path == TEXT("/") || Find(Path))
         {
             return;
         }
 
-        const FString Parent = GetParentPath(Path);
+        const FString Parent = USD::GetParentPrimPath(Path);
         EnsureOver(Parent);
         bool bAdded = false;
         FindOrAddSpec(Path, EUSDSpecType::Prim, bAdded);
@@ -117,10 +143,14 @@ public:
         SetField(Path, TEXT("specifier"), MakeEnum(EUSDValueType::Specifier, static_cast<uint8>(EUSDSpecifier::Over)));
     }
 
-    // A variant of a variant set on a prim, with the set named on the prim, as UsdVariantSet::AddVariant authors one
     // UsdVariantSets::AddVariantSet: the set named on the prim and its spec made
     FString AddVariantSet(const FString& PrimPath, const FString& SetName)
     {
+        if (!CheckName(PrimPath, SetName, IsPrimName(SetName), TEXT("a variant set")))
+        {
+            return FString();
+        }
+
         AddListItem(PrimPath, TEXT("variantSetNames"), EUSDValueType::StringListOp, MakeText(EUSDValueType::String, SetName));
         const FString SetPath = PrimPath + TEXT("{") + SetName + TEXT("=}");
         bool bAdded = false;
@@ -133,9 +163,15 @@ public:
         return SetPath;
     }
 
+    // UsdVariantSet::AddVariant: a variant of a variant set on a prim, the set made with it
     FString AddVariant(const FString& PrimPath, const FString& SetName, const FString& VariantName)
     {
         const FString SetPath = AddVariantSet(PrimPath, SetName);
+        if (!CheckName(SetPath, VariantName, !VariantName.IsEmpty() && IsVariantName(VariantName), TEXT("a variant")))
+        {
+            return FString();
+        }
+
         bool bAdded = false;
         const FString VariantPath = PrimPath + TEXT("{") + SetName + TEXT("=") + VariantName + TEXT("}");
         FindOrAddSpec(VariantPath, EUSDSpecType::Variant, bAdded);
@@ -192,6 +228,11 @@ public:
     // UsdPrim::CreateAttribute: an attribute spec made once, not custom, its type and variability set where it's first made
     FString CreateAttribute(const FString& PrimPath, const FString& Name, const FString& TypeName, bool bUniform = false)
     {
+        if (!CheckName(PrimPath, Name, IsPropertyName(Name), TEXT("a property")))
+        {
+            return FString();
+        }
+
         const FString Path = PrimPath + TEXT(".") + Name;
         bool bAdded = false;
         FindOrAddSpec(Path, EUSDSpecType::Attribute, bAdded);
@@ -208,6 +249,11 @@ public:
 
     FString CreateRelationship(const FString& PrimPath, const FString& Name, bool bUniform)
     {
+        if (!CheckName(PrimPath, Name, IsPropertyName(Name), TEXT("a property")))
+        {
+            return FString();
+        }
+
         const FString Path = PrimPath + TEXT(".") + Name;
         bool bAdded = false;
         FindOrAddSpec(Path, EUSDSpecType::Relationship, bAdded);
@@ -224,6 +270,11 @@ public:
     // UsdShadeConnectableAPI::ConnectToSource: the attribute's connections replaced by the one source, with its target spec
     void Connect(const FString& AttributePath, const FString& Source)
     {
+        if (AttributePath.IsEmpty() || Source.IsEmpty())
+        {
+            return;
+        }
+
         if (const FUSDValue* Existing = FindField(AttributePath, TEXT("connectionPaths")))
         {
             for (const FString& Old : (*Existing->Children)[static_cast<int32>(EUSDListOpPart::Explicit)].Strings)
@@ -244,14 +295,29 @@ public:
     // UsdRelationship::AddTarget at the back of the prepended targets, with its target spec
     void AddTarget(const FString& RelationshipPath, const FString& Target)
     {
-        AddListItem(RelationshipPath, TEXT("targetPaths"), EUSDValueType::PathListOp, MakeText(EUSDValueType::Path, Target));
+        if (RelationshipPath.IsEmpty() || Target.IsEmpty())
+        {
+            return;
+        }
+
         bool bAdded = false;
         FindOrAddSpec(RelationshipPath + TEXT("[") + Target + TEXT("]"), EUSDSpecType::RelationshipTarget, bAdded);
+        if (bAdded)
+        {
+            FUSDValue* Targets = FindField(RelationshipPath, TEXT("targetPaths"));
+            Targets = Targets ? Targets : &SetField(RelationshipPath, TEXT("targetPaths"), MakeListOp(EUSDValueType::PathListOp));
+            GetChildren(*Targets)[static_cast<int32>(EUSDListOpPart::Prepended)].Strings.Add(Target);
+        }
     }
 
     // UsdRelationship::SetTargets: the targets replaced by these, explicitly, with their target specs
     void SetTargets(const FString& RelationshipPath, const TArray<FString>& Targets)
     {
+        if (RelationshipPath.IsEmpty())
+        {
+            return;
+        }
+
         if (const FUSDValue* Existing = FindField(RelationshipPath, TEXT("targetPaths")))
         {
             for (int32 Part = 0; Part < NumListOpParts; ++Part)
@@ -278,6 +344,11 @@ public:
     // UsdReferences::AddInternalReference, at the back of the prepended references
     void AddInternalReference(const FString& PrimPath, const FString& Target)
     {
+        if (Target.IsEmpty())
+        {
+            return;
+        }
+
         FUSDValue Item = MakeValue(EUSDValueType::Reference);
         Item.Strings.Add(FString());
         Item.Strings.Add(Target);
@@ -289,7 +360,22 @@ public:
         AddListItem(PrimPath, TEXT("references"), EUSDValueType::ReferenceListOp, ::Move(Item));
     }
 
-    void AddListItem(const FString& Path, const CHAR_T* Name, EUSDValueType ListOpType, FUSDValue&& Item)
+    // UsdCollectionAPI::Apply and its includes relationship, whose path it returns. A collection's schema is on the prim when its relationship
+    // is, so the prim's other schemas aren't looked through for it
+    FString AddCollection(const FString& PrimPath, const FString& Name)
+    {
+        const FString Property = TEXT("collection:") + Name + TEXT(":includes");
+        const bool    bIsNew   = !Find(PrimPath + TEXT(".") + Property);
+        const FString Includes = CreateRelationship(PrimPath, Property, true);
+        if (bIsNew && !Includes.IsEmpty())
+        {
+            GetPrepended(PrimPath, TEXT("apiSchemas"), EUSDValueType::TokenListOp).Strings.Add(TEXT("CollectionAPI:") + Name);
+        }
+
+        return Includes;
+    }
+
+    FUSDValue& GetPrepended(const FString& Path, const CHAR_T* Name, EUSDValueType ListOpType)
     {
         FUSDValue* ListOp = FindField(Path, Name);
         if (!ListOp)
@@ -297,7 +383,12 @@ public:
             ListOp = &SetField(Path, Name, MakeListOp(ListOpType));
         }
 
-        FUSDValue& Prepended = GetChildren(*ListOp)[static_cast<int32>(EUSDListOpPart::Prepended)];
+        return GetChildren(*ListOp)[static_cast<int32>(EUSDListOpPart::Prepended)];
+    }
+
+    void AddListItem(const FString& Path, const CHAR_T* Name, EUSDValueType ListOpType, FUSDValue&& Item)
+    {
+        FUSDValue& Prepended = GetPrepended(Path, Name, ListOpType);
         if (ListOpType == EUSDValueType::ReferenceListOp)
         {
             for (const FUSDValue& Existing : GetChildren(Prepended))
@@ -316,6 +407,7 @@ public:
         }
     }
 
+    // The name of a spec that was just added, among those of its kind its parent has
     void AppendName(const FString& Path, const CHAR_T* Name, const FString& Child)
     {
         FUSDValue* List = FindField(Path, Name);
@@ -324,21 +416,25 @@ public:
             List = &SetField(Path, Name, MakeValue(EUSDValueType::TokenVector));
         }
 
-        if (!List->Strings.Contains(Child))
-        {
-            List->Strings.Add(Child);
-        }
+        List->Strings.Add(Child);
     }
 
-    static FString GetParentPath(const FString& Path)
+    // Take out the specs that were removed, which keep their places until everything's authored
+    void DropRemovedSpecs()
     {
-        int32 Slash = Path.Length() - 1;
-        while (Slash > 0 && Path[Slash] != '/')
+        TArray<FUSDSpec> Kept;
+        Kept.Reserve(Layer.SpecIndices.Size());
+        Layer.SpecIndices.Clear();
+        for (FUSDSpec& Spec : Layer.Specs)
         {
-            --Slash;
+            if (!Spec.Path.IsEmpty())
+            {
+                Layer.SpecIndices.Add(Spec.Path, Kept.Size());
+                Kept.Add(::Move(Spec));
+            }
         }
 
-        return Slash <= 0 ? FString(TEXT("/")) : Path.SubString(0, Slash);
+        Layer.Specs = ::Move(Kept);
     }
 
     static FString GetNameOf(const FString& Path)
@@ -352,12 +448,27 @@ public:
         return Path.SubString(Slash + 1, Path.Length() - Slash - 1);
     }
 
-    static FString AppendChild(const FString& Path, const FString& Name)
+    FString AppendChild(const FString& Path, const FString& Name)
     {
+        if (!CheckName(Path, Name, IsPrimName(Name), TEXT("a prim")))
+        {
+            return FString();
+        }
+
         return Path == TEXT("/") ? TEXT("/") + Name : Path + TEXT("/") + Name;
     }
 
 private:
+    bool CheckName(const FString& ParentPath, const FString& Name, bool bValid, const CHAR_T* What)
+    {
+        if (!bValid && !ParentPath.IsEmpty())
+        {
+            Warn(FString::Printf(TEXT("'%s' can't be the name of %s, so what has it is left out of <%s>"), *Name, What, *ParentPath));
+        }
+
+        return bValid && !ParentPath.IsEmpty();
+    }
+
     int32 FindOrAddSpec(const FString& Path, EUSDSpecType Type, bool& bOutAdded)
     {
         if (const int32* Existing = Layer.SpecIndices.Find(Path))
@@ -377,41 +488,18 @@ private:
 
     void RemoveSpec(const FString& Path)
     {
-        const int32* Index = Layer.SpecIndices.Find(Path);
-        if (!Index)
+        if (FUSDSpec* Spec = Find(Path))
         {
-            return;
-        }
-
-        const int32 Removed = *Index;
-        Layer.Specs.RemoveAt(Removed);
-        Layer.SpecIndices.Clear();
-        for (int32 Spec = 0; Spec < Layer.Specs.Size(); ++Spec)
-        {
-            Layer.SpecIndices.Add(Layer.Specs[Spec].Path, Spec);
+            Layer.SpecIndices.Remove(Path);
+            Spec->Path = FString();
         }
     }
 
-    FUSDLayer& Layer;
+    FUSDLayer&       Layer;
+    TArray<FString>& Warnings;
+    TSet<FString>    Warned;
+    FUSDValue        Ignored;
 };
-
-// mx::trimSpaces: spaces at either end taken off
-static FString TrimSpaces(const FString& Text)
-{
-    int32 Start = 0;
-    int32 End = Text.Length();
-    while (Start < End && Text[Start] == ' ')
-    {
-        ++Start;
-    }
-
-    while (End > Start && Text[End - 1] == ' ')
-    {
-        --End;
-    }
-
-    return Text.SubString(Start, End - Start);
-}
 
 // UsdMtlxGetUsdType: the USD type of a MaterialX type, or none for one USD has no type for
 struct FUSDMaterialXType
@@ -512,7 +600,7 @@ static bool MakeMaterialXValue(const FString& ValueString, const FString& Type, 
 
         for (const FString& Token : FMaterialXStrings::Split(ValueString, TEXT(",")))
         {
-            OutValue.Strings.Add(TrimSpaces(Token));
+            OutValue.Strings.Add(FMaterialXStrings::TrimSpaces(Token));
         }
 
         return true;
@@ -735,8 +823,8 @@ public:
         Path = InPath;
     }
 
-    // The prim built and the names of the shaders behind its outputs
-    bool Build();
+    // The graph's prim, its inputs, its nodes, and the connections between them
+    void Build();
 
 private:
     struct FInput
@@ -763,9 +851,9 @@ private:
     const FMaterialXElement* Container = nullptr;
     FString                  Path;
 
-    TArray<TPair<FString, FString>> InterfaceNames;
-    TArray<FInput>                  Inputs;
-    TArray<TPair<FString, TArray<FOutput>>> Outputs;
+    TMap<FString, FString>         InterfaceNames;
+    TArray<FInput>                 Inputs;
+    TMap<FString, TArray<FOutput>> Outputs;
 };
 
 class FUSDMaterialXReader
@@ -774,14 +862,13 @@ public:
     FUSDMaterialXReader(const FMaterialXDocument& InDocument, const FMaterialXDocument* InLibrary, FUSDLayer& InLayer, TArray<FString>& InWarnings)
         : Document(InDocument)
         , Library(InLibrary)
-        , Author(InLayer)
-        , Warnings(InWarnings)
+        , Author(InLayer, InWarnings)
     {
         if (Library)
         {
             for (FMaterialXTreeWalk Walk(&Library->GetRoot()); FMaterialXElement* Element = Walk.Get(); Walk.Next())
             {
-                if (!Element->GetSourceURI().IsEmpty() && !LibrarySources.Contains(Element->GetSourceURI()))
+                if (!Element->GetSourceURI().IsEmpty())
                 {
                     LibrarySources.Add(Element->GetSourceURI());
                 }
@@ -793,10 +880,7 @@ public:
 
     void Warn(const FString& Warning)
     {
-        if (!Warnings.Contains(Warning))
-        {
-            Warnings.Add(Warning);
-        }
+        Author.Warn(Warning);
     }
 
     // _GetNodeDef: the node's own definition in its document, or one matched there and then in the standard library
@@ -890,15 +974,12 @@ public:
     static TArray<const FMaterialXElement*> GetInheritanceStack(const FMaterialXElement& MostDerived)
     {
         TArray<const FMaterialXElement*> Stack;
+        TSet<const FMaterialXElement*>   Seen;
         const FMaterialXElement& Root = MostDerived.GetDocument().GetRoot();
-        for (const FMaterialXElement* Element = &MostDerived; Element && !Stack.Contains(Element);
+        for (const FMaterialXElement* Element = &MostDerived; Element && Element->GetClass() == MostDerived.GetClass() && !Seen.Contains(Element);
              Element = Root.GetChild(Element->GetAttribute(TEXT("inherit"))))
         {
-            if (Element->GetClass() != MostDerived.GetClass())
-            {
-                break;
-            }
-
+            Seen.Add(Element);
             Stack.Add(Element);
         }
 
@@ -1003,6 +1084,7 @@ public:
         const FString& Type = Typed.GetAttribute(TEXT("type"));
         if (Type.IsEmpty())
         {
+            Warn(FString::Printf(TEXT("'%s' has no type, so it's left out"), *Typed.GetNamePath()));
             return FString();
         }
 
@@ -1054,24 +1136,30 @@ public:
             return;
         }
 
-        TArray<FUSDValue> Values;
-        for (const FString& Element : FMaterialXStrings::Split(Curve, TEXT(",")))
+        const TArray<FString> Elements = FMaterialXStrings::Split(Curve, TEXT(","));
+        TArray<FUSDValue>     Values;
+        for (const FString& Element : Elements)
         {
             FUSDValue Converted;
-            if (!MakeMaterialXValue(TrimSpaces(Element), Value.GetAttribute(TEXT("type")), Converted))
+            if (!MakeMaterialXValue(FMaterialXStrings::TrimSpaces(Element), Value.GetAttribute(TEXT("type")), Converted))
             {
-                Warn(FString::Printf(TEXT("Failed to parse valuecurve '%s' on '%s';  ignoring"), *Curve, *Value.GetNamePath()));
-                return;
+                break;
             }
 
             Values.Add(::Move(Converted));
         }
 
+        if (Values.IsEmpty() || Values.Size() != Elements.Size())
+        {
+            Warn(FString::Printf(TEXT("Failed to parse valuecurve '%s' on '%s';  ignoring"), *Curve, *Value.GetNamePath()));
+            return;
+        }
+
         const TArray<FString> Bounds = FMaterialXStrings::Split(Range, TEXT(","));
         int32 First = 0;
         int32 Last = 0;
-        if (Bounds.Size() != 2 || !FMaterialXStrings::ParseLeadingInt(Bounds[0], First) || !FMaterialXStrings::ParseLeadingInt(Bounds[1], Last) || Last < First
-            || Values.Size() != Last - First + 1)
+        if (Bounds.Size() != 2 || !FMaterialXStrings::ParseLeadingInt(Bounds[0], First) || !FMaterialXStrings::ParseLeadingInt(Bounds[1], Last)
+            || Values.Size() != static_cast<int64>(Last) - First + 1)
         {
             Warn(FString::Printf(TEXT("valuerange '%s' doesn't fit valuecurve on '%s';  ignoring"), *Range, *Value.GetNamePath()));
             return;
@@ -1079,10 +1167,10 @@ public:
 
         FUSDValue Samples = MakeValue(EUSDValueType::TimeSamples);
         TArray<uint8> Times;
-        for (int32 Frame = First; Frame <= Last; ++Frame)
+        for (int32 Index = 0; Index < Values.Size(); ++Index)
         {
-            AppendBytes<double>(Times, static_cast<double>(Frame));
-            GetChildren(Samples).Add(::Move(Values[Frame - First]));
+            AppendBytes<double>(Times, static_cast<double>(First) + Index);
+            GetChildren(Samples).Add(::Move(Values[Index]));
         }
 
         Samples.Data.Append(Times.Data(), Times.Size());
@@ -1147,7 +1235,7 @@ public:
             FUSDValue Allowed = MakeValue(EUSDValueType::TokenVector);
             for (const FString& Token : FMaterialXStrings::Split(Enum, TEXT(",")))
             {
-                Allowed.Strings.Add(TrimSpaces(Token));
+                Allowed.Strings.Add(FMaterialXStrings::TrimSpaces(Token));
             }
 
             if (!Allowed.Strings.IsEmpty())
@@ -1233,11 +1321,6 @@ public:
         return false;
     }
 
-    FUSDLayerAuthor& GetAuthor()
-    {
-        return Author;
-    }
-
     // Whether the stage this layer makes has a defined prim at a path: a def spec here, or one an ancestor's internal reference brings in
     bool IsDefined(const FString& Path, int32 Depth = 0)
     {
@@ -1254,7 +1337,7 @@ public:
             }
         }
 
-        for (FString Ancestor = Path; !Ancestor.IsEmpty() && Ancestor != TEXT("/"); Ancestor = FUSDLayerAuthor::GetParentPath(Ancestor))
+        for (FString Ancestor = Path; !Ancestor.IsEmpty() && Ancestor != TEXT("/"); Ancestor = USD::GetParentPrimPath(Ancestor))
         {
             const FUSDValue* References = Author.FindField(Ancestor, TEXT("references"));
             const FUSDValue* Prepended = References && References->Children ? &(*References->Children)[static_cast<int32>(EUSDListOpPart::Prepended)] : nullptr;
@@ -1280,7 +1363,7 @@ public:
             return;
         }
 
-        const FString Parent = FUSDLayerAuthor::GetParentPath(Path);
+        const FString Parent = USD::GetParentPrimPath(Path);
         if (Parent != TEXT("/") && !IsDefined(Parent))
         {
             DefinePrim(Parent);
@@ -1319,33 +1402,44 @@ private:
         TArray<FVariant> Variants;
     };
 
-    struct FMaterialAssignVariants
+    // A collection with those it includes in the order it names them, and how far the passes over the collections have come with it
+    struct FCollection
     {
-        const FMaterialXElement* Assign;
-        TArray<TPair<FString, FString>> Selections;
+        const FMaterialXElement* Element = nullptr;
+        TArray<int32>            Included;
+        TArray<bool>             Targeted;
+        FString                  Path;
+        FString                  Includes;
+        int32                    LastPass = -1;
+        bool                     bAuthored = false;
+        bool                     bExcluded = false;
+        bool                     bComplete = false;
     };
 
     FNodeGraph* AddNodeGraph(const FMaterialXElement* Graph, bool bImplicit);
-    FNodeGraph* AddNodeGraphWithDef(const FMaterialXElement& Graph);
-    void BeginMaterial(const FMaterialXElement& Material);
+    void AddNodeGraphWithDef(const FMaterialXElement& Graph);
+    bool BeginMaterial(const FMaterialXElement& Material);
     bool AddShaderNode(const FMaterialXElement& Shader);
     void BindNodeGraph(const FMaterialXElement& Input, const FString& ShaderPath, const FNodeGraph& Graph);
     FString GetGraphOutput(const FNodeGraph& Graph, const FString& ReferencingPath, const FString& Name);
     void AddShaderOutputs(const FString& ShaderPath, const FMaterialXElement& Typed);
-    TArray<const FMaterialXElement*> GetShaderNodes(const FMaterialXElement& Material, const FString& Type) const;
+    TArray<const FMaterialXElement*> GetShaderNodes(const FMaterialXElement& Material, const FString& Type, int32 Depth,
+                                                    TMap<const FMaterialXElement*, TArray<const FMaterialXElement*>>& InOutDefinitions);
     void ReadMaterials();
-    bool ReadCollections();
-    FString AddCollection(const FMaterialXElement& Collection, TArray<const FMaterialXElement*>& Visited);
+    void ReadCollections();
+    void AddCollection(FCollection& Collection);
+    void AddExcludedGeom(const FCollection& Collection);
+    void AddIncludedGeom(const FCollection& Collection);
     FString AddGeomExpression(const FMaterialXElement& Element);
     void AddGeom(const FString& Relationship, const FString& Path);
     void ReadVariants();
-    void ReadLooks(bool bHasCollections);
-    void ReadLook(const FMaterialXElement& Look, const FString& RootPath, bool bHasCollections, const TArray<FMaterialAssignVariants>& Assignments);
-    TArray<TPair<FString, FString>> GetVariantAssigns(const FMaterialXElement& Element, TArray<FString>& Seen) const;
+    void ReadLooks();
+    void ReadLook(const FMaterialXElement& Look, const FString& RootPath);
 
-    FUSDLayerAuthor  Author;
-    TArray<FString>& Warnings;
-    TArray<FString>  LibrarySources;
+    static TArray<TPair<FString, FString>> GetVariantAssigns(const FMaterialXElement& Assign);
+
+    FUSDLayerAuthor Author;
+    TSet<FString>   LibrarySources;
 
     const FString MaterialXPath   = TEXT("/MaterialX");
     const FString CollectionsPath = TEXT("/MaterialX/Collections");
@@ -1354,22 +1448,27 @@ private:
     const FString NodeGraphsPath  = TEXT("/MaterialX/NodeGraphs");
     const FString ShadersPath     = TEXT("/MaterialX/Shaders");
 
-    TArray<TUniquePtr<FNodeGraph>>  NodeGraphs;
-    TArray<TPair<FString, FString>> Materials;
-    TArray<TPair<FString, FString>> Collections;
-    TArray<TPair<FString, FString>> GeomSets;
-    TArray<TPair<const FMaterialXElement*, FString>> CollectionMapping;
+    TArray<TUniquePtr<FNodeGraph>> NodeGraphs;
+    TMap<FString, FString>         Materials;
+    TMap<FString, FString>         Collections;
+    TMap<FString, FString>         GeomSets;
+    TMap<const FMaterialXElement*, FString> CollectionMapping;
     TArray<FVariantSet> VariantSets;
     TArray<FString>     VariantSetOrder;
-    int32 NextGeomIndex = 1;
-
-    const FMaterialXElement* CurrentMaterial = nullptr;
-    FString                  CurrentMaterialPath;
+    int32               NextGeomIndex = 1;
+    FString             CurrentMaterialPath;
 
     friend class FUSDMaterialXGraphBuilder;
 };
 
-bool FUSDMaterialXGraphBuilder::Build()
+// The context of a type its document defines with a shader semantic, or none
+static FString GetShaderContext(const FMaterialXElement& Typed, const FString& Type)
+{
+    const FMaterialXElement* TypeDef = Typed.GetDocument().GetRoot().GetChildOfClass(EMaterialXElementClass::TypeDef, Type);
+    return TypeDef && TypeDef->GetAttribute(TEXT("semantic")) == TEXT("shader") ? TypeDef->GetAttribute(TEXT("context")) : FString();
+}
+
+void FUSDMaterialXGraphBuilder::Build()
 {
     Author.DefinePrim(Path, TEXT("NodeGraph"));
     const bool bExplicit = Container->GetClass() == EMaterialXElementClass::NodeGraph;
@@ -1416,47 +1515,30 @@ bool FUSDMaterialXGraphBuilder::Build()
     {
         ConnectPorts(*Output, AddOutput(*Output, *Container, Path));
     }
-
-    return true;
 }
 
 FString FUSDMaterialXGraphBuilder::AddInputCommon(const FMaterialXElement& Value, const FString& PrimPath, bool bInterface)
 {
     const FString Attribute = Reader.MakeInput(PrimPath, Value);
+    if (Attribute.IsEmpty())
+    {
+        return Attribute;
+    }
+
     Reader.CopyValue(Attribute, Value);
     Reader.SetUIAttributes(Attribute, Value);
     if (bInterface)
     {
-        bool bFound = false;
-        for (TPair<FString, FString>& Entry : InterfaceNames)
-        {
-            if (Entry.First == Value.GetName())
-            {
-                Entry.Second = Attribute;
-                bFound = true;
-            }
-        }
-
-        if (!bFound)
-        {
-            InterfaceNames.Emplace(Value.GetName(), Attribute);
-        }
+        InterfaceNames.Add(Value.GetName(), Attribute);
     }
     else if (!Value.GetAttribute(TEXT("interfacename")).IsEmpty())
     {
         const FString& Name = Value.GetAttribute(TEXT("interfacename"));
-        bool bConnected = false;
-        for (const TPair<FString, FString>& Entry : InterfaceNames)
+        if (const FString* Interface = InterfaceNames.Find(Name))
         {
-            if (Entry.First == Name && !Entry.Second.IsEmpty() && !Attribute.IsEmpty())
-            {
-                ConnectPorts(Entry.Second, Attribute);
-                bConnected = true;
-                break;
-            }
+            ConnectPorts(*Interface, Attribute);
         }
-
-        if (!bConnected)
+        else
         {
             Reader.Warn(FString::Printf(TEXT("No interface name '%s' for node '%s'"), *Name, *Value.GetName()));
         }
@@ -1469,19 +1551,10 @@ FString FUSDMaterialXGraphBuilder::AddOutput(const FMaterialXElement& Typed, con
 {
     // A shader type's outputs, and a typedef's with a shader semantic, are tokens
     const FString& Type = Typed.GetAttribute(TEXT("type"));
-    FString Context;
-    if (const FMaterialXElement* TypeDef = Typed.GetDocument().GetRoot().GetChildOfClass(EMaterialXElementClass::TypeDef, Type))
-    {
-        if (TypeDef->GetAttribute(TEXT("semantic")) == TEXT("shader"))
-        {
-            Context = TypeDef->GetAttribute(TEXT("context"));
-        }
-    }
-
+    const FString Context = GetShaderContext(Typed, Type);
     FString USDType;
     FString RenderType;
-    if (Context == TEXT("surface") || Context == TEXT("displacement") || Context == TEXT("volume") || Context == TEXT("light") || Type == TEXT("surfaceshader")
-        || Type == TEXT("displacementshader") || Type == TEXT("volumeshader") || Type == TEXT("lightshader") || !Context.IsEmpty())
+    if (!Context.IsEmpty() || Type == TEXT("surfaceshader") || Type == TEXT("displacementshader") || Type == TEXT("volumeshader") || Type == TEXT("lightshader"))
     {
         USDType = TEXT("token");
     }
@@ -1496,23 +1569,12 @@ FString FUSDMaterialXGraphBuilder::AddOutput(const FMaterialXElement& Typed, con
     }
 
     const FString Attribute = Author.CreateAttribute(PrimPath, TEXT("outputs:") + MakeName(Typed.GetName()), USDType);
-    bool bFound = false;
-    for (TPair<FString, TArray<FOutput>>& Entry : Outputs)
+    if (Attribute.IsEmpty())
     {
-        if (Entry.First == Owner.GetName())
-        {
-            Entry.Second.Add({ MakeName(Typed.GetName()), Attribute });
-            bFound = true;
-        }
+        return Attribute;
     }
 
-    if (!bFound)
-    {
-        TArray<FOutput> Added;
-        Added.Add({ MakeName(Typed.GetName()), Attribute });
-        Outputs.Emplace(Owner.GetName(), ::Move(Added));
-    }
-
+    Outputs.FindOrAdd(Owner.GetName()).Add({ MakeName(Typed.GetName()), Attribute });
     if (!RenderType.IsEmpty())
     {
         Author.SetField(Attribute, TEXT("renderType"), MakeText(EUSDValueType::Token, RenderType));
@@ -1530,7 +1592,12 @@ void FUSDMaterialXGraphBuilder::AddNode(const FMaterialXElement& Node, const FSt
         return;
     }
 
-    const FString ShaderPath = FUSDLayerAuthor::AppendChild(ParentPath, MakeName(Node.GetName()));
+    const FString ShaderPath = Author.AppendChild(ParentPath, MakeName(Node.GetName()));
+    if (ShaderPath.IsEmpty())
+    {
+        return;
+    }
+
     Author.DefinePrim(ShaderPath, TEXT("Shader"));
     if (Definition)
     {
@@ -1574,33 +1641,28 @@ void FUSDMaterialXGraphBuilder::ConnectPorts(const FMaterialXElement& Downstream
         return;
     }
 
-    for (const TPair<FString, TArray<FOutput>>& Entry : Outputs)
+    const TArray<FOutput>* NodeOutputs = Outputs.Find(NodeName);
+    if (!NodeOutputs)
     {
-        if (Entry.First != NodeName)
-        {
-            continue;
-        }
-
-        if (Entry.Second.Size() > 1)
-        {
-            const FString& OutputName = Downstream.GetAttribute(TEXT("output"));
-            for (const FOutput& Output : Entry.Second)
-            {
-                if (!OutputName.IsEmpty() && Output.Name == OutputName)
-                {
-                    ConnectPorts(Output.Attribute, DownstreamAttribute);
-                    return;
-                }
-            }
-
-            return;
-        }
-
-        ConnectPorts(Entry.Second[0].Attribute, DownstreamAttribute);
+        Reader.Warn(FString::Printf(TEXT("Output for <%s> missing"), *DownstreamAttribute));
         return;
     }
 
-    Reader.Warn(FString::Printf(TEXT("Output for <%s> missing"), *DownstreamAttribute));
+    if (NodeOutputs->Size() == 1)
+    {
+        ConnectPorts((*NodeOutputs)[0].Attribute, DownstreamAttribute);
+        return;
+    }
+
+    const FString& OutputName = Downstream.GetAttribute(TEXT("output"));
+    for (const FOutput& Output : *NodeOutputs)
+    {
+        if (!OutputName.IsEmpty() && Output.Name == OutputName)
+        {
+            ConnectPorts(Output.Attribute, DownstreamAttribute);
+            return;
+        }
+    }
 }
 
 // A connection; one from a node graph to a shader elsewhere goes through a reference to the graph beside the shader
@@ -1613,12 +1675,17 @@ void FUSDMaterialXGraphBuilder::ConnectPorts(const FString& UpstreamAttribute, c
     const FString DownstreamPrim = DownstreamAttribute.SubString(0, DownstreamDot);
     const FUSDValue* UpstreamType = Author.FindField(UpstreamPrim, TEXT("typeName"));
     const bool bUpstreamGraph = UpstreamType && !UpstreamType->Strings.IsEmpty() && UpstreamType->Strings[0] == TEXT("NodeGraph");
-    if (FUSDLayerAuthor::GetParentPath(DownstreamPrim) != UpstreamPrim && bUpstreamGraph)
+    if (USD::GetParentPrimPath(DownstreamPrim) != UpstreamPrim && bUpstreamGraph)
     {
         const FUSDValue* DownstreamType = Author.FindField(DownstreamPrim, TEXT("typeName"));
         const bool bShader = DownstreamType && !DownstreamType->Strings.IsEmpty() && DownstreamType->Strings[0] == TEXT("Shader");
-        const FString Base = bShader ? FUSDLayerAuthor::GetParentPath(DownstreamPrim) : DownstreamPrim;
-        const FString Referenced = Reader.AddReference(UpstreamPrim, FUSDLayerAuthor::AppendChild(Base, FUSDLayerAuthor::GetNameOf(UpstreamPrim)));
+        const FString Base = bShader ? USD::GetParentPrimPath(DownstreamPrim) : DownstreamPrim;
+        const FString Referenced = Reader.AddReference(UpstreamPrim, Author.AppendChild(Base, FUSDLayerAuthor::GetNameOf(UpstreamPrim)));
+        if (Referenced.IsEmpty())
+        {
+            return;
+        }
+
         Source = Referenced + UpstreamAttribute.SubString(UpstreamDot, UpstreamAttribute.Length() - UpstreamDot);
     }
 
@@ -1638,68 +1705,63 @@ FUSDMaterialXReader::FNodeGraph* FUSDMaterialXReader::AddNodeGraph(const FMateri
     TUniquePtr<FNodeGraph> Added = MakeUniquePtr<FNodeGraph>();
     Added->Source    = Graph;
     Added->bImplicit = bImplicit;
-    FUSDMaterialXGraphBuilder Builder(*this, Author);
-    Builder.SetContainer(bImplicit ? &Document.GetRoot() : Graph);
-    Builder.SetTarget(bImplicit ? NodeGraphsPath : FUSDLayerAuthor::AppendChild(NodeGraphsPath, MakeName(Graph->GetName())));
-    Builder.Build();
-    Added->OwnerPath = bImplicit ? NodeGraphsPath : FUSDLayerAuthor::AppendChild(NodeGraphsPath, MakeName(Graph->GetName()));
-
-    NodeGraphs.Add(::Move(Added));
-    return NodeGraphs.Last().Get();
-}
-
-FUSDMaterialXReader::FNodeGraph* FUSDMaterialXReader::AddNodeGraphWithDef(const FMaterialXElement& Graph)
-{
-    for (const TUniquePtr<FNodeGraph>& Existing : NodeGraphs)
+    Added->OwnerPath = bImplicit ? NodeGraphsPath : Author.AppendChild(NodeGraphsPath, MakeName(Graph->GetName()));
+    if (!Added->OwnerPath.IsEmpty())
     {
-        if (Existing->Source == &Graph && !Existing->bImplicit)
-        {
-            return Existing.Get();
-        }
+        FUSDMaterialXGraphBuilder Builder(*this, Author);
+        Builder.SetContainer(bImplicit ? &Document.GetRoot() : Graph);
+        Builder.SetTarget(Added->OwnerPath);
+        Builder.Build();
     }
 
+    NodeGraphs.Add(::Move(Added));
+    return NodeGraphs.Last()->OwnerPath.IsEmpty() ? nullptr : NodeGraphs.Last().Get();
+}
+
+void FUSDMaterialXReader::AddNodeGraphWithDef(const FMaterialXElement& Graph)
+{
     const FMaterialXElement* NodeDef = Graph.GetNodeDef();
     if (!NodeDef)
     {
-        return nullptr;
+        return;
     }
 
     TUniquePtr<FNodeGraph> Added = MakeUniquePtr<FNodeGraph>();
-    Added->Source = &Graph;
-    FUSDMaterialXGraphBuilder Builder(*this, Author);
-    Builder.SetNodeDefInterface(NodeDef);
-    Builder.SetContainer(&Graph);
-    Added->OwnerPath = FUSDLayerAuthor::AppendChild(NodeGraphsPath, MakeName(NodeDef->GetName()));
-    Builder.SetTarget(Added->OwnerPath);
-    Builder.Build();
+    Added->Source    = &Graph;
+    Added->OwnerPath = Author.AppendChild(NodeGraphsPath, MakeName(NodeDef->GetName()));
+    if (!Added->OwnerPath.IsEmpty())
+    {
+        FUSDMaterialXGraphBuilder Builder(*this, Author);
+        Builder.SetNodeDefInterface(NodeDef);
+        Builder.SetContainer(&Graph);
+        Builder.SetTarget(Added->OwnerPath);
+        Builder.Build();
+    }
+
     NodeGraphs.Add(::Move(Added));
-    return NodeGraphs.Last().Get();
 }
 
-void FUSDMaterialXReader::BeginMaterial(const FMaterialXElement& Material)
+bool FUSDMaterialXReader::BeginMaterial(const FMaterialXElement& Material)
 {
-    CurrentMaterialPath = FUSDLayerAuthor::AppendChild(MaterialsPath, MakeName(Material.GetName()));
+    CurrentMaterialPath = Author.AppendChild(MaterialsPath, MakeName(Material.GetName()));
+    if (CurrentMaterialPath.IsEmpty())
+    {
+        return false;
+    }
+
     Author.DefinePrim(CurrentMaterialPath, TEXT("Material"));
     Author.AddListItem(CurrentMaterialPath, TEXT("apiSchemas"), EUSDValueType::TokenListOp, MakeText(EUSDValueType::Token, TEXT("MaterialXConfigAPI")));
     const FString Version = Author.CreateAttribute(CurrentMaterialPath, TEXT("config:mtlx:version"), TEXT("string"));
     Author.SetField(Version, TEXT("default"), MakeText(EUSDValueType::String, Material.GetDocument().GetRoot().GetAttribute(TEXT("version"))));
     SetCoreUIAttributes(CurrentMaterialPath, Material);
-    CurrentMaterial = &Material;
+    return true;
 }
 
 // _Context::_AddShaderOutput: the output a shader's type makes on its implementation prim, if any
 void FUSDMaterialXReader::AddShaderOutputs(const FString& ShaderPath, const FMaterialXElement& Typed)
 {
     const FString& Type = Typed.GetAttribute(TEXT("type"));
-    FString Context;
-    if (const FMaterialXElement* TypeDef = Typed.GetDocument().GetRoot().GetChildOfClass(EMaterialXElementClass::TypeDef, Type))
-    {
-        if (TypeDef->GetAttribute(TEXT("semantic")) == TEXT("shader"))
-        {
-            Context = TypeDef->GetAttribute(TEXT("context"));
-        }
-    }
-
+    const FString Context = GetShaderContext(Typed, Type);
     FString Name;
     if (Context == TEXT("surface") || Type == TEXT("surfaceshader"))
     {
@@ -1742,7 +1804,12 @@ bool FUSDMaterialXReader::AddShaderNode(const FMaterialXElement& Shader)
     }
 
     const FString Name = MakeName(Shader.GetName());
-    const FString ImplementationPath = FUSDLayerAuthor::AppendChild(ShadersPath, Name);
+    const FString ImplementationPath = Author.AppendChild(ShadersPath, Name);
+    if (ImplementationPath.IsEmpty())
+    {
+        return false;
+    }
+
     if (!Author.Find(ImplementationPath))
     {
         Author.DefinePrim(ImplementationPath, TEXT("Shader"));
@@ -1758,7 +1825,7 @@ bool FUSDMaterialXReader::AddShaderNode(const FMaterialXElement& Shader)
         }
     }
 
-    const FString ShaderPath = FUSDLayerAuthor::AppendChild(CurrentMaterialPath, Name);
+    const FString ShaderPath = Author.AppendChild(CurrentMaterialPath, Name);
     Author.DefinePrim(ShaderPath, TEXT("Shader"));
     Author.AddInternalReference(ShaderPath, ImplementationPath);
     FString URI;
@@ -1772,18 +1839,18 @@ bool FUSDMaterialXReader::AddShaderNode(const FMaterialXElement& Shader)
     {
         for (const FMaterialXElement* Input : Level->GetInputs())
         {
-            const FString ShaderInput   = MakeInput(ShaderPath, *Input);
-            const FString MaterialInput = MakeInput(CurrentMaterialPath, *Input);
-            if (!ShaderInput.IsEmpty() && !MaterialInput.IsEmpty())
-            {
-                Author.Connect(ShaderInput, MaterialInput);
-            }
+            Author.Connect(MakeInput(ShaderPath, *Input), MakeInput(CurrentMaterialPath, *Input));
         }
     }
 
     for (const FMaterialXElement* Input : Shader.GetInputs())
     {
         const FString MaterialInput = MakeInput(CurrentMaterialPath, *Input);
+        if (MaterialInput.IsEmpty())
+        {
+            continue;
+        }
+
         SetCoreUIAttributes(MaterialInput, *Input);
         CopyValue(MaterialInput, *Input);
         if (!Input->GetAttribute(TEXT("output")).IsEmpty())
@@ -1852,7 +1919,7 @@ bool FUSDMaterialXReader::AddShaderNode(const FMaterialXElement& Shader)
 // _BindNodeGraph: the graph referenced beside the shader and the shader's input connected to its output, or to a node in it by name
 void FUSDMaterialXReader::BindNodeGraph(const FMaterialXElement& Input, const FString& ShaderPath, const FNodeGraph& Graph)
 {
-    const FString ReferencingPath = AddReference(Graph.OwnerPath, FUSDLayerAuthor::AppendChild(CurrentMaterialPath, FUSDLayerAuthor::GetNameOf(Graph.OwnerPath)));
+    const FString ReferencingPath = AddReference(Graph.OwnerPath, Author.AppendChild(CurrentMaterialPath, FUSDLayerAuthor::GetNameOf(Graph.OwnerPath)));
     if (ReferencingPath.IsEmpty())
     {
         return;
@@ -1862,14 +1929,15 @@ void FUSDMaterialXReader::BindNodeGraph(const FMaterialXElement& Input, const FS
     FString Source = GetGraphOutput(Graph, ReferencingPath, OutputName);
     if (Source.IsEmpty() && !Input.GetAttribute(TEXT("nodename")).IsEmpty())
     {
-        const FString NodePath = FUSDLayerAuthor::AppendChild(Graph.OwnerPath, Input.GetAttribute(TEXT("nodename")));
+        const FString NodePath = Graph.OwnerPath + TEXT("/") + Input.GetAttribute(TEXT("nodename"));
+        const FString ReferencedPath = ReferencingPath + TEXT("/") + Input.GetAttribute(TEXT("nodename"));
         const FString OutputToken = OutputName.IsEmpty() ? FString(TEXT("out")) : OutputName;
         const FUSDValue* Type = Author.FindField(NodePath, TEXT("typeName"));
         if (Type && !Type->Strings.IsEmpty() && Type->Strings[0] == TEXT("Shader"))
         {
             if (Author.Find(NodePath + TEXT(".outputs:") + OutputToken))
             {
-                Source = FUSDLayerAuthor::AppendChild(ReferencingPath, Input.GetAttribute(TEXT("nodename"))) + TEXT(".outputs:") + OutputToken;
+                Source = ReferencedPath + TEXT(".outputs:") + OutputToken;
             }
             else
             {
@@ -1878,7 +1946,7 @@ void FUSDMaterialXReader::BindNodeGraph(const FMaterialXElement& Input, const FS
         }
         else
         {
-            Warn(FString::Printf(TEXT("Shader not found at <%s> for input \"%s\""), *FUSDLayerAuthor::AppendChild(ReferencingPath, Input.GetAttribute(TEXT("nodename"))), *Input.GetName()));
+            Warn(FString::Printf(TEXT("Shader not found at <%s> for input \"%s\""), *ReferencedPath, *Input.GetName()));
         }
     }
 
@@ -1902,8 +1970,10 @@ FString FUSDMaterialXReader::GetGraphOutput(const FNodeGraph& Graph, const FStri
 }
 
 // mx::getShaderNodes: the shader nodes of a type a material's inputs connect to, every node a node graph's outputs lead to, and for a
-// material without inputs, the shaders of the material nodes in its definition's implementation graph
-TArray<const FMaterialXElement*> FUSDMaterialXReader::GetShaderNodes(const FMaterialXElement& Material, const FString& Type) const
+// material without inputs, the shaders of the material nodes in its definition's implementation graph. Each definition's are found once, and
+// it has none while they're being found, so one whose graph has a node of its own ends
+TArray<const FMaterialXElement*> FUSDMaterialXReader::GetShaderNodes(const FMaterialXElement& Material, const FString& Type, int32 Depth,
+                                                                     TMap<const FMaterialXElement*, TArray<const FMaterialXElement*>>& InOutDefinitions)
 {
     TArray<const FMaterialXElement*> Shaders;
     const TArray<FMaterialXElement*> Inputs = Material.GetActiveInputs();
@@ -1965,6 +2035,18 @@ TArray<const FMaterialXElement*> FUSDMaterialXReader::GetShaderNodes(const FMate
         return Shaders;
     }
 
+    if (const TArray<const FMaterialXElement*>* Found = InOutDefinitions.Find(NodeDef))
+    {
+        return *Found;
+    }
+
+    if (Depth > MaxMaterialDepth)
+    {
+        Warn(FString::Printf(TEXT("'%s' is made of material nodes nested deeper than %d, whose shaders are left out"), *NodeDef->GetName(), MaxMaterialDepth));
+        return Shaders;
+    }
+
+    InOutDefinitions.Add(NodeDef);
     TArray<FMaterialXElement*> Implementations = NodeDef->GetDocument().GetMatchingImplementations(NodeDef->GetQualifiedName(NodeDef->GetName()));
     Implementations.Append(NodeDef->GetDocument().GetMatchingImplementations(NodeDef->GetName()));
     const FMaterialXElement* Graph = Implementations.IsEmpty() ? nullptr : Implementations[0];
@@ -1983,7 +2065,7 @@ TArray<const FMaterialXElement*> FUSDMaterialXReader::GetShaderNodes(const FMate
 
         // The graph walked up from the output, its material nodes' shaders gathered
         TArray<const FMaterialXElement*> Stack;
-        TArray<const FMaterialXElement*> Visited;
+        TSet<const FMaterialXElement*>   Visited;
         if (const FMaterialXElement* First = GraphOutput->GetConnectedNode())
         {
             Stack.Add(First);
@@ -2001,7 +2083,7 @@ TArray<const FMaterialXElement*> FUSDMaterialXReader::GetShaderNodes(const FMate
             Visited.Add(Node);
             if (Node->GetType() == TEXT("material"))
             {
-                for (const FMaterialXElement* Nested : GetShaderNodes(*Node, Type))
+                for (const FMaterialXElement* Nested : GetShaderNodes(*Node, Type, Depth + 1, InOutDefinitions))
                 {
                     if (!Shaders.Contains(Nested))
                     {
@@ -2021,6 +2103,7 @@ TArray<const FMaterialXElement*> FUSDMaterialXReader::GetShaderNodes(const FMate
         }
     }
 
+    InOutDefinitions.Add(NodeDef, Shaders);
     return Shaders;
 }
 
@@ -2037,10 +2120,15 @@ void FUSDMaterialXReader::ReadMaterials()
 
     for (const FMaterialXElement* Material : MaterialNodes)
     {
-        BeginMaterial(*Material);
+        if (!BeginMaterial(*Material))
+        {
+            continue;
+        }
+
         for (const CHAR_T* Type : { TEXT("surfaceshader"), TEXT("volumeshader"), TEXT("displacementshader"), TEXT("lightshader") })
         {
-            for (const FMaterialXElement* Shader : GetShaderNodes(*Material, Type))
+            TMap<const FMaterialXElement*, TArray<const FMaterialXElement*>> Definitions;
+            for (const FMaterialXElement* Shader : GetShaderNodes(*Material, Type, 0, Definitions))
             {
                 if (!AddShaderNode(*Shader))
                 {
@@ -2056,34 +2144,27 @@ void FUSDMaterialXReader::ReadMaterials()
             }
         }
 
-        Materials.Emplace(Material->GetName(), CurrentMaterialPath);
-        CurrentMaterial = nullptr;
+        Materials.Add(Material->GetName(), CurrentMaterialPath);
     }
 
     // A material inheriting another specializes it
     for (const FMaterialXElement* Material : MaterialNodes)
     {
-        const FString& Inherit = Material->GetAttribute(TEXT("inherit"));
-        if (Inherit.IsEmpty())
+        const FString& Inherit      = Material->GetAttribute(TEXT("inherit"));
+        const FString* MaterialPath = Materials.Find(Material->GetName());
+        if (Inherit.IsEmpty() || !MaterialPath)
         {
             continue;
         }
 
-        FString MaterialPath;
-        FString InheritedPath;
-        for (const TPair<FString, FString>& Entry : Materials)
-        {
-            MaterialPath  = Entry.First == Material->GetName() ? Entry.Second : MaterialPath;
-            InheritedPath = Entry.First == Inherit ? Entry.Second : InheritedPath;
-        }
-
-        if (InheritedPath.IsEmpty())
+        const FString* InheritedPath = Materials.Find(Inherit);
+        if (!InheritedPath)
         {
             Warn(FString::Printf(TEXT("Material '%s' attempted to inherit from unknown material '%s'"), *Material->GetName(), *Inherit));
             continue;
         }
 
-        Author.AddListItem(MaterialPath, TEXT("specializes"), EUSDValueType::PathListOp, MakeText(EUSDValueType::Path, InheritedPath));
+        Author.AddListItem(*MaterialPath, TEXT("specializes"), EUSDValueType::PathListOp, MakeText(EUSDValueType::Path, *InheritedPath));
     }
 }
 
@@ -2115,53 +2196,50 @@ void FUSDMaterialXReader::AddGeom(const FString& Relationship, const FString& Pa
     Author.AddTarget(Relationship, Path == TEXT("/") ? CollectionsPath : Path[0] == '/' ? CollectionsPath + Path : CollectionsPath + TEXT("/") + Path);
 }
 
-FString FUSDMaterialXReader::AddCollection(const FMaterialXElement& Collection, TArray<const FMaterialXElement*>& Visited)
+// _Context::AddCollection's prim and relationship, authored where a pass first comes to the collection
+void FUSDMaterialXReader::AddCollection(FCollection& Collection)
 {
-    if (Visited.Contains(&Collection))
-    {
-        Warn(FString::Printf(TEXT("Found a collection cycle at '%s'"), *Collection.GetName()));
-        return FString();
-    }
-
-    Visited.Add(&Collection);
+    Collection.bAuthored = true;
     Author.DefinePrim(CollectionsPath);
-    const FString Name = MakeName(Collection.GetName());
-    Author.AddListItem(CollectionsPath, TEXT("apiSchemas"), EUSDValueType::TokenListOp, MakeText(EUSDValueType::Token, TEXT("CollectionAPI:") + Name));
-    const FString CollectionPath = CollectionsPath + TEXT(".collection:") + Name;
-    Collections.Emplace(Collection.GetName(), CollectionPath);
-
-    const FString Includes = Author.CreateRelationship(CollectionsPath, TEXT("collection:") + Name + TEXT(":includes"), true);
-    SetCoreUIAttributes(Includes, Collection);
-    const FString& IncludeCollection = Collection.GetAttribute(TEXT("includecollection"));
-    for (const FString& Part : FMaterialXStrings::Split(IncludeCollection, TEXT(",")))
+    const FString Name = MakeName(Collection.Element->GetName());
+    Collection.Includes = Author.AddCollection(CollectionsPath, Name);
+    if (Collection.Includes.IsEmpty())
     {
-        const FString ChildName = TrimSpaces(Part);
-        if (const FMaterialXElement* Child = Document.GetRoot().GetChildOfClass(EMaterialXElementClass::Collection, ChildName))
-        {
-            const FString ChildPath = AddCollection(*Child, Visited);
-            if (!ChildPath.IsEmpty())
-            {
-                Author.AddTarget(Includes, ChildPath);
-            }
-        }
+        return;
     }
 
-    const FString& Prefix = Collection.GetActiveGeomPrefix();
-    for (const FString& Part : FMaterialXStrings::Split(Collection.GetAttribute(TEXT("includegeom")), TEXT(",")))
+    Collection.Path = CollectionsPath + TEXT(".collection:") + Name;
+    Collections.Add(Collection.Element->GetName(), Collection.Path);
+    SetCoreUIAttributes(Collection.Includes, *Collection.Element);
+}
+
+void FUSDMaterialXReader::AddExcludedGeom(const FCollection& Collection)
+{
+    if (Collection.Path.IsEmpty() || !Collection.Element->HasAttribute(TEXT("excludegeom")))
     {
-        AddGeom(Includes, Prefix + TrimSpaces(Part));
+        return;
     }
 
-    if (Collection.HasAttribute(TEXT("excludegeom")))
+    const FString  Excludes = Author.CreateRelationship(CollectionsPath, TEXT("collection:") + MakeName(Collection.Element->GetName()) + TEXT(":excludes"), true);
+    const FString& Prefix   = Collection.Element->GetActiveGeomPrefix();
+    for (const FString& Part : FMaterialXStrings::Split(Collection.Element->GetAttribute(TEXT("excludegeom")), TEXT(",")))
     {
-        const FString Excludes = Author.CreateRelationship(CollectionsPath, TEXT("collection:") + Name + TEXT(":excludes"), true);
-        for (const FString& Part : FMaterialXStrings::Split(Collection.GetAttribute(TEXT("excludegeom")), TEXT(",")))
-        {
-            AddGeom(Excludes, Prefix + TrimSpaces(Part));
-        }
+        AddGeom(Excludes, Prefix + FMaterialXStrings::TrimSpaces(Part));
+    }
+}
+
+void FUSDMaterialXReader::AddIncludedGeom(const FCollection& Collection)
+{
+    if (Collection.Path.IsEmpty())
+    {
+        return;
     }
 
-    return CollectionPath;
+    const FString& Prefix = Collection.Element->GetActiveGeomPrefix();
+    for (const FString& Part : FMaterialXStrings::Split(Collection.Element->GetAttribute(TEXT("includegeom")), TEXT(",")))
+    {
+        AddGeom(Collection.Includes, Prefix + FMaterialXStrings::TrimSpaces(Part));
+    }
 }
 
 // _AddGeomExpr: a material assignment's geometry as a collection of its own, one per distinct set of paths
@@ -2173,29 +2251,24 @@ FString FUSDMaterialXReader::AddGeomExpression(const FMaterialXElement& Element)
         return FString();
     }
 
+    TSet<FString>   Seen;
     TArray<FString> Paths;
     for (const FString& Part : FMaterialXStrings::Split(Geom, TEXT(",")))
     {
-        const FString Trimmed = TrimSpaces(Part);
-        if (!Paths.Contains(Trimmed))
+        const FString Trimmed = FMaterialXStrings::TrimSpaces(Part);
+        bool bSeen = false;
+        Seen.Add(Trimmed, &bSeen);
+        if (!bSeen)
         {
             Paths.Add(Trimmed);
         }
     }
 
     Paths.Sort();
-    FString Key;
-    for (const FString& Path : Paths)
+    const FString Key = FMaterialXStrings::Join(Paths, TEXT(","));
+    if (const FString* Existing = GeomSets.Find(Key))
     {
-        Key += (Key.IsEmpty() ? FString() : FString(TEXT(","))) + Path;
-    }
-
-    for (const TPair<FString, FString>& Entry : GeomSets)
-    {
-        if (Entry.First == Key)
-        {
-            return Entry.Second;
-        }
+        return *Existing;
     }
 
     Author.DefinePrim(CollectionsPath);
@@ -2205,10 +2278,9 @@ FString FUSDMaterialXReader::AddGeomExpression(const FMaterialXElement& Element)
     }
 
     const FString Name = FString::Printf(TEXT("geom_%d"), NextGeomIndex);
-    Author.AddListItem(CollectionsPath, TEXT("apiSchemas"), EUSDValueType::TokenListOp, MakeText(EUSDValueType::Token, TEXT("CollectionAPI:") + Name));
     const FString CollectionPath = CollectionsPath + TEXT(".collection:") + Name;
-    GeomSets.Emplace(Key, CollectionPath);
-    const FString Includes = Author.CreateRelationship(CollectionsPath, TEXT("collection:") + Name + TEXT(":includes"), true);
+    GeomSets.Add(Key, CollectionPath);
+    const FString Includes = Author.AddCollection(CollectionsPath, Name);
     const FString& Prefix = Element.GetActiveGeomPrefix();
     for (const FString& Path : Paths)
     {
@@ -2218,44 +2290,121 @@ FString FUSDMaterialXReader::AddGeomExpression(const FMaterialXElement& Element)
     return CollectionPath;
 }
 
-bool FUSDMaterialXReader::ReadCollections()
+// Each collection after those it includes, in a pass from each of them in turn as usdMtlx adds them: a collection a pass came through already
+// is warned of as a cycle and not included again, though a pass from another collection may still include it
+void FUSDMaterialXReader::ReadCollections()
 {
-    bool bHasAny = false;
-    for (const FMaterialXElement* Collection : Document.GetRoot().GetChildrenOfClass(EMaterialXElementClass::Collection))
+    struct FStep
     {
-        TArray<const FMaterialXElement*> Visited;
-        AddCollection(*Collection, Visited);
-        bHasAny = true;
+        int32 Collection;
+        int32 NumRepeatsBefore;
+        int32 Next = 0;
+    };
+
+    TArray<FCollection>  All;
+    TMap<FString, int32> Indices;
+    for (const FMaterialXElement* Element : Document.GetRoot().GetChildrenOfClass(EMaterialXElementClass::Collection))
+    {
+        Indices.Add(Element->GetName(), All.Size());
+        All.Emplace().Element = Element;
+    }
+
+    for (FCollection& Collection : All)
+    {
+        for (const FString& Part : FMaterialXStrings::Split(Collection.Element->GetAttribute(TEXT("includecollection")), TEXT(",")))
+        {
+            if (const int32* Included = Indices.Find(FMaterialXStrings::TrimSpaces(Part)))
+            {
+                Collection.Included.Add(*Included);
+                Collection.Targeted.Add(false);
+            }
+        }
+    }
+
+    TArray<FStep> Stack;
+    int32 NumRepeats = 0;
+    for (int32 Pass = 0; Pass < All.Size(); ++Pass)
+    {
+        // One a pass came through without meeting any collection twice has everything a pass of its own would give it
+        if (All[Pass].bComplete)
+        {
+            continue;
+        }
+
+        Stack.Add({ Pass, NumRepeats });
+        while (!Stack.IsEmpty())
+        {
+            FStep&       Step       = Stack.Last();
+            FCollection& Collection = All[Step.Collection];
+            Collection.LastPass = Pass;
+            if (!Collection.bAuthored)
+            {
+                AddCollection(Collection);
+            }
+
+            if (Step.Next < Collection.Included.Size())
+            {
+                const int32 Included = Collection.Included[Step.Next];
+                if (All[Included].LastPass != Pass)
+                {
+                    Stack.Add({ Included, NumRepeats });
+                    continue;
+                }
+
+                Warn(FString::Printf(TEXT("Found a collection cycle at '%s'"), *All[Included].Element->GetName()));
+                ++NumRepeats;
+                ++Step.Next;
+                continue;
+            }
+
+            if (!Collection.bExcluded)
+            {
+                Collection.bExcluded = true;
+                AddExcludedGeom(Collection);
+            }
+
+            Collection.bComplete = Step.NumRepeatsBefore == NumRepeats;
+            Stack.Pop();
+            if (!Stack.IsEmpty())
+            {
+                FStep&       ParentStep = Stack.Last();
+                FCollection& Parent     = All[ParentStep.Collection];
+                if (!Parent.Targeted[ParentStep.Next])
+                {
+                    Parent.Targeted[ParentStep.Next] = true;
+                    Author.AddTarget(Parent.Includes, Collection.Path);
+                }
+
+                ++ParentStep.Next;
+            }
+        }
+    }
+
+    // Each pass adds a collection's geometry again after the collections it includes, so it's after all of them
+    for (const FCollection& Collection : All)
+    {
+        AddIncludedGeom(Collection);
     }
 
     for (const FMaterialXElement* Look : Document.GetRoot().GetChildrenOfClass(EMaterialXElementClass::Look))
     {
         for (const FMaterialXElement* Assign : Look->GetChildrenOfClass(EMaterialXElementClass::MaterialAssign))
         {
-            FString Collection;
             const FString& CollectionName = Assign->GetAttribute(TEXT("collection"));
-            if (!CollectionName.IsEmpty())
+            if (CollectionName.IsEmpty())
             {
-                for (const TPair<FString, FString>& Entry : Collections)
-                {
-                    Collection = Entry.First == CollectionName ? Entry.Second : Collection;
-                }
-
-                if (Collection.IsEmpty())
-                {
-                    Warn(FString::Printf(TEXT("Unknown collection '%s' in %s"), *CollectionName, *Assign->GetNamePath()));
-                }
+                CollectionMapping.Add(Assign, AddGeomExpression(*Assign));
+            }
+            else if (const FString* Collection = Collections.Find(CollectionName))
+            {
+                CollectionMapping.Add(Assign, *Collection);
             }
             else
             {
-                Collection = AddGeomExpression(*Assign);
+                Warn(FString::Printf(TEXT("Unknown collection '%s' in %s"), *CollectionName, *Assign->GetNamePath()));
             }
-
-            CollectionMapping.Emplace(Assign, Collection);
         }
     }
-
-    return bHasAny;
 }
 
 // _Context::AddVariants: each set by name, a later one of the same name replacing it, with every set's name in the order the document has them
@@ -2303,69 +2452,52 @@ void FUSDMaterialXReader::ReadVariants()
     }
 }
 
-// VariantAssignments::_Get: an element's variant assignments, the last of each set winning, in their order
-TArray<TPair<FString, FString>> FUSDMaterialXReader::GetVariantAssigns(const FMaterialXElement& Element, TArray<FString>& Seen) const
+// VariantAssignments: a material assignment's own variant assignments by set, the last of each set winning. The look's own are taken into the
+// set of those _Get marks as seen before _Compose adds them, so usdMtlx adds none of them
+TArray<TPair<FString, FString>> FUSDMaterialXReader::GetVariantAssigns(const FMaterialXElement& Assign)
 {
-    TArray<TPair<FString, FString>> Result;
-    const TArray<FMaterialXElement*> Assigns = Element.GetAllChildren(TEXT("variantassign"));
-    for (int32 Index = Assigns.Size() - 1; Index >= 0; --Index)
+    TMap<FString, FString> Selections;
+    for (const FMaterialXElement* Child : Assign.GetAllChildren(TEXT("variantassign")))
     {
-        const FString& Set = Assigns[Index]->GetAttribute(TEXT("variantset"));
-        if (!Seen.Contains(Set))
-        {
-            Seen.Add(Set);
-            Result.Insert(0, TPair<FString, FString>(Set, Assigns[Index]->GetAttribute(TEXT("variant"))));
-        }
+        Selections.Add(Child->GetAttribute(TEXT("variantset")), Child->GetAttribute(TEXT("variant")));
     }
 
+    TArray<TPair<FString, FString>> Result;
+    Selections.Foreach([&Result](const FString& Set, const FString& Variant) { Result.Emplace(Set, Variant); });
+    Result.SortWithPredicate([](const TPair<FString, FString>& A, const TPair<FString, FString>& B) { return A.First < B.First; });
     return Result;
 }
 
-void FUSDMaterialXReader::ReadLook(const FMaterialXElement& Look, const FString& RootPath, bool bHasCollections, const TArray<FMaterialAssignVariants>& Assignments)
+void FUSDMaterialXReader::ReadLook(const FMaterialXElement& Look, const FString& RootPath)
 {
     SetCoreUIAttributes(RootPath, Look);
     const FString& Inherit = Look.GetAttribute(TEXT("inherit"));
-    if (!Inherit.IsEmpty())
-    {
-        Author.AddInternalReference(RootPath, FUSDLayerAuthor::AppendChild(FUSDLayerAuthor::GetParentPath(RootPath), MakeName(Inherit)));
-    }
+    const FString InheritedPath = Inherit.IsEmpty() ? FString() : Author.AppendChild(USD::GetParentPrimPath(RootPath), MakeName(Inherit));
+    Author.AddInternalReference(RootPath, InheritedPath);
 
+    const bool bHasCollections = !Collections.IsEmpty();
     if (bHasCollections)
     {
         Author.AddInternalReference(RootPath, CollectionsPath);
     }
 
-    const FString LookMaterialsPath = FUSDLayerAuthor::AppendChild(RootPath, TEXT("Materials"));
+    const FString LookMaterialsPath = Author.AppendChild(RootPath, TEXT("Materials"));
     DefinePrim(LookMaterialsPath);
 
     // What the look has through the look it inherits, as its references compose it
-    const FString InheritedPath = Inherit.IsEmpty() ? FString() : FUSDLayerAuthor::AppendChild(FUSDLayerAuthor::GetParentPath(RootPath), MakeName(Inherit));
-    const FUSDValue* InheritedChildren = InheritedPath.IsEmpty() ? nullptr : Author.FindField(FUSDLayerAuthor::AppendChild(InheritedPath, TEXT("Materials")), TEXT("primChildren"));
+    const FUSDValue* InheritedChildren = InheritedPath.IsEmpty() ? nullptr : Author.FindField(Author.AppendChild(InheritedPath, TEXT("Materials")), TEXT("primChildren"));
     const TArray<FString> InheritedMaterials = InheritedChildren ? InheritedChildren->Strings : TArray<FString>();
 
-    TArray<TPair<FString, int32>> MaterialNames;
+    TMap<FString, int32> MaterialNames;
     const TArray<FMaterialXElement*> Assigns = Look.GetChildrenOfClass(EMaterialXElementClass::MaterialAssign);
     for (const FMaterialXElement* Assign : Assigns)
     {
-        MaterialNames.Emplace(MakeName(Assign->GetName()), 0);
+        MaterialNames.Add(MakeName(Assign->GetName()), 0);
     }
 
     for (const FString& Child : InheritedMaterials)
     {
-        bool bFound = false;
-        for (TPair<FString, int32>& Entry : MaterialNames)
-        {
-            if (Entry.First == Child)
-            {
-                Entry.Second = 1;
-                bFound = true;
-            }
-        }
-
-        if (!bFound)
-        {
-            MaterialNames.Emplace(Child, 1);
-        }
+        MaterialNames.Add(Child, 1);
     }
 
     Author.AddListItem(RootPath, TEXT("apiSchemas"), EUSDValueType::TokenListOp, MakeText(EUSDValueType::Token, TEXT("MaterialBindingAPI")));
@@ -2374,62 +2506,42 @@ void FUSDMaterialXReader::ReadLook(const FMaterialXElement& Look, const FString&
     TArray<FString> Order;
     for (const FMaterialXElement* Assign : Assigns)
     {
-        FString MaterialPath;
-        for (const TPair<FString, FString>& Entry : Materials)
-        {
-            MaterialPath = Entry.First == Assign->GetAttribute(TEXT("material")) ? Entry.Second : MaterialPath;
-        }
-
-        if (MaterialPath.IsEmpty())
+        const FString* MaterialPath = Materials.Find(Assign->GetAttribute(TEXT("material")));
+        FString MaterialName = MakeName(Assign->GetName());
+        if (!MaterialPath || Author.AppendChild(LookMaterialsPath, MaterialName).IsEmpty())
         {
             continue;
         }
 
-        FString MaterialName = MakeName(Assign->GetName());
-        int32* Count = nullptr;
-        for (TPair<FString, int32>& Entry : MaterialNames)
-        {
-            Count = Entry.First == MaterialName ? &Entry.Second : Count;
-        }
-
-        if (*Count)
+        int32& Count = MaterialNames[MaterialName];
+        if (Count)
         {
             const FString Prefix = MaterialName + TEXT("_");
             do
             {
-                MaterialName = Prefix + FString::Printf(TEXT("%d"), (*Count)++);
-            } while (Author.Find(FUSDLayerAuthor::AppendChild(LookMaterialsPath, MaterialName)) || InheritedMaterials.Contains(MaterialName));
+                MaterialName = Prefix + FString::Printf(TEXT("%d"), Count++);
+            } while (Author.Find(Author.AppendChild(LookMaterialsPath, MaterialName)) || InheritedMaterials.Contains(MaterialName));
         }
         else
         {
-            *Count = 1;
+            Count = 1;
         }
 
-        const FString LookMaterialPath = FUSDLayerAuthor::AppendChild(LookMaterialsPath, MaterialName);
+        const FString LookMaterialPath = Author.AppendChild(LookMaterialsPath, MaterialName);
         DefinePrim(LookMaterialPath);
         SetCoreUIAttributes(LookMaterialPath, *Assign);
-        Author.AddInternalReference(LookMaterialPath, MaterialPath);
-        for (const FMaterialAssignVariants& Variants : Assignments)
+        Author.AddInternalReference(LookMaterialPath, *MaterialPath);
+        for (const TPair<FString, FString>& Selection : GetVariantAssigns(*Assign))
         {
-            if (Variants.Assign == Assign)
-            {
-                for (const TPair<FString, FString>& Selection : Variants.Selections)
-                {
-                    Author.SetVariantSelection(LookMaterialPath, Selection.First, Selection.Second);
-                }
-            }
+            Author.SetVariantSelection(LookMaterialPath, Selection.First, Selection.Second);
         }
 
-        FString Collection;
-        for (const TPair<const FMaterialXElement*, FString>& Entry : CollectionMapping)
-        {
-            Collection = Entry.First == Assign ? Entry.Second : Collection;
-        }
-
-        if (!Collection.IsEmpty() && bHasCollections)
+        const FString* Collection = CollectionMapping.Find(Assign);
+        if (Collection && !Collection->IsEmpty() && bHasCollections)
         {
             // The collection as the look sees it through its reference to the collections
-            const FString Name = Collection.SubString(Collection.FindLastChar('.') + 1, Collection.Length() - Collection.FindLastChar('.') - 1);
+            const int32 Dot = Collection->FindLastChar('.');
+            const FString Name = Collection->SubString(Dot + 1, Collection->Length() - Dot - 1);
             const FString Binding = Author.CreateRelationship(RootPath, TEXT("material:binding:collection:") + MaterialName, true);
             Author.SetTargets(Binding, { RootPath + TEXT(".") + Name, LookMaterialPath });
             Order.Add(TEXT("material:binding:collection:") + MaterialName);
@@ -2451,48 +2563,30 @@ void FUSDMaterialXReader::ReadLook(const FMaterialXElement& Look, const FString&
     }
 }
 
-void FUSDMaterialXReader::ReadLooks(bool bHasCollections)
+void FUSDMaterialXReader::ReadLooks()
 {
-    // The variant assignments each material assignment takes: its own, then its look's and the looks that look inherits from
-    // A look's own variant assignments are taken into the set VariantAssignments::_Get marks as seen before _Compose adds them, so it adds
-    // none of them: only a material assignment's own count
-    TArray<FMaterialAssignVariants> Assignments;
+    // Material variants: each set in the document's order, each selection an assignment makes, the variant's values on the material
+    TArray<const FMaterialXElement*> Assigns;
     for (const FMaterialXElement* Look : Document.GetRoot().GetChildrenOfClass(EMaterialXElementClass::Look))
     {
         for (const FMaterialXElement* Assign : Look->GetChildrenOfClass(EMaterialXElementClass::MaterialAssign))
         {
-            TArray<FString> Seen;
-            FMaterialAssignVariants Variants;
-            Variants.Assign = Assign;
-            Variants.Selections = GetVariantAssigns(*Assign, Seen);
-
-            Variants.Selections.SortWithPredicate([](const TPair<FString, FString>& A, const TPair<FString, FString>& B)
-            {
-                return A.First < B.First || (A.First == B.First && A.Second < B.Second);
-            });
-
-            Assignments.Add(::Move(Variants));
+            Assigns.Add(Assign);
         }
     }
 
-    // Material variants: each set in the document's order, each selection an assignment makes, the variant's values on the material
-    for (const FMaterialAssignVariants& Variants : Assignments)
+    for (const FMaterialXElement* Assign : Assigns)
     {
-        const FString& MaterialName = Variants.Assign->GetAttribute(TEXT("material"));
-        FString MaterialPath;
-        for (const TPair<FString, FString>& Entry : Materials)
-        {
-            MaterialPath = Entry.First == MaterialName ? Entry.Second : MaterialPath;
-        }
-
-        if (MaterialPath.IsEmpty())
+        const FString* MaterialPath = Materials.Find(Assign->GetAttribute(TEXT("material")));
+        if (!MaterialPath)
         {
             continue;
         }
 
+        const TArray<TPair<FString, FString>> Selections = GetVariantAssigns(*Assign);
         for (const FString& SetName : VariantSetOrder)
         {
-            for (const TPair<FString, FString>& Selection : Variants.Selections)
+            for (const TPair<FString, FString>& Selection : Selections)
             {
                 const FVariant* Variant = nullptr;
                 for (const FVariantSet& Candidate : VariantSets)
@@ -2508,14 +2602,19 @@ void FUSDMaterialXReader::ReadLooks(bool bHasCollections)
                     continue;
                 }
 
-                const FString VariantPath = Author.AddVariant(MaterialPath, SetName, Selection.Second);
-                Author.SetVariantSelection(MaterialPath, SetName, Selection.Second);
+                const FString VariantPath = Author.AddVariant(*MaterialPath, SetName, Selection.Second);
+                if (VariantPath.IsEmpty())
+                {
+                    continue;
+                }
+
+                Author.SetVariantSelection(*MaterialPath, SetName, Selection.Second);
                 for (const FVariantValue& Value : Variant->Values)
                 {
                     CopyValue(MakeInput(VariantPath, *Value.Value), *Value.Value);
                 }
 
-                Author.ClearVariantSelection(MaterialPath, SetName);
+                Author.ClearVariantSelection(*MaterialPath, SetName);
             }
         }
     }
@@ -2528,7 +2627,12 @@ void FUSDMaterialXReader::ReadLooks(bool bHasCollections)
     {
         for (const FMaterialXElement* Look : GetInheritanceStack(*MostDerived))
         {
-            const FString LookPath = FUSDLayerAuthor::AppendChild(LooksPath, Look->GetName());
+            const FString LookPath = Author.AppendChild(LooksPath, Look->GetName());
+            if (LookPath.IsEmpty())
+            {
+                continue;
+            }
+
             const bool bReferenced = Author.FindField(LookPath, TEXT("references")) != nullptr;
             Author.DefinePrim(LookPath);
             if (bReferenced)
@@ -2536,7 +2640,7 @@ void FUSDMaterialXReader::ReadLooks(bool bHasCollections)
                 continue;
             }
 
-            ReadLook(*Look, LookPath, bHasCollections, Assignments);
+            ReadLook(*Look, LookPath);
             const FString VariantPath = Author.AddVariant(RootPath, TEXT("LookVariant"), Look->GetName());
             Author.SetVariantSelection(RootPath, TEXT("LookVariant"), Look->GetName());
             Author.AddInternalReference(VariantPath, LookPath);
@@ -2574,20 +2678,19 @@ void FUSDMaterialXReader::Read()
     }
 
     ReadMaterials();
-    if (Root.GetChildrenOfClass(EMaterialXElementClass::Look).IsEmpty())
+    if (!Root.GetChildrenOfClass(EMaterialXElementClass::Look).IsEmpty())
     {
-        return;
+        ReadVariants();
+        ReadCollections();
+        ReadLooks();
     }
 
-    ReadVariants();
-    const bool bHasCollections = ReadCollections();
-    ReadLooks(bHasCollections);
+    Author.DropRemovedSpecs();
 }
 
-bool USD::ReadMaterialX(const FMaterialXDocument& Document, const FMaterialXDocument* StandardLibrary, FUSDLayer& OutLayer, TArray<FString>& OutWarnings)
+void USD::ReadMaterialX(const FMaterialXDocument& Document, const FMaterialXDocument* StandardLibrary, FUSDLayer& OutLayer, TArray<FString>& OutWarnings)
 {
     OutLayer = FUSDLayer();
     FUSDMaterialXReader Reader(Document, StandardLibrary, OutLayer, OutWarnings);
     Reader.Read();
-    return true;
 }

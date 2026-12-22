@@ -1199,6 +1199,124 @@ def Xform "Rig"
         TEST_EXPECT(Scene.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("bogus")); }));
     }
 
+    TEST_SECTION(TEXT("Collections that name one another in a great many ways are each expanded once, and circles and nesting without end stop with a warning"));
+    {
+        // Meshes named Mesh<n>, each bound to a material by a collection of the prim C
+        const auto Import = [&](const CHAR_T* Name, const FString& Schemas, const FString& Collections, std::initializer_list<const CHAR_T*> Bindings, FImportScene& OutScene)
+        {
+            FString Text = FString(TEXT("#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n\ndef Material \"Mat\"\n{\n}\n\ndef Scope \"C\" ( apiSchemas = [")) + Schemas + TEXT("] )\n{\n") + Collections + TEXT("}\n\n");
+            int32 NumMeshes = 0;
+            for (const CHAR_T* Collection : Bindings)
+            {
+                Text += FString::Printf(TEXT("def Mesh \"Mesh%d\" ( apiSchemas = [\"MaterialBindingAPI\"] )\n{\n    int[] faceVertexCounts = [3]\n    int[] faceVertexIndices = [0, 1, 2]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n"
+                    "    uniform token subdivisionScheme = \"none\"\n    rel material:binding:collection:x = [</C.collection:%s>, </Mat>]\n}\n\n"), NumMeshes++, Collection);
+            }
+
+            FString       Error;
+            const FString Filename = Root + TEXT("/Collections/") + Name + TEXT(".usda");
+            OutScene = FImportScene();
+            return WriteText(Filename, Text) && Importer.ImportFromFile(FStringView(Filename), EMeshImportFlags::Default, OutScene, Error);
+        };
+
+        const auto IsBound = [](const FImportScene& Scene, const CHAR_T* Name)
+        {
+            const int32 Node = FindNode(Scene, Name);
+            return Node >= 0 && Scene.Nodes[Node].Materials.Size() == 1 && Scene.Nodes[Node].Materials[0] >= 0;
+        };
+
+        const auto HasWarning = [](const FImportScene& Scene, const CHAR_T* Text)
+        {
+            return Scene.Warnings.ContainsWithPredicate([Text](const FString& Warning) { return Warning.Contains(Text); });
+        };
+
+        // Collection Index with those of Others, and the mesh when it's told to
+        const auto AddCollection = [](int32 Index, const TArray<int32>& Others, const CHAR_T* Path, bool bExpressions, FString& InOutSchemas, FString& InOutCollections)
+        {
+            InOutSchemas += FString::Printf(TEXT("%s\"CollectionAPI:c%d\""), InOutSchemas.IsEmpty() ? TEXT("") : TEXT(", "), Index);
+            FString Members;
+            for (int32 Other : Others)
+            {
+                Members += Members.IsEmpty() ? TEXT("") : bExpressions ? TEXT(" + ") : TEXT(", ");
+                Members += FString::Printf(bExpressions ? TEXT("%%:c%d") : TEXT("</C.collection:c%d>"), Other);
+            }
+
+            if (Path)
+            {
+                Members += Members.IsEmpty() ? TEXT("") : bExpressions ? TEXT(" + ") : TEXT(", ");
+                Members += bExpressions ? FString(Path) : FString(TEXT("<")) + Path + TEXT(">");
+            }
+
+            InOutCollections += FString::Printf(bExpressions ? TEXT("    uniform pathExpression collection:c%d:membershipExpression = \"%s\"\n") : TEXT("    rel collection:c%d:includes = [%s]\n"), Index, *Members);
+        };
+
+        // Two collections a level that each have both of the next level's, the last level having the mesh
+        const auto ImportLevels = [&](int32 NumLevels, bool bExpressions, FImportScene& OutScene)
+        {
+            FString Schemas;
+            FString Collections;
+            for (int32 Index = 0; Index < NumLevels * 2; ++Index)
+            {
+                const int32 Next = (Index / 2 + 1) * 2;
+                AddCollection(Index, Next < NumLevels * 2 ? TArray<int32>({ Next, Next + 1 }) : TArray<int32>(), Next < NumLevels * 2 ? nullptr : TEXT("/Mesh0"), bExpressions, Schemas, Collections);
+            }
+
+            return Import(TEXT("levels"), Schemas, Collections, { TEXT("c0") }, OutScene);
+        };
+
+        FImportScene Scene;
+
+        // The only warning is of the material, which has no surface
+        TEST_EXPECT(ImportLevels(40, false, Scene) && IsBound(Scene, TEXT("Mesh0")) && Scene.Warnings.Size() == 1);
+        TEST_EXPECT(ImportLevels(12, true, Scene) && IsBound(Scene, TEXT("Mesh0")) && Scene.Warnings.Size() == 1);
+        TEST_EXPECT(ImportLevels(40, true, Scene) && !IsBound(Scene, TEXT("Mesh0")) && HasWarning(Scene, TEXT("has more than 131072 patterns")));
+
+        for (const bool bExpressions : { false, true })
+        {
+            // A chain of as many as may be nested, and of one more, which only the query that comes from its start leaves the last of out
+            const CHAR_T* BothMeshes = bExpressions ? TEXT("/Mesh0 + /Mesh1") : TEXT("/Mesh0>, </Mesh1");
+            for (const int32 NumCollections : { 64, 65 })
+            {
+                FString Schemas;
+                FString Collections;
+                for (int32 Index = 0; Index < NumCollections; ++Index)
+                {
+                    AddCollection(Index, Index + 1 < NumCollections ? TArray<int32>({ Index + 1 }) : TArray<int32>(), Index + 1 < NumCollections ? nullptr : BothMeshes, bExpressions, Schemas, Collections);
+                }
+
+                TEST_EXPECT(Import(TEXT("chain"), Schemas, Collections, { TEXT("c0"), TEXT("c1") }, Scene) && IsBound(Scene, TEXT("Mesh1")));
+                TEST_EXPECT(IsBound(Scene, TEXT("Mesh0")) == (NumCollections == 64) && HasWarning(Scene, TEXT("/C.collection:c0 is made of collections more than 64 deep")) == (NumCollections == 65));
+            }
+
+            // Ten that each have all the others, in more than a million ways
+            FString Schemas;
+            FString Collections;
+            for (int32 Index = 0; Index < 10; ++Index)
+            {
+                TArray<int32> Others;
+                for (int32 Other = 0; Other < 10; ++Other)
+                {
+                    if (Other != Index)
+                    {
+                        Others.Add(Other);
+                    }
+                }
+
+                AddCollection(Index, Others, Index == 9 ? TEXT("/Mesh0") : nullptr, bExpressions, Schemas, Collections);
+            }
+
+            TEST_EXPECT(Import(TEXT("circles"), Schemas, Collections, { TEXT("c0") }, Scene) && IsBound(Scene, TEXT("Mesh0")) && HasWarning(Scene, TEXT("name one another in too many ways")));
+
+            // Three in a circle have the same members, whichever a query comes to first
+            Schemas     = FString();
+            Collections = FString();
+            AddCollection(0, { 1 }, TEXT("/Mesh1"), bExpressions, Schemas, Collections);
+            AddCollection(1, { 2 }, nullptr, bExpressions, Schemas, Collections);
+            AddCollection(2, { 0 }, TEXT("/Mesh0"), bExpressions, Schemas, Collections);
+            TEST_EXPECT(Import(TEXT("circle"), Schemas, Collections, { TEXT("c0"), TEXT("c1") }, Scene) && IsBound(Scene, TEXT("Mesh0")) && IsBound(Scene, TEXT("Mesh1")));
+            TEST_EXPECT(HasWarning(Scene, TEXT("itself")) && !HasWarning(Scene, TEXT("too many ways")));
+        }
+    }
+
     TEST_SECTION(TEXT("NURBS patches tessellated and trimmed, a tet mesh's surface, a volume's OpenVDB fields, and curves and points as empty nodes"));
     {
         FImportScene  Scene;
