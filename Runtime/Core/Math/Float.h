@@ -259,6 +259,16 @@ MARK_AS_REALLOCATABLE(FFloat32);
 struct FFloat16
 {
     /**
+     * @brief Convert floats to halves as SetFloat does, eight at a time where the processor can; a NaN stays a quiet NaN
+     */
+    static CORE_API void FromFloats(const float* Source, uint16* Destination, int64 Count);
+
+    /**
+     * @brief Convert halves to floats as GetFloat does, eight at a time where the processor can; a signalling NaN may come out quiet
+     */
+    static CORE_API void ToFloats(const uint16* Source, float* Destination, int64 Count);
+
+    /**
      * @brief Default constructor initializes the encoded value to zero.
      */
     FORCEINLINE FFloat16()

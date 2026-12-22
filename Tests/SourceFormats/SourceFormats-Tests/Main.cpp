@@ -2,6 +2,7 @@
 #include <Core/CoreDefines.h>
 #include <Core/CoreGlobals.h>
 #include <Core/Memory/Malloc.h>
+#include <Core/Tasks/TaskGraph.h>
 #include <Core/Threading/ThreadManager.h>
 
 #include "TestCommon/TestHarness.h"
@@ -17,6 +18,16 @@ static int32 RunSourceFormatsTests()
 {
     TestHarness::Initialize(TEXT("TestResults_SourceFormats.log"));
     LOG_INFO("=== SourceFormats Tests ===");
+
+    // The readers decode several chunks and strips at once where there are workers
+    FThreadManager::Initialize();
+    if (!FTaskGraph::Initialize())
+    {
+        LOG_ERROR("Failed to initialize the task graph");
+        FThreadManager::Release();
+        TestHarness::Shutdown();
+        return -1;
+    }
 
     RUN_TEST(TEXT("BinaryReader"), BinaryReader_Test());
     RUN_TEST(TEXT("FileBlockReader"), FileBlockReader_Test());
@@ -51,6 +62,9 @@ static int32 RunSourceFormatsTests()
     RUN_TEST(TEXT("AlembicMaterials"), AlembicMaterials_Test());
     RUN_TEST(TEXT("OpenVDB"), OpenVDB_Test());
     RUN_TEST(TEXT("ColorMetadata"), ColorMetadata_Test());
+
+    FTaskGraph::Release();
+    FThreadManager::Release();
 
     const int32 ExitCode = TestHarness::Report();
     TestHarness::Shutdown();

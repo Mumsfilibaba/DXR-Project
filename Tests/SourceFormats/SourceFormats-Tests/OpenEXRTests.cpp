@@ -1554,5 +1554,97 @@ bool OpenEXR_Test()
         TEST_EXPECT(OpenEXR::IsEXR(Valid.Data(), static_cast<uint64>(Valid.Size())));
     }
 
+    TEST_SECTION(TEXT("Of several chunks that are damaged, decoded at once, the first in the file is the one named, whether it's its data or its header (3.27d)"));
+    {
+        // 256 lines of a half each, a chunk a line; a line of three bytes can't be one uncompressed
+        FEXRWriter Writer;
+        Writer.AddChannel("Y", EEXRPixelType::Half);
+        const auto MakeLines = [](const TArray<int32>& Damaged)
+        {
+            TArray<TArray<uint8>> Lines;
+            for (int32 Line = 0; Line < 256; ++Line)
+            {
+                FEXRWriter::AppendHalf(Lines.Emplace(), static_cast<float>(Line));
+                if (Damaged.Contains(Line))
+                {
+                    Lines.Last().Add(0);
+                }
+            }
+
+            return Lines;
+        };
+
+        FEXRImage       Image;
+        FString         Error;
+        TArray64<float> Values;
+        TEST_EXPECT(ReadBytes(Writer.Write(0, 0, 0, 255, 0, MakeLines({})), Image, Error));
+        OpenEXR::GetChannelFloats(Image, 0, Values);
+        bool bInPlace = Values.Size() == 256;
+        for (int32 Line = 0; bInPlace && Line < 256; ++Line)
+        {
+            bInPlace = Values[Line] == static_cast<float>(Line);
+        }
+
+        TEST_EXPECT(bInPlace);
+        TEST_EXPECT(!ReadBytes(Writer.Write(0, 0, 0, 255, 0, MakeLines({ 90, 91, 200, 255 })), Image, Error) && Error.Contains(TEXT("lines 90 to 90")));
+
+        // Chunk 150, 10 bytes as each after it, says it holds line 149, which the one before does
+        TArray<uint8> Twice = Writer.Write(0, 0, 0, 255, 0, MakeLines({}));
+        Twice[Twice.Size() - (256 - 150) * 10] = 149;
+        TEST_EXPECT(!ReadBytes(Twice, Image, Error) && Error.Contains(TEXT("isn't valid")));
+
+        TArray<uint8> Before = Writer.Write(0, 0, 0, 255, 0, MakeLines({ 40 }));
+        Before[Before.Size() - (256 - 150) * 10] = 149;
+        TEST_EXPECT(!ReadBytes(Before, Image, Error) && Error.Contains(TEXT("lines 40 to 40")));
+
+        TArray<uint8> After = Writer.Write(0, 0, 0, 255, 0, MakeLines({ 200 }));
+        After[After.Size() - (256 - 150) * 10 - 1] = 149;
+        TEST_EXPECT(!ReadBytes(After, Image, Error) && Error.Contains(TEXT("isn't valid")));
+    }
+
+    TEST_SECTION(TEXT("A colour channel sampled every other pixel and line covers the pixels each sample spans (3.27d)"));
+    {
+        // Six by four, blue a sample for two pixels on every other line, each value its own
+        FEXRWriter Writer;
+        Writer.AddChannel("B", EEXRPixelType::Half, 2, 2);
+        Writer.AddChannel("G", EEXRPixelType::Half);
+        Writer.AddChannel("R", EEXRPixelType::Half);
+        TArray<TArray<uint8>> Lines;
+        for (int32 Y = 0; Y < 4; ++Y)
+        {
+            TArray<uint8>& Line = Lines.Emplace();
+            for (int32 X = 0; Y % 2 == 0 && X < 3; ++X)
+            {
+                FEXRWriter::AppendHalf(Line, static_cast<float>(100 + Y * 10 + X));
+            }
+
+            for (int32 X = 0; X < 12; ++X)
+            {
+                FEXRWriter::AppendHalf(Line, static_cast<float>((X < 6 ? 200 : 300) + Y * 10 + X % 6));
+            }
+        }
+
+        FEXRFile File;
+        FString  Error;
+        TEST_EXPECT(ReadBytes(Writer.Write(0, 0, 5, 3, 0, Lines), File.Parts.Emplace(), Error));
+        const TArray<FEXRLayer> Layers = OpenEXR::FindLayers(File);
+        TArray64<float>         Colors;
+        bool                    bSpread = Layers.Size() == 1;
+        if (bSpread)
+        {
+            OpenEXR::GetLayerColors(File, Layers[0], 0, Colors);
+            bSpread = Colors.Size() == 6 * 4 * 4;
+        }
+
+        for (int32 Pixel = 0; bSpread && Pixel < 24; ++Pixel)
+        {
+            const int32 X = Pixel % 6;
+            const int32 Y = Pixel / 6;
+            bSpread = Colors[Pixel * 4] == 300.0f + Y * 10 + X && Colors[Pixel * 4 + 1] == 200.0f + Y * 10 + X && Colors[Pixel * 4 + 2] == 100.0f + (Y / 2) * 20 + X / 2 && Colors[Pixel * 4 + 3] == 1.0f;
+        }
+
+        TEST_EXPECT(bSpread);
+    }
+
     TEST_END();
 }

@@ -14,6 +14,7 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/CriticalSection.h>
 #include <Core/Platform/PlatformFile.h>
+#include <Core/Platform/PlatformThreadMisc.h>
 #include <Core/Threading/ScopedLock.h>
 #include <SourceFormats/GIF.h>
 #include <SourceFormats/JPEG.h>
@@ -32,36 +33,91 @@ struct FCompressCall
 
 class FTestBlockCompressor final : public ITextureBlockCompressor
 {
-public:
-    virtual bool Compress(ETextureFormat SourceFormat, const TArray<FTextureMip>& Mips, ETextureFormat Format, TArray<FTextureMip>& OutMips, FString& OutError) override
+    // Blocks of the format's number, and in each mip's last byte the first of the source's
+    struct FEncode final : public ITextureBlockEncode
     {
+        FEncode(FTestBlockCompressor& InOwner, TArray<FTextureMip>&& InBlocks, int64 InSourceBytes)
+            : Owner(InOwner)
+            , Blocks(::Move(InBlocks))
+            , SourceBytes(InSourceBytes)
+            , Order(InOwner.NumBegun++)
         {
-            SCOPED_LOCK(CallsCS);
-            Calls.Add({ SourceFormat, Format, Mips.Size() });
-            LastMips = Mips;
+            ++Owner.NumUnderWay;
+            Owner.BytesUnderWay += SourceBytes;
+            Owner.MostUnderWay      = Math::Max(Owner.MostUnderWay, Owner.NumUnderWay);
+            Owner.MostBytesUnderWay = Math::Max(Owner.MostBytesUnderWay, Owner.BytesUnderWay);
         }
 
+        virtual ~FEncode()
+        {
+            --Owner.NumUnderWay;
+            Owner.BytesUnderWay -= SourceBytes;
+        }
+
+        virtual bool Finish(TArray<FTextureMip>& OutMips, FString& OutError) override
+        {
+            // Long enough for the textures after the first to be built, so there's something to begin while it's under way
+            if (Order == 0 && Owner.FirstFinishDelay > 0)
+            {
+                FPlatformThreadMisc::Sleep(FTimespan::Milliseconds(Owner.FirstFinishDelay));
+            }
+
+            Owner.bInOrder = Owner.bInOrder && Order == Owner.NumFinished;
+            ++Owner.NumFinished;
+            if (Owner.FailFinishing == Order)
+            {
+                OutError = TEXT("the test compressor says to fail later");
+                return false;
+            }
+
+            OutMips = ::Move(Blocks);
+            return true;
+        }
+
+        FTestBlockCompressor& Owner;
+        TArray<FTextureMip>   Blocks;
+        int64                 SourceBytes;
+        int32                 Order;
+    };
+
+public:
+    virtual TUniquePtr<ITextureBlockEncode> Begin(ETextureFormat SourceFormat, const TArray<FTextureMip>& Mips, ETextureFormat Format, FString& OutError) override
+    {
+        Calls.Add({ SourceFormat, Format, Mips.Size() });
+        LastMips = Mips;
         if (bFail)
         {
             OutError = TEXT("the test compressor says to fail");
-            return false;
+            return nullptr;
         }
 
+        int64               SourceBytes = 0;
+        TArray<FTextureMip> Blocks;
         for (const FTextureMip& Mip : Mips)
         {
-            FTextureMip& Blocks = OutMips.Emplace();
-            Blocks.Width  = Mip.Width;
-            Blocks.Height = Mip.Height;
-            Blocks.Data.Reset(static_cast<int32>(TextureAssets::GetMipSize(Format, Mip.Width, Mip.Height)), static_cast<uint8>(Format));
+            FTextureMip& MipBlocks = Blocks.Emplace();
+            MipBlocks.Width  = Mip.Width;
+            MipBlocks.Height = Mip.Height;
+            MipBlocks.Data.Reset(TextureAssets::GetMipSize(Format, Mip.Width, Mip.Height), static_cast<uint8>(Format));
+            MipBlocks.Data.Last() = Mip.Data[0];
+            SourceBytes += Mip.Data.Size();
         }
 
-        return true;
+        return MakeUniquePtr<FEncode>(*this, ::Move(Blocks), SourceBytes);
     }
 
     TArray<FCompressCall> Calls;
     TArray<FTextureMip>   LastMips;
-    FCriticalSection      CallsCS;
-    bool                  bFail = false;
+    int64                 BytesUnderWay     = 0;
+    int64                 MostBytesUnderWay = 0;
+    int32                 NumBegun          = 0;
+    int32                 NumFinished       = 0;
+    int32                 NumUnderWay       = 0;
+    int32                 MostUnderWay      = 0;
+    int32                 FailFinishing     = -1;
+    int32                 FirstFinishDelay  = 0;
+    bool                  bInOrder          = true;
+    bool                  bFail             = false;
 };
 
 static bool WriteBytes(const FString& Filename, const TArray<uint8>& Bytes)
@@ -2163,6 +2219,54 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         TEST_EXPECT(Jobs[2].Error.Contains(TEXT("Couldn't read")) && Jobs[2].Error.Contains(TEXT("Missing.png")));
     }
 
+    TEST_SECTION(TEXT("Textures are encoded several at once, finished in turn with the blocks of each its own, and one that fails fails alone (3.27d)"));
+    {
+        // Each a colour of its own, two of them stored uncompressed among the rest
+        static constexpr int32   NumTextures = 12;
+        TArray<FTextureBuildJob> Jobs;
+        for (int32 Index = 0; Index < NumTextures; ++Index)
+        {
+            TArray<uint8> Pixels;
+            Pixels.Reset(16 * 16 * 4, static_cast<uint8>(100 + Index));
+            FTextureBuildJob& Job = Jobs.Emplace();
+            Job.SourcePath = Sources + FString::Printf(TEXT("/Queued%d.png"), Index);
+            Job.Settings   = Index == 4 || Index == 5 ? MakeSettings(TEXT("Compress"), FJsonValue(false)) : FJsonValue();
+            TEST_EXPECT(WritePng(Job.SourcePath, 16, 16, Pixels));
+        }
+
+        TSharedPtr<FTestBlockCompressor> Compressor = MakeSharedPtr<FTestBlockCompressor>();
+        FTextureAssetFactory             Factory(Compressor);
+        Compressor->FirstFinishDelay = 250;
+        Compressor->FailFinishing    = 6;
+
+        TArray<int32> Finished;
+        TEST_EXPECT(!Factory.BuildTextures(Jobs, [&Finished](int32 Index) { Finished.Add(Index); }));
+        TEST_EXPECT(Compressor->NumBegun == NumTextures - 2 && Compressor->NumFinished == NumTextures - 2 && Compressor->bInOrder && Compressor->NumUnderWay == 0);
+        TEST_EXPECT(Compressor->MostUnderWay > 1);
+
+        // The seventh encoded is the ninth texture, as two weren't
+        bool bOwnBlocks = Finished.Size() == NumTextures;
+        for (int32 Index = 0; bOwnBlocks && Index < NumTextures; ++Index)
+        {
+            FTextureAssetData Texture;
+            FString           Error;
+            bOwnBlocks = Finished[Index] == Index;
+            if (Index == 8)
+            {
+                bOwnBlocks = bOwnBlocks && Jobs[Index].Data.IsEmpty() && Jobs[Index].Error.Contains(TEXT("Queued8.png")) && Jobs[Index].Error.Contains(TEXT("says to fail later"));
+                continue;
+            }
+
+            bOwnBlocks = bOwnBlocks && Jobs[Index].Error.IsEmpty() && TextureAssets::Read(Jobs[Index].Data, Texture, Error) && Texture.Mips.Size() == 5;
+            for (int32 Mip = 0; bOwnBlocks && Mip < 5; ++Mip)
+            {
+                bOwnBlocks = Texture.Format == (Index == 4 || Index == 5 ? ETextureFormat::R8G8B8A8_UNorm : ETextureFormat::BC7_UNorm) && Texture.Mips[Mip].Data.Last() == 100 + Index;
+            }
+        }
+
+        TEST_EXPECT(bOwnBlocks);
+    }
+
     TEST_SECTION(TEXT("A colour mip averages in linear light, alpha as it is, and a mask's all as they are"));
     {
         // Each channel 32, 96, 160 and 224 across the texels, whose average in linear light is far from their stored average (0 and 255
@@ -2658,6 +2762,166 @@ bool TextureLarge_Test()
         TArray64<uint8>  Read;
         TEST_EXPECT(Reader.Open(Root + TEXT("/Big.dxrasset"), Error) && Reader.ReadChunk(AssetChunk::Data, Read, Error));
         TEST_EXPECT(Read.Size() == Size && CRC32::GenerateParallel(Read.Data(), static_cast<uint64>(Read.Size())) == PayloadCRC);
+    }
+
+    TEST_SECTION(TEXT("Textures of 85 MB are encoded no more than three at once, 256 MB of pixels (3.27d)"));
+    {
+        TArray<uint8> Pixels;
+        Pixels.Reset(4096 * 4096 * 4, 200);
+        const FString Source = Root + TEXT("/Wide.png");
+        TEST_EXPECT(WritePng(Source, 4096, 4096, Pixels));
+
+        TArray<FTextureBuildJob> Jobs;
+        for (int32 Index = 0; Index < 7; ++Index)
+        {
+            Jobs.Emplace().SourcePath = Source;
+        }
+
+        TSharedPtr<FTestBlockCompressor> Compressor = MakeSharedPtr<FTestBlockCompressor>();
+        FTextureAssetFactory             Factory(Compressor);
+        Compressor->FirstFinishDelay = 4000;
+        TEST_EXPECT(Factory.BuildTextures(Jobs) && Compressor->NumFinished == 7 && Compressor->bInOrder);
+        TEST_EXPECT(Compressor->MostUnderWay == 3 && Compressor->MostBytesUnderWay <= (int64(256) << 20));
+    }
+
+    // Rows of one value each, 2048 to a band, over images of more samples than 32 bits count
+    static constexpr int32 BandRows = 2048;
+    const auto MatchesBands = [](const FTextureAssetData& Texture, int32 Width, int32 Height, const auto& GetBand)
+    {
+        bool bMatches = !Texture.Mips.IsEmpty() && Texture.Mips[0].Width == Width && Texture.Mips[0].Height == Height;
+        for (int32 Sample = 0; bMatches && Sample < 256; ++Sample)
+        {
+            const int32 X = Sample % 2 ? Width - 1 - Sample : Sample * 7;
+            const int32 Y = static_cast<int32>(int64(Height - 1) * Sample / 255);
+            bMatches = GetBand(Texture.Mips[0], (int64(Y) * Width + X) * 4, (Y * 2) / BandRows);
+        }
+
+        return bMatches;
+    };
+
+    TEST_SECTION(TEXT("A 32768 by 16384 OpenEXR of one half channel, 2^31 floats as RGBA, imports at half its size with its last rows in place (3.27d)"));
+    {
+        // Each line run-length encoded: its low bytes and its high ones, as the differences the format takes, 128 for no change
+        const int32 Width  = 32768;
+        const int32 Height = 16384;
+        const auto  GetHalf = [](int32 Band) { return FFloat16(0.25f * static_cast<float>(Band + 1)).Encoded; };
+
+        TArray<uint8> File = { 0x76, 0x2F, 0x31, 0x01, 2, 0, 0, 0 };
+        const auto AppendAttribute = [&File](const char* Name, const char* Type, const TArray<uint8>& Value)
+        {
+            File.Append(reinterpret_cast<const uint8*>(Name), static_cast<int32>(strlen(Name)) + 1);
+            File.Append(reinterpret_cast<const uint8*>(Type), static_cast<int32>(strlen(Type)) + 1);
+            AppendUInt32(File, static_cast<uint32>(Value.Size()));
+            File.Append(Value);
+        };
+
+        TArray<uint8> Window;
+        for (uint32 Value : { 0u, 0u, static_cast<uint32>(Width - 1), static_cast<uint32>(Height - 1) })
+        {
+            AppendUInt32(Window, Value);
+        }
+
+        AppendAttribute("channels", "chlist", { 'Y', 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0 });
+        AppendAttribute("compression", "compression", { 1 });
+        AppendAttribute("dataWindow", "box2i", Window);
+        AppendAttribute("displayWindow", "box2i", Window);
+        AppendAttribute("lineOrder", "lineOrder", { 0 });
+        AppendAttribute("pixelAspectRatio", "float", { 0, 0, 0x80, 0x3F });
+        AppendAttribute("screenWindowCenter", "v2f", { 0, 0, 0, 0, 0, 0, 0, 0 });
+        AppendAttribute("screenWindowWidth", "float", { 0, 0, 0x80, 0x3F });
+        File.Add(0);
+
+        TArray<TArray<uint8>> Lines;
+        for (int32 Band = 0; Band < Height / BandRows; ++Band)
+        {
+            const uint8    Low  = static_cast<uint8>(GetHalf(Band));
+            const uint8    High = static_cast<uint8>(GetHalf(Band) >> 8);
+            TArray<uint8>& Line = Lines.Emplace();
+            for (const uint8 First : { Low, static_cast<uint8>(High - Low + 128) })
+            {
+                Line.Append({ 0xFF, First });
+                for (int32 Left = Width - 1; Left > 0; Left -= Math::Min(Left, 128))
+                {
+                    Line.Append({ static_cast<uint8>(Math::Min(Left, 128) - 1), 128 });
+                }
+            }
+        }
+
+        uint64 Offset = uint64(File.Size()) + uint64(Height) * 8;
+        for (int32 Y = 0; Y < Height; ++Y)
+        {
+            AppendUInt32(File, static_cast<uint32>(Offset));
+            AppendUInt32(File, static_cast<uint32>(Offset >> 32));
+            Offset += 8 + uint64(Lines[Y / BandRows].Size());
+        }
+
+        for (int32 Y = 0; Y < Height; ++Y)
+        {
+            AppendUInt32(File, static_cast<uint32>(Y));
+            AppendUInt32(File, static_cast<uint32>(Lines[Y / BandRows].Size()));
+            File.Append(Lines[Y / BandRows]);
+        }
+
+        FJsonValue Settings = MakeSettings(TEXT("GenerateMips"), FJsonValue(false));
+        Settings.AddMember(TEXT("Usage"), FJsonValue(TEXT("HDR")));
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        TEST_EXPECT(WriteBytes(Root + TEXT("/Wide.exr"), File) && BuildOne(Factory, Root + TEXT("/Wide.exr"), Settings, Texture) && Texture.Format == ETextureFormat::R16G16B16A16_Float);
+        TEST_EXPECT(MatchesBands(Texture, Width / 2, Height / 2, [&GetHalf](const FTextureMip& Mip, int64 Index, int32 Band)
+        {
+            FFloat16 Half;
+            Memory::Memcpy(&Half.Encoded, Mip.Data.Data() + Index * 2, 2);
+            return Half.Encoded == GetHalf(Band);
+        }));
+    }
+
+    TEST_SECTION(TEXT("A 32768 by 16400 RGBA TIFF of one PackBits strip, past 2^31 samples and a buffer of as many bytes, imports with its last rows in place (3.27d)"));
+    {
+        const int32   Width  = 32768;
+        const int32   Height = 16400;
+        const auto    GetByte = [](int32 Band) { return static_cast<uint8>(40 + Band * 20); };
+        TArray<uint8> Strip;
+        Strip.Reserve(Height * Width / 32);
+        for (int32 Y = 0; Y < Height; ++Y)
+        {
+            // 128 of a byte, 1024 times
+            for (int32 Run = 0; Run < Width * 4 / 128; ++Run)
+            {
+                Strip.Append({ 0x81, GetByte(Y / BandRows) });
+            }
+        }
+
+        // The strip after the header, then the directory, whose bits per sample are four shorts after it
+        TArray<uint8> File = { 'I', 'I', 42, 0 };
+        const uint32  Directory = 8 + static_cast<uint32>(Strip.Size());
+        AppendUInt32(File, Directory);
+        File.Append(Strip);
+        const uint32 Entries[][4] =
+        {
+            { 256, 4, 1, static_cast<uint32>(Width) }, { 257, 4, 1, static_cast<uint32>(Height) }, { 258, 3, 4, Directory + 2 + 10 * 12 + 4 }, { 259, 3, 1, 32773 }, { 262, 3, 1, 2 },
+            { 273, 4, 1, 8 }, { 277, 3, 1, 4 }, { 278, 4, 1, static_cast<uint32>(Height) }, { 279, 4, 1, static_cast<uint32>(Strip.Size()) }, { 338, 3, 1, 2 },
+        };
+
+        File.Append({ 10, 0 });
+        for (const uint32 (&Entry)[4] : Entries)
+        {
+            File.Append({ static_cast<uint8>(Entry[0]), static_cast<uint8>(Entry[0] >> 8), static_cast<uint8>(Entry[1]), 0 });
+            AppendUInt32(File, Entry[2]);
+            AppendUInt32(File, Entry[3]);
+        }
+
+        AppendUInt32(File, 0);
+        File.Append({ 8, 0, 8, 0, 8, 0, 8, 0 });
+
+        FJsonValue Settings = MakeSettings(TEXT("GenerateMips"), FJsonValue(false));
+        Settings.AddMember(TEXT("Usage"), FJsonValue(TEXT("Color")));
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        TEST_EXPECT(WriteBytes(Root + TEXT("/Tall.tif"), File) && BuildOne(Factory, Root + TEXT("/Tall.tif"), Settings, Texture));
+        TEST_EXPECT(MatchesBands(Texture, Width / 2, Height / 2, [&GetByte](const FTextureMip& Mip, int64 Index, int32 Band)
+        {
+            return Mip.Data[Index] == GetByte(Band) && Mip.Data[Index + 3] == GetByte(Band);
+        }));
     }
 
     File::DeleteDirectoryTree(Root);

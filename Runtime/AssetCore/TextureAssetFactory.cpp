@@ -76,11 +76,17 @@ static constexpr int32 MaxTextureSize = 32768;
 // The largest a texture is imported at, the largest D3D12 and Vulkan load: a larger image keeps its mips from the first that fits (B7)
 static constexpr int32 MaxImportResolution = 16384;
 
+// The fewest texels worth a task of their own
+static constexpr int32 TexelsPerJob = 65536;
+
 // The largest value a half float holds, which BC6H_UF16 can't exceed either
 static constexpr float MaxHalfValue = 65504.0f;
 
 // How many uncompressed bytes of textures may be built ahead of the one being compressed, judged by the largest built so far
 static constexpr int64 TextureBuildAheadBudget = int64(1) << 30;
+
+// How many uncompressed bytes of textures may be encoding at once, so the compressor has one to go on with while another is finished
+static constexpr int64 TextureEncodeAheadBudget = int64(256) << 20;
 
 // How many builds each worker may have ahead of the texture being written, so a slow one at the head doesn't leave the rest idle
 static constexpr int32 MaxBuildsAheadPerWorker = 3;
@@ -107,6 +113,12 @@ struct FSRGBToLinearTable
 
     float Values[256];
 };
+
+// The fewest rows of a level this wide worth a task
+static int32 GetRowsPerJob(int32 Width)
+{
+    return Math::Max(TexelsPerJob / Math::Max(Width, 1), 1);
+}
 
 static float SRGBToLinear(uint8 Value)
 {
@@ -344,7 +356,7 @@ static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 
             {
                 const int64 Source      = (int64(Y - Data.MinY) * Level.Width + (X - Data.MinX)) * 4;
                 const int64 Destination = (int64(Y - Display.MinY) * OutWidth + (X - Display.MinX)) * 4;
-                Memory::Memcpy(&OutColors[static_cast<int32>(Destination)], &Colors[static_cast<int32>(Source)], 4 * sizeof(float));
+                Memory::Memcpy(&OutColors[Destination], &Colors[Source], 4 * sizeof(float));
             }
         }
     }
@@ -355,7 +367,8 @@ static void DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 
 
     const FMatrix3 ToRec709 = OpenEXR::GetRec709Matrix(Part.Header);
     const bool     bConvert = ToRec709 != FMatrix3::Identity();
-    for (int64 Pixel = 0; Pixel < int64(OutWidth) * OutHeight; ++Pixel)
+    const bool     bChanged = bConvert || (bUnpremultiply && Layer.Alpha >= 0);
+    for (int64 Pixel = 0; bChanged && Pixel < int64(OutWidth) * OutHeight; ++Pixel)
     {
         float* Color = &OutColors[Pixel * 4];
         if (bConvert)
@@ -1107,7 +1120,7 @@ static void DownsampleOddLevel(const FImageLevel& Source, ETextureUsage Usage, b
         OutLevel.Pixels.ResizeUninitialized(int64(OutLevel.Width) * OutLevel.Height * 4);
     }
 
-    for (int32 Y = 0; Y < OutLevel.Height; ++Y)
+    Tasks::ParallelFor(OutLevel.Height, [&](int32 Y)
     {
         const FMipTaps Rows = GetMipTaps(Source.Height, Y);
         for (int32 X = 0; X < OutLevel.Width; ++X)
@@ -1166,7 +1179,7 @@ static void DownsampleOddLevel(const FImageLevel& Source, ETextureUsage Usage, b
 
             OutLevel.Pixels[Destination + 3] = ToByte(static_cast<float>(Sum[3]));
         }
-    }
+    }, GetRowsPerJob(OutLevel.Width));
 }
 
 static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, bool bSRGB, FImageLevel& OutLevel)
@@ -1176,7 +1189,7 @@ static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, boo
     OutLevel.Height = Math::Max(Source.Height / 2, 1);
     OutLevel.Pixels.ResizeUninitialized(int64(OutLevel.Width) * OutLevel.Height * 4);
 
-    for (int32 Y = 0; Y < OutLevel.Height; ++Y)
+    Tasks::ParallelFor(OutLevel.Height, [&](int32 Y)
     {
         const int32 SourceRows[2] = { Math::Min(Y * 2, Source.Height - 1), Math::Min(Y * 2 + 1, Source.Height - 1) };
 
@@ -1231,7 +1244,7 @@ static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, boo
 
             Destination[3] = ToByte(Sum[3] * 0.25f);
         }
-    }
+    }, GetRowsPerJob(OutLevel.Width));
 }
 
 // The share of a level's texels whose Channel is neither nearly clear nor nearly solid, which tells a mask from a blend, and optionally the
@@ -1451,7 +1464,7 @@ static void DownsampleColorPixels(const FImageLevel& Source, bool bSRGB, FImageL
     OutLevel.Pixels.ResizeUninitialized(int64(OutLevel.Width) * OutLevel.Height * 4);
 
     const float* Colors = bSRGB ? Tables.SRGB : Tables.Linear;
-    for (int32 Y = 0; Y < OutLevel.Height; ++Y)
+    Tasks::ParallelFor(OutLevel.Height, [&](int32 Y)
     {
         const uint8* Rows[2] = { Source.Pixels.Data() + int64(Math::Min(Y * 2, Source.Height - 1)) * Source.Width * 4,
                                  Source.Pixels.Data() + int64(Math::Min(Y * 2 + 1, Source.Height - 1)) * Source.Width * 4 };
@@ -1482,7 +1495,7 @@ static void DownsampleColorPixels(const FImageLevel& Source, bool bSRGB, FImageL
 
             Destination[3] = ToByte(Sum[3] * 0.25f);
         }
-    }
+    }, GetRowsPerJob(OutLevel.Width));
 }
 
 static void DownsampleColors(const FImageLevel& Source, FImageLevel& OutLevel)
@@ -1492,7 +1505,7 @@ static void DownsampleColors(const FImageLevel& Source, FImageLevel& OutLevel)
     OutLevel.Height = Math::Max(Source.Height / 2, 1);
     OutLevel.Colors.ResizeUninitialized(int64(OutLevel.Width) * OutLevel.Height * 4);
 
-    for (int32 Y = 0; Y < OutLevel.Height; ++Y)
+    Tasks::ParallelFor(OutLevel.Height, [&](int32 Y)
     {
         const int32 SourceRows[2] = { Math::Min(Y * 2, Source.Height - 1), Math::Min(Y * 2 + 1, Source.Height - 1) };
 
@@ -1515,7 +1528,7 @@ static void DownsampleColors(const FImageLevel& Source, FImageLevel& OutLevel)
                 Destination[Channel] = Sum * 0.25f;
             }
         }
-    }
+    }, GetRowsPerJob(OutLevel.Width));
 }
 
 // The height a picture keeps its shape at when shrunk to Width, rounded
@@ -1735,11 +1748,23 @@ static void ConvertLevel(FImageLevel& Level, ETextureFormat Format, FTextureMip&
     }
     else
     {
-        uint16* Halves = reinterpret_cast<uint16*>(OutMip.Data.Data());
-        for (int64 Index = 0; Index < NumTexels * 4; ++Index)
+        uint16*     Halves    = reinterpret_cast<uint16*>(OutMip.Data.Data());
+        const int64 RowValues = int64(Level.Width) * 4;
+        Tasks::ParallelForRange(Level.Height, [&](int32 Begin, int32 End)
         {
-            Halves[Index] = FFloat16(Math::Clamp(Level.Colors[Index], 0.0f, MaxHalfValue)).Encoded;
-        }
+            TArray<float> Row;
+            Row.Resize(static_cast<int32>(RowValues));
+            for (int64 Y = Begin; Y < End; ++Y)
+            {
+                const float* Values = Level.Colors.Data() + Y * RowValues;
+                for (int32 Value = 0; Value < Row.Size(); ++Value)
+                {
+                    Row[Value] = Math::Clamp(Values[Value], 0.0f, MaxHalfValue);
+                }
+
+                FFloat16::FromFloats(Row.Data(), Halves + Y * RowValues, RowValues);
+            }
+        }, GetRowsPerJob(Level.Width));
     }
 }
 
@@ -2557,9 +2582,11 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     FileBytes.Clear(true);
     Job.SourceBytes.Clear(true);
 
-    const auto MakeMips = [&Levels, &Settings]()
+    // Down to a texel, or without mips only as far as the resolution kept and the thumbnail are taken from
+    const int32 SmallestLevel = Settings.bGenerateMips ? 1 : Math::Min(MaxResolution, FTextureAssetFactory::ThumbnailSize);
+    const auto  MakeMips      = [&Levels, &Settings, SmallestLevel]()
     {
-        while (Levels.Last().Width > 1 || Levels.Last().Height > 1)
+        while (Math::Max(Levels.Last().Width, Levels.Last().Height) > SmallestLevel)
         {
             // A level with an odd side averages by area, so its last row and column count; an even one halves as it always has
             FImageLevel Level;
@@ -3215,23 +3242,51 @@ bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs, TFuncti
         }
     };
 
+    // Then each that's compressed is begun in turn, its pixels freed as the compressor has them, before the one being finished is waited for
+    TArray<TUniquePtr<ITextureBlockEncode>> Encodes;
+    Encodes.Resize(Jobs.Size());
+    int32 NextEncode    = 0;
+    int64 BytesEncoding = 0;
+    const auto BeginEncode = [&](int32 Index)
+    {
+        Builds[Index].Wait();
+        LargestBuilt = Math::Max(LargestBuilt, BuiltSizes[Index]);
+        if (!Succeeded[Index] || !Compress[Index])
+        {
+            return;
+        }
+
+        TRACE_SCOPE(TEXT("Texture: begin compressing"));
+        FTextureAssetData& Texture = Textures[Index];
+        Encodes[Index] = Compressor->Begin(Texture.Format, Texture.Mips, GetCompressedFormat(Texture.Usage), Jobs[Index].Error);
+        BytesEncoding += BuiltSizes[Index];
+        for (FTextureMip& Mip : Texture.Mips)
+        {
+            Mip.Data.Clear(true);
+        }
+    };
+
     bool bAllSucceeded = true;
     for (int32 Index = 0; Index < Jobs.Size(); ++Index)
     {
         LaunchBuilds(Index);
-        Builds[Index].Wait();
+        while (NextEncode <= Index || (NextEncode < NextBuild && Builds[NextEncode].IsComplete() && BytesEncoding + BuiltSizes[NextEncode] <= TextureEncodeAheadBudget))
+        {
+            BeginEncode(NextEncode++);
+        }
 
         FTextureBuildJob&  Job     = Jobs[Index];
         FTextureAssetData& Texture = Textures[Index];
-        LargestBuilt = Math::Max(LargestBuilt, BuiltSizes[Index]);
-
         if (Succeeded[Index] && Compress[Index])
         {
             const ETextureFormat Format = GetCompressedFormat(Texture.Usage);
 
             TArray<FTextureMip> Blocks;
             TRACE_SCOPE(TEXT("Texture: compress"));
-            if (!Compressor->Compress(Texture.Format, Texture.Mips, Format, Blocks, Job.Error))
+            const bool bEncoded = Encodes[Index] && Encodes[Index]->Finish(Blocks, Job.Error);
+            Encodes[Index].Reset();
+            BytesEncoding -= BuiltSizes[Index];
+            if (!bEncoded)
             {
                 Job.Error        = FString::Printf(TEXT("'%s' couldn't be compressed to %s: %s"), *Job.SourcePath, TextureAssets::GetFormatName(Format), *Job.Error);
                 Succeeded[Index] = false;

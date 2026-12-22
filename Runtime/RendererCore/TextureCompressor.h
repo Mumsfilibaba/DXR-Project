@@ -4,6 +4,14 @@
 #include "RHI/RHIBuffer.h"
 #include "RHI/RHIResourceViews.h"
 
+struct FTextureMipBlocks
+{
+    FRHITextureRef Texture;
+    uint32         Level   = 0;
+    uint32         BlocksX = 0;
+    uint32         BlocksY = 0;
+};
+
 class RENDERERCORE_API FTextureCompressor
 {
 public:
@@ -36,19 +44,32 @@ public:
     bool CompressCubeMapBC6(const FRHITextureRef& SrcCubeMap, FRHITextureRef& OutCubeMap);
     bool CompressCubeMapBC6(FRHICommandList& CommandList, const FRHITextureRef& SrcCubeMap, FRHITextureRef& OutCubeMap);
 
-    bool EncodeBlocks(FRHICommandList& CommandList, EFormat Format, const FRHITextureRef& SrcTexture, FRHITextureRef& OutBlocks);
+    /**
+     * @brief Encode every mip of a texture, each into a level of a texture of blocks, left in the copy-source state
+     * @param OutMips Receives where each mip's blocks are, from the top left corner of their level, which can be larger
+     */
+    bool EncodeBlocks(FRHICommandList& CommandList, EFormat Format, const FRHITextureRef& SrcTexture, TArray<FTextureMipBlocks>& OutMips);
 
 private:
+
+    // The mips encoded into the levels of one texture of blocks, and that texture's size
+    struct FEncodeRange
+    {
+        uint32      FirstMip = 0;
+        uint32      NumMips  = 0;
+        FIntVector2 Extent;
+    };
+
     bool InitializeBC1ToBC5();
     bool InitializeBC6H();
     bool InitializeBC7();
 
     bool Compress(FRHICommandList& CommandList, EFormat Format, const FRHITextureRef& SrcTexture, FRHITextureRef& OutTexture);
-    bool Encode(FRHICommandList& CommandList, EFormat Format, const FRHITextureRef& SrcTexture, uint32 NumMips, FRHITextureRef& OutBlocks);
+    bool Encode(FRHICommandList& CommandList, EFormat Format, const FRHITextureRef& SrcTexture, const FEncodeRange& Range, FRHITextureRef& OutBlocks);
 
-    bool CreateBlockTexture(const FRHITextureRef& SrcTexture, uint32 NumMips, EFormat BlockFormat, FRHITextureRef& OutBlocks, TArray<FRHIShaderResourceViewRef>& OutSourceSRVs, TArray<FRHIUnorderedAccessViewRef>& OutBlockUAVs);
-    bool EncodeSinglePass(FRHICommandList& CommandList, const FRHITextureRef& SrcTexture, uint32 NumMips, FRHIComputeShader* Shader, FRHIComputePipelineState* PSO, EFormat BlockFormat, FRHITextureRef& OutBlocks);
-    bool EncodeBC7(FRHICommandList& CommandList, const FRHITextureRef& SrcTexture, uint32 NumMips, FRHITextureRef& OutBlocks);
+    bool CreateBlockTexture(const FRHITextureRef& SrcTexture, const FEncodeRange& Range, EFormat BlockFormat, FRHITextureRef& OutBlocks, TArray<FRHIShaderResourceViewRef>& OutSourceSRVs, TArray<FRHIUnorderedAccessViewRef>& OutBlockUAVs);
+    bool EncodeSinglePass(FRHICommandList& CommandList, const FRHITextureRef& SrcTexture, const FEncodeRange& Range, FRHIComputeShader* Shader, FRHIComputePipelineState* PSO, EFormat BlockFormat, FRHITextureRef& OutBlocks);
+    bool EncodeBC7(FRHICommandList& CommandList, const FRHITextureRef& SrcTexture, const FEncodeRange& Range, FRHITextureRef& OutBlocks);
 
     // BC1-BC5 (single-pass)
     FRHIComputeShaderRef        BC1CompressionShader;

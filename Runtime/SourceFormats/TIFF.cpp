@@ -2,7 +2,10 @@
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
+#include "Core/Platform/CriticalSection.h"
+#include "Core/Tasks/ParallelFor.h"
 #include "Core/Templates/NumericLimits.h"
+#include "Core/Threading/ScopedLock.h"
 #include "SourceFormats/Compression.h"
 #include "SourceFormats/JPEG.h"
 #include "SourceFormats/TIFF.h"
@@ -15,6 +18,9 @@ static constexpr uint16 ClassicMagic = 42;
 static constexpr uint16 BigTIFFMagic = 43;
 static constexpr int32  MaxSide      = 65536;
 static constexpr int32  MaxPages     = 4096;
+
+// The fewest pixels worth a task of their own
+static constexpr int64 PixelsPerJob = 65536;
 
 static constexpr uint16 TagNewSubfileType      = 254;
 static constexpr uint16 TagImageWidth          = 256;
@@ -454,14 +460,13 @@ public:
             return LZWEnd;
         }
 
-        uint32 Code = 0;
-        for (uint32 Bit = 0; Bit < NumBits; ++Bit, ++Position)
-        {
-            const uint32 Value = bLowFirst ? (Data[Position / 8] >> (Position % 8)) & 1u : (Data[Position / 8] >> (7 - Position % 8)) & 1u;
-            Code |= bLowFirst ? Value << Bit : Value << (NumBits - 1 - Bit);
-        }
-
-        return Code;
+        // A code is 12 bits at most, so it's within three bytes wherever it starts
+        const uint64 First = Position / 8;
+        const uint32 Start = static_cast<uint32>(Position % 8);
+        Position += NumBits;
+        const uint32 Bytes[3] = { Data[First], First + 1 < Size ? Data[First + 1] : 0u, First + 2 < Size ? Data[First + 2] : 0u };
+        const uint32 Code     = bLowFirst ? (Bytes[0] | (Bytes[1] << 8) | (Bytes[2] << 16)) >> Start : ((Bytes[0] << 16) | (Bytes[1] << 8) | Bytes[2]) >> (24 - Start - NumBits);
+        return Code & ((1u << NumBits) - 1u);
     }
 
 private:
@@ -577,7 +582,7 @@ static void DecodePackBits(const uint8* Data, uint64 Size, uint8* Output, uint64
 }
 
 // A strip or tile's bytes, uncompressed, into a buffer sized for the whole block: at least Needed bytes have to come out
-static bool DecompressBlock(uint32 Compression, const uint8* Data, uint64 Size, TArray<uint8>& InOutBlock, uint64 Needed)
+static bool DecompressBlock(uint32 Compression, const uint8* Data, uint64 Size, TArray64<uint8>& InOutBlock, uint64 Needed)
 {
     uint64 Written = 0;
     switch (Compression)
@@ -755,8 +760,8 @@ static bool CheckSupported(FTIFFPage& InOutPage, FString& OutError)
 // The page's samples as decoded, chunky whatever the file's layout: bytes for unsigned samples of 8 bits or fewer, floats for the rest
 struct FTIFFSamples
 {
-    TArray<uint8> Bytes;
-    TArray<float> Floats;
+    TArray64<uint8> Bytes;
+    TArray64<float> Floats;
 };
 
 // Where a strip or tile goes: its size in pixels, its place in the image, and its plane, or -1 when it holds every sample
@@ -776,19 +781,19 @@ static bool IsByteSamples(const FTIFFPage& Page)
 
 // The floating-point predictor, as libtiff's fpAcc: a row's bytes summed with the bytes a pixel before, then regrouped from planes of each
 // sample's bytes, its highest first, into samples whose bytes run from the highest
-static void UndoFloatPredictor(uint8* Row, int64 RowBytes, int64 NumSamples, uint32 SampleBytes, int64 Stride, TArray<uint8>& Scratch)
+static void UndoFloatPredictor(uint8* Row, int64 RowBytes, int64 NumSamples, uint32 SampleBytes, int64 Stride, TArray64<uint8>& Scratch)
 {
     for (int64 Index = Stride; Index < RowBytes; ++Index)
     {
         Row[Index] = static_cast<uint8>(Row[Index] + Row[Index - Stride]);
     }
 
-    Scratch.Reset(Row, static_cast<int32>(RowBytes));
+    Scratch.Reset(Row, RowBytes);
     for (int64 Sample = 0; Sample < NumSamples; ++Sample)
     {
         for (uint32 Byte = 0; Byte < SampleBytes; ++Byte)
         {
-            Row[Sample * SampleBytes + Byte] = Scratch[static_cast<int32>(Byte * NumSamples + Sample)];
+            Row[Sample * SampleBytes + Byte] = Scratch[Byte * NumSamples + Sample];
         }
     }
 }
@@ -852,7 +857,7 @@ static float ConvertSample(const FTIFFPage& Page, uint64 Value)
 // A JPEG strip or tile: an abbreviated stream after the tables JPEGTables holds, or a whole one, decoded as 8-bit grey or RGB into the
 // block's rows. As libtiff sets libjpeg up, YCbCr is made RGB and anything else is taken as the samples themselves
 static bool DecodeJPEGBlock(const FTIFFFile& File, const FTIFFPage& Page, const uint8* Data, uint64 Size, int64 Samples, int64 NumColumns, int64 NeededRows, int64 RowBytes,
-    TArray<uint8>& OutBlock)
+    TArray64<uint8>& OutBlock)
 {
     FJPEGDecodeOptions Options;
     if (Page.TablesSize > 0)
@@ -889,7 +894,7 @@ static bool DecodeJPEGBlock(const FTIFFFile& File, const FTIFFPage& Page, const 
 
 // A strip or tile, decompressed, its predictor undone and its samples put in their place in the page's; a tile is decompressed whole, the
 // part of it past the image left out
-static bool DecodeBlock(const FTIFFFile& File, const FTIFFPage& Page, const FTIFFBlock& Block, uint64 Offset, uint64 Bytes, TArray<uint8>& Buffer, TArray<uint8>& Scratch,
+static bool DecodeBlock(const FTIFFFile& File, const FTIFFPage& Page, const FTIFFBlock& Block, uint64 Offset, uint64 Bytes, TArray64<uint8>& Buffer, TArray64<uint8>& Scratch,
     FTIFFSamples& OutSamples)
 {
     const int64  BlockSamples = Block.Plane < 0 ? Page.SamplesPerPixel : 1;
@@ -900,7 +905,7 @@ static bool DecodeBlock(const FTIFFFile& File, const FTIFFPage& Page, const FTIF
     const int64  NumColumns   = Math::Min(Block.Width, Page.Width - Block.X);
     const int64  NeededRows   = Page.bTiled ? Block.Height : NumRows;
 
-    Buffer.Resize(static_cast<int32>(RowBytes * Block.Height));
+    Buffer.Resize(RowBytes * Block.Height);
     if (Offset > File.Size || Bytes > File.Size - Offset)
     {
         return false;
@@ -910,7 +915,7 @@ static bool DecodeBlock(const FTIFFFile& File, const FTIFFPage& Page, const FTIF
     const uint8* Data = File.Data + Offset;
     if (Page.FillOrder == 2)
     {
-        Scratch.Reset(Data, static_cast<int32>(Bytes));
+        Scratch.Reset(Data, static_cast<int64>(Bytes));
         for (uint8& Byte : Scratch)
         {
             Byte = static_cast<uint8>(((Byte * 0x0802u & 0x22110u) | (Byte * 0x8020u & 0x88440u)) * 0x10101u >> 16);
@@ -960,11 +965,11 @@ static bool DecodeBlock(const FTIFFFile& File, const FTIFFPage& Page, const FTIF
                 {
                     // Samples narrower than a byte widen to its range, palette indices aside
                     const bool bWiden = Bits < 8 && Page.Color != ETIFFColor::Palette;
-                    OutSamples.Bytes[static_cast<int32>(Index)] = static_cast<uint8>(bWiden ? Value * 255 / uint64(Mask) : Value);
+                    OutSamples.Bytes[Index] = static_cast<uint8>(bWiden ? Value * 255 / uint64(Mask) : Value);
                 }
                 else
                 {
-                    OutSamples.Floats[static_cast<int32>(Index)] = ConvertSample(Page, Value);
+                    OutSamples.Floats[Index] = ConvertSample(Page, Value);
                 }
             }
         }
@@ -1164,41 +1169,51 @@ bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutIma
     FTIFFSamples Samples;
     if (IsByteSamples(Page))
     {
-        Samples.Bytes.Resize(static_cast<int32>(NumSamples));
-        OutImage.Pixels.Resize(static_cast<int32>(Page.Width * Page.Height * 4));
+        Samples.Bytes.Resize(NumSamples);
+        OutImage.Pixels.Resize(Page.Width * Page.Height * 4);
     }
     else
     {
-        Samples.Floats.Resize(static_cast<int32>(NumSamples));
-        OutImage.Colors.Resize(static_cast<int32>(Page.Width * Page.Height * 4));
+        Samples.Floats.Resize(NumSamples);
+        OutImage.Colors.Resize(Page.Width * Page.Height * 4);
     }
 
-    TArray<uint8> Buffer;
-    TArray<uint8> Scratch;
-    for (int64 Plane = 0; Plane < NumPlanes; ++Plane)
+    // Several at once, as each has pixels or a plane of its own; of those that can't be decoded, the first is the one named
+    const int32      NumBlocks = static_cast<int32>(Across * Down * NumPlanes);
+    FCriticalSection FailedCS;
+    int32            Failed = NumBlocks;
+    Tasks::ParallelForRange(NumBlocks, [&](int32 Begin, int32 End)
     {
-        for (int64 Index = 0; Index < Across * Down; ++Index)
+        TArray64<uint8> Buffer;
+        TArray64<uint8> Scratch;
+        for (int32 Number = Begin; Number < End; ++Number)
         {
+            const int64 Index = Number % (Across * Down);
             FTIFFBlock Block;
             Block.Width  = BlockWidth;
             Block.Height = BlockHeight;
             Block.X      = (Index % Across) * BlockWidth;
             Block.Y      = (Index / Across) * BlockHeight;
-            Block.Plane  = Page.Planar == PlanarSeparate ? static_cast<int32>(Plane) : -1;
-
-            const int32 Number = static_cast<int32>(Plane * Across * Down + Index);
+            Block.Plane  = Page.Planar == PlanarSeparate ? static_cast<int32>(Number / (Across * Down)) : -1;
             if (!DecodeBlock(File, Page, Block, Page.Offsets[Number], Page.ByteCounts[Number], Buffer, Scratch, Samples))
             {
-                OutError = FString::Printf(TEXT("%s %d's %llu bytes don't hold what it needs"), Page.bTiled ? TEXT("tile") : TEXT("strip"), Number, Page.ByteCounts[Number]);
-                return false;
+                SCOPED_LOCK(FailedCS);
+                Failed = Math::Min(Failed, Number);
+                return;
             }
         }
+    }, static_cast<int32>(Math::Clamp<int64>(PixelsPerJob / (BlockWidth * BlockHeight), 1, NumBlocks)));
+
+    if (Failed < NumBlocks)
+    {
+        OutError = FString::Printf(TEXT("%s %d's %llu bytes don't hold what it needs"), Page.bTiled ? TEXT("tile") : TEXT("strip"), Failed, Page.ByteCounts[Failed]);
+        return false;
     }
 
-    for (int64 Row = 0; Row < Page.Height; ++Row)
+    Tasks::ParallelFor(static_cast<int32>(Page.Height), [&](int32 Row)
     {
         ConvertRow(Page, Samples, Row, OutImage);
-    }
+    }, static_cast<int32>(PixelsPerJob / Page.Width));
 
     int32 Width  = static_cast<int32>(Page.Width);
     int32 Height = static_cast<int32>(Page.Height);

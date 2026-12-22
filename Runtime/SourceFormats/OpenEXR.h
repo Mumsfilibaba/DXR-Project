@@ -258,6 +258,9 @@ struct SOURCEFORMATS_API OpenEXR
     /** @return Returns the index in Levels of the level numbered LevelX across and LevelY down, or -1 when the image doesn't store it */
     NODISCARD static int32 FindLevel(const FEXRImage& Image, int32 LevelX, int32 LevelY);
 
+    /** @brief Convert Count samples of a channel's data from its First on to floats */
+    static void ConvertSamples(EEXRPixelType Type, const uint8* Samples, int64 First, int64 Count, float* OutValues);
+
     /** @brief Convert a channel's samples in one level to floats, row by row over its sampled size */
     static void GetChannelFloats(const FEXRImage& Image, int32 ChannelIndex, TArray64<float>& OutValues, int32 LevelIndex = 0);
 

@@ -1,6 +1,8 @@
 #include "MathTest.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Math/Float.h>
+#include <Core/Memory/Memory.h>
 #include <Core/Templates/NumericLimits.h>
 
 static float DecodeHalf(uint16 Bits)
@@ -61,6 +63,68 @@ bool TestFloat16()
     const FFloat16 NotANumber(TNumericLimits<float>::NaN());
     TEST_EXPECT((NotANumber.Encoded & 0x7C00) == 0x7C00 && (NotANumber.Encoded & 0x03FF) != 0);
     TEST_EXPECT(FFloat16(TNumericLimits<float>::Infinity()).Encoded == 0x7C00);
+
+    TEST_SECTION(TEXT("FFloat16::ToFloats and FromFloats (every half, and floats around every rounding, as one at a time)"));
+    {
+        // Every half, from an odd start and to an odd end, so both the wide loop and what's left over are read
+        TArray<uint16> Halves;
+        for (int32 Bits = 0; Bits < 65536; ++Bits)
+        {
+            Halves.Add(static_cast<uint16>(Bits));
+        }
+
+        const int32   Count = Halves.Size() - 3;
+        TArray<float> Floats;
+        Floats.Resize(Count);
+        FFloat16::ToFloats(Halves.Data() + 1, Floats.Data(), Count);
+
+        // By their bits, as fast floating-point math takes a NaN for equal to itself; the quiet bit is all a NaN may differ in
+        bool bWidened = true;
+        for (int32 Index = 0; Index < Count; ++Index)
+        {
+            const float Expected     = DecodeHalf(Halves[Index + 1]);
+            uint32      ExpectedBits = 0;
+            uint32      Bits         = 0;
+            Memory::Memcpy(&ExpectedBits, &Expected, sizeof(float));
+            Memory::Memcpy(&Bits, &Floats[Index], sizeof(float));
+            const uint32 QuietBit = (ExpectedBits & 0x7FFFFFFFu) > 0x7F800000u ? 0x00400000u : 0u;
+            bWidened = bWidened && (Bits | QuietBit) == (ExpectedBits | QuietBit);
+        }
+
+        TEST_EXPECT(bWidened);
+
+        // Each finite half, the point midway to the next and the floats either side of both, of either sign, with infinities, NaN and floats
+        // past a half's range at both ends
+        TArray<float> Sources = { TNumericLimits<float>::Infinity(), -TNumericLimits<float>::Infinity(), TNumericLimits<float>::NaN(), 65504.0f, 65519.996f, 65520.0f, 1.0e30f, 1.0e-30f, -0.0f };
+        for (int32 Bits = 0; Bits < 0x7BFF; ++Bits)
+        {
+            const float Low    = DecodeHalf(static_cast<uint16>(Bits));
+            const float Middle = Low + (DecodeHalf(static_cast<uint16>(Bits + 1)) - Low) * 0.5f;
+            for (const float Value : { Low, Middle })
+            {
+                uint32 Encoded = 0;
+                Memory::Memcpy(&Encoded, &Value, sizeof(float));
+                for (int32 Step = Encoded > 0 ? -1 : 0; Step <= 1; ++Step)
+                {
+                    const uint32 Stepped = Encoded + static_cast<uint32>(Step);
+                    float        Source  = 0.0f;
+                    Memory::Memcpy(&Source, &Stepped, sizeof(float));
+                    Sources.Add(Bits & 1 ? -Source : Source);
+                }
+            }
+        }
+
+        TArray<uint16> Narrowed;
+        Narrowed.Resize(Sources.Size());
+        FFloat16::FromFloats(Sources.Data(), Narrowed.Data(), Sources.Size());
+        bool bNarrowed = Sources.Size() > 180000;
+        for (int32 Index = 0; Index < Sources.Size(); ++Index)
+        {
+            bNarrowed = bNarrowed && Narrowed[Index] == FFloat16(Sources[Index]).Encoded;
+        }
+
+        TEST_EXPECT(bNarrowed);
+    }
 
     TEST_END();
 }

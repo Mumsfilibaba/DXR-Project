@@ -2,7 +2,10 @@
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
+#include "Core/Platform/CriticalSection.h"
+#include "Core/Tasks/ParallelFor.h"
 #include "Core/Templates/NumericLimits.h"
+#include "Core/Threading/ScopedLock.h"
 #include "SourceFormats/BinaryReader.h"
 #include "SourceFormats/Compression.h"
 #include "SourceFormats/OpenEXR.h"
@@ -985,7 +988,16 @@ static bool DecodeDeepPart(const uint8* Data, uint64 Size, int32 PartIndex, bool
     return true;
 }
 
-// Decodes every chunk of a part. Each says which lines or tile it holds, so they're placed by that, whatever order the file stores them in
+// A part's chunk as the file holds it, and the lines or tile it says it is
+struct FEXRPackedChunk
+{
+    FEXRChunkRegion Region;
+    const uint8*    Packed     = nullptr;
+    uint64          PackedSize = 0;
+};
+
+// Decodes every chunk of a part, several at once, as no two hold the same lines. Each says which lines or tile it holds, so they're placed
+// by that, whatever order the file stores them in; of the chunks that can't be decoded, the first in that order is the one named
 static bool DecodePart(const uint8* Data, uint64 Size, int32 PartIndex, bool bMultipart, const TArray<uint64>& Offsets, const TArray<FEXRLevelTiles>& LevelTiles, FEXRImage& Image, FString& OutError)
 {
     const FEXRHeader& Header        = Image.Header;
@@ -996,11 +1008,11 @@ static bool DecodePart(const uint8* Data, uint64 Size, int32 PartIndex, bool bMu
         return DecodeDeepPart(Data, Size, PartIndex, bMultipart, Offsets, LevelTiles, Image, OutError);
     }
 
-    TArray<bool>  Decoded;
-    TArray<uint8> Unpacked;
-    TArray<uint8> Scratch;
-    Decoded.Reset(Offsets.Size(), false);
-
+    TArray<bool>            Found;
+    TArray<FEXRPackedChunk> Chunks;
+    FString                 InvalidChunk;
+    Found.Reset(Offsets.Size(), false);
+    Chunks.Reserve(Offsets.Size());
     for (uint64 Offset : Offsets)
     {
         FBinaryReader Chunk(Data, Size);
@@ -1009,30 +1021,52 @@ static bool DecodePart(const uint8* Data, uint64 Size, int32 PartIndex, bool bMu
         // A multi-part file's chunks start with their part's number
         const bool bPart = !bMultipart || Chunk.ReadInt32() == PartIndex;
 
-        FEXRChunkRegion Region;
-        const bool   bRegion    = bTiled ? ReadTileRegion(Chunk, Image, LevelTiles, Region) : ReadLineRegion(Chunk, Image, LinesPerChunk, Region);
-        const int32  PackedSize = Chunk.ReadInt32();
-        const uint8* Packed     = PackedSize >= 0 ? Chunk.ReadView(static_cast<uint64>(PackedSize)) : nullptr;
-        if (!bPart || !bRegion || !Packed || Decoded[static_cast<int32>(Region.ChunkIndex)])
+        FEXRPackedChunk Read;
+        const bool  bRegion    = bTiled ? ReadTileRegion(Chunk, Image, LevelTiles, Read.Region) : ReadLineRegion(Chunk, Image, LinesPerChunk, Read.Region);
+        const int32 PackedSize = Chunk.ReadInt32();
+        Read.Packed     = PackedSize >= 0 ? Chunk.ReadView(static_cast<uint64>(PackedSize)) : nullptr;
+        Read.PackedSize = uint64(Math::Max(PackedSize, 0));
+        if (!bPart || !bRegion || !Read.Packed || Found[static_cast<int32>(Read.Region.ChunkIndex)])
         {
-            OutError = FString::Printf(TEXT("the chunk at offset %llu isn't valid"), static_cast<unsigned long long>(Offset));
-            return false;
+            InvalidChunk = FString::Printf(TEXT("the chunk at offset %llu isn't valid"), static_cast<unsigned long long>(Offset));
+            break;
         }
 
-        Decoded[static_cast<int32>(Region.ChunkIndex)] = true;
-
-        FEXRLevel& Level = Image.Levels[Region.LevelIndex];
-        if (!UnpackChunk(Header, Region, Packed, uint64(PackedSize), Level, Unpacked, Scratch))
-        {
-            const CHAR_T* Compression = OpenEXR::GetCompressionName(Header.Compression);
-            OutError = bTiled ?
-                FString::Printf(TEXT("the %s tile at %d, %d of level %d, %d can't be decompressed"), Compression, Region.MinX, Region.MinY, Level.LevelX, Level.LevelY) :
-                FString::Printf(TEXT("the %s chunk of lines %d to %d can't be decompressed"), Compression, Header.DataWindow.MinY + Region.MinY, Header.DataWindow.MinY + Region.MaxY);
-            return false;
-        }
+        Found[static_cast<int32>(Read.Region.ChunkIndex)] = true;
+        Chunks.Add(Read);
     }
 
-    return true;
+    FCriticalSection FailedCS;
+    int32            Failed = Chunks.Size();
+    Tasks::ParallelForRange(Chunks.Size(), [&](int32 Begin, int32 End)
+    {
+        TArray<uint8> Unpacked;
+        TArray<uint8> Scratch;
+        for (int32 Index = Begin; Index < End; ++Index)
+        {
+            const FEXRPackedChunk& Chunk = Chunks[Index];
+            if (!UnpackChunk(Header, Chunk.Region, Chunk.Packed, Chunk.PackedSize, Image.Levels[Chunk.Region.LevelIndex], Unpacked, Scratch))
+            {
+                SCOPED_LOCK(FailedCS);
+                Failed = Math::Min(Failed, Index);
+                return;
+            }
+        }
+    });
+
+    if (Failed < Chunks.Size())
+    {
+        const FEXRChunkRegion& Region      = Chunks[Failed].Region;
+        const FEXRLevel&       Level       = Image.Levels[Region.LevelIndex];
+        const CHAR_T*          Compression = OpenEXR::GetCompressionName(Header.Compression);
+        OutError = bTiled ?
+            FString::Printf(TEXT("the %s tile at %d, %d of level %d, %d can't be decompressed"), Compression, Region.MinX, Region.MinY, Level.LevelX, Level.LevelY) :
+            FString::Printf(TEXT("the %s chunk of lines %d to %d can't be decompressed"), Compression, Header.DataWindow.MinY + Region.MinY, Header.DataWindow.MinY + Region.MaxY);
+        return false;
+    }
+
+    OutError = InvalidChunk.IsEmpty() ? OutError : InvalidChunk;
+    return InvalidChunk.IsEmpty();
 }
 
 bool OpenEXR::IsEXR(const uint8* Data, uint64 Size)
@@ -1289,29 +1323,34 @@ int32 OpenEXR::FindChannel(const FEXRImage& Image, const FString& Name)
 
 void OpenEXR::GetChannelFloats(const FEXRImage& Image, int32 ChannelIndex, TArray64<float>& OutValues, int32 LevelIndex)
 {
-    const FEXRChannel&     Channel = Image.Header.Channels[ChannelIndex];
+    const EEXRPixelType    Type    = Image.Header.Channels[ChannelIndex].Type;
     const TArray64<uint8>& Samples = Image.Levels[LevelIndex].ChannelData[ChannelIndex];
-    const int64            Count   = Samples.Size() / GetPixelSize(Channel.Type);
+    const int64            Count   = Samples.Size() / GetPixelSize(Type);
 
     OutValues.Resize(Count);
-    for (int32 Index = 0; Index < Count; ++Index)
+    ConvertSamples(Type, Samples.Data(), 0, Count, OutValues.Data());
+}
+
+void OpenEXR::ConvertSamples(EEXRPixelType Type, const uint8* Samples, int64 First, int64 Count, float* OutValues)
+{
+    const uint8* Source = Samples + First * GetPixelSize(Type);
+    if (Type == EEXRPixelType::Half)
     {
-        if (Channel.Type == EEXRPixelType::Half)
-        {
-            FFloat16 Half;
-            Memory::Memcpy(&Half.Encoded, Samples.Data() + Index * 2, sizeof(uint16));
-            OutValues[Index] = Half.GetFloat();
-        }
-        else if (Channel.Type == EEXRPixelType::Float)
-        {
-            Memory::Memcpy(&OutValues[Index], Samples.Data() + Index * 4, sizeof(float));
-        }
-        else
-        {
-            uint32 Value = 0;
-            Memory::Memcpy(&Value, Samples.Data() + Index * 4, sizeof(uint32));
-            OutValues[Index] = static_cast<float>(Value);
-        }
+        FFloat16::ToFloats(reinterpret_cast<const uint16*>(Source), OutValues, Count);
+        return;
+    }
+
+    if (Type == EEXRPixelType::Float)
+    {
+        Memory::Memcpy(OutValues, Source, uint64(Count) * sizeof(float));
+        return;
+    }
+
+    for (int64 Index = 0; Index < Count; ++Index)
+    {
+        uint32 Value = 0;
+        Memory::Memcpy(&Value, Source + Index * 4, sizeof(uint32));
+        OutValues[Index] = static_cast<float>(Value);
     }
 }
 

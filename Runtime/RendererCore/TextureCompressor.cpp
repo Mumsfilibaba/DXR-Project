@@ -315,9 +315,57 @@ bool FTextureCompressor::InitializeBC7()
     return true;
 }
 
-bool FTextureCompressor::EncodeBlocks(FRHICommandList& CommandList, EFormat Format, const FRHITextureRef& SrcTexture, FRHITextureRef& OutBlocks)
+static FIntVector2 GetMipBlocks(const FRHITextureDesc& Desc, uint32 Mip)
 {
-    return Encode(CommandList, Format, SrcTexture, 1, OutBlocks);
+    return FIntVector2(Math::DivideByMultiple(Math::Max(Desc.Extent.X >> Mip, 1), BC_BLOCK_SIZE), Math::DivideByMultiple(Math::Max(Desc.Extent.Y >> Mip, 1), BC_BLOCK_SIZE));
+}
+
+bool FTextureCompressor::EncodeBlocks(FRHICommandList& CommandList, EFormat Format, const FRHITextureRef& SrcTexture, TArray<FTextureMipBlocks>& OutMips)
+{
+    const FRHITextureDesc SourceDesc = SrcTexture->GetDesc();
+    const uint32          NumMips    = SourceDesc.NumMipLevels;
+
+    OutMips.Clear();
+    while (static_cast<uint32>(OutMips.Size()) < NumMips)
+    {
+        FEncodeRange Range;
+        Range.FirstMip = static_cast<uint32>(OutMips.Size());
+        Range.NumMips  = 1;
+        Range.Extent   = GetMipBlocks(SourceDesc, Range.FirstMip);
+
+        // Levels round down where a mip's blocks round up, so the texture grows until each level holds its mip's. The mips below 4x4, a
+        // block each still, have levels in it only if it's tiny, and otherwise get a tiny one of their own
+        for (; Range.FirstMip + Range.NumMips < NumMips; ++Range.NumMips)
+        {
+            const FIntVector2 MipBlocks = GetMipBlocks(SourceDesc, Range.FirstMip + Range.NumMips);
+            if (Math::Max(Range.Extent.X, Range.Extent.Y) >> Range.NumMips == 0)
+            {
+                if (1 << Range.NumMips > BC_BLOCK_SIZE)
+                {
+                    break;
+                }
+
+                Range.Extent.X = 1 << Range.NumMips;
+            }
+
+            Range.Extent.X = Math::Max(Range.Extent.X >> Range.NumMips, 1) < MipBlocks.X ? MipBlocks.X << Range.NumMips : Range.Extent.X;
+            Range.Extent.Y = Math::Max(Range.Extent.Y >> Range.NumMips, 1) < MipBlocks.Y ? MipBlocks.Y << Range.NumMips : Range.Extent.Y;
+        }
+
+        FRHITextureRef Blocks;
+        if (!Encode(CommandList, Format, SrcTexture, Range, Blocks))
+        {
+            return false;
+        }
+
+        for (uint32 Level = 0; Level < Range.NumMips; ++Level)
+        {
+            const FIntVector2 MipBlocks = GetMipBlocks(SourceDesc, Range.FirstMip + Level);
+            OutMips.Add({ Blocks, Level, static_cast<uint32>(MipBlocks.X), static_cast<uint32>(MipBlocks.Y) });
+        }
+    }
+
+    return true;
 }
 
 bool FTextureCompressor::Compress(FRHICommandList& CommandList, EFormat Format, const FRHITextureRef& SrcTexture, FRHITextureRef& OutTexture)
@@ -331,8 +379,12 @@ bool FTextureCompressor::Compress(FRHICommandList& CommandList, EFormat Format, 
 
     const uint32 NumMips = Math::Min(Math::MipCountAboveMinSize(SourceDesc.Extent.X, SourceDesc.Extent.Y, BC_BLOCK_SIZE), SourceDesc.NumMipLevels);
 
+    FEncodeRange Range;
+    Range.NumMips = NumMips;
+    Range.Extent  = GetMipBlocks(SourceDesc, 0);
+
     FRHITextureRef Blocks;
-    if (!Encode(CommandList, Format, SrcTexture, NumMips, Blocks))
+    if (!Encode(CommandList, Format, SrcTexture, Range, Blocks))
     {
         return false;
     }
@@ -365,42 +417,39 @@ bool FTextureCompressor::Compress(FRHICommandList& CommandList, EFormat Format, 
     return true;
 }
 
-bool FTextureCompressor::Encode(FRHICommandList& CommandList, EFormat Format, const FRHITextureRef& SrcTexture, uint32 NumMips, FRHITextureRef& OutBlocks)
+bool FTextureCompressor::Encode(FRHICommandList& CommandList, EFormat Format, const FRHITextureRef& SrcTexture, const FEncodeRange& Range, FRHITextureRef& OutBlocks)
 {
     switch (Format)
     {
         case EFormat::BC1_UNorm:
         case EFormat::BC1_UNorm_SRGB:
-            return EncodeSinglePass(CommandList, SrcTexture, NumMips, BC1CompressionShader.Get(), BC1CompressionPSO.Get(), EFormat::R32G32_Uint, OutBlocks);
+            return EncodeSinglePass(CommandList, SrcTexture, Range, BC1CompressionShader.Get(), BC1CompressionPSO.Get(), EFormat::R32G32_Uint, OutBlocks);
         case EFormat::BC2_UNorm:
         case EFormat::BC2_UNorm_SRGB:
-            return EncodeSinglePass(CommandList, SrcTexture, NumMips, BC2CompressionShader.Get(), BC2CompressionPSO.Get(), EFormat::R32G32B32A32_Uint, OutBlocks);
+            return EncodeSinglePass(CommandList, SrcTexture, Range, BC2CompressionShader.Get(), BC2CompressionPSO.Get(), EFormat::R32G32B32A32_Uint, OutBlocks);
         case EFormat::BC3_UNorm:
         case EFormat::BC3_UNorm_SRGB:
-            return EncodeSinglePass(CommandList, SrcTexture, NumMips, BC3CompressionShader.Get(), BC3CompressionPSO.Get(), EFormat::R32G32B32A32_Uint, OutBlocks);
+            return EncodeSinglePass(CommandList, SrcTexture, Range, BC3CompressionShader.Get(), BC3CompressionPSO.Get(), EFormat::R32G32B32A32_Uint, OutBlocks);
         case EFormat::BC4_UNorm:
-            return EncodeSinglePass(CommandList, SrcTexture, NumMips, BC4CompressionShader.Get(), BC4CompressionPSO.Get(), EFormat::R32G32_Uint, OutBlocks);
+            return EncodeSinglePass(CommandList, SrcTexture, Range, BC4CompressionShader.Get(), BC4CompressionPSO.Get(), EFormat::R32G32_Uint, OutBlocks);
         case EFormat::BC5_UNorm:
-            return EncodeSinglePass(CommandList, SrcTexture, NumMips, BC5CompressionShader.Get(), BC5CompressionPSO.Get(), EFormat::R32G32B32A32_Uint, OutBlocks);
+            return EncodeSinglePass(CommandList, SrcTexture, Range, BC5CompressionShader.Get(), BC5CompressionPSO.Get(), EFormat::R32G32B32A32_Uint, OutBlocks);
         case EFormat::BC6H_UF16:
-            return EncodeSinglePass(CommandList, SrcTexture, NumMips, BC6HCompressionShader.Get(), BC6HCompressionPSO.Get(), EFormat::R32G32B32A32_Uint, OutBlocks);
+            return EncodeSinglePass(CommandList, SrcTexture, Range, BC6HCompressionShader.Get(), BC6HCompressionPSO.Get(), EFormat::R32G32B32A32_Uint, OutBlocks);
         case EFormat::BC7_UNorm:
         case EFormat::BC7_UNorm_SRGB:
-            return EncodeBC7(CommandList, SrcTexture, NumMips, OutBlocks);
+            return EncodeBC7(CommandList, SrcTexture, Range, OutBlocks);
         default:
             LOG_ERROR("[FTextureCompressor] Cannot compress to %s", ToString(Format));
             return false;
     }
 }
 
-bool FTextureCompressor::CreateBlockTexture(const FRHITextureRef& SrcTexture, uint32 NumMips, EFormat BlockFormat, FRHITextureRef& OutBlocks, TArray<FRHIShaderResourceViewRef>& OutSourceSRVs, TArray<FRHIUnorderedAccessViewRef>& OutBlockUAVs)
+bool FTextureCompressor::CreateBlockTexture(const FRHITextureRef& SrcTexture, const FEncodeRange& Range, EFormat BlockFormat, FRHITextureRef& OutBlocks, TArray<FRHIShaderResourceViewRef>& OutSourceSRVs, TArray<FRHIUnorderedAccessViewRef>& OutBlockUAVs)
 {
     const FRHITextureDesc SourceDesc = SrcTexture->GetDesc();
 
-    const int32 BlocksX = Math::DivideByMultiple(SourceDesc.Extent.X, BC_BLOCK_SIZE);
-    const int32 BlocksY = Math::DivideByMultiple(SourceDesc.Extent.Y, BC_BLOCK_SIZE);
-
-    FRHITextureDesc BlocksDesc = FRHITextureDesc::CreateTexture2D(BlockFormat, BlocksX, BlocksY, NumMips, 1, ETextureUsageFlags::UnorderedAccessTexture | ETextureUsageFlags::CopySource);
+    FRHITextureDesc BlocksDesc = FRHITextureDesc::CreateTexture2D(BlockFormat, Range.Extent.X, Range.Extent.Y, Range.NumMips, 1, ETextureUsageFlags::UnorderedAccessTexture | ETextureUsageFlags::CopySource);
     OutBlocks = RHI::CreateTexture(BlocksDesc, ERHIResourceState::UnorderedAccess);
 
     if (!OutBlocks)
@@ -409,12 +458,12 @@ bool FTextureCompressor::CreateBlockTexture(const FRHITextureRef& SrcTexture, ui
         return false;
     }
 
-    OutSourceSRVs.Reserve(NumMips);
-    OutBlockUAVs.Reserve(NumMips);
+    OutSourceSRVs.Reserve(Range.NumMips);
+    OutBlockUAVs.Reserve(Range.NumMips);
 
-    for (uint32 Mip = 0; Mip < NumMips; Mip++)
+    for (uint32 Mip = 0; Mip < Range.NumMips; Mip++)
     {
-        const FRHIShaderResourceViewDesc SRVDesc = FRHIShaderResourceViewDesc::CreateTexture2D(SourceDesc.Format, uint8(Mip), 1);
+        const FRHIShaderResourceViewDesc SRVDesc = FRHIShaderResourceViewDesc::CreateTexture2D(SourceDesc.Format, uint8(Range.FirstMip + Mip), 1);
 
         FRHIShaderResourceViewRef SourceSRV = RHI::CreateShaderResourceView(SrcTexture.Get(), SRVDesc);
         if (!SourceSRV)
@@ -440,22 +489,22 @@ bool FTextureCompressor::CreateBlockTexture(const FRHITextureRef& SrcTexture, ui
     return true;
 }
 
-bool FTextureCompressor::EncodeSinglePass(FRHICommandList& CommandList, const FRHITextureRef& SrcTexture, uint32 NumMips, FRHIComputeShader* Shader, FRHIComputePipelineState* PSO, EFormat BlockFormat, FRHITextureRef& OutBlocks)
+bool FTextureCompressor::EncodeSinglePass(FRHICommandList& CommandList, const FRHITextureRef& SrcTexture, const FEncodeRange& Range, FRHIComputeShader* Shader, FRHIComputePipelineState* PSO, EFormat BlockFormat, FRHITextureRef& OutBlocks)
 {
     TArray<FRHIShaderResourceViewRef>  SourceSRVs;
     TArray<FRHIUnorderedAccessViewRef> CompressedUAVs;
 
-    if (!CreateBlockTexture(SrcTexture, NumMips, BlockFormat, OutBlocks, SourceSRVs, CompressedUAVs))
+    if (!CreateBlockTexture(SrcTexture, Range, BlockFormat, OutBlocks, SourceSRVs, CompressedUAVs))
     {
         return false;
     }
 
     CommandList.SetComputePipelineState(PSO);
 
-    int32 MipWidth  = SrcTexture->GetDesc().Extent.X;
-    int32 MipHeight = SrcTexture->GetDesc().Extent.Y;
+    int32 MipWidth  = Math::Max(SrcTexture->GetDesc().Extent.X >> Range.FirstMip, 1);
+    int32 MipHeight = Math::Max(SrcTexture->GetDesc().Extent.Y >> Range.FirstMip, 1);
 
-    for (uint32 Mip = 0; Mip < NumMips; Mip++)
+    for (uint32 Mip = 0; Mip < Range.NumMips; Mip++)
     {
         const int32 MipBlocksX = Math::DivideByMultiple(MipWidth, BC_BLOCK_SIZE);
         const int32 MipBlocksY = Math::DivideByMultiple(MipHeight, BC_BLOCK_SIZE);
@@ -484,13 +533,11 @@ bool FTextureCompressor::EncodeSinglePass(FRHICommandList& CommandList, const FR
     return true;
 }
 
-bool FTextureCompressor::EncodeBC7(FRHICommandList& CommandList, const FRHITextureRef& SrcTexture, uint32 NumMips, FRHITextureRef& OutBlocks)
+bool FTextureCompressor::EncodeBC7(FRHICommandList& CommandList, const FRHITextureRef& SrcTexture, const FEncodeRange& Range, FRHITextureRef& OutBlocks)
 {
-    const FRHITextureDesc SourceDesc = SrcTexture->GetDesc();
-
-    const int32 BlocksX         = Math::DivideByMultiple(SourceDesc.Extent.X, BC_BLOCK_SIZE);
-    const int32 BlocksY         = Math::DivideByMultiple(SourceDesc.Extent.Y, BC_BLOCK_SIZE);
-    const uint32 MaxTotalBlocks = static_cast<uint32>(BlocksX * BlocksY);
+    const FRHITextureDesc SourceDesc     = SrcTexture->GetDesc();
+    const FIntVector2     LargestBlocks  = GetMipBlocks(SourceDesc, Range.FirstMip);
+    const uint32          MaxTotalBlocks = static_cast<uint32>(LargestBlocks.X * LargestBlocks.Y);
 
     // Structured buffers for mode-selection ping-pong (uint4 per block), sized for the largest mip
     const uint32 StructuredStride = sizeof(uint32) * 4;
@@ -527,7 +574,7 @@ bool FTextureCompressor::EncodeBC7(FRHICommandList& CommandList, const FRHITextu
     TArray<FRHIShaderResourceViewRef>  SourceSRVs;
     TArray<FRHIUnorderedAccessViewRef> CompressedUAVs;
 
-    if (!CreateBlockTexture(SrcTexture, NumMips, EFormat::R32G32B32A32_Uint, OutBlocks, SourceSRVs, CompressedUAVs))
+    if (!CreateBlockTexture(SrcTexture, Range, EFormat::R32G32B32A32_Uint, OutBlocks, SourceSRVs, CompressedUAVs))
     {
         return false;
     }
@@ -579,10 +626,10 @@ bool FTextureCompressor::EncodeBC7(FRHICommandList& CommandList, const FRHITextu
         }
     };
 
-    int32 MipWidth  = SourceDesc.Extent.X;
-    int32 MipHeight = SourceDesc.Extent.Y;
+    int32 MipWidth  = Math::Max(SourceDesc.Extent.X >> Range.FirstMip, 1);
+    int32 MipHeight = Math::Max(SourceDesc.Extent.Y >> Range.FirstMip, 1);
 
-    for (uint32 Mip = 0; Mip < NumMips; Mip++)
+    for (uint32 Mip = 0; Mip < Range.NumMips; Mip++)
     {
         const int32  MipBlocksX     = Math::DivideByMultiple(MipWidth, BC_BLOCK_SIZE);
         const int32  MipBlocksY     = Math::DivideByMultiple(MipHeight, BC_BLOCK_SIZE);
@@ -631,7 +678,7 @@ bool FTextureCompressor::EncodeBC7(FRHICommandList& CommandList, const FRHITextu
         DispatchBlocks(BC7EncodeBlockShader.Get(), BC7_BLOCKS_PER_GROUP_ENC);
         CommandList.UnorderedAccessBarrier(OutBlocks.Get());
 
-        if (Mip + 1 < NumMips)
+        if (Mip + 1 < Range.NumMips)
         {
             CommandList.TransitionBarrier(FRHITransitionBarrierDesc::CreateBuffer(BufB.Get(), ERHIResourceState::NonPixelShaderResource, ERHIResourceState::UnorderedAccess));
         }

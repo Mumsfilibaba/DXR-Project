@@ -1,5 +1,6 @@
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
+#include "Core/Tasks/ParallelFor.h"
 #include "SourceFormats/OpenEXR.h"
 
 // Layers, views and colour, after OpenEXR's ImfMultiView, ImfRgbaFile, ImfRgbaYca, ImfChromaticities and ImfAcesFile (BSD-3-Clause, Copyright
@@ -11,6 +12,9 @@
 static constexpr int32 ChromaTaps                = 14;
 static constexpr float ChromaFilter[ChromaTaps] = { 0.002128f, -0.007540f, 0.019597f, -0.043159f, 0.087929f, -0.186077f, 0.627123f,
     0.627123f, -0.186077f, 0.087929f, -0.043159f, 0.019597f, -0.007540f, 0.002128f };
+
+// The fewest pixels worth a task of their own
+static constexpr int32 PixelsPerJob = 65536;
 
 // Each step rounds as OpenEXR's do, so the order of its float operations is kept
 DISABLE_FAST_FLOAT_MATH
@@ -98,16 +102,21 @@ static void SpreadChannel(const FEXRImage& Image, int32 LevelIndex, int32 Channe
     const FEXRLevel&   Level   = Image.Levels[LevelIndex];
     const FEXRChannel& Channel = Image.Header.Channels[ChannelIndex];
     const int32        Samples = Level.Width / Channel.XSampling;
-
-    TArray64<float> Values;
-    OpenEXR::GetChannelFloats(Image, ChannelIndex, Values, LevelIndex);
-    for (int32 Y = 0; Y < Level.Height; ++Y)
+    const uint8*       Data    = Level.ChannelData[ChannelIndex].Data();
+    Tasks::ParallelForRange(Level.Height, [&](int32 Begin, int32 End)
     {
-        for (int32 X = 0; X < Level.Width; ++X)
+        TArray<float> Line;
+        Line.Resize(Samples);
+        for (int32 Y = Begin; Y < End; ++Y)
         {
-            Output[(Y * Level.Width + X) * Stride] = Values[(Y / Channel.YSampling) * Samples + X / Channel.XSampling];
+            OpenEXR::ConvertSamples(Channel.Type, Data, int64(Y / Channel.YSampling) * Samples, Samples, Line.Data());
+            float* Out = Output + int64(Y) * Level.Width * Stride;
+            for (int32 X = 0; X < Level.Width; ++X, Out += Stride)
+            {
+                *Out = Line[X / Channel.XSampling];
+            }
         }
-    }
+    }, PixelsPerJob / Math::Max(Level.Width, 1));
 }
 
 // A line's luminance, alpha and chroma: the chroma, sampled at every other pixel of every other line, rebuilt between its samples on the
@@ -241,7 +250,7 @@ static void ConvertSubsampledChroma(const FEXRImage& Image, const FEXRLayer& Lay
     OpenEXR::GetChannelFloats(Image, Layer.BlueChroma, Planes[2]);
     if (Layer.Alpha >= 0)
     {
-        Planes[3].Resize(Width * Height);
+        Planes[3].Resize(int64(Width) * Height);
         SpreadChannel(Image, 0, Layer.Alpha, Planes[3].Data(), 1);
     }
 
@@ -260,11 +269,11 @@ static void ConvertSubsampledChroma(const FEXRImage& Image, const FEXRLayer& Lay
     };
 
     // RGB for the lines from one above the window to one below it, the extra ones only for the saturation check
-    TArray<float> Rgb;
-    Rgb.Resize((Height + 2) * Width * 4);
+    TArray64<float> Rgb;
+    Rgb.Resize((int64(Height) + 2) * Width * 4);
     for (int32 Line = -1; Line <= Height; ++Line)
     {
-        float* Out = Rgb.Data() + (Line + 1) * Width * 4;
+        float* Out = Rgb.Data() + (int64(Line) + 1) * Width * 4;
         for (int32 X = 0; X < Width; ++X)
         {
             const FYcaLine& Center     = GetLine(Line);
@@ -289,11 +298,11 @@ static void ConvertSubsampledChroma(const FEXRImage& Image, const FEXRLayer& Lay
         }
     }
 
-    OutColors.Resize(Width * Height * 4);
+    OutColors.Resize(int64(Width) * Height * 4);
     for (int32 Line = 0; Line < Height; ++Line)
     {
-        const float* Above = Rgb.Data() + Line * Width * 4;
-        FixSaturation(Weights, Above, Above + Width * 4, Above + Width * 8, Width, OutColors.Data() + Line * Width * 4);
+        const float* Above = Rgb.Data() + int64(Line) * Width * 4;
+        FixSaturation(Weights, Above, Above + Width * 4, Above + Width * 8, Width, OutColors.Data() + int64(Line) * Width * 4);
     }
 }
 
@@ -428,7 +437,8 @@ void OpenEXR::GetLayerColors(const FEXRFile& File, const FEXRLayer& Layer, int32
         Sources[2] = bChroma ? Layer.BlueChroma : Layer.Luminance;
     }
 
-    OutColors.Resize(Level.Width * Level.Height * 4);
+    const int64 NumPixels = int64(Level.Width) * Level.Height;
+    OutColors.Resize(NumPixels * 4);
     for (int32 Component = 0; Component < 4; ++Component)
     {
         if (Sources[Component] >= 0)
@@ -437,13 +447,13 @@ void OpenEXR::GetLayerColors(const FEXRFile& File, const FEXRLayer& Layer, int32
             continue;
         }
 
-        for (int32 Pixel = 0; Pixel < Level.Width * Level.Height; ++Pixel)
+        for (int64 Pixel = 0; Pixel < NumPixels; ++Pixel)
         {
             OutColors[Pixel * 4 + Component] = Component == 3 ? 1.0f : 0.0f;
         }
     }
 
-    for (int32 Pixel = 0; bChroma && Pixel < Level.Width * Level.Height; ++Pixel)
+    for (int64 Pixel = 0; bChroma && Pixel < NumPixels; ++Pixel)
     {
         float* Color = OutColors.Data() + Pixel * 4;
         ToRGBA(Weights, Color[0], Color[1], Color[2], Color[3], Color);

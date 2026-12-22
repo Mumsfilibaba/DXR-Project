@@ -736,5 +736,71 @@ bool TIFF_Test()
         TEST_EXPECT(!ReadBytes({ 'P', 'N', 'G', ' ', 0, 0, 0, 0 }, Image, Error) && Error.Contains(TEXT("TIFF header")));
     }
 
+    TEST_SECTION(TEXT("Of several strips that are cut short, decoded at once, the first is the one named (3.27d)"));
+    {
+        // 64 grey strips of 4 rows of 16384 pixels, each the same bytes, enough for several jobs
+        static constexpr uint32 Width     = 16384;
+        static constexpr uint32 NumStrips = 64;
+        const auto MakeStrips = [](const TArray<int32>& Short)
+        {
+            TArray<uint8> File = { 'I', 'I', 42, 0 };
+            const auto Append = [&File](uint32 Value, int32 Bytes)
+            {
+                for (int32 Byte = 0; Byte < Bytes; ++Byte)
+                {
+                    File.Add(static_cast<uint8>(Value >> (8 * Byte)));
+                }
+            };
+
+            // The strips' bytes, their offsets and their counts, then the directory
+            const uint32 Counts = 8 + Width * 4 + NumStrips * 4;
+            Append(Counts + NumStrips * 4, 4);
+            for (uint32 Pixel = 0; Pixel < Width * 4; ++Pixel)
+            {
+                File.Add(static_cast<uint8>(Pixel % 251));
+            }
+
+            for (uint32 Strip = 0; Strip < NumStrips; ++Strip)
+            {
+                Append(8, 4);
+            }
+
+            for (uint32 Strip = 0; Strip < NumStrips; ++Strip)
+            {
+                Append(Short.Contains(static_cast<int32>(Strip)) ? 10 : Width * 4, 4);
+            }
+
+            const uint32 Entries[][4] =
+            {
+                { 256, 4, 1, Width }, { 257, 4, 1, NumStrips * 4 }, { 258, 3, 1, 8 }, { 259, 3, 1, 1 }, { 262, 3, 1, 1 },
+                { 273, 4, NumStrips, 8 + Width * 4 }, { 278, 4, 1, 4 }, { 279, 4, NumStrips, Counts },
+            };
+
+            Append(8, 2);
+            for (const uint32 (&Entry)[4] : Entries)
+            {
+                Append(Entry[0], 2);
+                Append(Entry[1], 2);
+                Append(Entry[2], 4);
+                Append(Entry[3], 4);
+            }
+
+            Append(0, 4);
+            return File;
+        };
+
+        FTIFFImage Image;
+        FString    Error;
+        TEST_EXPECT(ReadBytes(MakeStrips({}), Image, Error) && Image.Width == 16384 && Image.Height == 256);
+        bool bInPlace = Image.Pixels.Size() == int64(Width) * NumStrips * 16;
+        for (int64 Pixel = 0; bInPlace && Pixel < Image.Pixels.Size() / 4; Pixel += 97)
+        {
+            bInPlace = Image.Pixels[Pixel * 4] == static_cast<uint8>((Pixel % (Width * 4)) % 251);
+        }
+
+        TEST_EXPECT(bInPlace);
+        TEST_EXPECT(!ReadBytes(MakeStrips({ 21, 22, 50, 63 }), Image, Error) && Error.Contains(TEXT("strip 21's")));
+    }
+
     TEST_END();
 }

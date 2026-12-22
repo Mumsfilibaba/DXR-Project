@@ -181,6 +181,8 @@ static bool CompressCubeMap(ITextureBlockCompressor& Compressor, FEnvironmentCub
         CompressedMip.Height = Mip.Height;
     }
 
+    // Every face is given to the GPU before the first is waited for
+    TArray<TUniquePtr<ITextureBlockEncode>> Encodes;
     for (int32 Face = 0; Face < EnvironmentAssets::NumCubeFaces; ++Face)
     {
         TArray<FTextureMip> FaceMips;
@@ -194,8 +196,19 @@ static bool CompressCubeMap(ITextureBlockCompressor& Compressor, FEnvironmentCub
             FaceMip.Data.Reset(Mip.Data.Data() + FaceSize * Face, FaceSize);
         }
 
+        TUniquePtr<ITextureBlockEncode> Encode = Compressor.Begin(Cube.Format, FaceMips, ETextureFormat::BC6H_UF16, OutError);
+        if (!Encode)
+        {
+            return false;
+        }
+
+        Encodes.Add(::Move(Encode));
+    }
+
+    for (const TUniquePtr<ITextureBlockEncode>& Encode : Encodes)
+    {
         TArray<FTextureMip> FaceBlocks;
-        if (!Compressor.Compress(Cube.Format, FaceMips, ETextureFormat::BC6H_UF16, FaceBlocks, OutError) || FaceBlocks.Size() != FaceMips.Size())
+        if (!Encode->Finish(FaceBlocks, OutError) || FaceBlocks.Size() != CompressedMips.Size())
         {
             return false;
         }

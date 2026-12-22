@@ -2,18 +2,31 @@
 #include "AssetCore/AssetFactory.h"
 #include "AssetCore/TextureAsset.h"
 #include "Core/Containers/SharedPtr.h"
+#include "Core/Containers/UniquePtr.h"
+
+struct ITextureBlockEncode
+{
+    virtual ~ITextureBlockEncode() = default;
+
+    /**
+     * @brief Wait for the encode and take its blocks, once
+     * @param OutMips Receives each mip's dimensions and its rows of blocks
+     */
+    virtual bool Finish(TArray<FTextureMip>& OutMips, FString& OutError) = 0;
+};
 
 struct ITextureBlockCompressor
 {
     virtual ~ITextureBlockCompressor() = default;
 
     /**
-     * @brief Encode the mips of a texture into the 4x4 blocks of Format: BC4, BC5, BC6H or BC7
+     * @brief Begin encoding the mips of a texture into the 4x4 blocks of Format: BC4, BC5, BC6H or BC7. Several can be under way at once
      * @param SourceFormat R8_UNorm for BC4, R8G8B8A8_UNorm for BC5 and BC7, whose sRGB values are encoded as they are, and
      * R16G16B16A16_Float for BC6H
-     * @param OutMips Receives each mip's dimensions and its rows of blocks
+     * @param Mips A chain, each mip half the size of the one before; it isn't needed once this returns
+     * @return Returns null, with OutError saying why, if it can't be encoded
      */
-    virtual bool Compress(ETextureFormat SourceFormat, const TArray<FTextureMip>& Mips, ETextureFormat Format, TArray<FTextureMip>& OutMips, FString& OutError) = 0;
+    virtual TUniquePtr<ITextureBlockEncode> Begin(ETextureFormat SourceFormat, const TArray<FTextureMip>& Mips, ETextureFormat Format, FString& OutError) = 0;
 };
 
 enum class ETextureSourceAlpha : uint8
