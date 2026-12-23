@@ -134,3 +134,15 @@ void FAssetImportContext::AddCompanionFile(const FString& DiskPath)
         CompanionFiles.Add(Normalized);
     }
 }
+
+bool ImportSettings::ReadBool(const FJsonValue& Settings, const CHAR_T* Name, bool& OutValue, FString& OutError)
+{
+    const FJsonValue* Value = Settings.IsObject() ? Settings.Find(Name) : nullptr;
+    if (Value && !Value->TryGetBool(OutValue))
+    {
+        OutError = FString::Printf(TEXT("%s isn't true or false"), Name);
+        return false;
+    }
+
+    return true;
+}

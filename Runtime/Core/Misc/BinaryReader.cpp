@@ -2,31 +2,7 @@
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/BinaryReader.h"
-
-// Values are assembled from their bytes, so the reads don't depend on the machine's own byte order
-template<typename T>
-static T AssembleLittle(const uint8* Bytes)
-{
-    T Value = 0;
-    for (int32 Index = sizeof(T) - 1; Index >= 0; --Index)
-    {
-        Value = static_cast<T>((Value << 8) | Bytes[Index]);
-    }
-
-    return Value;
-}
-
-template<typename T>
-static T AssembleBig(const uint8* Bytes)
-{
-    T Value = 0;
-    for (int32 Index = 0; Index < int32(sizeof(T)); ++Index)
-    {
-        Value = static_cast<T>((Value << 8) | Bytes[Index]);
-    }
-
-    return Value;
-}
+#include "Core/Misc/ByteOrder.h"
 
 FBinaryReader::FBinaryReader()
     : Data(nullptr)
@@ -153,73 +129,61 @@ uint8 FBinaryReader::ReadUInt8()
 uint16 FBinaryReader::ReadUInt16()
 {
     const uint8* Bytes = ReadView(2);
-    return Bytes ? AssembleLittle<uint16>(Bytes) : 0;
+    return Bytes ? ByteOrder::ReadLittleEndian<uint16>(Bytes) : 0;
 }
 
 uint32 FBinaryReader::ReadUInt32()
 {
     const uint8* Bytes = ReadView(4);
-    return Bytes ? AssembleLittle<uint32>(Bytes) : 0;
+    return Bytes ? ByteOrder::ReadLittleEndian<uint32>(Bytes) : 0;
 }
 
 uint64 FBinaryReader::ReadUInt64()
 {
     const uint8* Bytes = ReadView(8);
-    return Bytes ? AssembleLittle<uint64>(Bytes) : 0;
+    return Bytes ? ByteOrder::ReadLittleEndian<uint64>(Bytes) : 0;
 }
 
 uint16 FBinaryReader::ReadUInt16BE()
 {
     const uint8* Bytes = ReadView(2);
-    return Bytes ? AssembleBig<uint16>(Bytes) : 0;
+    return Bytes ? ByteOrder::ReadBigEndian<uint16>(Bytes) : 0;
 }
 
 uint32 FBinaryReader::ReadUInt32BE()
 {
     const uint8* Bytes = ReadView(4);
-    return Bytes ? AssembleBig<uint32>(Bytes) : 0;
+    return Bytes ? ByteOrder::ReadBigEndian<uint32>(Bytes) : 0;
 }
 
 uint64 FBinaryReader::ReadUInt64BE()
 {
     const uint8* Bytes = ReadView(8);
-    return Bytes ? AssembleBig<uint64>(Bytes) : 0;
+    return Bytes ? ByteOrder::ReadBigEndian<uint64>(Bytes) : 0;
 }
 
 float FBinaryReader::ReadFloat()
 {
-    const uint32 Bits = ReadUInt32();
-
-    float Value;
-    Memory::Memcpy(&Value, &Bits, sizeof(Value));
-    return Value;
+    const uint8* Bytes = ReadView(4);
+    return Bytes ? ByteOrder::ReadLittleEndian<float>(Bytes) : 0.0f;
 }
 
 double FBinaryReader::ReadDouble()
 {
-    const uint64 Bits = ReadUInt64();
-
-    double Value;
-    Memory::Memcpy(&Value, &Bits, sizeof(Value));
-    return Value;
+    const uint8* Bytes = ReadView(8);
+    return Bytes ? ByteOrder::ReadLittleEndian<double>(Bytes) : 0.0;
 }
 
 float FBinaryReader::ReadFloatBE()
 {
-    const uint32 Bits = ReadUInt32BE();
-
-    float Value;
-    Memory::Memcpy(&Value, &Bits, sizeof(Value));
-    return Value;
+    const uint8* Bytes = ReadView(4);
+    return Bytes ? ByteOrder::ReadBigEndian<float>(Bytes) : 0.0f;
 }
 
 double FBinaryReader::ReadDoubleBE()
 {
-    const uint64 Bits = ReadUInt64BE();
-
-    double Value;
-    Memory::Memcpy(&Value, &Bits, sizeof(Value));
-    return Value;
+    const uint8* Bytes = ReadView(8);
+    return Bytes ? ByteOrder::ReadBigEndian<double>(Bytes) : 0.0;
 }
 
 bool FBinaryReader::Require(uint64 Count)

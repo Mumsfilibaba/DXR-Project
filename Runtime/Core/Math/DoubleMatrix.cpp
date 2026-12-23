@@ -13,6 +13,23 @@ FDoubleMatrix DoubleMatrix::MakeIdentity()
     return Result;
 }
 
+FDoubleMatrix DoubleMatrix::MakeAxisRotation(int32 Axis, double Degrees)
+{
+    static constexpr double DegreesToRadians = 3.14159265358979323846 / 180.0;
+
+    const double Cosine = std::cos(Degrees * DegreesToRadians);
+    const double Sine   = std::sin(Degrees * DegreesToRadians);
+    const int32  First  = (Axis + 1) % 3;
+    const int32  Second = (Axis + 2) % 3;
+
+    FDoubleMatrix Result = MakeIdentity();
+    Result.M[First][First]   = Cosine;
+    Result.M[First][Second]  = Sine;
+    Result.M[Second][First]  = -Sine;
+    Result.M[Second][Second] = Cosine;
+    return Result;
+}
+
 FDoubleMatrix DoubleMatrix::Multiply(const FDoubleMatrix& Left, const FDoubleMatrix& Right)
 {
     FDoubleMatrix Result = {};

@@ -1974,45 +1974,6 @@ bool FAlembicArchive::ReadSampleAs(int32 Property, uint32 Sample, EAlembicDataTy
     return true;
 }
 
-// A code point added to a string, as UTF-8 for narrow strings and UTF-16 for wide ones
-static void AppendCodePoint(FString& String, uint32 CodePoint)
-{
-    if constexpr (sizeof(CHAR_T) == 1)
-    {
-        if (CodePoint < 0x80)
-        {
-            String.Append(static_cast<CHAR_T>(CodePoint));
-        }
-        else if (CodePoint < 0x800)
-        {
-            String.Append(static_cast<CHAR_T>(0xC0 | (CodePoint >> 6)));
-            String.Append(static_cast<CHAR_T>(0x80 | (CodePoint & 0x3F)));
-        }
-        else if (CodePoint < 0x10000)
-        {
-            String.Append(static_cast<CHAR_T>(0xE0 | (CodePoint >> 12)));
-            String.Append(static_cast<CHAR_T>(0x80 | ((CodePoint >> 6) & 0x3F)));
-            String.Append(static_cast<CHAR_T>(0x80 | (CodePoint & 0x3F)));
-        }
-        else
-        {
-            String.Append(static_cast<CHAR_T>(0xF0 | (CodePoint >> 18)));
-            String.Append(static_cast<CHAR_T>(0x80 | ((CodePoint >> 12) & 0x3F)));
-            String.Append(static_cast<CHAR_T>(0x80 | ((CodePoint >> 6) & 0x3F)));
-            String.Append(static_cast<CHAR_T>(0x80 | (CodePoint & 0x3F)));
-        }
-    }
-    else if (CodePoint < 0x10000)
-    {
-        String.Append(static_cast<CHAR_T>(CodePoint));
-    }
-    else
-    {
-        String.Append(static_cast<CHAR_T>(0xD800 + ((CodePoint - 0x10000) >> 10)));
-        String.Append(static_cast<CHAR_T>(0xDC00 + ((CodePoint - 0x10000) & 0x3FF)));
-    }
-}
-
 bool FAlembicArchive::ReadStrings(int32 Property, uint32 Sample, TArray<FString>& OutStrings, TArray<uint64>& OutDimensions, FString& OutError) const
 {
     OutStrings.Clear();
@@ -2086,7 +2047,7 @@ bool FAlembicArchive::ReadStrings(int32 Property, uint32 Sample, TArray<FString>
                     Code += 4;
                 }
 
-                AppendCodePoint(String, CodePoint > 0x10FFFF || (CodePoint >= 0xD800 && CodePoint < 0xE000) ? 0xFFFD : CodePoint);
+                FStringConversion::AppendCodePoint(String, CodePoint);
             }
         }
         else

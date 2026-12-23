@@ -6,6 +6,7 @@
 #include "Core/Image/ImageMemory.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/ByteOrder.h"
 #include "Core/Misc/CRC.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Templates/NumericLimits.h"
@@ -65,16 +66,6 @@ struct FPNGHeader
     bool          bTransparency     = false;
     uint16        Key[3]            = { 0, 0, 0 };
 };
-
-static uint32 ReadBigEndian32(const uint8* Bytes)
-{
-    return (uint32(Bytes[0]) << 24) | (uint32(Bytes[1]) << 16) | (uint32(Bytes[2]) << 8) | uint32(Bytes[3]);
-}
-
-static uint16 ReadBigEndian16(const uint8* Bytes)
-{
-    return static_cast<uint16>((uint32(Bytes[0]) << 8) | uint32(Bytes[1]));
-}
 
 static FString GetChunkName(uint32 Type)
 {
@@ -184,7 +175,7 @@ static uint32 GetSample(const uint8* Row, int64 Sample, int32 Depth)
 {
     switch (Depth)
     {
-        case 16: return ReadBigEndian16(Row + Sample * 2);
+        case 16: return ByteOrder::ReadBigEndian<uint16>(Row + Sample * 2);
         case 8:  return Row[Sample];
     }
 
@@ -481,8 +472,8 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
             return false;
         }
 
-        const uint32 Length = ReadBigEndian32(Data + Offset);
-        const uint32 Type   = ReadBigEndian32(Data + Offset + 4);
+        const uint32 Length = ByteOrder::ReadBigEndian<uint32>(Data + Offset);
+        const uint32 Type   = ByteOrder::ReadBigEndian<uint32>(Data + Offset + 4);
         if (Length > 0x7FFFFFFFu || Size - Offset - 12 < Length)
         {
             OutError = FString::Printf(TEXT("its %s chunk runs past the end of the file"), *GetChunkName(Type));
@@ -490,7 +481,7 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
         }
 
         const uint8* Chunk = Data + Offset + 8;
-        if (CRC32::Generate(Data + Offset + 4, uint64(Length) + 4) != ReadBigEndian32(Chunk + Length))
+        if (CRC32::Generate(Data + Offset + 4, uint64(Length) + 4) != ByteOrder::ReadBigEndian<uint32>(Chunk + Length))
         {
             OutError = FString::Printf(TEXT("its %s chunk fails its CRC"), *GetChunkName(Type));
             return false;
@@ -525,8 +516,8 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
                     return false;
                 }
 
-                const uint32 Width  = ReadBigEndian32(Chunk);
-                const uint32 Height = ReadBigEndian32(Chunk + 4);
+                const uint32 Width  = ByteOrder::ReadBigEndian<uint32>(Chunk);
+                const uint32 Height = ByteOrder::ReadBigEndian<uint32>(Chunk + 4);
                 Header.BitDepth  = Chunk[8];
                 Header.ColorType = static_cast<EPNGColorType>(Chunk[9]);
                 if (Width == 0 || Height == 0 || Width > 0x7FFFFFFFu || Height > 0x7FFFFFFFu)
@@ -597,14 +588,14 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
                 }
                 else if (Header.ColorType == EPNGColorType::Grey && Length == 2)
                 {
-                    Header.Key[0]        = ReadBigEndian16(Chunk) & KeyMask;
+                    Header.Key[0]        = ByteOrder::ReadBigEndian<uint16>(Chunk) & KeyMask;
                     Header.bTransparency = true;
                 }
                 else if (Header.ColorType == EPNGColorType::RGB && Length == 6)
                 {
-                    Header.Key[0]        = ReadBigEndian16(Chunk) & KeyMask;
-                    Header.Key[1]        = ReadBigEndian16(Chunk + 2) & KeyMask;
-                    Header.Key[2]        = ReadBigEndian16(Chunk + 4) & KeyMask;
+                    Header.Key[0]        = ByteOrder::ReadBigEndian<uint16>(Chunk) & KeyMask;
+                    Header.Key[1]        = ByteOrder::ReadBigEndian<uint16>(Chunk + 2) & KeyMask;
+                    Header.Key[2]        = ByteOrder::ReadBigEndian<uint16>(Chunk + 4) & KeyMask;
                     Header.bTransparency = true;
                 }
 
@@ -644,9 +635,9 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
 
             case ChunkGAMA:
             {
-                if (Length == 4 && ReadBigEndian32(Chunk) > 0)
+                if (Length == 4 && ByteOrder::ReadBigEndian<uint32>(Chunk) > 0)
                 {
-                    OutImage.Gamma = static_cast<float>(ReadBigEndian32(Chunk)) / 100000.0f;
+                    OutImage.Gamma = static_cast<float>(ByteOrder::ReadBigEndian<uint32>(Chunk)) / 100000.0f;
                 }
 
                 break;
@@ -659,7 +650,7 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
                     float Values[8];
                     for (int32 Index = 0; Index < 8; ++Index)
                     {
-                        Values[Index] = static_cast<float>(ReadBigEndian32(Chunk + Index * 4)) / 100000.0f;
+                        Values[Index] = static_cast<float>(ByteOrder::ReadBigEndian<uint32>(Chunk + Index * 4)) / 100000.0f;
                     }
 
                     FChromaticities Chromaticities;

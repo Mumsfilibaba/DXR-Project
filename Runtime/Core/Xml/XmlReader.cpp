@@ -115,13 +115,6 @@ static FString ToString(FAnsiStringView Text)
     return Result;
 }
 
-static void AppendCodePoint(FString& OutText, uint32 CodePoint)
-{
-    CHAR_T Encoded[FStringConversion::MaxCodeUnitsPerCodePoint];
-    const int32 NumUnits = FStringConversion::EncodeCodePoint(CodePoint, Encoded);
-    OutText.Append(Encoded, NumUnits);
-}
-
 // No spaces at a value's ends, and one between its tokens
 static void CollapseSpaces(FString& Value)
 {
@@ -851,7 +844,7 @@ bool FXmlReader::ParseReference(FString& OutText, bool bIsInAttribute)
             return false;
         }
 
-        AppendCodePoint(OutText, CodePoint);
+        FStringConversion::AppendCodePoint(OutText, CodePoint);
         return true;
     }
 
@@ -953,7 +946,7 @@ void FXmlReader::ParseLenientReference(FString& OutText)
         if ((Peek() == ';') && (Current > Digits) && (CodePoint > 0) && (CodePoint <= 0x10FFFF))
         {
             ++Current;
-            AppendCodePoint(OutText, CodePoint);
+            FStringConversion::AppendCodePoint(OutText, CodePoint);
             return;
         }
     }

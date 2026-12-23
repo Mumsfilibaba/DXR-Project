@@ -296,13 +296,9 @@ bool FEnvironmentAssetFactory::ReadSettings(const FJsonValue& Value, FEnvironmen
         Settings.SkySize = static_cast<int32>(Size);
     }
 
-    if (const FJsonValue* Compress = Value.IsObject() ? Value.Find(TEXT("Compress")) : nullptr)
+    if (!ImportSettings::ReadBool(Value, TEXT("Compress"), Settings.bCompress, OutError))
     {
-        if (!Compress->TryGetBool(Settings.bCompress))
-        {
-            OutError = FString(TEXT("Compress isn't true or false"));
-            return false;
-        }
+        return false;
     }
 
     // The picture a file of several gives, as a texture's settings pick it

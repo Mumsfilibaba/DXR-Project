@@ -11,6 +11,9 @@ struct CORE_API DoubleMatrix
 {
     NODISCARD static FDoubleMatrix MakeIdentity();
 
+    /** @return Returns the turn by an angle about X (0), Y (1) or Z (2), counterclockwise in a right-handed space seen from the axis's positive end */
+    NODISCARD static FDoubleMatrix MakeAxisRotation(int32 Axis, double Degrees);
+
     /** @return Returns Left times Right, so a point is transformed by Left first */
     NODISCARD static FDoubleMatrix Multiply(const FDoubleMatrix& Left, const FDoubleMatrix& Right);
 

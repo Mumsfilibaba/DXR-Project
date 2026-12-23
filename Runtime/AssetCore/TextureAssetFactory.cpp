@@ -1,8 +1,10 @@
+#include "AssetCore/ImageFile.h"
 #include "AssetCore/TextureAssetFactory.h"
 #include "Core/Filesystem/File.h"
 #include "Core/Image/Exif.h"
 #include "Core/Image/ICC.h"
 #include "Core/Image/ImageMemory.h"
+#include "Core/Image/SRGB.h"
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
@@ -103,8 +105,7 @@ public:
     {
         for (int32 Index = 0; Index < 256; ++Index)
         {
-            const float Value = static_cast<float>(Index) / 255.0f;
-            Values[Index] = (Value <= 0.04045f) ? (Value / 12.92f) : Math::Pow((Value + 0.055f) / 1.055f, 2.4f);
+            Values[Index] = SRGB::Decode(static_cast<float>(Index) / 255.0f);
         }
     }
 
@@ -129,16 +130,14 @@ static float SRGBToLinear(uint8 Value)
     return Table.Decode(Value);
 }
 
-// The sRGB curve for a value in [0, 1], as the table gives it for bytes
 static float SRGBToLinear(float Value)
 {
-    return (Value <= 0.04045f) ? (Value / 12.92f) : Math::Pow((Value + 0.055f) / 1.055f, 2.4f);
+    return SRGB::Decode(Value);
 }
 
 static float LinearToSRGB(float Value)
 {
-    Value = Math::Clamp(Value, 0.0f, 1.0f);
-    return (Value <= 0.0031308f) ? (Value * 12.92f) : (1.055f * Math::Pow(Value, 1.0f / 2.4f) - 0.055f);
+    return SRGB::Encode(Math::Clamp(Value, 0.0f, 1.0f));
 }
 
 static uint8 ToByte(float Value)
@@ -244,18 +243,6 @@ static ETextureFormat GetCompressedFormat(ETextureUsage Usage)
         case ETextureUsage::HDR:    return ETextureFormat::BC6H_UF16;
         default:                    return ETextureFormat::BC7_UNorm;
     }
-}
-
-static bool ReadBool(const FJsonValue& Object, const CHAR_T* Name, bool& OutValue, FString& OutError)
-{
-    const FJsonValue* Value = Object.IsObject() ? Object.Find(Name) : nullptr;
-    if (Value && !Value->TryGetBool(OutValue))
-    {
-        OutError = FString::Printf(TEXT("%s isn't true or false"), Name);
-        return false;
-    }
-
-    return true;
 }
 
 // A layer's name as the Layer setting names it: its own, or its part's for a part's unnamed channels
@@ -816,23 +803,17 @@ static void ConvertTIFFImage(FTIFFImage&& Image, bool bFloat, FImageLevel& OutLe
     }
 }
 
-// A legacy FourCC as a DDS stores it, its first character in the low byte
-static constexpr uint32 MakeDDSFourCC(char A, char B, char C, char D)
-{
-    return uint32(uint8(A)) | (uint32(uint8(B)) << 8) | (uint32(uint8(C)) << 16) | (uint32(uint8(D)) << 24);
-}
-
 // The swizzled DXT5 layouts a legacy FourCC names, as AMD's Compressonator writes them: each character says what the stored red, green,
 // blue and alpha hold, x nothing, so xGxR is DXT5nm's X in alpha and Y in green. Doom 3's RXGB is read as NVIDIA's tools read it, red
 // and alpha swapped
 static constexpr uint32 SwizzledFourCCs[] =
 {
-    MakeDDSFourCC('x', 'G', 'B', 'R'), MakeDDSFourCC('R', 'x', 'B', 'G'), MakeDDSFourCC('R', 'B', 'x', 'G'), MakeDDSFourCC('x', 'R', 'B', 'G'),
-    MakeDDSFourCC('R', 'G', 'x', 'B'), MakeDDSFourCC('x', 'G', 'x', 'R'), MakeDDSFourCC('G', 'X', 'R', 'B'), MakeDDSFourCC('G', 'R', 'X', 'B'),
-    MakeDDSFourCC('B', 'R', 'G', 'X'),
+    DDS::MakeFourCC('x', 'G', 'B', 'R'), DDS::MakeFourCC('R', 'x', 'B', 'G'), DDS::MakeFourCC('R', 'B', 'x', 'G'), DDS::MakeFourCC('x', 'R', 'B', 'G'),
+    DDS::MakeFourCC('R', 'G', 'x', 'B'), DDS::MakeFourCC('x', 'G', 'x', 'R'), DDS::MakeFourCC('G', 'X', 'R', 'B'), DDS::MakeFourCC('G', 'R', 'X', 'B'),
+    DDS::MakeFourCC('B', 'R', 'G', 'X'),
 };
 
-static constexpr uint32 RXGBFourCC = MakeDDSFourCC('R', 'X', 'G', 'B');
+static constexpr uint32 RXGBFourCC = DDS::MakeFourCC('R', 'X', 'G', 'B');
 
 // For each channel out, red, green, blue and alpha, the stored channel it comes from, or -1 for none
 struct FChannelSwizzle
@@ -2039,33 +2020,28 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     FTIFFImage TIFFImage;
     const bool bTIFF = !bEXR && !bDDS && TIFF::IsTIFF(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
 
+    // The rest are the formats ImageFile knows
+    const EImageFileFormat Format = bEXR || bDDS || bTIFF ? EImageFileFormat::Unknown : ImageFile::Identify(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+
     FRadianceImage RadianceImage;
-    const bool     bRadiance = !bEXR && !bDDS && !bTIFF && Radiance::IsRadiance(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+    FPNGImage      PNGImage;
+    FJPEGImage     JPEGImage;
+    FBMPImage      BMPImage;
+    FPSDImage      PSDImage;
+    FPICImage      PICImage;
+    FPNMImage      PNMImage;
+    FGIFImage      GIFImage;
+    FTGAImage      TGAImage;
 
-    FPNGImage  PNGImage;
-    const bool bPNG = !bEXR && !bDDS && !bTIFF && !bRadiance && PNG::IsPNG(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
-
-    FJPEGImage JPEGImage;
-    const bool bJPEG = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && JPEG::IsJPEG(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
-
-    FBMPImage  BMPImage;
-    const bool bBMP = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && BMP::IsBMP(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
-
-    FPSDImage  PSDImage;
-    const bool bPSD = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && !bBMP && PSD::IsPSD(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
-
-    FPICImage  PICImage;
-    const bool bPIC = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && !bBMP && !bPSD && PIC::IsPIC(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
-
-    FPNMImage  PNMImage;
-    const bool bPNM = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && !bBMP && !bPSD && !bPIC && PNM::IsPNM(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
-
-    FGIFImage  GIFImage;
-    const bool bGIF = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && !bBMP && GIF::IsGIF(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
-
-    // TGA has no signature, so it's tried once every format that has one has turned the file down
-    FTGAImage  TGAImage;
-    const bool bTGA = !bEXR && !bDDS && !bTIFF && !bRadiance && !bPNG && !bJPEG && !bBMP && !bPSD && !bPIC && !bPNM && !bGIF && TGA::IsTGA(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+    const bool bRadiance = Format == EImageFileFormat::Radiance;
+    const bool bPNG      = Format == EImageFileFormat::PNG;
+    const bool bJPEG     = Format == EImageFileFormat::JPEG;
+    const bool bBMP      = Format == EImageFileFormat::BMP;
+    const bool bPSD      = Format == EImageFileFormat::PSD;
+    const bool bPIC      = Format == EImageFileFormat::PIC;
+    const bool bPNM      = Format == EImageFileFormat::PNM;
+    const bool bGIF      = Format == EImageFileFormat::GIF;
+    const bool bTGA      = Format == EImageFileFormat::TGA;
     if (bEXR)
     {
         if (!OpenEXR::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), EXR, Job.Error) || !FlattenEXRDeepParts(EXR, Job.Error) || !FindEXRLayer(EXR, FString(), FString(), EXRLayer, Job.Error))
@@ -3028,11 +3004,11 @@ bool FTextureAssetFactory::ReadSettings(const FJsonValue& Value, ETextureUsage D
     }
 
     Settings.bSRGB = Settings.Usage == ETextureUsage::Color;
-    if (!ReadBool(Value, TEXT("SRGB"), Settings.bSRGB, OutError) ||
-        !ReadBool(Value, TEXT("Compress"), Settings.bCompress, OutError) ||
-        !ReadBool(Value, TEXT("ResizeToCompress"), Settings.bResizeToCompress, OutError) ||
-        !ReadBool(Value, TEXT("GenerateMips"), Settings.bGenerateMips, OutError) ||
-        !ReadBool(Value, TEXT("UseSourceMips"), Settings.bUseSourceMips, OutError))
+    if (!ImportSettings::ReadBool(Value, TEXT("SRGB"), Settings.bSRGB, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("Compress"), Settings.bCompress, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("ResizeToCompress"), Settings.bResizeToCompress, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("GenerateMips"), Settings.bGenerateMips, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("UseSourceMips"), Settings.bUseSourceMips, OutError))
     {
         return false;
     }
@@ -3106,7 +3082,8 @@ bool FTextureAssetFactory::ReadSettings(const FJsonValue& Value, ETextureUsage D
         }
     }
 
-    if (!ReadBool(Value, TEXT("IgnoreAlpha"), Settings.bIgnoreAlpha, OutError) || !ReadBool(Value, TEXT("FlipGreen"), Settings.bFlipGreen, OutError))
+    if (!ImportSettings::ReadBool(Value, TEXT("IgnoreAlpha"), Settings.bIgnoreAlpha, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("FlipGreen"), Settings.bFlipGreen, OutError))
     {
         return false;
     }
@@ -3135,8 +3112,8 @@ bool FTextureAssetFactory::ReadSettings(const FJsonValue& Value, ETextureUsage D
         Settings.AlphaCutoffChannel = static_cast<int32>(Number);
     }
 
-    if (!ReadBool(Value, TEXT("AlphaCutoffWhenClean"), Settings.bAlphaCutoffWhenClean, OutError) ||
-        !ReadBool(Value, TEXT("AlphaCutoffWhenClear"), Settings.bAlphaCutoffWhenClear, OutError))
+    if (!ImportSettings::ReadBool(Value, TEXT("AlphaCutoffWhenClean"), Settings.bAlphaCutoffWhenClean, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("AlphaCutoffWhenClear"), Settings.bAlphaCutoffWhenClear, OutError))
     {
         return false;
     }

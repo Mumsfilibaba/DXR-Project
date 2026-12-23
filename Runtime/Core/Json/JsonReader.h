@@ -15,8 +15,6 @@ public:
     bool Parse(const FStringView& Text, FJsonValue& OutValue, FJsonError* OutError = nullptr);
 
 private:
-    static void AppendCodePoint(uint32 CodePoint, FString& OutString);
-
     bool ParseValue(FJsonValue& OutValue, int32 Depth);
     bool ParseObject(FJsonValue& OutValue, int32 Depth);
     bool ParseArray(FJsonValue& OutValue, int32 Depth);

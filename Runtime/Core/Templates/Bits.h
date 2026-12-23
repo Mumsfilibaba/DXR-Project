@@ -68,4 +68,10 @@ struct Bits
 
         return NumBits;
     }
+
+    /** @return Returns the lowest NumBits of Value, 1 to 32, as a two's complement number */
+    static constexpr int32 SignExtend(uint32 Value, uint32 NumBits)
+    {
+        return static_cast<int32>(Value << (32 - NumBits)) >> (32 - NumBits);
+    }
 };

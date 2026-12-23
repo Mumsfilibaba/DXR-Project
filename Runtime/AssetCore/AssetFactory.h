@@ -183,6 +183,12 @@ private:
     TFunction<bool(EAssetType, const FString&, const FJsonValue&, FAssetRef&, FJsonValue&)> BuiltAssetFinder;
 };
 
+struct ASSETCORE_API ImportSettings
+{
+    /** @brief Read a setting that's true or false, leaving OutValue as it is when the settings don't name it. Returns false when it's neither */
+    static bool ReadBool(const FJsonValue& Settings, const CHAR_T* Name, bool& OutValue, FString& OutError);
+};
+
 struct IAssetFactory
 {
     virtual ~IAssetFactory() = default;

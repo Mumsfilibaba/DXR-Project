@@ -3,6 +3,7 @@
 #include "Core/Image/ImageMemory.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/ByteOrder.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Templates/NumericLimits.h"
 #include "FormatJPEG/JPEG.h"
@@ -128,11 +129,6 @@ static constexpr FQeState QeStates[114] =
     { 0x5627, 105, 106, 1 }, { 0x50E7, 108, 107, 0 }, { 0x4B85, 109, 103, 0 }, { 0x5597, 110, 109, 0 }, { 0x504F, 111, 107, 0 },
     { 0x5A10, 110, 111, 1 }, { 0x5522, 112, 109, 0 }, { 0x59EB, 112, 111, 1 }, { 0x5A1D, 113, 113, 0 },
 };
-
-static uint16 ReadBigEndian16(const uint8* Bytes)
-{
-    return static_cast<uint16>((uint32(Bytes[0]) << 8) | uint32(Bytes[1]));
-}
 
 // A Huffman table: a lookup of the codes up to HuffmanLookupBits long by the bits that start them, and the largest code of each length
 // for the longer ones
@@ -1028,7 +1024,7 @@ bool FJPEGDecoder::ReadQuantTables(const uint8* Segment, int32 Length)
         for (int32 Entry = 0; Entry < BlockArea; ++Entry)
         {
             const uint8* Value = Segment + Offset + 1 + (Precision == 0 ? Entry : Entry * 2);
-            QuantTables[Index][ZigZagToNatural[Entry]] = Precision == 0 ? uint16(Value[0]) : ReadBigEndian16(Value);
+            QuantTables[Index][ZigZagToNatural[Entry]] = Precision == 0 ? uint16(Value[0]) : ByteOrder::ReadBigEndian<uint16>(Value);
         }
 
         bQuantDefined[Index] = true;
@@ -1167,8 +1163,8 @@ bool FJPEGDecoder::ReadFrame(uint8 Marker, const uint8* Segment, int32 Length)
     }
 
     Image.Precision     = Segment[0];
-    Image.Height        = ReadBigEndian16(Segment + 1);
-    Image.Width         = ReadBigEndian16(Segment + 3);
+    Image.Height        = ByteOrder::ReadBigEndian<uint16>(Segment + 1);
+    Image.Width         = ByteOrder::ReadBigEndian<uint16>(Segment + 3);
     Image.NumComponents = Segment[5];
     NumComponents       = Image.NumComponents;
     if (bLossless ? (Image.Precision < 2 || Image.Precision > 16) : (Image.Precision != 8 && Image.Precision != 12))
@@ -2633,7 +2629,7 @@ bool FJPEGDecoder::ReadSegment(const uint8* Stream, uint64 StreamSize, uint8 Mar
         return false;
     }
 
-    const int32 Length = ReadBigEndian16(Stream + Position + 2);
+    const int32 Length = ByteOrder::ReadBigEndian<uint16>(Stream + Position + 2);
     if (Length < 2 || Position + 2 + uint64(Length) > StreamSize)
     {
         Error = FString::Printf(TEXT("its marker 0x%02X runs past the end of the file"), Marker);
@@ -2656,7 +2652,7 @@ bool FJPEGDecoder::ReadSegment(const uint8* Stream, uint64 StreamSize, uint8 Mar
                 return false;
             }
 
-            RestartInterval = ReadBigEndian16(Segment);
+            RestartInterval = ByteOrder::ReadBigEndian<uint16>(Segment);
             return true;
         }
 
@@ -2769,7 +2765,7 @@ bool FJPEGDecoder::ReadNextSegment(bool bDecode, const FJPEGDecodeOptions& Optio
                 return false;
             }
 
-            const int32 Length = ReadBigEndian16(Data + InOutPosition + 2);
+            const int32 Length = ByteOrder::ReadBigEndian<uint16>(Data + InOutPosition + 2);
             if (Length < 2 || InOutPosition + 2 + uint64(Length) > Size || !ReadFrame(Marker, Data + InOutPosition + 4, Length - 2))
             {
                 if (Error.IsEmpty())
@@ -2839,7 +2835,7 @@ bool FJPEGDecoder::ReadNextSegment(bool bDecode, const FJPEGDecodeOptions& Optio
                 return false;
             }
 
-            const int32 Length = ReadBigEndian16(Data + InOutPosition + 2);
+            const int32 Length = ByteOrder::ReadBigEndian<uint16>(Data + InOutPosition + 2);
             FScanHeader Scan;
             if (Length < 2 || InOutPosition + 2 + uint64(Length) > Size)
             {
@@ -2878,7 +2874,7 @@ bool FJPEGDecoder::ReadNextSegment(bool bDecode, const FJPEGDecodeOptions& Optio
 
         case MarkerDNL:
         {
-            InOutPosition += InOutPosition + 4 <= Size ? 2 + uint64(ReadBigEndian16(Data + InOutPosition + 2)) : 2;
+            InOutPosition += InOutPosition + 4 <= Size ? 2 + uint64(ByteOrder::ReadBigEndian<uint16>(Data + InOutPosition + 2)) : 2;
             break;
         }
 

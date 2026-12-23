@@ -1,3 +1,4 @@
+#include "Core/Image/SRGB.h"
 #include "Core/Math/Float.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
@@ -14,8 +15,7 @@ static float LinearizeSRGB(uint8 Value)
         Values.Reserve(256);
         for (int32 Index = 0; Index < 256; ++Index)
         {
-            const double Encoded = double(Index) / 255.0;
-            Values.Add(static_cast<float>(Encoded <= 0.04045 ? Encoded / 12.92 : Math::Pow((Encoded + 0.055) / 1.055, 2.4)));
+            Values.Add(static_cast<float>(SRGB::Decode(static_cast<double>(Index) / 255.0)));
         }
 
         return Values;
@@ -26,8 +26,7 @@ static float LinearizeSRGB(uint8 Value)
 
 static float LinearizeSRGBValue(float Value)
 {
-    const double Encoded = double(Value);
-    return static_cast<float>(Encoded <= 0.04045 ? Encoded / 12.92 : Math::Pow((Encoded + 0.055) / 1.055, 2.4));
+    return static_cast<float>(SRGB::Decode(static_cast<double>(Value)));
 }
 
 static float WidenHalf(uint16 Bits)

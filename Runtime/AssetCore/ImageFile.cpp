@@ -55,6 +55,16 @@ EImageFileFormat ImageFile::Identify(const uint8* Data, uint64 Size)
     return TGA::IsTGA(Data, Size) ? EImageFileFormat::TGA : EImageFileFormat::Unknown;
 }
 
+// What the readers' images hold alike
+template<typename ImageType>
+static void TakeHeader(ImageType& Image, FDecodedImage& OutImage)
+{
+    OutImage.Width       = Image.Width;
+    OutImage.Height      = Image.Height;
+    OutImage.NumChannels = Image.NumChannels;
+    OutImage.Warnings    = ::Move(Image.Warnings);
+}
+
 // Whichever of bytes, 16-bit samples or floats a reader gave, moved into the image, naming which it is
 static void TakeSamples(TArray64<uint8>&& Pixels, TArray64<uint16>&& Samples, TArray64<float>&& Colors, FDecodedImage& OutImage)
 {
@@ -93,10 +103,7 @@ bool ImageFile::Read(const uint8* Data, uint64 Size, FDecodedImage& OutImage, FS
                 return false;
             }
 
-            OutImage.Width       = Image.Width;
-            OutImage.Height      = Image.Height;
-            OutImage.NumChannels = Image.NumChannels;
-            OutImage.Warnings    = ::Move(Image.Warnings);
+            TakeHeader(Image, OutImage);
             TakeSamples(::Move(Image.Pixels), ::Move(Image.Samples), ::Move(NoColors), OutImage);
             return true;
         }
@@ -116,10 +123,7 @@ bool ImageFile::Read(const uint8* Data, uint64 Size, FDecodedImage& OutImage, FS
                 Sample = static_cast<uint16>((uint32(Sample) * 65535u + MaxSample / 2) / MaxSample);
             }
 
-            OutImage.Width       = Image.Width;
-            OutImage.Height      = Image.Height;
-            OutImage.NumChannels = Image.NumChannels;
-            OutImage.Warnings    = ::Move(Image.Warnings);
+            TakeHeader(Image, OutImage);
             TakeSamples(::Move(Image.Pixels), ::Move(Image.Samples), ::Move(NoColors), OutImage);
             return true;
         }
@@ -132,10 +136,7 @@ bool ImageFile::Read(const uint8* Data, uint64 Size, FDecodedImage& OutImage, FS
                 return false;
             }
 
-            OutImage.Width       = Image.Width;
-            OutImage.Height      = Image.Height;
-            OutImage.NumChannels = Image.NumChannels;
-            OutImage.Warnings    = ::Move(Image.Warnings);
+            TakeHeader(Image, OutImage);
             TakeSamples(::Move(Image.Pixels), ::Move(NoSamples), ::Move(NoColors), OutImage);
             return true;
         }
@@ -148,10 +149,7 @@ bool ImageFile::Read(const uint8* Data, uint64 Size, FDecodedImage& OutImage, FS
                 return false;
             }
 
-            OutImage.Width       = Image.Width;
-            OutImage.Height      = Image.Height;
-            OutImage.NumChannels = Image.NumChannels;
-            OutImage.Warnings    = ::Move(Image.Warnings);
+            TakeHeader(Image, OutImage);
             TakeSamples(::Move(Image.Pixels), ::Move(NoSamples), ::Move(NoColors), OutImage);
             return true;
         }
@@ -164,10 +162,7 @@ bool ImageFile::Read(const uint8* Data, uint64 Size, FDecodedImage& OutImage, FS
                 return false;
             }
 
-            OutImage.Width       = Image.Width;
-            OutImage.Height      = Image.Height;
-            OutImage.NumChannels = Image.NumChannels;
-            OutImage.Warnings    = ::Move(Image.Warnings);
+            TakeHeader(Image, OutImage);
             TakeSamples(::Move(Image.Pixels), ::Move(Image.Samples), ::Move(Image.Colors), OutImage);
             return true;
         }
@@ -180,10 +175,7 @@ bool ImageFile::Read(const uint8* Data, uint64 Size, FDecodedImage& OutImage, FS
                 return false;
             }
 
-            OutImage.Width       = Image.Width;
-            OutImage.Height      = Image.Height;
-            OutImage.NumChannels = Image.NumChannels;
-            OutImage.Warnings    = ::Move(Image.Warnings);
+            TakeHeader(Image, OutImage);
             TakeSamples(::Move(Image.Pixels), ::Move(NoSamples), ::Move(NoColors), OutImage);
             return true;
         }
@@ -196,10 +188,7 @@ bool ImageFile::Read(const uint8* Data, uint64 Size, FDecodedImage& OutImage, FS
                 return false;
             }
 
-            OutImage.Width       = Image.Width;
-            OutImage.Height      = Image.Height;
-            OutImage.NumChannels = Image.NumChannels;
-            OutImage.Warnings    = ::Move(Image.Warnings);
+            TakeHeader(Image, OutImage);
             TakeSamples(::Move(Image.Pixels), ::Move(Image.Samples), ::Move(Image.Colors), OutImage);
             return true;
         }
@@ -233,10 +222,7 @@ bool ImageFile::Read(const uint8* Data, uint64 Size, FDecodedImage& OutImage, FS
                 return false;
             }
 
-            OutImage.Width       = Image.Width;
-            OutImage.Height      = Image.Height;
-            OutImage.NumChannels = Image.NumChannels;
-            OutImage.Warnings    = ::Move(Image.Warnings);
+            TakeHeader(Image, OutImage);
             TakeSamples(::Move(Image.Pixels), ::Move(NoSamples), ::Move(NoColors), OutImage);
             return true;
         }

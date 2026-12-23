@@ -36,6 +36,21 @@ bool DoubleMatrix_Test()
         TEST_EXPECT(IsNear(DoubleMatrix::Multiply(Move, DoubleMatrix::MakeIdentity()), Move, 0.0) && IsNear(DoubleMatrix::Multiply(DoubleMatrix::MakeIdentity(), Move), Move, 0.0));
     }
 
+    TEST_SECTION(TEXT("A quarter turn about each axis carries the next axis onto the one after it"));
+    {
+        const FDoubleMatrix Turns[] =
+        {
+            { { { 1, 0, 0, 0 }, { 0, 0, 1, 0 }, { 0, -1, 0, 0 }, { 0, 0, 0, 1 } } },
+            { { { 0, 0, -1, 0 }, { 0, 1, 0, 0 }, { 1, 0, 0, 0 }, { 0, 0, 0, 1 } } },
+            { { { 0, 1, 0, 0 }, { -1, 0, 0, 0 }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 } } },
+        };
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        {
+            TEST_EXPECT(IsNear(DoubleMatrix::MakeAxisRotation(Axis, 90.0), Turns[Axis], 1.0e-15));
+            TEST_EXPECT(IsNear(DoubleMatrix::MakeAxisRotation(Axis, -90.0), DoubleMatrix::Invert(Turns[Axis]), 1.0e-15));
+        }
+    }
+
     TEST_SECTION(TEXT("An inverse undoes its matrix, with zeros where elimination starts too, and a singular matrix has itself"));
     {
         const FDoubleMatrix General = { { { 1, 2, 3, 0 }, { 0, 4, 5, 0 }, { 1, 0, 6, 0 }, { 7, 8, 9, 1 } } };

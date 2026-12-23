@@ -144,20 +144,6 @@ static FDoubleMatrix MakeScaling(const double (&Scaling)[3])
     return Result;
 }
 
-static FDoubleMatrix MakeAxisRotation(int32 Axis, double Degrees)
-{
-    const double Cosine = std::cos(Degrees * DegreesToRadians);
-    const double Sine   = std::sin(Degrees * DegreesToRadians);
-    const int32  First  = (Axis + 1) % 3;
-    const int32  Second = (Axis + 2) % 3;
-    FDoubleMatrix Result = DoubleMatrix::MakeIdentity();
-    Result.M[First][First]   = Cosine;
-    Result.M[First][Second]  = -Sine;
-    Result.M[Second][First]  = Sine;
-    Result.M[Second][Second] = Cosine;
-    return Result;
-}
-
 // Euler angles in degrees as a rotation for column vectors, the axes applied in the order given
 static FDoubleMatrix MakeRotation(const double (&Degrees)[3], EFBXRotationOrder Order)
 {
@@ -166,7 +152,8 @@ static FDoubleMatrix MakeRotation(const double (&Degrees)[3], EFBXRotationOrder 
     FDoubleMatrix Result = DoubleMatrix::MakeIdentity();
     for (int32 Axis : Axes)
     {
-        Result = DoubleMatrix::Multiply(MakeAxisRotation(Axis, Degrees[Axis]), Result);
+        // Core's turn is for row vectors, whose transpose, the turn the other way, is this one
+        Result = DoubleMatrix::Multiply(DoubleMatrix::MakeAxisRotation(Axis, -Degrees[Axis]), Result);
     }
 
     return Result;

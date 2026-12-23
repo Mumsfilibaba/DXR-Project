@@ -61,22 +61,6 @@ static constexpr double DefaultMetersPerUnit = 0.01;
 static constexpr const CHAR_T* MapSuffixes[]     = { TEXT("_BaseColor"), TEXT("_Base_Color"), TEXT("_Albedo"), TEXT("_Diffuse"), TEXT("_Color"), TEXT("_Col") };
 static constexpr const CHAR_T* ImageExtensions[] = { TEXT(".tif"), TEXT(".tiff"), TEXT(".png"), TEXT(".jpg"), TEXT(".jpeg"), TEXT(".exr"), TEXT(".tga"), TEXT(".dds"), TEXT(".bmp"), TEXT(".psd") };
 
-// A rotation about one axis by degrees, as GfRotation makes one for row vectors
-static FDoubleMatrix MakeRotation(int32 Axis, double Degrees)
-{
-    const double Cosine = std::cos(Degrees * DegreesToRadians);
-    const double Sine   = std::sin(Degrees * DegreesToRadians);
-    const int32  First  = (Axis + 1) % 3;
-    const int32  Second = (Axis + 2) % 3;
-
-    FDoubleMatrix Result = DoubleMatrix::MakeIdentity();
-    Result.M[First][First]   = Cosine;
-    Result.M[First][Second]  = Sine;
-    Result.M[Second][First]  = -Sine;
-    Result.M[Second][Second] = Cosine;
-    return Result;
-}
-
 // A unit quaternion as a rotation for row vectors, from its real part and imaginary parts
 static FDoubleMatrix MakeQuaternionRotation(double Real, double I, double J, double K)
 {
@@ -1617,7 +1601,7 @@ private:
         }
         else if (Type == TEXT("rotateX") || Type == TEXT("rotateY") || Type == TEXT("rotateZ"))
         {
-            OutMatrix = MakeRotation(Type[6] - 'X', Number(0));
+            OutMatrix = DoubleMatrix::MakeAxisRotation(Type[6] - 'X', Number(0));
         }
         else if (IsAxisOrder(Type))
         {
@@ -1625,7 +1609,7 @@ private:
             for (int32 Position = 0; Position < 3; ++Position)
             {
                 const int32 Axis = Type[6 + Position] - 'X';
-                OutMatrix = DoubleMatrix::Multiply(OutMatrix, MakeRotation(Axis, Number(Axis)));
+                OutMatrix = DoubleMatrix::Multiply(OutMatrix, DoubleMatrix::MakeAxisRotation(Axis, Number(Axis)));
             }
         }
         else if (Type == TEXT("orient"))
@@ -2742,8 +2726,10 @@ private:
             Frame.M[3][Row] = 0.0;
         }
 
-        Environment.Intensity   = static_cast<float>(GetLightNumber(Path, TEXT("intensity"), 1.0) * std::pow(2.0, GetLightNumber(Path, TEXT("exposure"), 0.0)));
-        Environment.Orientation = ToMatrix4(DoubleMatrix::Multiply(DoubleMatrix::Multiply(bPoleZ ? MakeRotation(0, 90.0) : DoubleMatrix::MakeIdentity(), Frame), GetEngineBasis()));
+        Environment.Intensity = static_cast<float>(GetLightNumber(Path, TEXT("intensity"), 1.0) * std::pow(2.0, GetLightNumber(Path, TEXT("exposure"), 0.0)));
+
+        const FDoubleMatrix Pole = bPoleZ ? DoubleMatrix::MakeAxisRotation(0, 90.0) : DoubleMatrix::MakeIdentity();
+        Environment.Orientation  = ToMatrix4(DoubleMatrix::Multiply(DoubleMatrix::Multiply(Pole, Frame), GetEngineBasis()));
         Scene.Environments.Add(::Move(Environment));
     }
 
@@ -6420,8 +6406,8 @@ void FUSDConverter::ReadStageSettings()
     // A Z-up stage turns to Y-up: its Z becomes Y and its Y becomes -Z
     if (GetPrimToken(FString(TEXT("/")), TEXT("upAxis")) == TEXT("Z"))
     {
-        UpRotation = MakeRotation(0, -90.0);
-        UpInverse  = MakeRotation(0, 90.0);
+        UpRotation = DoubleMatrix::MakeAxisRotation(0, -90.0);
+        UpInverse  = DoubleMatrix::MakeAxisRotation(0, 90.0);
         bUpright   = false;
     }
 

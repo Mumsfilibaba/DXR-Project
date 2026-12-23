@@ -4,6 +4,7 @@
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/Base64.h"
+#include "Core/Misc/ByteOrder.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Platform/PlatformFile.h"
 #include "FormatGLTF/GLTF.h"
@@ -21,11 +22,6 @@ static constexpr int64  MaxZeroValues    = int64(1) << 28;
 
 // The most a byte of a compressed stream may decode to: two bits say a plane of 256 bytes is zeros
 static constexpr int64  MaxMeshoptRatio  = 1024;
-
-static uint32 ReadUint32(const uint8* Data)
-{
-    return static_cast<uint32>(Data[0]) | (static_cast<uint32>(Data[1]) << 8) | (static_cast<uint32>(Data[2]) << 16) | (static_cast<uint32>(Data[3]) << 24);
-}
 
 // Whether a range is inside Total bytes, for offsets and lengths that may be anything
 static bool IsWithin(int64 Offset, int64 Length, int64 Total)
@@ -916,7 +912,7 @@ int32 FGLTFPrimitive::FindAttribute(const CHAR_T* Name) const
 
 bool GLTF::IsBinary(const uint8* Data, int64 Size)
 {
-    return Size >= BinaryHeaderSize && ReadUint32(Data) == BinaryMagic;
+    return Size >= BinaryHeaderSize && ByteOrder::ReadLittleEndian<uint32>(Data) == BinaryMagic;
 }
 
 bool GLTF::Read(const uint8* Data, int64 Size, FGLTFDocument& OutDocument, FString& OutError)
@@ -931,8 +927,8 @@ bool GLTF::Read(const uint8* Data, int64 Size, FGLTFDocument& OutDocument, FStri
     int64           BinarySize = 0;
     if (IsBinary(Data, Size))
     {
-        const uint32 Version = ReadUint32(Data + 4);
-        const int64  Length  = ReadUint32(Data + 8);
+        const uint32 Version = ByteOrder::ReadLittleEndian<uint32>(Data + 4);
+        const int64  Length  = ByteOrder::ReadLittleEndian<uint32>(Data + 8);
         if (Version != 2 || Length > Size || Length < BinaryHeaderSize + 8)
         {
             OutError = FString::Printf(TEXT("its binary header says version %u and %lld bytes, of the file's %lld"), Version, Length, Size);
@@ -942,8 +938,8 @@ bool GLTF::Read(const uint8* Data, int64 Size, FGLTFDocument& OutDocument, FStri
         int64 Offset = BinaryHeaderSize;
         for (int32 Chunk = 0; Offset + 8 <= Length; ++Chunk)
         {
-            const int64  ChunkSize = ReadUint32(Data + Offset);
-            const uint32 Type      = ReadUint32(Data + Offset + 4);
+            const int64  ChunkSize = ByteOrder::ReadLittleEndian<uint32>(Data + Offset);
+            const uint32 Type      = ByteOrder::ReadLittleEndian<uint32>(Data + Offset + 4);
             if (Offset + 8 + ChunkSize > Length)
             {
                 OutError = FString::Printf(TEXT("its chunk %d runs past the file"), Chunk);

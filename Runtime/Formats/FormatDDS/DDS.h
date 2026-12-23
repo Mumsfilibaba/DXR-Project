@@ -110,6 +110,13 @@ struct FDDSFile
 
 struct FORMATDDS_API DDS
 {
+    /** @return Returns a legacy FourCC as a DDS stores it, its first character in the low byte */
+    NODISCARD static constexpr uint32 MakeFourCC(char A, char B, char C, char D)
+    {
+        return static_cast<uint32>(static_cast<uint8>(A)) | (static_cast<uint32>(static_cast<uint8>(B)) << 8) |
+               (static_cast<uint32>(static_cast<uint8>(C)) << 16) | (static_cast<uint32>(static_cast<uint8>(D)) << 24);
+    }
+
     /** @return Returns true when the bytes start with the DDS magic number */
     NODISCARD static bool IsDDS(const uint8* Data, uint64 Size);
 

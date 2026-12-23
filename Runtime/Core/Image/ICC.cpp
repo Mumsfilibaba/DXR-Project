@@ -1,4 +1,5 @@
 #include "Core/Image/ICC.h"
+#include "Core/Misc/ByteOrder.h"
 
 static constexpr uint32 HeaderSize   = 128;
 static constexpr uint32 TagEntrySize = 12;
@@ -14,11 +15,6 @@ static constexpr uint32 SignatureDescription = MakeSignature('d', 'e', 's', 'c')
 static constexpr uint32 SignatureUnicode     = MakeSignature('m', 'l', 'u', 'c');
 static constexpr uint32 SignatureRGB         = MakeSignature('R', 'G', 'B', ' ');
 
-static uint32 ReadBigEndian32(const uint8* Bytes)
-{
-    return (uint32(Bytes[0]) << 24) | (uint32(Bytes[1]) << 16) | (uint32(Bytes[2]) << 8) | uint32(Bytes[3]);
-}
-
 // A version 2 textDescriptionType's ASCII invariant description
 static void ReadTextDescription(const uint8* Tag, uint32 Size, FString& OutDescription)
 {
@@ -27,7 +23,7 @@ static void ReadTextDescription(const uint8* Tag, uint32 Size, FString& OutDescr
         return;
     }
 
-    const uint32 Count = ReadBigEndian32(Tag + 8);
+    const uint32 Count = ByteOrder::ReadBigEndian<uint32>(Tag + 8);
     for (uint32 Index = 0; Index < Count && 12 + Index < Size && Tag[12 + Index] != 0; ++Index)
     {
         OutDescription += static_cast<CHAR_T>(Tag[12 + Index] < 128 ? Tag[12 + Index] : '?');
@@ -42,8 +38,8 @@ static void ReadUnicodeDescription(const uint8* Tag, uint32 Size, FString& OutDe
         return;
     }
 
-    const uint32 NumRecords = ReadBigEndian32(Tag + 8);
-    const uint32 RecordSize = ReadBigEndian32(Tag + 12);
+    const uint32 NumRecords = ByteOrder::ReadBigEndian<uint32>(Tag + 8);
+    const uint32 RecordSize = ByteOrder::ReadBigEndian<uint32>(Tag + 12);
     if (RecordSize < 12)
     {
         return;
@@ -59,8 +55,8 @@ static void ReadUnicodeDescription(const uint8* Tag, uint32 Size, FString& OutDe
         }
 
         const uint8* Entry  = Tag + At;
-        const uint32 Length = ReadBigEndian32(Entry + 4);
-        const uint32 Offset = ReadBigEndian32(Entry + 8);
+        const uint32 Length = ByteOrder::ReadBigEndian<uint32>(Entry + 4);
+        const uint32 Offset = ByteOrder::ReadBigEndian<uint32>(Entry + 8);
         if (uint64(Offset) + Length > Size)
         {
             continue;
@@ -77,11 +73,11 @@ static void ReadUnicodeDescription(const uint8* Tag, uint32 Size, FString& OutDe
         return;
     }
 
-    const uint32 Length = ReadBigEndian32(Chosen + 4);
-    const uint32 Offset = ReadBigEndian32(Chosen + 8);
+    const uint32 Length = ByteOrder::ReadBigEndian<uint32>(Chosen + 4);
+    const uint32 Offset = ByteOrder::ReadBigEndian<uint32>(Chosen + 8);
     for (uint32 Index = 0; Index + 1 < Length; Index += 2)
     {
-        const uint32 Unit = (uint32(Tag[Offset + Index]) << 8) | uint32(Tag[Offset + Index + 1]);
+        const uint32 Unit = ByteOrder::ReadBigEndian<uint16>(Tag + Offset + Index);
         if (Unit == 0)
         {
             break;
@@ -94,16 +90,16 @@ static void ReadUnicodeDescription(const uint8* Tag, uint32 Size, FString& OutDe
 bool ICC::Read(const uint8* Data, uint64 Size, FICCProfile& OutProfile, FString& OutError)
 {
     OutProfile = FICCProfile();
-    if (!Data || Size < HeaderSize + 4 || ReadBigEndian32(Data + 36) != SignatureProfile)
+    if (!Data || Size < HeaderSize + 4 || ByteOrder::ReadBigEndian<uint32>(Data + 36) != SignatureProfile)
     {
         OutError = FString(TEXT("it isn't an ICC profile"));
         return false;
     }
 
     OutProfile.MajorVersion = Data[8];
-    OutProfile.ColorSpace   = ReadBigEndian32(Data + 16);
+    OutProfile.ColorSpace   = ByteOrder::ReadBigEndian<uint32>(Data + 16);
 
-    const uint32 NumTags = ReadBigEndian32(Data + HeaderSize);
+    const uint32 NumTags = ByteOrder::ReadBigEndian<uint32>(Data + HeaderSize);
     if (NumTags > MaxTags || HeaderSize + 4 + uint64(NumTags) * TagEntrySize > Size)
     {
         OutError = FString(TEXT("its tag table runs past its end"));
@@ -113,16 +109,16 @@ bool ICC::Read(const uint8* Data, uint64 Size, FICCProfile& OutProfile, FString&
     for (uint32 Index = 0; Index < NumTags; ++Index)
     {
         const uint8* Entry     = Data + HeaderSize + 4 + uint64(Index) * TagEntrySize;
-        const uint32 Signature = ReadBigEndian32(Entry);
-        const uint32 Offset    = ReadBigEndian32(Entry + 4);
-        const uint32 TagSize   = ReadBigEndian32(Entry + 8);
+        const uint32 Signature = ByteOrder::ReadBigEndian<uint32>(Entry);
+        const uint32 Offset    = ByteOrder::ReadBigEndian<uint32>(Entry + 4);
+        const uint32 TagSize   = ByteOrder::ReadBigEndian<uint32>(Entry + 8);
         if (Signature != SignatureDescription || TagSize < 8 || uint64(Offset) + TagSize > Size)
         {
             continue;
         }
 
         const uint8* Tag  = Data + Offset;
-        const uint32 Type = ReadBigEndian32(Tag);
+        const uint32 Type = ByteOrder::ReadBigEndian<uint32>(Tag);
         if (Type == SignatureDescription)
         {
             ReadTextDescription(Tag, TagSize, OutProfile.Description);

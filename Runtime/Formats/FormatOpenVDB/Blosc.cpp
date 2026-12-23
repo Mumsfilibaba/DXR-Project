@@ -2,6 +2,7 @@
 #include "Core/Compression/LZ4.h"
 #include "Core/Compression/Zstd.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/ByteOrder.h"
 #include "FormatOpenVDB/Blosc.h"
 
 #include <limits>
@@ -28,13 +29,6 @@ enum class EBloscCodec : uint8
     Zlib    = 3,
     Zstd    = 4,
 };
-
-static uint32 ReadBloscUInt32(const uint8* Bytes)
-{
-    uint32 Value = 0;
-    Memory::Memcpy(&Value, Bytes, sizeof(Value));
-    return Value;
-}
 
 // Byte unshuffle: the shuffled block holds every element's first byte, then every second byte and so on; bytes past whole elements are copied
 static void UnshuffleBytes(int32 TypeSize, int32 BlockSize, const uint8* Source, uint8* Destination)
@@ -108,7 +102,7 @@ bool Blosc::GetDecompressedSize(const uint8* Input, uint64 InputSize, uint64& Ou
         return false;
     }
 
-    OutSize = ReadBloscUInt32(Input + 4);
+    OutSize = ByteOrder::ReadLittleEndian<uint32>(Input + 4);
     return true;
 }
 
@@ -123,9 +117,9 @@ bool Blosc::Decompress(const uint8* Input, uint64 InputSize, uint8* Output, uint
     const uint8  Version    = Input[0];
     const uint8  Flags      = Input[2];
     const int32  TypeSize   = Input[3];
-    const uint32 NumBytes   = ReadBloscUInt32(Input + 4);
-    const uint32 BlockSize  = ReadBloscUInt32(Input + 8);
-    const uint32 ChunkSize  = ReadBloscUInt32(Input + 12);
+    const uint32 NumBytes   = ByteOrder::ReadLittleEndian<uint32>(Input + 4);
+    const uint32 BlockSize  = ByteOrder::ReadLittleEndian<uint32>(Input + 8);
+    const uint32 ChunkSize  = ByteOrder::ReadLittleEndian<uint32>(Input + 12);
     if (NumBytes != OutputSize || ChunkSize > InputSize || ChunkSize < BloscHeaderSize)
     {
         OutError = FString::Printf(TEXT("a Blosc chunk of %u bytes in %u holds other than the %llu bytes expected, or is of another size than its %llu"), NumBytes, ChunkSize, OutputSize, InputSize);
@@ -190,7 +184,7 @@ bool Blosc::Decompress(const uint8* Input, uint64 InputSize, uint8* Output, uint
         const int32  NumSplits = bSplit ? TypeSize : 1;
         const int32  SplitSize = Size / NumSplits;
         uint8* const Target    = bShuffle || bBits ? Shuffled.Data() : Output + static_cast<uint64>(Block) * BlockSize;
-        uint64       Position  = ReadBloscUInt32(Input + BloscHeaderSize + 4 * Block);
+        uint64       Position  = ByteOrder::ReadLittleEndian<uint32>(Input + BloscHeaderSize + 4 * Block);
         for (int32 Split = 0; Split < NumSplits; ++Split)
         {
             if (Position + 4 > ChunkSize)
@@ -199,7 +193,7 @@ bool Blosc::Decompress(const uint8* Input, uint64 InputSize, uint8* Output, uint
                 return false;
             }
 
-            const uint32 StreamSize = ReadBloscUInt32(Input + Position);
+            const uint32 StreamSize = ByteOrder::ReadLittleEndian<uint32>(Input + Position);
             Position += 4;
             if (StreamSize > ChunkSize - Position)
             {

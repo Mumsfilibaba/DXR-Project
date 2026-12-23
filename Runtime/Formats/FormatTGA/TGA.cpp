@@ -1,6 +1,7 @@
 #include "Core/Image/ImageMemory.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/ByteOrder.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "FormatTGA/TGA.h"
 
@@ -43,27 +44,17 @@ struct FTGAHeader
     uint8  Descriptor    = 0;
 };
 
-static uint16 ReadLittleEndian16(const uint8* Bytes)
-{
-    return static_cast<uint16>(uint32(Bytes[0]) | (uint32(Bytes[1]) << 8));
-}
-
-static uint32 ReadLittleEndian32(const uint8* Bytes)
-{
-    return uint32(Bytes[0]) | (uint32(Bytes[1]) << 8) | (uint32(Bytes[2]) << 16) | (uint32(Bytes[3]) << 24);
-}
-
 static FTGAHeader ReadHeader(const uint8* Data)
 {
     FTGAHeader Header;
     Header.IDLength      = Data[0];
     Header.ColorMapType  = Data[1];
     Header.ImageType     = Data[2];
-    Header.MapFirst      = ReadLittleEndian16(Data + 3);
-    Header.MapLength     = ReadLittleEndian16(Data + 5);
+    Header.MapFirst      = ByteOrder::ReadLittleEndian<uint16>(Data + 3);
+    Header.MapLength     = ByteOrder::ReadLittleEndian<uint16>(Data + 5);
     Header.MapEntryDepth = Data[7];
-    Header.Width         = ReadLittleEndian16(Data + 12);
-    Header.Height        = ReadLittleEndian16(Data + 14);
+    Header.Width         = ByteOrder::ReadLittleEndian<uint16>(Data + 12);
+    Header.Height        = ByteOrder::ReadLittleEndian<uint16>(Data + 14);
     Header.PixelDepth    = Data[16];
     Header.Descriptor    = Data[17];
     return Header;
@@ -140,7 +131,7 @@ static FORCEINLINE void DecodePixel(const uint8* Bytes, int32 Depth, bool bGrey,
         case 15:
         case 16:
         {
-            const uint32 Value = ReadLittleEndian16(Bytes);
+            const uint32 Value = ByteOrder::ReadLittleEndian<uint16>(Bytes);
             const uint32 Red   = (Value >> 10) & 31;
             const uint32 Green = (Value >> 5) & 31;
             const uint32 Blue  = Value & 31;
@@ -171,8 +162,8 @@ static int32 ReadAttributeType(const uint8* Data, uint64 Size)
         return -1;
     }
 
-    const uint64 Extension = ReadLittleEndian32(Data + Size - FooterSize);
-    if (Extension < HeaderSize || Extension + ExtensionSize > Size - FooterSize || ReadLittleEndian16(Data + Extension) < ExtensionSize)
+    const uint64 Extension = ByteOrder::ReadLittleEndian<uint32>(Data + Size - FooterSize);
+    if (Extension < HeaderSize || Extension + ExtensionSize > Size - FooterSize || ByteOrder::ReadLittleEndian<uint16>(Data + Extension) < ExtensionSize)
     {
         return -1;
     }
@@ -293,7 +284,7 @@ bool TGA::Read(const uint8* Data, uint64 Size, bool bDecode, FTGAImage& OutImage
         uint8*      Pixel        = Out + (Row * Width + Column) * 4;
         if (bMapped)
         {
-            const int64 Entry = int64(Header.PixelDepth == 16 ? ReadLittleEndian16(Bytes) : Bytes[0]) - Header.MapFirst;
+            const int64 Entry = int64(Header.PixelDepth == 16 ? ByteOrder::ReadLittleEndian<uint16>(Bytes) : Bytes[0]) - Header.MapFirst;
             if (Entry < 0 || Entry >= Header.MapLength)
             {
                 Pixel[0] = Pixel[1] = Pixel[2] = 0;

@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/Core.h"
+#include "Core/Image/SRGB.h"
 #include "Core/Math/MathHash.h"
 #include "Core/Math/Vector3.h"
 #include "Core/Math/FormatStructs.h"
@@ -41,14 +42,12 @@ struct FSourceVertex
 
     static float EncodeSRGB(float Value)
     {
-        const float Clamped = Math::Clamp(Value, 0.0f, 1.0f);
-        return Clamped <= 0.0031308f ? Clamped * 12.92f : 1.055f * std::pow(Clamped, 1.0f / 2.4f) - 0.055f;
+        return SRGB::Encode(Math::Clamp(Value, 0.0f, 1.0f));
     }
 
     static float DecodeSRGB(float Value)
     {
-        const float Clamped = Math::Clamp(Value, 0.0f, 1.0f);
-        return Clamped <= 0.04045f ? Clamped / 12.92f : std::pow((Clamped + 0.055f) / 1.055f, 2.4f);
+        return SRGB::Decode(Math::Clamp(Value, 0.0f, 1.0f));
     }
 
     FSourceVertex()

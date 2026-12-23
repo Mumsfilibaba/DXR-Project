@@ -2,6 +2,7 @@
 #include "Core/Image/ImageMemory.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/ByteOrder.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "FormatPNM/PNM.h"
 
@@ -435,7 +436,7 @@ bool PNM::Read(const uint8* Data, uint64 Size, bool bDecode, FPNMImage& OutImage
                 const uint64 At = Position + (uint64(Pixel) * Depth + Channel) * SampleBytes;
                 if (At + SampleBytes <= Size)
                 {
-                    Value = bWide ? (uint64(Data[At]) << 8) | Data[At + 1] : Data[At];
+                    Value = bWide ? ByteOrder::ReadBigEndian<uint16>(Data + At) : Data[At];
                 }
                 else
                 {

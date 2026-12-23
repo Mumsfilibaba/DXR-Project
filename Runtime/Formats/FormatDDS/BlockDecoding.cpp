@@ -1,5 +1,7 @@
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/ByteOrder.h"
+#include "Core/Templates/Bits.h"
 #include "FormatDDS/BlockDecoding.h"
 
 // Generated from the BPTC chapter (bptc.txt) of the Khronos Data Format Specification, Copyright The Khronos Group Inc., licensed under
@@ -333,12 +335,6 @@ static uint32 InterpolateBPTC(uint32 Endpoint0, uint32 Endpoint1, uint32 Weight)
     return ((64 - Weight) * Endpoint0 + Weight * Endpoint1 + 32) >> 6;
 }
 
-static int32 SignExtend(int32 Value, uint32 Bits)
-{
-    const int32 Shift = 32 - static_cast<int32>(Bits);
-    return (Value << Shift) >> Shift;
-}
-
 // An endpoint widened to 16 bits, unsigned, or signed with its sign kept apart
 static int32 UnquantizeBC6H(int32 Value, uint32 Bits, bool bSigned)
 {
@@ -405,7 +401,7 @@ void BlockDecoding::DecodeBC1Block(const uint8* Block, bool bAllowTransparent, f
         }
     }
 
-    const uint32 Codes = static_cast<uint32>(Block[4]) | (static_cast<uint32>(Block[5]) << 8) | (static_cast<uint32>(Block[6]) << 16) | (static_cast<uint32>(Block[7]) << 24);
+    const uint32 Codes = ByteOrder::ReadLittleEndian<uint32>(Block + 4);
     for (int32 Texel = 0; Texel < BlockTexels; ++Texel)
     {
         Memory::Memcpy(OutTexels[Texel], Palette[(Codes >> (2 * Texel)) & 3u], sizeof(OutTexels[Texel]));
@@ -543,13 +539,13 @@ void BlockDecoding::DecodeBC6HBlock(const uint8* Block, bool bSigned, uint16 (&O
             int32 Value = Variables[2 + Endpoint * 3 + Channel];
             if (Mode->bTransformed && Endpoint > 0)
             {
-                Value = (Variables[2 + Channel] + SignExtend(Value, Mode->DeltaBits[Channel])) & EndpointMask;
+                Value = (Variables[2 + Channel] + Bits::SignExtend(static_cast<uint32>(Value), Mode->DeltaBits[Channel])) & EndpointMask;
             }
 
             // A signed block's endpoints are two's complement at the endpoint precision, deltas added first
             if (bSigned)
             {
-                Value = SignExtend(Value, Mode->EndpointBits);
+                Value = Bits::SignExtend(static_cast<uint32>(Value), Mode->EndpointBits);
             }
 
             Endpoints[Endpoint][Channel] = UnquantizeBC6H(Value, Mode->EndpointBits, bSigned);

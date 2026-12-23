@@ -1,5 +1,6 @@
 #include "Core/Compression/LZ4.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/ByteOrder.h"
 
 // LZ4: a match is at least 4 bytes, and a nibble of 15 continues its length in bytes of 255 until a smaller one
 static constexpr uint64 LZ4MinMatch        = 4;
@@ -65,7 +66,7 @@ bool LZ4::DecompressBlock(const uint8* Input, uint64 InputSize, uint8* Output, u
             return false;
         }
 
-        const uint64 Offset = uint64(Input[In]) | (uint64(Input[In + 1]) << 8);
+        const uint64 Offset = ByteOrder::ReadLittleEndian<uint16>(Input + In);
         In += 2;
 
         if (Offset == 0 || Offset > Out)

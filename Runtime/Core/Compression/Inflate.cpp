@@ -2,6 +2,7 @@
 #include "Core/Compression/DeflateTables.h"
 #include "Core/Compression/MatchCopy.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/ByteOrder.h"
 #include "Core/Misc/CRC.h"
 
 #include <initializer_list>
@@ -636,8 +637,8 @@ static bool InflateStream(const uint8* Input, uint64 InputSize, uint8* Output, u
             }
 
             const uint8* const Header     = Bits.GetNext();
-            const uint32       Size       = static_cast<uint32>(Header[0]) | (static_cast<uint32>(Header[1]) << 8);
-            const uint32       Complement = static_cast<uint32>(Header[2]) | (static_cast<uint32>(Header[3]) << 8);
+            const uint32       Size       = ByteOrder::ReadLittleEndian<uint16>(Header);
+            const uint32       Complement = ByteOrder::ReadLittleEndian<uint16>(Header + 2);
             Bits.SkipBytes(4);
             if (Size != (Complement ^ 0xFFFFu) || Size > static_cast<uint64>(Bits.GetNumBytesLeft()) || Size > static_cast<uint64>(End - Next))
             {
@@ -683,11 +684,6 @@ static bool InflateStream(const uint8* Input, uint64 InputSize, uint8* Output, u
     return true;
 }
 
-static FORCEINLINE uint32 ReadLittleEndian32(const uint8* Bytes)
-{
-    return static_cast<uint32>(Bytes[0]) | (static_cast<uint32>(Bytes[1]) << 8) | (static_cast<uint32>(Bytes[2]) << 16) | (static_cast<uint32>(Bytes[3]) << 24);
-}
-
 // A gzip member's header, whose size it gives, or false for one that isn't
 static bool ReadGzipHeader(const uint8* Input, uint64 InputSize, uint64& OutSize)
 {
@@ -705,7 +701,7 @@ static bool ReadGzipHeader(const uint8* Input, uint64 InputSize, uint64& OutSize
             return false;
         }
 
-        const uint64 ExtraSize = static_cast<uint64>(Input[Position]) | (static_cast<uint64>(Input[Position + 1]) << 8);
+        const uint64 ExtraSize = ByteOrder::ReadLittleEndian<uint16>(Input + Position);
         Position += 2;
         if (ExtraSize > InputSize - Position)
         {
@@ -734,7 +730,7 @@ static bool ReadGzipHeader(const uint8* Input, uint64 InputSize, uint64& OutSize
 
     if (Flags & GzipFlagChecksum)
     {
-        if (InputSize - Position < 2 || (CRC32::Generate(Input, Position) & 0xFFFFu) != (static_cast<uint32>(Input[Position]) | (static_cast<uint32>(Input[Position + 1]) << 8)))
+        if (InputSize - Position < 2 || (CRC32::Generate(Input, Position) & 0xFFFFu) != ByteOrder::ReadLittleEndian<uint16>(Input + Position))
         {
             return false;
         }
@@ -779,9 +775,7 @@ bool Inflate::DecompressZlib(const uint8* Input, uint64 InputSize, uint8* Output
         return false;
     }
 
-    const uint8* Trailer  = Input + TrailerOffset;
-    const uint32 Expected = (uint32(Trailer[0]) << 24) | (uint32(Trailer[1]) << 16) | (uint32(Trailer[2]) << 8) | uint32(Trailer[3]);
-    if (Adler32(Output, Written) != Expected)
+    if (Adler32(Output, Written) != ByteOrder::ReadBigEndian<uint32>(Input + TrailerOffset))
     {
         return false;
     }
@@ -811,7 +805,8 @@ bool Inflate::DecompressGzip(const uint8* Input, uint64 InputSize, uint8* Output
 
         // The checksum and the size of what the member held, the size without what's past 32 bits
         Position += HeaderSize + Consumed;
-        if (InputSize - Position < GzipTrailerSize || ReadLittleEndian32(Input + Position) != CRC32::Generate(Output + Total, Written) || ReadLittleEndian32(Input + Position + 4) != static_cast<uint32>(Written))
+        if (InputSize - Position < GzipTrailerSize || ByteOrder::ReadLittleEndian<uint32>(Input + Position) != CRC32::Generate(Output + Total, Written) ||
+            ByteOrder::ReadLittleEndian<uint32>(Input + Position + 4) != static_cast<uint32>(Written))
         {
             return false;
         }

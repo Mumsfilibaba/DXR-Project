@@ -1,8 +1,10 @@
 #include "Core/Compression/Inflate.h"
 #include "Core/Containers/StringConversion.h"
 #include "Core/Image/ImageMemory.h"
+#include "Core/Image/SRGB.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/ByteOrder.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "FormatPSD/PSD.h"
 
@@ -28,29 +30,6 @@ static constexpr uint16 CompressionPredict = 3;
 
 // The most bytes one holds in each: 2 of PackBits are 128 at most, and DEFLATE's longest match is 258 of 2 bits
 static constexpr uint64 MaxPacking[] = { 1, 64, 1032, 1032 };
-
-static uint16 ReadBigEndian16(const uint8* Bytes)
-{
-    return static_cast<uint16>((uint32(Bytes[0]) << 8) | uint32(Bytes[1]));
-}
-
-static uint32 ReadBigEndian32(const uint8* Bytes)
-{
-    return (uint32(Bytes[0]) << 24) | (uint32(Bytes[1]) << 16) | (uint32(Bytes[2]) << 8) | uint32(Bytes[3]);
-}
-
-static uint64 ReadBigEndian64(const uint8* Bytes)
-{
-    return (uint64(ReadBigEndian32(Bytes)) << 32) | ReadBigEndian32(Bytes + 4);
-}
-
-static float ReadBigEndianFloat(const uint8* Bytes)
-{
-    const uint32 Bits  = ReadBigEndian32(Bytes);
-    float        Value = 0.0f;
-    Memory::Memcpy(&Value, &Bits, sizeof(Value));
-    return Value;
-}
 
 static constexpr uint32 MakeKey(char A, char B, char C, char D)
 {
@@ -148,13 +127,13 @@ static bool ReadInfoBlock(const uint8* Data, uint64 At, uint64 End, bool bLarge,
 {
     for (int32 Padding = 0; Padding < 4 && End - At >= 12; ++Padding, ++At)
     {
-        const uint32 Signature = ReadBigEndian32(Data + At);
+        const uint32 Signature = ByteOrder::ReadBigEndian<uint32>(Data + At);
         if (Signature != MakeKey('8', 'B', 'I', 'M') && Signature != MakeKey('8', 'B', '6', '4'))
         {
             continue;
         }
 
-        OutBlock.Key = ReadBigEndian32(Data + At + 4);
+        OutBlock.Key = ByteOrder::ReadBigEndian<uint32>(Data + At + 4);
         const bool   bLong       = bLarge && HasLongLength(OutBlock.Key);
         const uint64 BlockHeader = bLong ? 16 : 12;
         if (End - At < BlockHeader)
@@ -163,7 +142,7 @@ static bool ReadInfoBlock(const uint8* Data, uint64 At, uint64 End, bool bLarge,
         }
 
         OutBlock.At   = At + BlockHeader;
-        OutBlock.Size = Math::Min(bLong ? ReadBigEndian64(Data + At + 8) : uint64(ReadBigEndian32(Data + At + 8)), End - OutBlock.At);
+        OutBlock.Size = Math::Min(bLong ? ByteOrder::ReadBigEndian<uint64>(Data + At + 8) : uint64(ByteOrder::ReadBigEndian<uint32>(Data + At + 8)), End - OutBlock.At);
         return true;
     }
 
@@ -209,10 +188,10 @@ static void UndoPrediction(uint8* Row, int64 Width, int32 Depth, TArray64<uint8>
     }
     else if (Depth == 16)
     {
-        uint16 Previous = ReadBigEndian16(Row);
+        uint16 Previous = ByteOrder::ReadBigEndian<uint16>(Row);
         for (int64 Index = 1; Index < Width; ++Index)
         {
-            const uint16 Value = static_cast<uint16>(ReadBigEndian16(Row + Index * 2) + Previous);
+            const uint16 Value = static_cast<uint16>(ByteOrder::ReadBigEndian<uint16>(Row + Index * 2) + Previous);
             Row[Index * 2]     = static_cast<uint8>(Value >> 8);
             Row[Index * 2 + 1] = static_cast<uint8>(Value);
             Previous = Value;
@@ -260,8 +239,7 @@ static void ConvertLab(double L, double A, double B, double* OutRGB)
 
     for (int32 Channel = 0; Channel < 3; ++Channel)
     {
-        const double Value = Math::Clamp(Linear[Channel], 0.0, 1.0);
-        OutRGB[Channel] = Value <= 0.0031308 ? Value * 12.92 : 1.055 * std::pow(Value, 1.0 / 2.4) - 0.055;
+        OutRGB[Channel] = SRGB::Encode(Math::Clamp(Linear[Channel], 0.0, 1.0));
     }
 }
 
@@ -302,8 +280,7 @@ static FString MakeName(const TArray<char16_t>& Units)
     {
         int32        NumUnits  = 1;
         const uint32 CodePoint = FStringConversion::DecodeCodePoint(Units.Data() + Index, Units.Size() - Index, NumUnits);
-        CHAR_T       Encoded[4];
-        Name.Append(Encoded, FStringConversion::EncodeCodePoint(CodePoint, Encoded));
+        FStringConversion::AppendCodePoint(Name, CodePoint);
         Index += Math::Max(NumUnits, 1);
     }
 
@@ -320,7 +297,7 @@ static bool ReadLayerRecords(const uint8* Data, uint64 At, uint64 End, bool bLar
         return false;
     }
 
-    const int32  Count      = Math::Abs(static_cast<int32>(static_cast<int16>(ReadBigEndian16(Data + At))));
+    const int32  Count      = Math::Abs(static_cast<int32>(static_cast<int16>(ByteOrder::ReadBigEndian<uint16>(Data + At))));
     const uint64 EntryBytes = bLarge ? 10 : 6;
     At += 2;
     for (int32 Index = 0; Index < Count; ++Index)
@@ -332,11 +309,11 @@ static bool ReadLayerRecords(const uint8* Data, uint64 At, uint64 End, bool bLar
         }
 
         FPSDLayer& Layer = OutLayers.Emplace();
-        Layer.Top    = static_cast<int32>(ReadBigEndian32(Data + At));
-        Layer.Left   = static_cast<int32>(ReadBigEndian32(Data + At + 4));
-        Layer.Bottom = static_cast<int32>(ReadBigEndian32(Data + At + 8));
-        Layer.Right  = static_cast<int32>(ReadBigEndian32(Data + At + 12));
-        const uint16 NumChannels = ReadBigEndian16(Data + At + 16);
+        Layer.Top    = static_cast<int32>(ByteOrder::ReadBigEndian<uint32>(Data + At));
+        Layer.Left   = static_cast<int32>(ByteOrder::ReadBigEndian<uint32>(Data + At + 4));
+        Layer.Bottom = static_cast<int32>(ByteOrder::ReadBigEndian<uint32>(Data + At + 8));
+        Layer.Right  = static_cast<int32>(ByteOrder::ReadBigEndian<uint32>(Data + At + 12));
+        const uint16 NumChannels = ByteOrder::ReadBigEndian<uint16>(Data + At + 16);
         At += 18;
         if (NumChannels > MaxChannels || At + NumChannels * EntryBytes + 16 > End)
         {
@@ -348,8 +325,8 @@ static bool ReadLayerRecords(const uint8* Data, uint64 At, uint64 End, bool bLar
         for (uint16 Channel = 0; Channel < NumChannels; ++Channel)
         {
             FLayerChannel& Entry = Channels.Emplace();
-            Entry.Id     = static_cast<int16>(ReadBigEndian16(Data + At));
-            Entry.Length = bLarge ? ReadBigEndian64(Data + At + 2) : ReadBigEndian32(Data + At + 2);
+            Entry.Id     = static_cast<int16>(ByteOrder::ReadBigEndian<uint16>(Data + At));
+            Entry.Length = bLarge ? ByteOrder::ReadBigEndian<uint64>(Data + At + 2) : ByteOrder::ReadBigEndian<uint32>(Data + At + 2);
             Layer.bTransparent = Layer.bTransparent || Entry.Id == ChannelTransparency;
             At += EntryBytes;
         }
@@ -358,7 +335,7 @@ static bool ReadLayerRecords(const uint8* Data, uint64 At, uint64 End, bool bLar
         Layer.Opacity  = Data[At + 8];
         Layer.bVisible = (Data[At + 10] & 0x02) == 0;
         const uint64 ExtraAt  = At + 16;
-        const uint64 ExtraEnd = ExtraAt + ReadBigEndian32(Data + At + 12);
+        const uint64 ExtraEnd = ExtraAt + ByteOrder::ReadBigEndian<uint32>(Data + At + 12);
         if (ExtraEnd > End)
         {
             OutError = FString(CutShort);
@@ -369,7 +346,7 @@ static bool ReadLayerRecords(const uint8* Data, uint64 At, uint64 End, bool bLar
         uint64 Field = ExtraAt;
         for (int32 Skipped = 0; Skipped < 2 && Field + 4 <= ExtraEnd; ++Skipped)
         {
-            Field += 4 + ReadBigEndian32(Data + Field);
+            Field += 4 + ByteOrder::ReadBigEndian<uint32>(Data + Field);
         }
 
         if (Field >= ExtraEnd || Data[Field] > ExtraEnd - Field - 1)
@@ -388,13 +365,13 @@ static bool ReadLayerRecords(const uint8* Data, uint64 At, uint64 End, bool bLar
         Field = Math::Min(Field + ((uint64(Data[Field]) + 4) & ~uint64(3)), ExtraEnd);
         for (FInfoBlock Block; ReadInfoBlock(Data, Field, ExtraEnd, bLarge, Block); Field = Block.At + Block.Size)
         {
-            const uint64 NumUnits = Block.Size >= 4 ? ReadBigEndian32(Data + Block.At) : 0;
+            const uint64 NumUnits = Block.Size >= 4 ? ByteOrder::ReadBigEndian<uint32>(Data + Block.At) : 0;
             if (Block.Key == KeyUnicodeName && Block.Size >= 4 && NumUnits <= (Block.Size - 4) / 2)
             {
                 Units.Reset();
                 for (uint64 Unit = 0; Unit < NumUnits; ++Unit)
                 {
-                    Units.Add(static_cast<char16_t>(ReadBigEndian16(Data + Block.At + 4 + Unit * 2)));
+                    Units.Add(static_cast<char16_t>(ByteOrder::ReadBigEndian<uint16>(Data + Block.At + 4 + Unit * 2)));
                 }
 
                 // Some writers end it with a null
@@ -407,7 +384,7 @@ static bool ReadLayerRecords(const uint8* Data, uint64 At, uint64 End, bool bLar
             }
             else if ((Block.Key == KeySection || Block.Key == KeySectionOld) && Block.Size >= 4)
             {
-                const uint32 Type = ReadBigEndian32(Data + Block.At);
+                const uint32 Type = ByteOrder::ReadBigEndian<uint32>(Data + Block.At);
                 Layer.bGroup = Type >= SectionOpenFolder && Type <= SectionDivider;
             }
         }
@@ -446,7 +423,7 @@ static bool DecodeLayerChannel(const uint8* Data, const FLayerChannel& Channel, 
         return true;
     }
 
-    const uint16 Compression = ReadBigEndian16(Data + Channel.At);
+    const uint16 Compression = ByteOrder::ReadBigEndian<uint16>(Data + Channel.At);
     const uint8* Input       = Data + Channel.At + 2;
     const uint64 InputSize   = Channel.Length - 2;
     if (Compression > CompressionPredict)
@@ -484,7 +461,7 @@ static bool DecodeLayerChannel(const uint8* Data, const FLayerChannel& Channel, 
         for (int64 Row = 0; bCounts && Row < NumRows; ++Row)
         {
             const uint8* CountAt = Input + Row * CountBytes;
-            const uint64 Bytes   = bLarge ? ReadBigEndian32(CountAt) : ReadBigEndian16(CountAt);
+            const uint64 Bytes   = bLarge ? ByteOrder::ReadBigEndian<uint32>(CountAt) : ByteOrder::ReadBigEndian<uint16>(CountAt);
             const uint64 Have    = RowAt < InputSize ? Math::Min(Bytes, InputSize - RowAt) : 0;
             bOutComplete = UnpackBits(Input + RowAt, Have, OutRows.Data() + Row * RowBytes, uint64(RowBytes)) && bOutComplete;
             RowAt += Bytes;
@@ -527,7 +504,7 @@ static bool ConvertPlanes(const FPlanes& Planes, FPSDImage& OutImage, FString& O
             float Channel[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
             for (int32 Index = 0; Index < Planes.ColorChannels + (Planes.bAlphaChannel ? 1 : 0); ++Index)
             {
-                Channel[Index == Planes.ColorChannels ? 3 : Index] = ReadBigEndianFloat(Planes.Data + Index * Planes.PlaneBytes + Pixel * 4);
+                Channel[Index == Planes.ColorChannels ? 3 : Index] = ByteOrder::ReadBigEndian<float>(Planes.Data + Index * Planes.PlaneBytes + Pixel * 4);
             }
 
             if (Planes.bAlphaChannel && Planes.bMatted)
@@ -563,7 +540,7 @@ static bool ConvertPlanes(const FPlanes& Planes, FPSDImage& OutImage, FString& O
         switch (Depth)
         {
             case 1:  return (Row[X / 8] >> (7 - X % 8)) & 1 ? 0u : 255u;
-            case 16: return ReadBigEndian16(Row + X * 2);
+            case 16: return ByteOrder::ReadBigEndian<uint16>(Row + X * 2);
             default: return Row[X];
         }
     };
@@ -872,11 +849,11 @@ static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage
 
     const bool bLarge = Data[5] == 2;
     OutImage.bLargeDocument    = bLarge;
-    OutImage.NumStoredChannels = ReadBigEndian16(Data + 12);
-    OutImage.Height            = static_cast<int32>(ReadBigEndian32(Data + 14));
-    OutImage.Width             = static_cast<int32>(ReadBigEndian32(Data + 18));
-    OutImage.Depth             = ReadBigEndian16(Data + 22);
-    const uint16 Mode          = ReadBigEndian16(Data + 24);
+    OutImage.NumStoredChannels = ByteOrder::ReadBigEndian<uint16>(Data + 12);
+    OutImage.Height            = static_cast<int32>(ByteOrder::ReadBigEndian<uint32>(Data + 14));
+    OutImage.Width             = static_cast<int32>(ByteOrder::ReadBigEndian<uint32>(Data + 18));
+    OutImage.Depth             = ByteOrder::ReadBigEndian<uint16>(Data + 22);
+    const uint16 Mode          = ByteOrder::ReadBigEndian<uint16>(Data + 24);
     OutImage.ColorMode         = static_cast<EPSDColorMode>(Mode);
 
     const int32 MaxSide = bLarge ? MaxPSBSide : MaxPSDSide;
@@ -907,7 +884,7 @@ static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage
 
     // The colour mode data: an indexed document's palette, as 256 reds, 256 greens and 256 blues
     uint64       Position     = HeaderSize;
-    const uint64 ModeDataSize = ReadBigEndian32(Data + Position);
+    const uint64 ModeDataSize = ByteOrder::ReadBigEndian<uint32>(Data + Position);
     const uint8* Palette      = Data + Position + 4;
     Position += 4 + ModeDataSize;
     if (Position + 4 > Size || (OutImage.ColorMode == EPSDColorMode::Indexed && ModeDataSize < PaletteBytes))
@@ -917,13 +894,13 @@ static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage
     }
 
     // The image resources: whether there's a real composite, the transparent index, the ICC profile
-    const uint64 ResourcesEnd = Position + 4 + ReadBigEndian32(Data + Position);
+    const uint64 ResourcesEnd = Position + 4 + ByteOrder::ReadBigEndian<uint32>(Data + Position);
     bool  bComposite       = true;
     int32 TransparentIndex = -1;
     Position += 4;
     while (Position + 12 <= Math::Min(ResourcesEnd, Size))
     {
-        const uint16 Id        = ReadBigEndian16(Data + Position + 4);
+        const uint16 Id        = ByteOrder::ReadBigEndian<uint16>(Data + Position + 4);
         const uint64 NameBytes = (uint64(Data[Position + 6]) + 2) & ~uint64(1);
         const uint64 SizeAt    = Position + 6 + NameBytes;
         if (SizeAt + 4 > Size)
@@ -931,7 +908,7 @@ static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage
             break;
         }
 
-        const uint64 Bytes  = ReadBigEndian32(Data + SizeAt);
+        const uint64 Bytes  = ByteOrder::ReadBigEndian<uint32>(Data + SizeAt);
         const uint8* Field  = Data + SizeAt + 4;
         if (SizeAt + 4 + Bytes > Size)
         {
@@ -944,7 +921,7 @@ static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage
         }
         else if (Id == ResourceTransparentIndex && Bytes >= 2)
         {
-            TransparentIndex = ReadBigEndian16(Field);
+            TransparentIndex = ByteOrder::ReadBigEndian<uint16>(Field);
         }
         else if (Id == ResourceICCProfile && Bytes <= uint64(TNumericLimits<int32>::Max()))
         {
@@ -964,7 +941,7 @@ static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage
     // The layer records and their count, from the layer section, or a 16 or 32-bit document's Lr16 or Lr32 block after it
     uint64       RecordsAt   = 0;
     uint64       RecordsEnd  = 0;
-    const uint64 SectionSize = bLarge ? ReadBigEndian64(Data + Position) : ReadBigEndian32(Data + Position);
+    const uint64 SectionSize = bLarge ? ByteOrder::ReadBigEndian<uint64>(Data + Position) : ByteOrder::ReadBigEndian<uint32>(Data + Position);
     const uint64 SizeBytes   = bLarge ? 8 : 4;
     const uint64 SectionAt   = Position + SizeBytes;
     if (SectionSize > Size - SectionAt)
@@ -976,11 +953,12 @@ static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage
     const uint64 SectionEnd = SectionAt + SectionSize;
     if (SectionSize >= SizeBytes)
     {
-        const uint64 InfoAt   = SectionAt + SizeBytes;
-        const uint64 InfoSize = Math::Min(bLarge ? ReadBigEndian64(Data + SectionAt) : uint64(ReadBigEndian32(Data + SectionAt)), SectionEnd - InfoAt);
+        const uint64 InfoAt     = SectionAt + SizeBytes;
+        const uint64 StoredSize = bLarge ? ByteOrder::ReadBigEndian<uint64>(Data + SectionAt) : ByteOrder::ReadBigEndian<uint32>(Data + SectionAt);
+        const uint64 InfoSize   = Math::Min(StoredSize, SectionEnd - InfoAt);
         if (InfoSize >= 2)
         {
-            OutImage.LayerCount = static_cast<int16>(ReadBigEndian16(Data + InfoAt));
+            OutImage.LayerCount = static_cast<int16>(ByteOrder::ReadBigEndian<uint16>(Data + InfoAt));
             RecordsAt           = InfoAt;
             RecordsEnd          = InfoAt + InfoSize;
         }
@@ -988,7 +966,7 @@ static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage
         uint64 At = InfoAt + InfoSize;
         if (SectionEnd - At >= 4)
         {
-            At = Math::Min(At + 4 + ReadBigEndian32(Data + At), SectionEnd);
+            At = Math::Min(At + 4 + ByteOrder::ReadBigEndian<uint32>(Data + At), SectionEnd);
         }
 
         for (FInfoBlock Block; ReadInfoBlock(Data, At, SectionEnd, bLarge, Block); At = Block.At + Block.Size)
@@ -996,7 +974,7 @@ static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage
             const bool bLayers = Block.Key == MakeKey('L', 'r', '1', '6') || Block.Key == MakeKey('L', 'r', '3', '2') || Block.Key == MakeKey('L', 'a', 'y', 'r');
             if (bLayers && OutImage.LayerCount == 0 && Block.Size >= 2)
             {
-                OutImage.LayerCount = static_cast<int16>(ReadBigEndian16(Data + Block.At));
+                OutImage.LayerCount = static_cast<int16>(ByteOrder::ReadBigEndian<uint16>(Data + Block.At));
                 RecordsAt           = Block.At;
                 RecordsEnd          = Block.At + Block.Size;
             }
@@ -1032,7 +1010,7 @@ static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage
         return false;
     }
 
-    OutImage.Compression = ReadBigEndian16(Data + Position);
+    OutImage.Compression = ByteOrder::ReadBigEndian<uint16>(Data + Position);
     Position += 2;
     if (OutImage.Compression > CompressionPredict)
     {
@@ -1103,7 +1081,7 @@ static bool ReadDocument(const uint8* Data, uint64 Size, bool bDecode, FPSDImage
         for (uint64 Row = 0; Row < uint64(Height) * Needed; ++Row)
         {
             const uint8* CountAt = Data + Position + Row * CountBytes;
-            const uint64 Bytes   = bLarge ? ReadBigEndian32(CountAt) : ReadBigEndian16(CountAt);
+            const uint64 Bytes   = bLarge ? ByteOrder::ReadBigEndian<uint32>(CountAt) : ByteOrder::ReadBigEndian<uint16>(CountAt);
             const uint64 Have    = RowAt < Size ? Math::Min(Bytes, Size - RowAt) : 0;
             bComplete = UnpackBits(Data + RowAt, Have, Planes.Data() + Row * RowBytes, uint64(RowBytes)) && bComplete;
             RowAt += Bytes;

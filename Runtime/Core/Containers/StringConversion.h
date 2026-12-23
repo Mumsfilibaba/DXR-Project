@@ -92,6 +92,15 @@ struct CORE_API FStringConversion
         return EncodeCodePoint(CodePoint, reinterpret_cast<typename TUnicodeCharType<CharType>::Type*>(Dest));
     }
 
+    /** @brief Add a code point to a string in the string's own encoding, U+FFFD for one that is a surrogate or past U+10FFFF */
+    template<typename CharType>
+    static FORCEINLINE void AppendCodePoint(TString<CharType>& OutString, uint32 CodePoint)
+    {
+        CharType    Encoded[MaxCodeUnitsPerCodePoint];
+        const int32 NumUnits = EncodeCodePoint(CodePoint, Encoded);
+        OutString.Append(Encoded, NumUnits);
+    }
+
     template<typename CharType>
     NODISCARD static FORCEINLINE int32 FindPreviousCodePoint(const CharType* Source, int32 Index)
     {

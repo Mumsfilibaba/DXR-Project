@@ -547,13 +547,6 @@ bool FJsonReader::ParseHexQuad(uint32& OutCodePoint)
     return true;
 }
 
-void FJsonReader::AppendCodePoint(uint32 CodePoint, FString& OutString)
-{
-    CHAR_T Encoded[FStringConversion::MaxCodeUnitsPerCodePoint];
-    const int32 NumUnits = FStringConversion::EncodeCodePoint(CodePoint, Encoded);
-    OutString.Append(Encoded, NumUnits);
-}
-
 bool FJsonReader::ParseEscape(FString& OutString)
 {
     const CHAR_T Escaped = Advance();
@@ -614,7 +607,7 @@ bool FJsonReader::ParseEscape(FString& OutString)
         CodePoint = 0x10000 + ((CodePoint - GHighSurrogateFirst) << 10) + (LowSurrogate - GLowSurrogateFirst);
     }
 
-    AppendCodePoint(CodePoint, OutString);
+    FStringConversion::AppendCodePoint(OutString, CodePoint);
     return true;
 }
 

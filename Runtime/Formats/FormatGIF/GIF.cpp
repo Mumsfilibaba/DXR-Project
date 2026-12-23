@@ -1,6 +1,7 @@
 #include "Core/Image/ImageMemory.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/ByteOrder.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "FormatGIF/GIF.h"
 
@@ -25,11 +26,6 @@ struct FInterlacePass
 };
 
 static constexpr FInterlacePass InterlacePasses[4] = { { 0, 8 }, { 4, 8 }, { 2, 4 }, { 1, 2 } };
-
-static uint16 ReadLittleEndian16(const uint8* Bytes)
-{
-    return static_cast<uint16>(uint32(Bytes[0]) | (uint32(Bytes[1]) << 8));
-}
 
 // Past a run of data sub-blocks and their zero-length terminator, or to the end of the data
 static uint64 SkipSubBlocks(const uint8* Data, uint64 Size, uint64 Position)
@@ -239,8 +235,8 @@ bool GIF::Read(const uint8* Data, uint64 Size, bool bDecode, int32 Frame, FGIFIm
         return false;
     }
 
-    int32        Width       = ReadLittleEndian16(Data + 6);
-    int32        Height      = ReadLittleEndian16(Data + 8);
+    int32        Width       = ByteOrder::ReadLittleEndian<uint16>(Data + 6);
+    int32        Height      = ByteOrder::ReadLittleEndian<uint16>(Data + 8);
     const uint8  ScreenFlags = Data[10];
     const int32  GlobalSize  = (ScreenFlags & 0x80) ? 2 << (ScreenFlags & 7) : 0;
     const uint8* Global      = Data + HeaderSize;
@@ -329,8 +325,8 @@ bool GIF::Read(const uint8* Data, uint64 Size, bool bDecode, int32 Frame, FGIFIm
         for (const FFrameInfo& Info : Frames)
         {
             const uint8* Descriptor = Data + Info.At;
-            Width  = Math::Max<int32>(Width, ReadLittleEndian16(Descriptor + 1) + ReadLittleEndian16(Descriptor + 5));
-            Height = Math::Max<int32>(Height, ReadLittleEndian16(Descriptor + 3) + ReadLittleEndian16(Descriptor + 7));
+            Width  = Math::Max<int32>(Width, ByteOrder::ReadLittleEndian<uint16>(Descriptor + 1) + ByteOrder::ReadLittleEndian<uint16>(Descriptor + 5));
+            Height = Math::Max<int32>(Height, ByteOrder::ReadLittleEndian<uint16>(Descriptor + 3) + ByteOrder::ReadLittleEndian<uint16>(Descriptor + 7));
         }
     }
 
@@ -348,7 +344,8 @@ bool GIF::Read(const uint8* Data, uint64 Size, bool bDecode, int32 Frame, FGIFIm
     {
         // Transparency is possible where a frame up to the one taken has a transparent index or the first doesn't cover the canvas
         const uint8* First = Data + Frames[0].At;
-        bool bTransparent = ReadLittleEndian16(First + 1) != 0 || ReadLittleEndian16(First + 3) != 0 || ReadLittleEndian16(First + 5) < Width || ReadLittleEndian16(First + 7) < Height;
+        bool bTransparent = ByteOrder::ReadLittleEndian<uint16>(First + 1) != 0 || ByteOrder::ReadLittleEndian<uint16>(First + 3) != 0 ||
+                            ByteOrder::ReadLittleEndian<uint16>(First + 5) < Width || ByteOrder::ReadLittleEndian<uint16>(First + 7) < Height;
         for (int32 Index = 0; Index <= Frame; ++Index)
         {
             bTransparent = bTransparent || Frames[Index].Transparent >= 0 || Frames[Index].Disposal >= DisposeBackground;
@@ -371,10 +368,10 @@ bool GIF::Read(const uint8* Data, uint64 Size, bool bDecode, int32 Frame, FGIFIm
     {
         const FFrameInfo& Info        = Frames[Index];
         const uint8*      Descriptor  = Data + Info.At;
-        const int32       Left        = ReadLittleEndian16(Descriptor + 1);
-        const int32       Top         = ReadLittleEndian16(Descriptor + 3);
-        const int32       FrameWidth  = ReadLittleEndian16(Descriptor + 5);
-        const int32       FrameHeight = ReadLittleEndian16(Descriptor + 7);
+        const int32       Left        = ByteOrder::ReadLittleEndian<uint16>(Descriptor + 1);
+        const int32       Top         = ByteOrder::ReadLittleEndian<uint16>(Descriptor + 3);
+        const int32       FrameWidth  = ByteOrder::ReadLittleEndian<uint16>(Descriptor + 5);
+        const int32       FrameHeight = ByteOrder::ReadLittleEndian<uint16>(Descriptor + 7);
         const uint8       Flags       = Descriptor[9];
         const int32       LocalSize   = (Flags & 0x80) ? 2 << (Flags & 7) : 0;
         const uint8*      Table       = LocalSize ? Descriptor + 10 : Global;

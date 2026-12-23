@@ -5,6 +5,7 @@
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/BinaryReader.h"
 #include "Core/Misc/FrameProfiler.h"
+#include "Core/Templates/Bits.h"
 #include "Core/Templates/NumericLimits.h"
 #include "FormatDDS/BlockDecoding.h"
 #include "FormatDDS/DDS.h"
@@ -47,11 +48,6 @@ static constexpr uint32 Caps2Volume        = 0x00200000;
 static constexpr uint32 MiscTextureCube    = 0x4;
 static constexpr uint32 AlphaModeMask      = 0x7;
 static constexpr int32  NumCubeFaces       = 6;
-
-static constexpr uint32 MakeFourCC(char A, char B, char C, char D)
-{
-    return uint32(uint8(A)) | (uint32(uint8(B)) << 8) | (uint32(uint8(C)) << 16) | (uint32(uint8(D)) << 24);
-}
 
 enum class EDDSChannelType : uint8
 {
@@ -267,17 +263,21 @@ struct FDDSFourCC
 
 static constexpr FDDSFourCC FourCCFormats[] =
 {
-    { MakeFourCC('D', 'X', 'T', '1'), 71 }, { MakeFourCC('D', 'X', 'T', '3'), 74 }, { MakeFourCC('D', 'X', 'T', '5'), 77 },
-    { MakeFourCC('D', 'X', 'T', '2'), 74, true }, { MakeFourCC('D', 'X', 'T', '4'), 77, true },
-    { MakeFourCC('A', '2', 'D', '5'), 77 },
-    { MakeFourCC('x', 'G', 'B', 'R'), 77, false, true }, { MakeFourCC('R', 'x', 'B', 'G'), 77, false, true }, { MakeFourCC('R', 'B', 'x', 'G'), 77, false, true },
-    { MakeFourCC('x', 'R', 'B', 'G'), 77, false, true }, { MakeFourCC('R', 'G', 'x', 'B'), 77, false, true }, { MakeFourCC('x', 'G', 'x', 'R'), 77, false, true },
-    { MakeFourCC('G', 'X', 'R', 'B'), 77, false, true }, { MakeFourCC('G', 'R', 'X', 'B'), 77, false, true }, { MakeFourCC('R', 'X', 'G', 'B'), 77, false, true },
-    { MakeFourCC('B', 'R', 'G', 'X'), 77, false, true },
-    { MakeFourCC('B', 'C', '4', 'U'), 80 }, { MakeFourCC('B', 'C', '4', 'S'), 81 }, { MakeFourCC('B', 'C', '5', 'U'), 83 }, { MakeFourCC('B', 'C', '5', 'S'), 84 },
-    { MakeFourCC('A', 'T', 'I', '1'), 80 }, { MakeFourCC('A', 'T', 'I', '2'), 83 }, { MakeFourCC('A', '2', 'X', 'Y'), 83 },
-    { MakeFourCC('B', 'C', '6', 'H'), 95 }, { MakeFourCC('B', 'C', '7', 'L'), 98 }, { MakeFourCC('B', 'C', '7', '\0'), 98 },
-    { MakeFourCC('R', 'G', 'B', 'G'), 68 }, { MakeFourCC('G', 'R', 'G', 'B'), 69 },
+    { DDS::MakeFourCC('D', 'X', 'T', '1'), 71 }, { DDS::MakeFourCC('D', 'X', 'T', '3'), 74 }, { DDS::MakeFourCC('D', 'X', 'T', '5'), 77 },
+    { DDS::MakeFourCC('D', 'X', 'T', '2'), 74, true }, { DDS::MakeFourCC('D', 'X', 'T', '4'), 77, true },
+    { DDS::MakeFourCC('A', '2', 'D', '5'), 77 },
+    { DDS::MakeFourCC('x', 'G', 'B', 'R'), 77, false, true }, { DDS::MakeFourCC('R', 'x', 'B', 'G'), 77, false, true },
+    { DDS::MakeFourCC('R', 'B', 'x', 'G'), 77, false, true },
+    { DDS::MakeFourCC('x', 'R', 'B', 'G'), 77, false, true }, { DDS::MakeFourCC('R', 'G', 'x', 'B'), 77, false, true },
+    { DDS::MakeFourCC('x', 'G', 'x', 'R'), 77, false, true },
+    { DDS::MakeFourCC('G', 'X', 'R', 'B'), 77, false, true }, { DDS::MakeFourCC('G', 'R', 'X', 'B'), 77, false, true },
+    { DDS::MakeFourCC('R', 'X', 'G', 'B'), 77, false, true },
+    { DDS::MakeFourCC('B', 'R', 'G', 'X'), 77, false, true },
+    { DDS::MakeFourCC('B', 'C', '4', 'U'), 80 }, { DDS::MakeFourCC('B', 'C', '4', 'S'), 81 }, { DDS::MakeFourCC('B', 'C', '5', 'U'), 83 },
+    { DDS::MakeFourCC('B', 'C', '5', 'S'), 84 },
+    { DDS::MakeFourCC('A', 'T', 'I', '1'), 80 }, { DDS::MakeFourCC('A', 'T', 'I', '2'), 83 }, { DDS::MakeFourCC('A', '2', 'X', 'Y'), 83 },
+    { DDS::MakeFourCC('B', 'C', '6', 'H'), 95 }, { DDS::MakeFourCC('B', 'C', '7', 'L'), 98 }, { DDS::MakeFourCC('B', 'C', '7', '\0'), 98 },
+    { DDS::MakeFourCC('R', 'G', 'B', 'G'), 68 }, { DDS::MakeFourCC('G', 'R', 'G', 'B'), 69 },
     { 36, 11 }, { 110, 13 }, { 111, 54 }, { 112, 34 }, { 113, 10 }, { 114, 41 }, { 115, 16 }, { 116, 2 },
 };
 
@@ -291,9 +291,10 @@ struct FDDSLegacyFormat
 
 static constexpr FDDSLegacyFormat LegacyFormats[] =
 {
-    { 71, MakeFourCC('D', 'X', 'T', '1') }, { 74, MakeFourCC('D', 'X', 'T', '3') }, { 77, MakeFourCC('D', 'X', 'T', '5') },
-    { 80, MakeFourCC('A', 'T', 'I', '1') }, { 81, MakeFourCC('B', 'C', '4', 'S') }, { 83, MakeFourCC('A', 'T', 'I', '2') }, { 84, MakeFourCC('B', 'C', '5', 'S') },
-    { 68, MakeFourCC('R', 'G', 'B', 'G') }, { 69, MakeFourCC('G', 'R', 'G', 'B') },
+    { 71, DDS::MakeFourCC('D', 'X', 'T', '1') }, { 74, DDS::MakeFourCC('D', 'X', 'T', '3') }, { 77, DDS::MakeFourCC('D', 'X', 'T', '5') },
+    { 80, DDS::MakeFourCC('A', 'T', 'I', '1') }, { 81, DDS::MakeFourCC('B', 'C', '4', 'S') }, { 83, DDS::MakeFourCC('A', 'T', 'I', '2') },
+    { 84, DDS::MakeFourCC('B', 'C', '5', 'S') },
+    { 68, DDS::MakeFourCC('R', 'G', 'B', 'G') }, { 69, DDS::MakeFourCC('G', 'R', 'G', 'B') },
     { 11, 36 }, { 13, 110 }, { 54, 111 }, { 34, 112 }, { 10, 113 }, { 41, 114 }, { 16, 115 }, { 2, 116 },
     { 28, 0, { EDDSMaskKind::RGB, 32, { 0x000000FF, 0x0000FF00, 0x00FF0000, 0xFF000000 } } },
     { 87, 0, { EDDSMaskKind::RGB, 32, { 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000 } } },
@@ -590,7 +591,7 @@ bool DDS::Read(const uint8* Data, uint64 Size, FDDSFile& OutFile, FString& OutEr
     const int64  Depth  = Reader.ReadUInt32();
     const int64  Mips   = Reader.ReadUInt32();
     Reader.Seek(Header + 64);
-    const bool   bNVTT  = Reader.ReadUInt32() == MakeFourCC('N', 'V', 'T', 'T');
+    const bool   bNVTT  = Reader.ReadUInt32() == DDS::MakeFourCC('N', 'V', 'T', 'T');
     Reader.Seek(Header + 72);
     const uint32 PixelSize  = Reader.ReadUInt32();
     const uint32 PixelFlags = Reader.ReadUInt32();
@@ -604,7 +605,7 @@ bool DDS::Read(const uint8* Data, uint64 Size, FDDSFile& OutFile, FString& OutEr
         return false;
     }
 
-    if ((PixelFlags & PixelFourCC) != 0 && FourCC == MakeFourCC('D', 'X', '1', '0'))
+    if ((PixelFlags & PixelFourCC) != 0 && FourCC == DDS::MakeFourCC('D', 'X', '1', '0'))
     {
         const uint32 Format    = Reader.ReadUInt32();
         const uint32 Dimension = Reader.ReadUInt32();
@@ -755,35 +756,30 @@ static uint32 ReadPixelBits(const uint8* Pixel, uint32 Offset, uint32 Bits)
     return static_cast<uint32>(Value & (Bits >= 32 ? 0xFFFFFFFFull : (1ull << Bits) - 1ull));
 }
 
-static int32 SignExtend(uint32 Value, uint32 Bits)
-{
-    return Bits >= 32 ? static_cast<int32>(Value) : static_cast<int32>(Value << (32 - Bits)) >> (32 - Bits);
-}
-
-static float DecodeChannelValue(uint32 Value, uint32 Bits, EDDSChannelType Type)
+static float DecodeChannelValue(uint32 Value, uint32 NumBits, EDDSChannelType Type)
 {
     switch (Type)
     {
         case EDDSChannelType::UNorm:
-            return static_cast<float>(double(Value) / double(Bits >= 32 ? 0xFFFFFFFFull : (1ull << Bits) - 1ull));
+            return static_cast<float>(double(Value) / double(NumBits >= 32 ? 0xFFFFFFFFull : (1ull << NumBits) - 1ull));
 
         case EDDSChannelType::SNorm:
-            if (Bits < 2)
+            if (NumBits < 2)
             {
                 return static_cast<float>(Value);
             }
 
-            return Math::Max(static_cast<float>(double(SignExtend(Value, Bits)) / double((1ull << (Bits - 1)) - 1ull)), -1.0f);
+            return Math::Max(static_cast<float>(double(Bits::SignExtend(Value, NumBits)) / double((1ull << (NumBits - 1)) - 1ull)), -1.0f);
 
         case EDDSChannelType::UInt:
             return static_cast<float>(Value);
 
         case EDDSChannelType::SInt:
-            return static_cast<float>(SignExtend(Value, Bits));
+            return static_cast<float>(Bits::SignExtend(Value, NumBits));
 
         case EDDSChannelType::Float:
         {
-            if (Bits == 16)
+            if (NumBits == 16)
             {
                 FFloat16 Half;
                 Half.Encoded = static_cast<uint16>(Value);
@@ -1312,10 +1308,10 @@ bool DDS::Write(const FDDSFile& File, TArray64<uint8>& OutBytes, FString& OutErr
     const uint32 NVTTFlags = bLegacy ? (File.bSRGB ? PixelNVTTSRGB : 0) | (File.bNormalMap ? PixelNVTTNormal : 0) : 0;
     for (int32 Index = 0; Index < 11; ++Index)
     {
-        AppendUInt32(OutBytes, Index == 9 && NVTTFlags != 0 ? MakeFourCC('N', 'V', 'T', 'T') : 0);
+        AppendUInt32(OutBytes, Index == 9 && NVTTFlags != 0 ? DDS::MakeFourCC('N', 'V', 'T', 'T') : 0);
     }
 
-    AppendLegacyFormat(OutBytes, bLegacy ? FourCC : MakeFourCC('D', 'X', '1', '0'), Masks, NVTTFlags);
+    AppendLegacyFormat(OutBytes, bLegacy ? FourCC : DDS::MakeFourCC('D', 'X', '1', '0'), Masks, NVTTFlags);
     AppendUInt32(OutBytes, CapsTexture | (bMips ? CapsMips : 0) | (bMips || bVolume || CountLayers(File) > 1 ? CapsComplex : 0));
     AppendUInt32(OutBytes, bVolume ? Caps2Volume : File.bCube ? Caps2Cube | Caps2AllFaces : 0);
     AppendUInt32(OutBytes, 0);

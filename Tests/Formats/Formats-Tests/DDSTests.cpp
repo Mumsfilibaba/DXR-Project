@@ -40,11 +40,6 @@ static constexpr uint32 FlagAlpha     = 0x2;
 static constexpr uint32 FlagBumpDuDv  = 0x80000;
 static constexpr uint32 FlagPalette   = 0x20;
 
-static constexpr uint32 MakeTestFourCC(char A, char B, char C, char D)
-{
-    return uint32(uint8(A)) | (uint32(uint8(B)) << 8) | (uint32(uint8(C)) << 16) | (uint32(uint8(D)) << 24);
-}
-
 // What a test file's header says: legacy, by FourCC or masks, or with the DX10 header when DXGIFormat is set
 struct FDDSTestHeader
 {
@@ -78,7 +73,7 @@ static TArray<uint8> MakeDDS(const FDDSTestHeader& Header, const TArray<uint8>& 
     const bool bDX10 = Header.DXGIFormat != 0;
 
     TArray<uint8> Bytes;
-    AppendUInt32(Bytes, MakeTestFourCC('D', 'D', 'S', ' '));
+    AppendUInt32(Bytes, DDS::MakeFourCC('D', 'D', 'S', ' '));
     AppendUInt32(Bytes, 124);
     AppendUInt32(Bytes, Header.Flags);
     AppendUInt32(Bytes, Header.Height);
@@ -93,7 +88,7 @@ static TArray<uint8> MakeDDS(const FDDSTestHeader& Header, const TArray<uint8>& 
 
     AppendUInt32(Bytes, 32);
     AppendUInt32(Bytes, bDX10 ? FlagFourCC : Header.PixelFlags);
-    AppendUInt32(Bytes, bDX10 ? MakeTestFourCC('D', 'X', '1', '0') : Header.FourCC);
+    AppendUInt32(Bytes, bDX10 ? DDS::MakeFourCC('D', 'X', '1', '0') : Header.FourCC);
     AppendUInt32(Bytes, Header.BitCount);
     for (const uint32 Mask : Header.Masks)
     {
@@ -332,7 +327,7 @@ bool DDS_Test()
         Header.Width      = 4;
         Header.Height     = 4;
         Header.PixelFlags = FlagFourCC;
-        Header.FourCC     = MakeTestFourCC('D', 'X', 'T', '1');
+        Header.FourCC     = DDS::MakeFourCC('D', 'X', 'T', '1');
 
         FDDSFile      File;
         TArray64<float> Colors;
@@ -342,20 +337,20 @@ bool DDS_Test()
         BlockDecoding::DecodeBC1Block(Block.Data(), true, Texels);
         TEST_EXPECT(Colors.Size() == 64 && Memory::Memcmp(Colors.Data(), Texels, sizeof(Texels)) == 0);
 
-        Header.Reserved9  = MakeTestFourCC('N', 'V', 'T', 'T');
+        Header.Reserved9  = DDS::MakeFourCC('N', 'V', 'T', 'T');
         Header.PixelFlags = FlagFourCC | 0x40000000;
         TEST_EXPECT(ReadColors(Header, Block, File, Colors) && File.Format == 71 && File.bSRGB);
 
         Header.Reserved9  = 0;
         Header.PixelFlags = FlagFourCC;
-        Header.FourCC     = MakeTestFourCC('D', 'X', 'T', '4');
+        Header.FourCC     = DDS::MakeFourCC('D', 'X', 'T', '4');
         TArray<uint8> Wide = Block;
         Wide.Append(Block);
         TEST_EXPECT(ReadColors(Header, Wide, File, Colors) && File.Format == 77 && File.AlphaMode == EDDSAlphaMode::Premultiplied);
 
-        Header.FourCC = MakeTestFourCC('A', 'T', 'I', '2');
+        Header.FourCC = DDS::MakeFourCC('A', 'T', 'I', '2');
         TEST_EXPECT(ReadColors(Header, Wide, File, Colors) && File.Format == 83 && DDS::GetNumChannels(File) == 2);
-        Header.FourCC = MakeTestFourCC('B', 'C', '4', 'S');
+        Header.FourCC = DDS::MakeFourCC('B', 'C', '4', 'S');
         TEST_EXPECT(ReadColors(Header, Block, File, Colors) && File.Format == 81 && DDS::IsSigned(File) && DDS::GetNumChannels(File) == 1);
 
         // D3DFMT_A16B16G16R16F
@@ -373,7 +368,7 @@ bool DDS_Test()
         TEST_EXPECT(ReadColors(Halves, Pixel, File, Colors) && File.Format == 10 && IsColor(Colors, 0, 1.0f, 0.5f, -2.0f, 1.0f) && DDS::IsHDR(File));
 
         FString Error;
-        Header.FourCC = MakeTestFourCC('Y', 'U', 'Y', '2');
+        Header.FourCC = DDS::MakeFourCC('Y', 'U', 'Y', '2');
         TEST_EXPECT(ReadError(MakeDDS(Header, Wide), Error) && Error.Contains(TEXT("'YUY2'")));
         Header.FourCC = 117;
         TEST_EXPECT(ReadError(MakeDDS(Header, Wide), Error) && Error.Contains(TEXT("117")));
@@ -652,8 +647,9 @@ bool DDS_Test()
             MakeMasked(3, FlagPalette | 1, 16, 0, 0, 0, 0xFF00),
         };
 
-        for (const uint32 FourCC : { MakeTestFourCC('D', 'X', 'T', '1'), MakeTestFourCC('D', 'X', 'T', '2'), MakeTestFourCC('D', 'X', 'T', '4'), MakeTestFourCC('x', 'G', 'x', 'R'),
-                                     MakeTestFourCC('A', '2', 'X', 'Y'), MakeTestFourCC('B', 'C', '7', 'L'), 113u })
+        for (const uint32 FourCC : { DDS::MakeFourCC('D', 'X', 'T', '1'), DDS::MakeFourCC('D', 'X', 'T', '2'), DDS::MakeFourCC('D', 'X', 'T', '4'),
+                                     DDS::MakeFourCC('x', 'G', 'x', 'R'),
+                                     DDS::MakeFourCC('A', '2', 'X', 'Y'), DDS::MakeFourCC('B', 'C', '7', 'L'), 113u })
         {
             FDDSTestHeader Header;
             Header.Width      = 3;
@@ -663,7 +659,7 @@ bool DDS_Test()
         }
 
         FDDSTestHeader Marked = MakeMasked(3, FlagRGBA | 0xC0000000, 32, 0xFF, 0xFF00, 0xFF0000, 0xFF000000);
-        Marked.Reserved9 = MakeTestFourCC('N', 'V', 'T', 'T');
+        Marked.Reserved9 = DDS::MakeFourCC('N', 'V', 'T', 'T');
         Headers.Add(Marked);
         for (const FDDSTestHeader& Header : Headers)
         {
@@ -690,12 +686,12 @@ bool DDS_Test()
 
         // Nothing but the FourCC says a DXT5's channels are swapped, so it's written whichever header is asked for, and never lost
         FDDSFile Swizzled = MakeNoiseFile(77, EDDSDimension::Texture2D, 8, 4, 1, 2);
-        Swizzled.FourCC = MakeTestFourCC('x', 'G', 'x', 'R');
+        Swizzled.FourCC = DDS::MakeFourCC('x', 'G', 'x', 'R');
         TEST_EXPECT(WriteAndRead(Swizzled, EDDSHeader::DX10, Read, HeaderBytes) && HeaderBytes == 128 && IsSameFile(Swizzled, Read));
         Swizzled.AlphaMode = EDDSAlphaMode::Straight;
         TEST_EXPECT(WriteError(Swizzled, EDDSHeader::DX10, TEXT("swizzled")) && WriteError(Swizzled, EDDSHeader::LegacyWherePossible, TEXT("swizzled")));
         Swizzled = MakeNoiseFile(77, EDDSDimension::Texture2D, 8, 4, 1, 1, 2);
-        Swizzled.FourCC = MakeTestFourCC('x', 'G', 'x', 'R');
+        Swizzled.FourCC = DDS::MakeFourCC('x', 'G', 'x', 'R');
         TEST_EXPECT(WriteError(Swizzled, EDDSHeader::DX10, TEXT("swizzled")));
         TEST_EXPECT(WriteAndRead(File, EDDSHeader::LegacyWherePossible, Read, HeaderBytes) && Read.Format == 71 && Read.bSRGB && HeaderBytes == 128);
         File.Format = 80;

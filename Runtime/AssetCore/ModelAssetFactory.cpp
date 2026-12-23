@@ -114,18 +114,6 @@ private:
     TMap<FString, int32> NextSuffixes;
 };
 
-static bool ReadBool(const FJsonValue& Object, const CHAR_T* Name, bool& OutValue, FString& OutError)
-{
-    const FJsonValue* Value = Object.IsObject() ? Object.Find(Name) : nullptr;
-    if (Value && !Value->TryGetBool(OutValue))
-    {
-        OutError = FString::Printf(TEXT("%s isn't true or false"), Name);
-        return false;
-    }
-
-    return true;
-}
-
 // The names an enum setting takes, in the enum's order
 static constexpr const CHAR_T* UpAxisNames[]  = { TEXT("Source"), TEXT("Y"), TEXT("Z") };
 static constexpr const CHAR_T* NormalsNames[] = { TEXT("Import"), TEXT("Compute"), TEXT("SmoothingGroups") };
@@ -486,37 +474,37 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
 
     // KeepProxiesAndGuides, from before the purposes were apart, gives both, and their own settings win over it
     bool bProxiesAndGuides = false;
-    if (!ReadBool(Value, TEXT("KeepProxiesAndGuides"), bProxiesAndGuides, OutError))
+    if (!ImportSettings::ReadBool(Value, TEXT("KeepProxiesAndGuides"), bProxiesAndGuides, OutError))
     {
         return false;
     }
 
     Settings.bImportProxyPurpose = bProxiesAndGuides;
     Settings.bImportGuidePurpose = bProxiesAndGuides;
-    if (!ReadBool(Value, TEXT("ImportMeshes"), Settings.bImportMeshes, OutError) ||
-        !ReadBool(Value, TEXT("ImportSkinnedMeshes"), Settings.bImportSkinnedMeshes, OutError) ||
-        !ReadBool(Value, TEXT("ImportMaterials"), Settings.bImportMaterials, OutError) ||
-        !ReadBool(Value, TEXT("ImportTextures"), Settings.bImportTextures, OutError) ||
-        !ReadBool(Value, TEXT("ImportLights"), Settings.bImportLights, OutError) ||
-        !ReadBool(Value, TEXT("ImportCameras"), Settings.bImportCameras, OutError) ||
-        !ReadBool(Value, TEXT("ImportAnimations"), Settings.bImportAnimations, OutError) ||
-        !ReadBool(Value, TEXT("ImportInstancers"), Settings.bImportInstancers, OutError) ||
-        !ReadBool(Value, TEXT("ImportVolumes"), Settings.bImportVolumes, OutError) ||
-        !ReadBool(Value, TEXT("ImportRenderPurpose"), Settings.bImportRenderPurpose, OutError) ||
-        !ReadBool(Value, TEXT("ImportProxyPurpose"), Settings.bImportProxyPurpose, OutError) ||
-        !ReadBool(Value, TEXT("ImportGuidePurpose"), Settings.bImportGuidePurpose, OutError) ||
-        !ReadBool(Value, TEXT("ImportPayloads"), Settings.bImportPayloads, OutError) ||
-        !ReadBool(Value, TEXT("ForceLeftHanded"), Settings.bForceLeftHanded, OutError) ||
-        !ReadBool(Value, TEXT("InvertAxisX"), Settings.bInvertAxisX, OutError) ||
-        !ReadBool(Value, TEXT("ApplyScaleFactor"), Settings.bApplyScaleFactor, OutError) ||
-        !ReadBool(Value, TEXT("RecalculateTangents"), Settings.bRecalculateTangents, OutError) ||
-        !ReadBool(Value, TEXT("FindCompanionMaps"), Settings.bFindCompanionMaps, OutError) ||
-        !ReadBool(Value, TEXT("KeepInvisible"), Settings.bKeepInvisible, OutError) ||
-        !ReadBool(Value, TEXT("SpecularMapIsORM"), Settings.bSpecularMapIsORM, OutError) ||
-        !ReadBool(Value, TEXT("OBJSponzaConvention"), Settings.bOBJSponzaConvention, OutError) ||
-        !ReadBool(Value, TEXT("AlphaFromBaseColor"), Settings.bAlphaFromBaseColor, OutError) ||
-        !ReadBool(Value, TEXT("SubdivisionCages"), Settings.bSubdivisionCages, OutError) ||
-        !ReadBool(Value, TEXT("CompressTextures"), Settings.bCompressTextures, OutError))
+    if (!ImportSettings::ReadBool(Value, TEXT("ImportMeshes"), Settings.bImportMeshes, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("ImportSkinnedMeshes"), Settings.bImportSkinnedMeshes, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("ImportMaterials"), Settings.bImportMaterials, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("ImportTextures"), Settings.bImportTextures, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("ImportLights"), Settings.bImportLights, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("ImportCameras"), Settings.bImportCameras, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("ImportAnimations"), Settings.bImportAnimations, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("ImportInstancers"), Settings.bImportInstancers, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("ImportVolumes"), Settings.bImportVolumes, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("ImportRenderPurpose"), Settings.bImportRenderPurpose, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("ImportProxyPurpose"), Settings.bImportProxyPurpose, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("ImportGuidePurpose"), Settings.bImportGuidePurpose, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("ImportPayloads"), Settings.bImportPayloads, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("ForceLeftHanded"), Settings.bForceLeftHanded, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("InvertAxisX"), Settings.bInvertAxisX, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("ApplyScaleFactor"), Settings.bApplyScaleFactor, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("RecalculateTangents"), Settings.bRecalculateTangents, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("FindCompanionMaps"), Settings.bFindCompanionMaps, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("KeepInvisible"), Settings.bKeepInvisible, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("SpecularMapIsORM"), Settings.bSpecularMapIsORM, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("OBJSponzaConvention"), Settings.bOBJSponzaConvention, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("AlphaFromBaseColor"), Settings.bAlphaFromBaseColor, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("SubdivisionCages"), Settings.bSubdivisionCages, OutError) ||
+        !ImportSettings::ReadBool(Value, TEXT("CompressTextures"), Settings.bCompressTextures, OutError))
     {
         return false;
     }
@@ -635,7 +623,7 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         Settings.BlendMode = bMask ? EModelBlendMode::Mask : bTranslucent ? EModelBlendMode::Translucent : EModelBlendMode::Auto;
     }
 
-    if (!ReadBool(Value, TEXT("BlendAsMask"), Settings.bBlendAsMask, OutError))
+    if (!ImportSettings::ReadBool(Value, TEXT("BlendAsMask"), Settings.bBlendAsMask, OutError))
     {
         return false;
     }

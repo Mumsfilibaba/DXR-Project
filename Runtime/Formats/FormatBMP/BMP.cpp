@@ -1,6 +1,7 @@
 #include "Core/Image/ImageMemory.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
+#include "Core/Misc/ByteOrder.h"
 #include "Core/Misc/FrameProfiler.h"
 #include "Core/Templates/NumericLimits.h"
 #include "FormatBMP/BMP.h"
@@ -34,16 +35,6 @@ static constexpr uint32 CompressionOS2Huffman = 3;
 static constexpr uint32 CompressionOS2RLE24   = 4;
 
 static constexpr uint32 ProfileEmbedded = 0x4D424544;
-
-static uint16 ReadLittleEndian16(const uint8* Bytes)
-{
-    return static_cast<uint16>(uint32(Bytes[0]) | (uint32(Bytes[1]) << 8));
-}
-
-static uint32 ReadLittleEndian32(const uint8* Bytes)
-{
-    return uint32(Bytes[0]) | (uint32(Bytes[1]) << 8) | (uint32(Bytes[2]) << 16) | (uint32(Bytes[3]) << 24);
-}
 
 static bool GetHeaderKind(uint32 HeaderSize, EBMPHeader& OutHeader)
 {
@@ -214,7 +205,7 @@ static bool DecodeEmbedded(const uint8* Data, uint64 Size, bool bPNG, bool bDeco
 bool BMP::IsBMP(const uint8* Data, uint64 Size)
 {
     EBMPHeader Header;
-    return Size >= FileHeaderSize + 4 && Data[0] == 'B' && Data[1] == 'M' && GetHeaderKind(ReadLittleEndian32(Data + FileHeaderSize), Header);
+    return Size >= FileHeaderSize + 4 && Data[0] == 'B' && Data[1] == 'M' && GetHeaderKind(ByteOrder::ReadLittleEndian<uint32>(Data + FileHeaderSize), Header);
 }
 
 bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage, FString& OutError)
@@ -240,8 +231,8 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
         return false;
     }
 
-    const uint64 PixelOffset = ReadLittleEndian32(Data + 10);
-    const uint32 HeaderSize  = ReadLittleEndian32(Data + FileHeaderSize);
+    const uint64 PixelOffset = ByteOrder::ReadLittleEndian<uint32>(Data + 10);
+    const uint32 HeaderSize  = ByteOrder::ReadLittleEndian<uint32>(Data + FileHeaderSize);
     if (!GetHeaderKind(HeaderSize, OutImage.Header))
     {
         OutError = FString::Printf(TEXT("its header is %u bytes, which isn't a size any BMP header has"), HeaderSize);
@@ -261,17 +252,17 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
     uint32       ColorsUsed = 0;
     if (bOS2V1)
     {
-        OutImage.Width        = ReadLittleEndian16(Info + 4);
-        Height                = ReadLittleEndian16(Info + 6);
-        OutImage.BitsPerPixel = ReadLittleEndian16(Info + 10);
+        OutImage.Width        = ByteOrder::ReadLittleEndian<uint16>(Info + 4);
+        Height                = ByteOrder::ReadLittleEndian<uint16>(Info + 6);
+        OutImage.BitsPerPixel = ByteOrder::ReadLittleEndian<uint16>(Info + 10);
     }
     else
     {
-        OutImage.Width        = static_cast<int32>(ReadLittleEndian32(Info + 4));
-        Height                = static_cast<int32>(ReadLittleEndian32(Info + 8));
-        OutImage.BitsPerPixel = ReadLittleEndian16(Info + 14);
-        OutImage.Compression  = HeaderSize >= 20 ? ReadLittleEndian32(Info + 16) : CompressionRGB;
-        ColorsUsed            = HeaderSize >= 36 ? ReadLittleEndian32(Info + 32) : 0;
+        OutImage.Width        = static_cast<int32>(ByteOrder::ReadLittleEndian<uint32>(Info + 4));
+        Height                = static_cast<int32>(ByteOrder::ReadLittleEndian<uint32>(Info + 8));
+        OutImage.BitsPerPixel = ByteOrder::ReadLittleEndian<uint16>(Info + 14);
+        OutImage.Compression  = HeaderSize >= 20 ? ByteOrder::ReadLittleEndian<uint32>(Info + 16) : CompressionRGB;
+        ColorsUsed            = HeaderSize >= 36 ? ByteOrder::ReadLittleEndian<uint32>(Info + 32) : 0;
     }
 
     OutImage.bTopDown = Height < 0;
@@ -331,7 +322,7 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
 
         for (int32 Index = 0; Index < NumMasks; ++Index)
         {
-            Fields[Index].Initialize(ReadLittleEndian32(Masks + Index * 4));
+            Fields[Index].Initialize(ByteOrder::ReadLittleEndian<uint32>(Masks + Index * 4));
         }
     }
     else if (Compression == CompressionRGB && Bits == 16)
@@ -345,10 +336,10 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
     const bool bUnusedByte = Compression == CompressionRGB && Bits == 32;
     OutImage.NumChannels   = Fields[3].IsPresent() || bUnusedByte ? 4 : 3;
 
-    if (OutImage.Header == EBMPHeader::V5 && ReadLittleEndian32(Info + 56) == ProfileEmbedded)
+    if (OutImage.Header == EBMPHeader::V5 && ByteOrder::ReadLittleEndian<uint32>(Info + 56) == ProfileEmbedded)
     {
-        const uint64 ProfileAt   = FileHeaderSize + ReadLittleEndian32(Info + 112);
-        const uint64 ProfileSize = ReadLittleEndian32(Info + 116);
+        const uint64 ProfileAt   = FileHeaderSize + ByteOrder::ReadLittleEndian<uint32>(Info + 112);
+        const uint64 ProfileSize = ByteOrder::ReadLittleEndian<uint32>(Info + 116);
         if (ProfileAt + ProfileSize <= Size)
         {
             OutImage.ICCProfile.Reset(Data + ProfileAt, static_cast<int32>(ProfileSize));
@@ -588,7 +579,7 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
                             break;
                         }
 
-                        const uint32 Value = Bits == 16 ? ReadLittleEndian16(In + X * 2) : ReadLittleEndian32(In + X * 4);
+                        const uint32 Value = Bits == 16 ? ByteOrder::ReadLittleEndian<uint16>(In + X * 2) : ByteOrder::ReadLittleEndian<uint32>(In + X * 4);
                         Pixel[0] = Fields[0].Extract(Value);
                         Pixel[1] = Fields[1].Extract(Value);
                         Pixel[2] = Fields[2].Extract(Value);

@@ -175,6 +175,13 @@ bool TStringConversion_Test()
         CHAR_T Units[FStringConversion::MaxCodeUnitsPerCodePoint] = {};
         const int32 NumUnits = FStringConversion::EncodeCodePoint(0x65E5, Units);
         TEST_EXPECT(FString(Units, NumUnits).Equals(TEXT("日")));
+
+        // Added to a string, after what it holds
+        FString Text = TEXT("a");
+        FStringConversion::AppendCodePoint(Text, 0x65E5);
+        FStringConversion::AppendCodePoint(Text, 0x1F600);
+        FStringConversion::AppendCodePoint(Text, 0xD800);
+        TEST_EXPECT(Text.Equals(TEXT("a日😀\uFFFD")));
     }
 
     TEST_SECTION(TEXT("Stepping forward and back by code point stops at the start of every character"));

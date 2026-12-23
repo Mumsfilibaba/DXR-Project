@@ -979,18 +979,13 @@ FString FFontFace::GetName(EFontName Name) const
     }
 
     const FFontSpan Text = Names.GetPart(uint64(Names.GetUInt16(4)) + Names.GetUInt16(Found + 10), Names.GetUInt16(Found + 8));
-    const auto      AddCodepoint = [&Result](uint32 Codepoint)
-    {
-        CHAR_T Encoded[FStringConversion::MaxCodeUnitsPerCodePoint];
-        Result.Append(Encoded, FStringConversion::EncodeCodePoint(Codepoint, Encoded));
-    };
 
     if (Names.GetUInt16(Found) == PlatformMacintosh)
     {
         for (uint64 Index = 0; Index < Text.GetSize(); ++Index)
         {
             const uint8 Byte = Text.GetUInt8(Index);
-            AddCodepoint(Byte < 128 ? Byte : MacRomanCodepoints[Byte - 128]);
+            FStringConversion::AppendCodePoint(Result, Byte < 128 ? Byte : MacRomanCodepoints[Byte - 128]);
         }
 
         return Result;
@@ -1005,7 +1000,7 @@ FString FFontFace::GetName(EFontName Name) const
     for (int32 Index = 0; Index < Units.Size();)
     {
         int32 NumUnits = 1;
-        AddCodepoint(FStringConversion::DecodeCodePoint(Units.Data() + Index, Units.Size() - Index, NumUnits));
+        FStringConversion::AppendCodePoint(Result, FStringConversion::DecodeCodePoint(Units.Data() + Index, Units.Size() - Index, NumUnits));
         Index += Math::Max(NumUnits, 1);
     }
 
