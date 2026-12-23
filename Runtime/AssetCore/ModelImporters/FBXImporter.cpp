@@ -48,6 +48,8 @@ static constexpr FFBXTextureSlot TextureSlots[] =
 {
     { TEXT("DiffuseColor"),  EMaterialTexture::Diffuse },
     { TEXT("NormalMap"),     EMaterialTexture::Normal },
+    { TEXT("Bump"),          EMaterialTexture::Normal },
+    { TEXT("3dsMax|maps|texmap_bump"), EMaterialTexture::Normal },
     { TEXT("SpecularColor"), EMaterialTexture::Specular },
     { TEXT("EmissiveColor"), EMaterialTexture::Emissive },
     { TEXT("AmbientColor"),  EMaterialTexture::AmbientOcclusion },
@@ -55,6 +57,12 @@ static constexpr FFBXTextureSlot TextureSlots[] =
     { TEXT("TransparentColor"),   EMaterialTexture::AlphaMask },
     { TEXT("TransparencyFactor"), EMaterialTexture::AlphaMask },
 };
+
+// Whether a property holds a height map as often as a normal map, which its texture's name then tells
+static bool IsBumpProperty(const FString& Property)
+{
+    return Property == TEXT("Bump") || Property == TEXT("3dsMax|maps|texmap_bump") || Property == TEXT("3dsMax|Parameters|bump_map");
+}
 
 // A film format's gate in inches, a camera's film when it names a format and no size
 struct FFBXApertureFormat
@@ -734,6 +742,7 @@ private:
         Data.EmissiveColor     = FVector3(static_cast<float>(Emission[0]), static_cast<float>(Emission[1]), static_cast<float>(Emission[2]));
         Data.EmissiveIntensity = bEmissiveColor ? static_cast<float>(EmissiveFactor) : 1.0f;
         Data.Diffuse           = FVector3(static_cast<float>(Diffuse[0]), static_cast<float>(Diffuse[1]), static_cast<float>(Diffuse[2]));
+        Data.NormalScale       = !bPhysical && Data.Textures[EMaterialTexture::Normal] >= 0 ? static_cast<float>(GetNumber(Object, TEXT("BumpFactor"), 0, 1.0)) : 1.0f;
         Data.AmbientFactor     = 1.0f;
         Data.Roughness         = 1.0f;
         Data.Metallic          = 0.0f;
@@ -764,7 +773,7 @@ private:
     }
 
     // Each slot's first texture among the links to the properties Slots names, a slot already filled kept; a 3ds Max map switched off by
-    // its _on flag is left out, and its bump map is a height map when its texture's name doesn't say normal
+    // its _on flag is left out, and a bump map is a height map when its texture's name doesn't say normal
     template<int32 NumSlots>
     void LinkTextures(const FFBXObject& Object, const TArray<FFBXTextureLink>& Links, const FFBXTextureSlot (&Slots)[NumSlots], FImportMaterial& Data, FFBXPlacement& InOutPlacement)
     {
@@ -791,7 +800,7 @@ private:
                 }
 
                 EMaterialTexture::Type Target = Slot.Slot;
-                if (Link.Property == TEXT("3dsMax|Parameters|bump_map") &&
+                if (IsBumpProperty(Link.Property) &&
                     FTextureAssetFactory::GuessUsage(Source.ReadTexture(FileTexture).RelativeFileName, 4, false) != ETextureUsage::Normal)
                 {
                     Target = EMaterialTexture::Height;
