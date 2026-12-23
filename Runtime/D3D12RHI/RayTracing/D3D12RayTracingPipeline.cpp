@@ -124,6 +124,8 @@ void FD3D12RayTracingPipelineStateStream::Generate()
 
     for (FD3D12HitGroup& HitGroup : HitGroups)
     {
+        HitGroup.SetDescNames();
+
         D3D12_STATE_SUBOBJECT& SubObject = SubObjects[SubObjectIndex++];
         SubObject.Type  = D3D12_STATE_SUBOBJECT_TYPE_HIT_GROUP;
         SubObject.pDesc = &HitGroup.Desc;

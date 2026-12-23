@@ -42,12 +42,14 @@ struct FD3D12HitGroup
         , AnyHit(InAnyHit)
         , Intersection(InIntersection)
     {
-        Memory::Memzero(&Desc);
-
         Desc.Type = (InHitGroupType == ERayTracingHitGroupType::Procedural)
             ? D3D12_HIT_GROUP_TYPE_PROCEDURAL_PRIMITIVE
             : D3D12_HIT_GROUP_TYPE_TRIANGLES;
+    }
 
+    // A short name lies in the string itself and moves with it, so Desc takes the names once every hit group is where it stays
+    void SetDescNames()
+    {
         Desc.HitGroupExport = *HitGroupName;
 
         if (ClosestHit != L"")
