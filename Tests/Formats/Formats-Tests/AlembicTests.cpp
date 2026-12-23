@@ -14,8 +14,10 @@
     #include <winioctl.h>
 #endif
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/AlembicTestArchive.h"
 #include "TestCommon/TestMacros.h"
+#include "TestCommon/TestText.h"
 
 #include <cmath>
 #include <cstring>
@@ -46,19 +48,12 @@ static uint32 ComputeCRC32(const ArrayType& Bytes)
     return ~Value;
 }
 
-static bool WriteBytes(const FString& Filename, const TArray<uint8>& Bytes)
-{
-    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
-}
-
 // Each archive gets a file of its own, since the archive opened before it may still hold the last one
 static bool OpenBytes(const FString& Filename, const TArray<uint8>& Bytes, FOgawaArchive& OutArchive, FString& OutError)
 {
     static int32  Counter = 0;
     const FString Unique  = FString::Printf(TEXT("%s.%d.abc"), *Filename, Counter++);
-    return WriteBytes(Unique, Bytes) && OutArchive.Open(Unique, OutError);
+    return TestFile::WriteBytes(Unique, Bytes) && OutArchive.Open(Unique, OutError);
 }
 
 // The archive's tree under Child against write_alembic_fixtures.py's walk of it
@@ -545,7 +540,7 @@ static FString WriteLayer(const FString& Filename, const FTestArchive& Archive)
 {
     static int32  Counter = 0;
     const FString Unique  = FString::Printf(TEXT("%s.%d.abc"), *Filename, Counter++);
-    WriteBytes(Unique, WriteArchive(Archive));
+    TestFile::WriteBytes(Unique, WriteArchive(Archive));
     return Unique;
 }
 
@@ -1047,7 +1042,7 @@ bool AlembicArchive_Test()
         // An Ogawa archive whose root doesn't hold Alembic's six children
         TArray<uint8> Bytes = MakeHeader(0);
         SetRoot(Bytes, AppendGroup(Bytes, { AppendData(Bytes, { 0, 0, 0, 0 }) }));
-        TEST_EXPECT(WriteBytes(Root + TEXT("/ogawa.abc"), Bytes) && !Archive.Open(Root + TEXT("/ogawa.abc"), Error) && Error.Contains(TEXT("not an Alembic one")));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/ogawa.abc"), Bytes) && !Archive.Open(Root + TEXT("/ogawa.abc"), Error) && Error.Contains(TEXT("not an Alembic one")));
 
         // An object group that lists itself as its child
         Bytes = MakeHeader(0);
@@ -1066,7 +1061,7 @@ bool AlembicArchive_Test()
         const uint64 Library = AppendData(Bytes, { 0x33, 0x2A, 0, 0 });
         const uint64 Times   = AppendData(Bytes, Samplings);
         SetRoot(Bytes, AppendGroup(Bytes, { Version, Library, Self, DataFlag, Times, DataFlag }));
-        TEST_EXPECT(WriteBytes(Root + TEXT("/loop.abc"), Bytes) && !Archive.Open(Root + TEXT("/loop.abc"), Error) && Error.Contains(TEXT("reached twice")));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/loop.abc"), Bytes) && !Archive.Open(Root + TEXT("/loop.abc"), Error) && Error.Contains(TEXT("reached twice")));
 
         // Two children or two properties of one name: the first is kept, with a warning
         FTestArchive Twice = Good;
@@ -1098,7 +1093,7 @@ bool AlembicArchive_Test()
         TEST_EXPECT(Archive.GetFullName(0) == TEXT("/") && Archive.GetFullName(-1).IsEmpty() && Archive.GetFullName(50001).IsEmpty());
 
         const FString Deep = Root + TEXT("/deep.abc");
-        TEST_EXPECT(WriteBytes(Deep, WriteChain(50000)) && Archive.Open(Deep, Error) && Archive.GetNumObjects() == 50001);
+        TEST_EXPECT(TestFile::WriteBytes(Deep, WriteChain(50000)) && Archive.Open(Deep, Error) && Archive.GetNumObjects() == 50001);
         const FString Name = Archive.GetFullName(50000);
         TEST_EXPECT(Name.Length() == 100000 && Name.SubString(99996, 4) == TEXT("/a/a") && Archive.FindObject(Name) == 50000);
 
@@ -1335,6 +1330,7 @@ bool AlembicSamples_Test()
         TEST_EXPECT(Triangles == 16);
 
         // Custom properties: 2.5, 7, "box" and (1, 2, 3); visibility as 1, visible
+        TEST_CHECK(Archive.FindObject(TEXT("/Cube")) >= 0);
         const int32 User = FindChildProperty(Archive, Archive.GetObjectAt(Archive.FindObject(TEXT("/Cube"))).Properties, { TEXT(".xform"), TEXT(".userProperties") });
         TArray<double>  Doubles;
         TArray<int32>   Ints;
@@ -1493,9 +1489,9 @@ bool AlembicSamples_Test()
         TArray<uint64>  Dimensions;
         TEST_EXPECT(Top >= 0 && Archive.ReadStrings(Archive.FindProperty(Top, TEXT("pair")), 0, Strings, Dimensions, Error) && Strings == TArray<FString>({ TEXT("ab"), TEXT("") }) && Dimensions == TArray<uint64>({ 1 }));
         TEST_EXPECT(Top >= 0 && Archive.ReadStrings(Archive.FindProperty(Top, TEXT("wide")), 0, Strings, Dimensions, Error) && Strings.Size() == 2 && Dimensions == TArray<uint64>({ 2 }));
-        TEST_EXPECT(Strings.Size() == 2 && Strings[0] == FString(reinterpret_cast<const CHAR_T*>(u8"é")) && Strings[1] == FString(reinterpret_cast<const CHAR_T*>(u8"\U0001F600x")));
-        TEST_EXPECT(Top >= 0 && Archive.ReadStrings(Archive.FindProperty(Top, TEXT("pairs")), 0, Strings, Dimensions, Error) && Strings.Size() == 2 && Strings[0] == FString(reinterpret_cast<const CHAR_T*>(u8"\U0001F600x")));
-        TEST_EXPECT(Strings.Size() == 2 && Strings[1] == FString(reinterpret_cast<const CHAR_T*>(u8"\uFFFDa\uFFFD\uFFFD\uFFFD")));
+        TEST_EXPECT(Strings.Size() == 2 && Strings[0] == TestText::FromUTF8(u8"é") && Strings[1] == TestText::FromUTF8(u8"\U0001F600x"));
+        TEST_EXPECT(Top >= 0 && Archive.ReadStrings(Archive.FindProperty(Top, TEXT("pairs")), 0, Strings, Dimensions, Error) && Strings.Size() == 2 && Strings[0] == TestText::FromUTF8(u8"\U0001F600x"));
+        TEST_EXPECT(Strings.Size() == 2 && Strings[1] == TestText::FromUTF8(u8"\uFFFDa\uFFFD\uFFFD\uFFFD"));
 
         TArray<float> Grid;
         TEST_EXPECT(Top >= 0 && Archive.ReadValues(Archive.FindProperty(Top, TEXT("grid")), 0, Grid, Dimensions, Error) && Grid.Size() == 6 && Dimensions == TArray<uint64>({ 2, 3 }));
@@ -1693,26 +1689,26 @@ bool AlembicSchemas_Test()
         FAlembicArchive Archive;
         FString         Error;
         TEST_EXPECT(Archive.Open(GetAlembicFixturePath(TEXT("blender_schemas.abc")), Error) && Archive.GetWarnings().IsEmpty());
-        const auto Find = [&](const char* Path)
+        const auto Find = [&](const CHAR_T* Path)
         {
-            return Archive.FindObject(FString(reinterpret_cast<const CHAR_T*>(Path)));
+            return Archive.FindObject(Path);
         };
 
-        const int32 CubeShape = Find("/Cube/Cube");
-        const int32 Plane     = Find("/Plane/Plane");
-        const int32 Smooth    = Find("/Smooth/Cube_001");
+        const int32 CubeShape = Find(TEXT("/Cube/Cube"));
+        const int32 Plane     = Find(TEXT("/Plane/Plane"));
+        const int32 Smooth    = Find(TEXT("/Smooth/Cube_001"));
         const int32 Curve     = Find(reinterpret_cast<const char*>(u8"/Curve/BézierCurve"));
-        const int32 Surface   = Find("/Surface/SurfPatch_0");
-        const int32 Particles = Find("/Emitter/Particles");
-        const int32 Camera    = Find("/Camera/Camera");
+        const int32 Surface   = Find(TEXT("/Surface/SurfPatch_0"));
+        const int32 Particles = Find(TEXT("/Emitter/Particles"));
+        const int32 Camera    = Find(TEXT("/Camera/Camera"));
         // Blender writes whichever instance of the collection it reaches first as the cone and the other as an instance of it
-        const int32 FirstCone  = Find("/First/Cone-0/Cone");
-        const int32 SecondCone = Find("/Second/Cone-0/Cone");
+        const int32 FirstCone  = Find(TEXT("/First/Cone-0/Cone"));
+        const int32 SecondCone = Find(TEXT("/Second/Cone-0/Cone"));
         const bool  bFirstIsInstance = FirstCone >= 0 && Archive.GetObjectAt(FirstCone).InstanceSource >= 0;
         const int32 Instance   = bFirstIsInstance ? FirstCone : SecondCone;
         const int32 Source     = bFirstIsInstance ? SecondCone : FirstCone;
-        TEST_EXPECT(AlembicSchemas::GetSchema(Archive, 0) == EAlembicSchema::None && AlembicSchemas::GetSchema(Archive, Find("/Cube")) == EAlembicSchema::Xform);
-        TEST_EXPECT(AlembicSchemas::GetSchema(Archive, CubeShape) == EAlembicSchema::PolyMesh && AlembicSchemas::GetSchema(Archive, Find("/Cube/Cube/default")) == EAlembicSchema::FaceSet);
+        TEST_EXPECT(AlembicSchemas::GetSchema(Archive, 0) == EAlembicSchema::None && AlembicSchemas::GetSchema(Archive, Find(TEXT("/Cube"))) == EAlembicSchema::Xform);
+        TEST_EXPECT(AlembicSchemas::GetSchema(Archive, CubeShape) == EAlembicSchema::PolyMesh && AlembicSchemas::GetSchema(Archive, Find(TEXT("/Cube/Cube/default"))) == EAlembicSchema::FaceSet);
         TEST_EXPECT(AlembicSchemas::GetSchema(Archive, Smooth) == EAlembicSchema::SubD && AlembicSchemas::GetSchema(Archive, Curve) == EAlembicSchema::Curves);
         TEST_EXPECT(AlembicSchemas::GetSchema(Archive, Surface) == EAlembicSchema::NuPatch && AlembicSchemas::GetSchema(Archive, Particles) == EAlembicSchema::Points);
         TEST_EXPECT(AlembicSchemas::GetSchema(Archive, Camera) == EAlembicSchema::Camera && AlembicSchemas::GetSchema(Archive, -1) == EAlembicSchema::None);
@@ -1731,8 +1727,8 @@ bool AlembicSchemas_Test()
         TEST_EXPECT(AlembicSchemas::ComputeWorldTransform(Archive, SecondCone, {}, World, Error) && MovesTo(World, 0, 0, 0, -8, 0, 0));
         TEST_EXPECT(AlembicSchemas::ComputeWorldTransform(Archive, Camera, {}, World, Error) && MovesTo(World, 0, 0, 0, 0, 2, 8));
         FAlembicXform Xform;
-        TEST_EXPECT(AlembicSchemas::ReadXform(Archive, Find("/Plane"), {}, Xform, Error) && Xform.Ops.Size() == 1 && Xform.Ops[0].Type == EAlembicXformOpType::Matrix && Xform.bInherits);
-        TEST_EXPECT(AlembicSchemas::IsVisible(Archive, Plane, {}) && AlembicSchemas::GetVisibility(Archive, Find("/Plane"), {}) == EAlembicVisibility::Visible && AlembicSchemas::GetVisibility(Archive, Plane, {}) == EAlembicVisibility::Deferred);
+        TEST_EXPECT(AlembicSchemas::ReadXform(Archive, Find(TEXT("/Plane")), {}, Xform, Error) && Xform.Ops.Size() == 1 && Xform.Ops[0].Type == EAlembicXformOpType::Matrix && Xform.bInherits);
+        TEST_EXPECT(AlembicSchemas::IsVisible(Archive, Plane, {}) && AlembicSchemas::GetVisibility(Archive, Find(TEXT("/Plane")), {}) == EAlembicVisibility::Visible && AlembicSchemas::GetVisibility(Archive, Plane, {}) == EAlembicVisibility::Deferred);
         TEST_EXPECT(!AlembicSchemas::ReadXform(Archive, Plane, {}, Xform, Error) && Error.Contains(TEXT("isn't a transform")));
         Error = FString();
 
@@ -1871,6 +1867,7 @@ bool AlembicSchemas_Test()
         FString         Error;
         TEST_EXPECT(OpenArchive(Root + TEXT("/instances"), Built, Archive, Error));
         const int32 Triangle = Archive.FindObject(TEXT("/group/tri"));
+        TEST_CHECK(Archive.FindObject(TEXT("/holder/copy")) >= 0 && Archive.FindObject(TEXT("/second")) >= 0 && Archive.FindObject(TEXT("/lost")) >= 0);
         TEST_EXPECT(Archive.GetObjectAt(Archive.FindObject(TEXT("/holder/copy"))).InstanceSource == Archive.FindObject(TEXT("/group")));
         TEST_EXPECT(Archive.GetObjectAt(Archive.FindObject(TEXT("/second"))).InstanceSource == Triangle && AlembicSchemas::ResolveInstance(Archive, Archive.FindObject(TEXT("/chain"))) == Triangle);
         TEST_EXPECT(Archive.GetObjectAt(Archive.FindObject(TEXT("/lost"))).InstanceSource == -1 && Archive.GetWarnings().Size() == 1 && Archive.GetWarnings()[0].Contains(TEXT("/lost")));
@@ -2123,11 +2120,14 @@ bool AlembicSurfaces_Test()
         TEST_EXPECT(AlembicSchemas::ReadSubD(Archive, Archive.FindObject(TEXT("/Smooth/Cube_001")), {}, SubD, Error) && AlembicSchemas::RefineSubD(SubD, 2, Refined, Error));
         TEST_EXPECT(Refined.Positions.Size() == SmoothPoints.Num() && Refined.FaceCounts.Size() == Smooth.Find(TEXT("faces"))->GetInt64Or(-1) && Refined.Warnings.IsEmpty());
         TEST_EXPECT(Refined.UVs.Size() == Refined.FaceIndices.Size() * 2 && Refined.BaseFaces.Size() == Refined.FaceCounts.Size() && Refined.Normals.IsEmpty());
-        double Farthest = Refined.Positions.Size() == SmoothPoints.Num() ? 0.0 : 1.0;
-        for (int32 Point = 0; Point * 3 < Refined.Positions.Size() && Refined.Positions.Size() == SmoothPoints.Num(); ++Point)
+        bool         bMatched = Refined.Positions.Size() == SmoothPoints.Num();
+        TArray<bool> Taken;
+        Taken.Reset(SmoothPoints.Num() / 3, false);
+        for (int32 Point = 0; bMatched && Point * 3 < Refined.Positions.Size(); ++Point)
         {
             double Nearest = 1.0e30;
-            for (int32 Other = 0; Other * 3 < SmoothPoints.Num(); ++Other)
+            int32  Match   = -1;
+            for (int32 Other = 0; Other < Taken.Size(); ++Other)
             {
                 double Distance = 0.0;
                 for (int32 Axis = 0; Axis < 3; ++Axis)
@@ -2136,17 +2136,25 @@ bool AlembicSurfaces_Test()
                     Distance += Difference * Difference;
                 }
 
-                Nearest = Math::Min(Nearest, Distance);
+                if (Distance < Nearest)
+                {
+                    Nearest = Distance;
+                    Match   = Other;
+                }
             }
 
-            Farthest = Math::Max(Farthest, std::sqrt(Nearest));
+            bMatched = Match >= 0 && Nearest < 1.0e-10 && !Taken[Match];
+            if (bMatched)
+            {
+                Taken[Match] = true;
+            }
+            else
+            {
+                LOG_ERROR("Refined cube: point %d lies %g from the modifier's nearest, or shares it with another", Point, std::sqrt(Nearest));
+            }
         }
 
-        TEST_EXPECT(Farthest < 1.0e-5);
-        if (Farthest >= 1.0e-5)
-        {
-            LOG_ERROR("Refined cube: a point lies %g from the modifier's", Farthest);
-        }
+        TEST_EXPECT(bMatched);
 
         // Every point of Blender's evaluation of the surface lies on the tessellation, which keeps the surface's corners
         FAlembicNuPatch     Patch;
@@ -2308,27 +2316,27 @@ bool AlembicSurfaces_Test()
             bFlat = bFlat && std::fabs(std::fabs(Mesh.Normals[Index + 2]) - 1.0f) < 1.0e-6f;
         }
 
-        float UVMax = 0.0f;
-        for (float Value : Mesh.UVs)
+        // The patch is flat and two wide, so a corner's parameters are half its position
+        const auto HasUVs = [&Mesh](float Scale)
         {
-            UVMax = Math::Max(UVMax, Value);
-        }
+            bool bSame = Mesh.UVs.Size() == Mesh.FaceIndices.Size() * 2 && !Mesh.UVs.IsEmpty();
+            for (int32 Corner = 0; bSame && Corner < Mesh.FaceIndices.Size(); ++Corner)
+            {
+                const int32 Point = Mesh.FaceIndices[Corner] * 3;
+                bSame = std::fabs(Mesh.UVs[Corner * 2] - Mesh.Positions[Point] * 0.5f * Scale) < 1.0e-6f && std::fabs(Mesh.UVs[Corner * 2 + 1] - Mesh.Positions[Point + 1] * 0.5f * Scale) < 1.0e-6f;
+            }
 
-        TEST_EXPECT(bFlat && UVMax == 1.0f);
+            return bSame;
+        };
+
+        TEST_EXPECT(bFlat && HasUVs(1.0f));
 
         // UVs of 0 and 2 at the control points blend to twice the parameters
         Patch.UVs.bPresent = true;
         Patch.UVs.Extent   = 2;
         Patch.UVs.Scope    = EAlembicGeometryScope::Vertex;
         Patch.UVs.Values   = { 0, 0, 2, 0, 0, 2, 2, 2 };
-        TEST_EXPECT(AlembicSchemas::TessellateNuPatch(Patch, 4, Mesh, Error));
-        UVMax = 0.0f;
-        for (float Value : Mesh.UVs)
-        {
-            UVMax = Math::Max(UVMax, Value);
-        }
-
-        TEST_EXPECT(std::fabs(UVMax - 2.0f) < 1.0e-6f);
+        TEST_EXPECT(AlembicSchemas::TessellateNuPatch(Patch, 4, Mesh, Error) && HasUVs(2.0f));
 
         // One loop of four linear curves around (0.25, 0.25)-(0.75, 0.75) in parameter space keeps what's inside it
         Patch.NumTrimLoops    = 1;
@@ -2481,23 +2489,23 @@ bool AlembicMaterials_Test()
         FAlembicArchive Archive;
         FString         Error;
         TEST_EXPECT(OpenArchive(Root + TEXT("/materials"), Built, Archive, Error));
-        const auto Shader = [&](const FAlembicMaterial& Material, const char* Target, const char* Type) -> const FAlembicShader*
+        const auto Shader = [&](const FAlembicMaterial& Material, const CHAR_T* Target, const CHAR_T* Type) -> const FAlembicShader*
         {
-            return AlembicSchemas::FindShader(Material, FString(reinterpret_cast<const CHAR_T*>(Target)), FString(reinterpret_cast<const CHAR_T*>(Type)));
+            return AlembicSchemas::FindShader(Material, Target, Type);
         };
 
         // geoA: materialA as it is
         FAlembicMaterial Material;
         TEST_EXPECT(AlembicSchemas::ReadObjectMaterial(Archive, Archive.FindObject(TEXT("/geometry/geoA")), Material, Error) && Material.Compounds.Size() == 1);
-        const FAlembicShader* Plastic = Shader(Material, "prman", "surface");
+        const FAlembicShader* Plastic = Shader(Material, TEXT("prman"), TEXT("surface"));
         TEST_EXPECT(Plastic && Plastic->Name == TEXT("paintedplastic") && ReadFloat(Archive, AlembicSchemas::FindParameter(Archive, *Plastic, TEXT("Kd"))) == 0.5f);
-        TEST_EXPECT(Plastic && ReadFloat(Archive, AlembicSchemas::FindParameter(Archive, *Plastic, TEXT("roughness"))) == 0.1f && !Shader(Material, "prman", "displacement"));
+        TEST_EXPECT(Plastic && ReadFloat(Archive, AlembicSchemas::FindParameter(Archive, *Plastic, TEXT("roughness"))) == 0.1f && !Shader(Material, TEXT("prman"), TEXT("displacement")));
         TEST_EXPECT(AlembicSchemas::GetMaterialAssignment(Archive, Archive.FindObject(TEXT("/geometry/geoA"))) == TEXT("/materials/materialA"));
 
         // geoB: materialB over materialA, the displacement added and the roughness 0.2
         TEST_EXPECT(AlembicSchemas::ReadObjectMaterial(Archive, Archive.FindObject(TEXT("/geometry/geoB")), Material, Error) && Material.Compounds.Size() == 2);
-        Plastic = Shader(Material, "prman", "surface");
-        const FAlembicShader* Knobby = Shader(Material, "prman", "displacement");
+        Plastic = Shader(Material, TEXT("prman"), TEXT("surface"));
+        const FAlembicShader* Knobby = Shader(Material, TEXT("prman"), TEXT("displacement"));
         TEST_EXPECT(Plastic && Plastic->Name == TEXT("paintedplastic") && ReadFloat(Archive, AlembicSchemas::FindParameter(Archive, *Plastic, TEXT("roughness"))) == 0.2f);
         TEST_EXPECT(Plastic && ReadFloat(Archive, AlembicSchemas::FindParameter(Archive, *Plastic, TEXT("Kd"))) == 0.5f && Plastic->Parameters.Size() == 2 && Knobby && Knobby->Name == TEXT("knobby"));
 
@@ -2517,9 +2525,9 @@ bool AlembicMaterials_Test()
 
         // geoC: its own roughness of 0.3 over materialB's, the rest as geoB's
         TEST_EXPECT(AlembicSchemas::ReadObjectMaterial(Archive, Archive.FindObject(TEXT("/geometry/geoC")), Material, Error) && Material.Compounds.Size() == 3);
-        Plastic = Shader(Material, "prman", "surface");
+        Plastic = Shader(Material, TEXT("prman"), TEXT("surface"));
         TEST_EXPECT(Plastic && ReadFloat(Archive, AlembicSchemas::FindParameter(Archive, *Plastic, TEXT("roughness"))) == 0.3f && ReadFloat(Archive, AlembicSchemas::FindParameter(Archive, *Plastic, TEXT("Kd"))) == 0.5f);
-        TEST_EXPECT(Plastic && Plastic->Name == TEXT("paintedplastic") && Shader(Material, "prman", "displacement"));
+        TEST_EXPECT(Plastic && Plastic->Name == TEXT("paintedplastic") && Shader(Material, TEXT("prman"), TEXT("displacement")));
 
         // A material object read on its own flattens with the materials above it; a path of doubled slashes finds its material, and one that
         // isn't there gives none
@@ -2533,7 +2541,7 @@ bool AlembicMaterials_Test()
 
         // Of a target and type named twice the first name is kept; a name without a dot is a target without a type
         TEST_EXPECT(AlembicSchemas::ReadMaterial(Archive, Archive.FindObject(TEXT("/materials/bare/inner")), Material, Error) && Material.Compounds.Size() == 1 && Material.Shaders.Size() == 2);
-        TEST_EXPECT(Shader(Material, "prman", "surface") && Shader(Material, "prman", "surface")->Name == TEXT("plain") && Shader(Material, "matte", "") && Shader(Material, "matte", "")->Name == TEXT("whole"));
+        TEST_EXPECT(Shader(Material, TEXT("prman"), TEXT("surface")) && Shader(Material, TEXT("prman"), TEXT("surface"))->Name == TEXT("plain") && Shader(Material, TEXT("matte"), TEXT("")) && Shader(Material, TEXT("matte"), TEXT(""))->Name == TEXT("whole"));
 
         TEST_EXPECT(AlembicSchemas::ReadMaterial(Archive, Archive.FindObject(TEXT("/materials/outer/own")), Material, Error) && Material.Compounds.Size() == 2 && Material.Shaders.IsEmpty());
         TEST_EXPECT(Material.Terminals == TArray<FString>({ TEXT("arnold.surface"), TEXT("arnold.volume") }) && Material.TerminalNodes == TArray<FString>({ TEXT("b"), TEXT("v") }));

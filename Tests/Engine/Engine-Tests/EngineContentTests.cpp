@@ -7,13 +7,8 @@
 #include <Engine/Assets/EngineContent.h>
 #include <AssetCore/MaterialAsset.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
-
-static bool ReadBytes(const FString& Filename, TArray<uint8>& OutBytes)
-{
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
-    return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
-}
 
 static bool ReadAsset(const FString& Filename, FGuid& OutGuid, EAssetType& OutType, TArray64<uint8>& OutData)
 {
@@ -93,9 +88,9 @@ bool EngineContent_Test()
         TArray<uint8> Second;
         FString       Error;
 
-        TEST_EXPECT(ReadBytes(Root + TEXT("/Textures/BaseNormal.dxrasset"), First));
+        TEST_EXPECT(TestFile::ReadBytes(Root + TEXT("/Textures/BaseNormal.dxrasset"), First));
         TEST_EXPECT(EngineContent::WriteGeneratedContent(Root, Error));
-        TEST_EXPECT(ReadBytes(Root + TEXT("/Textures/BaseNormal.dxrasset"), Second));
+        TEST_EXPECT(TestFile::ReadBytes(Root + TEXT("/Textures/BaseNormal.dxrasset"), Second));
         TEST_EXPECT(First.Size() > 0 && First == Second);
     }
 

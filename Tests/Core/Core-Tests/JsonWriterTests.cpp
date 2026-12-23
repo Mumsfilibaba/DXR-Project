@@ -11,13 +11,9 @@
 #include <Core/Templates/NumericLimits.h>
 
 #include "TestCommon/TestMacros.h"
+#include "TestCommon/TestText.h"
 
 // Text beyond ASCII, given as UTF-8 so that it says the same in the wide-character build
-static FString FromUtf8(const ANSICHAR* Text)
-{
-    return StringCast<CHAR_T>(Text).ToString();
-}
-
 // The corpus that the round-trip and determinism checks run over
 static const CHAR_T* GDocuments[] =
 {
@@ -236,13 +232,13 @@ bool JsonWriter_Test()
 
         // A forward slash needs no escape, and UTF-8 stays readable rather than becoming \u escapes
         TEST_EXPECT(WritesAs(FJsonValue(TEXT("a/b")), TEXT("\"a/b\"")));
-        TEST_EXPECT(WritesAs(FJsonValue(FromUtf8("Sm\xC3\xB6rg\xC3\xA5s")), *FromUtf8("\"Sm\xC3\xB6rg\xC3\xA5s\"")));
-        TEST_EXPECT(WritesAs(FJsonValue(FromUtf8("\xE2\x80\x94 \xC4\x80 \xF0\x9F\x98\x80")), *FromUtf8("\"\xE2\x80\x94 \xC4\x80 \xF0\x9F\x98\x80\"")));
+        TEST_EXPECT(WritesAs(FJsonValue(TestText::FromUTF8("Sm\xC3\xB6rg\xC3\xA5s")), *TestText::FromUTF8("\"Sm\xC3\xB6rg\xC3\xA5s\"")));
+        TEST_EXPECT(WritesAs(FJsonValue(TestText::FromUTF8("\xE2\x80\x94 \xC4\x80 \xF0\x9F\x98\x80")), *TestText::FromUTF8("\"\xE2\x80\x94 \xC4\x80 \xF0\x9F\x98\x80\"")));
     }
 
     TEST_SECTION(TEXT("Escapes survive a round trip"));
     {
-        const FString Awkward = FromUtf8("quote \" backslash \\ newline \n tab \t slash / unicode \xE2\x82\xAC \xE2\x80\x94");
+        const FString Awkward = TestText::FromUTF8("quote \" backslash \\ newline \n tab \t slash / unicode \xE2\x82\xAC \xE2\x80\x94");
 
         FJsonValue Parsed;
         TEST_EXPECT(Json::Parse(FStringView(WriteValue(FJsonValue(Awkward))), Parsed));

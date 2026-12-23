@@ -32,7 +32,9 @@
 #include <AssetCore/VolumeAssetFactory.h>
 #include <FormatOpenVDB/OpenVDB.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
+#include "TestCommon/TestMath.h"
 
 #include <cmath>
 
@@ -387,13 +389,6 @@ static int32 GetPathDepth(const FString& Path)
     return Depth;
 }
 
-static bool WriteSweepText(const FString& Filename, const FString& Text)
-{
-    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
-    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Filename);
-    return Handle && File::WriteTextFile(Handle.Get(), Text);
-}
-
 // A texture built as data, uncompressed and without mips, so mip 0 is the source's decode: as HDR halves or RGBA8
 static bool BuildSweepTexture(const FTextureAssetFactory& Factory, const FString& Path, bool bHDR, FTextureAssetData& OutTexture, FString& OutError)
 {
@@ -739,6 +734,13 @@ bool SampleSweep_Test()
         TArray<FString> Files;
         for (const FString& Root : Roots)
         {
+            TEST_EXPECT(FPlatformFile::IsDirectory(*Root));
+            if (!FPlatformFile::IsDirectory(*Root))
+            {
+                LOG_ERROR("[SampleSweep] '%s' of DXR_SAMPLE_ROOTS isn't a folder", *Root);
+                continue;
+            }
+
             File::IterateDirectoryTree(Root, [&Files, &AssetImporter](const FString& Path, bool bIsDirectory)
             {
                 if (!bIsDirectory && AssetImporter.FindFactory(Path) && IsSampleSelected(Path))
@@ -869,7 +871,7 @@ bool SampleSweep_Test()
             Report += FString::Printf(TEXT("- (%d) %s\n"), Pair.Second, *Pair.First);
         }
 
-        TEST_EXPECT(WriteSweepText(ReportPath, Report) && Json::SaveToFile(File::GetDirectoryOf(ReportPath) + TEXT("/") + File::ExtractFilenameWithoutExtension(ReportPath) + TEXT(".json"), Baseline));
+        TEST_EXPECT(TestFile::WriteText(ReportPath, Report) && Json::SaveToFile(File::GetDirectoryOf(ReportPath) + TEXT("/") + File::ExtractFilenameWithoutExtension(ReportPath) + TEXT(".json"), Baseline));
         LOG_INFO("[SampleSweep] %d imports, %d failed; report at %s", Records.Size(), Failed, *ReportPath);
         TEST_EXPECT(!Records.IsEmpty() && Failed == 0);
     }
@@ -878,12 +880,13 @@ bool SampleSweep_Test()
     {
         const FString References = GetSweepVariable(TEXT("DXR_SAMPLE_REFERENCES"));
         FJsonValue    Index;
-        if (References.IsEmpty() || !Json::LoadFromFile(References + TEXT("/references.json"), Index) || !Index.Find(TEXT("references")))
+        if (References.IsEmpty())
         {
-            LOG_INFO("[SampleSweep] No references: DXR_SAMPLE_REFERENCES names no folder with references.json");
+            LOG_INFO("[SampleSweep] No references: DXR_SAMPLE_REFERENCES names no folder");
         }
         else
         {
+            TEST_CHECK(Json::LoadFromFile(References + TEXT("/references.json"), Index) && Index.Find(TEXT("references")));
             const FJsonValue& List = *Index.Find(TEXT("references"));
             for (int32 Entry = 0; Entry < List.Num(); ++Entry)
             {
@@ -932,7 +935,7 @@ bool SampleSweep_Test()
                     float    Want = 0.0f;
                     Memory::Memcpy(&Half.Encoded, Pixels.Data() + Sample * 2, sizeof(uint16));
                     Memory::Memcpy(&Want, Reference.Data() + Sample * 4, sizeof(float));
-                    const double Difference = std::fabs(static_cast<double>(Half.GetFloat()) - Want) / (std::fabs(Want) > 1.0e-3 ? std::fabs(Want) : 1.0e-3);
+                    const double Difference = TestMath::GetDifference(Half.GetFloat(), Want) / (std::fabs(Want) > 1.0e-3 ? std::fabs(Want) : 1.0e-3);
                     Differing += Difference > 0.0 ? 1 : 0;
                     Largest    = Difference > Largest ? Difference : Largest;
                 }
@@ -946,6 +949,8 @@ bool SampleSweep_Test()
 
     TEST_SECTION(TEXT("JungleRuins' PointInstancers as OpenUSD counts them, 8,674,676 instances, and the explosion: the first frame's 580,752 density voxels in (8, 12, 7) to (195, 175, 180), two sequences of 100 frames, FpN smaller than floats, and its read time"));
     {
+        bool bJungleRuins = false;
+        bool bExplosion   = false;
         for (const FString& Root : Roots)
         {
             File::IterateDirectoryTree(Root, [&](const FString& Path, bool bIsDirectory)
@@ -953,6 +958,7 @@ bool SampleSweep_Test()
                 const FString Name = !bIsDirectory && IsSampleSelected(Path) ? File::ExtractFilename(Path) : FString();
                 if (Name == TEXT("JungleRuins_Karma.usda"))
                 {
+                    bJungleRuins = true;
                     FUSDImporter Importer;
                     FImportScene Scene;
                     FString      Error;
@@ -971,6 +977,7 @@ bool SampleSweep_Test()
 
                 if (Name == TEXT("explosion_v0007.0001.vdb"))
                 {
+                    bExplosion = true;
                     // The first frame's density grid, counted from its tree, and every grid read whole, timed
                     FOpenVDBFile Source;
                     FString      Error;
@@ -1018,12 +1025,15 @@ bool SampleSweep_Test()
             });
         }
 
+        LOG_INFO("[SampleSweep] JungleRuins %s, and the explosion %s", bJungleRuins ? TEXT("checked") : TEXT("NOT CHECKED, as it isn't under the roots"), bExplosion ? TEXT("checked") : TEXT("NOT CHECKED, as it isn't under the roots"));
+
         // The explosion and its trails, each a numbered sequence the sweep imported as 100 volumes and a sequence
         for (const CHAR_T* Sequence : { TEXT("explosion_v0007"), TEXT("trails_v0004") })
         {
             const int32 Found = Records.FindWithPredicate([Sequence](const FSweepRecord& Record) { return Record.Factory == TEXT("Volume") && File::ExtractFilename(Record.File).StartsWith(Sequence); });
             if (Found < 0)
             {
+                LOG_INFO("[SampleSweep] %s NOT CHECKED, as it isn't under the roots", Sequence);
                 continue;
             }
 
@@ -1110,6 +1120,7 @@ bool FoliageMasks_Test()
                 TEST_EXPECT(!bNamed || bMasked || IsEnumFlagSet(Material.Info.MaterialFlags, EMaterialFlags::Translucent));
             }
 
+            TEST_EXPECT(Named > 0);
             LOG_INFO("[FoliageMasks] %s: %d materials named .DoubleSided, %d masked", File, Named, Masked);
         }
     }

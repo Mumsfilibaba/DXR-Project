@@ -8,6 +8,7 @@
 #include <Core/Json/JsonSerializer.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 class FTestTexture : public FAsset
@@ -36,13 +37,6 @@ static constexpr FGuid BrickTexture(0x11111111u, 0x1u, 0x1u, 0x1u);
 static constexpr FGuid CubeMesh(0x22222222u, 0x2u, 0x2u, 0x2u);
 static constexpr FGuid MissingAsset(0x99999999u, 0x9u, 0x9u, 0x9u);
 
-static bool WriteText(const FString& Filename, const FString& Text)
-{
-    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && File::WriteTextFile(FileHandle.Get(), Text);
-}
-
 static bool LoadMaterial(const CHAR_T* Text, FTestMaterial& OutMaterial, FString& OutErrors)
 {
     FJsonValue Document;
@@ -69,7 +63,7 @@ bool AssetRef_Test()
     TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Root + TEXT("/Project Content")));
 
     const FString RegistryFile = Root + TEXT("/Registry.json");
-    TEST_EXPECT(WriteText(RegistryFile, FString::Printf(TEXT("{ \"Version\": 1, \"Assets\": [ ")
+    TEST_EXPECT(TestFile::WriteText(RegistryFile, FString::Printf(TEXT("{ \"Version\": 1, \"Assets\": [ ")
         TEXT("{ \"Guid\": \"%s\", \"Type\": \"Texture\", \"Path\": \"/Project/Textures/Brick.dxrasset\" }, ")
         TEXT("{ \"Guid\": \"%s\", \"Type\": \"Mesh\", \"Path\": \"/Engine/Meshes/Cube.dxrasset\" } ] }"), *BrickTexture.ToString(), *CubeMesh.ToString())));
 

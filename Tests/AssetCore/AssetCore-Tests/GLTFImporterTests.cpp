@@ -19,6 +19,7 @@
 #include <Core/Platform/PlatformMisc.h>
 #include <FormatPNG/PNG.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 // An import's warnings other than its textures being stored uncompressed, as the tests have no compressor
@@ -34,26 +35,6 @@ static TArray<FString> GetWarningsBesidesCompression(const TArray<FString>& Warn
     }
 
     return Others;
-}
-
-static bool WriteText(const FString& Filename, const FString& Text)
-{
-    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && File::WriteTextFile(FileHandle.Get(), Text);
-}
-
-static bool WriteBytes(const FString& Filename, const TArray<uint8>& Bytes)
-{
-    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
-}
-
-static bool ReadBytes(const FString& Filename, TArray<uint8>& OutBytes)
-{
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
-    return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
 }
 
 static bool ReadText(const FString& Filename, FString& OutText)
@@ -217,9 +198,9 @@ bool GLTFImporter_Test()
         AppendShorts(Buffer, { 0, 1, 2 });                                        // indices @144
         PadTo4(Buffer, 0);
 
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Plant/plant.bin"), Buffer));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Plant/plant.bin"), Buffer));
         TEST_EXPECT(WritePng(Root + TEXT("/Plant/leaf mask.png")));
-        TEST_EXPECT(WriteText(Root + TEXT("/Plant/plant.gltf"), FString(TEXT(R"({
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Plant/plant.gltf"), FString(TEXT(R"({
             "asset": { "version": "2.0" },
             "scene": 0,
             "scenes": [ { "nodes": [ 0 ] } ],
@@ -257,7 +238,7 @@ bool GLTFImporter_Test()
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Plant/plant.gltf")), EMeshImportFlags::Default, Scene, Error));
         TEST_EXPECT(Error.IsEmpty());
 
-        TEST_EXPECT(Scene.Nodes.Size() == 2 && Scene.Meshes.Size() == 1 && Scene.Materials.Size() == 1 && Scene.Textures.Size() == 1);
+        TEST_CHECK(Scene.Nodes.Size() == 2 && Scene.Meshes.Size() == 1 && Scene.Materials.Size() == 1 && Scene.Textures.Size() == 1);
         TEST_EXPECT(Scene.Nodes[0].Name.Equals(TEXT("Root")) && Scene.Nodes[1].Parent == 0 && Scene.Nodes[0].Mesh == 0 && Scene.Nodes[1].Mesh == 0);
         TEST_EXPECT(Scene.Nodes[1].Materials.Size() == 1 && Scene.Nodes[1].Materials[0] == 0);
 
@@ -265,7 +246,7 @@ bool GLTFImporter_Test()
         TEST_EXPECT(IsNear(Translation.X, 1.0f) && IsNear(Translation.Y, 2.0f) && IsNear(Translation.Z, -3.0f));
 
         const FMeshData& Mesh = Scene.Meshes[0];
-        TEST_EXPECT(Mesh.Name.Equals(TEXT("Leaf")) && Mesh.Vertices.Size() == 3 && Mesh.Indices.Size() == 3 && Mesh.SubMeshes.Size() == 1);
+        TEST_CHECK(Mesh.Name.Equals(TEXT("Leaf")) && Mesh.Vertices.Size() == 3 && Mesh.Indices.Size() == 3 && Mesh.SubMeshes.Size() == 1);
         TEST_EXPECT(Mesh.Indices[0] == 0 && Mesh.Indices[1] == 2 && Mesh.Indices[2] == 1);
         TEST_EXPECT(IsNear(Mesh.Vertices[1].Position.X, 1.0f) && IsNear(Mesh.Vertices[1].Position.Z, -1.0f));
         TEST_EXPECT(IsNear(Mesh.Vertices[0].Normal.Z, -1.0f));
@@ -294,8 +275,8 @@ bool GLTFImporter_Test()
         AppendShorts(Buffer, { 3, 0 });                                           // sparse indices @64
         AppendFloats(Buffer, { 5, 5, 0 });                                        // sparse values @68, 12 bytes
 
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Strips/strips.bin"), Buffer));
-        TEST_EXPECT(WriteText(Root + TEXT("/Strips/strips.gltf"), FString(TEXT(R"({
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Strips/strips.bin"), Buffer));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Strips/strips.gltf"), FString(TEXT(R"({
             "asset": { "version": "2.0" },
             "extensionsUsed": [ "KHR_mesh_quantization" ],
             "extensionsRequired": [ "KHR_mesh_quantization" ],
@@ -323,11 +304,11 @@ bool GLTFImporter_Test()
         FString      Error;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Strips/strips.gltf")), EMeshImportFlags::Default, Scene, Error));
 
-        TEST_EXPECT(Scene.Nodes.Size() == 1 && Scene.Nodes[0].Name.Equals(TEXT("Node0")) && Scene.Meshes.Size() == 1);
+        TEST_CHECK(Scene.Nodes.Size() == 1 && Scene.Nodes[0].Name.Equals(TEXT("Node0")) && Scene.Meshes.Size() == 1);
         TEST_EXPECT(Scene.Nodes[0].Materials.Size() == 2 && Scene.Nodes[0].Materials[0] == -1 && Scene.Nodes[0].Materials[1] == -1);
 
         const FMeshData& Mesh = Scene.Meshes[0];
-        TEST_EXPECT(Mesh.SubMeshes.Size() == 2 && Mesh.SubMeshes[0].IndexCount == 6 && Mesh.SubMeshes[0].VertexCount == 6 && Mesh.SubMeshes[1].IndexCount == 6);
+        TEST_CHECK(Mesh.SubMeshes.Size() == 2 && Mesh.SubMeshes[0].IndexCount == 6 && Mesh.SubMeshes[0].VertexCount == 6 && Mesh.SubMeshes[1].IndexCount == 6);
         TEST_EXPECT(Mesh.SubMeshes[1].MaterialIndex == 1 && Mesh.SubMeshes[1].BaseVertex == 6);
 
         // The first strip triangle is (0, 1, 2), facing +Z before the mesh is mirrored
@@ -346,7 +327,7 @@ bool GLTFImporter_Test()
 
     TEST_SECTION(TEXT("A file requiring an extension the importer doesn't support fails, naming it"));
     {
-        TEST_EXPECT(WriteText(Root + TEXT("/Draco/draco.gltf"), FString(TEXT(R"({
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Draco/draco.gltf"), FString(TEXT(R"({
             "asset": { "version": "2.0" },
             "extensionsUsed": [ "KHR_draco_mesh_compression" ],
             "extensionsRequired": [ "KHR_draco_mesh_compression" ]
@@ -357,7 +338,7 @@ bool GLTFImporter_Test()
         TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/Draco/draco.gltf")), EMeshImportFlags::Default, Scene, Error));
         TEST_EXPECT(Error.Contains(TEXT("KHR_draco_mesh_compression")) && Error.Contains(TEXT("compressed geometry")));
 
-        TEST_EXPECT(WriteText(Root + TEXT("/Unknown/unknown.gltf"), FString(TEXT(R"({ "asset": { "version": "2.0" }, "extensionsRequired": [ "EXT_made_up" ] })"))));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Unknown/unknown.gltf"), FString(TEXT(R"({ "asset": { "version": "2.0" }, "extensionsRequired": [ "EXT_made_up" ] })"))));
         TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/Unknown/unknown.gltf")), EMeshImportFlags::Default, Scene, Error));
         TEST_EXPECT(Error.Contains(TEXT("EXT_made_up")));
 
@@ -368,8 +349,8 @@ bool GLTFImporter_Test()
     {
         TArray<uint8> Buffer;
         AppendFloats(Buffer, { 0, 0, 0,  1, 0, 0,  0, 1, 0 });
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Unlit/unlit.bin"), Buffer));
-        TEST_EXPECT(WriteText(Root + TEXT("/Unlit/unlit.gltf"), FString(TEXT(R"({
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Unlit/unlit.bin"), Buffer));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Unlit/unlit.gltf"), FString(TEXT(R"({
             "asset": { "version": "2.0" },
             "extensionsUsed": [ "KHR_materials_unlit" ],
             "extensionsRequired": [ "KHR_materials_unlit" ],
@@ -399,8 +380,8 @@ bool GLTFImporter_Test()
     {
         TArray<uint8> Buffer;
         AppendFloats(Buffer, { 0, 0, 0,  1, 0, 0,  0, 1, 0 });
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Points/points.bin"), Buffer));
-        TEST_EXPECT(WriteText(Root + TEXT("/Points/points.gltf"), FString(TEXT(R"({
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Points/points.bin"), Buffer));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Points/points.gltf"), FString(TEXT(R"({
             "asset": { "version": "2.0" },
             "scenes": [ { "nodes": [ 0 ] } ],
             "nodes": [ { "name": "Cloud", "mesh": 0, "children": [ 1 ] }, { "name": "Face", "mesh": 1 } ],
@@ -434,7 +415,7 @@ bool GLTFImporter_Test()
 
     // A quad in a GLB, with an embedded image, a texture transform, a blended material, a spot light and a camera
     TArray<uint8> Png;
-    TEST_EXPECT(WritePng(Root + TEXT("/Lamp/source.png")) && ReadBytes(Root + TEXT("/Lamp/source.png"), Png));
+    TEST_EXPECT(WritePng(Root + TEXT("/Lamp/source.png")) && TestFile::ReadBytes(Root + TEXT("/Lamp/source.png"), Png));
 
     TArray<uint8> Binary;
     AppendFloats(Binary, { 0, 0, 0,  1, 0, 0,  0, 1, 0 });                        // POSITION @0
@@ -474,7 +455,7 @@ bool GLTFImporter_Test()
         ]
     })"), Binary.Size() + (4 - Binary.Size() % 4) % 4, ImageOffset, Png.Size());
 
-    TEST_EXPECT(WriteBytes(Root + TEXT("/Lamp/lamp.glb"), MakeGlb(LampJson, Binary)));
+    TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Lamp/lamp.glb"), MakeGlb(LampJson, Binary)));
 
     TEST_SECTION(TEXT("A GLB's embedded image, texture transform, blended material, light and camera are imported"));
     {
@@ -487,6 +468,7 @@ bool GLTFImporter_Test()
         TEST_EXPECT(Scene.CompanionFiles.IsEmpty());
 
         // u' = 0.5 + 2u, v' = 2v
+        TEST_CHECK(Scene.Meshes.Size() == 1 && Scene.Meshes[0].Vertices.Size() == 3 && Scene.Materials.Size() == 1);
         const FMeshData& Mesh = Scene.Meshes[0];
         TEST_EXPECT(IsNear(Mesh.Vertices[1].TexCoord.X, 2.5f) && IsNear(Mesh.Vertices[2].TexCoord.Y, 2.0f) && IsNear(Mesh.Vertices[0].TexCoord.X, 0.5f));
 
@@ -502,7 +484,7 @@ bool GLTFImporter_Test()
         TEST_EXPECT(Scene.Nodes.Size() == 3 && Scene.Nodes[1].Light == 0 && Scene.Nodes[1].Parent == 0 && Scene.Nodes[2].Camera == 0 && Scene.Nodes[0].Light == -1);
     }
 
-    TEST_SECTION(TEXT("Imported as assets, the embedded image is a texture and the blended material is alpha-tested, or opaque with a warning"));
+    TEST_SECTION(TEXT("Imported as assets, the embedded image is a texture and the blended material is translucent"));
     {
         const FString Content = Root + TEXT("/Game/Content");
         TEST_EXPECT(File::CreateDirectoryTree(Content));
@@ -573,7 +555,7 @@ bool GLTFImporter_Test()
         TEST_EXPECT(ReplaceFirst(Shared, TEXT(R"("alphaMode": "MASK", "alphaCutoff": 0.25, "doubleSided": true
             } ],)"), TEXT(R"("alphaMode": "MASK", "alphaCutoff": 0.25, "doubleSided": true
             }, { "name": "Bark", "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } } } ],)")));
-        TEST_EXPECT(WriteText(Root + TEXT("/Plant/shared.gltf"), Shared));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Plant/shared.gltf"), Shared));
         TEST_EXPECT(AssetImporter.ImportFile(Root + TEXT("/Plant/shared.gltf"), TEXT("/Project/Shared")).Error == EAssetImportError::None);
         TEST_EXPECT(ReadTextureData(Content + TEXT("/Shared/Textures/leaf mask.dxrasset"), Imported) && HaveSameMips(Imported, Plain));
 
@@ -588,8 +570,8 @@ bool GLTFImporter_Test()
         AppendFloats(Buffer, { 0, 0, 0,  1, 0, 0,  0, 1, 0,  1, 1, 0 });
         AppendFloats(Buffer, { 0, 0,  0, 0,  0, 0,  0, 0 });
         AppendFloats(Buffer, { 0.1f, 0.2f,  0.3f, 0.4f,  0.5f, 0.6f,  0.7f, 0.8f });
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Strip/strip.bin"), Buffer));
-        TEST_EXPECT(WriteText(Root + TEXT("/Strip/strip.gltf"), FString(TEXT(R"({
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Strip/strip.bin"), Buffer));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Strip/strip.gltf"), FString(TEXT(R"({
             "asset": { "version": "2.0" },
             "scenes": [ { "nodes": [ 0 ] } ],
             "nodes": [ { "name": "Turned", "mesh": 0, "translation": [ 1, 2, 3 ], "rotation": [ 0, 0, 0.70710678, 0.70710678 ], "scale": [ 2, 2, 2 ] } ],
@@ -681,8 +663,8 @@ bool GLTFImporter_Test()
         AppendFloats(Buffer, { 1, 2, 3,  4, 5, 6 });
         AppendFloats(Buffer, { 0, 0, 0, 1,  0.5f, 0.5f, 0.5f, 0.5f });
         AppendFloats(Buffer, { 1, 1, 1,  2, 2, 2 });
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Layered/layered.bin"), Buffer));
-        TEST_EXPECT(WriteText(Root + TEXT("/Layered/layered.gltf"), FString(TEXT(R"({
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Layered/layered.bin"), Buffer));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Layered/layered.gltf"), FString(TEXT(R"({
             "asset": { "version": "2.0" },
             "extensionsUsed": [ "EXT_mesh_gpu_instancing", "KHR_materials_volume", "KHR_materials_transmission", "KHR_materials_clearcoat", "VENDOR_thing" ],
             "scenes": [ { "nodes": [ 0, 1 ] } ],
@@ -760,7 +742,7 @@ bool GLTFImporter_Test()
         TEST_EXPECT(ReadText(Root + TEXT("/Layered/layered.gltf"), Masked));
         TEST_EXPECT(ReplaceFirst(Masked, TEXT(R"("name": "Layered",)"), TEXT(R"("name": "Layered", "alphaMode": "MASK",)")));
         TEST_EXPECT(ReplaceFirst(Masked, TEXT(R"("transmissionTexture": { "index": 0, "texCoord": 1 })"), TEXT(R"("transmissionTexture": { "index": 0 })")));
-        TEST_EXPECT(WriteText(Root + TEXT("/Layered/masked.gltf"), Masked));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Layered/masked.gltf"), Masked));
         FImportScene MaskedScene;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/masked.gltf")), EMeshImportFlags::None, MaskedScene, Error) && MaskedScene.Materials.Size() == 1);
         if (MaskedScene.Materials.Size() == 1)
@@ -773,7 +755,7 @@ bool GLTFImporter_Test()
         // Instances whose attributes count differently are refused
         FString Uneven;
         TEST_EXPECT(ReadText(Root + TEXT("/Layered/layered.gltf"), Uneven) && ReplaceFirst(Uneven, TEXT(R"("SCALE": 5)"), TEXT(R"("SCALE": 0)")));
-        TEST_EXPECT(WriteText(Root + TEXT("/Layered/uneven.gltf"), Uneven));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Layered/uneven.gltf"), Uneven));
         FImportScene UnevenScene;
         FString      UnevenError;
         TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/uneven.gltf")), EMeshImportFlags::None, UnevenScene, UnevenError) && UnevenError.Contains(TEXT("instances have attributes of different counts")));
@@ -804,12 +786,12 @@ bool GLTFImporter_Test()
         TEST_EXPECT(ReadText(Root + TEXT("/Layered/layered.gltf"), Required));
         TEST_EXPECT(ReplaceFirst(Required, TEXT(R"("asset": { "version": "2.0" },)"),
                                  TEXT(R"("asset": { "version": "2.0" }, "extensionsRequired": [ "EXT_mesh_gpu_instancing", "KHR_materials_volume", "KHR_materials_transmission" ],)")));
-        TEST_EXPECT(WriteText(Root + TEXT("/Layered/required.gltf"), Required));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Layered/required.gltf"), Required));
         FImportScene Scene;
         FString      Error;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/required.gltf")), EMeshImportFlags::None, Scene, Error) && Scene.Instancers.Size() == 1);
 
-        TEST_EXPECT(WriteText(Root + TEXT("/Layered/basisu.gltf"), FString(TEXT(R"({ "asset": { "version": "2.0" }, "extensionsRequired": [ "KHR_texture_basisu" ] })"))));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Layered/basisu.gltf"), FString(TEXT(R"({ "asset": { "version": "2.0" }, "extensionsRequired": [ "KHR_texture_basisu" ] })"))));
         FImportScene Basisu;
         TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/basisu.gltf")), EMeshImportFlags::None, Basisu, Error) && Error.Contains(TEXT("requires KHR_texture_basisu")));
     }
@@ -822,7 +804,7 @@ bool GLTFImporter_Test()
         TEST_EXPECT(ReplaceFirst(Claimed, TEXT(R"("SCALE": 5 })"), TEXT(R"("SCALE": 5, "_ID": 6 })")));
         TEST_EXPECT(ReplaceFirst(Claimed, TEXT(R"({ "bufferView": 5, "componentType": 5126, "count": 2, "type": "VEC3" })"),
                                  TEXT(R"({ "bufferView": 5, "componentType": 5126, "count": 2, "type": "VEC3" }, { "componentType": 5126, "count": 2147483647, "type": "SCALAR" })")));
-        TEST_EXPECT(WriteText(Root + TEXT("/Layered/claimed.gltf"), Claimed));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Layered/claimed.gltf"), Claimed));
         FImportScene Scene;
         FString      Error;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/claimed.gltf")), EMeshImportFlags::None, Scene, Error));
@@ -830,7 +812,7 @@ bool GLTFImporter_Test()
 
         // With that attribute alone the mesh isn't placed, and the plain node still places it
         TEST_EXPECT(ReplaceFirst(Claimed, TEXT(R"("TRANSLATION": 3, "ROTATION": 4, "SCALE": 5, "_ID": 6)"), TEXT(R"("_ID": 6)")));
-        TEST_EXPECT(WriteText(Root + TEXT("/Layered/unplaced.gltf"), Claimed));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Layered/unplaced.gltf"), Claimed));
         FImportScene Unplaced;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/unplaced.gltf")), EMeshImportFlags::None, Unplaced, Error));
         TEST_EXPECT(Unplaced.Instancers.IsEmpty() && Unplaced.Nodes.Size() == 2 && Unplaced.Meshes.Size() == 1);
@@ -839,7 +821,7 @@ bool GLTFImporter_Test()
         // One transform is enough, the others being the identity
         FString Scaled;
         TEST_EXPECT(ReadText(Root + TEXT("/Layered/layered.gltf"), Scaled) && ReplaceFirst(Scaled, TEXT(R"("TRANSLATION": 3, "ROTATION": 4, "SCALE": 5)"), TEXT(R"("SCALE": 5)")));
-        TEST_EXPECT(WriteText(Root + TEXT("/Layered/scaled.gltf"), Scaled));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Layered/scaled.gltf"), Scaled));
         FImportScene ScaledScene;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Layered/scaled.gltf")), EMeshImportFlags::None, ScaledScene, Error) && ScaledScene.Instancers.Size() == 1);
         if (ScaledScene.Instancers.Size() == 1 && ScaledScene.Instancers[0].Scales.Size() == 2 && ScaledScene.Instancers[0].Positions.Size() == 2)
@@ -850,7 +832,7 @@ bool GLTFImporter_Test()
 
     TEST_SECTION(TEXT("A glossiness texture is roughness inverted, whole for a factor of one, and a specular colour the engine lacks is said"));
     {
-        TEST_EXPECT(WriteText(Root + TEXT("/Layered/glossy.gltf"), FString(TEXT(R"({
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Layered/glossy.gltf"), FString(TEXT(R"({
             "asset": { "version": "2.0" },
             "extensionsUsed": [ "KHR_materials_pbrSpecularGlossiness" ],
             "materials": [
@@ -893,8 +875,8 @@ bool GLTFImporter_Test()
         AppendFloats(Buffer, { 0, 1, 0, 1,  0, 1, 0, 1,  0, 1, 0, 1,  0, 1, 0, 1,  0, 1, 0, 1,  0, 1, 0, 1,  0, 1, 0, 1,  0, 1, 0, 1 });                 // TANGENT @256
         AppendShorts(Buffer, { 0, 1, 2, 0, 2, 3 });                                                                                                      // @384
         AppendShorts(Buffer, { 6, 7, 4, 5, 6, 4 });                                                                                                      // @396
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Shared/shared.bin"), Buffer));
-        TEST_EXPECT(WriteText(Root + TEXT("/Shared/shared.gltf"), FString(TEXT(R"({
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Shared/shared.bin"), Buffer));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Shared/shared.gltf"), FString(TEXT(R"({
             "asset": { "version": "2.0" },
             "nodes": [ { "mesh": 0 } ],
             "meshes": [ { "primitives": [ { "attributes": { "POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2, "TANGENT": 3 }, "indices": 4 },
@@ -940,7 +922,7 @@ bool GLTFImporter_Test()
 
     TEST_SECTION(TEXT("Nodes come parents first and children in order, a chain of them any length, and one a scene lists twice or under another is placed once"));
     {
-        TEST_EXPECT(WriteText(Root + TEXT("/Nodes/order.gltf"), FString(TEXT(R"({ "asset": { "version": "2.0" }, "scenes": [ { "nodes": [ 3, 0, 1, 0, 4 ] } ],
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Nodes/order.gltf"), FString(TEXT(R"({ "asset": { "version": "2.0" }, "scenes": [ { "nodes": [ 3, 0, 1, 0, 4 ] } ],
             "nodes": [ { "name": "A", "children": [ 1, 2 ] }, { "name": "B", "children": [ 3 ] }, { "name": "C" }, { "name": "D" }, { "name": "E" } ] })"))));
         FImportScene Scene;
         FString      Error;
@@ -958,7 +940,7 @@ bool GLTFImporter_Test()
         TEST_EXPECT(Scene.Warnings.Size() == 1 && Scene.Warnings[0].Contains(TEXT("lists 3 nodes of its scene more than once, or under another it lists, and each is placed once")));
 
         // One under a node the scene doesn't list is placed by itself, and one with a listed node further up isn't
-        TEST_EXPECT(WriteText(Root + TEXT("/Nodes/inner.gltf"), FString(TEXT(R"({ "asset": { "version": "2.0" }, "scenes": [ { "nodes": [ 2, 3, 4 ] } ],
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Nodes/inner.gltf"), FString(TEXT(R"({ "asset": { "version": "2.0" }, "scenes": [ { "nodes": [ 2, 3, 4 ] } ],
             "nodes": [ { "name": "A", "children": [ 2 ] }, { "name": "B", "children": [ 4 ] }, { "name": "C", "children": [ 1 ] }, { "name": "D" }, { "name": "E" } ] })"))));
         FImportScene Inner;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Nodes/inner.gltf")), EMeshImportFlags::None, Inner, Error) && Inner.Nodes.Size() == 4);
@@ -975,7 +957,7 @@ bool GLTFImporter_Test()
             Text += FString::Printf(TEXT("{ \"children\": [ %d ] }, "), Index + 1);
         }
 
-        TEST_EXPECT(WriteText(Root + TEXT("/Nodes/chain.gltf"), Text + TEXT("{ \"name\": \"Last\" } ] }")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Nodes/chain.gltf"), Text + TEXT("{ \"name\": \"Last\" } ] }")));
         FImportScene Chain;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Nodes/chain.gltf")), EMeshImportFlags::None, Chain, Error) && Chain.Nodes.Size() == NumLinks);
         TEST_EXPECT(Chain.Nodes.Size() == NumLinks && Chain.Nodes.Last().Name == TEXT("Last") && Chain.Nodes.Last().Parent == NumLinks - 2);
@@ -986,8 +968,8 @@ bool GLTFImporter_Test()
         TArray<uint8> Buffer;
         AppendFloats(Buffer, { 0, 0, 0,  1, 0, 0,  0, 1, 0 });
         AppendShorts(Buffer, { 0, 1, 2, 0 });
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Said/said.bin"), Buffer));
-        TEST_EXPECT(WriteText(Root + TEXT("/Said/said.gltf"), FString(TEXT(R"({
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Said/said.bin"), Buffer));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Said/said.gltf"), FString(TEXT(R"({
             "asset": { "version": "2.0" },
             "scene": 0,
             "scenes": [ { "nodes": [ 0 ] }, { "nodes": [ 1 ] } ],
@@ -1021,8 +1003,8 @@ bool GLTFImporter_Test()
         TArray<uint8> Buffer;
         AppendFloats(Buffer, { 0, 0, 0,  1, 0, 0,  0, 1, 0 });
         AppendFloats(Buffer, { 0, 0, 0,  5, 0, 0 });
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Alike/alike.bin"), Buffer));
-        TEST_EXPECT(WriteText(Root + TEXT("/Alike/alike.gltf"), FString(TEXT(R"({
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Alike/alike.bin"), Buffer));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Alike/alike.gltf"), FString(TEXT(R"({
             "asset": { "version": "2.0" },
             "extensionsUsed": [ "EXT_mesh_gpu_instancing" ],
             "scenes": [ { "nodes": [ 0, 1, 2, 3, 4 ] } ],
@@ -1172,6 +1154,7 @@ bool GLTFImporter_Test()
             FImportScene Instancing;
             TEST_EXPECT(Importer.ImportFromFile(FStringView(FindKhronosSample(Samples, TEXT("SimpleInstancing"), TEXT("glTF"))), EMeshImportFlags::None, Instancing, Error) && Instancing.Instancers.Size() == 1);
             const FJsonValue* Placements = References.Find(TEXT("SimpleInstancing"));
+            TEST_EXPECT(Placements && Placements->IsArray());
             if (Instancing.Instancers.Size() == 1 && Placements && Placements->IsArray())
             {
                 const FImportInstancer& Instancer = Instancing.Instancers[0];

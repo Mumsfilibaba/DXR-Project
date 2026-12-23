@@ -638,7 +638,7 @@ bool TIFF_Test()
         FTIFFImage Reference;
         FString    Error;
 
-        // stb_image's JPEG decode against libjpeg-turbo's, which round their inverse DCTs apart
+        // FormatJPEG's decode against libjpeg-turbo's, which it matches to the bit
         for (const CHAR_T* Name : { TEXT("rgb8_jpeg_strips"), TEXT("rgb8_jpeg_tiles") })
         {
             TEST_EXPECT(ReadFixture(*FString::Printf(TEXT("%s.tif"), Name), Image, Error) && ReadFixture(*FString::Printf(TEXT("%s_libjpeg.tif"), Name), Reference, Error));

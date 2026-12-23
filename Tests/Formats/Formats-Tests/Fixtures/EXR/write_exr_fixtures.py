@@ -1,3 +1,5 @@
+# Writes 37 x 21 pictures with a formula per channel, RGBA and grey, half and float, in every codec Blender's OpenEXR writes, for the reader to
+# match against the formula. Run in Blender 5.2: blender --background --factory-startup --python write_exr_fixtures.py -- <fixture folder>
 import bpy, sys, os
 out = sys.argv[sys.argv.index('--') + 1]
 W, H = 37, 21

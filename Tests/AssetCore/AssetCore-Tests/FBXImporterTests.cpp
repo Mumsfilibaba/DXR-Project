@@ -29,7 +29,12 @@ static bool HasFBXWarning(const FImportScene& Scene, const CHAR_T* Text)
     return false;
 }
 
-// Whether a node's mesh, placed in the world, has exactly the vertices Expected lists as [x, y, z] arrays, in any order
+static FVector3 ReadVector3(const FJsonValue& Value)
+{
+    return FVector3(static_cast<float>(Value[0].GetDoubleOr(0.0)), static_cast<float>(Value[1].GetDoubleOr(0.0)), static_cast<float>(Value[2].GetDoubleOr(0.0)));
+}
+
+// Whether a node's mesh, placed in the world, has a vertex at each point Expected lists as [x, y, z] arrays, in any order, and none elsewhere
 static bool HasWorldVertices(const FImportScene& Scene, const FString& NodeName, const FJsonValue& Expected)
 {
     for (int32 Node = 0; Node < Scene.Nodes.Size(); ++Node)
@@ -61,15 +66,37 @@ static bool HasWorldVertices(const FImportScene& Scene, const FString& NodeName,
             }
         }
 
+        for (const FSourceVertex& Vertex : Mesh.Vertices)
+        {
+            bool bListed = false;
+            for (int32 Point = 0; Point < Expected.Num(); ++Point)
+            {
+                bListed = bListed || (Vertex.Position - ReadVector3(Expected[Point])).GetLength() < 1.0e-3f;
+            }
+
+            if (!bListed)
+            {
+                return false;
+            }
+        }
+
         return true;
     }
 
     return false;
 }
 
-static FVector3 ReadVector3(const FJsonValue& Value)
+// A node's light or camera, or one at its defaults for a node without, for what's expected of it to fail on
+static const FImportLight& GetNodeLight(const FImportScene& Scene, int32 Node)
 {
-    return FVector3(static_cast<float>(Value[0].GetDoubleOr(0.0)), static_cast<float>(Value[1].GetDoubleOr(0.0)), static_cast<float>(Value[2].GetDoubleOr(0.0)));
+    static const FImportLight None;
+    return Scene.Nodes.IsValidIndex(Node) && Scene.Lights.IsValidIndex(Scene.Nodes[Node].Light) ? Scene.Lights[Scene.Nodes[Node].Light] : None;
+}
+
+static const FImportCamera& GetNodeCamera(const FImportScene& Scene, int32 Node)
+{
+    static const FImportCamera None;
+    return Scene.Nodes.IsValidIndex(Node) && Scene.Cameras.IsValidIndex(Scene.Nodes[Node].Camera) ? Scene.Cameras[Scene.Nodes[Node].Camera] : None;
 }
 
 static int32 FindFBXNode(const FImportScene& Scene, const CHAR_T* Name)
@@ -589,7 +616,7 @@ bool FBXImporter_Test()
         for (int32 Index = 0; Scene.Meshes.Size() == 1 && Index < Scene.Meshes[0].Vertices.Size(); ++Index)
         {
             const FSourceVertex& Vertex = Scene.Meshes[0].Vertices[Index];
-            bApex = bApex || (Vertex.Position.Y > 1.99f && std::fabs(std::fabs(Vertex.Normal.Y) - 1.0f) < 1.0e-4f);
+            bApex = bApex || (Vertex.Position.Y > 1.99f && std::fabs(Vertex.Normal.Y - 1.0f) < 1.0e-4f);
         }
 
         TEST_EXPECT(bApex);
@@ -670,7 +697,7 @@ bool FBXImporter_Test()
     TEST_SECTION(TEXT("Blender's lights and cameras, up Y, up Z and in centimetres, are placed, aimed down -Z, coloured, shaped and framed as Blender reads them back"));
     {
         FJsonValue Expected;
-        TEST_EXPECT(Json::LoadFromFile(Folder + TEXT("fbx_lights.json"), Expected) && Expected.NumMembers() == 3);
+        TEST_CHECK(Json::LoadFromFile(Folder + TEXT("fbx_lights.json"), Expected) && Expected.NumMembers() == 3);
         for (int32 File = 0; File < Expected.NumMembers(); ++File)
         {
             FImportScene Scene;
@@ -733,20 +760,20 @@ bool FBXImporter_Test()
         // Lamp aims its -Y down +X with -Z up, Eye its +X down -Z with +Y up; their meshes stand as plain FBX transforms put them
         const int32 Lamp = FindFBXNode(Scene, TEXT("Lamp"));
         const int32 Eye  = FindFBXNode(Scene, TEXT("Eye"));
-        TEST_EXPECT(Lamp >= 0 && IsAimed(Scene, Lamp, FVector3(0.0f, 5.0f, 0.0f), FVector3(1.0f, 0.0f, 0.0f), FVector3(0.0f, 0.0f, -1.0f)));
-        TEST_EXPECT(Eye >= 0 && IsAimed(Scene, Eye, FVector3(0.0f, 0.0f, 10.0f), FVector3(0.0f, 0.0f, -1.0f), FVector3(0.0f, 1.0f, 0.0f)));
+        TEST_CHECK(Lamp >= 0 && IsAimed(Scene, Lamp, FVector3(0.0f, 5.0f, 0.0f), FVector3(1.0f, 0.0f, 0.0f), FVector3(0.0f, 0.0f, -1.0f)));
+        TEST_CHECK(Eye >= 0 && IsAimed(Scene, Eye, FVector3(0.0f, 0.0f, 10.0f), FVector3(0.0f, 0.0f, -1.0f), FVector3(0.0f, 1.0f, 0.0f)));
         FJsonValue Shade;
         FJsonValue Strap;
         TEST_EXPECT(Json::Parse(TEXT("[[0,7,0],[0,8,0],[-1,7,0]]"), Shade) && HasWorldVertices(Scene, TEXT("Shade"), Shade));
         TEST_EXPECT(Json::Parse(TEXT("[[0,1,10],[0,1,9],[0,2,10]]"), Strap) && HasWorldVertices(Scene, TEXT("Strap"), Strap));
 
         // The spot reads its cone from the older names, and its intensity is a percentage
-        const FImportLight& Spot = Scene.Lights[Scene.Nodes[Lamp].Light];
+        const FImportLight& Spot = GetNodeLight(Scene, Lamp);
         TEST_EXPECT(Spot.Type == EImportLightType::Spot && Math::Abs(Spot.Intensity - 2.5f) < 1.0e-5f && Spot.Color == FVector3(1.0f, 0.0f, 0.0f));
         TEST_EXPECT(Math::Abs(Spot.OuterConeAngle - 0.25f * 3.14159265f) < 1.0e-5f && Math::Abs(Spot.InnerConeAngle - 3.14159265f / 12.0f) < 1.0e-5f);
 
         // A horizontal field of view of 90 degrees over a 2:1 image is 2 atan(1/2) high
-        const FImportCamera& Lens = Scene.Cameras[Scene.Nodes[Eye].Camera];
+        const FImportCamera& Lens = GetNodeCamera(Scene, Eye);
         TEST_EXPECT(!Lens.bOrthographic && Math::Abs(Lens.VerticalFov - 2.0f * std::atan(0.5f)) < 1.0e-5f && Math::Abs(Lens.AspectRatio - 2.0f) < 1.0e-5f);
         TEST_EXPECT(Lens.NearPlane == 5.0f && Lens.FarPlane == 500.0f && HasFBXWarning(Scene, TEXT("aims 1 lights and cameras at targets")));
 
@@ -757,33 +784,33 @@ bool FBXImporter_Test()
         const int32 Off   = FindFBXNode(Scene, TEXT("Off"));
         const int32 Fog   = FindFBXNode(Scene, TEXT("Fog"));
         const int32 Far   = FindFBXNode(Scene, TEXT("Far"));
-        TEST_EXPECT(Plate >= 0 && Scene.Lights[Scene.Nodes[Plate].Light].Shape == EImportLightShape::Sphere && Scene.Lights[Scene.Nodes[Plate].Light].Radius == 1.0f);
-        TEST_EXPECT(Panel >= 0 && Scene.Lights[Scene.Nodes[Panel].Light].Shape == EImportLightShape::Rect && Scene.Lights[Scene.Nodes[Panel].Light].Width == 2.0f &&
-                    Scene.Lights[Scene.Nodes[Panel].Light].Type == EImportLightType::Spot && Scene.Lights[Scene.Nodes[Panel].Light].Intensity == 2.0f);
+        TEST_EXPECT(Plate >= 0 && GetNodeLight(Scene, Plate).Shape == EImportLightShape::Sphere && GetNodeLight(Scene, Plate).Radius == 1.0f);
+        TEST_EXPECT(Panel >= 0 && GetNodeLight(Scene, Panel).Shape == EImportLightShape::Rect && GetNodeLight(Scene, Panel).Width == 2.0f &&
+                    GetNodeLight(Scene, Panel).Type == EImportLightType::Spot && GetNodeLight(Scene, Panel).Intensity == 2.0f);
         TEST_EXPECT(Off >= 0 && Scene.Nodes[Off].Light < 0 && HasFBXWarning(Scene, TEXT("'Off' is a light that casts no light")));
-        TEST_EXPECT(Fog >= 0 && Scene.Lights[Scene.Nodes[Fog].Light].Type == EImportLightType::Point && HasFBXWarning(Scene, TEXT("'Fog' is a light of type 4")));
-        TEST_EXPECT(Far >= 0 && Scene.Lights[Scene.Nodes[Far].Light].Range == 30.0f && Scene.Lights[Scene.Nodes[Far].Light].Shape == EImportLightShape::Point);
+        TEST_EXPECT(Fog >= 0 && GetNodeLight(Scene, Fog).Type == EImportLightType::Point && HasFBXWarning(Scene, TEXT("'Fog' is a light of type 4")));
+        TEST_EXPECT(Far >= 0 && GetNodeLight(Scene, Far).Range == 30.0f && GetNodeLight(Scene, Far).Shape == EImportLightShape::Point);
         TEST_EXPECT(Scene.Lights.Size() == 5 && Scene.Cameras.Size() == 7);
 
         // An orthographic camera is 30 units wide a zoom, fitted here to its height on a 3:1 image
         const int32 Side = FindFBXNode(Scene, TEXT("Side"));
-        TEST_EXPECT(Side >= 0 && Scene.Cameras[Scene.Nodes[Side].Camera].bOrthographic && Scene.Cameras[Scene.Nodes[Side].Camera].OrthographicWidth == 90.0f &&
-                    Scene.Cameras[Scene.Nodes[Side].Camera].OrthographicHeight == 30.0f);
+        TEST_EXPECT(Side >= 0 && GetNodeCamera(Scene, Side).bOrthographic && GetNodeCamera(Scene, Side).OrthographicWidth == 90.0f &&
+                    GetNodeCamera(Scene, Side).OrthographicHeight == 30.0f);
 
         // A 2:1 film filling a square image is fitted to its height; an anamorphic format's film is squeezed to twice its width
         const int32 Wide     = FindFBXNode(Scene, TEXT("Wide"));
         const int32 Squeezed = FindFBXNode(Scene, TEXT("Squeezed"));
-        TEST_EXPECT(Wide >= 0 && Math::Abs(Scene.Cameras[Scene.Nodes[Wide].Camera].VerticalFov - 2.0f * std::atan(0.127f)) < 1.0e-5f &&
-                    Math::Abs(Scene.Cameras[Scene.Nodes[Wide].Camera].AspectRatio - 1.0f) < 1.0e-5f);
-        TEST_EXPECT(Squeezed >= 0 && Math::Abs(Scene.Cameras[Scene.Nodes[Squeezed].Camera].VerticalFov - 2.0f * std::atan(0.732f * 25.4f / 70.0f)) < 1.0e-5f &&
-                    Math::Abs(Scene.Cameras[Scene.Nodes[Squeezed].Camera].AspectRatio - 1.728f / 0.732f) < 1.0e-4f);
+        TEST_EXPECT(Wide >= 0 && Math::Abs(GetNodeCamera(Scene, Wide).VerticalFov - 2.0f * std::atan(0.127f)) < 1.0e-5f &&
+                    Math::Abs(GetNodeCamera(Scene, Wide).AspectRatio - 1.0f) < 1.0e-5f);
+        TEST_EXPECT(Squeezed >= 0 && Math::Abs(GetNodeCamera(Scene, Squeezed).VerticalFov - 2.0f * std::atan(0.732f * 25.4f / 70.0f)) < 1.0e-5f &&
+                    Math::Abs(GetNodeCamera(Scene, Squeezed).AspectRatio - 1.728f / 0.732f) < 1.0e-4f);
 
         // A vertical field of view, by default, over an image of no size, or of a height or width alone, takes the film's 2:1 shape
         for (const CHAR_T* Name : { TEXT("Bare"), TEXT("Tall"), TEXT("Broad") })
         {
             const int32 Node = FindFBXNode(Scene, Name);
-            TEST_EXPECT(Node >= 0 && Math::Abs(Scene.Cameras[Scene.Nodes[Node].Camera].VerticalFov - 50.0f * 3.14159265f / 180.0f) < 1.0e-5f &&
-                        Math::Abs(Scene.Cameras[Scene.Nodes[Node].Camera].AspectRatio - 2.0f) < 1.0e-5f);
+            TEST_EXPECT(Node >= 0 && Math::Abs(GetNodeCamera(Scene, Node).VerticalFov - 50.0f * 3.14159265f / 180.0f) < 1.0e-5f &&
+                        Math::Abs(GetNodeCamera(Scene, Node).AspectRatio - 2.0f) < 1.0e-5f);
         }
     }
 

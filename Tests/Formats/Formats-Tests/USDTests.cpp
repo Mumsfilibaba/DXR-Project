@@ -12,6 +12,7 @@
 #include <FormatUSD/USDVariableExpression.h>
 
 #include "TestCommon/TestMacros.h"
+#include "TestCommon/TestMath.h"
 
 #include <cmath>
 #include <cstring>
@@ -763,7 +764,7 @@ static bool MatchesAnimatedValue(const FJsonValue& Expected, bool bHasValue, con
     for (int32 Index = 0; Index < Count; ++Index)
     {
         const double Component = USD::GetComponent(Value, Index);
-        if (std::abs(Component - Numbers[Index]) > 1e-5 * Math::Max(1.0, std::abs(Numbers[Index])))
+        if (!TestMath::IsNearRelative(Component, Numbers[Index], 1e-5))
         {
             return false;
         }
@@ -1010,7 +1011,7 @@ bool USD_Test()
         }
     }
 
-    TEST_SECTION(TEXT("Crate files OpenUSD wrote at every version from 0.0.1 to 0.14.0, read as OpenUSD and the text reader read their sources"));
+    TEST_SECTION(TEXT("Crate files OpenUSD wrote at versions from 0.0.1 to 0.14.0, read as OpenUSD and the text reader read their sources"));
     {
         TEST_EXPECT(MatchesDump(TEXT("basic.usda")));
         static const CHAR_T* const Versions[] = { TEXT("0_0_1"), TEXT("0_1_0"), TEXT("0_2_0"), TEXT("0_4_0"), TEXT("0_5_0"), TEXT("0_6_0"), TEXT("0_7_0"), TEXT("0_8_0") };
@@ -1033,7 +1034,7 @@ bool USD_Test()
     {
         TArray<uint8> Bytes;
         TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(GetFixturePath(TEXT("basic_0_8_0.usdc")));
-        TEST_EXPECT(FileHandle && File::ReadFile(FileHandle.Get(), Bytes) && USD::IsUSDC(Bytes.Data(), static_cast<uint64>(Bytes.Size())));
+        TEST_CHECK(FileHandle && File::ReadFile(FileHandle.Get(), Bytes) && USD::IsUSDC(Bytes.Data(), static_cast<uint64>(Bytes.Size())));
 
         FUSDLayer Layer;
         FString   Error;

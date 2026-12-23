@@ -15,11 +15,6 @@ import sys
 import bpy
 from mathutils import Vector
 
-# Files the importer refuses until a later step, with why
-REFUSED = {}
-# Files the importer reads but the model factory refuses until a later step, with why
-FACTORY_REFUSED = {}
-
 KHRONOS = ['AlphaBlendModeTest.glb', 'BoxVertexColors.glb', 'EmissiveStrengthTest.glb', 'MetalRoughSpheresNoTextures.glb', 'MultiUVTest.glb',
            'OrientationTest.glb', 'TextureCoordinateTest.glb', 'UnlitTest.glb', 'VertexColorTest.glb', 'Cameras/Cameras.gltf',
            'MeshPrimitiveModes/MeshPrimitiveModes.gltf', 'SimpleSkin/SimpleSkin.gltf', 'SimpleSparseAccessor/SimpleSparseAccessor.gltf',
@@ -135,7 +130,6 @@ def read(folder, name):
         materials.append(entry)
     return {'file': name.replace(os.sep, '/'), 'mesh_objects': meshes, 'triangles': triangles, 'skinned': skinned,
             'bounds': [low, high] if triangles else None, 'materials': materials,
-            'images': len([i for i in bpy.data.images if i.users and i.type == 'IMAGE']),
             'cameras': len([o for o in bpy.context.scene.objects if o.type == 'CAMERA']),
             'lights': len([o for o in bpy.context.scene.objects if o.type == 'LIGHT'])}
 
@@ -145,11 +139,6 @@ if __name__ == '__main__':
     build_scene(folder)
     files = ['blender_scene.obj', 'Blender/blender_scene.gltf', 'blender_scene.glb'] + ['Khronos/' + name for name in KHRONOS]
     models = [read(folder, name) for name in files]
-    for model in models:
-        if model['file'] in REFUSED:
-            model['refused'], model['until'] = REFUSED[model['file']]
-        if model['file'] in FACTORY_REFUSED:
-            model['factory_refused'], model['until'] = FACTORY_REFUSED[model['file']]
     with open(os.path.join(folder, 'models.json'), 'w') as file:
         json.dump({'models': models}, file, indent=1)
     print('WROTE', len(models))

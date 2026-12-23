@@ -4,6 +4,7 @@
 #include <Core/Filesystem/File.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 class FLoaderTestTexture : public FAsset
@@ -35,13 +36,6 @@ static constexpr FGuid CubeMesh(0x22222222u, 0x2u, 0x2u, 0x2u);
 static constexpr FGuid BrokenTexture(0x33333333u, 0x3u, 0x3u, 0x3u);
 static constexpr FGuid MissingAsset(0x99999999u, 0x9u, 0x9u, 0x9u);
 
-static bool WriteText(const FString& Filename, const FString& Text)
-{
-    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && File::WriteTextFile(FileHandle.Get(), Text);
-}
-
 bool AssetLoader_Test()
 {
     TEST_BEGIN();
@@ -54,7 +48,7 @@ bool AssetLoader_Test()
     TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Root + TEXT("/Project Content")));
 
     const FString RegistryFile = Root + TEXT("/Registry.json");
-    TEST_EXPECT(WriteText(RegistryFile, FString::Printf(TEXT("{ \"Version\": 1, \"Assets\": [ ")
+    TEST_EXPECT(TestFile::WriteText(RegistryFile, FString::Printf(TEXT("{ \"Version\": 1, \"Assets\": [ ")
         TEXT("{ \"Guid\": \"%s\", \"Type\": \"Texture\", \"Path\": \"/Project/Textures/Brick.dxrasset\" }, ")
         TEXT("{ \"Guid\": \"%s\", \"Type\": \"Texture\", \"Path\": \"/Project/Textures/Broken.dxrasset\" }, ")
         TEXT("{ \"Guid\": \"%s\", \"Type\": \"Mesh\", \"Path\": \"/Engine/Meshes/Cube.dxrasset\" } ] }"),

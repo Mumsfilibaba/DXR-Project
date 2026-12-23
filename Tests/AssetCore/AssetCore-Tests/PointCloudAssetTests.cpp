@@ -13,6 +13,7 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 #include <cmath>
@@ -30,12 +31,6 @@ static bool ReadPointBytes(const FString& Filename, TArray<uint8>& OutBytes)
 {
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
     return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
-}
-
-static bool WritePointBytes(const FString& Filename, const TArray<uint8>& Bytes)
-{
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
 }
 
 static bool WritePointAsset(const FString& Payload, const FString& Asset, EAssetType Type, FString& OutError)
@@ -135,6 +130,25 @@ static bool MatchesCloud(FPointCloudReader& Reader, int32 Cloud, FString& OutDif
         return false;
     }
 
+    for (int32 Axis = 0; Axis < 3; ++Axis)
+    {
+        double Least    = 1.0e300;
+        double Greatest = -1.0e300;
+        for (int32 Point : Wanted)
+        {
+            const FJsonValue* World = Points[Point].Find(TEXT("world"));
+            const double      Value = World && World->Num() == 3 ? (*World)[Axis].GetDoubleOr(1.0e300) : 1.0e300;
+            Least    = Math::Min(Least, Value);
+            Greatest = Math::Max(Greatest, Value);
+        }
+
+        if (!CloseTo(Desc.BoundsMin[Axis], Least) || !CloseTo(Desc.BoundsMax[Axis], Greatest))
+        {
+            OutDifference = FString::Printf(TEXT("cloud '%s''s bounds on axis %d are %f to %f where its points' are %f to %f"), *Desc.Name, Axis, Desc.BoundsMin[Axis], Desc.BoundsMax[Axis], Least, Greatest);
+            return false;
+        }
+    }
+
     for (int32 Attribute = 0; Attribute < Desc.Attributes.Size(); ++Attribute)
     {
         const FPointAttributeDesc& Attr = Desc.Attributes[Attribute];
@@ -170,7 +184,7 @@ static bool MatchesCloud(FPointCloudReader& Reader, int32 Cloud, FString& OutDif
             else if (Attr.Type == EPointAttributeType::String)
             {
                 const int32 Index = static_cast<int32>(Value[0]);
-                bSame = Index >= 0 && Index < Attr.Strings.Size() && Attr.Strings[Index] == Want.Find(*Attr.Name)->GetStringOr(TEXT("?"));
+                bSame = Index >= 0 && Index < Attr.Strings.Size() && Want.Find(*Attr.Name) && Attr.Strings[Index] == Want.Find(*Attr.Name)->GetStringOr(TEXT("?"));
             }
             else
             {
@@ -243,7 +257,7 @@ bool PointCloudAsset_Test()
 
         const FJsonValue  Details = Writer.GetDetails();
         const FJsonValue* Clouds  = Details.Find(TEXT("Clouds"));
-        TEST_EXPECT(Clouds && Clouds->Num() == 2 && (*Clouds)[0].Find(TEXT("Points"))->GetInt64Or(0) == 3 && (*Clouds)[0].Find(TEXT("Attributes"))->Num() == 4);
+        TEST_CHECK(Clouds && Clouds->Num() == 2 && (*Clouds)[0].Find(TEXT("Points"))->GetInt64Or(0) == 3 && (*Clouds)[0].Find(TEXT("Attributes"))->Num() == 4);
         TEST_EXPECT((*Clouds)[0].Find(TEXT("Attributes"))->operator[](1).Find(TEXT("Strings"))->GetInt64Or(0) == 3 && (*Clouds)[0].Find(TEXT("Attributes"))->operator[](3).Find(TEXT("Group"))->GetBoolOr(false));
 
         FPointCloudReader Reader;
@@ -252,7 +266,7 @@ bool PointCloudAsset_Test()
         if (Reader.GetClouds().Size() == 2)
         {
             const FPointCloudDesc& First = Reader.GetClouds()[0];
-            TEST_EXPECT(First.Name == TEXT("spray") && First.NumPoints == 3 && First.BoundsMin[0] == -1.0f && First.BoundsMax[2] == 4.5f && First.Attributes.Size() == 4);
+            TEST_CHECK(First.Name == TEXT("spray") && First.NumPoints == 3 && First.BoundsMin[0] == -1.0f && First.BoundsMax[2] == 4.5f && First.Attributes.Size() == 4);
             TEST_EXPECT(First.Attributes[0].Components == 3 && First.Attributes[0].SourceType == TEXT("vec3s fxpt16") && First.Attributes[1].Strings.Size() == 3 && First.Attributes[1].Strings[2] == TEXT("fire"));
             TEST_EXPECT(First.Attributes[2].Type == EPointAttributeType::Double && First.Attributes[2].Stride == 2 && First.Attributes[3].bGroup && !First.Attributes[2].bGroup);
             TEST_EXPECT(Reader.ReadAttribute(0, 0, Read, Error) && Read == Positions && Reader.ReadAttribute(0, 1, Read, Error) && Read == Names);
@@ -262,25 +276,25 @@ bool PointCloudAsset_Test()
 
         // The positions after the 32-byte header, the names after their 36 bytes on the next multiple of 32
         TArray<uint8> Bytes;
-        TEST_EXPECT(ReadPointBytes(Payload, Bytes) && Bytes.Size() > 128 && Bytes[32 + 3] == 0x3F && Bytes[96] == 1 && Bytes[100] == 0 && Bytes[104] == 2);
+        TEST_CHECK(ReadPointBytes(Payload, Bytes) && Bytes.Size() > 128 && Bytes[32 + 3] == 0x3F && Bytes[96] == 1 && Bytes[100] == 0 && Bytes[104] == 2);
 
         // A changed value fails its CRC as it's read; a changed table byte fails the table's as the asset opens; another magic or type is refused
         TArray<uint8> Damaged = Bytes;
         Damaged[96] ^= 0xFF;
         FPointCloudReader DamagedReader;
-        TEST_EXPECT(WritePointBytes(Root + TEXT("/value.dxpc"), Damaged) && WritePointAsset(Root + TEXT("/value.dxpc"), Root + TEXT("/value.dxrasset"), EAssetType::PointCloud, Error));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/value.dxpc"), Damaged) && WritePointAsset(Root + TEXT("/value.dxpc"), Root + TEXT("/value.dxrasset"), EAssetType::PointCloud, Error));
         TEST_EXPECT(DamagedReader.OpenAsset(Root + TEXT("/value.dxrasset"), Error) && !DamagedReader.ReadAttribute(0, 1, Read, Error) && Error.Contains(TEXT("CRC")));
 
         Damaged = Bytes;
         Damaged[Damaged.Size() - 3] ^= 0xFF;
         FPointCloudReader TableReader;
-        TEST_EXPECT(WritePointBytes(Root + TEXT("/table.dxpc"), Damaged) && WritePointAsset(Root + TEXT("/table.dxpc"), Root + TEXT("/table.dxrasset"), EAssetType::PointCloud, Error));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/table.dxpc"), Damaged) && WritePointAsset(Root + TEXT("/table.dxpc"), Root + TEXT("/table.dxrasset"), EAssetType::PointCloud, Error));
         TEST_EXPECT(!TableReader.OpenAsset(Root + TEXT("/table.dxrasset"), Error) && Error.Contains(TEXT("CRC")));
 
         Damaged = Bytes;
         Damaged[0] = 'X';
         FPointCloudReader MagicReader;
-        TEST_EXPECT(WritePointBytes(Root + TEXT("/magic.dxpc"), Damaged) && WritePointAsset(Root + TEXT("/magic.dxpc"), Root + TEXT("/magic.dxrasset"), EAssetType::PointCloud, Error));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/magic.dxpc"), Damaged) && WritePointAsset(Root + TEXT("/magic.dxpc"), Root + TEXT("/magic.dxrasset"), EAssetType::PointCloud, Error));
         TEST_EXPECT(!MagicReader.OpenAsset(Root + TEXT("/magic.dxrasset"), Error) && Error.Contains(TEXT("DXPC")));
 
         // A point count no buffer holds: the bytes its values take don't wrap round to the few there are, written or read
@@ -300,14 +314,14 @@ bool PointCloudAsset_Test()
         TEST_EXPECT(ReadPointBytes(Root + TEXT("/none.dxpc"), Damaged) && WritePointAsset(Root + TEXT("/none.dxpc"), Root + TEXT("/none.dxrasset"), EAssetType::PointCloud, Error) && NoneReader.OpenAsset(Root + TEXT("/none.dxrasset"), Error));
 
         // The table right after the header, the point count first in it, under the CRC of the header without one and the table
-        TEST_EXPECT(Damaged.Size() > 72 && Damaged[16] == 32);
+        TEST_CHECK(Damaged.Size() > 72 && Damaged[16] == 32);
         const auto Refuses = [&](TArray<uint8> Bytes, const CHAR_T* Reason)
         {
             Memory::Memzero(Bytes.Data() + 12, 4);
             const uint32 CRC = CRC32::Generate(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
             Memory::Memcpy(Bytes.Data() + 12, &CRC, sizeof(CRC));
             FPointCloudReader Reader;
-            return WritePointBytes(Root + TEXT("/none.dxpc"), Bytes) && WritePointAsset(Root + TEXT("/none.dxpc"), Root + TEXT("/points.dxrasset"), EAssetType::PointCloud, Error) &&
+            return TestFile::WriteBytes(Root + TEXT("/none.dxpc"), Bytes) && WritePointAsset(Root + TEXT("/none.dxpc"), Root + TEXT("/points.dxrasset"), EAssetType::PointCloud, Error) &&
                    !Reader.OpenAsset(Root + TEXT("/points.dxrasset"), Error) && Error.Contains(Reason);
         };
 
@@ -400,11 +414,11 @@ bool PointCloudAsset_Test()
             TEST_EXPECT(Points.Attributes.Size() == 9 && Points.Attributes[5].Type == EPointAttributeType::String && Points.Attributes[5].Strings.Size() == 3 && Points.Attributes[7].bGroup && Points.Attributes[8].Name == TEXT("odd"));
             TEST_EXPECT(Mixed.NumPoints == 5 && Mixed.Attributes.Size() == 3 && Mixed.Attributes[2].Name == TEXT("temperature") && Mixed.Attributes[2].Type == EPointAttributeType::Double);
             TEST_EXPECT(Paged.NumPoints == 72 && Paged.Attributes.Size() == 18 && Paged.Attributes[4].Type == EPointAttributeType::Int64 && Paged.Attributes[1].SourceType == TEXT("vec3s ufxpt8"));
-            TEST_EXPECT(Points.BoundsMin[0] < Points.BoundsMax[0] && Points.BoundsMin[0] >= 0.0f && Points.BoundsMax[0] <= 8.0f);
         }
 
         FAssetMetadata Metadata;
-        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Points/points.dxrasset"), Metadata, Error) && Metadata.Details.Find(TEXT("Clouds"))->Num() == 3);
+        TEST_CHECK(AssetMetadata::ReadFromFile(Content + TEXT("/Points/points.dxrasset"), Metadata, Error) && Metadata.Details.Find(TEXT("Clouds")) && Metadata.Details.Find(TEXT("FileVersion")));
+        TEST_EXPECT(Metadata.Details.Find(TEXT("Clouds"))->Num() == 3);
         TEST_EXPECT(Metadata.Details.Find(TEXT("FileVersion"))->GetInt64Or(0) == 225);
     }
 
@@ -449,8 +463,8 @@ bool PointCloudAsset_Test()
         const FString Sources = Root + TEXT("/Sources");
         TArray<uint8> Bytes;
         TEST_EXPECT(ReadPointBytes(GetPointFixturePath(TEXT("points.vdb")), Bytes) && File::CreateDirectoryTree(Sources));
-        TEST_EXPECT(WritePointBytes(Sources + TEXT("/spray.0001.vdb"), Bytes) && WritePointBytes(Sources + TEXT("/spray.0002.vdb"), Bytes) && WritePointBytes(Sources + TEXT("/both_2.vdb"), Bytes));
-        TEST_EXPECT(ReadPointBytes(GetPointFixturePath(TEXT("points_openvdb.vdb")), Bytes) && WritePointBytes(Sources + TEXT("/both_1.vdb"), Bytes));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/spray.0001.vdb"), Bytes) && TestFile::WriteBytes(Sources + TEXT("/spray.0002.vdb"), Bytes) && TestFile::WriteBytes(Sources + TEXT("/both_2.vdb"), Bytes));
+        TEST_EXPECT(ReadPointBytes(GetPointFixturePath(TEXT("points_openvdb.vdb")), Bytes) && TestFile::WriteBytes(Sources + TEXT("/both_1.vdb"), Bytes));
 
         const FString Content = Root + TEXT("/Sequences/Content");
         TEST_EXPECT(File::CreateDirectoryTree(Content));
@@ -501,7 +515,7 @@ bool PointCloudAsset_Test()
         }
 
         const FString Content = Root + TEXT("/Damaged/Content");
-        TEST_EXPECT(File::CreateDirectoryTree(Content) && WritePointBytes(Root + TEXT("/codec.vdb"), Bytes));
+        TEST_EXPECT(File::CreateDirectoryTree(Content) && TestFile::WriteBytes(Root + TEXT("/codec.vdb"), Bytes));
         FContentMounts Mounts;
         TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
         FAssetImporter AssetImporter(Mounts);
@@ -629,7 +643,7 @@ bool PointCloudAsset_Test()
             Bytes.Insert(Only + 12, More);
         }
 
-        TEST_EXPECT(WritePointBytes(Root + TEXT("/many.vdb"), Bytes));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/many.vdb"), Bytes));
         const FAssetImportResult Many = AssetImporter.ImportFile(Root + TEXT("/many.vdb"), TEXT("/Project/Many"));
         TEST_EXPECT(Many.Error == EAssetImportError::None && Many.Warnings.Size() == 1 && Many.Warnings[0].Contains(TEXT("'many' has more attributes and groups than the 65536 a cloud holds")));
         TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Many/many.dxrasset"), Error) && Reader.GetClouds().Size() == 1 && Reader.GetClouds()[0].Attributes.Size() == PointCloudAssets::MaxAttributes);

@@ -8,20 +8,38 @@ bool TextureAssetLoader_Test()
 {
     TEST_BEGIN();
 
-    TEST_SECTION(TEXT("A colour texture asset loads in its format's sRGB form, which the hardware decodes, as the renderer plan's 0.7 counts on when it drops the shaders' own decode (B1)"));
+    TEST_SECTION(TEXT("Every format of a texture asset loads as the RHI's of the same name, a colour one marked sRGB in its sRGB form, which the hardware decodes (B1)"));
     {
-        FTextureAssetData Texture;
-        Texture.bSRGB = true;
-        for (const ETextureFormat Format : { ETextureFormat::R8G8B8A8_UNorm, ETextureFormat::BC1_UNorm, ETextureFormat::BC2_UNorm, ETextureFormat::BC3_UNorm, ETextureFormat::BC7_UNorm })
+        struct FLoadFormat
         {
-            Texture.Format = Format;
-            TEST_EXPECT(TextureAssetLoader::GetLoadFormat(Texture) == TextureAssetLoader::GetRHIFormat(Format, true));
-            TEST_EXPECT(TextureAssetLoader::GetLoadFormat(Texture) != TextureAssetLoader::GetRHIFormat(Format, false));
-        }
+            ETextureFormat Format;
+            EFormat        Linear;
+            EFormat        SRGB;
+        };
 
-        Texture.bSRGB  = false;
-        Texture.Format = ETextureFormat::BC5_UNorm;
-        TEST_EXPECT(TextureAssetLoader::GetLoadFormat(Texture) == TextureAssetLoader::GetRHIFormat(ETextureFormat::BC5_UNorm, false));
+        static constexpr FLoadFormat Formats[] =
+        {
+            { ETextureFormat::R8_UNorm,           EFormat::R8_Unorm,           EFormat::R8_Unorm },
+            { ETextureFormat::R8G8B8A8_UNorm,     EFormat::R8G8B8A8_Unorm,     EFormat::R8G8B8A8_Unorm_SRGB },
+            { ETextureFormat::R16G16B16A16_Float, EFormat::R16G16B16A16_Float, EFormat::R16G16B16A16_Float },
+            { ETextureFormat::BC4_UNorm,          EFormat::BC4_UNorm,          EFormat::BC4_UNorm },
+            { ETextureFormat::BC5_UNorm,          EFormat::BC5_UNorm,          EFormat::BC5_UNorm },
+            { ETextureFormat::BC6H_UF16,          EFormat::BC6H_UF16,          EFormat::BC6H_UF16 },
+            { ETextureFormat::BC7_UNorm,          EFormat::BC7_UNorm,          EFormat::BC7_UNorm_SRGB },
+            { ETextureFormat::BC1_UNorm,          EFormat::BC1_UNorm,          EFormat::BC1_UNorm_SRGB },
+            { ETextureFormat::BC2_UNorm,          EFormat::BC2_UNorm,          EFormat::BC2_UNorm_SRGB },
+            { ETextureFormat::BC3_UNorm,          EFormat::BC3_UNorm,          EFormat::BC3_UNorm_SRGB },
+        };
+
+        for (const FLoadFormat& Format : Formats)
+        {
+            FTextureAssetData Texture;
+            Texture.Format = Format.Format;
+            Texture.bSRGB  = false;
+            TEST_EXPECT(TextureAssetLoader::GetLoadFormat(Texture) == Format.Linear);
+            Texture.bSRGB = true;
+            TEST_EXPECT(TextureAssetLoader::GetLoadFormat(Texture) == Format.SRGB);
+        }
     }
 
     TEST_SECTION(TEXT("A texture loads from its first mip no wider or taller than the RHI's limit, and with none such doesn't load (B7)"));

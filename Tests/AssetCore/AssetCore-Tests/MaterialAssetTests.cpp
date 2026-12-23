@@ -78,7 +78,15 @@ static FMaterialAssetData MakeFullMaterial()
     Material.AttenuationColor     = FFloatColor(0.5f, 0.25f, 1.0f, 1.0f);
     Material.Filter               = EMaterialTextureFilter::Nearest;
     Material.EmissiveTexture      = FAssetRef(MakeGuid(TEXT("44444444000000010000000100000001")), TEXT("/Project/Textures/Glow.dxrasset"));
+    Material.TranslucencyTexture  = FAssetRef(MakeGuid(TEXT("55555555000000010000000100000001")), TEXT("/Project/Textures/Leaf.dxrasset"));
+    Material.WrapU                = EMaterialTextureWrap::Clamp;
+    Material.WrapV                = EMaterialTextureWrap::Mirror;
     Material.bMultiplyVertexColor = true;
+
+    FMaterialUDIMTile& Tile = Material.UDIMTiles.Emplace();
+    Tile.Slot    = TEXT("BaseColor");
+    Tile.Tile    = 1012;
+    Tile.Texture = FAssetRef(MakeGuid(TEXT("66666666000000010000000100000001")), TEXT("/Project/Textures/Brick_1012.dxrasset"));
     return Material;
 }
 
@@ -121,7 +129,8 @@ bool MaterialAsset_Test()
         TEST_EXPECT(Read.EmissiveColor == Material.EmissiveColor && Read.EmissiveIntensity == 4.0f && Read.bMultiplyVertexColor);
         TEST_EXPECT(Read.NormalScale == 0.5f && Read.OcclusionStrength == 0.25f && Read.Thickness == 0.75f && Read.AttenuationDistance == 2.0f);
         TEST_EXPECT(Read.AttenuationColor == Material.AttenuationColor && Read.Filter == EMaterialTextureFilter::Nearest);
-        TEST_EXPECT(Read.EmissiveTexture == Material.EmissiveTexture);
+        TEST_EXPECT(Read.EmissiveTexture == Material.EmissiveTexture && Read.TranslucencyTexture == Material.TranslucencyTexture);
+        TEST_EXPECT(Read.WrapU == EMaterialTextureWrap::Clamp && Read.WrapV == EMaterialTextureWrap::Mirror && Read.UDIMTiles == Material.UDIMTiles);
 
         TEST_EXPECT(Text.Contains(TEXT("\"EnableNormalMapping\"")) && Text.Contains(TEXT("\"DoubleSided\"")));
         TEST_EXPECT(Text.Contains(TEXT("\"Slot\": \"MaskB\"")) && Text.Contains(TEXT("\"Channel\": \"G\"")) && Text.Contains(TEXT("\"Invert\": true")));
@@ -153,10 +162,12 @@ bool MaterialAsset_Test()
 
         TArray<FGuid> Dependencies;
         TEST_EXPECT(AssetMetadata::ReadDependencies(Filename, Dependencies, Error));
-        TEST_EXPECT(Dependencies.Size() == 3);
-        TEST_EXPECT(Dependencies.Size() == 3 && Dependencies[0] == Material.Textures[EMaterialTextureSlot::BaseColor].GetGuid());
-        TEST_EXPECT(Dependencies.Size() == 3 && Dependencies[1] == Material.Textures[EMaterialTextureSlot::Normal].GetGuid());
-        TEST_EXPECT(Dependencies.Size() == 3 && Dependencies[2] == Material.EmissiveTexture.GetGuid());
+        TEST_CHECK(Dependencies.Size() == 5);
+        TEST_EXPECT(Dependencies[0] == Material.Textures[EMaterialTextureSlot::BaseColor].GetGuid());
+        TEST_EXPECT(Dependencies[1] == Material.Textures[EMaterialTextureSlot::Normal].GetGuid());
+        TEST_EXPECT(Dependencies[2] == Material.EmissiveTexture.GetGuid());
+        TEST_EXPECT(Dependencies[3] == Material.TranslucencyTexture.GetGuid());
+        TEST_EXPECT(Dependencies[4] == Material.UDIMTiles[0].Texture.GetGuid());
 
         FContentMounts Mounts;
         TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Root + TEXT("/Content")));

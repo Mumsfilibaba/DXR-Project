@@ -15,17 +15,12 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 static FString GetHeightFixture(const FString& Name)
 {
     return Paths::GetEngineDir() + TEXT("/Tests/AssetCore/AssetCore-Tests/Fixtures/Height/") + Name;
-}
-
-static bool WriteText(const FString& Filename, const FString& Text)
-{
-    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Filename);
-    return Handle && File::WriteTextFile(Handle.Get(), Text);
 }
 
 // The file the material's height map reads, or empty for none
@@ -65,8 +60,8 @@ bool Height_Test()
 
     TEST_SECTION(TEXT("OBJ's disp, FBX's DisplacementColor and a MaterialX displacement shader's texture are the height map; OBJ's bump and FBX's Bump of a normal map stay normal maps, and FBX's of heights is one"));
     {
-        TEST_EXPECT(WriteText(Root + TEXT("/height.obj"), FString(TEXT("mtllib height.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nusemtl Stone\nf 1/1 2/2 3/3\n"))));
-        TEST_EXPECT(WriteText(Root + TEXT("/height.mtl"), FString(TEXT("newmtl Stone\ndisp bumps.png\nbump normal.png\n"))));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/height.obj"), FString(TEXT("mtllib height.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nusemtl Stone\nf 1/1 2/2 3/3\n"))));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/height.mtl"), FString(TEXT("newmtl Stone\ndisp bumps.png\nbump normal.png\n"))));
         FOBJImporter OBJ;
         FImportScene OBJScene;
         FString      Error;
@@ -74,7 +69,7 @@ bool Height_Test()
         TEST_EXPECT(GetHeightMap(OBJScene, TEXT("Stone")).EndsWith(TEXT("bumps.png")));
         TEST_EXPECT(!OBJScene.Materials.IsEmpty() && OBJScene.Materials[0].Textures[EMaterialTexture::Normal] >= 0);
 
-        TEST_EXPECT(WriteText(Root + TEXT("/height.fbx"), FString(TEXT("; FBX 7.4.0 project file\nObjects:  {\n\tGeometry: 10, \"Geometry::Quad\", \"Mesh\" {\n")
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/height.fbx"), FString(TEXT("; FBX 7.4.0 project file\nObjects:  {\n\tGeometry: 10, \"Geometry::Quad\", \"Mesh\" {\n")
             TEXT("\t\tVertices: *9 {\n\t\t\ta: 0,0,0,1,0,0,0,1,0\n\t\t}\n\t\tPolygonVertexIndex: *3 {\n\t\t\ta: 0,1,-3\n\t\t}\n\t}\n")
             TEXT("\tModel: 20, \"Model::Quad\", \"Mesh\" {\n\t}\n\tMaterial: 30, \"Material::Stone\", \"\" {\n\t\tProperties70:  {\n\t\t\tP: \"BumpFactor\", \"double\", \"Number\", \"\",0.5\n\t\t}\n\t}\n")
             TEXT("\tMaterial: 31, \"Material::Gravel\", \"\" {\n\t}\n")
@@ -90,7 +85,7 @@ bool Height_Test()
         TEST_EXPECT(FBXScene.Materials[0].Textures[EMaterialTexture::Normal] >= 0 && FBXScene.Materials[0].NormalScale == 0.5f);
         TEST_EXPECT(GetHeightMap(FBXScene, TEXT("Gravel")).EndsWith(TEXT("bumps.png")) && FBXScene.Materials[1].Textures[EMaterialTexture::Normal] < 0 && FBXScene.Materials[1].NormalScale == 1.0f);
 
-        TEST_EXPECT(WriteText(Root + TEXT("/height.mtlx"), FString(TEXT(R"(<?xml version="1.0"?>
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/height.mtlx"), FString(TEXT(R"(<?xml version="1.0"?>
 <materialx version="1.39">
   <image name="bumps" type="float">
     <input name="file" type="filename" value="bumps.png"/>
@@ -121,7 +116,7 @@ bool Height_Test()
         FAssetImporter Importer(Mounts);
         Importer.RegisterFactory(TextureFactory);
         Importer.RegisterFactory(MakeSharedPtr<FModelAssetFactory>(TextureFactory));
-        TEST_EXPECT(WriteText(Root + TEXT("/height.mtl"), FString(TEXT("newmtl Stone\ndisp bumps.png\n"))));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/height.mtl"), FString(TEXT("newmtl Stone\ndisp bumps.png\n"))));
         const FAssetImportResult Result = Importer.ImportFile(Root + TEXT("/height.obj"), TEXT("/Project/Height"));
         TEST_EXPECT(Result.Error == EAssetImportError::None);
 

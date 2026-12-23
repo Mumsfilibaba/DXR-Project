@@ -4,6 +4,7 @@
 #include <Core/Math/Float.h>
 #include <Core/Memory/Memory.h>
 #include <Core/Templates/NumericLimits.h>
+#include <Core/Templates/Utility/BitCast.h>
 
 static float DecodeHalf(uint16 Bits)
 {
@@ -25,7 +26,7 @@ bool TestFloat16()
 
     TEST_SECTION(TEXT("FFloat16::GetFloat (zero and infinity)"));
     TEST_EXPECT(DecodeHalf(0x0000) == 0.0f);
-    TEST_EXPECT(DecodeHalf(0x8000) == 0.0f);
+    TEST_EXPECT(DecodeHalf(0x8000) == 0.0f && BitCast<uint32>(DecodeHalf(0x0000)) == 0 && BitCast<uint32>(DecodeHalf(0x8000)) == 0x80000000u);
     TEST_EXPECT(DecodeHalf(0x7C00) == TNumericLimits<float>::Infinity());
 
     TEST_SECTION(TEXT("FFloat16::GetFloat (subnormals count steps of 2^-24)"));

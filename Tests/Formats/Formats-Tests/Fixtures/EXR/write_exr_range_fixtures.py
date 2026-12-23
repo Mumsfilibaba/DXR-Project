@@ -1,5 +1,5 @@
-# Writes range_half_none.exr and range_float_none.exr, 48 x 40 RGBA pictures whose colours go from the lowest value of their type to the
-# highest in even steps of its exponent, uncompressed. A lossy codec that transforms samples clamps at both ends, which no other fixture
+# Writes range_half_none.exr and range_float_none.exr, 48 x 40 RGBA pictures whose colours go from half's smallest normal value, or 2^-100
+# for float, to the highest value of their type in even steps of its exponent, uncompressed. A lossy codec that transforms samples clamps at both ends, which no other fixture
 # reaches: write_exr_recompressed_fixtures.py makes the compressed copies. Run with Python 3.11 or later and the OpenEXR package
 # (pip install OpenEXR==3.5.5):
 # python write_exr_range_fixtures.py <fixture folder>

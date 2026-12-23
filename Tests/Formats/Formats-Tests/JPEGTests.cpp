@@ -164,6 +164,7 @@ bool JPEG_Test()
             { TEXT("arithmetic_sequential.jpg"),    EJPEGProcess::ExtendedArithmetic,    8,  EJPEGColorSpace::YCbCr },
             { TEXT("arithmetic_progressive.jpg"),   EJPEGProcess::ProgressiveArithmetic, 8,  EJPEGColorSpace::YCbCr },
             { TEXT("lossless16_grey_p5.jpg"),       EJPEGProcess::LosslessHuffman,       16, EJPEGColorSpace::Grey },
+            { TEXT("lossless16_grey_halves.jpg"),   EJPEGProcess::LosslessHuffman,       16, EJPEGColorSpace::Grey },
             { TEXT("lossless8_rgb_predictors.jpg"), EJPEGProcess::LosslessHuffman,       8,  EJPEGColorSpace::RGB },
             { TEXT("adobe_rgb.jpg"),                EJPEGProcess::Baseline,              8,  EJPEGColorSpace::RGB },
             { TEXT("adobe_cmyk.jpg"),               EJPEGProcess::Baseline,              8,  EJPEGColorSpace::CMYK },

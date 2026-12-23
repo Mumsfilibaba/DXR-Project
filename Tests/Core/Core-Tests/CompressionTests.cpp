@@ -144,13 +144,30 @@ static bool DecodesTo(const FStreamFixture& Fixture, uint64 Room)
     return true;
 }
 
-// Whether a damaged stream is refused, or gives less than it held, or, where bMayDiffer, something else
+// Whether a stream of several members or frames holds just the first ones, as it does when it's cut between two of them, the only cuts there's
+// no telling
+static bool EndsBetweenParts(const FStreamFixture& Fixture, uint64 Written)
+{
+    if (Fixture.Name == TEXT("gzip members, padded"))
+    {
+        return Written == 500 || Written == 1200;
+    }
+
+    if (Fixture.Name == TEXT("frames between skippable ones"))
+    {
+        return Written == 0 || Written == 400 || Written == 900;
+    }
+
+    return Fixture.Name == TEXT("two frames") && Written == 3000;
+}
+
+// Whether a damaged stream is refused, or gives what it held or its first members or frames, or, where bMayDiffer, something else
 static bool SurvivesDamage(const FStreamFixture& Fixture, const TArray<uint8>& Damaged, int32 Size, bool bMayDiffer)
 {
     TArray64<uint8> Bytes;
     uint64          Written = 0;
     FString         Error;
-    return !DecodeStream(Fixture.Kind, Damaged.Data(), static_cast<uint64>(Size), Fixture.Size, Bytes, Written, Error) || bMayDiffer || Written < Fixture.Size ||
+    return !DecodeStream(Fixture.Kind, Damaged.Data(), static_cast<uint64>(Size), Fixture.Size, Bytes, Written, Error) || bMayDiffer || EndsBetweenParts(Fixture, Written) ||
         CRC32::Generate(Bytes.Data(), Written) == Fixture.CRC;
 }
 
@@ -342,7 +359,7 @@ bool Compression_Test()
         }
     }
 
-    TEST_SECTION(TEXT("Streams cut short anywhere, given a byte less room than they need, or with a bit flipped are refused, or give less or what they held, and nothing is written past the room"));
+    TEST_SECTION(TEXT("Streams cut short anywhere, given a byte less room than they need, or with a bit flipped are refused, but for a cut between two members or frames and a bit nothing checks, and nothing is written past the room"));
     {
         for (const TArray<FStreamFixture>* Fixtures : { &DeflateFixtures, &ZstdFixtures })
         {
@@ -359,13 +376,18 @@ bool Compression_Test()
                 FString         Error;
                 TEST_EXPECT(!DecodeStream(Fixture.Kind, Fixture.Stream.Data(), static_cast<uint64>(Fixture.Stream.Size()), Fixture.Size - 1, Bytes, Written, Error));
 
-                // What's after the last frame or member is padding in two of them, whose end can go
-                const bool  bPadded = Fixture.Name.Contains(TEXT("padded")) || Fixture.Name.Contains(TEXT("skippable"));
-                const int32 Step    = Math::Max(Fixture.Stream.Size() / 200, 1);
-                bool        bCuts   = true;
-                for (int32 Size = 0; Size < Fixture.Stream.Size(); Size += Step)
+                // From the last byte back, so that a cut trailer is always among them, to nothing at all, which Zstandard takes as no frames
+                TArray64<uint8> Whole;
+                TEST_EXPECT(DecodeStream(Fixture.Kind, Fixture.Stream.Data(), static_cast<uint64>(Fixture.Stream.Size()), Fixture.Size, Whole, Written, Error));
+                const int32 Step     = Math::Max(Fixture.Stream.Size() / 200, 1);
+                const int32 Shortest = Fixture.Kind == EStreamKind::Zstd ? 1 : 0;
+                bool        bCuts    = true;
+                for (int32 Size = Fixture.Stream.Size() - 1; Size >= Shortest; Size -= Step)
                 {
-                    bCuts &= DecodeStream(Fixture.Kind, Fixture.Stream.Data(), static_cast<uint64>(Size), Fixture.Size, Bytes, Written, Error) ? Written < Fixture.Size || bPadded : true;
+                    if (DecodeStream(Fixture.Kind, Fixture.Stream.Data(), static_cast<uint64>(Size), Fixture.Size, Bytes, Written, Error))
+                    {
+                        bCuts &= EndsBetweenParts(Fixture, Written) && Bytes.Size() <= Whole.Size() && Memory::Memcmp(Bytes.Data(), Whole.Data(), static_cast<uint64>(Bytes.Size())) == 0;
+                    }
                 }
 
                 // A flipped bit is caught by a checksum where the stream has one, which most of the Zstandard ones don't

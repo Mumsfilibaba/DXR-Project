@@ -14,6 +14,7 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 #include <cmath>
@@ -31,12 +32,6 @@ static bool ReadVolumeBytes(const FString& Filename, TArray<uint8>& OutBytes)
 {
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
     return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
-}
-
-static bool WriteVolumeBytes(const FString& Filename, const TArray<uint8>& Bytes)
-{
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
 }
 
 // A payload file in a volume asset, or another type's
@@ -101,7 +96,7 @@ bool VolumeAsset_Test()
 
         const FJsonValue Details = Writer.GetDetails();
         const FJsonValue* Grids  = Details.Find(TEXT("Grids"));
-        TEST_EXPECT(Grids && Grids->Num() == 3 && (*Grids)[1].Find(TEXT("Bytes"))->GetInt64Or(0) == 5000 && (*Grids)[2].Find(TEXT("SharedWith"))->GetStringOr(TEXT("")) == TEXT("density"));
+        TEST_CHECK(Grids && Grids->Num() == 3 && (*Grids)[1].Find(TEXT("Bytes"))->GetInt64Or(0) == 5000 && (*Grids)[2].Find(TEXT("SharedWith"))->GetStringOr(TEXT("")) == TEXT("density"));
         TEST_EXPECT((*Grids)[0].Find(TEXT("Voxels"))->GetInt64Or(0) == 580752 && (*Grids)[0].Find(TEXT("BoundsMax"))->Num() == 3 && (*Grids)[0].Find(TEXT("Half"))->GetBoolOr(false));
 
         FVolumeReader Reader;
@@ -120,24 +115,24 @@ bool VolumeAsset_Test()
 
         // The buffers start on 32 bytes: the first after the 32-byte header, the second after the first's 100 bytes rounded up
         TArray<uint8> Bytes;
-        TEST_EXPECT(ReadVolumeBytes(Payload, Bytes) && Bytes.Size() > 160 && Bytes[32] == 0 && Bytes[33] == 1 && Bytes[160] == 0 && Bytes[161] == 7);
+        TEST_CHECK(ReadVolumeBytes(Payload, Bytes) && Bytes.Size() > 160 && Bytes[32] == 0 && Bytes[33] == 1 && Bytes[160] == 0 && Bytes[161] == 7);
 
         // A changed buffer byte fails its CRC as it's read; a changed table byte fails the table's as the asset opens
         TArray<uint8> Damaged = Bytes;
         Damaged[40] ^= 0xFF;
-        TEST_EXPECT(WriteVolumeBytes(Root + TEXT("/buffer.dxvl"), Damaged) && WriteVolumeAsset(Root + TEXT("/buffer.dxvl"), Root + TEXT("/buffer.dxrasset"), EAssetType::Volume, Error));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/buffer.dxvl"), Damaged) && WriteVolumeAsset(Root + TEXT("/buffer.dxvl"), Root + TEXT("/buffer.dxrasset"), EAssetType::Volume, Error));
         FVolumeReader DamagedReader;
         TEST_EXPECT(DamagedReader.OpenAsset(Root + TEXT("/buffer.dxrasset"), Error) && !DamagedReader.ReadGrid(0, Read, Error) && Error.Contains(TEXT("CRC")));
 
         Damaged = Bytes;
         Damaged[Damaged.Size() - 2] ^= 0xFF;
-        TEST_EXPECT(WriteVolumeBytes(Root + TEXT("/table.dxvl"), Damaged) && WriteVolumeAsset(Root + TEXT("/table.dxvl"), Root + TEXT("/table.dxrasset"), EAssetType::Volume, Error));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/table.dxvl"), Damaged) && WriteVolumeAsset(Root + TEXT("/table.dxvl"), Root + TEXT("/table.dxrasset"), EAssetType::Volume, Error));
         FVolumeReader TableReader;
         TEST_EXPECT(!TableReader.OpenAsset(Root + TEXT("/table.dxrasset"), Error) && Error.Contains(TEXT("CRC")));
 
         Damaged = Bytes;
         Damaged[0] = 'X';
-        TEST_EXPECT(WriteVolumeBytes(Root + TEXT("/magic.dxvl"), Damaged) && WriteVolumeAsset(Root + TEXT("/magic.dxvl"), Root + TEXT("/magic.dxrasset"), EAssetType::Volume, Error));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/magic.dxvl"), Damaged) && WriteVolumeAsset(Root + TEXT("/magic.dxvl"), Root + TEXT("/magic.dxrasset"), EAssetType::Volume, Error));
         FVolumeReader MagicReader;
         TEST_EXPECT(!MagicReader.OpenAsset(Root + TEXT("/magic.dxrasset"), Error) && Error.Contains(TEXT("DXVL")));
 
@@ -241,7 +236,7 @@ bool VolumeAsset_Test()
         const int32 Sphere = TreesReader.GetGrids().FindWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("sphere"); });
         TEST_EXPECT(Sphere >= 0 && TreesReader.GetGrids()[Sphere].NumVoxels == 30254 && TreesReader.GetGrids()[Sphere].GridClass == TEXT("level set"));
 
-        TEST_EXPECT(WriteVolumeBytes(Root + TEXT("/not.vdb"), { 'n', 'o', 't', ' ', 'a', ' ', 'v', 'o', 'l', 'u', 'm', 'e' }));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/not.vdb"), { 'n', 'o', 't', ' ', 'a', ' ', 'v', 'o', 'l', 'u', 'm', 'e' }));
         const FAssetImportResult Refused = AssetImporter.ImportFile(Root + TEXT("/not.vdb"), TEXT("/Project/Volumes"));
         TEST_EXPECT(Refused.Error != EAssetImportError::None && Refused.Message.Contains(TEXT("too short for an OpenVDB header")));
     }
@@ -264,7 +259,7 @@ bool VolumeAsset_Test()
 
         for (const FCopy& Copy : Copies)
         {
-            TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(Copy.From), Bytes) && File::CreateDirectoryTree(Sources) && WriteVolumeBytes(Sources + TEXT("/") + Copy.To, Bytes));
+            TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(Copy.From), Bytes) && File::CreateDirectoryTree(Sources) && TestFile::WriteBytes(Sources + TEXT("/") + Copy.To, Bytes));
         }
 
         FVolumeAssetFactory Factory;
@@ -328,7 +323,7 @@ bool VolumeAsset_Test()
         // A frame that can't be opened fails the sequence, and neither the other frames' files nor a folder for them stays
         TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(TEXT("fluid_none_32.vdb")), Bytes) && Bytes.Size() > 100);
         Bytes.Resize(100);
-        TEST_EXPECT(WriteVolumeBytes(Sources + TEXT("/smoke.0003.vdb"), Bytes));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/smoke.0003.vdb"), Bytes));
         const FAssetImportResult Cut = AssetImporter.ImportFile(Sources + TEXT("/smoke.0002.vdb"), TEXT("/Project/Cut/Deeper"));
         TEST_EXPECT(Cut.Error != EAssetImportError::None && Cut.Message.Contains(TEXT("smoke.0003.vdb")) && Cut.WrittenAssets.IsEmpty() && !FPlatformFile::IsDirectory(*(Content + TEXT("/Cut"))));
     }
@@ -361,7 +356,7 @@ bool VolumeAsset_Test()
         FString                  Error;
         TEST_EXPECT(Picked.Error == EAssetImportError::None && Reader.OpenAsset(Content + TEXT("/Picked/grids.dxrasset"), Error) && Reader.GetGrids().Size() == 3);
         TEST_EXPECT(Reader.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("density_instance") && Grid.SharedWith.IsEmpty(); }));
-        TEST_EXPECT(Reader.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("dup[1]"); }) && !Reader.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("density"); }));
+        TEST_EXPECT(Reader.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("dup[1]") && Grid.ValueType == TEXT("float"); }) && !Reader.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("density"); }));
         TEST_EXPECT(Picked.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("no grid named 'smoke'")) && Warning.Contains(TEXT("'dup[1]'")); }));
 
         FAssetMetadata Metadata;
@@ -439,9 +434,9 @@ bool VolumeAsset_Test()
     {
         const FString Stage = Root + TEXT("/Stage");
         TArray<uint8> Bytes;
-        TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(TEXT("fluid_zip_16.vdb")), Bytes) && File::CreateDirectoryTree(Stage) && WriteVolumeBytes(Stage + TEXT("/smoke_0001.vdb"), Bytes));
-        TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(TEXT("fluid_blosc_32.vdb")), Bytes) && WriteVolumeBytes(Stage + TEXT("/smoke_0002.vdb"), Bytes));
-        TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(TEXT("fluid_none_32.vdb")), Bytes) && WriteVolumeBytes(Stage + TEXT("/heat.vdb"), Bytes));
+        TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(TEXT("fluid_zip_16.vdb")), Bytes) && File::CreateDirectoryTree(Stage) && TestFile::WriteBytes(Stage + TEXT("/smoke_0001.vdb"), Bytes));
+        TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(TEXT("fluid_blosc_32.vdb")), Bytes) && TestFile::WriteBytes(Stage + TEXT("/smoke_0002.vdb"), Bytes));
+        TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(TEXT("fluid_none_32.vdb")), Bytes) && TestFile::WriteBytes(Stage + TEXT("/heat.vdb"), Bytes));
         const char* Text =
             "#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n\n"
             "def Volume \"Smoke\"\n{\n    rel field:density = </Smoke/Density>\n    rel field:temperature = </Smoke/Heat>\n\n"
@@ -451,7 +446,7 @@ bool VolumeAsset_Test()
             "    def OpenVDBAsset \"Density\"\n    {\n        token fieldName = \"density\"\n        asset filePath = @./heat.vdb@\n    }\n}\n";
         TArray<uint8> Usda;
         Usda.Append(reinterpret_cast<const uint8*>(Text), static_cast<int32>(std::strlen(Text)));
-        TEST_EXPECT(WriteVolumeBytes(Stage + TEXT("/volumes.usda"), Usda));
+        TEST_EXPECT(TestFile::WriteBytes(Stage + TEXT("/volumes.usda"), Usda));
 
         const FString Content = Root + TEXT("/StageGame/Content");
         TEST_EXPECT(File::CreateDirectoryTree(Content));
@@ -505,8 +500,8 @@ bool VolumeAsset_Test()
             "    def OpenVDBAsset \"Second\"\n    {\n        token fieldName = \"dup\"\n        int fieldIndex = 1\n        asset filePath.timeSamples = {\n            1: @./early.vdb@,\n            2: @./late.vdb@,\n        }\n    }\n}\n";
         Usda.Clear();
         Usda.Append(reinterpret_cast<const uint8*>(Named), static_cast<int32>(std::strlen(Named)));
-        TEST_EXPECT(WriteVolumeBytes(Stage + TEXT("/odd.usda"), Usda) && ReadVolumeBytes(GetVolumeFixturePath(TEXT("points.vdb")), Bytes) && WriteVolumeBytes(Stage + TEXT("/spray.vdb"), Bytes));
-        TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(TEXT("grids.vdb")), Bytes) && WriteVolumeBytes(Stage + TEXT("/early.vdb"), Bytes) && WriteVolumeBytes(Stage + TEXT("/late.vdb"), Bytes));
+        TEST_EXPECT(TestFile::WriteBytes(Stage + TEXT("/odd.usda"), Usda) && ReadVolumeBytes(GetVolumeFixturePath(TEXT("points.vdb")), Bytes) && TestFile::WriteBytes(Stage + TEXT("/spray.vdb"), Bytes));
+        TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(TEXT("grids.vdb")), Bytes) && TestFile::WriteBytes(Stage + TEXT("/early.vdb"), Bytes) && TestFile::WriteBytes(Stage + TEXT("/late.vdb"), Bytes));
         const FAssetImportResult Odd = AssetImporter.ImportFile(Stage + TEXT("/odd.usda"), TEXT("/Project/Odd"));
         FPointCloudReader        Spray;
         FVolumeReader            Early;
@@ -536,7 +531,7 @@ bool VolumeAsset_Test()
             "    def OpenVDBAsset \"Density\"\n    {\n        token fieldName = \"density\"\n        asset filePath = @./both.vdb@\n    }\n}\n";
         Usda.Clear();
         Usda.Append(reinterpret_cast<const uint8*>(Unwritten), static_cast<int32>(std::strlen(Unwritten)));
-        TEST_EXPECT(WriteVolumeBytes(Stage + TEXT("/both.usda"), Usda) && ReadVolumeBytes(GetVolumeFixturePath(TEXT("points_openvdb.vdb")), Bytes) && WriteVolumeBytes(Stage + TEXT("/both.vdb"), Bytes));
+        TEST_EXPECT(TestFile::WriteBytes(Stage + TEXT("/both.usda"), Usda) && ReadVolumeBytes(GetVolumeFixturePath(TEXT("points_openvdb.vdb")), Bytes) && TestFile::WriteBytes(Stage + TEXT("/both.vdb"), Bytes));
         TEST_EXPECT(File::CreateDirectoryTree(Content + TEXT("/Both/Volumes/both_points.dxpc.tmp")));
         const FAssetImportResult Both = AssetImporter.ImportFile(Stage + TEXT("/both.usda"), TEXT("/Project/Both"));
         TEST_EXPECT(Both.Error == EAssetImportError::NothingToImport && Both.WrittenAssets.IsEmpty() && Both.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("point clouds can't be written")); }));
@@ -569,7 +564,7 @@ bool VolumeAsset_Test()
         TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Stage/Volumes/smoke_0001.dxrasset"), Metadata, Error) && Metadata.CompanionFiles.Size() == 3);
         TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Puff/Volumes/heat.dxrasset"), Metadata, Error) && Metadata.CompanionFiles.Size() == 1 && Metadata.CompanionFiles[0].File.EndsWith(TEXT("heat.vdb")));
         TEST_EXPECT(AssetImporter.CheckSource(Smoke, Status, Error) && Status.State == EAssetSourceState::Unchanged);
-        TEST_EXPECT(WriteVolumeBytes(Stage + TEXT("/smoke_0002.vdb"), { 1, 2, 3 }));
+        TEST_EXPECT(TestFile::WriteBytes(Stage + TEXT("/smoke_0002.vdb"), { 1, 2, 3 }));
         TEST_EXPECT(AssetImporter.CheckSource(Smoke, Status, Error) && Status.State != EAssetSourceState::Unchanged);
 
         // A file that can't be read is tried once however many samples and fields name it, and its samples are left out of the sequence
@@ -581,7 +576,7 @@ bool VolumeAsset_Test()
             "    def OpenVDBAsset \"Heat\"\n    {\n        token fieldName = \"temperature\"\n        asset filePath = @./smoke_0002.vdb@\n    }\n}\n";
         Usda.Clear();
         Usda.Append(reinterpret_cast<const uint8*>(Broken), static_cast<int32>(std::strlen(Broken)));
-        TEST_EXPECT(WriteVolumeBytes(Stage + TEXT("/broken.usda"), Usda));
+        TEST_EXPECT(TestFile::WriteBytes(Stage + TEXT("/broken.usda"), Usda));
         const FAssetImportResult Partial = AssetImporter.ImportFile(Stage + TEXT("/broken.usda"), TEXT("/Project/Broken"));
         int32                    NumSaid = 0;
         for (const FString& Warning : Partial.Warnings)

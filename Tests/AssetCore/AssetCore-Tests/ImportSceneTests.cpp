@@ -6,16 +6,10 @@
 #include <AssetCore/ModelImporters/OBJImporter.h>
 #include <AssetCore/ImportScene.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 #include <cmath>
-
-static bool WriteText(const FString& Filename, const FString& Text)
-{
-    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && File::WriteTextFile(FileHandle.Get(), Text);
-}
 
 static bool IsNear(const FVector3& A, const FVector3& B)
 {
@@ -121,9 +115,9 @@ bool ImportScene_Test()
         const FString Root = File::MakeAbsolute(TEXT("ImportSceneTests.Scratch"));
         File::DeleteDirectoryTree(Root);
 
-        TEST_EXPECT(WriteText(Root + TEXT("/Crate.mtl"),
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Crate.mtl"),
             TEXT("newmtl Wood\nKd 0.5 0.4 0.3\nmap_Kd Textures\\wood.png\n\nnewmtl Metal\nmap_Kd Textures/wood.png\nmap_bump Textures/metal_n.png\n")));
-        TEST_EXPECT(WriteText(Root + TEXT("/Crate.obj"),
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Crate.obj"),
             TEXT("mtllib Crate.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\n")
             TEXT("o Crate\nusemtl Wood\nf 1 2 3\nusemtl Metal\nf 2 4 3\n")
             TEXT("o Lid\nusemtl Wood\nf 1 2 4\n")));

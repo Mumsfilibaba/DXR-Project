@@ -11,6 +11,7 @@
 #include <Core/Xml/Xml.h>
 
 #include "TestCommon/TestMacros.h"
+#include "TestCommon/TestText.h"
 
 // Documents read as expat reads them, which write_xml_results.py writes, and what expat doesn't read or says less about against XML 1.0's
 // and Namespaces in XML's own text. The reader was also run over the W3C's conformance suite of 2013-09-23, which isn't in the repository
@@ -299,11 +300,6 @@ static void AppendUTF16(TArray<uint8>& OutBytes, const char16_t* Text, bool bIsB
     }
 }
 
-static FString FromUTF8(const char8_t* Text)
-{
-    return StringCast<CHAR_T>(reinterpret_cast<const ANSICHAR*>(Text)).ToString();
-}
-
 bool XmlReader_Test()
 {
     TEST_BEGIN();
@@ -420,23 +416,23 @@ bool XmlReader_Test()
 
         // An instruction whose name only starts as the declaration's does says nothing of the encoding
         TEST_EXPECT(ParseText("<?xml-stylesheet href=\"encoding.xsl\" type=\"text/xsl\"?><a/>", Document));
-        TEST_EXPECT(ParseText("<?xml-stylesheet encoding='ISO-8859-1'?><a>\xC3\xA9</a>", Document) && Document.GetElement(0).Text == FromUTF8(u8"\u00E9"));
+        TEST_EXPECT(ParseText("<?xml-stylesheet encoding='ISO-8859-1'?><a>\xC3\xA9</a>", Document) && Document.GetElement(0).Text == TestText::FromUTF8(u8"\u00E9"));
         for (const ANSICHAR* Declared : { "<?xml version='1.0' encoding='ISO-8859-1'?><a>\xE9</a>", "<?xml\tversion='1.0' encoding='ISO-8859-1'?><a>\xE9</a>",
                                           "<?xml\rversion='1.0' encoding='ISO-8859-1'?><a>\xE9</a>", "<?xml\nversion='1.0' encoding='ISO-8859-1'?><a>\xE9</a>" })
         {
-            TEST_EXPECT(ParseText(Declared, Document) && Document.GetElement(0).Text == FromUTF8(u8"\u00E9"));
+            TEST_EXPECT(ParseText(Declared, Document) && Document.GetElement(0).Text == TestText::FromUTF8(u8"\u00E9"));
         }
     }
 
     TEST_SECTION(TEXT("UTF-8, UTF-16 in both byte orders with a byte order mark or without, ISO-8859-1 and Windows-1252 read the same"));
     {
-        const FString Name  = FromUTF8(u8"\u00E9l");
-        const FString Value = FromUTF8(u8"\u20AC \U0001F600");
-        const FString Text  = FromUTF8(u8"\u00E5\n\uFFFD\n");
+        const FString Name  = TestText::FromUTF8(u8"\u00E9l");
+        const FString Value = TestText::FromUTF8(u8"\u20AC \U0001F600");
+        const FString Text  = TestText::FromUTF8(u8"\u00E5\n\uFFFD\n");
 
         const auto IsRead = [&](const FXmlDocument& Document)
         {
-            return (Document.GetElement(0).Name == Name) && (Document.GetElement(0).Attributes[0].Value == Value) && (Document.GetElement(0).Text == Text) && (Document.GetElement(1).Line == 3);
+            return (Document.GetElements().Size() == 2) && (Document.GetElement(0).Name == Name) && (Document.GetElement(0).Attributes.Size() == 1) && (Document.GetElement(0).Attributes[0].Value == Value) && (Document.GetElement(0).Text == Text) && (Document.GetElement(1).Line == 3);
         };
 
         FXmlDocument   Document;
@@ -454,10 +450,10 @@ bool XmlReader_Test()
             }
         }
 
-        TEST_EXPECT(ParseText("<?xml version='1.0' encoding='iso-8859-1'?><a b='\x80\xFF'>\xE5</a>", Document));
-        TEST_EXPECT(Document.GetElement(0).Attributes[0].Value == FromUTF8(u8"\u0080\u00FF") && Document.GetElement(0).Text == FromUTF8(u8"\u00E5"));
-        TEST_EXPECT(ParseText("<?xml version='1.0' encoding=\"Windows-1252\"?><a b='\x80\x9F\xFF'>\x93\r\n\x94</a>", Document));
-        TEST_EXPECT(Document.GetElement(0).Attributes[0].Value == FromUTF8(u8"\u20AC\u0178\u00FF") && Document.GetElement(0).Text == FromUTF8(u8"\u201C\n\u201D"));
+        TEST_CHECK(ParseText("<?xml version='1.0' encoding='iso-8859-1'?><a b='\x80\xFF'>\xE5</a>", Document));
+        TEST_EXPECT(Document.GetElement(0).Attributes[0].Value == TestText::FromUTF8(u8"\u0080\u00FF") && Document.GetElement(0).Text == TestText::FromUTF8(u8"\u00E5"));
+        TEST_CHECK(ParseText("<?xml version='1.0' encoding=\"Windows-1252\"?><a b='\x80\x9F\xFF'>\x93\r\n\x94</a>", Document));
+        TEST_EXPECT(Document.GetElement(0).Attributes[0].Value == TestText::FromUTF8(u8"\u20AC\u0178\u00FF") && Document.GetElement(0).Text == TestText::FromUTF8(u8"\u201C\n\u201D"));
     }
 
     TEST_SECTION(TEXT("An encoding that isn't read, one the document isn't in, and bytes that aren't characters in it are refused"));
@@ -600,14 +596,14 @@ bool XmlReader_Test()
         }
 
         FXmlDocument Document;
-        TEST_EXPECT(ParseText("<!DOCTYPE a [ <!-- don't ] > --> <?note it's ]> [ ?> <!ENTITY b \"]>\"> ]><a>&b;</a>", Document));
+        TEST_CHECK(ParseText("<!DOCTYPE a [ <!-- don't ] > --> <?note it's ]> [ ?> <!ENTITY b \"]>\"> ]><a>&b;</a>", Document));
         TEST_EXPECT(Document.GetElements().Size() == 1 && Document.GetElement(0).Text == TEXT("]>"));
     }
 
     TEST_SECTION(TEXT("An attribute's first declaration is the one that counts, for its type as for its default, and a DOCTYPE's text is what's after its name"));
     {
         FXmlDocument Document;
-        TEST_EXPECT(ParseText("<!DOCTYPE  a  SYSTEM 'b' [ <!ATTLIST a c CDATA 'd  e' f NMTOKENS #IMPLIED> <!ATTLIST a c NMTOKENS 'g' f CDATA 'h'> ]  ><a><a c='  i  j ' f='  i  j '/></a>", Document, EXmlParseFlags::KeepNodes));
+        TEST_CHECK(ParseText("<!DOCTYPE  a  SYSTEM 'b' [ <!ATTLIST a c CDATA 'd  e' f NMTOKENS #IMPLIED> <!ATTLIST a c NMTOKENS 'g' f CDATA 'h'> ]  ><a><a c='  i  j ' f='  i  j '/></a>", Document, EXmlParseFlags::KeepNodes));
         TEST_EXPECT(Document.GetNodes()[0].Name == TEXT("a") && Document.GetNodes()[0].Text.StartsWith(TEXT("SYSTEM 'b' [")) && Document.GetNodes()[0].Text.EndsWith(TEXT("'h'> ]")));
         TEST_EXPECT(Document.GetElement(0).Attributes.Size() == 1 && *Document.FindAttribute(0, TEXT("c")) == TEXT("d  e"));
         TEST_EXPECT(*Document.FindAttribute(1, TEXT("c")) == TEXT("  i  j ") && *Document.FindAttribute(1, TEXT("f")) == TEXT("i j"));
@@ -643,18 +639,18 @@ bool XmlReader_Test()
 
         // The declarations before those that aren't read count, and all of them do when the document says it's standalone
         FXmlDocument Document;
-        TEST_EXPECT(ParseText("<!DOCTYPE a PUBLIC '-//b' 'c' [ <!ENTITY d 'e'> %f; <!ATTLIST a g CDATA '&h;' i CDATA 'j'> ]><a>&d;</a>", Document));
+        TEST_CHECK(ParseText("<!DOCTYPE a PUBLIC '-//b' 'c' [ <!ENTITY d 'e'> %f; <!ATTLIST a g CDATA '&h;' i CDATA 'j'> ]><a>&d;</a>", Document));
         TEST_EXPECT(Document.GetElement(0).Text == TEXT("e") && Document.GetElement(0).Attributes.IsEmpty());
-        TEST_EXPECT(ParseText("<?xml version='1.0' standalone='yes'?><!DOCTYPE a [ %b; <!ENTITY c 'd'> ]><a>&c;</a>", Document));
+        TEST_CHECK(ParseText("<?xml version='1.0' standalone='yes'?><!DOCTYPE a [ %b; <!ENTITY c 'd'> ]><a>&c;</a>", Document));
         TEST_EXPECT(Document.GetElement(0).Text == TEXT("d"));
 
         // Text goes on across an entity, a line is where the document has it, and the entities XML predefines stay what they are
-        TEST_EXPECT(ParseText("<!DOCTYPE a [ <!ENTITY lt '&#38;#60;'>\n<!ENTITY b 'x\n<c/>&d;'><!ENTITY d 'y'> ]>\n<a>\n1&b;2&lt;<c/></a>", Document, EXmlParseFlags::KeepNodes));
+        TEST_CHECK(ParseText("<!DOCTYPE a [ <!ENTITY lt '&#38;#60;'>\n<!ENTITY b 'x\n<c/>&d;'><!ENTITY d 'y'> ]>\n<a>\n1&b;2&lt;<c/></a>", Document, EXmlParseFlags::KeepNodes));
         TEST_EXPECT(Document.GetElement(0).Text == TEXT("\n1x\ny2<") && Document.GetElement(0).Nodes.Size() == 4);
         TEST_EXPECT(Document.GetElement(1).Line == 5 && Document.GetElement(2).Line == 5 && Document.GetElement(1).Parent == 0);
 
         // A reference in an entity's value to a return is one, where the document's own are newlines
-        TEST_EXPECT(ParseText("<!DOCTYPE a [ <!ENTITY b '&#13;\r\n'> ]><a c='&b;'>&b;</a>", Document));
+        TEST_CHECK(ParseText("<!DOCTYPE a [ <!ENTITY b '&#13;\r\n'> ]><a c='&b;'>&b;</a>", Document));
         TEST_EXPECT(Document.GetElement(0).Text == TEXT("\r\n") && Document.GetElement(0).Attributes[0].Value == TEXT("  "));
     }
 
@@ -783,7 +779,7 @@ bool XmlReader_Test()
         }
 
         AppendText(Bytes, "/></a>");
-        TEST_EXPECT(ParseBytes(Bytes.Data(), Bytes.Size(), Document) && Document.GetElement(0).Attributes.Size() == 5001);
+        TEST_CHECK(ParseBytes(Bytes.Data(), Bytes.Size(), Document) && Document.GetElement(0).Attributes.Size() == 5001);
         TEST_EXPECT(Document.GetElements().Size() == 2 && Document.GetElement(1).Attributes.Size() == 20 && *Document.FindAttribute(1, TEXT("b19")) == TEXT("d19"));
         TEST_EXPECT(*Document.FindAttribute(0, TEXT("b4999")) == TEXT("4999") && *Document.FindAttribute(0, TEXT("b7")) == TEXT("7") && *Document.FindAttribute(0, TEXT("c")) == TEXT("used"));
 
@@ -865,14 +861,14 @@ bool XmlReader_Test()
         FXmlDocument Document;
         TEST_EXPECT(ParseText("<a v=\"x && y &amp; &#65;&#x42; &custom; &#; &#12x; &lt\"/>", Document, Lenient));
         TEST_EXPECT(*Document.FindAttribute(0, TEXT("v")) == TEXT("x && y & AB &custom; &#; &#12x; &lt"));
-        TEST_EXPECT(ParseText("<a v=\"x<y\" w='1' w='2'><!-- a -- b --></a>", Document, Lenient));
+        TEST_CHECK(ParseText("<a v=\"x<y\" w='1' w='2'><!-- a -- b --></a>", Document, Lenient));
         TEST_EXPECT(*Document.FindAttribute(0, TEXT("v")) == TEXT("x<y") && Document.GetElement(0).Attributes.Size() == 3);
         TEST_EXPECT(ParseText("<a>]]> &amp;&</a>", Document, Lenient) && Document.GetElement(0).Text == TEXT("]]> &&"));
         TEST_EXPECT(FailsWith("<a><b></a></b>", 1, 7, TEXT("end tag"), Lenient));
         TEST_EXPECT(FailsWith("<a><!-- a -- b -></a>", 1, 4, TEXT("a comment isn't closed"), Lenient));
 
         // What a DOCTYPE declares isn't read, nor what the declaration says but for the encoding
-        TEST_EXPECT(ParseText("<?xml encoding='UTF-8'?><!DOCTYPE a [ <!ENTITY b 'c'> <nothing> <!ATTLIST a d CDATA 'e'> ]><a>&b;</a>", Document, Lenient));
+        TEST_CHECK(ParseText("<?xml encoding='UTF-8'?><!DOCTYPE a [ <!ENTITY b 'c'> <nothing> <!ATTLIST a d CDATA 'e'> ]><a>&b;</a>", Document, Lenient));
         TEST_EXPECT(Document.GetElement(0).Text == TEXT("&b;") && Document.GetElement(0).Attributes.IsEmpty());
 
         // Nor are characters checked

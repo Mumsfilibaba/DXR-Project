@@ -7,16 +7,10 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 #include <cmath>
-
-static bool WriteText(const FString& Filename, const FString& Text)
-{
-    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && File::WriteTextFile(FileHandle.Get(), Text);
-}
 
 // Whether a material's slot holds the texture of an image file, by its name without its extension
 static bool HasImage(const FImportScene& Scene, const FImportMaterial& Material, EMaterialTexture::Type Slot, const FString& Image)
@@ -54,7 +48,7 @@ bool OBJImporter_Test()
 
     TEST_SECTION(TEXT("The import flags mirror the meshes as they do the other formats': left-handed negates Z and reverses the winding, and inverting X negates X (B4)"));
     {
-        TEST_EXPECT(WriteText(Root + TEXT("/triangle.obj"), TEXT("v 1 2 3\nv 4 2 3\nv 1 5 6\nvn 0 0 1\nf 1//1 2//1 3//1\n")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/triangle.obj"), TEXT("v 1 2 3\nv 4 2 3\nv 1 5 6\nvn 0 0 1\nf 1//1 2//1 3//1\n")));
 
         FImportScene Plain;
         FImportScene LeftHanded;
@@ -84,8 +78,8 @@ bool OBJImporter_Test()
     {
         // Two triangles folded along the edge from point 1 to point 2, one lying in z = 0 and one in x = 0
         const FString Fold = TEXT("v 1 0 0\nv 0 0 0\nv 0 1 0\nv 0 0 1\n");
-        TEST_EXPECT(WriteText(Root + TEXT("/smooth.obj"), Fold + TEXT("s 1\nf 1 3 2\nf 2 3 4\n")));
-        TEST_EXPECT(WriteText(Root + TEXT("/flat.obj"), Fold + TEXT("s off\nf 1 3 2\nf 2 3 4\n")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/smooth.obj"), Fold + TEXT("s 1\nf 1 3 2\nf 2 3 4\n")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/flat.obj"), Fold + TEXT("s off\nf 1 3 2\nf 2 3 4\n")));
 
         FImportScene Smooth;
         FImportScene Flat;
@@ -112,8 +106,8 @@ bool OBJImporter_Test()
     TEST_SECTION(TEXT("A bump map that's a height map, and a disp map, name the multiplier the import doesn't apply"));
     {
         const FString Textures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/OBJ/images/");
-        TEST_EXPECT(WriteText(Root + TEXT("/heights.obj"), TEXT("mtllib heights.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Bump\nf 1 2 3\nusemtl Plain\nf 1 2 3\nusemtl Disp\nf 1 2 3\n")));
-        TEST_EXPECT(WriteText(Root + TEXT("/heights.mtl"), FString(TEXT("newmtl Bump\nbump -bm 0.5 ")) + Textures + TEXT("grey_bump.png\nnewmtl Plain\nbump ") + Textures +
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/heights.obj"), TEXT("mtllib heights.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Bump\nf 1 2 3\nusemtl Plain\nf 1 2 3\nusemtl Disp\nf 1 2 3\n")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/heights.mtl"), FString(TEXT("newmtl Bump\nbump -bm 0.5 ")) + Textures + TEXT("grey_bump.png\nnewmtl Plain\nbump ") + Textures +
                                                            TEXT("grey_bump.png\nnewmtl Disp\ndisp -bm 2 ") + Textures + TEXT("grey_bump.png\n")));
         FImportScene Scene;
         FString      Error;
@@ -130,7 +124,7 @@ bool OBJImporter_Test()
     TEST_SECTION(TEXT("A smoothing group reaches across the file's objects and groups, so an edge they share has one normal"));
     {
         // The fold above with a face in each group; the third face is of the same group but off the edge, and keeps its own normal
-        TEST_EXPECT(WriteText(Root + TEXT("/groups.obj"), TEXT("v 1 0 0\nv 0 0 0\nv 0 1 0\nv 0 0 1\nv 5 0 0\nv 6 0 0\nv 5 1 0\ns 1\ng left\nf 1 3 2\ng right\nf 2 3 4\ng apart\nf 5 6 7\n")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/groups.obj"), TEXT("v 1 0 0\nv 0 0 0\nv 0 1 0\nv 0 0 1\nv 5 0 0\nv 6 0 0\nv 5 1 0\ns 1\ng left\nf 1 3 2\ng right\nf 2 3 4\ng apart\nf 5 6 7\n")));
         FImportScene Scene;
         FString      Error;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/groups.obj")), EMeshImportFlags::None, Scene, Error) && Scene.Meshes.Size() == 3);
@@ -163,7 +157,7 @@ bool OBJImporter_Test()
     TEST_SECTION(TEXT("A quad splits along its shorter diagonal, from its second corner when the two are as long, and a larger face keeps every corner"));
     {
         // The first quad's 1-3 diagonal is shorter, the second's 0-2, and the third is a square, whose diagonals are as long
-        TEST_EXPECT(WriteText(Root + TEXT("/quads.obj"), TEXT("v 0 0 0\nv 4 0 0\nv 5 1 0\nv 1 1 0\nv 1 0 0\nv 2 0 0\nv 1 4 0\nv 0 4 0\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n")
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/quads.obj"), TEXT("v 0 0 0\nv 4 0 0\nv 5 1 0\nv 1 1 0\nv 1 0 0\nv 2 0 0\nv 1 4 0\nv 0 4 0\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n")
                                                                TEXT("vn 0 0 1\ng skew\nf 1//1 2//1 3//1 4//1\ng tall\nf 5//1 6//1 7//1 8//1\ng square\nf 9//1 10//1 11//1 12//1\n")));
         FImportScene Scene;
         FString      Error;
@@ -181,7 +175,7 @@ bool OBJImporter_Test()
         for (const CHAR_T* Face : { TEXT("f 1 2 3 4\n"), TEXT("f 4 3 2 1\n") })
         {
             FImportScene Dart;
-            TEST_EXPECT(WriteText(Root + TEXT("/dart.obj"), FString(TEXT("v 0 10 0\nv -1 0 0\nv 0 1 0\nv 1 0 0\n")) + Face));
+            TEST_EXPECT(TestFile::WriteText(Root + TEXT("/dart.obj"), FString(TEXT("v 0 10 0\nv -1 0 0\nv 0 1 0\nv 1 0 0\n")) + Face));
             TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/dart.obj")), EMeshImportFlags::None, Dart, Error) && Dart.Meshes.Size() == 1);
             float Area = 0.0f;
             for (int32 Index = 0; Dart.Meshes.Size() == 1 && Index + 2 < Dart.Meshes[0].Indices.Size(); Index += 3)
@@ -194,7 +188,7 @@ bool OBJImporter_Test()
             TEST_EXPECT(Math::Abs(Area - 9.0f) < 1.0e-4f);
         }
 
-        TEST_EXPECT(WriteText(Root + TEXT("/pentagon.obj"), TEXT("v 12 2 0\nv 10 1.5 0\nv 9.5 0 0\nv 10 -1.5 0\nv 12 -2 0\nvn 0 0 1\nf 1//1 2//1 3//1 4//1 5//1\n")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/pentagon.obj"), TEXT("v 12 2 0\nv 10 1.5 0\nv 9.5 0 0\nv 10 -1.5 0\nv 12 -2 0\nvn 0 0 1\nf 1//1 2//1 3//1 4//1 5//1\n")));
         FImportScene Pentagon;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/pentagon.obj")), EMeshImportFlags::None, Pentagon, Error) && Pentagon.Meshes.Size() == 1);
         TEST_EXPECT(Pentagon.Meshes.Size() == 1 && Pentagon.Meshes[0].Indices.Size() == 9 && Pentagon.Meshes[0].Vertices.Size() == 5);
@@ -202,10 +196,10 @@ bool OBJImporter_Test()
 
     TEST_SECTION(TEXT("Every library an mtllib names is read, one whose name has spaces too, a name no library gives is warned of, and MTL statements ignore case"));
     {
-        TEST_EXPECT(WriteText(Root + TEXT("/libraries/my lib.mtl"), TEXT("newmtl Spaced\nKd 1 0 0\n")));
-        TEST_EXPECT(WriteText(Root + TEXT("/libraries/a.mtl"), TEXT("newmtl First\nKd 0 1 0\nMAP_NS rough.png\n")));
-        TEST_EXPECT(WriteText(Root + TEXT("/libraries/b.mtl"), TEXT("newmtl Second\nkd 0 0 1\n")));
-        TEST_EXPECT(WriteText(Root + TEXT("/libraries/model.obj"), TEXT("mtllib my lib.mtl\nmtllib a.mtl b.mtl gone.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\n")
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/libraries/my lib.mtl"), TEXT("newmtl Spaced\nKd 1 0 0\n")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/libraries/a.mtl"), TEXT("newmtl First\nKd 0 1 0\nMAP_NS rough.png\n")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/libraries/b.mtl"), TEXT("newmtl Second\nkd 0 0 1\n")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/libraries/model.obj"), TEXT("mtllib my lib.mtl\nmtllib a.mtl b.mtl gone.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\n")
                                                                      TEXT("usemtl Second\nf 1 2 3\nusemtl Missing\nf 1 2 3\n")));
         FImportScene Scene;
         FString      Error;
@@ -228,10 +222,10 @@ bool OBJImporter_Test()
 
     TEST_SECTION(TEXT("Names with a # in them are found whole, as 3ds Max's materials are, and by what's before it where that's a comment; a bad statement leaves the rest of its library"));
     {
-        TEST_EXPECT(WriteText(Root + TEXT("/names/my lib.mtl"), TEXT("newmtl Material #1\nKd 1 0 0\nmap_Kd wood #2.png\nnewmtl Material #2\nKd 0 1\nPr 0.25\nmap_Kd stone.png # the wall\n")
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/names/my lib.mtl"), TEXT("newmtl Material #1\nKd 1 0 0\nmap_Kd wood #2.png\nnewmtl Material #2\nKd 0 1\nPr 0.25\nmap_Kd stone.png # the wall\n")
                                                               TEXT("newmtl Wood\nnewmtl Metal # shiny\nmap_Kd gone.png # lost\n")));
-        TEST_EXPECT(WriteText(Root + TEXT("/names/wood #2.png"), TEXT("not decoded here")) && WriteText(Root + TEXT("/names/stone.png"), TEXT("not decoded here")));
-        TEST_EXPECT(WriteText(Root + TEXT("/names/model.obj"), TEXT("mtllib my lib.mtl # all of them\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Material #2\nf 1 2 3\nusemtl Material #1\nf 1 2 3\n")
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/names/wood #2.png"), TEXT("not decoded here")) && TestFile::WriteText(Root + TEXT("/names/stone.png"), TEXT("not decoded here")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/names/model.obj"), TEXT("mtllib my lib.mtl # all of them\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Material #2\nf 1 2 3\nusemtl Material #1\nf 1 2 3\n")
                                                                 TEXT("usemtl Wood # the door\nf 1 2 3\nusemtl Metal\nf 1 2 3\nusemtl Material #3\nf 1 2 3\n")));
         FImportScene Scene;
         FString      Error;
@@ -263,7 +257,7 @@ bool OBJImporter_Test()
     {
         const FString Object  = File::MakeAbsolute(TEXT("OBJImporterTests.Bare.obj"));
         const FString Library = File::MakeAbsolute(TEXT("OBJImporterTests.Bare.mtl"));
-        TEST_EXPECT(WriteText(Object, TEXT("mtllib OBJImporterTests.Bare.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl a\nf 1 2 3\n")) && WriteText(Library, TEXT("newmtl a\nmap_Kd wood.png\n")));
+        TEST_EXPECT(TestFile::WriteText(Object, TEXT("mtllib OBJImporterTests.Bare.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl a\nf 1 2 3\n")) && TestFile::WriteText(Library, TEXT("newmtl a\nmap_Kd wood.png\n")));
         FImportScene Scene;
         FString      Error;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(TEXT("OBJImporterTests.Bare.obj")), EMeshImportFlags::None, Scene, Error));
@@ -274,7 +268,7 @@ bool OBJImporter_Test()
 
     TEST_SECTION(TEXT("A file that can't be read is refused naming its line"));
     {
-        TEST_EXPECT(WriteText(Root + TEXT("/broken.obj"), TEXT("v 0 0 0\nv 1 0 0\nf 1 2 0\n")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/broken.obj"), TEXT("v 0 0 0\nv 1 0 0\nf 1 2 0\n")));
         FImportScene Scene;
         FString      Error;
         TEST_EXPECT(!Importer.ImportFromFile(FStringView(Root + TEXT("/broken.obj")), EMeshImportFlags::None, Scene, Error) && Error.Contains(TEXT("line 3: '0' isn't a corner")));
@@ -282,10 +276,10 @@ bool OBJImporter_Test()
 
     TEST_SECTION(TEXT("A library's textures are found beside it, an absolute path that isn't there by its name beside it, and -imfchan picks a map's channel"));
     {
-        TEST_EXPECT(WriteText(Root + TEXT("/Nested/materials/lib.mtl"), TEXT("newmtl Near\nmap_Kd wood.png\nmap_d -imfchan g mask.png\n")
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Nested/materials/lib.mtl"), TEXT("newmtl Near\nmap_Kd wood.png\nmap_d -imfchan g mask.png\n")
                                                                          TEXT("newmtl Far\nmap_Kd C:/Somewhere/Else/stone.png\nmap_d -imfchan m stone.png\n")));
-        TEST_EXPECT(WriteText(Root + TEXT("/Nested/materials/stone.png"), TEXT("not decoded here")));
-        TEST_EXPECT(WriteText(Root + TEXT("/Nested/model.obj"), TEXT("mtllib materials/lib.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Near\nf 1 2 3\nusemtl Far\nf 1 2 3\n")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Nested/materials/stone.png"), TEXT("not decoded here")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Nested/model.obj"), TEXT("mtllib materials/lib.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Near\nf 1 2 3\nusemtl Far\nf 1 2 3\n")));
         FImportScene Scene;
         FString      Error;
         TEST_EXPECT(Importer.ImportFromFile(FStringView(Root + TEXT("/Nested/model.obj")), EMeshImportFlags::None, Scene, Error) && Scene.Materials.Size() == 2);

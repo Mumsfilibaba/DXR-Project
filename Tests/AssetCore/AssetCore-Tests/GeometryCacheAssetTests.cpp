@@ -20,7 +20,9 @@
 #include <FormatAlembic/Alembic.h>
 #include <FormatAlembic/AlembicSchemas.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
+#include "TestCommon/TestMath.h"
 
 #include <cmath>
 
@@ -153,11 +155,18 @@ static bool MatchesSource(const FGeometryCacheSourceFrame& Source, const FGeomet
 
                 const uint32 Vertex = Frame.Indices[Triangle * 3 + Index];
                 const int32  Point  = Source.FaceIndices[Corners[Index]];
+                if (Vertex >= static_cast<uint32>(Frame.Positions.Size() / 3) || (!Source.UVIndices.IsEmpty() && Vertex >= static_cast<uint32>(Frame.UVs.Size() / 2)) ||
+                    (!Source.NormalIndices.IsEmpty() && Vertex >= static_cast<uint32>(Frame.Normals.Size() / 3)))
+                {
+                    OutDifference = FString::Printf(TEXT("triangle %d names vertex %u, which there isn't"), Triangle, Vertex);
+                    return false;
+                }
+
                 for (int32 Axis = 0; Axis < 3; ++Axis)
                 {
                     const float Expected  = Source.Positions[Point * 3 + Axis];
                     const float Tolerance = bQuantized ? (Max[Axis] - Min[Axis]) / 65535.0f * 0.5f + 1.0e-6f : 0.0f;
-                    if (std::fabs(Frame.Positions[Vertex * 3 + Axis] - Expected) > Tolerance)
+                    if (!TestMath::IsNear(Frame.Positions[Vertex * 3 + Axis], Expected, Tolerance))
                     {
                         OutDifference = FString::Printf(TEXT("triangle %d corner %d's position differs"), Triangle, Index);
                         return false;
@@ -176,7 +185,7 @@ static bool MatchesSource(const FGeometryCacheSourceFrame& Source, const FGeomet
                     const float  Length = std::sqrt(Normal[0] * Normal[0] + Normal[1] * Normal[1] + Normal[2] * Normal[2]);
                     for (int32 Axis = 0; Axis < 3; ++Axis)
                     {
-                        if (std::fabs(Frame.Normals[Vertex * 3 + Axis] - Normal[Axis] / Length) > 1.0e-4f)
+                        if (!TestMath::IsNear(Frame.Normals[Vertex * 3 + Axis], Normal[Axis] / Length, 1.0e-4))
                         {
                             OutDifference = FString::Printf(TEXT("triangle %d corner %d's normal differs"), Triangle, Index);
                             return false;
@@ -194,12 +203,6 @@ static bool MatchesSource(const FGeometryCacheSourceFrame& Source, const FGeomet
     }
 
     return true;
-}
-
-static bool ReadBytes(const FString& Filename, TArray<uint8>& OutBytes)
-{
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
-    return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
 }
 
 // A payload's bytes as a geometry cache asset, or as another type
@@ -251,11 +254,13 @@ static int32 CountWeldedCorners(const TArray<FGeometryCacheSourceFrame>& Frames,
     return Keys.Size();
 }
 
-// How many frames a test import's caches are reading at once, and the most that ever were
+// How many frames a test import's caches are reading at once, and the most that ever were; bWait has each read wait for a second to start,
+// until one has or a second has passed
 struct FFrameReads
 {
     TAtomicInt<int32> InFlight;
-    int32             MostAtOnce = 0;
+    TAtomicInt<int32> MostAtOnce;
+    bool              bWait = false;
     FCriticalSection  MostCS;
 };
 
@@ -278,11 +283,19 @@ public:
         const int32 Now = Reads->InFlight.Increment();
         {
             SCOPED_LOCK(Reads->MostCS);
-            Reads->MostAtOnce = Now > Reads->MostAtOnce ? Now : Reads->MostAtOnce;
+            if (Now > Reads->MostAtOnce.Load())
+            {
+                Reads->MostAtOnce.Store(Now);
+            }
         }
 
         // Long enough for reads that may overlap to
         FPlatformThreadMisc::Sleep(FTimespan::Milliseconds(2.0));
+        for (int32 Wait = 0; Reads->bWait && Wait < 500 && Reads->MostAtOnce.Load() < 2; ++Wait)
+        {
+            FPlatformThreadMisc::Sleep(FTimespan::Milliseconds(2.0));
+        }
+
         OutFrame.Time = Index / 24.0;
         for (int32 Corner = 0; Corner < Corners; ++Corner)
         {
@@ -389,7 +402,7 @@ bool GeometryCacheAsset_Test()
         TArray<FGeometryCacheSourceFrame> Frames;
         for (uint32 Sample = 0; Sample < 9; ++Sample)
         {
-            TEST_EXPECT(ReadSourceFrame(Archive, Grid, Sample, Frames.Emplace(), Error));
+            TEST_CHECK(ReadSourceFrame(Archive, Grid, Sample, Frames.Emplace(), Error));
         }
 
         FGeometryCacheDesc Desc;
@@ -401,14 +414,14 @@ bool GeometryCacheAsset_Test()
 
         FString    Asset;
         FJsonValue Details;
-        TEST_EXPECT(WriteCache(Root, TEXT("grid"), Desc, Frames, Asset, Details, Error));
+        TEST_CHECK(WriteCache(Root, TEXT("grid"), Desc, Frames, Asset, Details, Error));
         if (!Error.IsEmpty())
         {
             LOG_ERROR("Grid cache: %s", *Error);
         }
 
         FGeometryCacheReader Reader;
-        TEST_EXPECT(Reader.OpenAsset(Asset, Error) && Reader.GetNumFrames() == 9);
+        TEST_CHECK(Reader.OpenAsset(Asset, Error) && Reader.GetNumFrames() == 9);
         TEST_EXPECT(Reader.GetFlags() == (GeometryCacheAssets::ConstantTopologyFlag | GeometryCacheAssets::NormalsFlag | GeometryCacheAssets::UVsFlag) && Reader.GetSlotNames().IsEmpty());
         const int32 NumPoints = Frames[0].Positions.Size() / 3;
         for (int32 Index = 0; Index < Reader.GetNumFrames(); ++Index)
@@ -453,10 +466,10 @@ bool GeometryCacheAsset_Test()
         FAlembicArchive Archive;
         FJsonValue      Expected;
         FString         Error;
-        TEST_EXPECT(Archive.Open(GetAlembicFixturePath(TEXT("blender_changing.abc")), Error) && Json::LoadFromFile(GetAlembicFixturePath(TEXT("blender_changing.json")), Expected));
+        TEST_CHECK(Archive.Open(GetAlembicFixturePath(TEXT("blender_changing.abc")), Error) && Json::LoadFromFile(GetAlembicFixturePath(TEXT("blender_changing.json")), Expected));
         const int32       Stack       = Archive.FindObject(TEXT("/Stack/Cube"));
         const FJsonValue& BlenderFrames = *Expected.Find(TEXT("scene"))->Find(TEXT("frames"));
-        TEST_EXPECT(AlembicSchemas::GetTopologyVariance(Archive, Stack) == EAlembicTopologyVariance::Heterogeneous && BlenderFrames.Num() == 4);
+        TEST_CHECK(AlembicSchemas::GetTopologyVariance(Archive, Stack) == EAlembicTopologyVariance::Heterogeneous && BlenderFrames.Num() == 4);
 
         TArray<FGeometryCacheSourceFrame> Frames;
         for (uint32 Sample = 0; Sample < 4; ++Sample)
@@ -482,10 +495,10 @@ bool GeometryCacheAsset_Test()
         Desc.bUVs      = true;
         FString    Asset;
         FJsonValue Details;
-        TEST_EXPECT(WriteCache(Root, TEXT("changing"), Desc, Frames, Asset, Details, Error));
+        TEST_CHECK(WriteCache(Root, TEXT("changing"), Desc, Frames, Asset, Details, Error));
 
         FGeometryCacheReader Reader;
-        TEST_EXPECT(Reader.OpenAsset(Asset, Error) && Reader.GetNumFrames() == 4 && !(Reader.GetFlags() & GeometryCacheAssets::ConstantTopologyFlag));
+        TEST_CHECK(Reader.OpenAsset(Asset, Error) && Reader.GetNumFrames() == 4 && !(Reader.GetFlags() & GeometryCacheAssets::ConstantTopologyFlag));
         for (int32 Index = 0; Index < Reader.GetNumFrames(); ++Index)
         {
             FGeometryCacheFrame Frame;
@@ -538,7 +551,7 @@ bool GeometryCacheAsset_Test()
         // The same frames give the same payload, byte for byte
         TArray<uint8> First;
         TArray<uint8> Second;
-        TEST_EXPECT(ReadBytes(Root + TEXT("/slots.dxgc"), First) && WriteCache(Root, TEXT("again"), Desc, Frames, Asset, Details, Error) && ReadBytes(Root + TEXT("/again.dxgc"), Second) && First == Second);
+        TEST_EXPECT(TestFile::ReadBytes(Root + TEXT("/slots.dxgc"), First) && WriteCache(Root, TEXT("again"), Desc, Frames, Asset, Details, Error) && TestFile::ReadBytes(Root + TEXT("/again.dxgc"), Second) && First == Second);
 
         // Frames that don't fit their points, and more or fewer frames than the cache holds
         FGeometryCacheWriter Writer;
@@ -716,7 +729,7 @@ bool GeometryCacheAsset_Test()
         FJsonValue Details;
         FString    Error;
         TArray<uint8> Payload;
-        TEST_EXPECT(WriteCache(Root, TEXT("small"), Desc, Frames, Asset, Details, Error) && ReadBytes(Root + TEXT("/small.dxgc"), Payload) && Payload.Size() > 200);
+        TEST_CHECK(WriteCache(Root, TEXT("small"), Desc, Frames, Asset, Details, Error) && TestFile::ReadBytes(Root + TEXT("/small.dxgc"), Payload) && Payload.Size() > 200);
 
         FGeometryCacheReader Reader;
         FGeometryCacheFrame  Frame;
@@ -752,7 +765,7 @@ bool GeometryCacheAsset_Test()
 
         Damaged = Payload;
         Damaged.Resize(Payload.Size() - 1);
-        TEST_EXPECT(!OpenDamaged(Damaged) && !Error.IsEmpty());
+        TEST_EXPECT(!OpenDamaged(Damaged) && Error.Contains(TEXT("lie past its")));
         Damaged.Resize(50);
         TEST_EXPECT(!OpenDamaged(Damaged) && Error.Contains(TEXT("too short")));
 
@@ -793,11 +806,13 @@ bool GeometryCacheAsset_Test()
             TEST_EXPECT(Handle && Handle->Write(Empty.Data(), 1) == 1);
         }
 
-        TEST_EXPECT(Importer.ImportFile(Root + TEXT("/Scheduled/shared_cachetest.abc"), TEXT("/Project/Shared")).Error == EAssetImportError::None && Reads->MostAtOnce == 1);
+        TEST_EXPECT(Importer.ImportFile(Root + TEXT("/Scheduled/shared_cachetest.abc"), TEXT("/Project/Shared")).Error == EAssetImportError::None && Reads->MostAtOnce.Load() == 1);
 
-        // Independent ones: each cache's asset its own polygon's corners, however many were read at once
-        Reads->MostAtOnce = 0;
-        TEST_EXPECT(Importer.ImportFile(Root + TEXT("/Scheduled/independent_cachetest.abc"), TEXT("/Project/Independent")).Error == EAssetImportError::None);
+        // Independent ones: several read at once, each cache's asset its own polygon's corners
+        Reads->MostAtOnce.Store(0);
+        Reads->bWait = true;
+        TEST_EXPECT(Importer.ImportFile(Root + TEXT("/Scheduled/independent_cachetest.abc"), TEXT("/Project/Independent")).Error == EAssetImportError::None && Reads->MostAtOnce.Load() > 1);
+        Reads->bWait = false;
         for (int32 Corners = 3; Corners <= 7; ++Corners)
         {
             FGeometryCacheReader Reader;

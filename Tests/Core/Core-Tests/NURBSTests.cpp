@@ -3,6 +3,7 @@
 #include <Core/Geometry/NURBS.h>
 
 #include "TestCommon/TestMacros.h"
+#include "TestCommon/TestMath.h"
 
 #include <cmath>
 
@@ -165,7 +166,7 @@ bool NURBS_Test()
     {
         FNURBSTessellation Tessellation;
         FString            Error;
-        TEST_EXPECT(NURBS::Tessellate(MakeCylinder(), 8, Tessellation, Error));
+        TEST_CHECK(NURBS::Tessellate(MakeCylinder(), 8, Tessellation, Error) && !Tessellation.Positions.IsEmpty() && Tessellation.Normals.Size() == Tessellation.Positions.Size());
         TEST_EXPECT(Tessellation.Triangles.Size() == 4 * 8 * 2 * 3);
 
         double RadiusError = 0.0;
@@ -175,8 +176,8 @@ bool NURBS_Test()
             const double* Position = &Tessellation.Positions[Vertex * 3];
             const double* Normal   = &Tessellation.Normals[Vertex * 3];
             const double  Radius   = std::sqrt(Position[0] * Position[0] + Position[1] * Position[1]);
-            RadiusError = std::fmax(RadiusError, std::fabs(Radius - 2.0));
-            NormalError = std::fmax(NormalError, std::fabs(Normal[0] * Position[0] / Radius + Normal[1] * Position[1] / Radius - 1.0) + std::fabs(Normal[2]));
+            RadiusError = std::fmax(RadiusError, TestMath::GetDifference(Radius, 2.0));
+            NormalError = std::fmax(NormalError, TestMath::GetDifference(Normal[0] * Position[0] / Radius + Normal[1] * Position[1] / Radius, 1.0) + TestMath::GetDifference(Normal[2], 0.0));
         }
 
         TEST_EXPECT(RadiusError < 1e-12 && NormalError < 1e-9);
@@ -189,7 +190,7 @@ bool NURBS_Test()
     {
         FNURBSTessellation Tessellation;
         FString            Error;
-        TEST_EXPECT(NURBS::Tessellate(MakeHemisphere(), 8, Tessellation, Error));
+        TEST_CHECK(NURBS::Tessellate(MakeHemisphere(), 8, Tessellation, Error) && !Tessellation.Positions.IsEmpty() && Tessellation.Normals.Size() == Tessellation.Positions.Size());
 
         double NormalError = 0.0;
         int32  NumAtPole   = 0;
@@ -197,7 +198,7 @@ bool NURBS_Test()
         {
             const double* Position = &Tessellation.Positions[Vertex * 3];
             const double* Normal   = &Tessellation.Normals[Vertex * 3];
-            NormalError = std::fmax(NormalError, std::fabs(Normal[0] * Position[0] + Normal[1] * Position[1] + Normal[2] * Position[2] - 1.0));
+            NormalError = std::fmax(NormalError, TestMath::GetDifference(Normal[0] * Position[0] + Normal[1] * Position[1] + Normal[2] * Position[2], 1.0));
             NumAtPole  += Position[2] > 1.0 - 1e-12 ? 1 : 0;
         }
 

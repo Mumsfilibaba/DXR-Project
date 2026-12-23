@@ -6,6 +6,7 @@
 #include <FormatUSD/USDSkel.h>
 
 #include "TestCommon/TestMacros.h"
+#include "TestCommon/TestMath.h"
 
 #include <cmath>
 #include <cstring>
@@ -46,7 +47,7 @@ static double CompareMatrices(const TArray<FDoubleMatrix>& Actual, const FJsonVa
     {
         for (int32 Index = 0; Index < 16; ++Index)
         {
-            Error = std::fmax(Error, std::fabs(Actual[Matrix].M[Index / 4][Index % 4] - Expected[Matrix][Index].GetDoubleOr(0.0)));
+            Error = std::fmax(Error, TestMath::GetDifference(Actual[Matrix].M[Index / 4][Index % 4], Expected[Matrix][Index].GetDoubleOr(1.0e30)));
         }
     }
 
@@ -63,7 +64,7 @@ static double CompareValues(const TArray<float>& Actual, const FJsonValue& Expec
     double Error = 0.0;
     for (int32 Index = 0; Index < Actual.Size(); ++Index)
     {
-        Error = std::fmax(Error, std::fabs(Actual[Index] - Expected[Index].GetDoubleOr(0.0)));
+        Error = std::fmax(Error, TestMath::GetDifference(Actual[Index], Expected[Index].GetDoubleOr(1.0e30)));
     }
 
     return Error;

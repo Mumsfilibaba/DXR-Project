@@ -11,6 +11,7 @@
 #include <FormatOpenEXR/OpenEXR.h>
 
 #include "TestCommon/TestMacros.h"
+#include "TestCommon/TestMath.h"
 
 // The fixtures' image, written by Fixtures/EXR/write_exr_fixtures.py with Blender 5.2: 37 x 21 pixels, its rows bottom-up in Blender and so
 // flipped in the file
@@ -110,12 +111,16 @@ static bool MatchesFixture(const FEXRImage& Image, float Tolerance)
 
         TArray64<float> Values;
         OpenEXR::GetChannelFloats(Image, Index, Values);
+        if (Values.Size() != FixtureWidth * FixtureHeight)
+        {
+            return false;
+        }
+
         for (int32 Row = 0; Row < FixtureHeight; ++Row)
         {
             for (int32 X = 0; X < FixtureWidth; ++X)
             {
-                const float Expected = GetFixtureValue(X, Row, Channel);
-                if (Math::Abs(Values[Row * FixtureWidth + X] - Expected) > Tolerance * Math::Max(1.0f, Math::Abs(Expected)))
+                if (!TestMath::IsNearRelative(Values[Row * FixtureWidth + X], GetFixtureValue(X, Row, Channel), Tolerance))
                 {
                     return false;
                 }
@@ -127,13 +132,13 @@ static bool MatchesFixture(const FEXRImage& Image, float Tolerance)
 }
 
 // The largest difference between the named channel of two images, relative for values above 1
-static float GetLargestDifference(const FEXRImage& First, const FEXRImage& Second, const CHAR_T* Name)
+static double GetLargestDifference(const FEXRImage& First, const FEXRImage& Second, const CHAR_T* Name)
 {
     const int32 FirstIndex  = OpenEXR::FindChannel(First, FString(Name));
     const int32 SecondIndex = OpenEXR::FindChannel(Second, FString(Name));
     if (FirstIndex < 0 || SecondIndex < 0)
     {
-        return TNumericLimits<float>::Max();
+        return TNumericLimits<double>::Max();
     }
 
     TArray64<float> FirstValues;
@@ -142,13 +147,13 @@ static float GetLargestDifference(const FEXRImage& First, const FEXRImage& Secon
     OpenEXR::GetChannelFloats(Second, SecondIndex, SecondValues);
     if (FirstValues.Size() != SecondValues.Size())
     {
-        return TNumericLimits<float>::Max();
+        return TNumericLimits<double>::Max();
     }
 
-    float Largest = 0.0f;
+    double Largest = 0.0;
     for (int32 Index = 0; Index < FirstValues.Size(); ++Index)
     {
-        Largest = Math::Max(Largest, Math::Abs(FirstValues[Index] - SecondValues[Index]) / Math::Max(1.0f, Math::Abs(SecondValues[Index])));
+        Largest = Math::Max(Largest, TestMath::GetDifference(FirstValues[Index], SecondValues[Index]) / Math::Max(1.0f, Math::Abs(SecondValues[Index])));
     }
 
     return Largest;
@@ -229,7 +234,7 @@ static bool MatchesOpenEXRDecode(const FEXRImage& Ours, const FEXRImage& Theirs)
 
             for (int32 Index = 0; Index < OurValues.Size(); ++Index)
             {
-                if (Math::Abs(OurValues[Index] - TheirValues[Index]) > 0.004f * Math::Max(1.0f, Math::Abs(TheirValues[Index])))
+                if (!TestMath::IsNearRelative(OurValues[Index], TheirValues[Index], 0.004))
                 {
                     return false;
                 }
@@ -1174,7 +1179,7 @@ bool OpenEXR_Test()
     TEST_SECTION(TEXT("LJ2K decodes as OpenEXR does: RGB through the irreversible wavelet, colour transform and lookup table, padded, the rest exactly, and OpenEXR 3.5.0's form"));
     {
         // Each *_openexr.exr is OpenEXR 3.5's own decode of the fixture, in the same pixel types, written by write_exr_recompressed_fixtures.py;
-        // the legacy ones were written by OpenEXR 3.5.1, and the range ones go from their type's lowest value to its highest
+        // the legacy ones were written by OpenEXR 3.5.1, and the range ones go up to their type's highest value
         for (const CHAR_T* Name : { TEXT("rgba_float_lj2k"), TEXT("bw_float_lj2k"), TEXT("noise_half_lj2k"), TEXT("noise_float_lj2k"), TEXT("tiled_noise_half_lj2k"),
             TEXT("tiled_noise_float_lj2k"), TEXT("range_half_lj2k"), TEXT("range_float_lj2k"), TEXT("noise_half_lj2k_legacy"), TEXT("rgba_float_lj2k_legacy"),
             TEXT("range_half_lj2k_legacy"), TEXT("range_float_lj2k_legacy") })
@@ -1574,7 +1579,7 @@ bool OpenEXR_Test()
 
         FEXRImage Image;
         FString   Error;
-        TEST_EXPECT(ReadBytes(Writer.Write(4, -2, 7, 1, 0, Lines), Image, Error) && Error.IsEmpty());
+        TEST_CHECK(ReadBytes(Writer.Write(4, -2, 7, 1, 0, Lines), Image, Error) && Error.IsEmpty() && Image.Levels.Size() == 1);
         TEST_EXPECT(Image.Levels[0].Width == 4 && Image.Levels[0].Height == 4 && Image.Header.DataWindow.MinY == -2);
 
         TArray64<float> Luminance;

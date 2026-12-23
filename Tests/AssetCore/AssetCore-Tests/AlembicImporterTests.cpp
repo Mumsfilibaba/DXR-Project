@@ -16,10 +16,12 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/AlembicTestArchive.h"
 #include "TestCommon/TestMacros.h"
 
 #include <cmath>
+#include <cstring>
 
 // Blender's Alembic exports imported: the scene against Blender's USD export of it through the USD importer, which places, mirrors and
 // winds meshes the engine's way already; the schema fixture's face sets, SubD, NURBS surface, instance, camera and what's left out; caches
@@ -147,24 +149,11 @@ static double GetPlacedArea(const FImportScene& Scene, int32 NodeIndex, bool& bO
     return Area;
 }
 
-static bool ReadBytes(const FString& Filename, TArray<uint8>& OutBytes)
-{
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
-    return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
-}
-
-static bool WriteBytes(const FString& Filename, const TArray<uint8>& Bytes)
-{
-    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
-}
-
 // A copy of a fixture with the bytes at Offset replaced
 static bool PatchCopy(const FString& From, const FString& To, int32 Offset, const TArray<uint8>& Replacement)
 {
     TArray<uint8> Bytes;
-    if (!ReadBytes(From, Bytes) || Offset < 0 || Offset + Replacement.Size() > Bytes.Size())
+    if (!TestFile::ReadBytes(From, Bytes) || Offset < 0 || Offset + Replacement.Size() > Bytes.Size())
     {
         return false;
     }
@@ -174,7 +163,7 @@ static bool PatchCopy(const FString& From, const FString& To, int32 Offset, cons
         Bytes[Offset + Index] = Replacement[Index];
     }
 
-    return WriteBytes(To, Bytes);
+    return TestFile::WriteBytes(To, Bytes);
 }
 
 static int32 FindBytes(const TArray<uint8>& Bytes, const char* Text)
@@ -234,7 +223,7 @@ static bool ImportFrames(FAssetImporter& Importer, const FString& Root, const CH
     FTestArchive Archive = MakeArchive(FString(), NumSamples);
     Archive.Top.Children.Add(Object);
     const FString Filename = Root + TEXT("/") + Name + TEXT(".abc");
-    if (!WriteBytes(Filename, WriteArchive(Archive)))
+    if (!TestFile::WriteBytes(Filename, WriteArchive(Archive)))
     {
         return false;
     }
@@ -290,7 +279,7 @@ bool AlembicImporter_Test()
 
         // The same corners with the same UVs, the same area, and every triangle facing where its normals do, for the cube and the sphere
         const CHAR_T* const Meshes[][2] = { { TEXT("Cube"), TEXT("Cube") }, { TEXT("Sphere"), TEXT("Sphere") } };
-        for (const auto& Names : Meshes)
+        for (const CHAR_T* const (&Names)[2] : Meshes)
         {
             const int32 AlembicNode = FindMeshNode(FromAlembic, Names[0], Names[1]);
             const int32 USDNode     = FindMeshNode(FromUSD, Names[0], Names[1]);
@@ -335,7 +324,7 @@ bool AlembicImporter_Test()
         }
 
         // The moving cube is a stub animation; nothing deforms
-        TEST_EXPECT(FromAlembic.Animations.Size() == 1 && FromAlembic.Animations[0].AnimatedNodes.Contains(FString(TEXT("Cube"))) && FromAlembic.GeometryCaches.IsEmpty());
+        TEST_CHECK(FromAlembic.Animations.Size() == 1 && FromAlembic.Animations[0].AnimatedNodes.Contains(FString(TEXT("Cube"))) && FromAlembic.GeometryCaches.IsEmpty());
         TEST_EXPECT(std::fabs(FromAlembic.Animations[0].StartTime - 1.0 / 24.0) < 1.0e-9 && std::fabs(FromAlembic.Animations[0].EndTime - 10.0 / 24.0) < 1.0e-9 && HasWarning(FromAlembic, TEXT("animates 1 transforms")));
     }
 
@@ -521,11 +510,12 @@ bool AlembicImporter_Test()
         FGeometryCacheReader Reader;
         FGeometryCacheFrame  Frame;
         FString              Error;
-        TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Return/GeometryCaches/Grid.dxrasset"), Error) && Reader.GetNumFrames() == 9 && (Reader.GetFlags() & GeometryCacheAssets::ConstantTopologyFlag));
+        TEST_CHECK(Reader.OpenAsset(Content + TEXT("/Return/GeometryCaches/Grid.dxrasset"), Error) && Reader.GetNumFrames() == 9 && (Reader.GetFlags() & GeometryCacheAssets::ConstantTopologyFlag));
         TEST_EXPECT(Reader.ReadFrame(8, Frame, Error) && std::fabs(Frame.Time - 9.0 / 24.0) < 1.0e-12 && !Frame.Indices.IsEmpty() && Reader.GetSlotNames().Size() == 1);
 
         FAssetMetadata Metadata;
-        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Return/GeometryCaches/Grid.dxrasset"), Metadata, Error) && Metadata.Details.Find(TEXT("Frames"))->GetInt64Or(-1) == 9);
+        TEST_CHECK(AssetMetadata::ReadFromFile(Content + TEXT("/Return/GeometryCaches/Grid.dxrasset"), Metadata, Error) && Metadata.Details.Find(TEXT("Frames")) && Metadata.Details.Find(TEXT("Materials")));
+        TEST_EXPECT(Metadata.Details.Find(TEXT("Frames"))->GetInt64Or(-1) == 9);
         TEST_EXPECT(Metadata.Details.Find(TEXT("Materials"))->Num() == 1 && Metadata.Dependencies.Size() == 1);
 
         int32 Leftovers = 0;
@@ -540,7 +530,7 @@ bool AlembicImporter_Test()
         // A cache that keeps its faces shares a vertex among corners whose normals and UVs never differ: the smooth sphere's 176 corners,
         // each with a normal of its own, make 70 vertices
         const FAssetImportResult Smooth = AssetImporter.ImportFile(GetFixturePath(TEXT("blender_smooth.abc")), TEXT("/Project/Smooth"));
-        TEST_EXPECT(Smooth.Error == EAssetImportError::None && Reader.OpenAsset(Content + TEXT("/Smooth/GeometryCaches/Sphere.dxrasset"), Error) && Reader.GetNumFrames() == 3);
+        TEST_CHECK(Smooth.Error == EAssetImportError::None && Reader.OpenAsset(Content + TEXT("/Smooth/GeometryCaches/Sphere.dxrasset"), Error) && Reader.GetNumFrames() == 3);
         TEST_EXPECT(Reader.GetNumVertices(0) == 70 && Reader.GetNumIndices(0) == (8 * 4 * 2 + 16) * 3);
 
         FAssetImportOptions Options;
@@ -555,7 +545,7 @@ bool AlembicImporter_Test()
     {
         // Blender's scene recorded as Maya's, which writes centimetres: the cube's mesh, 2 units across, comes in 2 cm across
         TArray<uint8> Bytes;
-        TEST_EXPECT(ReadBytes(GetFixturePath(TEXT("blender_scene.abc")), Bytes));
+        TEST_EXPECT(TestFile::ReadBytes(GetFixturePath(TEXT("blender_scene.abc")), Bytes));
         const int32 Application = FindBytes(Bytes, "_ai_Application=Blender");
         TEST_EXPECT(Application >= 0 && PatchCopy(GetFixturePath(TEXT("blender_scene.abc")), Root + TEXT("/maya.abc"), Application + 16, { 'M', 'a', 'y', 'a', ' ', '2', '4' }));
 
@@ -640,7 +630,7 @@ bool AlembicImporter_Test()
             Points.Blocks       = { MakeBlock(5, First), {}, MakeBlock(9, Second), {} };
             Archive.Top.Children.Add(Mesh);
             const FString Filename = Root + TEXT("/") + Name;
-            return WriteBytes(Filename, WriteArchive(Archive)) ? Filename : FString();
+            return TestFile::WriteBytes(Filename, WriteArchive(Archive)) ? Filename : FString();
         };
 
         const auto CountFrames = [&](const FString& Filename, double StartTime, double EndTime, FImportScene& OutScene)
@@ -734,7 +724,7 @@ bool AlembicImporter_Test()
             FAlembicImporter Importer;
             FImportScene     Scene;
             FString          Error;
-            TEST_EXPECT(WriteBytes(Root + TEXT("/cage.abc"), WriteArchive(Archive)) && Import(Importer, Root + TEXT("/cage.abc"), Options, Scene, Error));
+            TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/cage.abc"), WriteArchive(Archive)) && Import(Importer, Root + TEXT("/cage.abc"), Options, Scene, Error));
             TEST_EXPECT(Scene.Meshes.Size() == 1 && Scene.Meshes[0].Indices.Size() == 6 && Scene.GeometryCaches.Size() == 1 && Scene.GeometryCaches[0].Desc.bConstantTopology);
             for (const FSourceVertex& Vertex : Scene.Meshes.IsEmpty() ? TArray<FSourceVertex>() : Scene.Meshes[0].Vertices)
             {
@@ -766,7 +756,7 @@ bool AlembicImporter_Test()
         // UVs without indices, one per corner and then too few of them: the second frame's are zero, with a warning
         FTestObject Fewer = MakeMovingQuads(2);
         Fewer.Properties[0].Children.Add(MakeAnimated<float>(TEXT("uv"), EAlembicDataType::Float32, 2, { { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }, { 1, 1, 1, 1 } }, FaceVarying));
-        TEST_EXPECT(ImportFrames(AssetImporter, Root, TEXT("FewerUVs"), Fewer, 2, Frames, Result) && Frames.Size() == 2 && Frames[0].UVs[0] == 1.0f && Frames[1].UVs[0] == 0.0f);
+        TEST_EXPECT(ImportFrames(AssetImporter, Root, TEXT("FewerUVs"), Fewer, 2, Frames, Result) && Frames.Size() == 2 && !Frames[0].UVs.IsEmpty() && Frames[0].UVs[0] == 1.0f && !Frames[1].UVs.IsEmpty() && Frames[1].UVs[0] == 0.0f);
         TEST_EXPECT(Result.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("its UVs don't map onto its faces")); }));
 
         // As many UVs at every frame, though they move, keep one topology
@@ -778,7 +768,7 @@ bool AlembicImporter_Test()
             FAlembicImporter Importer;
             FImportScene     Scene;
             FString          Error;
-            TEST_EXPECT(WriteBytes(Root + TEXT("/sliding.abc"), WriteArchive(Archive)) && Import(Importer, Root + TEXT("/sliding.abc"), EMeshImportFlags::Default, Scene, Error));
+            TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/sliding.abc"), WriteArchive(Archive)) && Import(Importer, Root + TEXT("/sliding.abc"), EMeshImportFlags::Default, Scene, Error));
             TEST_EXPECT(Scene.GeometryCaches.Size() == 1 && Scene.GeometryCaches[0].Desc.bConstantTopology && Scene.GeometryCaches[0].Desc.bUVs);
         }
 
@@ -835,7 +825,7 @@ bool AlembicImporter_Test()
         FAlembicImporter Importer;
         FImportScene     Scene;
         FString          Error;
-        TEST_EXPECT(WriteBytes(Root + TEXT("/short.abc"), WriteArchive(Archive)) && Import(Importer, Root + TEXT("/short.abc"), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/short.abc"), WriteArchive(Archive)) && Import(Importer, Root + TEXT("/short.abc"), EMeshImportFlags::Default, Scene, Error));
         TEST_EXPECT(HasWarning(Scene, TEXT("its UVs don't map onto its faces")) && Scene.Meshes.Size() == 1 && Scene.Meshes[0].Vertices[0].TexCoord == FVector2(0.0f, 0.0f));
     }
 
@@ -853,7 +843,7 @@ bool AlembicImporter_Test()
         FAlembicImporter Importer;
         FImportScene     Scene;
         FString          Error;
-        TEST_EXPECT(WriteBytes(Root + TEXT("/doubling.abc"), WriteArchive(Archive)) && Import(Importer, Root + TEXT("/doubling.abc"), EMeshImportFlags::Default, Scene, Error));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/doubling.abc"), WriteArchive(Archive)) && Import(Importer, Root + TEXT("/doubling.abc"), EMeshImportFlags::Default, Scene, Error));
         TEST_EXPECT(Scene.Nodes.Size() == 1 << 22 && Scene.Warnings.Size() == 1 && HasWarning(Scene, TEXT("places more than 4194304 objects")));
     }
 

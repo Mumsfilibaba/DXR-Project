@@ -13,7 +13,9 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
+#include "TestCommon/TestMath.h"
 
 #include <cmath>
 
@@ -21,12 +23,6 @@
 static FString GetEmissiveFixture(const FString& Name)
 {
     return Paths::GetEngineDir() + TEXT("/Tests/AssetCore/AssetCore-Tests/Fixtures/Emissive/") + Name;
-}
-
-static bool WriteText(const FString& Filename, const FString& Text)
-{
-    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Filename);
-    return Handle && File::WriteTextFile(Handle.Get(), Text);
 }
 
 static const FImportMaterial* FindMaterial(const FImportScene& Scene, const FString& Name)
@@ -51,7 +47,7 @@ static bool MatchesBlender(const FImportMaterial& Material, const FJsonValue& Wa
     for (int32 Channel = 0; Channel < 3; ++Channel)
     {
         const double Expected = Emission[Channel].GetDoubleOr(-1.0);
-        if (std::fabs(Have[Channel] - Expected) > 1.0e-3 * (1.0 + std::fabs(Expected)))
+        if (!TestMath::IsNear(Have[Channel], Expected, 1.0e-3 * (1.0 + std::fabs(Expected))))
         {
             OutDifference = FString::Printf(TEXT("'%s' emits %f, %f, %f where Blender reads %f in channel %d"), *Material.Name, Have[0], Have[1], Have[2], Expected, Channel);
             return false;
@@ -108,10 +104,7 @@ bool Emissive_Test()
                 }
             }
 
-            for (const FString& Warning : Scene.Warnings)
-            {
-                TEST_EXPECT(!Warning.Contains(TEXT("emissive, which")));
-            }
+            TEST_EXPECT(Scene.Warnings.IsEmpty());
         }
     }
 
@@ -119,7 +112,7 @@ bool Emissive_Test()
     {
         const FString Root = File::MakeAbsolute(TEXT("EmissiveTests.Scratch"));
         File::CreateDirectoryTree(Root);
-        TEST_EXPECT(WriteText(Root + TEXT("/lights.usda"), FString(TEXT(R"(#usda 1.0
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/lights.usda"), FString(TEXT(R"(#usda 1.0
 (
     metersPerUnit = 1
     upAxis = "Y"

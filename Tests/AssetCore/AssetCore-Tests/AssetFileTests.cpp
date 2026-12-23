@@ -6,6 +6,7 @@
 #include <Core/Memory/Memory.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 static constexpr FGuid TestGuid(0x01234567u, 0x89ABCDEFu, 0xFEDCBA98u, 0x76543210u);
@@ -48,12 +49,6 @@ static TArray<uint8> ReadBytes(const FString& Filename)
     }
 
     return Bytes;
-}
-
-static bool WriteBytes(const FString& Filename, const TArray<uint8>& Bytes)
-{
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
 }
 
 bool AssetFile_Test()
@@ -170,7 +165,7 @@ bool AssetFile_Test()
 
         TArray<uint8> Bytes = ReadBytes(Filename);
         Bytes[static_cast<int32>(DataOffset + 10)] ^= 0xFF;
-        TEST_EXPECT(WriteBytes(Root + TEXT("/CorruptPayload.dxrasset"), Bytes));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/CorruptPayload.dxrasset"), Bytes));
 
         FAssetFileReader Reader;
         TEST_EXPECT(Reader.Open(Root + TEXT("/CorruptPayload.dxrasset"), Error));
@@ -193,21 +188,21 @@ bool AssetFile_Test()
 
         TArray<uint8> Header = Bytes;
         Header[24] ^= 0x01;
-        TEST_EXPECT(WriteBytes(Root + TEXT("/CorruptHeader.dxrasset"), Header));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/CorruptHeader.dxrasset"), Header));
 
         TArray<uint8> Truncated(Bytes.Data(), Bytes.Size() - 100);
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Truncated.dxrasset"), Truncated));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Truncated.dxrasset"), Truncated));
 
         TArray<uint8> Magic = Bytes;
         Magic[0] = 'X';
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Magic.dxrasset"), Magic));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Magic.dxrasset"), Magic));
 
         TArray<uint8> Newer = Bytes;
         Newer[8] = static_cast<uint8>(FAssetFile::CurrentVersion + 1);
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Newer.dxrasset"), Newer));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Newer.dxrasset"), Newer));
 
         TArray<uint8> Tiny(Bytes.Data(), 12);
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Tiny.dxrasset"), Tiny));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Tiny.dxrasset"), Tiny));
 
         FAssetFileReader Reader;
         FString Error;

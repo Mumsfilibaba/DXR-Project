@@ -52,7 +52,7 @@ bool RoundTrip_Test()
         TArray64<uint8>  Payload;
         FMeshAssetData   Mesh;
         FString          Error;
-        TEST_EXPECT(Reader.Open(Scratch + TEXT("/Content/RoundTrip/Meshes/Panel.dxrasset"), Error) && Reader.ReadChunk(AssetChunk::Data, Payload, Error) && MeshAssets::Read(Payload, Mesh, Error));
+        TEST_CHECK(Reader.Open(Scratch + TEXT("/Content/RoundTrip/Meshes/Panel.dxrasset"), Error) && Reader.ReadChunk(AssetChunk::Data, Payload, Error) && MeshAssets::Read(Payload, Mesh, Error));
         const TArray64<uint8>& Stream = Mesh.Mesh.PackedStreams[EMeshStream::Color];
         TArray<uint32>       Colors;
         for (int32 Vertex = 0; Mesh.Mesh.HasVertexColors() && Vertex * 4 + 3 < Stream.Size(); ++Vertex)
@@ -89,13 +89,15 @@ bool RoundTrip_Test()
         // The material multiplies by them, emits Blender's colour times strength, and passes half the light through refracted at 1.33
         FMaterialAssetData Lamp;
         TEST_EXPECT(MaterialAssets::LoadFromFile(Scratch + TEXT("/Content/RoundTrip/Materials/Lamp.dxrmaterial"), Lamp, Error));
+        TEST_CHECK(Reading.Find(TEXT("emission")) && Reading.Find(TEXT("emission"))->Num() >= 3 && Reading.Find(TEXT("transmission")) && Reading.Find(TEXT("ior")));
         const FJsonValue& Emission = *Reading.Find(TEXT("emission"));
         TEST_EXPECT(Lamp.bMultiplyVertexColor);
         TEST_EXPECT(IsNear(Lamp.EmissiveColor.R * Lamp.EmissiveIntensity, Emission[0].GetDoubleOr(0.0)) && IsNear(Lamp.EmissiveColor.G * Lamp.EmissiveIntensity, Emission[1].GetDoubleOr(0.0)) &&
                     IsNear(Lamp.EmissiveColor.B * Lamp.EmissiveIntensity, Emission[2].GetDoubleOr(0.0)));
         TEST_EXPECT(IsEnumFlagSet(Lamp.Info.MaterialFlags, EMaterialFlags::Translucent) && IsEnumFlagSet(Lamp.Info.MaterialFlags, EMaterialFlags::EnableRefraction));
         TEST_EXPECT(IsNear(1.0 - Lamp.Info.Opacity, Reading.Find(TEXT("transmission"))->GetDoubleOr(0.0)) && IsNear(Lamp.Info.IndexOfRefraction, Reading.Find(TEXT("ior"))->GetDoubleOr(0.0)));
-        File::DeleteDirectoryTree(Scratch);
+        Reader.Close();
+        TEST_EXPECT(File::DeleteDirectoryTree(Scratch));
     }
 
     TEST_END();

@@ -4,6 +4,7 @@
 #include <AssetCore/AssetMetadata.h>
 #include <AssetCore/VolumeAsset.h>
 #include <AssetCore/VolumeAssetFactory.h>
+#include <Core/Containers/Map.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Json/Json.h>
 #include <Core/Math/Float.h>
@@ -15,6 +16,7 @@
 #include <FormatOpenVDB/OpenVDB.h>
 
 #include "TestCommon/TestMacros.h"
+#include "TestCommon/TestMath.h"
 
 #include <cmath>
 #include <limits>
@@ -30,6 +32,33 @@
 static FString GetVDBFixturePath(const FString& Name)
 {
     return Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/OpenVDB/") + Name;
+}
+
+// A floating-point tree's value as a float: a double narrowed, a half widened
+static float ReadSourceFloat(const FOpenVDBTree& Tree, const uint8* Source)
+{
+    if (Tree.ValueType == TEXT("double"))
+    {
+        double Wide = 0.0;
+        Memory::Memcpy(&Wide, Source, sizeof(Wide));
+        return static_cast<float>(Wide);
+    }
+    else if (Tree.ValueType == TEXT("half"))
+    {
+        FFloat16 Half;
+        Memory::Memcpy(&Half.Encoded, Source, sizeof(uint16));
+        return Half.GetFloat();
+    }
+
+    float Single = 0.0f;
+    Memory::Memcpy(&Single, Source, sizeof(Single));
+    return Single;
+}
+
+// The leaf a voxel is in, as the key of a map of them
+static uint64 GetLeafKey(const int32 (&Coord)[3])
+{
+    return (static_cast<uint64>(Coord[0] >> 3 & 0x1FFFFF) << 42) | (static_cast<uint64>(Coord[1] >> 3 & 0x1FFFFF) << 21) | static_cast<uint64>(Coord[2] >> 3 & 0x1FFFFF);
 }
 
 // A value as the NanoVDB grid type holds it, from the tree's own value: floats for float-like and vector values, halves kept, integers kept
@@ -92,8 +121,9 @@ static bool SameValue(uint32 GridType, const FOpenVDBTree& Tree, const uint8* So
 }
 
 // A NanoVDB grid read through PNanoVDB against the tree it was written from: every voxel of a box of up to 40 a side from the leaves' first
-// corner, its value and active state; a quantized grid within Bound of the source at the leaves and exactly at tiles
-static bool MatchesTree(const TArray64<uint8>& Grid, const FOpenVDBTree& Tree, const FOpenVDBTransform& Transform, uint32 GridType, float Bound, FString& OutDifference)
+// corner, its value and active state. A quantized grid is within half a step of the source at the leaves, a step being the range of the leaf's
+// values over its codes, or within Tolerance for FpN, and exact at tiles
+static bool MatchesTree(const TArray64<uint8>& Grid, const FOpenVDBTree& Tree, const FOpenVDBTransform& Transform, uint32 GridType, float Tolerance, FString& OutDifference)
 {
     pnanovdb_buf_t         Buffer = pnanovdb_make_buf(reinterpret_cast<uint32_t*>(const_cast<uint8*>(Grid.Data())), static_cast<uint64_t>(Grid.Size()) / 4);
     pnanovdb_grid_handle_t Handle = { pnanovdb_address_null() };
@@ -135,7 +165,7 @@ static bool MatchesTree(const TArray64<uint8>& Grid, const FOpenVDBTree& Tree, c
         for (int32 Axis = 0; Axis < 3; ++Axis)
         {
             const double Expected = Point[0] * Transform.Matrix[Axis] + Point[1] * Transform.Matrix[4 + Axis] + Point[2] * Transform.Matrix[8 + Axis] + Transform.Matrix[12 + Axis];
-            if (std::fabs(Got[Axis] - Expected) > 1.0e-4 * (1.0 + std::fabs(Expected)))
+            if (!TestMath::IsNear(Got[Axis], Expected, 1.0e-4 * (1.0 + std::fabs(Expected))))
             {
                 OutDifference = FString::Printf(TEXT("the map takes an index point to %f where the transform gives %f"), Got[Axis], Expected);
                 return false;
@@ -147,6 +177,8 @@ static bool MatchesTree(const TArray64<uint8>& Grid, const FOpenVDBTree& Tree, c
     pnanovdb_readaccessor_t  Accessor;
     pnanovdb_readaccessor_init(&Accessor, Root);
     const bool  bLeaves  = Count > 0 && !Tree.Nodes.IsEmpty();
+    const bool  bQuantized = GridType == NanoVDB::TypeFp4 || GridType == NanoVDB::TypeFp8 || GridType == NanoVDB::TypeFp16 || GridType == NanoVDB::TypeFpN;
+    TMap<uint64, float> Bounds;
     int32       Corner[3] = { bLeaves ? Min[0] : -4, bLeaves ? Min[1] : -4, bLeaves ? Min[2] : -4 };
     for (const FOpenVDBNode& Node : Tree.Nodes)
     {
@@ -155,6 +187,22 @@ static bool MatchesTree(const TArray64<uint8>& Grid, const FOpenVDBTree& Tree, c
             for (int32 Axis = 0; Axis < 3; ++Axis)
             {
                 Corner[Axis] = Math::Min(Corner[Axis], Node.Origin[Axis]);
+            }
+
+            // How far a code of the leaf's can be from its value, float rounding of its largest included
+            if (bQuantized)
+            {
+                float Least    = ReadSourceFloat(Tree, Node.Values.Data());
+                float Greatest = Least;
+                for (int32 Voxel = 1; Voxel < 512; ++Voxel)
+                {
+                    const float Value = ReadSourceFloat(Tree, Node.Values.Data() + Voxel * Tree.ValueSize);
+                    Least    = Math::Min(Least, Value);
+                    Greatest = Math::Max(Greatest, Value);
+                }
+
+                const float Codes = GridType == NanoVDB::TypeFp4 ? 15.0f : GridType == NanoVDB::TypeFp8 ? 255.0f : 65535.0f;
+                Bounds.Add(GetLeafKey(Node.Origin), GridType == NanoVDB::TypeFpN ? Tolerance * 1.0001f : (Greatest - Least) / Codes * 0.5001f + Math::Max(Math::Abs(Least), Math::Abs(Greatest)) * 2.5e-7f);
             }
 
             // The box around the leaf's active voxels: its first corner, its extents and the flag saying there is one
@@ -205,30 +253,14 @@ static bool MatchesTree(const TArray64<uint8>& Grid, const FOpenVDBTree& Tree, c
                 const pnanovdb_address_t Address = pnanovdb_readaccessor_get_value_address_and_level(GridType, Buffer, &Accessor, &Ijk, &Level);
                 const bool bNanoActive = pnanovdb_readaccessor_is_active(GridType, Buffer, &Accessor, &Ijk) != 0;
                 bool bSame = bNanoActive == bActive;
-                if (GridType == NanoVDB::TypeFp4 || GridType == NanoVDB::TypeFp8 || GridType == NanoVDB::TypeFp16 || GridType == NanoVDB::TypeFpN)
+                if (bQuantized)
                 {
-                    // The source as a float: a double narrowed, a half widened
-                    float Exact = 0.0f;
-                    if (Tree.ValueType == TEXT("double"))
-                    {
-                        double Wide = 0.0;
-                        Memory::Memcpy(&Wide, Source, sizeof(Wide));
-                        Exact = static_cast<float>(Wide);
-                    }
-                    else if (Tree.ValueType == TEXT("half"))
-                    {
-                        FFloat16 Half;
-                        Memory::Memcpy(&Half.Encoded, Source, sizeof(uint16));
-                        Exact = Half.GetFloat();
-                    }
-                    else
-                    {
-                        Memory::Memcpy(&Exact, Source, sizeof(Exact));
-                    }
+                    const float Exact = ReadSourceFloat(Tree, Source);
                     const float Value = Level == 0 ? (GridType == NanoVDB::TypeFp4 ? pnanovdb_leaf_fp4_read_float(Buffer, Address, &Ijk) : GridType == NanoVDB::TypeFp8 ? pnanovdb_leaf_fp8_read_float(Buffer, Address, &Ijk) :
                                                       GridType == NanoVDB::TypeFp16 ? pnanovdb_leaf_fp16_read_float(Buffer, Address, &Ijk) : pnanovdb_leaf_fpn_read_float(Buffer, Address, &Ijk))
                                                    : pnanovdb_read_float(Buffer, Address);
-                    bSame = bSame && (Level == 0 ? std::fabs(Value - Exact) <= Bound : Value == Exact);
+                    const float* const Bound = Bounds.Find(GetLeafKey(Coord));
+                    bSame = bSame && (Level == 0 ? Bound && TestMath::IsNear(Value, Exact, *Bound) : Value == Exact);
                 }
                 else
                 {
@@ -247,8 +279,8 @@ static bool MatchesTree(const TArray64<uint8>& Grid, const FOpenVDBTree& Tree, c
     return true;
 }
 
-// Every grid of a fixture that NanoVDB holds, written at a precision and read back; quantized grids are checked within Bound of each value
-static bool MatchesFixture(const FString& Fixture, const FNanoVDBOptions& Options, float Bound, int32& OutGrids, FString& OutDifference)
+// Every grid of a fixture that NanoVDB holds, written at a precision and read back
+static bool MatchesFixture(const FString& Fixture, const FNanoVDBOptions& Options, int32& OutGrids, FString& OutDifference)
 {
     FOpenVDBFile File;
     FString      Error;
@@ -264,7 +296,13 @@ static bool MatchesFixture(const FString& Fixture, const FNanoVDBOptions& Option
         FOpenVDBTree      Tree;
         TArray64<uint8>   Grid;
         const FString     Class    = OpenVDB::GetString(OpenVDB::FindMetadata(File.GetGrids()[Index].Metadata, TEXT("class")), FString(TEXT("unknown")));
-        if (!File.ReadGrid(Index, Transform, Tree, Error) || Transform.bFrustum || Tree.ValueType == TEXT("bool"))
+        if (!File.ReadGrid(Index, Transform, Tree, Error))
+        {
+            OutDifference = FString::Printf(TEXT("%s grid '%s' can't be read: %s"), *Fixture, *File.GetGrids()[Index].Name, *Error);
+            return false;
+        }
+
+        if (Transform.bFrustum || Tree.ValueType == TEXT("bool"))
         {
             continue;
         }
@@ -277,7 +315,7 @@ static bool MatchesFixture(const FString& Fixture, const FNanoVDBOptions& Option
         }
 
         if (!File.ReadValues(Index, Tree, Error) || !NanoVDB::WriteGrid(File.GetGrids()[Index].Name, Class, Transform, Tree, Options, Grid, Error) ||
-            !MatchesTree(Grid, Tree, Transform, GridType, Bound, OutDifference))
+            !MatchesTree(Grid, Tree, Transform, GridType, Options.Tolerance, OutDifference))
         {
             OutDifference = FString::Printf(TEXT("%s grid '%s': %s%s"), *Fixture, *File.GetGrids()[Index].Name, *Error, *OutDifference);
             return false;
@@ -382,42 +420,35 @@ bool NanoVDB_Test()
         for (const CHAR_T* Fixture : { TEXT("grids"), TEXT("trees"), TEXT("fluid_zip_16"), TEXT("fluid_blosc_32"), TEXT("fluid_none_32") })
         {
             FString Difference;
-            TEST_EXPECT(MatchesFixture(Fixture, FNanoVDBOptions(), 0.0f, Grids, Difference));
+            TEST_EXPECT(MatchesFixture(Fixture, FNanoVDBOptions(), Grids, Difference));
             if (!Difference.IsEmpty())
             {
                 LOG_ERROR("%s", *Difference);
             }
         }
 
-        TEST_EXPECT(Grids >= 25);
+        TEST_EXPECT(Grids == 36);
     }
 
     TEST_SECTION(TEXT("Quantized floats within their error bounds through PNanoVDB: Fp4, Fp8 and Fp16 within half a step of each leaf's range, FpN within its tolerance, tiles exact"));
     {
-        // A step is the leaf's range over its codes, and every source value lies in [0, 2], the density's largest being 9.5
-        const struct
-        {
-            ENanoVDBPrecision Precision;
-            float             Bound;
-        } Cases[] = { { ENanoVDBPrecision::Fp4, 10.0f / 15.0f * 0.5001f }, { ENanoVDBPrecision::Fp8, 10.0f / 255.0f * 0.5001f }, { ENanoVDBPrecision::Fp16, 10.0f / 65535.0f * 0.51f },
-                      { ENanoVDBPrecision::FpN, 0.001f * 1.0001f } };
-        for (const auto& Case : Cases)
+        for (ENanoVDBPrecision Precision : { ENanoVDBPrecision::Fp4, ENanoVDBPrecision::Fp8, ENanoVDBPrecision::Fp16, ENanoVDBPrecision::FpN })
         {
             FNanoVDBOptions Options;
-            Options.Precision = Case.Precision;
-            Options.Tolerance = Case.Precision == ENanoVDBPrecision::FpN ? 0.001f : -1.0f;
+            Options.Precision = Precision;
+            Options.Tolerance = Precision == ENanoVDBPrecision::FpN ? 0.001f : -1.0f;
             int32 Grids = 0;
             for (const CHAR_T* Fixture : { TEXT("grids"), TEXT("fluid_zip_16"), TEXT("fluid_blosc_32") })
             {
                 FString Difference;
-                TEST_EXPECT(MatchesFixture(Fixture, Options, Case.Bound, Grids, Difference));
+                TEST_EXPECT(MatchesFixture(Fixture, Options, Grids, Difference));
                 if (!Difference.IsEmpty())
                 {
                     LOG_ERROR("%s", *Difference);
                 }
             }
 
-            TEST_EXPECT(Grids >= 10);
+            TEST_EXPECT(Grids == 14);
         }
     }
 

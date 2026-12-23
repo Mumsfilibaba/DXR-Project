@@ -1,18 +1,16 @@
 # The image corpus the AssetCore Corpus test imports, and what each image should decode to, read by Blender's own decoders (libpng,
-# libjpeg-turbo, its TGA, BMP and Radiance code, and OpenImageIO for PSD and GIF), none of them stb_image, which the texture factory uses:
-#   PngSuite/  Willem van Schaik's PngSuite (PngSuite.LICENSE): every image, the damaged ones refused; before 3.21a the two whose only fault is a chunk's CRC, which stb_image
-#              doesn't check; the other damaged ones (x*) are to be refused
+# libjpeg-turbo, its TGA, BMP and Radiance code, and OpenImageIO for PSD and GIF), none of them the engine's own:
+#   PngSuite/  Willem van Schaik's PngSuite (PngSuite.LICENSE): every image, the damaged ones (x*) refused, those whose only fault is a chunk's
+#              CRC among them
 #   blender_*  a 61x37 image with alpha written by Blender: JPEG in colour and grey, TGA in RLE, raw and grey, BMP in colour and with a
 #              palette, PNG at 16 bits and in grey, and a Radiance HDR of values up to 8
-#   psd_*      PSDs built by the format: RGB raw and PackBits, and RGB at 16 bits raw; and RGB at 16 bits in PackBits, as Photoshop writes
-#              its flattened image, and grey, which stb_image refuses until 3.21's PSD reader. None has a fourth channel: a flattened PSD's
-#              is transparency only when its layer section says so, which stb_image doesn't read (3.21)
+#   psd_*      PSDs built by the format: RGB at 8 and 16 bits, and grey, raw and in PackBits, as Photoshop writes its flattened image, some
+#              with a fourth channel, which is transparency only when the layer section says so
 #   gif_*      GIFs built by the format: a palette with a transparent index, and interlaced
 # images.json lists each image's size, its source's bits per sample and its check: "crc" for the CRC-32 of the RGBA8 the factory should
-# give (a 16-bit sample's top 8 bits, as stb_image keeps them), "near" for lossy JPEG with Blender's RGBA8 in hex and the difference
+# give (a 16-bit sample's top 8 bits, as the factory keeps them), "near" for lossy JPEG with Blender's RGBA8 in hex and the difference
 # allowed, "masked" the same with no difference allowed and no colour compared where a pixel is transparent, which decoders fill
-# differently (stb_image with 0, OpenImageIO with white), "float" for HDR with Blender's floats, and "refused", with "until" and the CRC
-# for a valid file refused until a later step.
+# differently, "float" for HDR with Blender's floats, and "refused" for a file no decoder should take.
 # Run with Blender: blender -b --factory-startup --python write_image_corpus.py -- <unpacked PngSuite-2017jul19 folder> <this folder>
 import json
 import os
@@ -26,8 +24,6 @@ import bpy
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import image_builders as builders
 
-# Every PngSuite image is kept: since 3.21a the PNG reader checks chunk CRCs, so the two whose only fault is a CRC are refused too
-SKIPPED = set()
 # How far a JPEG decode may differ from libjpeg-turbo's, per channel out of 255: none, as the JPEG reader computes its IDCT, upsampling and
 # colour conversion as libjpeg-turbo does
 JPEG_TOLERANCE = 0
@@ -50,13 +46,9 @@ def expected_rgba8(values, bits):
     return bytes(round(min(max(v, 0.0), 1.0) * 255) for v in values)
 
 
-def entry(folder, name, bits, check, until=None):
-    # A valid file the factory refuses until a later step reads it keeps that step and the CRC it should decode to then
+def entry(folder, name, bits, check):
     path = os.path.join(folder, name)
     item = {'file': name.replace(os.sep, '/'), 'bits': bits, 'check': check}
-    if until:
-        width, height, values = decode(path)
-        item.update({'until': until, 'width': width, 'height': height, 'crc': zlib.crc32(expected_rgba8(values, bits))})
     if check == 'refused':
         return item
     width, height, values = decode(path)
@@ -115,26 +107,26 @@ def built_images(folder):
     indices = [(x + y * 2) % 11 for y in range(height) for x in range(width)]
     cutout = [0 if (x * 3 + y * 5) % 7 < 2 else 255 for y in range(height) for x in range(width)]
     wide = [[min(65535, v * 257 + 3) for v in red], [v * 257 for v in green], [v * 251 for v in blue]]
-    files = [('psd_rgb_raw.psd', builders.psd(width, height, 3, 8, [red, green, blue], False), 8, 'crc', None),
-             ('psd_rgb_rle.psd', builders.psd(width, height, 3, 8, [red, green, blue], True), 8, 'crc', None),
-             ('psd_rgb16_raw.psd', builders.psd(width, height, 3, 16, wide, False), 16, 'crc', None),
-             ('psd_rgb16_rle.psd', builders.psd(width, height, 3, 16, wide, True), 16, 'crc', None),
-             ('psd_grey.psd', builders.psd(width, height, 1, 8, [red], True), 8, 'crc', None),
+    files = [('psd_rgb_raw.psd', builders.psd(width, height, 3, 8, [red, green, blue], False), 8, 'crc'),
+             ('psd_rgb_rle.psd', builders.psd(width, height, 3, 8, [red, green, blue], True), 8, 'crc'),
+             ('psd_rgb16_raw.psd', builders.psd(width, height, 3, 16, wide, False), 16, 'crc'),
+             ('psd_rgb16_rle.psd', builders.psd(width, height, 3, 16, wide, True), 16, 'crc'),
+             ('psd_grey.psd', builders.psd(width, height, 1, 8, [red], True), 8, 'crc'),
              # Four channels: transparency where the layer count is negative, alpha only 0 or 255 so no matte is in question, and a
              # fourth channel left out where it's positive
-             ('psd_rgba_raw.psd', builders.psd(width, height, 3, 8, [red, green, blue, cutout], False, -1), 8, 'masked', None),
-             ('psd_rgba_rle.psd', builders.psd(width, height, 3, 8, [red, green, blue, cutout], True, -1), 8, 'masked', None),
-             ('psd_rgba16_raw.psd', builders.psd(width, height, 3, 16, wide + [[v * 257 for v in cutout]], False, -1), 16, 'masked', None),
-             ('psd_rgba16_rle.psd', builders.psd(width, height, 3, 16, wide + [[v * 257 for v in cutout]], True, -1), 16, 'masked', None),
-             ('psd_greyalpha.psd', builders.psd(width, height, 1, 8, [red, cutout], True, -1), 8, 'masked', None),
-             ('psd_rgb_fourth_channel.psd', builders.psd(width, height, 3, 8, [red, green, blue, cutout], True, 1), 8, 'crc', None),
-             ('gif_palette.gif', builders.gif(width, height, palette, indices, transparent=4), 8, 'masked', None),
-             ('gif_interlaced.gif', builders.gif(width, height, palette, indices, interlaced=True), 8, 'crc', None)]
+             ('psd_rgba_raw.psd', builders.psd(width, height, 3, 8, [red, green, blue, cutout], False, -1), 8, 'masked'),
+             ('psd_rgba_rle.psd', builders.psd(width, height, 3, 8, [red, green, blue, cutout], True, -1), 8, 'masked'),
+             ('psd_rgba16_raw.psd', builders.psd(width, height, 3, 16, wide + [[v * 257 for v in cutout]], False, -1), 16, 'masked'),
+             ('psd_rgba16_rle.psd', builders.psd(width, height, 3, 16, wide + [[v * 257 for v in cutout]], True, -1), 16, 'masked'),
+             ('psd_greyalpha.psd', builders.psd(width, height, 1, 8, [red, cutout], True, -1), 8, 'masked'),
+             ('psd_rgb_fourth_channel.psd', builders.psd(width, height, 3, 8, [red, green, blue, cutout], True, 1), 8, 'crc'),
+             ('gif_palette.gif', builders.gif(width, height, palette, indices, transparent=4), 8, 'masked'),
+             ('gif_interlaced.gif', builders.gif(width, height, palette, indices, interlaced=True), 8, 'crc')]
     items = []
-    for name, data, bits, check, until in files:
+    for name, data, bits, check in files:
         with open(os.path.join(folder, name), 'wb') as file:
             file.write(data)
-        items.append(entry(folder, name, bits, check, until))
+        items.append(entry(folder, name, bits, check))
     return items
 
 
@@ -144,7 +136,7 @@ def png_suite(source, folder):
     shutil.copyfile(os.path.join(source, 'PngSuite.LICENSE'), os.path.join(target, 'PngSuite.LICENSE'))
     items = []
     for name in sorted(os.listdir(source)):
-        if not name.endswith('.png') or name == 'PngSuite.png' or name in SKIPPED:
+        if not name.endswith('.png') or name == 'PngSuite.png':
             continue
         shutil.copyfile(os.path.join(source, name), os.path.join(target, name))
         bits = int(name[6:8]) if name[6:8].isdigit() else 8

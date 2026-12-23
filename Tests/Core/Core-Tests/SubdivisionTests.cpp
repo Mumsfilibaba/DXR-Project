@@ -6,6 +6,7 @@
 #include <Core/Misc/Paths.h>
 
 #include "TestCommon/TestMacros.h"
+#include "TestCommon/TestMath.h"
 
 #include <algorithm>
 #include <cmath>
@@ -364,8 +365,14 @@ static bool CompareCase(const FJsonValue& Case, const TArray<int32>& Holes, bool
             }
 
             const int32 Value = Refiner.GetFaceVaryingIndices(0)[Start + Corner];
-            UVError = std::max(UVError, std::fabs(UVs[Value * 2] - ExpectedUVs[ExpectedCorner * 2]));
-            UVError = std::max(UVError, std::fabs(UVs[Value * 2 + 1] - ExpectedUVs[ExpectedCorner * 2 + 1]));
+            if (ExpectedCorner < 0)
+            {
+                OutDifference = FString::Printf(TEXT("corner %d of face %d isn't one of the oracle's"), Corner, Face);
+                return false;
+            }
+
+            UVError = std::max(UVError, TestMath::GetDifference(UVs[Value * 2], ExpectedUVs[ExpectedCorner * 2]));
+            UVError = std::max(UVError, TestMath::GetDifference(UVs[Value * 2 + 1], ExpectedUVs[ExpectedCorner * 2 + 1]));
         }
     }
 
@@ -422,6 +429,7 @@ bool Subdivision_Test()
         }
 
         const FJsonValue& Cases = *Fixtures.Find(TEXT("cases"));
+        TEST_EXPECT(Cases.Num() == 54);
         for (int32 Index = 0; Index < Cases.Num(); ++Index)
         {
             FString Difference;
@@ -438,8 +446,9 @@ bool Subdivision_Test()
     TEST_SECTION(TEXT("Loop, Chaikin creases, the smooth triangle rule, holes and no boundary interpolation as OpenSubdiv itself refines them"));
     {
         FJsonValue Fixtures;
-        TEST_EXPECT(Json::LoadFromFile(GetSubdivisionFixturePath(TEXT("subdivision_opensubdiv.json")), Fixtures) && Fixtures.Find(TEXT("cases")));
+        TEST_EXPECT(Json::LoadFromFile(GetSubdivisionFixturePath(TEXT("subdivision_opensubdiv.json")), Fixtures));
         const FJsonValue* Cases = Fixtures.Find(TEXT("cases"));
+        TEST_EXPECT(Cases && Cases->Num() == 53);
         for (int32 Index = 0; Cases && Index < Cases->Num(); ++Index)
         {
             FString Difference;
@@ -456,11 +465,12 @@ bool Subdivision_Test()
     TEST_SECTION(TEXT("Holes and no boundary interpolation take faces out of the surface and leave the points where they were"));
     {
         FJsonValue Fixtures;
-        TEST_EXPECT(Json::LoadFromFile(GetSubdivisionFixturePath(TEXT("subdivision_blender.json")), Fixtures));
+        TEST_CHECK(Json::LoadFromFile(GetSubdivisionFixturePath(TEXT("subdivision_blender.json")), Fixtures) && Fixtures.Find(TEXT("cases")));
         const FJsonValue& Cases = *Fixtures.Find(TEXT("cases"));
         const TArray<int32> GridHoles  = { 4, 5 };
         const TArray<int32> CubeHoles  = { 1 };
         const TArray<int32> TowerHoles = { 6 };
+        int32               NumCompared = 0;
         for (int32 Index = 0; Index < Cases.Num(); ++Index)
         {
             const FString Name = Cases[Index].Find(TEXT("name"))->GetStringOr(TEXT(""));
@@ -474,6 +484,7 @@ bool Subdivision_Test()
                 }
 
                 TEST_EXPECT(bMatches);
+                ++NumCompared;
             }
             else if (Name == TEXT("cube_creases") || Name == TEXT("cube_island_uvs_CornersOnly") || Name == TEXT("grid_EdgeAndCorner"))
             {
@@ -484,8 +495,11 @@ bool Subdivision_Test()
                 }
 
                 TEST_EXPECT(bMatches);
+                ++NumCompared;
             }
         }
+
+        TEST_EXPECT(NumCompared == 7);
     }
 
     TEST_SECTION(TEXT("Cages the schemes can't refine are refused"));

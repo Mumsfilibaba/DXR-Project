@@ -2,7 +2,8 @@
 # Blender's FBX importer reads of materials, textures and videos through its own functions: each material's shading model, the properties
 # blen_read_material reads (with the Phong template, as Blender takes it, and without any template), and the textures connected to its
 # properties; each texture's file names, UV set, wrap modes, translation, rotation and scaling, and its video; and each video's embedded
-# content as its length and CRC-32. For blender_textures.fbx everything, and up to 40 of each of the sample scenes'. Run with Blender 5.2:
+# content as its length and CRC-32. For blender_textures.fbx and the corners.fbx that write_fbx_geometry_fixtures.py writes everything, and up
+# to 40 of each of the sample scenes'. Run with Blender 5.2:
 #   blender -b --factory-startup --python write_fbx_material_fixtures.py -- <engine folder> <fixture folder> <scratch folder>
 import json
 import os
@@ -104,7 +105,7 @@ def props_string(props, key):
 
 
 result = {}
-for path, everything in [(textures_path, True)] + [(os.path.join(engine, 'Assets', 'Scenes', p), False) for p in (
+for path, everything in [(textures_path, True), (os.path.join(folder, 'corners.fbx'), True)] + [(os.path.join(engine, 'Assets', 'Scenes', p), False) for p in (
         'Bistro/BistroExterior.fbx', 'EmeraldSquare/EmeraldSquare_Day.fbx', 'SunTemple/SunTemple.fbx')]:
     if os.path.exists(path):
         key = os.path.relpath(path, engine).replace('\\', '/')

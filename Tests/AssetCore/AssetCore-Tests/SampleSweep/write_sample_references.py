@@ -1,7 +1,7 @@
 # References for the opt-in SampleSweep test, made by Blender's own readers from third-party sample packages, so they're written beside the
 # packages rather than committed: every TIFF under the roots as libtiff (through OpenImageIO) decodes it, the CRC-32 of the RGBA8 the
 # texture factory should give, a 16-bit sample rounded to 8 bits as the factory rounds it; and every DWAA or DWAB OpenEXR as OpenEXR decodes
-# it, its RGBA as 32-bit floats, top row first, in <name>.f32 beside references.json.
+# it, its RGBA as 32-bit floats, top row first, in <number>_<name>.f32 beside references.json.
 # Run with Blender: blender -b --factory-startup --python write_sample_references.py -- <output folder> <root> [<root> ...]
 # then point DXR_SAMPLE_REFERENCES at the output folder.
 import json
@@ -63,7 +63,7 @@ if __name__ == '__main__':
                     print('TIFF', path, width, height)
                 elif lower.endswith('.exr') and exr_compression(path) in DWA_COMPRESSIONS:
                     width, height, pixels = decode(path)
-                    raw = os.path.splitext(name)[0] + '.f32'
+                    raw = '%04d_%s.f32' % (len(references), os.path.splitext(name)[0])
                     pixels.astype('<f4').tofile(os.path.join(output, raw))
                     references.append({'file': os.path.abspath(path).replace('\\', '/'), 'kind': 'dwa', 'width': width, 'height': height, 'raw': raw})
                     print('DWA', path, width, height)

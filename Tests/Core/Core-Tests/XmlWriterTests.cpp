@@ -371,7 +371,7 @@ bool XmlWriter_Test()
 
     TEST_SECTION(TEXT("A file is saved whole, in UTF-8, and one that's refused leaves the last one there"));
     {
-        const FString Path = Paths::GetEngineDir() + TEXT("/Tests/Core/Core-Tests/XmlWriter.Scratch/document.xml");
+        const FString Path = TEXT("XmlWriterTests.Scratch/document.xml");
         FXmlDocument  Document;
         FXmlDocument  Saved;
         FString       Error;
@@ -382,7 +382,7 @@ bool XmlWriter_Test()
         Refused.CreateRoot(TEXT("1"));
         TEST_EXPECT(!Xml::SaveToFile(Path, Refused, &Error) && Error.Contains(TEXT("'1' isn't a name")));
         TEST_EXPECT(Xml::LoadFromFile(Path, Saved, nullptr, GReadWhole) && IsSameDocument(Document, Saved));
-        File::DeleteDirectoryTree(Paths::GetEngineDir() + TEXT("/Tests/Core/Core-Tests/XmlWriter.Scratch"));
+        File::DeleteDirectoryTree(TEXT("XmlWriterTests.Scratch"));
     }
 
     TEST_END();

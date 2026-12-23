@@ -16,18 +16,13 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 // The fixtures write_colour_fixtures.py writes with Blender, and colours.json, the colours Blender's importers read back from each
 static FString GetColourFixture(const FString& Name)
 {
     return Paths::GetEngineDir() + TEXT("/Tests/AssetCore/AssetCore-Tests/Fixtures/Colours/") + Name;
-}
-
-static bool WriteText(const FString& Filename, const FString& Text)
-{
-    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Filename);
-    return Handle && File::WriteTextFile(Handle.Get(), Text);
 }
 
 static TArray<uint32> GetDistinctColors(const FImportScene& Scene)
@@ -148,7 +143,7 @@ bool VertexColor_Test()
     {
         const FString Root = File::MakeAbsolute(TEXT("VertexColorTests.Scratch"));
         File::CreateDirectoryTree(Root);
-        TEST_EXPECT(WriteText(Root + TEXT("/rules.usda"), FString(TEXT(R"(#usda 1.0
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/rules.usda"), FString(TEXT(R"(#usda 1.0
 (
     metersPerUnit = 1
     upAxis = "Y"
@@ -274,6 +269,11 @@ def Scope "Looks"
         TEST_EXPECT(Bound && Varying && Unbound && Tinted && Smooth);
         if (Bound && Varying && Unbound && Tinted && Smooth)
         {
+            for (const FImportNode* Node : { Varying, Unbound, Tinted, Smooth })
+            {
+                TEST_CHECK(Node->Materials.Size() == 1 && Scene.Materials.IsValidIndex(Node->Materials[0]) && !Scene.Meshes[Node->Mesh].Vertices.IsEmpty());
+            }
+
             TEST_EXPECT(!Scene.Meshes[Bound->Mesh].HasVertexColors());
 
             // A colour by point, displayOpacity its alpha, on a material that doesn't multiply by it
@@ -299,6 +299,10 @@ def Scope "Looks"
             SmoothOnly.Meshes.Add(Scene.Meshes[Smooth->Mesh]);
             const TArray<uint32> SmoothColors = GetDistinctColors(SmoothOnly);
             TEST_EXPECT(SmoothColors.Size() > 4 && Scene.Materials[Smooth->Materials[0]].bMultiplyVertexColor);
+            for (const FColor& Corner : { FColor(255, 0, 0, 255), FColor(0, 255, 0, 255), FColor(0, 0, 255, 255), FColor(255, 255, 255, 255) })
+            {
+                TEST_EXPECT(SmoothColors.Contains(Corner.ToPackedRGBA()));
+            }
         }
 
         File::DeleteDirectoryTree(Root);
@@ -341,7 +345,8 @@ def Scope "Looks"
 
         FMaterialAssetData Material;
         TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/Colours/Materials/Painted.dxrmaterial"), Material, Error) && Material.bMultiplyVertexColor);
-        File::DeleteDirectoryTree(File::MakeAbsolute(TEXT("VertexColorTests.Scratch")));
+        Reader.Close();
+        TEST_EXPECT(File::DeleteDirectoryTree(File::MakeAbsolute(TEXT("VertexColorTests.Scratch"))));
     }
 
     TEST_END();

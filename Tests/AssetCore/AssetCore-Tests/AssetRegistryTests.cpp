@@ -5,6 +5,7 @@
 #include <Core/Filesystem/File.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 static constexpr FGuid BrickTexture(0x11111111u, 0x1u, 0x1u, 0x1u);
@@ -13,13 +14,6 @@ static constexpr FGuid BrickMaterial(0x33333333u, 0x3u, 0x3u, 0x3u);
 static constexpr FGuid LevelScene(0x44444444u, 0x4u, 0x4u, 0x4u);
 static constexpr FGuid ChairModel(0x55555555u, 0x5u, 0x5u, 0x5u);
 static constexpr FGuid NewTexture(0x66666666u, 0x6u, 0x6u, 0x6u);
-
-static bool WriteText(const FString& Filename, const FString& Text)
-{
-    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && File::WriteTextFile(FileHandle.Get(), Text);
-}
 
 static bool WriteAsset(const FString& Filename, const FGuid& Guid, EAssetType Type)
 {
@@ -32,7 +26,7 @@ static bool WriteAsset(const FString& Filename, const FGuid& Guid, EAssetType Ty
 
 static bool WriteTextAsset(const FString& Filename, const FGuid& Guid, const CHAR_T* Type)
 {
-    return WriteText(Filename, FString::Printf(TEXT("{\n    \"Version\": 1,\n    \"Guid\": \"%s\",\n    \"Type\": \"%s\"\n}\n"), *Guid.ToString(), Type));
+    return TestFile::WriteText(Filename, FString::Printf(TEXT("{\n    \"Version\": 1,\n    \"Guid\": \"%s\",\n    \"Type\": \"%s\"\n}\n"), *Guid.ToString(), Type));
 }
 
 static bool ContainsError(const FAssetRegistry& Registry, const CHAR_T* First, const CHAR_T* Second = nullptr)
@@ -59,16 +53,16 @@ bool AssetRegistry_Test()
 
     TEST_EXPECT(WriteAsset(EngineContent + TEXT("/Textures/Brick.dxrasset"), BrickTexture, EAssetType::Texture));
     TEST_EXPECT(WriteAsset(EngineContent + TEXT("/Meshes/Cube.dxrasset"), CubeMesh, EAssetType::Mesh));
-    TEST_EXPECT(WriteText(EngineContent + TEXT("/Textures/Brick.png"), TEXT("Not an asset")));
-    TEST_EXPECT(WriteText(EngineContent + TEXT("/Readme.txt"), TEXT("Not an asset")));
+    TEST_EXPECT(TestFile::WriteText(EngineContent + TEXT("/Textures/Brick.png"), TEXT("Not an asset")));
+    TEST_EXPECT(TestFile::WriteText(EngineContent + TEXT("/Readme.txt"), TEXT("Not an asset")));
     TEST_EXPECT(WriteTextAsset(ProjectContent + TEXT("/Materials/Brick.dxrmaterial"), BrickMaterial, TEXT("Material")));
     TEST_EXPECT(WriteTextAsset(ProjectContent + TEXT("/Scenes/Level 1.dxrscene"), LevelScene, TEXT("Scene")));
     TEST_EXPECT(WriteTextAsset(ProjectContent + TEXT("/Models/Chair.dxrmodel"), ChairModel, TEXT("Model")));
 
-    TEST_EXPECT(WriteText(ProjectContent + TEXT("/Broken.dxrasset"), TEXT("Not an asset file")));
-    TEST_EXPECT(WriteText(ProjectContent + TEXT("/Materials/NoGuid.dxrmaterial"), TEXT("{ \"Version\": 1, \"Type\": \"Material\" }")));
+    TEST_EXPECT(TestFile::WriteText(ProjectContent + TEXT("/Broken.dxrasset"), TEXT("Not an asset file")));
+    TEST_EXPECT(TestFile::WriteText(ProjectContent + TEXT("/Materials/NoGuid.dxrmaterial"), TEXT("{ \"Version\": 1, \"Type\": \"Material\" }")));
     TEST_EXPECT(WriteTextAsset(ProjectContent + TEXT("/Scenes/WrongType.dxrscene"), FGuid(0x7u, 0x7u, 0x7u, 0x7u), TEXT("Material")));
-    TEST_EXPECT(WriteText(ProjectContent + TEXT("/Scenes/NotJson.dxrscene"), TEXT("{ \"Guid\": ")));
+    TEST_EXPECT(TestFile::WriteText(ProjectContent + TEXT("/Scenes/NotJson.dxrscene"), TEXT("{ \"Guid\": ")));
     TEST_EXPECT(WriteAsset(ProjectContent + TEXT("/Textures/Copy.dxrasset"), BrickTexture, EAssetType::Texture));
 
     FContentMounts Mounts;
@@ -209,11 +203,11 @@ bool AssetRegistry_Test()
         const int32 NumAssets = Registry.GetNumAssets();
 
         const FString Valid = FString::Printf(TEXT("{ \"Version\": 1, \"Assets\": [ { \"Guid\": \"%s\", \"Type\": \"Texture\", \"Path\": \"/Engine/A.dxrasset\" } ] }"), *NewTexture.ToString());
-        TEST_EXPECT(WriteText(Root + TEXT("/Valid.json"), Valid));
-        TEST_EXPECT(WriteText(Root + TEXT("/Newer.json"), TEXT("{ \"Version\": 2, \"Assets\": [] }")));
-        TEST_EXPECT(WriteText(Root + TEXT("/Broken.json"), TEXT("{ \"Version\": 1, \"Assets\": [")));
-        TEST_EXPECT(WriteText(Root + TEXT("/Unmounted.json"), FString::Printf(TEXT("{ \"Version\": 1, \"Assets\": [ { \"Guid\": \"%s\", \"Type\": \"Texture\", \"Path\": \"/Other/A.dxrasset\" } ] }"), *NewTexture.ToString())));
-        TEST_EXPECT(WriteText(Root + TEXT("/Twice.json"), FString::Printf(TEXT("{ \"Version\": 1, \"Assets\": [ { \"Guid\": \"%s\", \"Type\": \"Texture\", \"Path\": \"/Engine/A.dxrasset\" }, { \"Guid\": \"%s\", \"Type\": \"Mesh\", \"Path\": \"/Engine/B.dxrasset\" } ] }"), *NewTexture.ToString(), *NewTexture.ToString())));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Valid.json"), Valid));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Newer.json"), TEXT("{ \"Version\": 2, \"Assets\": [] }")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Broken.json"), TEXT("{ \"Version\": 1, \"Assets\": [")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Unmounted.json"), FString::Printf(TEXT("{ \"Version\": 1, \"Assets\": [ { \"Guid\": \"%s\", \"Type\": \"Texture\", \"Path\": \"/Other/A.dxrasset\" } ] }"), *NewTexture.ToString())));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Twice.json"), FString::Printf(TEXT("{ \"Version\": 1, \"Assets\": [ { \"Guid\": \"%s\", \"Type\": \"Texture\", \"Path\": \"/Engine/A.dxrasset\" }, { \"Guid\": \"%s\", \"Type\": \"Mesh\", \"Path\": \"/Engine/B.dxrasset\" } ] }"), *NewTexture.ToString(), *NewTexture.ToString())));
 
         FString Error;
         TEST_EXPECT(!Registry.LoadFromFile(Root + TEXT("/Missing.json"), Error) && Error.Contains(TEXT("Could not open")));

@@ -102,21 +102,20 @@ def interlace_order(height):
 
 
 class Frame:
-    def __init__(self, left, top, indices, palette=None, transparent=None, disposal=0, interlaced=False, clear_every=None, defer_clear=False,
-                 min_code_size=None):
+    def __init__(self, left, top, indices, palette=None, transparent=None, disposal=0, interlaced=False, clear_every=None, defer_clear=False):
         self.left, self.top, self.indices, self.palette = left, top, np.array(indices), palette
         self.transparent, self.disposal, self.interlaced = transparent, disposal, interlaced
-        self.clear_every, self.defer_clear, self.min_code_size = clear_every, defer_clear, min_code_size
+        self.clear_every, self.defer_clear = clear_every, defer_clear
 
 
-def gif(width, height, global_palette, frames, background=0, version=b'89a', extras=b''):
+def gif(width, height, global_palette, frames, version=b'89a'):
     out = bytearray(b'GIF' + version)
     flags = 0
     table = b''
     if global_palette is not None:
         size, table = colour_table(global_palette)
         flags = 0x80 | (7 << 4) | size
-    out += struct.pack('<HHBBB', width, height, flags, background, 0) + table + extras
+    out += struct.pack('<HHBBB', width, height, flags, 0, 0) + table
     for frame in frames:
         # Every GIF89a frame gets a graphic control extension, as Blender's reader loads none without one
         if version == b'89a':
@@ -133,7 +132,7 @@ def gif(width, height, global_palette, frames, background=0, version=b'89a', ext
         out += b'\x2C' + struct.pack('<HHHHB', frame.left, frame.top, w, h, flags) + local
         rows = interlace_order(h) if frame.interlaced else range(h)
         stream = [int(v) for y in rows for v in frame.indices[y]]
-        out += lzw_encode(stream, frame.min_code_size or bits, frame.clear_every, frame.defer_clear)
+        out += lzw_encode(stream, bits, frame.clear_every, frame.defer_clear)
     return bytes(out + b'\x3B')
 
 

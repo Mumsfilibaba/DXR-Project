@@ -9,7 +9,9 @@
 #include <Core/Platform/PlatformFile.h>
 #include <FormatOpenVDB/OpenVDB.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
+#include "TestCommon/TestMath.h"
 
 #include <cmath>
 #include <cstring>
@@ -28,13 +30,6 @@ static bool ReadVDBFixture(const FString& Filename, TArray<uint8>& OutBytes)
 {
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
     return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
-}
-
-static bool WriteVDBBytes(const FString& Filename, const TArray<uint8>& Bytes)
-{
-    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
 }
 
 static FString ToVDBHex(const TArray<uint8>& Bytes)
@@ -377,6 +372,12 @@ static bool MatchesTrees(const FString& Fixture, FString& OutDifference)
     }
 
     const FJsonValue* Grids = Expected.Find(TEXT("openvdb"))->Find(TEXT("grids"));
+    if (File.GetGrids().Size() != Grids->Num())
+    {
+        OutDifference = FString::Printf(TEXT("%s holds %d grids where OpenVDB reads %d"), *Fixture, File.GetGrids().Size(), Grids->Num());
+        return false;
+    }
+
     for (int32 Index = 0; Index < File.GetGrids().Size(); ++Index)
     {
         const FOpenVDBGridInfo& Grid = File.GetGrids()[Index];
@@ -414,7 +415,7 @@ static bool MatchesTrees(const FString& Fixture, FString& OutDifference)
             TransformPoint(Transform, Points[Point], Placed);
             for (int32 Axis = 0; Axis < 3; ++Axis)
             {
-                if (std::fabs(Placed[Axis] - World[Point][Axis].GetDoubleOr(1.0e300)) > 1.0e-12)
+                if (!TestMath::IsNear(Placed[Axis], World[Point][Axis].GetDoubleOr(1.0e300), 1.0e-12))
                 {
                     OutDifference = FString::Printf(TEXT("%s grid '%s''s %s takes point %d to %f on axis %d"), *Fixture, *Grid.Name, *Transform.MapType, Point, Placed[Axis], Axis);
                     return false;
@@ -528,6 +529,12 @@ static bool MatchesValues(const FString& Fixture, FString& OutDifference)
     }
 
     const FJsonValue* Grids = Expected.Find(TEXT("openvdb"))->Find(TEXT("grids"));
+    if (File.GetGrids().Size() != Grids->Num())
+    {
+        OutDifference = FString::Printf(TEXT("%s holds %d grids where OpenVDB reads %d"), *Fixture, File.GetGrids().Size(), Grids->Num());
+        return false;
+    }
+
     for (int32 Index = 0; Index < File.GetGrids().Size(); ++Index)
     {
         const FOpenVDBGridInfo& Grid = File.GetGrids()[Index];
@@ -637,11 +644,6 @@ static TArray<double> GetPointComponents(EOpenVDBPointValueType Type, int32 Comp
     }
 
     return Result;
-}
-
-static bool NearlyEqual(double Value, double Expected)
-{
-    return std::fabs(Value - Expected) <= 1.0e-6 * Math::Max(1.0, std::fabs(Expected));
 }
 
 // Every point of a file of points.vdb's grids against what write_points_fixture.py encoded, and each grid's leaves, voxels and voxel offsets
@@ -783,7 +785,7 @@ static bool MatchesPoints(const FString& Filename, FString& OutDifference)
                             OpenVDB::IndexToWorld(Transform, Index3, World);
                             for (int32 Axis = 0; Axis < 3; ++Axis)
                             {
-                                bSame = bSame && NearlyEqual(World[Axis], Want.Find(TEXT("world"))->operator[](Axis).GetDoubleOr(1.0e300));
+                                bSame = bSame && TestMath::IsNearRelative(World[Axis], Want.Find(TEXT("world"))->operator[](Axis).GetDoubleOr(1.0e300), 1.0e-6);
                             }
                         }
                         else if (Desc.Codec == TEXT("str"))
@@ -798,7 +800,7 @@ static bool MatchesPoints(const FString& Filename, FString& OutDifference)
                             bSame = Field != nullptr && (Field->IsArray() ? Field->Num() == Values.Size() : Values.Size() == 1);
                             for (int32 Component = 0; bSame && Component < Values.Size(); ++Component)
                             {
-                                bSame = NearlyEqual(Values[Component], (Field->IsArray() ? (*Field)[Component] : *Field).GetDoubleOr(1.0e300));
+                                bSame = TestMath::IsNearRelative(Values[Component], (Field->IsArray() ? (*Field)[Component] : *Field).GetDoubleOr(1.0e300), 1.0e-6);
                             }
                         }
                     }
@@ -823,6 +825,12 @@ static bool MatchesPoints(const FString& Filename, FString& OutDifference)
                         }
 
                         bSame = bSame && bMember == bWanted;
+                    }
+
+                    for (int32 Item = 0; Listed && Item < Listed->Num(); ++Item)
+                    {
+                        const FString GroupName = (*Listed)[Item].GetStringOr(TEXT(""));
+                        bSame = bSame && Descriptor.Groups.ContainsWithPredicate([&GroupName](const FOpenVDBPointGroup& Group) { return Group.Name == GroupName; });
                     }
 
                     if (!bSame)
@@ -878,7 +886,7 @@ bool OpenVDB_Test()
 
         // Each grid's descriptor and metadata as written, two grids named "dup" told apart by their unique names
         const FJsonValue* WalkGrids = Walk.Find(TEXT("grids"));
-        TEST_EXPECT(WalkGrids && WalkGrids->Num() == File.GetGrids().Size() && File.GetGrids().Size() == 14);
+        TEST_CHECK(WalkGrids && WalkGrids->Num() == File.GetGrids().Size() && File.GetGrids().Size() == 14);
         for (int32 Index = 0; WalkGrids && Index < WalkGrids->Num() && Index < File.GetGrids().Size(); ++Index)
         {
             const FOpenVDBGridInfo& Grid = File.GetGrids()[Index];
@@ -1052,7 +1060,7 @@ bool OpenVDB_Test()
             Memory::Memzero(Bytes.Data() + Grid.GridOffset - 24, 24);
         }
 
-        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/stream.vdb"), Bytes));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/stream.vdb"), Bytes));
 
         // Versions 222 to 224 lay grids out as 225 does, the multipass buffers of 224 being for point grids alone, so the same bytes read the
         // same as a file of each
@@ -1071,7 +1079,7 @@ bool OpenVDB_Test()
             FOpenVDBFile  File;
             FOpenVDBTransform Transform;
             FOpenVDBTree  Tree;
-            TEST_EXPECT(WriteVDBBytes(Filename, Older) && File.Open(Filename, Error) && File.GetFileVersion() == Version && File.GetGrids().Size() == Seekable.GetGrids().Size());
+            TEST_EXPECT(TestFile::WriteBytes(Filename, Older) && File.Open(Filename, Error) && File.GetFileVersion() == Version && File.GetGrids().Size() == Seekable.GetGrids().Size());
             const int32 Sphere = File.GetGrids().FindWithPredicate([](const FOpenVDBGridInfo& Grid) { return Grid.Name == TEXT("sphere"); });
             TEST_EXPECT(Sphere >= 0 && File.ReadGrid(Sphere, Transform, Tree, Error));
             Error = TEXT("an error left from before");
@@ -1178,7 +1186,7 @@ bool OpenVDB_Test()
         }
 
         FOpenVDBFile Stream;
-        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/points_stream.vdb"), Bytes) && Stream.Open(Root + TEXT("/points_stream.vdb"), Error) && Stream.GetGrids().Size() == 3);
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/points_stream.vdb"), Bytes) && Stream.Open(Root + TEXT("/points_stream.vdb"), Error) && Stream.GetGrids().Size() == 3);
         for (int32 Index = 0; Index < Stream.GetGrids().Size() && Index < Seekable.GetGrids().Size(); ++Index)
         {
             const FOpenVDBGridInfo& Walked   = Stream.GetGrids()[Index];
@@ -1207,18 +1215,18 @@ bool OpenVDB_Test()
         FOpenVDBTransform Transform;
         FOpenVDBTree      Tree;
         FOpenVDBPoints    Points;
-        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/points_codec.vdb"), Unregistered) && File.Open(Root + TEXT("/points_codec.vdb"), Error) && File.ReadGrid(0, Transform, Tree, Error));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/points_codec.vdb"), Unregistered) && File.Open(Root + TEXT("/points_codec.vdb"), Error) && File.ReadGrid(0, Transform, Tree, Error));
         TEST_EXPECT(!File.ReadPoints(0, Tree, Points, Error) && Error.Contains(TEXT("fxpt96")) && Error.Contains(TEXT("doesn't register")));
 
         // The points grid's header no longer saying to skip the five bytes after its descriptor: they're read as the arrays' metadata, which
         // is then refused rather than trusted, and every later byte offset of the grid
         TArray<uint8> Unskipped;
-        TEST_EXPECT(ReadVDBFixture(GetOpenVDBFixturePath(TEXT("points.vdb")), Unskipped));
+        TEST_CHECK(ReadVDBFixture(GetOpenVDBFixturePath(TEXT("points.vdb")), Unskipped) && Seekable.GetGrids().Size() == 3);
         const uint64 Header = static_cast<uint64>(Seekable.GetGrids()[0].BlockOffset) + 2 + 2 * 2;
         TEST_EXPECT(Unskipped[static_cast<int32>(Header)] == 3);
         Unskipped[static_cast<int32>(Header)] = 1;
         FOpenVDBFile Damaged;
-        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/points_unskipped.vdb"), Unskipped) && Damaged.Open(Root + TEXT("/points_unskipped.vdb"), Error) && Damaged.ReadGrid(0, Transform, Tree, Error));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/points_unskipped.vdb"), Unskipped) && Damaged.Open(Root + TEXT("/points_unskipped.vdb"), Error) && Damaged.ReadGrid(0, Transform, Tree, Error));
         TEST_EXPECT(!Damaged.ReadPoints(0, Tree, Points, Error) && !Error.IsEmpty());
     }
 
@@ -1252,7 +1260,7 @@ bool OpenVDB_Test()
             return -1;
         };
 
-        const int32 Paged = Points.Leaves.Size() == 3 ? FindPaged(Seekable.GetGrids()[2]) : -1;
+        const int32 Paged = Points.Leaves.Size() == 3 && Seekable.GetGrids().Size() == 3 ? FindPaged(Seekable.GetGrids()[2]) : -1;
         TEST_EXPECT(Paged > 0);
         if (Paged > 0)
         {
@@ -1261,7 +1269,7 @@ bool OpenVDB_Test()
                 TArray<uint8> Wide = Bytes;
                 Memory::Memcpy(Wide.Data() + Paged, &Size, sizeof(Size));
                 FOpenVDBFile File;
-                TEST_EXPECT(WriteVDBBytes(Root + TEXT("/points_wide.vdb"), Wide) && File.Open(Root + TEXT("/points_wide.vdb"), Error) && File.ReadGrid(2, Transform, Tree, Error));
+                TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/points_wide.vdb"), Wide) && File.Open(Root + TEXT("/points_wide.vdb"), Error) && File.ReadGrid(2, Transform, Tree, Error));
                 TEST_EXPECT(!File.ReadPoints(2, Tree, Points, Error) && Error.Contains(TEXT("runs past its page")));
             }
         }
@@ -1274,7 +1282,7 @@ bool OpenVDB_Test()
         }
 
         FString Difference;
-        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/points_passes.vdb"), Longer) && MatchesPoints(Root + TEXT("/points_passes.vdb"), Difference));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/points_passes.vdb"), Longer) && MatchesPoints(Root + TEXT("/points_passes.vdb"), Difference));
         if (!Difference.IsEmpty())
         {
             LOG_ERROR("%s", *Difference);
@@ -1284,7 +1292,7 @@ bool OpenVDB_Test()
         FTestGrid Many = { "many", "Tree_ptdataidx32_5_4_3", "", {}, {}, OpenVDB::CompressActiveMask };
         MakeManyLeaves(Passes, Many.Topology, Many.Buffers);
         FOpenVDBFile File;
-        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/points_many.vdb"), MakeVDB({}, { Many }, 225, 0)) && File.Open(Root + TEXT("/points_many.vdb"), Error));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/points_many.vdb"), MakeVDB({}, { Many }, 225, 0)) && File.Open(Root + TEXT("/points_many.vdb"), Error));
         TEST_EXPECT(File.GetGrids().Size() == 1 && File.GetGrids()[0].EndOffset - File.GetGrids()[0].BlockOffset == Many.Buffers.Size());
 
         FOpenVDBPointArray Matrices;
@@ -1329,7 +1337,7 @@ bool OpenVDB_Test()
         FTestGrid Overrun    = { "overrun", "Tree_float_5_4_3", "", {}, MakeTopology("TranslationMap", { 0.0, 0.0, 0.0 }, 1000) };
         FTestGrid Instance   = { "instance", "Tree_float_5_4_3", "translated", {}, MakeTopology("TranslationMap", { 9.0, 9.0, 9.0 }, 0) };
         Instance.Topology.Resize(Instance.Topology.Size() - 16);
-        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/maps.vdb"), MakeVDB({}, { Translated, Unitary, Unknown, Strings, Overrun, Instance })));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/maps.vdb"), MakeVDB({}, { Translated, Unitary, Unknown, Strings, Overrun, Instance })));
 
         FOpenVDBFile      File;
         FOpenVDBTransform Transform;
@@ -1362,7 +1370,7 @@ bool OpenVDB_Test()
         // Uncompressed values are stepped over by their size: a half float takes 2 bytes, a float 4
         FTestGrid HalfTile  = { "half", "Tree_float_5_4_3_HalfFloat", "", {}, MakeTileTopology(true), OpenVDB::CompressActiveMask };
         FTestGrid FloatTile = { "float", "Tree_float_5_4_3", "", {}, MakeTileTopology(false), OpenVDB::CompressActiveMask };
-        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/raw.vdb"), MakeVDB({}, { HalfTile, FloatTile })));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/raw.vdb"), MakeVDB({}, { HalfTile, FloatTile })));
         FOpenVDBFile Raw;
         TEST_EXPECT(Raw.Open(Root + TEXT("/raw.vdb"), Error));
         for (int32 Index = 0; Index < 2; ++Index)
@@ -1388,7 +1396,7 @@ bool OpenVDB_Test()
         FTestGrid Mask = { "mask", "Tree_mask_5_4_3", "", {}, MakeLeafTopology({ 0 }, LeafMask), OpenVDB::CompressActiveMask };
         Mask.Buffers = LeafMask;
         Mask.Buffers.Append(ToBytes<int32>({ 0, 0, 0 }));
-        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/types_built.vdb"), MakeVDB({}, { Half, Mask })));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/types_built.vdb"), MakeVDB({}, { Half, Mask })));
 
         FOpenVDBFile      File;
         FOpenVDBTransform Transform;
@@ -1458,7 +1466,7 @@ bool OpenVDB_Test()
         Values.Add({ "future", "quatd", { 1, 2, 3, 4, 5 } });
 
         FTestGrid Unnamed = { "", "Tree_float_5_4_3", "", { { "class", "string", { 'f', 'o', 'g' } } } };
-        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/types.vdb"), MakeVDB(Values, { Unnamed })));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/types.vdb"), MakeVDB(Values, { Unnamed })));
         FOpenVDBFile File;
         FString      Error;
         TEST_EXPECT(File.Open(Root + TEXT("/types.vdb"), Error) && File.GetMetadata().Size() == Values.Size() && File.GetUuid() == TEXT("01234567-89ab-cdef-0123-456789abcdef"));
@@ -1495,7 +1503,7 @@ bool OpenVDB_Test()
             const FString Filename = Root + FString::Printf(TEXT("/refused%d.vdb"), Case++);
             FOpenVDBFile  File;
             FString       Error;
-            const bool    bRefused = WriteVDBBytes(Filename, Bytes) && !File.Open(Filename, Error) && Error.Contains(Reason);
+            const bool    bRefused = TestFile::WriteBytes(Filename, Bytes) && !File.Open(Filename, Error) && Error.Contains(Reason);
             if (!bRefused)
             {
                 LOG_ERROR("Expected a refusal naming '%s', got '%s'", Reason, *Error);
@@ -1553,7 +1561,7 @@ bool OpenVDB_Test()
         FOpenVDBTree      Tree;
         FOpenVDBPoints    Points;
         FString           Error;
-        TEST_EXPECT(WriteVDBBytes(Root + TEXT("/reading.vdb"), MakeVDB({}, { First, Second, Wide, Widest, Short })) && File.Open(Root + TEXT("/reading.vdb"), Error));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/reading.vdb"), MakeVDB({}, { First, Second, Wide, Widest, Short })) && File.Open(Root + TEXT("/reading.vdb"), Error));
         TEST_EXPECT(!File.ReadGrid(0, Transform, Tree, Error) && Error.Contains(TEXT("grid 'first''s instance parents loop")));
         TEST_EXPECT(File.ReadGrid(4, Transform, Tree, Error));
         TEST_EXPECT(!File.ReadValues(1, Tree, Error) && Error.Contains(TEXT("grid 'second''s instance parents loop")));
@@ -1580,7 +1588,7 @@ bool OpenVDB_Test()
         const uint32  Size   = 1u << 31;
         Memory::Memcpy(Large.Data() + SizeAt, &Size, sizeof(Size));
         const FString LargeName = Root + TEXT("/large.vdb");
-        TEST_EXPECT(WriteVDBBytes(LargeName, Large));
+        TEST_EXPECT(TestFile::WriteBytes(LargeName, Large));
         {
             TFileRef<IPlatformFile> LargeFile = FPlatformFile::OpenForWrite(LargeName, false);
             TEST_EXPECT(LargeFile && LargeFile->Truncate((1ll << 31) + 65536));

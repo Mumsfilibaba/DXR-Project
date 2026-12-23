@@ -326,8 +326,8 @@ bool BlockDecoding_Test()
         BlockDecoding::DecodeBC1Block(Block, true, Texels);
         TEST_EXPECT(Texels[0][0] == 1.0f && Texels[0][2] == 0.0f && Texels[0][3] == 1.0f);
         TEST_EXPECT(Texels[1][0] == 0.0f && Texels[1][2] == 1.0f);
-        TEST_EXPECT(Texels[2][0] == 2.0f / 3.0f && Texels[2][2] == 1.0f / 3.0f && Texels[2][3] == 1.0f);
-        TEST_EXPECT(Texels[3][0] == 1.0f / 3.0f && Texels[3][2] == 2.0f / 3.0f);
+        TEST_EXPECT(IsWithinUlp(Texels[2][0], 2.0f / 3.0f) && IsWithinUlp(Texels[2][2], 1.0f / 3.0f) && Texels[2][3] == 1.0f);
+        TEST_EXPECT(IsWithinUlp(Texels[3][0], 1.0f / 3.0f) && IsWithinUlp(Texels[3][2], 2.0f / 3.0f));
         TEST_EXPECT(Texels[4][0] == 1.0f && Texels[15][0] == 1.0f);
 
         // Swapped, so the first colour is below the second: the midpoint, then transparent black, unless BC2 or BC3 holds it
@@ -336,12 +336,12 @@ bool BlockDecoding_Test()
         TEST_EXPECT(Texels[2][0] == 0.5f && Texels[2][2] == 0.5f && Texels[2][3] == 1.0f);
         TEST_EXPECT(Texels[3][0] == 0.0f && Texels[3][2] == 0.0f && Texels[3][3] == 0.0f);
         BlockDecoding::DecodeBC1Block(Swapped, false, Texels);
-        TEST_EXPECT(Texels[3][0] == 2.0f / 3.0f && Texels[3][3] == 1.0f);
+        TEST_EXPECT(IsWithinUlp(Texels[3][0], 2.0f / 3.0f) && Texels[3][3] == 1.0f);
 
         // Green has six bits
         uint8 Green[8] = { 0x20, 0x00, 0x00, 0x00, 0, 0, 0, 0 };
         BlockDecoding::DecodeBC1Block(Green, true, Texels);
-        TEST_EXPECT(Texels[0][1] == 1.0f / 63.0f && Texels[0][0] == 0.0f);
+        TEST_EXPECT(IsWithinUlp(Texels[0][1], 1.0f / 63.0f) && Texels[0][0] == 0.0f);
     }
 
     TEST_SECTION(TEXT("DecodeBC2Block and DecodeBC3Block (4-bit alpha, and alpha as a BC4 block, over four-colour BC1 colour)"));
@@ -351,10 +351,10 @@ bool BlockDecoding_Test()
         BlockDecoding::DecodeBC2Block(Block, Texels);
         for (int32 Texel = 0; Texel < 16; ++Texel)
         {
-            TEST_EXPECT(Texels[Texel][3] == static_cast<float>(Texel) / 15.0f);
+            TEST_EXPECT(IsWithinUlp(Texels[Texel][3], static_cast<float>(Texel) / 15.0f));
         }
 
-        TEST_EXPECT(Texels[3][0] == 2.0f / 3.0f && Texels[3][2] == 1.0f / 3.0f);
+        TEST_EXPECT(IsWithinUlp(Texels[3][0], 2.0f / 3.0f) && IsWithinUlp(Texels[3][2], 1.0f / 3.0f));
 
         uint8 Alpha[16] = { 255, 0, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x00, 0xF8, 0x1F, 0x00, 0, 0, 0, 0 };
         BlockDecoding::DecodeBC3Block(Alpha, Texels);

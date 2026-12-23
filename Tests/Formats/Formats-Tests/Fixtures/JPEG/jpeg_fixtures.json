@@ -94,6 +94,14 @@
   "precision": 12,
   "width": 39
  },
+ "lossless16_grey_halves.jpg": {
+  "channels": 1,
+  "check": "exact",
+  "crc": 4040327143,
+  "height": 26,
+  "precision": 16,
+  "width": 39
+ },
  "lossless16_grey_p5.jpg": {
   "channels": 1,
   "check": "exact",
@@ -102,7 +110,7 @@
   "precision": 16,
   "width": 39
  },
- "lossless8_grey_p2_p3.jpg": {
+ "lossless8_grey_p2.jpg": {
   "channels": 1,
   "check": "exact",
   "crc": 1874236890,

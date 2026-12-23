@@ -92,8 +92,13 @@ private:
     int64 Position = 0;
 };
 
-static bool MatchesPattern(const TArray64<uint8>& Bytes, uint64 Offset)
+static bool MatchesPattern(const TArray64<uint8>& Bytes, uint64 Offset, int64 Size)
 {
+    if (Bytes.Size() != Size)
+    {
+        return false;
+    }
+
     for (int32 Index = 0; Index < Bytes.Size(); ++Index)
     {
         if (Bytes[Index] != GetPatternByte(Offset + uint64(Index)))
@@ -146,10 +151,10 @@ bool FileBlockReader_Test()
         TEST_EXPECT(Reader.IsOpen() && Reader.GetSize() == 6 * GigaByte);
 
         TArray64<uint8> Bytes;
-        TEST_EXPECT(Reader.Read(0, 100, Bytes) && Bytes.Size() == 100 && MatchesPattern(Bytes, 0));
-        TEST_EXPECT(Reader.Read(4 * GigaByte - 5000, 10000, Bytes) && MatchesPattern(Bytes, 4 * GigaByte - 5000));
-        TEST_EXPECT(Reader.Read(5 * GigaByte + 12345, 20000, Bytes) && MatchesPattern(Bytes, 5 * GigaByte + 12345));
-        TEST_EXPECT(Reader.Read(6 * GigaByte - 16, 16, Bytes) && MatchesPattern(Bytes, 6 * GigaByte - 16));
+        TEST_EXPECT(Reader.Read(0, 100, Bytes) && MatchesPattern(Bytes, 0, 100));
+        TEST_EXPECT(Reader.Read(4 * GigaByte - 5000, 10000, Bytes) && MatchesPattern(Bytes, 4 * GigaByte - 5000, 10000));
+        TEST_EXPECT(Reader.Read(5 * GigaByte + 12345, 20000, Bytes) && MatchesPattern(Bytes, 5 * GigaByte + 12345, 20000));
+        TEST_EXPECT(Reader.Read(6 * GigaByte - 16, 16, Bytes) && MatchesPattern(Bytes, 6 * GigaByte - 16, 16));
         TEST_EXPECT(Reader.Read(6 * GigaByte, 0, Bytes) && Bytes.IsEmpty());
     }
 
@@ -174,10 +179,10 @@ bool FileBlockReader_Test()
     {
         FPatternFile    Pattern;
         TArray64<uint8> Bytes;
-        TEST_EXPECT(Pattern.SeekFromStart(int64(6 * GigaByte) - 10000) && File::ReadFile(&Pattern, Bytes) && Bytes.Size() == 10000 && MatchesPattern(Bytes, 6 * GigaByte - 10000));
+        TEST_EXPECT(Pattern.SeekFromStart(int64(6 * GigaByte) - 10000) && File::ReadFile(&Pattern, Bytes) && MatchesPattern(Bytes, 6 * GigaByte - 10000, 10000));
 
         Bytes.Resize(9000);
-        TEST_EXPECT(Pattern.SeekFromStart(77) && File::ReadBytes(&Pattern, Bytes.Data(), 9000) && MatchesPattern(Bytes, 77) && Pattern.Tell() == 9077);
+        TEST_EXPECT(Pattern.SeekFromStart(77) && File::ReadBytes(&Pattern, Bytes.Data(), 9000) && MatchesPattern(Bytes, 77, 9000) && Pattern.Tell() == 9077);
         TEST_EXPECT(Pattern.SeekFromEnd(-8999) && !File::ReadBytes(&Pattern, Bytes.Data(), 9000) && File::ReadBytes(&Pattern, nullptr, 0));
     }
 

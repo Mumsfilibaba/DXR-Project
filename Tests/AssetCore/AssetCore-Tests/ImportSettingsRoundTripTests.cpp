@@ -11,6 +11,7 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 enum class ERoundTripFactory : uint8
@@ -29,19 +30,6 @@ struct FRoundTripSource
     ERoundTripFactory Factory;
     bool              bChanges;
 };
-
-static bool ReadBytes(const FString& Filename, TArray<uint8>& OutBytes)
-{
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
-    return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
-}
-
-static bool WriteBytes(const FString& Filename, const TArray<uint8>& Bytes)
-{
-    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
-}
 
 static void AppendUInt32(TArray<uint8>& Bytes, uint32 Value)
 {
@@ -75,7 +63,7 @@ static FString HashAssets(const FString& Content, const TArray<FString>& Assets)
     for (const FString& Asset : Sorted)
     {
         TArray<uint8> Bytes;
-        const bool    bRead = ReadBytes(Content + Asset.SubString(8, Asset.Length() - 8), Bytes);
+        const bool    bRead = TestFile::ReadBytes(Content + Asset.SubString(8, Asset.Length() - 8), Bytes);
         Hashes += FString::Printf(TEXT("%s:%08x;"), *Asset, bRead ? CRC32::Generate(Bytes.Data(), static_cast<uint64>(Bytes.Size())) : 0u);
     }
 
@@ -124,7 +112,7 @@ bool ImportSettingsRoundTrip_Test()
 
     TEST_SECTION(TEXT("Every format's settings recorded in META with their guesses filled in, an import given them making the same assets, a reimport reading them back, and a setting changed kept by the next reimport (3.26f)"));
     {
-        TEST_EXPECT(File::CreateDirectoryTree(Content) && WriteBytes(Sources + TEXT("/dxt1.dds"), MakeDXT1()));
+        TEST_EXPECT(File::CreateDirectoryTree(Content) && TestFile::WriteBytes(Sources + TEXT("/dxt1.dds"), MakeDXT1()));
         FContentMounts Mounts;
         TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
         TSharedPtr<FTextureAssetFactory> TextureFactory = MakeSharedPtr<FTextureAssetFactory>();
@@ -171,7 +159,7 @@ bool ImportSettingsRoundTrip_Test()
         };
 
         TArray<FString> Extensions;
-        for (int32 Index = 0; Index < static_cast<int32>(sizeof(RoundTripSources) / sizeof(RoundTripSources[0])); ++Index)
+        for (int32 Index = 0; Index < static_cast<int32>(ARRAY_COUNT(RoundTripSources)); ++Index)
         {
             const FRoundTripSource& Source   = RoundTripSources[Index];
             const FString           Relative = Source.Path ? FString(Source.Path) : FString();
@@ -181,7 +169,7 @@ bool ImportSettingsRoundTrip_Test()
             if (Source.CopyAs)
             {
                 TArray<uint8> Bytes;
-                TEST_EXPECT(ReadBytes(Path, Bytes) && WriteBytes(Sources + TEXT("/") + Source.CopyAs, Bytes));
+                TEST_EXPECT(TestFile::ReadBytes(Path, Bytes) && TestFile::WriteBytes(Sources + TEXT("/") + Source.CopyAs, Bytes));
                 Path = Sources + TEXT("/") + Source.CopyAs;
             }
 

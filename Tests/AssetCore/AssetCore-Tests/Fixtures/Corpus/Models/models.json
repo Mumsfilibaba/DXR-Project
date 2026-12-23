@@ -44,7 +44,6 @@
      "roughness": 0.8999999761581421
     }
    ],
-   "images": 1,
    "cameras": 0,
    "lights": 0
   },
@@ -92,7 +91,6 @@
      "roughness": 0.8999999761581421
     }
    ],
-   "images": 1,
    "cameras": 1,
    "lights": 2
   },
@@ -140,7 +138,6 @@
      "roughness": 0.8999999761581421
     }
    ],
-   "images": 1,
    "cameras": 1,
    "lights": 2
   },
@@ -191,7 +188,6 @@
      "roughness": 0.800000011920929
     }
    ],
-   "images": 4,
    "cameras": 0,
    "lights": 0
   },
@@ -213,7 +209,6 @@
     ]
    ],
    "materials": [],
-   "images": 0,
    "cameras": 0,
    "lights": 0
   },
@@ -291,7 +286,6 @@
      "roughness": 0.800000011920929
     }
    ],
-   "images": 1,
    "cameras": 0,
    "lights": 0
   },
@@ -1294,7 +1288,6 @@
      "roughness": 1.0
     }
    ],
-   "images": 0,
    "cameras": 0,
    "lights": 0
   },
@@ -1322,7 +1315,6 @@
      "roughness": 1.0
     }
    ],
-   "images": 2,
    "cameras": 1,
    "lights": 0
   },
@@ -1415,7 +1407,6 @@
      "roughness": 0.5
     }
    ],
-   "images": 0,
    "cameras": 0,
    "lights": 0
   },
@@ -1468,7 +1459,6 @@
      "roughness": 1.0
     }
    ],
-   "images": 1,
    "cameras": 0,
    "lights": 0
   },
@@ -1497,7 +1487,6 @@
      "name": "Blue"
     }
    ],
-   "images": 0,
    "cameras": 0,
    "lights": 0
   },
@@ -1530,7 +1519,6 @@
      "roughness": 0.8999999761581421
     }
    ],
-   "images": 2,
    "cameras": 0,
    "lights": 0
   },
@@ -1552,7 +1540,6 @@
     ]
    ],
    "materials": [],
-   "images": 0,
    "cameras": 2,
    "lights": 0
   },
@@ -1574,7 +1561,6 @@
     ]
    ],
    "materials": [],
-   "images": 0,
    "cameras": 0,
    "lights": 0
   },
@@ -1596,7 +1582,6 @@
     ]
    ],
    "materials": [],
-   "images": 0,
    "cameras": 0,
    "lights": 0
   },
@@ -1618,7 +1603,6 @@
     ]
    ],
    "materials": [],
-   "images": 0,
    "cameras": 0,
    "lights": 0
   },
@@ -1686,7 +1670,6 @@
      "roughness": 1.0
     }
    ],
-   "images": 5,
    "cameras": 0,
    "lights": 0
   }

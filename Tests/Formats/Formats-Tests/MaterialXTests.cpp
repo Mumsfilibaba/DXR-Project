@@ -221,7 +221,7 @@ bool MaterialX_Test()
         TEST_EXPECT(FMaterialXDocument::Read(reinterpret_cast<const uint8*>(Text), std::strlen(Text), { GetMaterialXFixtureFolder() }, Found, Error));
         const FMaterialXElement* Leaf = Found.GetRoot().GetChild(TEXT("ND_leaf"));
         TEST_EXPECT(Leaf && Leaf->GetAttribute(TEXT("geomprefix")) == TEXT("/leaf") && Found.GetRoot().GetChildren().Size() == 2);
-        TEST_EXPECT(Found.GetRoot().GetSourceURI().IsEmpty() && Leaf->GetSourceURI() == TEXT("include_leaf.mtlx"));
+        TEST_EXPECT(Found.GetRoot().GetSourceURI().IsEmpty() && Leaf && Leaf->GetSourceURI() == TEXT("include_leaf.mtlx"));
     }
 
     TEST_SECTION(TEXT("Elements nested as deep as MaterialX allows are read, and deeper ones refused by its own limit however deep they go"));

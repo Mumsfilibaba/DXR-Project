@@ -492,7 +492,12 @@ bool OBJ_Test()
 
         // One that's refused leaves the file that's there, and one that can't be opened says so
         Model.Positions.Add(1.0);
-        TEST_EXPECT(!OBJ::WriteFile(Filename, Model, Error) && Error.Contains(TEXT("aren't whole")) && FPlatformFile::OpenForRead(Filename)->Size() == Written.Size());
+        TEST_EXPECT(!OBJ::WriteFile(Filename, Model, Error) && Error.Contains(TEXT("aren't whole")));
+        {
+            TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Filename);
+            TEST_EXPECT(Handle && Handle->Size() == Written.Size());
+        }
+
         TEST_EXPECT(!OBJ::WriteFile(Folder + TEXT("/a"), FOBJModel(), Error) && Error.Contains(TEXT("couldn't be written")));
         File::DeleteDirectoryTree(Folder);
     }

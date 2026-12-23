@@ -15,6 +15,7 @@
 #include <FormatPNG/PNG.h>
 
 #include "TestCommon/TestMacros.h"
+#include "TestCommon/TestMath.h"
 
 #include <cmath>
 
@@ -47,7 +48,7 @@ static bool MatchesBlender(const FImportMaterial& Material, const FJsonValue& Wa
     const float                 Have[3]     = { Alpha, Material.Transmission, Material.IndexOfRefraction };
     for (int32 Index = 0; Index < 3; ++Index)
     {
-        if (std::fabs(Have[Index] - Expected[Index]) > 2.0e-3)
+        if (!TestMath::IsNear(Have[Index], Expected[Index], 2.0e-3))
         {
             OutDifference = FString::Printf(TEXT("'%s' has %f where Blender reads %f (alpha, transmission, IOR: %d)"), *Material.Name, Have[Index], Expected[Index], Index);
             return false;

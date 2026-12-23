@@ -448,7 +448,7 @@ bool GLTF_Test()
         TEST_EXPECT(ReadText(Json.Get(), Document, Error) && Document.Nodes.Size() == NUM_NODES && Document.Nodes[0].Parent == 1 && Document.Nodes[NUM_NODES - 1].Parent == -1);
     }
 
-    TEST_SECTION(TEXT("Every meshopt view of Blender's EXT and KHR exports, of each mode and filter, decodes as Blender's own importer decodes it"));
+    TEST_SECTION(TEXT("Every meshopt view of Blender's EXT and KHR exports, of each mode and the filters Blender writes, decodes as Blender's own importer decodes it"));
     {
         const FString Folder = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/GLTF/");
         FJsonValue    Expected;

@@ -12,6 +12,7 @@
 #include <AssetCore/ModelAssetFactory.h>
 #include <FormatPNG/PNG.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 // An import's warnings other than its textures being stored uncompressed, as the tests have no compressor
@@ -27,19 +28,6 @@ static TArray<FString> GetWarningsBesidesCompression(const TArray<FString>& Warn
     }
 
     return Others;
-}
-
-static bool WriteText(const FString& Filename, const FString& Text)
-{
-    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && File::WriteTextFile(FileHandle.Get(), Text);
-}
-
-static bool WriteBytes(const FString& Filename, const TArray<uint8>& Bytes)
-{
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
 }
 
 // An 8x8 gradient, its green Shade, so images of different shades differ, every texel half clear where bHalfClear
@@ -150,10 +138,10 @@ bool ModelAsset_Test()
     TEST_EXPECT(WritePng(Sources + TEXT("/Textures/wood.png")));
     TEST_EXPECT(WritePng(Sources + TEXT("/Textures/metal.png")));
     TEST_EXPECT(WritePng(Sources + TEXT("/Textures/metal_n.png")));
-    TEST_EXPECT(WriteText(Sources + TEXT("/Crate.mtl"),
+    TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Crate.mtl"),
         TEXT("newmtl Wood\nKd 0.5 0.4 0.3\nmap_Kd Textures/wood.png\nmap_Ns Textures/missing.png\n\n")
         TEXT("newmtl Metal\nPm 1\nmap_Kd Textures/wood.png\nmap_Pm Textures/metal.png\nmap_bump Textures/metal_n.png\n")));
-    TEST_EXPECT(WriteText(Sources + TEXT("/Crate.obj"),
+    TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Crate.obj"),
         TEXT("mtllib Crate.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvt 1 1\n")
         TEXT("o Crate\nusemtl Wood\nf 1/1 2/2 3/3\nusemtl Metal\nf 2/2 4/4 3/3\n")
         TEXT("o Lid\nusemtl Wood\nf 1/1 2/2 4/4\n")));
@@ -182,16 +170,16 @@ bool ModelAsset_Test()
     TEST_SECTION(TEXT("What building a model's texture warns of is the import's"));
     {
         TEST_EXPECT(FPlatformFile::CopyFile(*(Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/JPEG/truncated.jpg")), *(Sources + TEXT("/Textures/truncated.jpg")), true));
-        TEST_EXPECT(WriteText(Sources + TEXT("/Damaged.mtl"), TEXT("newmtl Damaged\nmap_Kd Textures/truncated.jpg\n")));
-        TEST_EXPECT(WriteText(Sources + TEXT("/Damaged.obj"), TEXT("mtllib Damaged.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl Damaged\nf 1/1 2/2 3/3\n")));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Damaged.mtl"), TEXT("newmtl Damaged\nmap_Kd Textures/truncated.jpg\n")));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Damaged.obj"), TEXT("mtllib Damaged.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl Damaged\nf 1/1 2/2 3/3\n")));
         const FAssetImportResult Result = Importer.ImportFile(Sources + TEXT("/Damaged.obj"), TEXT("/Project/Damaged"));
         TEST_EXPECT(Result.Error == EAssetImportError::None && Result.WrittenAssets.Contains(FString(TEXT("/Project/Damaged/Textures/truncated.dxrasset"))));
         TEST_EXPECT(Result.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("truncated.jpg")) && Warning.Contains(TEXT("ends early")); }));
 
         // One that warns and then fails is left out, its warning kept: a Radiance header of tall pixels without them
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Textures/cut.hdr"), MakeHeaderOnlyHdr()));
-        TEST_EXPECT(WriteText(Sources + TEXT("/Cut.mtl"), TEXT("newmtl Cut\nmap_Kd Textures/cut.hdr\n")));
-        TEST_EXPECT(WriteText(Sources + TEXT("/Cut.obj"), TEXT("mtllib Cut.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl Cut\nf 1/1 2/2 3/3\n")));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Textures/cut.hdr"), MakeHeaderOnlyHdr()));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Cut.mtl"), TEXT("newmtl Cut\nmap_Kd Textures/cut.hdr\n")));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Cut.obj"), TEXT("mtllib Cut.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl Cut\nf 1/1 2/2 3/3\n")));
         const FAssetImportResult CutResult = Importer.ImportFile(Sources + TEXT("/Cut.obj"), TEXT("/Project/Cut"));
         TEST_EXPECT(CutResult.Error == EAssetImportError::None);
         TEST_EXPECT(CutResult.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("A texture is left out")); }));
@@ -202,14 +190,14 @@ bool ModelAsset_Test()
     {
         // Tf of white and sharpness of 60 change nothing, so they go unsaid, and so does a map given again with the same file, as Sponza
         // gives map_bump and bump, where one given again with another file is said. Copies of the crate's textures, so the crate builds its own
-        TEST_EXPECT(WriteText(Sources + TEXT("/Textures/opaque.tif"), TEXT("not an image")));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Textures/opaque.tif"), TEXT("not an image")));
         TEST_EXPECT(FPlatformFile::CopyFile(*(Sources + TEXT("/Textures/wood.png")), *(Sources + TEXT("/Textures/grain.png")), true));
         TEST_EXPECT(FPlatformFile::CopyFile(*(Sources + TEXT("/Textures/metal.png")), *(Sources + TEXT("/Textures/steel.png")), true));
-        TEST_EXPECT(WriteText(Sources + TEXT("/Said.mtl"),
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Said.mtl"),
             TEXT("newmtl Shiny\nKd 1 1 1\nTf 1 1 1\nsharpness 60\nPs 0.5\nillum 7\nmap_Kd -mm 0 2 Textures/grain.png\nmap_Ks Textures/steel.png\nmap_Ps Textures/metal_n.png\nbump Textures/opaque.tif\nmap_bump Textures/opaque.tif\nmap_Ke Textures/grain.png\nmap_Ke Textures/steel.png\n\n")
             TEXT("newmtl Plain\nPm 1\nmap_Pm Textures/grain.png\n\n")
             TEXT("newmtl Shiny\nKd 0 0 0\n")));
-        TEST_EXPECT(WriteText(Sources + TEXT("/Said.obj"),
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Said.obj"),
             TEXT("mtllib Said.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvt 1 1\nusemtl Shiny\nf 1/1 2/2 3/3\nusemtl Plain\nf 2/2 4/4 3/3\n")));
         const FAssetImportResult Result = Importer.ImportFile(Sources + TEXT("/Said.obj"), TEXT("/Project/Said"));
         TEST_EXPECT(Result.Error == EAssetImportError::None);
@@ -324,8 +312,8 @@ bool ModelAsset_Test()
         // A model of one material reading Map, imported into Folder with Settings
         const auto ImportOne = [&](const CHAR_T* Name, const FString& Material, const FString& Folder, const FJsonValue& Settings)
         {
-            WriteText(Sources + TEXT("/") + Name + TEXT(".mtl"), FString(TEXT("newmtl One\n")) + Material);
-            WriteText(Sources + TEXT("/") + Name + TEXT(".obj"), FString(TEXT("mtllib ")) + Name + TEXT(".mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl One\nf 1/1 2/2 3/3\n"));
+            TestFile::WriteText(Sources + TEXT("/") + Name + TEXT(".mtl"), FString(TEXT("newmtl One\n")) + Material);
+            TestFile::WriteText(Sources + TEXT("/") + Name + TEXT(".obj"), FString(TEXT("mtllib ")) + Name + TEXT(".mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl One\nf 1/1 2/2 3/3\n"));
             FAssetImportOptions Options;
             Options.Settings = Settings;
             return Importer.ImportFile(Sources + TEXT("/") + Name + TEXT(".obj"), Folder, Options);
@@ -480,9 +468,9 @@ bool ModelAsset_Test()
     TEST_SECTION(TEXT("A model's DDS texture keeps its blocks and mips as it does imported on its own, and is the texture imported on its own where there is one"));
     {
         TArray<uint8> Blocks;
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Textures/bark.dds"), MakeBlockDDS(Blocks)));
-        TEST_EXPECT(WriteText(Sources + TEXT("/Stump.mtl"), TEXT("newmtl Bark\nmap_Kd Textures/bark.dds\n")));
-        TEST_EXPECT(WriteText(Sources + TEXT("/Stump.obj"), TEXT("mtllib Stump.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\no Stump\nusemtl Bark\nf 1/1 2/2 3/3\n")));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Textures/bark.dds"), MakeBlockDDS(Blocks)));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Stump.mtl"), TEXT("newmtl Bark\nmap_Kd Textures/bark.dds\n")));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Stump.obj"), TEXT("mtllib Stump.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\no Stump\nusemtl Bark\nf 1/1 2/2 3/3\n")));
 
         FTextureAssetData Bark;
         FGuid             BarkGuid;
@@ -501,8 +489,8 @@ bool ModelAsset_Test()
         TArray<uint8> Buffer;
         Buffer.Append(reinterpret_cast<const uint8*>(Triangle), static_cast<int32>(sizeof(Triangle)));
         Buffer.Append(MakeBlockDDS(Unused));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Twig.bin"), Buffer));
-        TEST_EXPECT(WriteText(Sources + TEXT("/Twig.gltf"),
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Twig.bin"), Buffer));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Twig.gltf"),
             TEXT("{ \"asset\": { \"version\": \"2.0\" }, \"scene\": 0, \"scenes\": [ { \"nodes\": [ 0 ] } ], \"nodes\": [ { \"mesh\": 0, \"name\": \"Twig\" } ],\n")
             TEXT("\"meshes\": [ { \"name\": \"Twig\", \"primitives\": [ { \"attributes\": { \"POSITION\": 0, \"TEXCOORD_0\": 1 }, \"material\": 0 } ] } ],\n")
             TEXT("\"materials\": [ { \"name\": \"Bark\", \"pbrMetallicRoughness\": { \"baseColorTexture\": { \"index\": 0 } } } ], \"textures\": [ { \"source\": 0 } ],\n")
@@ -518,8 +506,8 @@ bool ModelAsset_Test()
 
         // Imported on its own first, a model takes that one
         TEST_EXPECT(FPlatformFile::CopyFile(*(Sources + TEXT("/Textures/bark.dds")), *(Sources + TEXT("/Textures/lone.dds")), true));
-        TEST_EXPECT(WriteText(Sources + TEXT("/Log.mtl"), TEXT("newmtl Bark\nmap_Kd Textures/lone.dds\n")));
-        TEST_EXPECT(WriteText(Sources + TEXT("/Log.obj"), TEXT("mtllib Log.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\no Log\nusemtl Bark\nf 1/1 2/2 3/3\n")));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Log.mtl"), TEXT("newmtl Bark\nmap_Kd Textures/lone.dds\n")));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Log.obj"), TEXT("mtllib Log.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\no Log\nusemtl Bark\nf 1/1 2/2 3/3\n")));
         TEST_EXPECT(Importer.ImportFile(Sources + TEXT("/Textures/lone.dds"), TEXT("/Project/Lone")).Error == EAssetImportError::None);
         const FAssetImportResult Result = Importer.ImportFile(Sources + TEXT("/Log.obj"), TEXT("/Project/Log"));
         FMaterialAssetData       Material;
@@ -543,7 +531,7 @@ bool ModelAsset_Test()
             Meshes   += FString::Printf(TEXT("%s{\"name\":\"%s\",\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}"), Comma, *Names[Index]);
         }
 
-        TEST_EXPECT(WriteText(Sources + TEXT("/Rocks.gltf"), FString(TEXT("{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[")) + NodeList + TEXT("]}],\"nodes\":[") + Nodes + TEXT("],\"meshes\":[") + Meshes +
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Rocks.gltf"), FString(TEXT("{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[")) + NodeList + TEXT("]}],\"nodes\":[") + Nodes + TEXT("],\"meshes\":[") + Meshes +
             TEXT("],\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA\",\"byteLength\":36}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],")
             TEXT("\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]}]}")));
         const FAssetImportResult Result = Importer.ImportFile(Sources + TEXT("/Rocks.gltf"), TEXT("/Project/Rocks"));
@@ -570,8 +558,8 @@ bool ModelAsset_Test()
         const FString First = ProjectDir + TEXT("/Moving/First");
         const FString Next  = ProjectDir + TEXT("/Moving/Next");
         TEST_EXPECT(WritePng(ProjectDir + TEXT("/Moving/Shared/tile.png"), 33));
-        TEST_EXPECT(WriteText(First + TEXT("/Floor.mtl"), TEXT("newmtl Tile\nmap_Kd ../Shared/tile.png\n")));
-        TEST_EXPECT(WriteText(First + TEXT("/Floor.obj"), TEXT("mtllib Floor.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\no Floor\nusemtl Tile\nf 1/1 2/2 3/3\n")));
+        TEST_EXPECT(TestFile::WriteText(First + TEXT("/Floor.mtl"), TEXT("newmtl Tile\nmap_Kd ../Shared/tile.png\n")));
+        TEST_EXPECT(TestFile::WriteText(First + TEXT("/Floor.obj"), TEXT("mtllib Floor.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\no Floor\nusemtl Tile\nf 1/1 2/2 3/3\n")));
         TEST_EXPECT(Importer.ImportFile(First + TEXT("/Floor.obj"), TEXT("/Project/Floor")).Error == EAssetImportError::None);
         TEST_EXPECT(File::CreateDirectoryTree(Next));
         for (const CHAR_T* Name : { TEXT("/Floor.obj"), TEXT("/Floor.mtl") })
@@ -641,7 +629,7 @@ bool ModelAsset_Test()
 
     TEST_SECTION(TEXT("An instancer's prototype bakes its nodes' meshes in the scene's order, a nested node's before a later sibling's"));
     {
-        TEST_EXPECT(WriteText(Sources + TEXT("/Grove.usda"), TEXT(R"(#usda 1.0
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Grove.usda"), TEXT(R"(#usda 1.0
 (
     metersPerUnit = 1
     upAxis = "Y"
@@ -770,8 +758,8 @@ bool MeshLarge_Test()
             Name, Name, Normal, PositionBytes * 2 + IndexBytes, PositionBytes, PositionBytes, PositionBytes, PositionBytes * 2, IndexBytes, NumVertices, Side - 1, Side - 1, NumVertices, NumIndices);
         };
 
-        TEST_EXPECT(WriteText(Sources + TEXT("/Grid.gltf"), MakeJson(TEXT("Grid"), TEXT(",\"NORMAL\":1"))));
-        TEST_EXPECT(WriteText(Sources + TEXT("/Flat.gltf"), MakeJson(TEXT("Flat"), TEXT(""))));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Grid.gltf"), MakeJson(TEXT("Grid"), TEXT(",\"NORMAL\":1"))));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Flat.gltf"), MakeJson(TEXT("Flat"), TEXT(""))));
 
         FContentMounts Mounts;
         TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));

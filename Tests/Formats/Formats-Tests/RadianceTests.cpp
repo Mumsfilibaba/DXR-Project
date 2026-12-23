@@ -2,7 +2,6 @@
 
 #include <Core/Math/Math.h>
 #include <Core/Memory/Memory.h>
-#include <FormatOpenEXR/OpenEXR.h>
 #include <FormatRadiance/Radiance.h>
 
 #include <cmath>

@@ -198,6 +198,20 @@ bool Blosc_Test()
         const TArray<uint8> Spread = { 0xFF, 0, 0, 0, 0, 0, 0, 0 };
         BitShuffle(Spread.Data(), Shuffled.Data(), 8, 1);
         TEST_EXPECT(Shuffled == TArray<uint8>({ 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01 }));
+
+        // A type of four bytes has 32 rows: bits 0, 9, 18 and 31 of elements 0, 1, 2 and 7, and bit 8 of all of them
+        const uint32 Wide[8] = { 0x00000101, 0x00000300, 0x00040100, 0x00000100, 0x00000100, 0x00000100, 0x00000100, 0x80000100 };
+        TArray<uint8> Rows;
+        TArray<uint8> Wanted;
+        Rows.Resize(32);
+        Wanted.Reset(32, 0);
+        Wanted[0]  = 0x01;
+        Wanted[8]  = 0xFF;
+        Wanted[9]  = 0x02;
+        Wanted[18] = 0x04;
+        Wanted[31] = 0x80;
+        BitShuffle(reinterpret_cast<const uint8*>(Wide), Rows.Data(), 8, 4);
+        TEST_EXPECT(Rows == Wanted);
     }
 
     TEST_SECTION(TEXT("Blosc chunks refused: BloscLZ and Snappy by name, another format version, the reserved flag, another size than expected, block starts past the chunk, and a stream of the wrong size"));

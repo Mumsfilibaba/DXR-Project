@@ -930,13 +930,17 @@ def main():
     # Lossless: every predictor, point transforms, restarts by MCU rows, sampling, and 8, 12 and 16 bits; each must decode exactly
     for name, precision, channels, factors, scans, restart_rows in [
             ('lossless8_rgb_predictors.jpg', 8, 3, [(1, 1)] * 3, [([0], 1, 0), ([1], 4, 0), ([2], 7, 0)], 0),
-            ('lossless8_grey_p2_p3.jpg', 8, 1, [(1, 1)], [([0], 2, 0)], 0),
+            ('lossless8_grey_p2.jpg', 8, 1, [(1, 1)], [([0], 2, 0)], 0),
             ('lossless8_grey_p3.jpg', 8, 1, [(1, 1)], [([0], 3, 1)], 4),
             ('lossless12_grey_p6.jpg', 12, 1, [(1, 1)], [([0], 6, 0)], 3),
             ('lossless16_grey_p5.jpg', 16, 1, [(1, 1)], [([0], 5, 2)], 0),
+            ('lossless16_grey_halves.jpg', 16, 1, [(1, 1)], [([0], 1, 0)], 0),
             ('lossless8_rgb_sampled.jpg', 8, 3, [(2, 2), (1, 1), (2, 1)], [([0, 1, 2], 4, 0)], 2)]:
         maximum = (1 << precision) - 1
         source = picture(39, 26, channels, maximum, precision * 7 + channels)
+        if name == 'lossless16_grey_halves.jpg':
+            # Half the range from one sample to the next, the one difference of 16 bits, which is coded without any
+            source = np.resize(np.array([0, 32768, 0, 32768, 65535, 32767, 1, 32769, 5], np.int64), source.shape)
         comps = [Component(i + 1, h, v, None) for i, (h, v) in enumerate(factors)]
         for comp in comps:
             comp.quant_index = 0

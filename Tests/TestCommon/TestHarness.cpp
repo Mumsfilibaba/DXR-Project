@@ -11,8 +11,15 @@ FTestConsoleOutputDevice TestHarness::ConsoleDevice;
 int32 TestHarness::NumPassed = 0;
 int32 TestHarness::NumFailed = 0;
 
+// A test TESTS_FILTER names, and whether there was one of the name
+struct FSelectedTest
+{
+    FString Name;
+    bool    bFound = false;
+};
+
 // The tests TESTS_FILTER names, read when the harness starts
-static TArray<FString> SelectedTests;
+static TArray<FSelectedTest> SelectedTests;
 
 void TestHarness::Initialize(const CHAR_T* LogFileName)
 {
@@ -35,7 +42,9 @@ void TestHarness::Initialize(const CHAR_T* LogFileName)
         const int32 End   = Comma >= 0 ? Comma : Filter.Length();
         if (End > Start)
         {
-            SelectedTests.Add(Filter.SubString(Start, End - Start));
+            FSelectedTest Selected;
+            Selected.Name = Filter.SubString(Start, End - Start);
+            SelectedTests.Add(Selected);
         }
 
         Start = End + 1;
@@ -82,13 +91,34 @@ int32 TestHarness::GetNumFailed()
 
 bool TestHarness::IsSelected(const CHAR_T* Name)
 {
-    return SelectedTests.IsEmpty() || SelectedTests.ContainsWithPredicate([Name](const FString& Selected) { return Selected.Equals(Name, EStringCaseType::NoCase); });
+    bool bSelected = SelectedTests.IsEmpty();
+    for (FSelectedTest& Selected : SelectedTests)
+    {
+        if (Selected.Name.Equals(Name, EStringCaseType::NoCase))
+        {
+            Selected.bFound = true;
+            bSelected       = true;
+        }
+    }
+
+    return bSelected;
 }
 
 int32 TestHarness::Report()
 {
+    // A filter naming a test that isn't there would otherwise pass with nothing run
+    bool bFoundAll = true;
+    for (const FSelectedTest& Selected : SelectedTests)
+    {
+        if (!Selected.bFound)
+        {
+            LOG_ERROR("[FAIL] TESTS_FILTER names '%s', which no test here is called", *Selected.Name);
+            bFoundAll = false;
+        }
+    }
+
     const int32 Total = NumPassed + NumFailed;
-    if (NumFailed == 0)
+    if (NumFailed == 0 && bFoundAll)
     {
         LOG_INFO("[SUMMARY] All %d test(s) passed", Total);
         return 0;

@@ -12,16 +12,11 @@
 #include <FormatFont/FontTables.h>
 #include <FormatFont/RectanglePacker.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 #include <cmath>
 #include <cstdlib>
-
-static bool ReadBytes(const FString& Filename, TArray<uint8>& OutBytes)
-{
-    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Filename);
-    return Handle && File::ReadFile(Handle.Get(), OutBytes);
-}
 
 static FString GetFixture(const FString& Name)
 {
@@ -327,7 +322,7 @@ bool Font_Test()
     TEST_SECTION(TEXT("Every fixture font reads as what it was made from: metrics, names, character maps, variants, kerning and outlines"));
     {
         TArray<uint8> Text;
-        TEST_EXPECT(ReadBytes(GetFixture(TEXT("fonts.txt")), Text) && Text.Size() > 1000);
+        TEST_EXPECT(TestFile::ReadBytes(GetFixture(TEXT("fonts.txt")), Text) && Text.Size() > 1000);
 
         FFontFace Face;
         int32     NumLines = 0;
@@ -357,7 +352,7 @@ bool Font_Test()
                 if (FontNames.IsEmpty() || FontNames.Last() != Name)
                 {
                     FontNames.Add(Name);
-                    TEST_EXPECT(ReadBytes(GetFixture(Name), Fonts.AddDefault()));
+                    TEST_EXPECT(TestFile::ReadBytes(GetFixture(Name), Fonts.AddDefault()));
                 }
 
                 const bool bLoaded = Face.Load(Fonts.Last().Data(), static_cast<uint64>(Fonts.Last().Size()), Index, Error);
@@ -449,7 +444,7 @@ bool Font_Test()
         const int32          Table    = FindTable(Cubic, MakeFontTag('C', 'F', 'F', ' '));
         TEST_EXPECT(Refuses(WithIn(Cubic, Table, { 7 }), 0, TEXT("CFF table's version is 7")) && Refuses(WithIn(Variable, FindTable(Variable, MakeFontTag('C', 'F', 'F', '2')), { 1 }), 0, TEXT("CFF2 table's version is 1")));
         TArray<uint8> LongOffsets;
-        TEST_EXPECT(ReadBytes(GetFixture(TEXT("refused_offsets.otf")), LongOffsets) && Refuses(LongOffsets, 0, TEXT("dictionaries are damaged")) && Refuses(WithIn(Cubic, Table + 7, { 0 }), 0, TEXT("dictionaries are damaged")));
+        TEST_EXPECT(TestFile::ReadBytes(GetFixture(TEXT("refused_offsets.otf")), LongOffsets) && Refuses(LongOffsets, 0, TEXT("dictionaries are damaged")) && Refuses(WithIn(Cubic, Table + 7, { 0 }), 0, TEXT("dictionaries are damaged")));
         TEST_EXPECT(GetTag(Cubic, 12) == MakeFontTag('C', 'F', 'F', ' ') && Refuses(WithIn(Cubic, 26, { static_cast<uint8>(Cubic[26] - 1) }), 0, TEXT("subroutines are damaged")));
 
         // The version's name in its dictionary turned into a type of 1 for its charstrings
@@ -602,7 +597,7 @@ bool Font_Test()
         TArray<uint8> Bytes;
         FFontFace     Face;
         FString       Error;
-        TEST_EXPECT(ReadBytes(Paths::GetAssetDir() + TEXT("/Editor/Fonts/segoeui.ttf"), Bytes) && Face.Load(Bytes.Data(), static_cast<uint64>(Bytes.Size()), 0, Error));
+        TEST_EXPECT(TestFile::ReadBytes(Paths::GetAssetDir() + TEXT("/Editor/Fonts/segoeui.ttf"), Bytes) && Face.Load(Bytes.Data(), static_cast<uint64>(Bytes.Size()), 0, Error));
         const auto GetKerning = [&Face](int32 Left, int32 Right)
         {
             return Face.GetKerning(Face.FindGlyph(Left), Face.FindGlyph(Right), FFontFace::FindScript(Left));

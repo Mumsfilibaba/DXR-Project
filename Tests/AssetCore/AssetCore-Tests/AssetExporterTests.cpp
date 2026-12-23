@@ -22,6 +22,7 @@
 #include <FormatOBJ/OBJ.h>
 #include <FormatPNG/PNG.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 #include <cmath>
@@ -166,30 +167,24 @@ static bool WriteBytes(const FString& Filename, const ANSICHAR* Text)
     return File::WriteFile(Filename, reinterpret_cast<const uint8*>(Text), TCString<ANSICHAR>::Strlen(Text));
 }
 
-static bool ReadBytes(const FString& Filename, TArray64<uint8>& OutBytes)
-{
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Filename);
-    return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
-}
-
 static bool HasBytes(const FString& Filename, const ANSICHAR* Text)
 {
     TArray64<uint8> Bytes;
-    return ReadBytes(Filename, Bytes) && Bytes.Size() == TCString<ANSICHAR>::Strlen(Text) && Memory::Memcmp(Bytes.Data(), Text, static_cast<uint64>(Bytes.Size())) == 0;
+    return TestFile::ReadBytes(Filename, Bytes) && Bytes.Size() == TCString<ANSICHAR>::Strlen(Text) && Memory::Memcmp(Bytes.Data(), Text, static_cast<uint64>(Bytes.Size())) == 0;
 }
 
 static bool ReadPNG(const FString& Filename, FPNGImage& OutImage)
 {
     FString         Error;
     TArray64<uint8> Bytes;
-    return ReadBytes(Filename, Bytes) && PNG::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, OutImage, Error);
+    return TestFile::ReadBytes(Filename, Bytes) && PNG::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, OutImage, Error);
 }
 
 static bool ReadDDS(const FString& Filename, FDDSFile& OutFile)
 {
     FString         Error;
     TArray64<uint8> Bytes;
-    return ReadBytes(Filename, Bytes) && DDS::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), OutFile, Error);
+    return TestFile::ReadBytes(Filename, Bytes) && DDS::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), OutFile, Error);
 }
 
 static bool ReadMTL(const FString& Filename, TArray<FOBJMaterial>& OutMaterials)
@@ -197,7 +192,7 @@ static bool ReadMTL(const FString& Filename, TArray<FOBJMaterial>& OutMaterials)
     FString         Error;
     TArray<FString> Warnings;
     TArray64<uint8> Bytes;
-    return ReadBytes(Filename, Bytes) && OBJ::ReadMaterials(reinterpret_cast<const ANSICHAR*>(Bytes.Data()), Bytes.Size(), OutMaterials, Warnings, Error) && Warnings.IsEmpty();
+    return TestFile::ReadBytes(Filename, Bytes) && OBJ::ReadMaterials(reinterpret_cast<const ANSICHAR*>(Bytes.Data()), Bytes.Size(), OutMaterials, Warnings, Error) && Warnings.IsEmpty();
 }
 
 // The files under a directory, how many
@@ -428,15 +423,18 @@ bool AssetExporter_Test()
 
     TEST_SECTION(TEXT("An export that fails leaves nothing behind: no file, no directory made for one, and what it would replace as it was"));
     {
-        bool           bWriteSecond = true;
         FAssetExporter Exporter(Registry);
-        Exporter.RegisterExporter(MakeSharedPtr<FTestExporter>(EAssetType::Texture, TEXT(".out"), [&](FAssetExportContext& Context, FString& OutError)
+        Exporter.RegisterExporter(MakeSharedPtr<FTestExporter>(EAssetType::Texture, TEXT(".out"), [](FAssetExportContext& Context, FString& OutError)
         {
             FString First;
             FString Second;
-            OutError = FString(TEXT("it wouldn't"));
-            return Context.StageFile(Context.GetFilename(), First, OutError) && WriteBytes(First, "new") &&
-                   Context.StageFile(File::GetDirectoryOf(Context.GetFilename()) + TEXT("/More/second.bin"), Second, OutError) && bWriteSecond && WriteBytes(Second, "new") && false;
+            if (Context.StageFile(Context.GetFilename(), First, OutError) && WriteBytes(First, "new") &&
+                Context.StageFile(File::GetDirectoryOf(Context.GetFilename()) + TEXT("/More/second.bin"), Second, OutError) && WriteBytes(Second, "new"))
+            {
+                OutError = TEXT("it wouldn't");
+            }
+
+            return false;
         }));
 
         FAssetExportOptions Replace;
@@ -605,14 +603,8 @@ bool TextureExporter_Test()
     {
         FTextureAssetData Odd = MakeNoise(ETextureFormat::R8_UNorm, 8, 8, 2);
         Odd.Mips[1] = MakeNoise(ETextureFormat::R8_UNorm, 8, 4, 1).Mips[0];
-        TArray64<uint8>   Payload;
-        FTextureAssetData Read;
-        FString           Error;
-        TextureAssets::Write(Odd, Payload);
-
-        // The asset's own reader may say so first
         const FAssetRef Asset = Project.AddTexture(TEXT("Odd"), Odd);
-        TEST_EXPECT(IsRefused(Project.Export(Asset, TEXT("odd.dds")), EAssetExportError::ExportFailed, TextureAssets::Read(Payload, Read, Error) ? TEXT("not half of the one before") : *Error));
+        TEST_EXPECT(IsRefused(Project.Export(Asset, TEXT("odd.dds")), EAssetExportError::ExportFailed, TEXT("not half of the one before")));
         TEST_EXPECT(!FPlatformFile::IsFile(*Project.GetFile(TEXT("odd.dds"))));
     }
 
@@ -771,6 +763,12 @@ bool TextureExporter_Test()
         TEST_EXPECT(IsRefused(Project.Export(Asset, TEXT("no.png"), TEXT("{\"Mip\": 3}")), EAssetExportError::ExportFailed, TEXT("Mip isn't a whole number from 0 to 2")));
         TEST_EXPECT(IsRefused(Project.Export(Asset, TEXT("no.png"), TEXT("{\"Face\": \"Up\"}")), EAssetExportError::ExportFailed, TEXT("Face isn't 'PositiveX', 'NegativeX'")));
         TEST_EXPECT(IsRefused(Project.Export(Asset, TEXT("no.dds"), TEXT("{\"Face\": \"PositiveX\"}")), EAssetExportError::ExportFailed, TEXT("there's no setting 'Face', only 'Cube'")));
+
+        // A mip a texel short of half fills as many blocks, so only its size tells
+        Environment.Sky.Mips[1].Width = 3;
+        EnvironmentAssets::Write(Environment, Payload);
+        const FAssetRef Odd = Project.Add(TEXT("OddSky"), EAssetType::Environment, Payload);
+        TEST_EXPECT(IsRefused(Project.Export(Odd, TEXT("odd.dds")), EAssetExportError::ExportFailed, TEXT("its mip 1 is 3x3, not half of the one before")));
     }
 
     TEST_SECTION(TEXT("An asset whose data can't be read is refused, and types without an exporter are"));

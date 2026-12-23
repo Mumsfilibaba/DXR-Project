@@ -8,6 +8,7 @@
 #include <Core/Json/Json.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 class FTestImageFactory final : public IAssetFactory
@@ -334,13 +335,6 @@ static bool SetValue(const FString& DiskPath, const FString& Value)
     return Json::SaveToFile(DiskPath, Document);
 }
 
-static bool WriteText(const FString& Filename, const FString& Text)
-{
-    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && File::WriteTextFile(FileHandle.Get(), Text);
-}
-
 static bool ReadAsset(const FString& DiskPath, FGuid& OutGuid, FAssetMetadata& OutMetadata, TArray64<uint8>& OutData)
 {
     FAssetFileReader Reader;
@@ -372,10 +366,10 @@ bool AssetImporter_Test()
     FAssetImporter Importer(Mounts);
     Importer.RegisterFactory(MakeSharedPtr<FTestImageFactory>());
 
-    TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/Brick.testimage"), TEXT("brick\n")));
-    TEST_EXPECT(WriteText(EngineDir + TEXT("/Sources/Default.testimage"), TEXT("default\n")));
-    TEST_EXPECT(WriteText(Outside + TEXT("/Stone.testimage"), TEXT("stone\nuses Maps/Stone Detail.txt\n")));
-    TEST_EXPECT(WriteText(Outside + TEXT("/Maps/Stone Detail.txt"), TEXT("detail")));
+    TEST_EXPECT(TestFile::WriteText(ProjectDir + TEXT("/Sources/Brick.testimage"), TEXT("brick\n")));
+    TEST_EXPECT(TestFile::WriteText(EngineDir + TEXT("/Sources/Default.testimage"), TEXT("default\n")));
+    TEST_EXPECT(TestFile::WriteText(Outside + TEXT("/Stone.testimage"), TEXT("stone\nuses Maps/Stone Detail.txt\n")));
+    TEST_EXPECT(TestFile::WriteText(Outside + TEXT("/Maps/Stone Detail.txt"), TEXT("detail")));
 
     TEST_SECTION(TEXT("A factory is found by its extension"));
     {
@@ -385,7 +379,7 @@ bool AssetImporter_Test()
         const FAssetImportResult Result = Importer.ImportFile(Root + TEXT("/Unknown.png"), TEXT("/Project"));
         TEST_EXPECT(Result.Error == EAssetImportError::SourceMissing);
 
-        TEST_EXPECT(WriteText(Root + TEXT("/Unknown.png"), TEXT("png")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/Unknown.png"), TEXT("png")));
         TEST_EXPECT(Importer.ImportFile(Root + TEXT("/Unknown.png"), TEXT("/Project")).Error == EAssetImportError::NoFactory);
         TEST_EXPECT(Importer.ImportFile(ProjectDir + TEXT("/Sources/Brick.testimage"), TEXT("/Nowhere")).Error == EAssetImportError::InvalidDestination);
     }
@@ -447,7 +441,7 @@ bool AssetImporter_Test()
 
     TEST_SECTION(TEXT("Assets of one import can reference each other, and their dependencies are listed"));
     {
-        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/Pair.testimage"), TEXT("pair\nsecond\n")));
+        TEST_EXPECT(TestFile::WriteText(ProjectDir + TEXT("/Sources/Pair.testimage"), TEXT("pair\nsecond\n")));
         const FAssetImportResult Result = Importer.ImportFile(ProjectDir + TEXT("/Sources/Pair.testimage"), TEXT("/Project"));
         TEST_EXPECT(Result.Error == EAssetImportError::None && Result.WrittenAssets.Size() == 2);
 
@@ -472,9 +466,9 @@ bool AssetImporter_Test()
     TEST_SECTION(TEXT("A text asset's dependencies are its Dependencies field"));
     {
         const FGuid Referenced(0x1u, 0x2u, 0x3u, 0x4u);
-        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Content/Brick.dxrmaterial"), FString::Printf(TEXT("{ \"Version\": 1, \"Guid\": \"%s\", \"Type\": \"Material\", \"Dependencies\": [ \"%s\" ] }"), *FGuid(0x9u, 0x9u, 0x9u, 0x9u).ToString(), *Referenced.ToString())));
-        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Content/Plain.dxrmaterial"), TEXT("{ \"Version\": 1, \"Type\": \"Material\" }")));
-        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Content/Broken.dxrmaterial"), TEXT("{ \"Dependencies\": [ 7 ] }")));
+        TEST_EXPECT(TestFile::WriteText(ProjectDir + TEXT("/Content/Brick.dxrmaterial"), FString::Printf(TEXT("{ \"Version\": 1, \"Guid\": \"%s\", \"Type\": \"Material\", \"Dependencies\": [ \"%s\" ] }"), *FGuid(0x9u, 0x9u, 0x9u, 0x9u).ToString(), *Referenced.ToString())));
+        TEST_EXPECT(TestFile::WriteText(ProjectDir + TEXT("/Content/Plain.dxrmaterial"), TEXT("{ \"Version\": 1, \"Type\": \"Material\" }")));
+        TEST_EXPECT(TestFile::WriteText(ProjectDir + TEXT("/Content/Broken.dxrmaterial"), TEXT("{ \"Dependencies\": [ 7 ] }")));
 
         TArray<FGuid> Dependencies;
         FString       Error;
@@ -506,7 +500,7 @@ bool AssetImporter_Test()
 
     TEST_SECTION(TEXT("A copy is never overwritten with other content, and a companion outside the source's folder is copied where it lies under the folder they share"));
     {
-        TEST_EXPECT(WriteText(Outside + TEXT("/Maps/Stone Detail.txt"), TEXT("changed detail")));
+        TEST_EXPECT(TestFile::WriteText(Outside + TEXT("/Maps/Stone Detail.txt"), TEXT("changed detail")));
 
         FAssetImportOptions Options;
         Options.bCopyToContentSources = true;
@@ -516,7 +510,7 @@ bool AssetImporter_Test()
         TEST_EXPECT(FTestImageFactory::ReadBytes(ProjectDir + TEXT("/ContentSources/Textures/Rock/Maps/Stone Detail.txt")).Size() == 6);
 
         // ../Maps beside the source's folder is copied beside its copy's, so the copy reads it as the source does
-        TEST_EXPECT(WriteText(Outside + TEXT("/Nested/Pebble.testimage"), TEXT("pebble\nuses ../Maps/Stone Detail.txt\n")));
+        TEST_EXPECT(TestFile::WriteText(Outside + TEXT("/Nested/Pebble.testimage"), TEXT("pebble\nuses ../Maps/Stone Detail.txt\n")));
         const FAssetImportResult Outsider = Importer.ImportFile(Outside + TEXT("/Nested/Pebble.testimage"), TEXT("/Project/Textures"), Options);
         TEST_EXPECT(Outsider.Error == EAssetImportError::None);
         TEST_EXPECT(FPlatformFile::IsFile(*(ProjectDir + TEXT("/ContentSources/Textures/Nested/Pebble.testimage"))));
@@ -537,7 +531,7 @@ bool AssetImporter_Test()
         TArray64<uint8> Data;
         TEST_EXPECT(ReadAsset(ProjectDir + TEXT("/Content/Textures/Brick.dxrasset"), Guid, Metadata, Data));
 
-        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/Brick.testimage"), TEXT("brick, repainted\n")));
+        TEST_EXPECT(TestFile::WriteText(ProjectDir + TEXT("/Sources/Brick.testimage"), TEXT("brick, repainted\n")));
         TEST_EXPECT(Importer.Reimport(TEXT("/Project/Textures/Brick.dxrasset")).Error == EAssetImportError::None);
 
         FGuid          ReimportedGuid;
@@ -570,7 +564,7 @@ bool AssetImporter_Test()
 
     TEST_SECTION(TEXT("A failing factory writes nothing and says why, with what it warned of before"));
     {
-        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/Bad.testimage"), TEXT("bad\nfail\n")));
+        TEST_EXPECT(TestFile::WriteText(ProjectDir + TEXT("/Sources/Bad.testimage"), TEXT("bad\nfail\n")));
         const FAssetImportResult Result = Importer.ImportFile(ProjectDir + TEXT("/Sources/Bad.testimage"), TEXT("/Project"));
         TEST_EXPECT(Result.Error == EAssetImportError::ImportFailed && Result.Message.Contains(TEXT("the test image says to fail")));
         TEST_EXPECT(Result.Warnings.Size() == 1 && Result.Warnings[0] == TEXT("the test image warns before it fails"));
@@ -581,7 +575,7 @@ bool AssetImporter_Test()
     {
         Importer.RegisterFactory(MakeSharedPtr<FTestStagedFactory>());
         const FString Staged = ProjectDir + TEXT("/Content/Staged");
-        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/Crate.teststaged"), TEXT("crate\n")));
+        TEST_EXPECT(TestFile::WriteText(ProjectDir + TEXT("/Sources/Crate.teststaged"), TEXT("crate\n")));
         FTestStagedFactory::bFirstStaged = false;
         const FAssetImportResult Result = Importer.ImportFile(ProjectDir + TEXT("/Sources/Crate.teststaged"), TEXT("/Project/Staged"));
         TEST_EXPECT(Result.Error == EAssetImportError::None && Result.WrittenAssets.Size() == 2 && FTestStagedFactory::bFirstStaged);
@@ -595,14 +589,14 @@ bool AssetImporter_Test()
 
         // Failing after its assets were written ahead, returning other settings than it declared, naming two assets alike, or naming a file
         // it read once an asset recording the others was written leaves nothing
-        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/Late Companion.txt"), TEXT("late")));
+        TEST_EXPECT(TestFile::WriteText(ProjectDir + TEXT("/Sources/Late Companion.txt"), TEXT("late")));
         using FCase = TPair<const CHAR_T*, const CHAR_T*>;
         const FCase Cases[] = { FCase(TEXT("fail"), TEXT("BrokenFail")), FCase(TEXT("other settings"), TEXT("BrokenSettings")), FCase(TEXT("duplicate"), TEXT("BrokenDuplicate")),
                                 FCase(TEXT("late"), TEXT("BrokenLate")) };
         for (const FCase& Case : Cases)
         {
             const FString Name = Case.Second;
-            TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/") + Name + TEXT(".teststaged"), FString(TEXT("broken\n")) + Case.First + TEXT("\n")));
+            TEST_EXPECT(TestFile::WriteText(ProjectDir + TEXT("/Sources/") + Name + TEXT(".teststaged"), FString(TEXT("broken\n")) + Case.First + TEXT("\n")));
             const FAssetImportResult Failed = Importer.ImportFile(ProjectDir + TEXT("/Sources/") + Name + TEXT(".teststaged"), TEXT("/Project/Staged"));
             TEST_EXPECT(Failed.Error == EAssetImportError::ImportFailed && Failed.WrittenAssets.IsEmpty());
             TEST_EXPECT(!FPlatformFile::IsFile(*(Staged + TEXT("/") + Name + TEXT("_A.dxrasset"))) && !FPlatformFile::IsFile(*(Staged + TEXT("/") + Name + TEXT("_A.dxrasset.staged"))));
@@ -620,7 +614,7 @@ bool AssetImporter_Test()
         TEST_EXPECT(FPlatformFile::IsDirectory(*(ProjectDir + TEXT("/Content/Kept/Empty"))));
 
         // And so do those it made for its assets beside ones that were there
-        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/BrokenFolder.teststaged"), TEXT("broken\nin a folder\nfail\n")));
+        TEST_EXPECT(TestFile::WriteText(ProjectDir + TEXT("/Sources/BrokenFolder.teststaged"), TEXT("broken\nin a folder\nfail\n")));
         TEST_EXPECT(Importer.ImportFile(ProjectDir + TEXT("/Sources/BrokenFolder.teststaged"), TEXT("/Project/Kept")).Error == EAssetImportError::ImportFailed);
         TEST_EXPECT(!FPlatformFile::IsDirectory(*(ProjectDir + TEXT("/Content/Kept/Made"))) && FPlatformFile::IsDirectory(*(ProjectDir + TEXT("/Content/Kept/Empty"))));
         TEST_EXPECT(Importer.ImportFile(ProjectDir + TEXT("/Sources/Crate.teststaged"), TEXT("/Project/New/Deeper")).Error == EAssetImportError::None);
@@ -630,8 +624,8 @@ bool AssetImporter_Test()
     TEST_SECTION(TEXT("An import records the other files it read with their hashes, written ahead or not, and CheckSource tells which changed or went missing"));
     {
         const FString Sources = Root + TEXT("/Watched");
-        TEST_EXPECT(WriteText(Sources + TEXT("/Slate.testimage"), TEXT("slate\nuses Slate Detail.txt\nuses Slate Detail.txt\nuses Slate.testimage\n")));
-        TEST_EXPECT(WriteText(Sources + TEXT("/Slate Detail.txt"), TEXT("detail")));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Slate.testimage"), TEXT("slate\nuses Slate Detail.txt\nuses Slate Detail.txt\nuses Slate.testimage\n")));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Slate Detail.txt"), TEXT("detail")));
         TEST_EXPECT(Importer.ImportFile(Sources + TEXT("/Slate.testimage"), TEXT("/Project/Watched")).Error == EAssetImportError::None);
 
         // Named twice, and the source named as its own companion, the detail is recorded once, absolute as it's outside the roots
@@ -647,10 +641,10 @@ bool AssetImporter_Test()
         FString            Error;
         const FString      Slate = TEXT("/Project/Watched/Slate.dxrasset");
         TEST_EXPECT(Importer.CheckSource(Slate, Status, Error) && Status.State == EAssetSourceState::Unchanged && Status.ChangedFiles.IsEmpty() && Status.MissingFiles.IsEmpty());
-        TEST_EXPECT(WriteText(Sources + TEXT("/Slate Detail.txt"), TEXT("detail, sharpened")));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Slate Detail.txt"), TEXT("detail, sharpened")));
         TEST_EXPECT(Importer.CheckSource(Slate, Status, Error) && Status.State == EAssetSourceState::Changed && Status.ChangedFiles.Size() == 1);
         TEST_EXPECT(Status.ChangedFiles.Size() == 1 && Status.ChangedFiles[0].Equals(Sources + TEXT("/Slate Detail.txt")) && Status.MissingFiles.IsEmpty());
-        TEST_EXPECT(WriteText(Sources + TEXT("/Slate.testimage"), TEXT("slate, recut\nuses Slate Detail.txt\n")));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Slate.testimage"), TEXT("slate, recut\nuses Slate Detail.txt\n")));
         TEST_EXPECT(Importer.CheckSource(Slate, Status, Error) && Status.State == EAssetSourceState::Changed && Status.ChangedFiles.Size() == 2);
         TEST_EXPECT(Status.ChangedFiles.Size() == 2 && Status.ChangedFiles[0].Equals(Metadata.SourceFile));
         TEST_EXPECT(FPlatformFile::DeleteFile(*(Sources + TEXT("/Slate Detail.txt"))));
@@ -658,7 +652,7 @@ bool AssetImporter_Test()
         TEST_EXPECT(Status.MissingFiles.Size() == 1 && Status.MissingFiles[0].Equals(Sources + TEXT("/Slate Detail.txt")));
 
         // A reimport reads them again and records them as they are now
-        TEST_EXPECT(WriteText(Sources + TEXT("/Slate Detail.txt"), TEXT("detail, again")));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Slate Detail.txt"), TEXT("detail, again")));
         TEST_EXPECT(Importer.Reimport(Slate).Error == EAssetImportError::None);
         TEST_EXPECT(Importer.CheckSource(Slate, Status, Error) && Status.State == EAssetSourceState::Unchanged);
 
@@ -667,7 +661,7 @@ bool AssetImporter_Test()
         TEST_EXPECT(!Importer.CheckSource(TEXT("/Project/Watched/Gone.dxrasset"), Status, Error));
 
         // Written ahead or not, each asset records the files named before the first was finished
-        TEST_EXPECT(WriteText(Sources + TEXT("/Barrel.teststaged"), TEXT("barrel\nuses Slate Detail.txt\nunfinished\n")));
+        TEST_EXPECT(TestFile::WriteText(Sources + TEXT("/Barrel.teststaged"), TEXT("barrel\nuses Slate Detail.txt\nunfinished\n")));
         FTestStagedFactory::bFirstStaged = false;
         TEST_EXPECT(Importer.ImportFile(Sources + TEXT("/Barrel.teststaged"), TEXT("/Project/Watched")).Error == EAssetImportError::None && FTestStagedFactory::bFirstStaged);
         for (const CHAR_T* Name : { TEXT("/Barrel_A.dxrasset"), TEXT("/Barrel_B.dxrasset"), TEXT("/Barrel_C.dxrasset") })
@@ -696,7 +690,7 @@ bool AssetImporter_Test()
     TEST_SECTION(TEXT("An import writes text assets and assets in folders, and a reimport keeps the text assets edited since"));
     {
         Importer.RegisterFactory(MakeSharedPtr<FTestBundleFactory>());
-        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/Kit.testbundle"), TEXT("first\n")));
+        TEST_EXPECT(TestFile::WriteText(ProjectDir + TEXT("/Sources/Kit.testbundle"), TEXT("first\n")));
 
         const FString ImagePath    = TEXT("/Project/Kit/Images/Kit.dxrasset");
         const FString MaterialPath = TEXT("/Project/Kit/Materials/Kit.dxrmaterial");
@@ -716,7 +710,7 @@ bool AssetImporter_Test()
         TEST_EXPECT(!FPlatformFile::IsFile(*(ProjectDir + TEXT("/Content/Kit/Images/Images/Kit.dxrasset"))));
 
         TEST_EXPECT(SetValue(MaterialFile, TEXT("edited")) && FAssetImporter::IsEditedTextAsset(MaterialFile));
-        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/Kit.testbundle"), TEXT("second\n")));
+        TEST_EXPECT(TestFile::WriteText(ProjectDir + TEXT("/Sources/Kit.testbundle"), TEXT("second\n")));
 
         const FAssetImportResult Kept = Importer.Reimport(ImagePath);
         TEST_EXPECT(Kept.Error == EAssetImportError::None && Kept.WrittenAssets.Size() == 1 && Kept.WrittenAssets[0].Equals(ImagePath));
@@ -732,7 +726,7 @@ bool AssetImporter_Test()
         TEST_EXPECT(ReadValue(MaterialFile, OverwrittenGuid).Equals(TEXT("second")) && OverwrittenGuid == MaterialGuid);
         TEST_EXPECT(!FAssetImporter::IsEditedTextAsset(MaterialFile));
 
-        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/Escape.testbundle"), TEXT("x\nbadname\n")));
+        TEST_EXPECT(TestFile::WriteText(ProjectDir + TEXT("/Sources/Escape.testbundle"), TEXT("x\nbadname\n")));
         TEST_EXPECT(Importer.ImportFile(ProjectDir + TEXT("/Sources/Escape.testbundle"), TEXT("/Project/Kit")).Error == EAssetImportError::ImportFailed);
     }
 
@@ -740,7 +734,7 @@ bool AssetImporter_Test()
     {
         TSharedPtr<FOtherImageFactory> OtherFactory = MakeSharedPtr<FOtherImageFactory>();
         Importer.RegisterFactory(OtherFactory);
-        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/Pick.testimage"), TEXT("pick\n")));
+        TEST_EXPECT(TestFile::WriteText(ProjectDir + TEXT("/Sources/Pick.testimage"), TEXT("pick\n")));
 
         FGuid          Guid;
         FAssetMetadata Metadata;
@@ -766,7 +760,7 @@ bool AssetImporter_Test()
     TEST_SECTION(TEXT("An import can ask for an asset's GUID by name, and a reimport keeps it"));
     {
         const FGuid Requested = FGuid::Create();
-        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/Fixed.testimage"), TEXT("fixed\n")));
+        TEST_EXPECT(TestFile::WriteText(ProjectDir + TEXT("/Sources/Fixed.testimage"), TEXT("fixed\n")));
 
         FAssetImportOptions Options;
         Options.Guids.Add(TEXT("Fixed"), Requested);
@@ -787,7 +781,7 @@ bool AssetImporter_Test()
 
     TEST_SECTION(TEXT("The source hash is 64-bit FNV-1a"));
     {
-        TEST_EXPECT(WriteText(Root + TEXT("/abc.txt"), TEXT("abc")));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/abc.txt"), TEXT("abc")));
         FString Hash;
         TEST_EXPECT(FAssetImporter::ComputeSourceHash(Root + TEXT("/abc.txt"), Hash) && Hash.Equals(TEXT("e71fa2190541574b")));
         TEST_EXPECT(!FAssetImporter::ComputeSourceHash(Root + TEXT("/Missing.txt"), Hash));

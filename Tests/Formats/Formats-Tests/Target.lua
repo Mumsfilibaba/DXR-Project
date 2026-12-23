@@ -5,6 +5,9 @@ local FormatsTests = TargetBuildRules("Formats-Tests")
 FormatsTests.TargetType = ETargetType.Program
 FormatsTests.Kind       = "ConsoleApp"
 
+-- With fast floating point a NaN would pass the tests' comparisons
+FormatsTests.FloatingPoint = "Default"
+
 FormatsTests.AddModules({
     "Core",
     "FormatAlembic",

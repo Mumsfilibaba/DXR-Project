@@ -22,6 +22,7 @@
 #include <Core/Math/Quaternion.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 // The model import's settings. Its include checkboxes over write_include_fixtures.py's scene in every format Blender writes it in, and over a
@@ -33,12 +34,6 @@
 static FString GetIncludeFixture(const FString& Name)
 {
     return Paths::GetEngineDir() + TEXT("/Tests/AssetCore/AssetCore-Tests/Fixtures/Includes/") + Name;
-}
-
-static bool WriteText(const FString& Filename, const FString& Text)
-{
-    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Filename);
-    return Handle && File::WriteTextFile(Handle.Get(), Text);
 }
 
 // A dome light's sky, recorded without reading it, as only the editor has the environment factory
@@ -262,6 +257,9 @@ static bool IsMeshWithoutMaterials(const FIncludedAsset& Before, const FIncluded
     return MeshAssets::Write(Mesh, Expected, Error) && Expected == After.Payload;
 }
 
+// The flags a material has for its textures' sake
+static constexpr EMaterialFlags TEXTURE_FLAGS = EMaterialFlags::EnableNormalMapping | EMaterialFlags::EnableHeight | EMaterialFlags::EnableAlpha;
+
 // A material without its textures: no texture, tile or route, emission a texture gave gone with it, and the rest as it was
 static bool IsMaterialWithoutTextures(const FIncludedAsset& Before, const FIncludedAsset& After, FString& OutDifference)
 {
@@ -303,9 +301,29 @@ static bool IsMaterialWithoutTextures(const FIncludedAsset& Before, const FInclu
         return false;
     }
 
-    if (!(Plain.Info.Albedo == Textured.Info.Albedo) || Plain.Info.Roughness != Textured.Info.Roughness || Plain.Info.Metallic != Textured.Info.Metallic)
+    // Everything else is the textured material's with what its textures gave taken off
+    FMaterialAssetData Expected = Textured;
+    for (int32 Slot = 0; Slot < EMaterialTextureSlot::Count; ++Slot)
     {
-        OutDifference = FString(TEXT("its factors changed"));
+        Expected.Textures[Slot] = FAssetRef();
+    }
+
+    for (int32 Scalar = 0; Scalar < EMaterialScalar::Count; ++Scalar)
+    {
+        Expected.Info.Routes[Scalar] = Plain.Info.Routes[Scalar];
+    }
+
+    Expected.EmissiveTexture     = FAssetRef();
+    Expected.TranslucencyTexture = FAssetRef();
+    Expected.UDIMTiles.Clear();
+    Expected.Info.MaterialFlags &= ~TEXTURE_FLAGS;
+    Expected.EmissiveColor     = bEmissiveTexture ? Plain.EmissiveColor : Textured.EmissiveColor;
+    Expected.EmissiveIntensity = bEmissiveTexture ? Plain.EmissiveIntensity : Textured.EmissiveIntensity;
+    const FString Wanted = Json::ToString(MaterialAssets::ToJson(Expected));
+    const FString Have   = Json::ToString(MaterialAssets::ToJson(Plain));
+    if (Wanted != Have)
+    {
+        OutDifference = FString::Printf(TEXT("it's %s where the textured one without its textures is %s"), *Have, *Wanted);
         return false;
     }
 
@@ -383,8 +401,8 @@ bool ModelImportSettings_Test()
     const FString Extras = Root + TEXT("/Extras");
     TEST_EXPECT(File::CreateDirectoryTree(Extras));
     TEST_EXPECT(FPlatformFile::CopyFile(*(Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/OpenVDB/fluid_zip_16.vdb")), *(Extras + TEXT("/smoke.vdb")), true));
-    TEST_EXPECT(WriteText(Extras + TEXT("/sky.hdr"), TEXT("#?RADIANCE\n")));
-    TEST_EXPECT(WriteText(Extras + TEXT("/yard.usda"), TEXT(R"(#usda 1.0
+    TEST_EXPECT(TestFile::WriteText(Extras + TEXT("/sky.hdr"), TEXT("#?RADIANCE\n")));
+    TEST_EXPECT(TestFile::WriteText(Extras + TEXT("/yard.usda"), TEXT(R"(#usda 1.0
 (
     metersPerUnit = 1
     upAxis = "Y"
@@ -472,7 +490,7 @@ def Xform "Yard"
     // Two triangles, the ground's at the origin and the crowd's, and the crowd's two translations. The ground's material reads an image it has
     // no coordinates for, and one that has neither a URI nor a buffer view
     const char Buffer[] = "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACgQAAAAAAAAAAA";
-    TEST_EXPECT(WriteText(Extras + TEXT("/crowd.gltf"), FString(TEXT(R"({
+    TEST_EXPECT(TestFile::WriteText(Extras + TEXT("/crowd.gltf"), FString(TEXT(R"({
         "asset": { "version": "2.0" },
         "extensionsUsed": [ "EXT_mesh_gpu_instancing" ],
         "scenes": [ { "nodes": [ 0, 1 ] } ],
@@ -539,7 +557,7 @@ def Xform "Yard"
         const bool Skins[] = { true, true, true, false, false, false, false };
         TMap<FString, int32> NumLeftOut;
         TMap<FString, int32> NumWarnedOf;
-        for (int32 Index = 0; Index < static_cast<int32>(sizeof(Sources) / sizeof(Sources[0])); ++Index)
+        for (int32 Index = 0; Index < static_cast<int32>(ARRAY_COUNT(Sources)); ++Index)
         {
             FIncludeProject Project(Root + FString::Printf(TEXT("/Project%d/Content"), Index));
             FIncludedImport Baseline;
@@ -569,7 +587,7 @@ def Xform "Yard"
 
                 for (const FString& Text : Case.Warnings)
                 {
-                    NumWarnedOf.FindOrAdd(Case.Setting) += HasWarning(Baseline.Result, *Text) ? 1 : 0;
+                    NumWarnedOf.FindOrAdd(Text) += HasWarning(Baseline.Result, *Text) ? 1 : 0;
                     TEST_EXPECT(!HasWarning(Import.Result, *Text));
                     if (HasWarning(Import.Result, *Text))
                     {
@@ -594,13 +612,16 @@ def Xform "Yard"
         for (const FIncludeCase& Case : Cases)
         {
             const int32* Count  = NumLeftOut.Find(Case.Setting);
-            const int32* Warned = NumWarnedOf.Find(Case.Setting);
             const bool   bAssets = Count && *Count > 0;
             TEST_EXPECT(bAssets || CString::Strcmp(Case.Setting, TEXT("ImportCameras")) == 0);
-            TEST_EXPECT(Case.Warnings.IsEmpty() || (Warned && *Warned > 0));
-            if (!Case.Warnings.IsEmpty() && !(Warned && *Warned > 0))
+            for (const FString& Text : Case.Warnings)
             {
-                LOG_ERROR("No source warns of what %s leaves out", Case.Setting);
+                const int32* Warned = NumWarnedOf.Find(Text);
+                TEST_EXPECT(Warned && *Warned > 0);
+                if (!Warned || *Warned == 0)
+                {
+                    LOG_ERROR("No source warns of '%s', which %s leaves out", *Text, Case.Setting);
+                }
             }
         }
     }
@@ -772,8 +793,8 @@ def Xform "Yard"
     {
         const FString Missing = Root + TEXT("/Missing");
         TEST_EXPECT(File::CreateDirectoryTree(Missing));
-        TEST_EXPECT(WriteText(Missing + TEXT("/missing.mtl"), TEXT("newmtl Gone\nmap_Kd textures/gone.png\nmap_Ns /nowhere/also_gone.png\n")));
-        TEST_EXPECT(WriteText(Missing + TEXT("/missing.obj"), TEXT("mtllib missing.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl Gone\nf 1/1 2/2 3/3\n")));
+        TEST_EXPECT(TestFile::WriteText(Missing + TEXT("/missing.mtl"), TEXT("newmtl Gone\nmap_Kd textures/gone.png\nmap_Ns /nowhere/also_gone.png\n")));
+        TEST_EXPECT(TestFile::WriteText(Missing + TEXT("/missing.obj"), TEXT("mtllib missing.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl Gone\nf 1/1 2/2 3/3\n")));
         FIncludeProject Project(Root + TEXT("/MissingGame/Content"));
         FIncludedImport With;
         FIncludedImport Without;
@@ -785,8 +806,8 @@ def Xform "Yard"
     {
         const FString Lines = Root + TEXT("/Lines");
         TEST_EXPECT(File::CreateDirectoryTree(Lines));
-        TEST_EXPECT(WriteText(Lines + TEXT("/lines.mtl"), TEXT("newmtl Ink\nKd 0.1 0.1 0.1\n")));
-        TEST_EXPECT(WriteText(Lines + TEXT("/lines.obj"), TEXT("mtllib lines.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Ink\nf 1 2 3\nl 1 2\np 3\n")));
+        TEST_EXPECT(TestFile::WriteText(Lines + TEXT("/lines.mtl"), TEXT("newmtl Ink\nKd 0.1 0.1 0.1\n")));
+        TEST_EXPECT(TestFile::WriteText(Lines + TEXT("/lines.obj"), TEXT("mtllib lines.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Ink\nf 1 2 3\nl 1 2\np 3\n")));
         FIncludeProject Project(Root + TEXT("/LinesGame/Content"));
         FIncludedImport With;
         FIncludedImport Without;
@@ -800,7 +821,7 @@ def Xform "Yard"
         const FString Library = Root + TEXT("/Library");
         TEST_EXPECT(File::CreateDirectoryTree(Library));
         TEST_EXPECT(FPlatformFile::CopyFile(*GetIncludeFixture(TEXT("paint.png")), *(Library + TEXT("/paint.png")), true));
-        TEST_EXPECT(WriteText(Library + TEXT("/library.mtlx"), TEXT(R"(<?xml version="1.0"?>
+        TEST_EXPECT(TestFile::WriteText(Library + TEXT("/library.mtlx"), TEXT(R"(<?xml version="1.0"?>
 <materialx version="1.39">
   <image name="paint" type="color3">
     <input name="file" type="filename" value="paint.png" colorspace="acescg" />
@@ -872,7 +893,7 @@ def Xform "Yard"
     {
         const FString Stage = Root + TEXT("/Payloads");
         TEST_EXPECT(File::CreateDirectoryTree(Stage));
-        TEST_EXPECT(WriteText(Stage + TEXT("/statue.usda"), TEXT(R"(#usda 1.0
+        TEST_EXPECT(TestFile::WriteText(Stage + TEXT("/statue.usda"), TEXT(R"(#usda 1.0
 (
     defaultPrim = "Statue"
     metersPerUnit = 1
@@ -890,7 +911,7 @@ def Xform "Statue"
     }
 }
 )")));
-        TEST_EXPECT(WriteText(Stage + TEXT("/garden.usda"), TEXT(R"(#usda 1.0
+        TEST_EXPECT(TestFile::WriteText(Stage + TEXT("/garden.usda"), TEXT(R"(#usda 1.0
 (
     metersPerUnit = 1
     upAxis = "Y"
@@ -927,7 +948,7 @@ def Xform "Garden"
 
     TEST_SECTION(TEXT("A glTF's scene by its name or index, said of only when the default is taken, and one the file hasn't refused"));
     {
-        TEST_EXPECT(WriteText(Extras + TEXT("/sky.gltf"), FString(TEXT(R"({
+        TEST_EXPECT(TestFile::WriteText(Extras + TEXT("/sky.gltf"), FString(TEXT(R"({
             "asset": { "version": "2.0" },
             "scene": 0,
             "scenes": [ { "name": "Day", "nodes": [ 0 ] }, { "name": "Night", "nodes": [ 1 ] } ],
@@ -1079,7 +1100,7 @@ def Xform "Garden"
             { Extras + TEXT("/yard.usda"), TEXT("Source"), { 0, 1, 2 }, { 1.0f, 1.0f, 1.0f }, 0.5f, TEXT("Separate") },
         };
 
-        for (int32 Index = 0; Index < static_cast<int32>(sizeof(TurnCases) / sizeof(TurnCases[0])); ++Index)
+        for (int32 Index = 0; Index < static_cast<int32>(ARRAY_COUNT(TurnCases)); ++Index)
         {
             const FTurnCase& Case = TurnCases[Index];
             FIncludeProject  Project(Root + FString::Printf(TEXT("/Turned%d/Content"), Index));
@@ -1130,7 +1151,8 @@ def Xform "Garden"
                     FInstanceListAssetData BeforeList;
                     FInstanceListAssetData AfterList;
                     FString                Error;
-                    bTurned = bTurned && After && InstanceListAssets::Read(Pair.Second.Payload, BeforeList, Error) && InstanceListAssets::Read(After->Payload, AfterList, Error);
+                    bTurned = bTurned && After && InstanceListAssets::Read(Pair.Second.Payload, BeforeList, Error) && InstanceListAssets::Read(After->Payload, AfterList, Error) &&
+                              AfterList.Positions.Size() == BeforeList.Positions.Size();
                     for (int32 Instance = 0; bTurned && Instance < BeforeList.Positions.Size(); ++Instance)
                     {
                         const float    Position[3] = { BeforeList.Positions[Instance].X, BeforeList.Positions[Instance].Y, BeforeList.Positions[Instance].Z };
@@ -1175,12 +1197,12 @@ def Xform "Garden"
         TEST_EXPECT(File::CreateDirectoryTree(Cubes));
         const FString Points = TEXT("v -1 -1 -1\nv 1 -1 -1\nv 1 1 -1\nv -1 1 -1\nv -1 -1 1\nv 1 -1 1\nv 1 1 1\nv -1 1 1\n");
         const FString Faces  = TEXT("f 1 4 3 2\nf 5 6 7 8\nf 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\n");
-        TEST_EXPECT(WriteText(Cubes + TEXT("/plain.obj"), Points + Faces));
-        TEST_EXPECT(WriteText(Cubes + TEXT("/smooth.obj"), Points + TEXT("vn 0 0 -1\nvn 0 0 1\nvn 0 -1 0\nvn 1 0 0\nvn 0 1 0\nvn -1 0 0\ns 1\n") +
+        TEST_EXPECT(TestFile::WriteText(Cubes + TEXT("/plain.obj"), Points + Faces));
+        TEST_EXPECT(TestFile::WriteText(Cubes + TEXT("/smooth.obj"), Points + TEXT("vn 0 0 -1\nvn 0 0 1\nvn 0 -1 0\nvn 1 0 0\nvn 0 1 0\nvn -1 0 0\ns 1\n") +
             TEXT("f 1//1 4//1 3//1 2//1\nf 5//2 6//2 7//2 8//2\nf 1//3 2//3 6//3 5//3\nf 2//4 3//4 7//4 6//4\nf 3//5 4//5 8//5 7//5\nf 4//6 1//6 5//6 8//6\n")));
-        TEST_EXPECT(WriteText(Cubes + TEXT("/two.mtl"), TEXT("newmtl Red\nKd 1 0 0\n\nnewmtl Blue\nKd 0 0 1\n")));
-        TEST_EXPECT(WriteText(Cubes + TEXT("/two.obj"), TEXT("mtllib two.mtl\n") + Points + TEXT("usemtl Red\nf 1 4 3 2\nf 5 6 7 8\nf 1 2 6 5\nusemtl Blue\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\n")));
-        TEST_EXPECT(WriteText(Cubes + TEXT("/lid.obj"), Points + TEXT("s 1\nf 1 4 3 2\nf 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\ns 2\nf 5 6 7 8\n")));
+        TEST_EXPECT(TestFile::WriteText(Cubes + TEXT("/two.mtl"), TEXT("newmtl Red\nKd 1 0 0\n\nnewmtl Blue\nKd 0 0 1\n")));
+        TEST_EXPECT(TestFile::WriteText(Cubes + TEXT("/two.obj"), TEXT("mtllib two.mtl\n") + Points + TEXT("usemtl Red\nf 1 4 3 2\nf 5 6 7 8\nf 1 2 6 5\nusemtl Blue\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\n")));
+        TEST_EXPECT(TestFile::WriteText(Cubes + TEXT("/lid.obj"), Points + TEXT("s 1\nf 1 4 3 2\nf 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\ns 2\nf 5 6 7 8\n")));
 
         FIncludeProject Project(Root + TEXT("/CubesGame/Content"));
         const auto CountVertices = [&Project](const FString& Source, const CHAR_T* Normals, double Angle, FIncludedImport& OutImport)

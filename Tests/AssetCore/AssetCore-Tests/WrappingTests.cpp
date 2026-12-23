@@ -13,18 +13,13 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 // The fixtures write_wrapping_fixtures.py writes with Blender, and wrapping.json, the image extension Blender's importers read back from each
 static FString GetWrappingFixture(const FString& Name)
 {
     return Paths::GetEngineDir() + TEXT("/Tests/AssetCore/AssetCore-Tests/Fixtures/Wrapping/") + Name;
-}
-
-static bool WriteText(const FString& Filename, const FString& Text)
-{
-    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Filename);
-    return Handle && File::WriteTextFile(Handle.Get(), Text);
 }
 
 // Blender's extension as the wrap it is: extend clamps and clip is black past the edge
@@ -94,8 +89,8 @@ bool Wrapping_Test()
         const FString Root = File::MakeAbsolute(TEXT("WrappingTests.Scratch"));
         File::DeleteDirectoryTree(Root);
         File::CreateDirectoryTree(Root);
-        TEST_EXPECT(WriteText(Root + TEXT("/clamp.obj"), FString(TEXT("mtllib clamp.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl Edge\nf 1/1 2/2 3/3\nusemtl Both\nf 1/1 2/2 3/3\n"))));
-        TEST_EXPECT(WriteText(Root + TEXT("/clamp.mtl"), FString(TEXT("newmtl Edge\nmap_Kd -clamp on checker.png\nnewmtl Both\nmap_Kd checker.png\nmap_d -clamp on mask.png\n"))));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/clamp.obj"), FString(TEXT("mtllib clamp.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl Edge\nf 1/1 2/2 3/3\nusemtl Both\nf 1/1 2/2 3/3\n"))));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/clamp.mtl"), FString(TEXT("newmtl Edge\nmap_Kd -clamp on checker.png\nnewmtl Both\nmap_Kd checker.png\nmap_d -clamp on mask.png\n"))));
 
         FOBJImporter Importer;
         FImportScene Scene;

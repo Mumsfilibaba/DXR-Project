@@ -19,6 +19,7 @@ public:
     /** @return Returns whether a test runs: every one, or only those TESTS_FILTER names, separated by commas */
     static bool IsSelected(const CHAR_T* Name);
 
+    /** @return Returns the exit code: 0 when every test run passed and there was one for each that TESTS_FILTER names */
     static int32 Report();
 
 private:

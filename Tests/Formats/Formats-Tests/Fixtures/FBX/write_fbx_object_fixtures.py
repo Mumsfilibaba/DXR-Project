@@ -118,15 +118,14 @@ def describe(path):
         return local[uuid]
 
     def world(uuid):
-        base, _, inherit, scale = transform(uuid)
+        base, _, inherit, _ = transform(uuid)
         parent = parents.get(uuid, 0)
         if parent == 0:
             return base, True
         parent_world, comparable = world(parent)
-        uniform = max(scale) - min(scale) <= 1e-6 * max(abs(v) for v in scale) if inherit != 1 else True
         parent_scale = parent_world.to_scale()
         uniform_parent = max(parent_scale) - min(parent_scale) <= 1e-6 * max(abs(v) for v in parent_scale)
-        return parent_world @ base, comparable and (inherit == 1 or (inherit == 0 and uniform_parent)) and uniform is not None
+        return parent_world @ base, comparable and (inherit == 1 or (inherit == 0 and uniform_parent))
 
     samples = []
     for index, (uuid, element) in enumerate(models):

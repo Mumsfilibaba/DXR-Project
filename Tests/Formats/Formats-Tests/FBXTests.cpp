@@ -12,6 +12,7 @@
 #include <FormatFBX/FBXScene.h>
 
 #include "TestCommon/TestMacros.h"
+#include "TestCommon/TestMath.h"
 
 #include <cmath>
 #include <cstring>
@@ -30,6 +31,13 @@ static bool LoadBytes(const FString& Path, TArray64<uint8>& OutBytes)
 {
     TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Path);
     return FileHandle && File::ReadFile(FileHandle.Get(), OutBytes);
+}
+
+// Whether a file the fixtures name by its path from the engine's directory is in the repository. The others are the sample scenes', which
+// not every machine has
+static bool IsInRepository(const FString& File)
+{
+    return File.StartsWith(TEXT("Tests/"));
 }
 
 static FString ToHex(const uint8* Bytes, uint64 Count)
@@ -162,7 +170,7 @@ static bool MatchesMatrix(const FDoubleMatrix& Matrix, const FJsonValue& Expecte
     for (int32 Index = 0; Index < 16; ++Index)
     {
         const double Value = Expected[Index].GetDoubleOr(1.0e300);
-        if (std::fabs(Matrix.M[Index / 4][Index % 4] - Value) > Tolerance * std::fmax(1.0, std::fabs(Value)))
+        if (!TestMath::IsNearRelative(Matrix.M[Index / 4][Index % 4], Value, Tolerance))
         {
             return false;
         }
@@ -181,7 +189,7 @@ static bool CompareNumbers(const TArray<double>& Actual, const FJsonValue& Expec
     for (int32 Index = 0; Index < Actual.Size(); ++Index)
     {
         const double Value = Expected[Index].GetDoubleOr(1.0e300);
-        if (std::fabs(Actual[Index] - Value) > Tolerance * std::fmax(1.0, std::fabs(Value)))
+        if (!TestMath::IsNearRelative(Actual[Index], Value, Tolerance))
         {
             return false;
         }
@@ -274,7 +282,13 @@ static bool MatchesBlenderMesh(const FFBXMesh& Mesh, const FJsonValue& Reference
         for (int32 Layer = 0; Layer < Layers.Num(); ++Layer)
         {
             const FFBXLayerElement* Element = FindElement(Mesh, Kind[0] == 'u' ? TEXT("LayerElementUV") : TEXT("LayerElementColor"), Layer);
-            if (!Element || !BlenderReadsPerCorner(*Element))
+            if (!Element)
+            {
+                OutDifference = FString::Printf(TEXT("its %s layer %d isn't read"), Kind, Layer);
+                return false;
+            }
+
+            if (!BlenderReadsPerCorner(*Element))
             {
                 continue;
             }
@@ -289,6 +303,12 @@ static bool MatchesBlenderMesh(const FFBXMesh& Mesh, const FJsonValue& Reference
 
     const FFBXLayerElement* Material = FindElement(Mesh, TEXT("LayerElementMaterial"), 0);
     const FJsonValue*       Wanted   = Reference.Find(TEXT("materials"));
+    if (Wanted && !Material)
+    {
+        OutDifference = FString(TEXT("its materials aren't read"));
+        return false;
+    }
+
     if (Material && Wanted && (Material->Mapping == EFBXMapping::ByPolygon || Material->Mapping == EFBXMapping::AllSame))
     {
         if (!FFBXScene::ResolveElement(Mesh, *Material, EFBXMapping::ByPolygon, Values, Error) || !CompareNumbers(Values, *Wanted, 0.0))
@@ -305,6 +325,12 @@ static bool MatchesBlenderMesh(const FFBXMesh& Mesh, const FJsonValue& Reference
         if (!Smoothing || !FFBXScene::ResolveElement(Mesh, *Smoothing, EFBXMapping::ByPolygon, Values, Error))
         {
             OutDifference = FString(TEXT("its smoothing can't be resolved"));
+            return false;
+        }
+
+        if (Values.Size() != SharpFaces->Num())
+        {
+            OutDifference = FString::Printf(TEXT("it has smoothing for %d polygons where Blender has %d"), Values.Size(), SharpFaces->Num());
             return false;
         }
 
@@ -352,11 +378,24 @@ static bool MatchesBlenderMesh(const FFBXMesh& Mesh, const FJsonValue& Reference
     {
         const uint64 Key = (static_cast<uint64>((*Creased)[Index][0].GetInt64Or(0)) << 32) | static_cast<uint64>((*Creased)[Index][1].GetInt64Or(0));
         const double* Value = Creases.Find(Key);
-        if (!Value || std::fabs(std::sqrt(*Value) - (*Creased)[Index][2].GetDoubleOr(-1.0)) > 1.0e-6)
+        if (!Value || !TestMath::IsNear(std::sqrt(*Value), (*Creased)[Index][2].GetDoubleOr(-1.0), 1.0e-6))
         {
             OutDifference = FString::Printf(TEXT("its crease %d differs"), Index);
             return false;
         }
+    }
+
+    // Blender keeps an edge's crease of 0 as no crease
+    int32 NumCreases = 0;
+    for (const TPair<const uint64&, double&> Crease : Creases)
+    {
+        NumCreases += Crease.Second != 0.0 ? 1 : 0;
+    }
+
+    if (NumCreases != (Creased ? Creased->Num() : 0))
+    {
+        OutDifference = FString::Printf(TEXT("it has %d creases where Blender has %d"), NumCreases, Creased ? Creased->Num() : 0);
+        return false;
     }
 
     return true;
@@ -987,6 +1026,7 @@ bool FBX_Test()
             TArray64<uint8> Bytes;
             if (!LoadBytes(Path, Bytes))
             {
+                TEST_EXPECT(!IsInRepository(Scenes.GetMemberName(Index)));
                 LOG_INFO("%s isn't on this machine, so it's skipped", *Scenes.GetMemberName(Index));
                 continue;
             }
@@ -1024,6 +1064,7 @@ bool FBX_Test()
             TArray64<uint8> Bytes;
             if (!LoadBytes(Paths::GetEngineDir() + TEXT("/") + File, Bytes))
             {
+                TEST_EXPECT(!IsInRepository(File));
                 LOG_INFO("%s isn't on this machine, so it's skipped", *File);
                 continue;
             }
@@ -1293,6 +1334,7 @@ Connections:  {
 
         // A polygon given value can't reach the control points, and an edge's can't reach polygon vertices
         TArray<double> Values;
+        TEST_CHECK(Mesh.Elements.Size() > 6);
         TEST_EXPECT(!FFBXScene::ResolveElement(Mesh, Mesh.Elements[4], EFBXMapping::ByControlPoint, Values, Error) && Error.Contains(TEXT("can't give values by control point")));
         TEST_EXPECT(!FFBXScene::ResolveElement(Mesh, Mesh.Elements[6], EFBXMapping::ByPolygonVertex, Values, Error));
 
@@ -1317,6 +1359,7 @@ Connections:  {
             TArray64<uint8> Bytes;
             if (!LoadBytes(Paths::GetEngineDir() + TEXT("/") + File, Bytes))
             {
+                TEST_EXPECT(!IsInRepository(File));
                 LOG_INFO("%s isn't on this machine, so it's skipped", *File);
                 continue;
             }
@@ -1352,6 +1395,7 @@ Connections:  {
             TArray64<uint8> Bytes;
             if (!LoadBytes(Paths::GetEngineDir() + TEXT("/") + File, Bytes))
             {
+                TEST_EXPECT(!IsInRepository(File));
                 LOG_INFO("%s isn't on this machine, so it's skipped", *File);
                 continue;
             }
@@ -1391,7 +1435,7 @@ Connections:  {
                         }
                     }
 
-                    if (Value.IsNull())
+                    if (Value.IsNull() || (Value.IsArray() && Value.Num() == 0))
                     {
                         bSame = !Found;
                         continue;
@@ -1402,7 +1446,7 @@ Connections:  {
                     for (int32 Component = 0; bSame && Component < Count; ++Component)
                     {
                         const double Number = Value.IsArray() ? Value[Component].GetDoubleOr(1.0e300) : Value.GetDoubleOr(1.0e300);
-                        bSame = std::fabs(Scene.GetValueNumber(*Found, Component) - Number) <= 1.0e-6 * std::fmax(1.0, std::fabs(Number));
+                        bSame = TestMath::IsNearRelative(Scene.GetValueNumber(*Found, Component), Number, 1.0e-6);
                     }
                 }
 
@@ -1650,8 +1694,10 @@ Connections:  {
                         bSame = Read2.Name == Want.Find(TEXT("name"))->GetStringOr(TEXT("-")) && Read2.Default == Want.Find(TEXT("default"))->GetDoubleOr(1.0e300) &&
                                 (Read2.Curve >= 0 ? IdOf(Read2.Curve) : 0) == Want.Find(TEXT("curve"))->GetInt64Or(-1);
                         FFBXCurve Curve;
-                        if (bSame && Read2.Curve >= 0 && Scene.ReadCurve(Read2.Curve, Curve, Error))
+                        if (bSame && Read2.Curve >= 0)
                         {
+                            bSame = Scene.ReadCurve(Read2.Curve, Curve, Error);
+
                             TArray<double> Times;
                             TArray<double> Values;
                             for (const FFBXCurveKey& Key : Curve.Keys)
@@ -1660,7 +1706,7 @@ Connections:  {
                                 Values.Add(Key.Value);
                             }
 
-                            bSame = CompareNumbers(Times, *Want.Find(TEXT("times")), 0.0) && CompareNumbers(Values, *Want.Find(TEXT("values")), 0.0);
+                            bSame = bSame && CompareNumbers(Times, *Want.Find(TEXT("times")), 0.0) && CompareNumbers(Values, *Want.Find(TEXT("values")), 0.0);
                         }
                     }
                 }

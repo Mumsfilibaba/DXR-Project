@@ -10,6 +10,7 @@
 #include <RendererCore/TextureResourceData.h>
 #include <AssetCore/ImageFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 static constexpr uint32 DDSHeaderSize = 128;
@@ -73,17 +74,11 @@ static void AppendMip(TArray<uint8>& Bytes, int32 Size, uint8 Seed)
     }
 }
 
-static bool WriteBytes(const FString& Path, const TArray<uint8>& Bytes)
-{
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Path);
-    return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
-}
-
 // The texture's mip as the file holds it from Offset: its pitches and its bytes
 static bool MatchesMip(const FTexture2D& Texture, uint32 Mip, const TArray<uint8>& File, int32 Offset, int64 RowPitch, int64 SlicePitch)
 {
     const FTextureResourceData* Data = Texture.GetTextureResourceData();
-    if (!Data->GetMipData(Mip) || Data->GetMipRowPitch(Mip) != RowPitch || Data->GetMipSlicePitch(Mip) != SlicePitch)
+    if (!Data || !Data->GetMipData(Mip) || Data->GetMipRowPitch(Mip) != RowPitch || Data->GetMipSlicePitch(Mip) != SlicePitch || Offset + SlicePitch > File.Size())
     {
         return false;
     }
@@ -97,7 +92,8 @@ static bool MatchesImage(const FTexture2D& Texture, const TArray64<SampleType>& 
 {
     const FTextureResourceData* Data = Texture.GetTextureResourceData();
     const int64 RowPitch = int64(Width) * Channels * sizeof(SampleType);
-    if (Texture.GetWidth() != uint32(Width) || Texture.GetHeight() != uint32(Height) || Data->GetMipRowPitch(0) != RowPitch || Data->GetMipSlicePitch(0) != RowPitch * Height || Data->GetMipData(1))
+    if (!Data || !Data->GetMipData(0) || RGBA.Size() != int64(Width) * Height * 4 || Texture.GetWidth() != uint32(Width) || Texture.GetHeight() != uint32(Height) ||
+        Data->GetMipRowPitch(0) != RowPitch || Data->GetMipSlicePitch(0) != RowPitch * Height || Data->GetMipData(1))
     {
         return false;
     }
@@ -136,7 +132,7 @@ bool RuntimeTextureImporters_Test()
         AppendMip(File, 8, 2);
         AppendMip(File, 8, 3);
         AppendMip(File, 8, 4);
-        TEST_EXPECT(WriteBytes(Root + TEXT("/BC1.dds"), File));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/BC1.dds"), File));
 
         TSharedPtr<FTexture> Texture = DDSImporter.ImportFromFile(FStringView(Root + TEXT("/BC1.dds")));
         TEST_EXPECT(Texture && Texture->GetFormat() == EFormat::BC1_UNorm);
@@ -154,7 +150,7 @@ bool RuntimeTextureImporters_Test()
         File = MakeDDSHeader(4, 4, 1, DDSFourCC, 0x30315844, 0, NoMasks);
         AppendDX10Header(File, 99, 0);
         AppendMip(File, 16, 5);
-        TEST_EXPECT(WriteBytes(Root + TEXT("/BC7.dds"), File));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/BC7.dds"), File));
         Texture = DDSImporter.ImportFromFile(FStringView(Root + TEXT("/BC7.dds")));
         TEST_EXPECT(Texture && Texture->GetFormat() == EFormat::BC7_UNorm_SRGB && MatchesMip(*Texture->GetTexture2D(), 0, File, DDSHeaderSize + 20, 16, 16));
     }
@@ -171,7 +167,7 @@ bool RuntimeTextureImporters_Test()
                 AppendMip(File, static_cast<int32>(Math::Max(Width >> (Mip + 2), 1u) * 8), static_cast<uint8>(Mip));
             }
 
-            TEST_EXPECT(WriteBytes(Root + TEXT("/Mips.dds"), File));
+            TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Mips.dds"), File));
             const TSharedPtr<FTexture> Texture = DDSImporter.ImportFromFile(FStringView(Root + TEXT("/Mips.dds")));
             TEST_EXPECT((Texture != nullptr) == (NumMips == MAX_TEXTURE_MIPS));
             TEST_EXPECT(!Texture || Memory::Memcmp(Texture->GetTexture2D()->GetTextureResourceData()->GetMipData(NumMips - 1), File.Data() + File.Size() - 8, 8) == 0);
@@ -185,21 +181,21 @@ bool RuntimeTextureImporters_Test()
         TArray<uint8> File = MakeDDSHeader(2, 2, 2, DDSRGB | DDSAlpha, 0, 32, RGBAMasks);
         AppendMip(File, 16, 6);
         AppendMip(File, 4, 7);
-        TEST_EXPECT(WriteBytes(Root + TEXT("/RGBA.dds"), File));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/RGBA.dds"), File));
         TSharedPtr<FTexture> Texture = DDSImporter.ImportFromFile(FStringView(Root + TEXT("/RGBA.dds")));
         TEST_EXPECT(Texture && Texture->GetFormat() == EFormat::R8G8B8A8_Unorm);
         TEST_EXPECT(Texture && MatchesMip(*Texture->GetTexture2D(), 0, File, DDSHeaderSize, 8, 16) && MatchesMip(*Texture->GetTexture2D(), 1, File, DDSHeaderSize + 16, 4, 4));
 
         File = MakeDDSHeader(3, 2, 1, DDSLuminance, 0, 8, LuminanceMasks);
         AppendMip(File, 6, 8);
-        TEST_EXPECT(WriteBytes(Root + TEXT("/L8.dds"), File));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/L8.dds"), File));
         Texture = DDSImporter.ImportFromFile(FStringView(Root + TEXT("/L8.dds")));
         TEST_EXPECT(Texture && Texture->GetFormat() == EFormat::R8_Unorm && MatchesMip(*Texture->GetTexture2D(), 0, File, DDSHeaderSize, 3, 6));
 
         // Q8W8V8U8 as Direct3D wrote it, without the flag for alpha
         File = MakeDDSHeader(2, 2, 1, DDSBumpDuDv, 0, 32, RGBAMasks);
         AppendMip(File, 16, 9);
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Bump.dds"), File));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Bump.dds"), File));
         Texture = DDSImporter.ImportFromFile(FStringView(Root + TEXT("/Bump.dds")));
         TEST_EXPECT(Texture && Texture->GetFormat() == EFormat::R8G8B8A8_Snorm && MatchesMip(*Texture->GetTexture2D(), 0, File, DDSHeaderSize, 8, 16));
     }
@@ -214,13 +210,13 @@ bool RuntimeTextureImporters_Test()
             AppendMip(File, 16, static_cast<uint8>(Face));
         }
 
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Cube.dds"), File));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Cube.dds"), File));
         TEST_EXPECT(!DDSImporter.ImportFromFile(FStringView(Root + TEXT("/Cube.dds"))));
 
         File = MakeDDSHeader(4, 4, 1, DDSFourCC, 0x30315844, 0, NoMasks);
         AppendDX10Header(File, 130, 0);
         AppendMip(File, 32, 9);
-        TEST_EXPECT(WriteBytes(Root + TEXT("/YUV.dds"), File));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/YUV.dds"), File));
         TEST_EXPECT(!DDSImporter.ImportFromFile(FStringView(Root + TEXT("/YUV.dds"))));
     }
 
@@ -283,7 +279,7 @@ bool RuntimeTextureImporters_Test()
             File.Add(Byte);
         }
 
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Flat.hdr"), File));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Flat.hdr"), File));
         TSharedPtr<FTexture> Texture = BaseImporter.ImportFromFile(FStringView(Root + TEXT("/Flat.hdr")));
         TEST_EXPECT(Texture && Texture->GetFormat() == EFormat::R32G32B32A32_Float);
         if (Texture)
@@ -298,7 +294,7 @@ bool RuntimeTextureImporters_Test()
     {
         TArray<uint8> File;
         AppendMip(File, 64, 10);
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Noise.png"), File));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Noise.png"), File));
         TEST_EXPECT(!BaseImporter.ImportFromFile(FStringView(Root + TEXT("/Noise.png"))));
         TEST_EXPECT(!BaseImporter.ImportFromFile(FStringView(Root + TEXT("/Missing.png"))));
 

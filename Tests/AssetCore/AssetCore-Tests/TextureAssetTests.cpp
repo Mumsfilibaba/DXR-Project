@@ -21,7 +21,9 @@
 #include <FormatPNG/PNG.h>
 #include <FormatPSD/PSD.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
+#include "TestCommon/TestMath.h"
 
 #include <cstring>
 
@@ -121,13 +123,6 @@ public:
     bool                  bFail             = false;
 };
 
-static bool WriteBytes(const FString& Filename, const TArray<uint8>& Bytes)
-{
-    File::CreateDirectoryTree(File::GetDirectoryOf(Filename));
-    TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForWrite(Filename);
-    return FileHandle && FileHandle->Write(Bytes.Data(), static_cast<uint32>(Bytes.Size())) == Bytes.Size();
-}
-
 static void AppendUInt32(TArray<uint8>& Bytes, uint32 Value)
 {
     for (int32 Byte = 0; Byte < 4; ++Byte)
@@ -209,45 +204,7 @@ static bool WriteGreyTga(const FString& Filename, int32 Width, int32 Height, con
     Bytes.Add(8);
     Bytes.Add(0x20);
     Bytes.Append(Values);
-    return WriteBytes(Filename, Bytes);
-}
-
-// A DDS of R8G8_UNORM through its DX10 header, Width by Height texels of Red and Green
-static bool WriteRedGreenDDS(const FString& Filename, int32 Width, int32 Height, uint8 Red, uint8 Green)
-{
-    TArray<uint8> Bytes;
-    const auto Put32 = [&Bytes](uint32 Value)
-    {
-        for (int32 Shift = 0; Shift < 32; Shift += 8)
-        {
-            Bytes.Add(static_cast<uint8>(Value >> Shift));
-        }
-    };
-
-    // The magic, the header's size, flags (caps, height, width, pixel format), height, width, pitch, depth and one mip, then its reserved words
-    for (uint32 Value : { 0x20534444u, 124u, 0x1007u, static_cast<uint32>(Height), static_cast<uint32>(Width), static_cast<uint32>(Width * 2), 0u, 1u })
-    {
-        Put32(Value);
-    }
-
-    for (int32 Index = 0; Index < 11; ++Index)
-    {
-        Put32(0);
-    }
-
-    // The pixel format, a FourCC of DX10; the caps, a texture; then the DX10 header: R8G8_UNORM, a 2D texture of one layer
-    for (uint32 Value : { 32u, 0x4u, 0x30315844u, 0u, 0u, 0u, 0u, 0u, 0x1000u, 0u, 0u, 0u, 0u, 49u, 3u, 0u, 1u, 0u })
-    {
-        Put32(Value);
-    }
-
-    for (int32 Texel = 0; Texel < Width * Height; ++Texel)
-    {
-        Bytes.Add(Red);
-        Bytes.Add(Green);
-    }
-
-    return WriteBytes(Filename, Bytes);
+    return TestFile::WriteBytes(Filename, Bytes);
 }
 
 static bool WriteHdr(const FString& Filename, int32 Width, int32 Height)
@@ -265,7 +222,7 @@ static bool WriteHdr(const FString& Filename, int32 Width, int32 Height)
         Bytes.Append({ 128, 64, 32, 130 });
     }
 
-    return WriteBytes(Filename, Bytes);
+    return TestFile::WriteBytes(Filename, Bytes);
 }
 
 // A Radiance picture of GetTexel(X, Y, OutTexel)'s texels, each scanline's components written as runs, or for a width run-length encoding
@@ -329,7 +286,7 @@ static bool WriteRadiance(const FString& Filename, int32 Width, int32 Height, co
         }
     }
 
-    return WriteBytes(Filename, Bytes);
+    return TestFile::WriteBytes(Filename, Bytes);
 }
 
 // What a texel of a picture shrunk to Width by Height should be: the source's values, each weighted by how much of the texel's area it covers
@@ -654,6 +611,11 @@ static double GetMipCoverage(const FTextureMip& Mip, int32 Channel, int32 Cutoff
 // The largest difference between a texture's top coverage and its mips', over the mips of at least MinTexels
 static double GetCoverageDrift(const FTextureAssetData& Texture, int32 Cutoff, int64 MinTexels)
 {
+    if (Texture.Mips.IsEmpty())
+    {
+        return 1.0;
+    }
+
     const double Top   = GetMipCoverage(Texture.Mips[0], 3, Cutoff);
     double       Drift = 0.0;
     for (const FTextureMip& Mip : Texture.Mips)
@@ -723,6 +685,15 @@ static TArray<uint8> MakeGreyPages(const TArray<TArray<uint8>>& Rows)
     return Bytes;
 }
 
+// An attribute of an OpenEXR's header: its name, its type, and its value after its size
+static void AppendEXRAttribute(TArray<uint8>& Header, const char* Name, const char* Type, const TArray<uint8>& Value)
+{
+    Header.Append(reinterpret_cast<const uint8*>(Name), static_cast<int32>(strlen(Name)) + 1);
+    Header.Append(reinterpret_cast<const uint8*>(Type), static_cast<int32>(strlen(Type)) + 1);
+    AppendUInt32(Header, static_cast<uint32>(Value.Size()));
+    Header.Append(Value);
+}
+
 // An uncompressed OpenEXR of one scanline part with FLOAT channels, A, B, G and R unless Names gives others in the order files keep them,
 // written to disk a line at a time, as it can be past 2 GB; GetValue takes a channel counted from the last, so R is 0
 template<typename GetValueType>
@@ -730,14 +701,6 @@ static bool WriteFloatEXR(const FString& Filename, int32 Width, int32 Height, co
 {
     const int32   NumChannels = Names.Size();
     TArray<uint8> Header = { 0x76, 0x2F, 0x31, 0x01, 2, 0, 0, 0 };
-    const auto AppendAttribute = [&Header](const char* Name, const char* Type, const TArray<uint8>& Value)
-    {
-        Header.Append(reinterpret_cast<const uint8*>(Name), static_cast<int32>(strlen(Name)) + 1);
-        Header.Append(reinterpret_cast<const uint8*>(Type), static_cast<int32>(strlen(Type)) + 1);
-        AppendUInt32(Header, static_cast<uint32>(Value.Size()));
-        Header.Append(Value);
-    };
-
     TArray<uint8> Channels;
     for (const char* Name : Names)
     {
@@ -755,14 +718,14 @@ static bool WriteFloatEXR(const FString& Filename, int32 Width, int32 Height, co
     const float   One    = 1.0f;
     const float   Zero[] = { 0.0f, 0.0f };
     TArray<uint8> AspectBytes(reinterpret_cast<const uint8*>(&One), 4);
-    AppendAttribute("channels", "chlist", Channels);
-    AppendAttribute("compression", "compression", { 0 });
-    AppendAttribute("dataWindow", "box2i", Window);
-    AppendAttribute("displayWindow", "box2i", Window);
-    AppendAttribute("lineOrder", "lineOrder", { 0 });
-    AppendAttribute("pixelAspectRatio", "float", AspectBytes);
-    AppendAttribute("screenWindowCenter", "v2f", TArray<uint8>(reinterpret_cast<const uint8*>(Zero), 8));
-    AppendAttribute("screenWindowWidth", "float", AspectBytes);
+    AppendEXRAttribute(Header, "channels", "chlist", Channels);
+    AppendEXRAttribute(Header, "compression", "compression", { 0 });
+    AppendEXRAttribute(Header, "dataWindow", "box2i", Window);
+    AppendEXRAttribute(Header, "displayWindow", "box2i", Window);
+    AppendEXRAttribute(Header, "lineOrder", "lineOrder", { 0 });
+    AppendEXRAttribute(Header, "pixelAspectRatio", "float", AspectBytes);
+    AppendEXRAttribute(Header, "screenWindowCenter", "v2f", TArray<uint8>(reinterpret_cast<const uint8*>(Zero), 8));
+    AppendEXRAttribute(Header, "screenWindowWidth", "float", AspectBytes);
     Header.Add(0);
 
     // Each line is its y, its size and its channels' floats in turn, after the table of where each starts
@@ -827,7 +790,7 @@ static bool WritePatchedEXR(const FString& Source, const FString& Filename, cons
         }
     }
 
-    return NumFound > First && WriteBytes(Filename, Bytes);
+    return NumFound > First && TestFile::WriteBytes(Filename, Bytes);
 }
 
 static bool ReadTextureAsset(const FString& DiskPath, FTextureAssetData& OutTexture, FAssetMetadata& OutMetadata, TArray<uint8>& OutThumbnail)
@@ -857,7 +820,8 @@ static bool BuildOne(const FTextureAssetFactory& Factory, const FString& SourceP
         *OutError = Jobs[0].Error;
     }
 
-    return bResult;
+    // Tests read the first mip of what was built
+    return bResult && !OutTexture.Mips.IsEmpty();
 }
 
 // A Radiance header of non-square pixels and no pixels after it, which warns as it's measured and then can't be decoded
@@ -915,7 +879,7 @@ static bool MatchesShrunk(const FTextureMip& Mip, int32 SourceWidth, int32 Sourc
             for (int32 Channel = 0; Channel < 4; ++Channel)
             {
                 const double Expected = GetAreaAverage(SourceWidth, SourceHeight, Mip.Width, Mip.Height, X, Y, Channel, GetValue);
-                if (Math::Abs(double(ReadHalfFloat(Mip, (Y * Mip.Width + X) * 4 + Channel)) - Expected) > Math::Max(2.0e-3, Math::Abs(Expected) * 1.0e-3))
+                if (!TestMath::IsNear(ReadHalfFloat(Mip, (Y * Mip.Width + X) * 4 + Channel), Expected, Math::Max(2.0e-3, Math::Abs(Expected) * 1.0e-3)))
                 {
                     return false;
                 }
@@ -996,7 +960,6 @@ static bool MipsAreAreaAverages(const FTextureAssetData& Texture, bool bSRGB, bo
 
     return true;
 }
-
 
 // Every texel of an RGBA8 mip in every RowStep'th row, and the last, is within a step of its area average, taken in linear light for sRGB
 // colour, of the source's pixels
@@ -1143,7 +1106,7 @@ bool FTextureAssetTest::WriteSources()
     TEST_EXPECT(WritePng(Sources + TEXT("/Odd.png"), 6, 6, MakeGradient(6, 6)));
     TEST_EXPECT(WriteGreyTga(Sources + TEXT("/Grey.tga"), 4, 4, { 0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240 }));
     TEST_EXPECT(WriteHdr(Sources + TEXT("/Sky.hdr"), 4, 4));
-    TEST_EXPECT(WriteBytes(Sources + TEXT("/Broken.png"), { 'n', 'o', 't', ' ', 'a', ' ', 'p', 'n', 'g' }));
+    TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Broken.png"), { 'n', 'o', 't', ' ', 'a', ' ', 'p', 'n', 'g' }));
 
     TEST_END();
 }
@@ -1468,7 +1431,7 @@ bool FTextureAssetTest::TestMips()
         TEST_EXPECT(Texture.Mips.Size() == 7 && Texture.Mips[1].Width == 34 && ReadHalf(Texture.Mips[1], 0) == AreaRed);
     }
 
-TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area, three texels weighted where the level above is odd, so its last row and column count, for colour, masks, normal maps and HDR (3.22f)"));
+    TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area, three texels weighted where the level above is odd, so its last row and column count, for colour, masks, normal maps and HDR (3.22f)"));
     {
         FTextureAssetFactory Factory;
         FTextureAssetData    Texture;
@@ -1499,7 +1462,7 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         FJsonValue Mask = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Mask")));
         Mask.AddMember(TEXT("Compress"), FJsonValue(false));
         TEST_EXPECT(WritePng(Sources + TEXT("/Odd8x5.png"), 8, 5, Rows));
-        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Odd8x5.png"), Mask, Texture) && Texture.Mips[1].Width == 4 && Texture.Mips[1].Height == 2 && MipsAreAreaAverages(Texture, false, false));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Odd8x5.png"), Mask, Texture) && Texture.Mips.Size() == 4 && Texture.Mips[1].Width == 4 && Texture.Mips[1].Height == 2 && MipsAreAreaAverages(Texture, false, false));
 
         // A last column of white on black, which the mip used to drop: the second texel covers it by 2 / 5
         TArray<uint8> Column;
@@ -1512,7 +1475,7 @@ TEST_SECTION(TEXT("A mip of a level with an odd side averages each texel's area,
         FJsonValue Linear = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Mask")));
         Linear.AddMember(TEXT("Compress"), FJsonValue(false));
         TEST_EXPECT(WritePng(Sources + TEXT("/LastColumn.png"), 5, 5, Column));
-        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/LastColumn.png"), Linear, Texture) && Texture.Mips[1].Width == 2 && Texture.Mips[1].Data[0] == 0 && Texture.Mips[1].Data[4] == 102);
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/LastColumn.png"), Linear, Texture) && Texture.Mips.Size() == 3 && Texture.Mips[1].Width == 2 && Texture.Mips[1].Data[0] == 0 && Texture.Mips[1].Data[4] == 102);
 
         // HDR floats, 9 x 5 from a Radiance picture, each mip against the area average of the one above as stored in half floats
         TEST_EXPECT(WriteRadiance(Sources + TEXT("/Odd.hdr"), 9, 5, GetPanoramaTexel));
@@ -1621,7 +1584,7 @@ bool FTextureAssetTest::TestFormats()
 
         // BC1 8x8 with its whole chain, 4, 1, 1 and 1 blocks: kept as stored, colour and sRGB, without the compressor
         const TArray<uint8> Blocks = MakeCounting(7 * 8, 1);
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Wall.dds"), MakeDDS(71, 8, 8, 4, false, 1, Blocks)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Wall.dds"), MakeDDS(71, 8, 8, 4, false, 1, Blocks)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Wall.dds"), FJsonValue(), Texture) && Texture.Format == ETextureFormat::BC1_UNorm && Texture.bSRGB);
         TEST_EXPECT(Texture.Mips.Size() == 4 && HasBytes(Texture.Mips[0], Blocks, 0) && HasBytes(Texture.Mips[1], Blocks, 32) && HasBytes(Texture.Mips[3], Blocks, 48));
         TEST_EXPECT(Compressor->Calls.IsEmpty());
@@ -1637,7 +1600,7 @@ bool FTextureAssetTest::TestFormats()
         TEST_EXPECT(Compressor->Calls.Size() == 2);
 
         const TArray<uint8> Pairs = MakeCounting(7 * 16, 3);
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Wall_normal.dds"), MakeDDS(83, 8, 8, 4, false, 1, Pairs)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Wall_normal.dds"), MakeDDS(83, 8, 8, 4, false, 1, Pairs)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Wall_normal.dds"), FJsonValue(), Texture) && Texture.Usage == ETextureUsage::Normal && Texture.Format == ETextureFormat::BC5_UNorm);
         TEST_EXPECT(Texture.Mips.Size() == 4 && HasBytes(Texture.Mips[0], Pairs, 0) && Compressor->Calls.Size() == 2);
 
@@ -1647,25 +1610,25 @@ bool FTextureAssetTest::TestFormats()
             Modes[Block * 16] = 0x40;
         }
 
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Wall_orm.dds"), MakeDDS(98, 8, 8, 4, false, 1, Modes)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Wall_orm.dds"), MakeDDS(98, 8, 8, 4, false, 1, Modes)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Wall_orm.dds"), FJsonValue(), Texture) && Texture.Format == ETextureFormat::BC7_UNorm && !Texture.bSRGB);
         TEST_EXPECT(Texture.Mips.Size() == 4 && HasBytes(Texture.Mips[2], Modes, 5 * 16) && Compressor->Calls.Size() == 2);
 
         // Without a whole chain, or not whole blocks, it's decoded: a 6x6 BC1 stays uncompressed, its mips generated
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Odd.dds"), MakeDDS(71, 6, 6, 1, false, 1, MakeCounting(4 * 8, 9))));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Odd.dds"), MakeDDS(71, 6, 6, 1, false, 1, MakeCounting(4 * 8, 9))));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Odd.dds"), MakeSettings(TEXT("ResizeToCompress"), FJsonValue(false)), Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm && Texture.Mips.Size() == 3);
 
         // An uncompressed DDS's own mips are taken, not generated: mip 1 is the stored pixel, not the average
         const TArray<uint8> Pixels = { 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 10, 20, 30, 40 };
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Tiny.dds"), MakeDDS(28, 2, 2, 2, false, 1, Pixels)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Tiny.dds"), MakeDDS(28, 2, 2, 2, false, 1, Pixels)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Tiny.dds"), FJsonValue(), Texture) && Texture.Mips.Size() == 2 && Texture.Mips[1].Data.Size() == 4);
         TEST_EXPECT(Texture.Mips.Size() == 2 && Texture.Mips[1].Data[0] == 10 && Texture.Mips[1].Data[3] == 40);
-        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Tiny.dds"), MakeSettings(TEXT("UseSourceMips"), FJsonValue(false)), Texture) && Texture.Mips[1].Data[0] == 255);
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Tiny.dds"), MakeSettings(TEXT("UseSourceMips"), FJsonValue(false)), Texture) && Texture.Mips.Size() == 2 && Texture.Mips[1].Data[0] == 255);
 
         // Signed values move to unsigned ones: -1 to 0 and 1 to 255
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Bump.dds"), MakeDDS(51, 1, 1, 1, false, 1, { 0x81, 0x7F })));
-        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Bump.dds"), MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color"))), Texture) && Texture.Mips[0].Data.Size() == 4);
-        TEST_EXPECT(Texture.Mips[0].Data.Size() == 4 && Texture.Mips[0].Data[0] == 0 && Texture.Mips[0].Data[1] == 255);
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Bump.dds"), MakeDDS(51, 1, 1, 1, false, 1, { 0x81, 0x7F })));
+        TEST_CHECK(BuildOne(Factory, Sources + TEXT("/Bump.dds"), MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color"))), Texture) && Texture.Mips[0].Data.Size() == 4);
+        TEST_EXPECT(Texture.Mips[0].Data[0] == 0 && Texture.Mips[0].Data[1] == 255);
 
         // A cube map of half floats, each face's red (face + 1) / 8, refused as a texture
         TArray<uint8> Faces;
@@ -1682,8 +1645,8 @@ bool FTextureAssetTest::TestFormats()
             }
         }
 
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Sky.dds"), MakeDDS(10, 2, 2, 1, true, 1, Faces)));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Layers.dds"), MakeDDS(28, 1, 1, 1, false, 2, { 1, 2, 3, 4, 5, 6, 7, 8 })));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Sky.dds"), MakeDDS(10, 2, 2, 1, true, 1, Faces)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Layers.dds"), MakeDDS(28, 1, 1, 1, false, 2, { 1, 2, 3, 4, 5, 6, 7, 8 })));
 
         FString Error;
         TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Sky.dds"), FJsonValue(), Texture, &Error) && Error.Contains(TEXT("a cube map")) && Error.Contains(TEXT("environment")));
@@ -1720,7 +1683,7 @@ bool FTextureAssetTest::TestFormats()
             }
         }
 
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Skies.dds"), MakeDDS(10, 2, 2, 1, true, 2, Cubes)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Skies.dds"), MakeDDS(10, 2, 2, 1, true, 2, Cubes)));
         FTextureAssetData First;
         FTextureAssetData Second;
         FTextureAssetData Missing;
@@ -1737,7 +1700,7 @@ bool FTextureAssetTest::TestFormats()
         TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Skies.dds"), MakeSettings(TEXT("ArrayLayer"), FJsonValue(2)), Missing, &Error, true) && Error.Contains(TEXT("of 2 cube maps, so it has no cube map 2")));
 
         // An array of two 1 x 1 panoramas, each its own colour
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Panoramas.dds"), MakeDDS(28, 1, 1, 1, false, 2, { 1, 2, 3, 4, 5, 6, 7, 8 })));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Panoramas.dds"), MakeDDS(28, 1, 1, 1, false, 2, { 1, 2, 3, 4, 5, 6, 7, 8 })));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Panoramas.dds"), FJsonValue(), First, nullptr, true) && First.Mips.Size() == 1 && First.Mips[0].Data[0] == 1);
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Panoramas.dds"), MakeSettings(TEXT("ArrayLayer"), FJsonValue(1)), Second, nullptr, true) && Second.Mips.Size() == 1 && Second.Mips[0].Data[0] == 5);
         TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Panoramas.dds"), MakeSettings(TEXT("ArrayLayer"), FJsonValue(2)), Missing, &Error, true) && Error.Contains(TEXT("of 2 layers, so it has no layer 2")));
@@ -1746,8 +1709,8 @@ bool FTextureAssetTest::TestFormats()
         const FString     Views = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/EXR/multipart_views.exr");
         FTextureAssetData Left;
         FTextureAssetData Right;
-        TEST_EXPECT(BuildOne(Factory, Views, FJsonValue(), Left, nullptr, true) && BuildOne(Factory, Views, MakeSettings(TEXT("View"), FJsonValue(TEXT("right"))), Right, nullptr, true));
-        TEST_EXPECT(!HaveSameMips(Left, Right));
+        TEST_CHECK(BuildOne(Factory, Views, FJsonValue(), Left, nullptr, true) && BuildOne(Factory, Views, MakeSettings(TEXT("View"), FJsonValue(TEXT("right"))), Right, nullptr, true));
+        TEST_EXPECT(!HaveSameMips(Left, Right) && ReadHalf(Right.Mips[0], 1) == FFloat16(2.0f / 16.0f).Encoded);
     }
 
     TEST_SECTION(TEXT("A TIFF imports as its pixels, its usage guessed from its channels"));
@@ -1766,17 +1729,11 @@ bool FTextureAssetTest::TestFormats()
         // RockySoil's albedo, LZW with the horizontal predictor, imports exactly as its PNG twin does; the AO and roughness PNGs hold other pixels
         // than their TIFFs
         FJsonValue Settings = MakeSettings(TEXT("GenerateMips"), FJsonValue(false));
-        for (const CHAR_T* Name : { TEXT("RockySoil_Albedo") })
-        {
-            FTextureAssetData Png;
-            const FString     Base = Paths::GetEngineDir() + TEXT("/Assets/Textures/") + Name;
-            TEST_EXPECT(BuildOne(Factory, Base + TEXT(".tif"), Settings, Texture) && BuildOne(Factory, Base + TEXT(".png"), Settings, Png));
-            TEST_EXPECT(Texture.Format == Png.Format && Texture.Mips.Size() == 1 && Png.Mips.Size() == 1 && Texture.Mips[0].Data.Size() == Png.Mips[0].Data.Size() &&
-                Memory::Memcmp(Texture.Mips[0].Data.Data(), Png.Mips[0].Data.Data(), Png.Mips[0].Data.Size()) == 0);
-        }
-
-        // Its 16-bit normal map against the 16-bit PNG, within one step: stb_image cuts 16 bits to 8 where the TIFF's are rounded
         FTextureAssetData Png;
+        const FString     Albedo = Paths::GetEngineDir() + TEXT("/Assets/Textures/RockySoil_Albedo");
+        TEST_EXPECT(BuildOne(Factory, Albedo + TEXT(".tif"), Settings, Texture) && BuildOne(Factory, Albedo + TEXT(".png"), Settings, Png) && HaveSameMips(Texture, Png));
+
+        // Its 16-bit normal map against the 16-bit PNG, within one step: the PNG's 16 bits are cut to 8 where the TIFF's are rounded
         const FString     Normal = Paths::GetEngineDir() + TEXT("/Assets/Textures/RockySoil_Normal");
         TEST_EXPECT(BuildOne(Factory, Normal + TEXT(".tif"), Settings, Texture) && BuildOne(Factory, Normal + TEXT(".png"), Settings, Png) && Texture.Usage == ETextureUsage::Normal);
         bool bClose = Texture.Format == Png.Format && !Texture.Mips.IsEmpty() && !Png.Mips.IsEmpty() && Texture.Mips[0].Data.Size() == Png.Mips[0].Data.Size();
@@ -1843,7 +1800,6 @@ bool FTextureAssetTest::TestFormats()
         TEST_EXPECT(Says(BuildWarnings(Factory, Sources + TEXT("/Wide.png"), FJsonValue()), TEXT("is 16385x1, larger than the 16384 a texture imports at, so it's shrunk to fit")));
         TEST_EXPECT(!Says(BuildWarnings(Factory, Sources + TEXT("/Wide.png"), MakeSettings(TEXT("MaxResolution"), FJsonValue(8192))), TEXT("larger than the 16384")));
 
-
         const FString Header = TEXT("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\nPIXASPECT=2\n\n-Y 1 +X 1\n");
         TArray<uint8> Tall;
         for (int32 Index = 0; Index < Header.Length(); ++Index)
@@ -1852,11 +1808,11 @@ bool FTextureAssetTest::TestFormats()
         }
 
         Tall.Append({ 128, 64, 32, 130 });
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Tall.hdr"), Tall));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Tall.hdr"), Tall));
         TEST_EXPECT(Says(BuildWarnings(Factory, Sources + TEXT("/Tall.hdr"), FJsonValue()), TEXT("says its pixels are 2 times as tall as they're wide, which isn't applied")));
 
         // Its header alone, it warns before it fails, and the failed import keeps the warning
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Cut.hdr"), MakeHeaderOnlyHdr()));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Cut.hdr"), MakeHeaderOnlyHdr()));
         FAssetImporter Importer(Mounts);
         Importer.RegisterFactory(MakeSharedPtr<FTextureAssetFactory>());
         const FAssetImportResult Cut = Importer.ImportFile(Sources + TEXT("/Cut.hdr"), TEXT("/Project/Textures"));
@@ -1873,7 +1829,7 @@ bool FTextureAssetTest::TestFormats()
         FGIFImage               Image;
         FString                 Error;
         TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Source);
-        TEST_EXPECT(Handle && File::ReadFile(Handle.Get(), Bytes) && GIF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, 3, Image, Error));
+        TEST_CHECK(Handle && File::ReadFile(Handle.Get(), Bytes) && GIF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), true, 3, Image, Error));
 
         FJsonValue Settings = MakeSettings(TEXT("GenerateMips"), FJsonValue(false));
         Settings.AddMember(TEXT("Compress"), FJsonValue(false));
@@ -1911,7 +1867,7 @@ bool FTextureAssetTest::TestColor()
         const TArray<uint8> Turned  = InsertJPEGSegment(JPEG, 0xE1, "Exif\0\0", 6, MakeExifOrientation(6));
         const TArray<uint8> Adobe   = InsertJPEGSegment(Turned, 0xE2, "ICC_PROFILE\0\1\1", 14, MakeICCProfile("RGB ", "Adobe RGB (1998)"));
         const TArray<uint8> SRGB    = InsertJPEGSegment(JPEG, 0xE2, "ICC_PROFILE\0\1\1", 14, MakeICCProfile("RGB ", "sRGB IEC61966-2.1"));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Adobe.jpg"), Adobe) && WriteBytes(Sources + TEXT("/SRGB.jpg"), SRGB));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Adobe.jpg"), Adobe) && TestFile::WriteBytes(Sources + TEXT("/SRGB.jpg"), SRGB));
 
         const FJsonValue Color  = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color")));
         const FJsonValue Normal = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Normal")));
@@ -1951,9 +1907,9 @@ bool FTextureAssetTest::TestColor()
         }
 
         const TArray<uint8> LinearGamma = { 0, 1, 0x86, 0xA0 };
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Primaries.png"), InsertPNGChunk(Plain, "cHRM", Chromaticities)));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Intent.png"), InsertPNGChunk(InsertPNGChunk(Plain, "gAMA", LinearGamma), "sRGB", { 0 })));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Mirrored.png"), InsertPNGChunk(Plain, "eXIf", MakeExifOrientation(2))));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Primaries.png"), InsertPNGChunk(Plain, "cHRM", Chromaticities)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Intent.png"), InsertPNGChunk(InsertPNGChunk(Plain, "gAMA", LinearGamma), "sRGB", { 0 })));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Mirrored.png"), InsertPNGChunk(Plain, "eXIf", MakeExifOrientation(2))));
         Warnings = BuildWarnings(Factory, Sources + TEXT("/Primaries.png"), Color);
         TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("Primaries.png"), TEXT("cHRM")));
         TEST_EXPECT(BuildWarnings(Factory, Sources + TEXT("/Intent.png"), Color).IsEmpty());
@@ -1961,9 +1917,9 @@ bool FTextureAssetTest::TestColor()
         TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("Mirrored.png"), TEXT("mirrored left to right")));
 
         // cICP: HDR10's PQ warns as colour alone, sRGB's own says nothing and silences the primaries; linear ones are read as they say
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/PQ.png"), InsertPNGChunk(Plain, "cICP", { 9, 16, 0, 1 })));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Coded.png"), InsertPNGChunk(InsertPNGChunk(Plain, "cHRM", Chromaticities), "cICP", { 1, 13, 0, 1 })));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/CodedLinear.png"), InsertPNGChunk(Plain, "cICP", { 1, 8, 0, 1 })));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/PQ.png"), InsertPNGChunk(Plain, "cICP", { 9, 16, 0, 1 })));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Coded.png"), InsertPNGChunk(InsertPNGChunk(Plain, "cHRM", Chromaticities), "cICP", { 1, 13, 0, 1 })));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/CodedLinear.png"), InsertPNGChunk(Plain, "cICP", { 1, 8, 0, 1 })));
         Warnings = BuildWarnings(Factory, Sources + TEXT("/PQ.png"), Color);
         TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("PQ.png"), TEXT("9/16/0")) && BuildWarnings(Factory, Sources + TEXT("/PQ.png"), Normal).IsEmpty());
         TEST_EXPECT(BuildWarnings(Factory, Sources + TEXT("/Coded.png"), Color).IsEmpty() && BuildWarnings(Factory, Sources + TEXT("/CodedLinear.png"), Linear).IsEmpty());
@@ -1974,8 +1930,8 @@ bool FTextureAssetTest::TestColor()
         Profiled.ICCProfileName = TEXT("Adobe");
         Profiled.ICCProfile     = MakeICCProfile("RGB ", "Adobe RGB (1998)");
         TEST_EXPECT(PNG::Write(FImageView(Pixels.Data(), 4, 4), Written, Error, Profiled));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Profiled.png"), InsertPNGChunk(TArray<uint8>(Written.Data(), static_cast<int32>(Written.Size())), "sRGB", { 0 })));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Damaged.png"), InsertPNGChunk(Plain, "iCCP", { 'a', 0, 0, 1, 2, 3 })));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Profiled.png"), InsertPNGChunk(TArray<uint8>(Written.Data(), static_cast<int32>(Written.Size())), "sRGB", { 0 })));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Damaged.png"), InsertPNGChunk(Plain, "iCCP", { 'a', 0, 0, 1, 2, 3 })));
         Warnings = BuildWarnings(Factory, Sources + TEXT("/Profiled.png"), Color);
         TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("Profiled.png"), TEXT("'Adobe RGB (1998)'")));
         Warnings = BuildWarnings(Factory, Sources + TEXT("/Damaged.png"), Color);
@@ -1985,7 +1941,7 @@ bool FTextureAssetTest::TestColor()
         TArray<uint8> Bitmap = { 'B', 'M', 0, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0 };
         Bitmap.Resize(54);
         Bitmap.Append(InsertPNGChunk(Plain, "eXIf", MakeExifOrientation(6)));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Turned.bmp"), Bitmap));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Turned.bmp"), Bitmap));
         Warnings = BuildWarnings(Factory, Sources + TEXT("/Turned.bmp"), Color);
         TEST_EXPECT(Warnings.Size() == 1 && HasWarning(Warnings, TEXT("Turned.bmp"), TEXT("Exif")));
 
@@ -2009,32 +1965,32 @@ bool FTextureAssetTest::TestColor()
         const TArray<FBC3Block> NormalBlocks = { { 31, 32, 0, 200 }, { 31, 10, 0, 60 } };
         const uint8 Y[2] = { Expand6(32), Expand6(10) };
         const TArray<uint8> Rebuilt = { 200, Y[0], GetRebuiltZ(200, Y[0]), 255, 60, Y[1], GetRebuiltZ(60, Y[1]), 255 };
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/xGxR.dds"), MakeLegacyBC3DDS("xGxR", NormalBlocks)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/xGxR.dds"), MakeLegacyBC3DDS("xGxR", NormalBlocks)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/xGxR.dds"), Normal, Texture) && HasBlockTexels(Texture, Rebuilt));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/DXT5nm.dds"), MakeLegacyBC3DDS("DXT5", NormalBlocks)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/DXT5nm.dds"), MakeLegacyBC3DDS("DXT5", NormalBlocks)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/DXT5nm.dds"), Normal, Texture) && HasBlockTexels(Texture, Rebuilt));
 
         // Doom 3: red in alpha, z kept in blue
         const TArray<FBC3Block> DoomBlocks = { { 31, 32, 16, 200 }, { 31, 10, 16, 60 } };
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/RXGB.dds"), MakeLegacyBC3DDS("RXGB", DoomBlocks)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/RXGB.dds"), MakeLegacyBC3DDS("RXGB", DoomBlocks)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/RXGB.dds"), Normal, Texture) && HasBlockTexels(Texture, { 200, Y[0], Expand5(16), 255, 60, Y[1], Expand5(16), 255 }));
 
         // A DXT5 normal map with x in red stays as it is
         const TArray<FBC3Block> PlainBlocks = { { 31, 32, 16, 200 }, { 8, 10, 16, 60 } };
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Plain.dds"), MakeLegacyBC3DDS("DXT5", PlainBlocks)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Plain.dds"), MakeLegacyBC3DDS("DXT5", PlainBlocks)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Plain.dds"), Normal, Texture) &&
             HasBlockTexels(Texture, { 255, Y[0], Expand5(16), 200, Expand5(8), Y[1], Expand5(16), 60 }));
 
         // BRGX holds blue in red, red in green and green in blue; its blocks aren't kept as a plain DXT5's are
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/BRGX.dds"), MakeLegacyBC3DDS("BRGX", PlainBlocks)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/BRGX.dds"), MakeLegacyBC3DDS("BRGX", PlainBlocks)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/BRGX.dds"), Color, Texture) &&
             HasBlockTexels(Texture, { Y[0], Expand5(16), 255, 255, Y[1], Expand5(16), Expand5(8), 255 }));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/PlainChain.dds"), MakeLegacyBC3DDS("DXT5", PlainBlocks, false, true)));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/BRGXChain.dds"), MakeLegacyBC3DDS("BRGX", PlainBlocks, false, true)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/PlainChain.dds"), MakeLegacyBC3DDS("DXT5", PlainBlocks, false, true)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/BRGXChain.dds"), MakeLegacyBC3DDS("BRGX", PlainBlocks, false, true)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/PlainChain.dds"), FJsonValue::MakeObject(), Texture) && Texture.Format == ETextureFormat::BC3_UNorm);
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/BRGXChain.dds"), FJsonValue::MakeObject(), Texture) && Texture.Format != ETextureFormat::BC3_UNorm);
 
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Flagged.dds"), MakeLegacyBC3DDS("DXT5", PlainBlocks, true)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Flagged.dds"), MakeLegacyBC3DDS("DXT5", PlainBlocks, true)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Flagged.dds"), FJsonValue::MakeObject(), Texture) && Texture.Usage == ETextureUsage::Normal);
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Plain.dds"), FJsonValue::MakeObject(), Texture) && Texture.Usage == ETextureUsage::Color);
     }
@@ -2077,25 +2033,25 @@ bool FTextureAssetTest::TestColor()
         };
 
         const TArray<uint8> Stored = { 128, 64, 0, 128, 0, 0, 0, 0, 255, 255, 255, 255, 10, 20, 30, 40 };
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Premultiplied.dds"), MakeDDS(28, 2, 2, 1, false, 1, Stored, 2)));
-        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Premultiplied.dds"), Color, Texture) && Matches(Texture, Stored, false));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Premultiplied.dds"), MakeDDS(28, 2, 2, 1, false, 1, Stored, 2)));
+        TEST_CHECK(BuildOne(Factory, Sources + TEXT("/Premultiplied.dds"), Color, Texture) && Matches(Texture, Stored, false));
         TEST_EXPECT(Texture.Mips[0].Data[0] == 255 && Texture.Mips[0].Data[1] == 128 && Texture.Mips[0].Data[12] == 64 && Texture.Mips[0].Data[15] == 40);
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Straight.dds"), MakeDDS(28, 2, 2, 1, false, 1, Stored, 1)));
-        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Straight.dds"), Color, Texture) && Memory::Memcmp(Texture.Mips[0].Data.Data(), Stored.Data(), Stored.Size()) == 0);
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Straight.dds"), MakeDDS(28, 2, 2, 1, false, 1, Stored, 1)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Straight.dds"), Color, Texture) && Texture.Mips[0].Data.Size() == Stored.Size() && Memory::Memcmp(Texture.Mips[0].Data.Data(), Stored.Data(), Stored.Size()) == 0);
 
         const TArray<uint8> StoredSRGB = { 188, 100, 20, 128, 90, 160, 200, 230, 0, 0, 0, 0, 255, 0, 255, 255 };
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/PremultipliedSRGB.dds"), MakeDDS(29, 2, 2, 1, false, 1, StoredSRGB, 2)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/PremultipliedSRGB.dds"), MakeDDS(29, 2, 2, 1, false, 1, StoredSRGB, 2)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/PremultipliedSRGB.dds"), Color, Texture) && Matches(Texture, StoredSRGB, true));
 
         // DXT2: BC2's explicit alpha, 8 of 15 everywhere, over one 5:6:5 colour
         const uint16  Packed = static_cast<uint16>((8u << 11) | (16u << 5) | 4u);
         TArray<uint8> Block  = { 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, static_cast<uint8>(Packed), static_cast<uint8>(Packed >> 8),
                                  static_cast<uint8>(Packed), static_cast<uint8>(Packed >> 8), 0, 0, 0, 0 };
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/DXT2.dds"), MakeLegacyBlockDDS("DXT2", Block)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/DXT2.dds"), MakeLegacyBlockDDS("DXT2", Block)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/DXT2.dds"), Color, Texture) && Matches(Texture, { Expand5(8), Expand6(16), Expand5(4), 136 }, false));
 
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/DXT2Chain.dds"), MakeLegacyBlockDDS("DXT2", Block, false, true)));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/DXT3Chain.dds"), MakeLegacyBlockDDS("DXT3", Block, false, true)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/DXT2Chain.dds"), MakeLegacyBlockDDS("DXT2", Block, false, true)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/DXT3Chain.dds"), MakeLegacyBlockDDS("DXT3", Block, false, true)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/DXT3Chain.dds"), FJsonValue::MakeObject(), Texture) && Texture.Format == ETextureFormat::BC2_UNorm);
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/DXT2Chain.dds"), FJsonValue::MakeObject(), Texture) && Texture.Format != ETextureFormat::BC2_UNorm);
     }
@@ -2107,7 +2063,7 @@ bool FTextureAssetTest::TestAlpha()
 {
     TEST_BEGIN();
 
-    TEST_SECTION(TEXT("An alpha-tested texture keeps its top level's coverage at the cutoff in every mip, within 2% for Sponza's thorn and vase plant, and fills its hidden colour from what passes; asked only when clean, a soft alpha is left as it is (3.22e)"));
+    TEST_SECTION(TEXT("An alpha-tested texture keeps its top level's coverage at the cutoff in every mip of 64 texels or more, within 2% for Sponza's thorn and vase plant, and fills its hidden colour from what passes; asked only when clean, a soft alpha is left as it is (3.22e)"));
     {
         FTextureAssetFactory Factory;
         FTextureAssetData    Tested;
@@ -2136,7 +2092,7 @@ bool FTextureAssetTest::TestAlpha()
         }
 
         TEST_EXPECT(WritePng(Sources + TEXT("/Branches.png"), Size, Size, Pixels));
-        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Branches.png"), Cutoff, Tested) && BuildOne(Factory, Sources + TEXT("/Branches.png"), Settings, Plain));
+        TEST_CHECK(BuildOne(Factory, Sources + TEXT("/Branches.png"), Cutoff, Tested) && BuildOne(Factory, Sources + TEXT("/Branches.png"), Settings, Plain));
         // Its half-covered texels all average to exactly the cutoff, a group no scale splits, so it gets within 5% where leaves get within 2%
         TEST_EXPECT(GetCoverageDrift(Tested, 128, 64) <= 0.05 && GetCoverageDrift(Plain, 128, 64) > 0.1);
 
@@ -2163,7 +2119,7 @@ bool FTextureAssetTest::TestAlpha()
         for (const CHAR_T* Leaf : { TEXT("Sponza_Thorn_diffuse.tga"), TEXT("VasePlant_diffuse.tga") })
         {
             const FString Path = Paths::GetEngineDir() + TEXT("/Assets/Scenes/Sponza/textures_pbr/") + Leaf;
-            TEST_EXPECT(BuildOne(Factory, Path, Cutoff, Tested) && BuildOne(Factory, Path, Settings, Plain));
+            TEST_CHECK(BuildOne(Factory, Path, Cutoff, Tested) && BuildOne(Factory, Path, Settings, Plain));
             TEST_EXPECT(GetMipCoverage(Tested.Mips[0], 3, 128) > 0.05 && GetMipCoverage(Tested.Mips[0], 3, 128) < 0.95);
             TEST_EXPECT(GetCoverageDrift(Tested, 128, 64) <= 0.02 && GetCoverageDrift(Plain, 128, 64) > GetCoverageDrift(Tested, 128, 64));
         }
@@ -2218,7 +2174,7 @@ bool FTextureAssetTest::TestAlpha()
             }
         }
 
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Leaf.dds"), MakeDDS(77, LeafSize, LeafSize, LeafMips, false, 1, Leaf)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Leaf.dds"), MakeDDS(77, LeafSize, LeafSize, LeafMips, false, 1, Leaf)));
         Jobs[0] = FTextureBuildJob();
         Jobs[0].SourcePath    = Sources + TEXT("/Leaf.dds");
         Jobs[0].bMeasureAlpha = true;
@@ -2230,8 +2186,9 @@ bool FTextureAssetTest::TestAlpha()
         Red.AddMember(TEXT("Compress"), FJsonValue(false));
         Red.AddMember(TEXT("AlphaCutoff"), FJsonValue(0.5f));
         Red.AddMember(TEXT("AlphaCutoffChannel"), FJsonValue(0));
-        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Branches.png"), Red, Tested) && BuildOne(Factory, Sources + TEXT("/Branches.png"), Settings, Plain));
-        TEST_EXPECT(Memory::Memcmp(Tested.Mips[0].Data.Data(), Plain.Mips[0].Data.Data(), Plain.Mips[0].Data.Size()) == 0 && !HaveSameMips(Tested, Plain));
+        TEST_CHECK(BuildOne(Factory, Sources + TEXT("/Branches.png"), Red, Tested) && BuildOne(Factory, Sources + TEXT("/Branches.png"), Settings, Plain));
+        TEST_EXPECT(Tested.Mips[0].Data.Size() == Plain.Mips[0].Data.Size() && Memory::Memcmp(Tested.Mips[0].Data.Data(), Plain.Mips[0].Data.Data(), Plain.Mips[0].Data.Size()) == 0 &&
+                    !HaveSameMips(Tested, Plain));
         bool bAlphaKept = Tested.Mips.Size() == Plain.Mips.Size();
         for (int32 Index = 0; bAlphaKept && Index < Tested.Mips.Size(); ++Index)
         {
@@ -2267,7 +2224,8 @@ bool FTextureAssetTest::TestAlpha()
         TEST_EXPECT(FTextureAssetFactory::ReadSettings(FTextureAssetFactory::WriteSettings(Picked), ETextureUsage::Color, false, Read, Error) && Read.View == TEXT("right") && Read.Page == 2 &&
                     Read.ArrayLayer == 5 && Read.SourceAlpha == ETextureSourceAlpha::Premultiplied && Read.bIgnoreAlpha && Read.bFlipGreen);
         const FJsonValue Defaults = FTextureAssetFactory::WriteSettings(FTextureImportSettings());
-        TEST_EXPECT(!Defaults.Find(TEXT("View")) && !Defaults.Find(TEXT("Page")) && !Defaults.Find(TEXT("ArrayLayer")) && !Defaults.Find(TEXT("SourceAlpha")) && !Defaults.Find(TEXT("IgnoreAlpha")));
+        TEST_EXPECT(!Defaults.Find(TEXT("View")) && !Defaults.Find(TEXT("Page")) && !Defaults.Find(TEXT("ArrayLayer")) && !Defaults.Find(TEXT("SourceAlpha")) &&
+                    !Defaults.Find(TEXT("IgnoreAlpha")) && !Defaults.Find(TEXT("FlipGreen")));
         TEST_EXPECT(!FTextureAssetFactory::ReadSettings(MakeSettings(TEXT("SourceAlpha"), FJsonValue(TEXT("Halfway"))), ETextureUsage::Color, false, Read, Error) && Error.Contains(TEXT("SourceAlpha")));
         TEST_EXPECT(!FTextureAssetFactory::ReadSettings(MakeSettings(TEXT("ArrayLayer"), FJsonValue(-2)), ETextureUsage::Color, false, Read, Error) && Error.Contains(TEXT("ArrayLayer")));
         TEST_EXPECT(!FTextureAssetFactory::ReadSettings(MakeSettings(TEXT("Page"), FJsonValue(-1)), ETextureUsage::Color, false, Read, Error) && Error.Contains(TEXT("Page")));
@@ -2328,11 +2286,12 @@ bool FTextureAssetTest::TestAlpha()
         const FString        Source = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/EXR/rgba_float_none.exr");
         FJsonValue           Settings = MakeSettings(TEXT("Compress"), FJsonValue(false));
         Settings.AddMember(TEXT("GenerateMips"), FJsonValue(false));
-        TEST_EXPECT(BuildOne(Factory, Source, Settings, Divided));
+        TEST_CHECK(BuildOne(Factory, Source, Settings, Divided));
         Settings.AddMember(TEXT("SourceAlpha"), FJsonValue(TEXT("Straight")));
-        TEST_EXPECT(BuildOne(Factory, Source, Settings, Straight));
+        TEST_CHECK(BuildOne(Factory, Source, Settings, Straight));
         int32 NumPartial = 0;
-        bool  bKept      = Divided.Format == ETextureFormat::R16G16B16A16_Float && Straight.Format == Divided.Format && Divided.Mips.Size() == 1 && Straight.Mips.Size() == 1;
+        bool  bKept      = Divided.Format == ETextureFormat::R16G16B16A16_Float && Straight.Format == Divided.Format && Divided.Mips.Size() == 1 && Straight.Mips.Size() == 1 &&
+                           Divided.Mips[0].Data.Size() == Straight.Mips[0].Data.Size();
         for (int64 Texel = 0; bKept && Texel * 8 < Divided.Mips[0].Data.Size(); ++Texel)
         {
             FFloat16 Values[2][4];
@@ -2354,8 +2313,8 @@ bool FTextureAssetTest::TestAlpha()
         FTextureAssetData Changed;
         Settings.AddMember(TEXT("IgnoreAlpha"), FJsonValue(true));
         Settings.AddMember(TEXT("FlipGreen"), FJsonValue(true));
-        TEST_EXPECT(BuildOne(Factory, Source, Settings, Changed) && Changed.Format == Straight.Format && Changed.Mips.Size() == 1 && Changed.Mips[0].Data.Size() == Straight.Mips[0].Data.Size());
-        bool bChanged = Changed.Mips.Size() == 1 && Straight.Mips.Size() == 1;
+        TEST_CHECK(BuildOne(Factory, Source, Settings, Changed) && Changed.Format == Straight.Format && Changed.Mips.Size() == 1 && Changed.Mips[0].Data.Size() == Straight.Mips[0].Data.Size());
+        bool bChanged = true;
         for (int64 Texel = 0; bChanged && Texel * 8 < Changed.Mips[0].Data.Size(); ++Texel)
         {
             FFloat16 Values[2][4];
@@ -2377,14 +2336,14 @@ bool FTextureAssetTest::TestPicked()
     TEST_SECTION(TEXT("A DDS array's layer as ArrayLayer picks it, its first said of without the setting, a cube map's face only when asked for, and a layer past them refused (3.26d)"));
     {
         FTextureAssetFactory Factory;
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Array.dds"), MakeDDS(28, 1, 1, 1, false, 2, { 1, 2, 3, 255, 4, 5, 6, 255 })));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Array.dds"), MakeDDS(28, 1, 1, 1, false, 2, { 1, 2, 3, 255, 4, 5, 6, 255 })));
         TArray<uint8> Faces;
         for (uint8 Face = 0; Face < 6; ++Face)
         {
             Faces.Append({ static_cast<uint8>(Face * 10), 0, 0, 255 });
         }
 
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Cube.dds"), MakeDDS(28, 1, 1, 1, true, 1, Faces)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Cube.dds"), MakeDDS(28, 1, 1, 1, true, 1, Faces)));
         const auto FirstTexelIs = [](const TArray<FTextureMip>& Mips, const TArray<uint8>& Texel)
         {
             return Mips.Size() > 0 && Mips[0].Data.Size() >= 4 && Memory::Memcmp(Mips[0].Data.Data(), Texel.Data(), 4) == 0;
@@ -2417,7 +2376,7 @@ bool FTextureAssetTest::TestPicked()
         FJsonValue          Shared   = MakeSettings(TEXT("Compress"), FJsonValue(false));
         Straight.AddMember(TEXT("SourceAlpha"), FJsonValue(TEXT("Straight")));
         Shared.AddMember(TEXT("SourceAlpha"), FJsonValue(TEXT("Premultiplied")));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/SaysPremultiplied.dds"), MakeDDS(28, 2, 2, 1, false, 1, Stored, 2)) && WriteBytes(Sources + TEXT("/SaysStraight.dds"), MakeDDS(28, 2, 2, 1, false, 1, Stored, 1)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/SaysPremultiplied.dds"), MakeDDS(28, 2, 2, 1, false, 1, Stored, 2)) && TestFile::WriteBytes(Sources + TEXT("/SaysStraight.dds"), MakeDDS(28, 2, 2, 1, false, 1, Stored, 1)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/SaysPremultiplied.dds"), Straight, Kept) && HasBytes(Kept.Mips[0], Stored, 0));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/SaysStraight.dds"), Shared, Divided) && Divided.Mips[0].Data[0] == 255 && Divided.Mips[0].Data[1] == 128 && Divided.Mips[0].Data[12] == 64 && Divided.Mips[0].Data[15] == 40);
 
@@ -2431,7 +2390,7 @@ bool FTextureAssetTest::TestPicked()
             Layers.Append(Block < 3 ? TArray<uint8>{ 0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0 } : TArray<uint8>{ 0x1F, 0x00, 0x1F, 0x00, 0, 0, 0, 0 });
         }
 
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Blocks.dds"), MakeDDS(71, 4, 4, 3, false, 2, Layers)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Blocks.dds"), MakeDDS(71, 4, 4, 3, false, 2, Layers)));
         FTextureAssetData Built;
         FJsonValue        Ignored = MakeSettings(TEXT("IgnoreAlpha"), FJsonValue(true));
         FJsonValue        Turned  = MakeSettings(TEXT("FlipGreen"), FJsonValue(true));
@@ -2445,7 +2404,7 @@ bool FTextureAssetTest::TestPicked()
     TEST_SECTION(TEXT("A TIFF's page and an OpenEXR's view as the settings pick them, the first page and default view said of without them (3.26d)"));
     {
         FTextureAssetFactory Factory;
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Pages.tif"), MakeGreyPages({ { 10 }, { 200, 100 } })));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Pages.tif"), MakeGreyPages({ { 10 }, { 200, 100 } })));
         FTextureAssetData First;
         FTextureAssetData Second;
         FTextureAssetData Missing;
@@ -2460,20 +2419,20 @@ bool FTextureAssetTest::TestPicked()
         // The page's own size, not the first's, is what the import measures: past the import cap, it's said to be shrunk
         TArray<uint8> Wide;
         Wide.Reset(16385, uint8(7));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/WidePage.tif"), MakeGreyPages({ { 10 }, Wide })));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/WidePage.tif"), MakeGreyPages({ { 10 }, Wide })));
         TEST_EXPECT(HasWarning(BuildWarnings(Factory, Sources + TEXT("/WidePage.tif"), MakeSettings(TEXT("Page"), FJsonValue(1))), TEXT("16385x1"), TEXT("shrunk to fit")));
 
         // And past what a texture can be it's refused, however small the first is
         Wide.Reset(40000, uint8(7));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/HugePage.tif"), MakeGreyPages({ { 10 }, Wide })));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/HugePage.tif"), MakeGreyPages({ { 10 }, Wide })));
         TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/HugePage.tif"), MakeSettings(TEXT("Page"), FJsonValue(1)), Missing, &Error) && Error.Contains(TEXT("40000x1, larger than")));
 
         // multipart_views: the right view is its own part, picture 1, beside the left's 0
         const FString     Views = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/EXR/multipart_views.exr");
         FTextureAssetData Left;
         FTextureAssetData Right;
-        TEST_EXPECT(BuildOne(Factory, Views, MakeSettings(TEXT("Compress"), FJsonValue(false)), Left) && BuildOne(Factory, Views, MakeSettings(TEXT("View"), FJsonValue(TEXT("right"))), Right));
-        TEST_EXPECT(!HaveSameMips(Left, Right) && HasWarning(BuildWarnings(Factory, Views, FJsonValue()), TEXT("has 2 views"), TEXT("'left'")));
+        TEST_CHECK(BuildOne(Factory, Views, MakeSettings(TEXT("Compress"), FJsonValue(false)), Left) && BuildOne(Factory, Views, MakeSettings(TEXT("View"), FJsonValue(TEXT("right"))), Right));
+        TEST_EXPECT(!HaveSameMips(Left, Right) && ReadHalf(Right.Mips[0], 1) == FFloat16(2.0f / 16.0f).Encoded && HasWarning(BuildWarnings(Factory, Views, FJsonValue()), TEXT("has 2 views"), TEXT("'left'")));
         TEST_EXPECT(!BuildOne(Factory, Views, MakeSettings(TEXT("View"), FJsonValue(TEXT("middle"))), Missing, &Error) && Error.Contains(TEXT("no view named 'middle'")));
     }
 
@@ -2570,7 +2529,7 @@ bool FTextureAssetTest::TestUnusual()
         {
             TArray<uint8> Faces;
             Faces.Reset(8 * 4 * 4 * 6, 128);
-            TEST_EXPECT(WriteBytes(Sources + TEXT("/Oblong.dds"), MakeDDS(28, bWide ? 8 : 4, bWide ? 4 : 8, 1, true, 1, Faces)));
+            TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Oblong.dds"), MakeDDS(28, bWide ? 8 : 4, bWide ? 4 : 8, 1, true, 1, Faces)));
             TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Oblong.dds"), FJsonValue(), Texture, &Error, true) && Error.Contains(TEXT("aren't square")));
         }
 
@@ -2612,7 +2571,7 @@ bool FTextureAssetTest::TestUnusual()
             }
         }
 
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Stray.pfm"), Portable) && WriteBytes(Sources + TEXT("/Stray.dds"), MakeDDS(2, 4, 4, 1, false, 1, Pixels)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Stray.pfm"), Portable) && TestFile::WriteBytes(Sources + TEXT("/Stray.dds"), MakeDDS(2, 4, 4, 1, false, 1, Pixels)));
         TEST_EXPECT(WriteFloatEXR(Sources + TEXT("/Stray.exr"), 4, 4, GetValue));
 
         FTextureAssetFactory Factory;
@@ -2644,7 +2603,7 @@ bool FTextureAssetTest::TestUnusual()
 
         FJsonValue ColorPage = Color;
         ColorPage.AddMember(TEXT("Page"), FJsonValue(1));
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/StrayPages.tif"), MakeGreyAndFloatPages({ 10, 20, 30, 40 }, { NotANumber, Infinite, -Infinite, 1.0f })));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/StrayPages.tif"), MakeGreyAndFloatPages({ 10, 20, 30, 40 }, { NotANumber, Infinite, -Infinite, 1.0f })));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/StrayPages.tif"), ColorPage, Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm);
         TEST_EXPECT(!Texture.Mips.IsEmpty() && Texture.Mips[0].Data[0] == 0 && Texture.Mips[0].Data[4] == 255 && Texture.Mips[0].Data[8] == 0 && Texture.Mips[0].Data[12] == 255);
 
@@ -2656,7 +2615,7 @@ bool FTextureAssetTest::TestUnusual()
             Document.Append({ static_cast<uint8>(Bits >> 24), static_cast<uint8>(Bits >> 16), static_cast<uint8>(Bits >> 8), static_cast<uint8>(Bits) });
         }
 
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Stray.psd"), Document) && BuildOne(Factory, Sources + TEXT("/Stray.psd"), Color, Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm);
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Stray.psd"), Document) && BuildOne(Factory, Sources + TEXT("/Stray.psd"), Color, Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm);
         TEST_EXPECT(!Texture.Mips.IsEmpty() && Texture.Mips[0].Data[0] == 0 && Texture.Mips[0].Data[5] == 255 && Texture.Mips[0].Data[10] == 0 && Texture.Mips[0].Data[12] == 255);
     }
 
@@ -2673,7 +2632,7 @@ bool FTextureAssetTest::TestUnusual()
             TEST_EXPECT(Mip.Data.Size() == int64(Mip.Width) * Mip.Height * 4 && Mip.Data[0] == 128 && Mip.Data[1] == 128 && Mip.Data[2] == 255);
         }
 
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Mixed.tif"), MakeGreyAndFloatPages({ 10, 20, 30, 40 }, { 0.5f, 2.0f, 40.0f, 0.0f })));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Mixed.tif"), MakeGreyAndFloatPages({ 10, 20, 30, 40 }, { 0.5f, 2.0f, 40.0f, 0.0f })));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Mixed.tif"), FJsonValue(), Texture) && Texture.Usage == ETextureUsage::Single && Texture.Format == ETextureFormat::R8_UNorm);
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Mixed.tif"), MakeSettings(TEXT("Page"), FJsonValue(1)), Texture) && Texture.Usage == ETextureUsage::HDR);
         TEST_EXPECT(Texture.Format == ETextureFormat::R16G16B16A16_Float && !Texture.Mips.IsEmpty() && ReadHalfFloat(Texture.Mips[0], 8) == 40.0f);
@@ -2681,7 +2640,7 @@ bool FTextureAssetTest::TestUnusual()
         FString       Error;
         TArray<uint8> Row;
         Row.Reset(32769, 7);
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/WidePage.tif"), MakeGreyPages({ { 1, 2, 3, 4 }, Row })));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/WidePage.tif"), MakeGreyPages({ { 1, 2, 3, 4 }, Row })));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/WidePage.tif"), FJsonValue(), Texture) && Texture.Mips[0].Width == 4);
         TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/WidePage.tif"), MakeSettings(TEXT("Page"), FJsonValue(1)), Texture, &Error) && Error.Contains(TEXT("32769x1, larger than")));
         TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/WidePage.tif"), MakeSettings(TEXT("Page"), FJsonValue(2)), Texture, &Error) && Error.Contains(TEXT("settings")));
@@ -2693,7 +2652,7 @@ bool FTextureAssetTest::TestUnusual()
         // An sRGB DDS read as HDR has its colour made linear, and its alpha, which is linear as it is, kept
         TArray<uint8> Halves;
         Halves.Reset(4 * 4 * 4, 128);
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Linear.dds"), MakeDDS(29, 4, 4, 1, false, 1, Halves)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Linear.dds"), MakeDDS(29, 4, 4, 1, false, 1, Halves)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Linear.dds"), MakeSettings(TEXT("Usage"), FJsonValue(TEXT("HDR"))), Texture) && Texture.Format == ETextureFormat::R16G16B16A16_Float);
         TEST_EXPECT(!Texture.Mips.IsEmpty() && Math::Abs(ReadHalfFloat(Texture.Mips[0], 0) - 0.21586f) < 1.0e-3f && Math::Abs(ReadHalfFloat(Texture.Mips[0], 3) - 128.0f / 255.0f) < 1.0e-3f);
     }
@@ -2706,7 +2665,7 @@ bool FTextureAssetTest::TestUnusual()
         FJsonValue           Normal = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Normal")));
         Normal.AddMember(TEXT("Compress"), FJsonValue(false));
         const TArray<FBC3Block> Planks = { { 16, 32, 31, 200 }, { 16, 50, 28, 60 }, { 16, 14, 28, 120 } };
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Planks.dds"), MakeLegacyBC3DDS("DXT5", Planks)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Planks.dds"), MakeLegacyBC3DDS("DXT5", Planks)));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Planks.dds"), Normal, Texture) &&
             HasBlockTexels(Texture, { Expand5(16), Expand6(32), Expand5(31), 200, Expand5(16), Expand6(50), Expand5(28), 60, Expand5(16), Expand6(14), Expand5(28), 120 }));
 
@@ -2978,7 +2937,7 @@ bool FTextureAssetTest::TestSizes()
     {
         // A Radiance header claiming 12000 by 12000 float texels, 2.1 GB of them, which fails only at the scanlines it doesn't have
         const ANSICHAR HugeHeader[] = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 12000 +X 12000\n";
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Huge.hdr"), TArray<uint8>(reinterpret_cast<const uint8*>(HugeHeader), static_cast<int32>(sizeof(HugeHeader) - 1))));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Huge.hdr"), TArray<uint8>(reinterpret_cast<const uint8*>(HugeHeader), static_cast<int32>(sizeof(HugeHeader) - 1))));
 
         FTextureAssetFactory     Factory;
         TArray<FTextureBuildJob> Jobs;
@@ -2989,7 +2948,7 @@ bool FTextureAssetTest::TestSizes()
 
     TEST_SECTION(TEXT("A two-channel normal map gets its z before its mips are made, rather than averaging to -z (B8)"));
     {
-        TEST_EXPECT(WriteRedGreenDDS(Sources + TEXT("/Bumpy_normal.dds"), 4, 4, 128, 128));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Bumpy_normal.dds"), MakeDDS(49, 4, 4, 1, false, 1, TArray<uint8>(4 * 4 * 2, 128))));
         FTextureAssetFactory     Factory;
         TArray<FTextureBuildJob> Jobs;
         Jobs.Emplace().SourcePath = Sources + TEXT("/Bumpy_normal.dds");
@@ -3003,7 +2962,7 @@ bool FTextureAssetTest::TestSizes()
         }
     }
 
-    TEST_SECTION(TEXT("An 8-bit image imported as HDR is made linear by the sRGB curve, as TIFF and DDS are, not stb_image's gamma of 2.2 (B9)"));
+    TEST_SECTION(TEXT("An 8-bit image imported as HDR is made linear by the sRGB curve, as TIFF and DDS are, not by a gamma of 2.2 (B9)"));
     {
         TEST_EXPECT(WritePng(Sources + TEXT("/Grey128.png"), 2, 2, { 128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255 }));
         FTextureImportSettings Settings;
@@ -3155,7 +3114,7 @@ bool FTextureAssetTest::TestSizes()
             }
         }
 
-        TEST_EXPECT(WriteBytes(Sources + TEXT("/Strip.dds"), MakeDDS(2, 37, 21, 1, false, 1, Payload)));
+        TEST_EXPECT(TestFile::WriteBytes(Sources + TEXT("/Strip.dds"), MakeDDS(2, 37, 21, 1, false, 1, Payload)));
 
         FTextureAssetData Shrunk;
         TArray<FString>   Warnings;
@@ -3373,28 +3332,20 @@ bool TextureLarge_Test()
         const auto  GetHalf = [](int32 Band) { return FFloat16(0.25f * static_cast<float>(Band + 1)).Encoded; };
 
         TArray<uint8> File = { 0x76, 0x2F, 0x31, 0x01, 2, 0, 0, 0 };
-        const auto AppendAttribute = [&File](const char* Name, const char* Type, const TArray<uint8>& Value)
-        {
-            File.Append(reinterpret_cast<const uint8*>(Name), static_cast<int32>(strlen(Name)) + 1);
-            File.Append(reinterpret_cast<const uint8*>(Type), static_cast<int32>(strlen(Type)) + 1);
-            AppendUInt32(File, static_cast<uint32>(Value.Size()));
-            File.Append(Value);
-        };
-
         TArray<uint8> Window;
         for (uint32 Value : { 0u, 0u, static_cast<uint32>(Width - 1), static_cast<uint32>(Height - 1) })
         {
             AppendUInt32(Window, Value);
         }
 
-        AppendAttribute("channels", "chlist", { 'Y', 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0 });
-        AppendAttribute("compression", "compression", { 1 });
-        AppendAttribute("dataWindow", "box2i", Window);
-        AppendAttribute("displayWindow", "box2i", Window);
-        AppendAttribute("lineOrder", "lineOrder", { 0 });
-        AppendAttribute("pixelAspectRatio", "float", { 0, 0, 0x80, 0x3F });
-        AppendAttribute("screenWindowCenter", "v2f", { 0, 0, 0, 0, 0, 0, 0, 0 });
-        AppendAttribute("screenWindowWidth", "float", { 0, 0, 0x80, 0x3F });
+        AppendEXRAttribute(File, "channels", "chlist", { 'Y', 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0 });
+        AppendEXRAttribute(File, "compression", "compression", { 1 });
+        AppendEXRAttribute(File, "dataWindow", "box2i", Window);
+        AppendEXRAttribute(File, "displayWindow", "box2i", Window);
+        AppendEXRAttribute(File, "lineOrder", "lineOrder", { 0 });
+        AppendEXRAttribute(File, "pixelAspectRatio", "float", { 0, 0, 0x80, 0x3F });
+        AppendEXRAttribute(File, "screenWindowCenter", "v2f", { 0, 0, 0, 0, 0, 0, 0, 0 });
+        AppendEXRAttribute(File, "screenWindowWidth", "float", { 0, 0, 0x80, 0x3F });
         File.Add(0);
 
         TArray<TArray<uint8>> Lines;
@@ -3432,7 +3383,7 @@ bool TextureLarge_Test()
         Settings.AddMember(TEXT("Usage"), FJsonValue(TEXT("HDR")));
         FTextureAssetFactory Factory;
         FTextureAssetData    Texture;
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Wide.exr"), File) && BuildOne(Factory, Root + TEXT("/Wide.exr"), Settings, Texture) && Texture.Format == ETextureFormat::R16G16B16A16_Float);
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Wide.exr"), File) && BuildOne(Factory, Root + TEXT("/Wide.exr"), Settings, Texture) && Texture.Format == ETextureFormat::R16G16B16A16_Float);
         TEST_EXPECT(MatchesBands(Texture, Width / 2, Height / 2, [&GetHalf](const FTextureMip& Mip, int64 Index, int32 Band)
         {
             FFloat16 Half;
@@ -3483,7 +3434,7 @@ bool TextureLarge_Test()
         Settings.AddMember(TEXT("Usage"), FJsonValue(TEXT("Color")));
         FTextureAssetFactory Factory;
         FTextureAssetData    Texture;
-        TEST_EXPECT(WriteBytes(Root + TEXT("/Tall.tif"), File) && BuildOne(Factory, Root + TEXT("/Tall.tif"), Settings, Texture));
+        TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Tall.tif"), File) && BuildOne(Factory, Root + TEXT("/Tall.tif"), Settings, Texture));
         TEST_EXPECT(MatchesBands(Texture, Width / 2, Height / 2, [&GetByte](const FTextureMip& Mip, int64 Index, int32 Band)
         {
             return Mip.Data[Index] == GetByte(Band) && Mip.Data[Index + 3] == GetByte(Band);

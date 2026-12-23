@@ -20,7 +20,7 @@
 #                      so its colours are written with points that move
 #   blender_smooth     frames 1-3 at 24 fps of a smooth UV sphere whose equator is sharp, so Blender keeps and writes a normal per face
 #                      corner, two at each point of the equator, and whose shape key squashes it to half its height and back
-#   blender_scene.usda the blender_scene scene at frame 1 exported as USD instead, for the Alembic importer to match the USD importer on
+#   blender_scene_usd.usda the blender_scene scene at frame 1 exported as USD instead, for the Alembic importer to match the USD importer on
 # Each JSON holds three readings of its archive:
 #   "root" and the keys beside it: the Ogawa tree, by the format's own rules: a 16-byte header of "Ogawa", a byte that is 0xFF once the
 #       writer has finished, a 16-bit big-endian version and the root group's offset; groups of a 64-bit child count and 64-bit entries,

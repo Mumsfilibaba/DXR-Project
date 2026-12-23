@@ -4,9 +4,11 @@
 #                    polygon, materials by polygon, smoothing, creases and visibility by edge, holes by polygon, binormals through the old
 #                    "Index" reference, tangents for everything alike, two Layer nodes, a shape, a line, a NURBS curve and a NURBS surface
 #   layers.json      every element of it resolved here by the rules FBX documents, to each polygon vertex, control point, polygon or edge
+#   corners.fbx      the same mesh with colours by polygon vertex and smoothing by polygon, and a Lambert material without a template and one
+#                    of another shading model, which write_fbx_material_fixtures.py describes
 #   fbx_meshes.json  meshes as Blender's own geometry reader (import_fbx.blen_read_geom) makes them: control points, polygons, normals,
 #                    UVs and colours per polygon vertex, materials and sharp faces per polygon, and sharp and creased edges by the points
-#                    they join, for layers.fbx, blender_scene.fbx and three small meshes of each of four sample scenes
+#                    they join, for layers.fbx, corners.fbx, blender_scene.fbx and three small meshes of each of four sample scenes
 # Run with Blender 5.2:
 #   blender -b --factory-startup --python write_fbx_geometry_fixtures.py -- <engine folder> <fixture folder>
 import array
@@ -180,6 +182,40 @@ element(root, 'Connections')
 
 layers_path = os.path.join(folder, 'layers.fbx')
 encode_bin.write(layers_path, root, 7400)
+
+root = encode_bin.FBXElem(b'')
+header = element(root, 'FBXHeaderExtension')
+element(header, 'FBXHeaderVersion', 1003)
+element(header, 'FBXVersion', 7400)
+objects = element(root, 'Objects')
+geometry = encode_bin.FBXElem(b'Geometry')
+geometry.add_int64(20)
+geometry.add_string(b'Corners\x00\x01Geometry')
+geometry.add_string(b'Mesh')
+objects.elems.append(geometry)
+element(geometry, 'Vertices', ('d', POINTS))
+element(geometry, 'PolygonVertexIndex', ('i', flat_polygons))
+element(geometry, 'Edges', ('i', EDGES))
+layer_element(geometry, 'LayerElementColor', 0, 'Painted', 'ByPolygonVertex', 'IndexToDirect', [
+    ('Colors', [1, 0, 0, 1, 0, 0.5, 0, 0.75, 0.25, 0, 1, 0.5, 1, 1, 0.125, 0], False), ('ColorIndex', [0, 1, 2, 3, 1, 1, 0, 2, 3, 3, 0], True)])
+layer_element(geometry, 'LayerElementColor', 1, 'Plain', 'ByPolygonVertex', 'Direct', [('Colors', [(v % 9) / 8 for v in range(44)], False)])
+layer_element(geometry, 'LayerElementMaterial', 0, '', 'AllSame', 'IndexToDirect', [('Materials', [1], True)])
+layer_element(geometry, 'LayerElementSmoothing', 0, '', 'ByPolygon', 'Direct', [('Smoothing', [1, 0, 2], True)])
+for uuid, name, shading, values in ((21, 'Chalk', 'lambert', (('DiffuseColor', (0.2, 0.4, 0.6)), ('TransparencyFactor', (0.25,)), ('EmissiveColor', (0.0, 0.5, 1.0)))),
+                                    (22, 'Odd', 'unknown', (('ReflectionFactor', (0.125,)), ('DiffuseColor', (1.0, 0.0, 0.5))))):
+    material = encode_bin.FBXElem(b'Material')
+    material.add_int64(uuid)
+    material.add_string(name.encode() + b'\x00\x01Material')
+    material.add_string(b'')
+    objects.elems.append(material)
+    element(material, 'ShadingModel', shading)
+    properties = element(material, 'Properties70')
+    for key, components in values:
+        kind = 'Color' if len(components) == 3 else 'Number'
+        element(properties, 'P', key, kind, '', 'A', *components)
+element(root, 'Connections')
+corners_path = os.path.join(folder, 'corners.fbx')
+encode_bin.write(corners_path, root, 7400)
 with open(os.path.join(folder, 'layers.json'), 'w') as file:
     json.dump(expected, file, indent=1)
 
@@ -226,7 +262,7 @@ def describe_mesh(fbx_element):
     return result
 
 
-FILES = [layers_path, os.path.join(folder, 'blender_scene.fbx')] + [os.path.join(engine, 'Assets', 'Scenes', p) for p in (
+FILES = [layers_path, corners_path, os.path.join(folder, 'blender_scene.fbx')] + [os.path.join(engine, 'Assets', 'Scenes', p) for p in (
     'Bistro/BistroExterior.fbx', 'Bistro/BistroInterior.fbx', 'EmeraldSquare/EmeraldSquare_Day.fbx', 'SunTemple/SunTemple.fbx')]
 result = {}
 for path in FILES:

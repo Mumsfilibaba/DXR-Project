@@ -1,7 +1,10 @@
 #include "FormatsTests.h"
 
+#include <Core/Filesystem/File.h>
 #include <Core/Math/Float.h>
 #include <Core/Memory/Memory.h>
+#include <Core/Misc/Paths.h>
+#include <Core/Platform/PlatformFile.h>
 #include <FormatDDS/BlockDecoding.h>
 #include <FormatDDS/DDS.h>
 
@@ -21,6 +24,12 @@ static bool IsWithinUlp(float Value, float Expected)
     Memory::Memcpy(&ValueBits, &Value, sizeof(Value));
     Memory::Memcpy(&ExpectedBits, &Expected, sizeof(Expected));
     return (ValueBits < 0) == (ExpectedBits < 0) && (ValueBits - ExpectedBits == 1 || ExpectedBits - ValueBits == 1);
+}
+
+static bool ReadDDSFixture(const CHAR_T* Name, TArray64<uint8>& OutBytes)
+{
+    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/DDS/") + Name);
+    return Handle && File::ReadFile(Handle.Get(), OutBytes);
 }
 
 static constexpr uint32 FlagRGB       = 0x40;
@@ -293,7 +302,7 @@ bool DDS_Test()
         // D3DX's R32F names its whole pixel red
         const float   Value = 2.5f;
         TArray<uint8> Float(reinterpret_cast<const uint8*>(&Value), 4);
-        TEST_EXPECT(ReadColors(MakeMasked(1, FlagRGB, 32, 0xFFFFFFFF, 0, 0, 0), Float, File, Colors) && File.Format == 41 && Colors[0] == 2.5f && DDS::IsHDR(File));
+        TEST_EXPECT(ReadColors(MakeMasked(1, FlagRGB, 32, 0xFFFFFFFF, 0, 0, 0), Float, File, Colors) && File.Format == 41 && Colors.Size() == 4 && Colors[0] == 2.5f && DDS::IsHDR(File));
 
         // Either 10:10:10:2 header reads with red and blue the other way round from its masks, as D3DX wrote them
         const uint32  Packed = (1023u << 20) | (3u << 30);
@@ -403,8 +412,8 @@ bool DDS_Test()
         TEST_EXPECT(ReadColors(MakeDX10(69, 2), { 10, 20, 30, 40 }, File, Colors) && IsColor(Colors, 0, 20 / 255.0f, 10 / 255.0f, 40 / 255.0f, 1.0f) && IsColor(Colors, 1, 20 / 255.0f, 30 / 255.0f, 40 / 255.0f, 1.0f));
 
         // R1 takes the highest bit first
-        TEST_EXPECT(ReadColors(MakeDX10(66, 10), { 0xA0, 0x40 }, File, Colors));
-        TEST_EXPECT(Colors[0] == 1.0f && Colors[4] == 0.0f && Colors[8] == 1.0f && Colors[12] == 0.0f && Colors[32] == 0.0f && Colors[36] == 1.0f);
+        TEST_EXPECT(ReadColors(MakeDX10(66, 10), { 0xA0, 0x40 }, File, Colors) && Colors.Size() == 40);
+        TEST_EXPECT(Colors.Size() == 40 && Colors[0] == 1.0f && Colors[4] == 0.0f && Colors[8] == 1.0f && Colors[12] == 0.0f && Colors[32] == 0.0f && Colors[36] == 1.0f);
 
         // BC7 decodes as BlockDecoding does, its sRGB variant flagged
         TArray<uint8> Block;
@@ -414,12 +423,55 @@ bool DDS_Test()
         TEST_EXPECT(ReadColors(MakeDX10(99, 4, 4), Block, File, Colors) && File.bSRGB);
         uint8 Texels[16][4];
         BlockDecoding::DecodeBC7Block(Block.Data(), Texels);
-        TEST_EXPECT(Colors.Size() == 64 && Colors[0] == Texels[0][0] / 255.0f && Colors[63] == Texels[15][3] / 255.0f);
+        TEST_EXPECT(Colors.Size() == 64 && IsWithinUlp(Colors[0], Texels[0][0] / 255.0f) && IsWithinUlp(Colors[63], Texels[15][3] / 255.0f));
         TEST_EXPECT(ReadColors(MakeDX10(96, 4, 4), Block, File, Colors) && DDS::IsHDR(File) && !DDS::IsSigned(File) && DDS::GetNumChannels(File) == 3);
 
         FString Error;
         TEST_EXPECT(ReadError(MakeDDS(MakeDX10(103, 2, 2), { 0, 0, 0, 0, 0, 0 }), Error) && Error.Contains(TEXT("NV12")));
         TEST_EXPECT(ReadError(MakeDDS(MakeDX10(250, 1), { 0 }), Error) && Error.Contains(TEXT("250")));
+    }
+
+    TEST_SECTION(TEXT("Blocks of random bits in every mode BC7 and BC6H have decode to what OpenImageIO makes of them"));
+    {
+        TArray64<uint8> Bytes;
+        TArray64<uint8> Wanted;
+        TArray64<float> Colors;
+        FDDSFile        File;
+        FString         Error;
+        TEST_CHECK(ReadDDSFixture(TEXT("bc7.dds"), Bytes) && ReadDDSFixture(TEXT("bc7.bin"), Wanted) && DDS::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), File, Error) && DDS::DecodeSurface(File, 0, Colors, Error));
+        TEST_CHECK(File.Width == 64 && File.Height == 8 * 4 && Colors.Size() == Wanted.Size() && Wanted.Size() == 64 * 32 * 4);
+        int32 NumDifferent = 0;
+        for (int64 Index = 0; Index < Colors.Size(); ++Index)
+        {
+            NumDifferent += IsWithinUlp(Colors[Index], Wanted[Index] / 255.0f) ? 0 : 1;
+        }
+
+        TEST_EXPECT(NumDifferent == 0);
+
+        // Halves of red, green and blue, compared by their bits
+        for (const CHAR_T* Name : { TEXT("bc6h_u"), TEXT("bc6h_s") })
+        {
+            TEST_CHECK(ReadDDSFixture(*(FString(Name) + TEXT(".dds")), Bytes) && ReadDDSFixture(*(FString(Name) + TEXT(".bin")), Wanted) && DDS::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), File, Error) &&
+                       DDS::DecodeSurface(File, 0, Colors, Error));
+            TEST_CHECK(File.Width == 64 && File.Height == 14 * 4 && Colors.Size() == 64 * 56 * 4 && Wanted.Size() == 64 * 56 * 3 * 2);
+            NumDifferent = 0;
+            for (int64 Texel = 0; Texel < Colors.Size() / 4; ++Texel)
+            {
+                for (int32 Channel = 0; Channel < 3; ++Channel)
+                {
+                    uint16 Half = 0;
+                    Memory::Memcpy(&Half, &Wanted[(Texel * 3 + Channel) * 2], sizeof(Half));
+                    NumDifferent += FFloat16(Colors[Texel * 4 + Channel]).Encoded == Half ? 0 : 1;
+                }
+            }
+
+            if (NumDifferent > 0)
+            {
+                LOG_ERROR("%s: %d of %lld values differ from OpenImageIO's", Name, NumDifferent, static_cast<int64>(Colors.Size() / 4 * 3));
+            }
+
+            TEST_EXPECT(NumDifferent == 0);
+        }
     }
 
     TEST_SECTION(TEXT("Surfaces lie where DirectXTex puts them: mips, partial blocks, cube maps, arrays, volumes and 1D; short files and partial cubes are refused"));

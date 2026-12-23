@@ -71,7 +71,7 @@ bool VertexWelder_Test()
 
     TEST_SECTION(TEXT("Welded into chunks: past several chunks' worth, each vertex found where it went, the welder finding them there, and packed into one array in order (3.27a)"));
     {
-        // Two and a half chunks of vertices, each its own; then every one welded again from the last finds its index
+        // Two and a half chunks of vertices, each its own; then some from every chunk, from the last, welded again find their index
         const int32   NumVertices = static_cast<int32>(FVertexChunks::ChunkSize * 5 / 2);
         FVertexChunks Chunks;
         FVertexWelder Welder;

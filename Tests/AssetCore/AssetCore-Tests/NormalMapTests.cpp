@@ -11,18 +11,13 @@
 #include <Core/Misc/Paths.h>
 #include <Core/Platform/PlatformFile.h>
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
 // Blender wrote these, its OBJ beginning with "# Blender" and its FBX naming it in SceneInfo
 static FString GetBlenderFixture(const FString& Name)
 {
     return Paths::GetEngineDir() + TEXT("/Tests/AssetCore/AssetCore-Tests/Fixtures/Blending/") + Name;
-}
-
-static bool WriteText(const FString& Filename, const FString& Text)
-{
-    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Filename);
-    return Handle && File::WriteTextFile(Handle.Get(), Text);
 }
 
 // Whether every material the scene has is green-up, or every one green-down
@@ -65,12 +60,12 @@ bool NormalMap_Test()
         Scene = FImportScene();
         TEST_EXPECT(GLTF.ImportFromFile(FStringView(GetBlenderFixture(TEXT("blending.glb"))), EMeshImportFlags::Default, Scene, Error) && AllGreenUp(Scene, true));
 
-        TEST_EXPECT(WriteText(Root + TEXT("/max.obj"), FString(TEXT("# 3ds Max Wavefront OBJ Exporter\nmtllib max.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Stone\nf 1 2 3\n"))));
-        TEST_EXPECT(WriteText(Root + TEXT("/max.mtl"), FString(TEXT("newmtl Stone\nKd 0.5 0.5 0.5\n"))));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/max.obj"), FString(TEXT("# 3ds Max Wavefront OBJ Exporter\nmtllib max.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Stone\nf 1 2 3\n"))));
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/max.mtl"), FString(TEXT("newmtl Stone\nKd 0.5 0.5 0.5\n"))));
         Scene = FImportScene();
         TEST_EXPECT(OBJ.ImportFromFile(FStringView(Root + TEXT("/max.obj")), EMeshImportFlags::Default, Scene, Error) && AllGreenUp(Scene, false));
 
-        TEST_EXPECT(WriteText(Root + TEXT("/maya.fbx"), FString(TEXT("; FBX 7.4.0 project file\nFBXHeaderExtension:  {\n\tSceneInfo: \"GlobalInfo\", \"UserData\" {\n\t\tProperties70:  {\n")
+        TEST_EXPECT(TestFile::WriteText(Root + TEXT("/maya.fbx"), FString(TEXT("; FBX 7.4.0 project file\nFBXHeaderExtension:  {\n\tSceneInfo: \"GlobalInfo\", \"UserData\" {\n\t\tProperties70:  {\n")
             TEXT("\t\t\tP: \"Original|ApplicationName\", \"KString\", \"\", \"\", \"Maya\"\n\t\t}\n\t}\n}\nObjects:  {\n\tGeometry: 10, \"Geometry::Tri\", \"Mesh\" {\n")
             TEXT("\t\tVertices: *9 {\n\t\t\ta: 0,0,0,1,0,0,0,1,0\n\t\t}\n\t\tPolygonVertexIndex: *3 {\n\t\t\ta: 0,1,-3\n\t\t}\n\t}\n")
             TEXT("\tModel: 20, \"Model::Tri\", \"Mesh\" {\n\t}\n\tMaterial: 30, \"Material::Stone\", \"\" {\n\t}\n}\n")

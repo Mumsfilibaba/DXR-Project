@@ -347,7 +347,7 @@ DAMAGED = (13, 14, 15, 16, 17, 18)
 CHARACTERS = {0x20: 4, 0x41: 1, 0x42: 2, 0x43: 3, 0x45: 5, 0x46: 6, 0x47: 7, 0x48: 8, 0x49: 9, 0x4A: 10, 0x4C: 12, 0x53: 19}
 
 
-def expect_font(name, face, tables, codes=(), check=True):
+def expect_font(name, face, codes=(), check=True):
     expect("font", name, face)
     if check:
         CHECKS.append((name, dict(codes), len(EXPECTED)))
@@ -393,7 +393,7 @@ def write_quadratic():
     tables, glyphs, advances, bearings = make_quadratic_font(
         [(0, 3, wrong), (0, 5, variations), (3, 1, wrong), (3, 10, map_groups(groups))], (800, -200, 90), os2=os2, names=names)
     write("maps_groups.ttf", tables)
-    expect_font("maps_groups.ttf", 0, tables, CHARACTERS)
+    expect_font("maps_groups.ttf", 0, CHARACTERS)
     expect("metrics", 800, -200, 90, 750, -250, 100)
     expect("style", 650, 1, 690, 480)
     for name, text in ((1, "Qüadratic"), (2, "Bold"), (4, "Full \U0001F600"), (6, "Post-Script"), (3, "")):
@@ -411,7 +411,7 @@ def write_quadratic():
         [(0, 3, map_segments(segments, 0xFFFF)), (1, 0, map_bytes({0x41: 9}))], (900, -100, 0), long_locations=True, units=2048, style=3,
         names=[(1, 0, 0, 1, b"M\x8Ac\x80"), (3, 0, 0x0409, 2, "Sym".encode("utf-16-be"))], advances=[100 + 10 * glyph for glyph in range(NUM_QUADRATIC)])
     write("maps_segments.ttf", tables)
-    expect_font("maps_segments.ttf", 0, tables, CHARACTERS)
+    expect_font("maps_segments.ttf", 0, CHARACTERS)
     expect("metrics", 900, -100, 0, 900, -100, 0)
     expect("style", 700, 1, 0, 0)
     expect("name", 1, "MäcÄ")
@@ -426,7 +426,7 @@ def write_quadratic():
                                                                        (0xF141, 0xF141, 5 - 0xF141, None)]))],
                                                (0, 0, 0), os2=make_os2(1, 0, 0, (0, 0, 0), (850, 210)))
     write("maps_symbol.ttf", tables)
-    expect_font("maps_symbol.ttf", 0, tables, check=False)
+    expect_font("maps_symbol.ttf", 0, check=False)
     expect("metrics", 850, -210, 0, 0, 0, 0)
     expect("style", 400, 0, 0, 0)
     for code, glyph in {0x41: 1, 0xF041: 1, 0x43: 3, 0x44: 0, 0x141: 0, 0xF141: 5, 0x20: 4}.items():
@@ -435,7 +435,7 @@ def write_quadratic():
     # A character map of Mac OS Roman's alone, in a font of Apple's, and OS/2's typographic line
     tables, _, _, _ = make_quadratic_font([(1, 0, map_bytes({0x41: 1, 0x8A: 2, 0xFF: 3, 0xDB: 5}))], (0, 0, 0), os2=make_os2(0, 300, 0, (700, -300, 50), (1, 2)))
     write("maps_roman.ttf", tables, tag=b"true")
-    expect_font("maps_roman.ttf", 0, tables, check=False)
+    expect_font("maps_roman.ttf", 0, check=False)
     expect("metrics", 700, -300, 50, 700, -300, 50)
     expect("style", 300, 0, 0, 0)
     for code, glyph in {0x41: 1, 0xE4: 2, 0x2C7: 3, 0x20AC: 5, 0x8A: 0, 0xFF: 0, 0x42: 0}.items():
@@ -451,7 +451,7 @@ def write_quadratic():
         ("maps_same.ttf", [(0, 6, map_groups([(0x20, 0x7E, 1), (0x3000, 0x30FF, 2)], 13))], {0x20: 1, 0x7E: 1, 0x7F: 0, 0x3000: 2, 0x30FF: 2, 0x3100: 0})):
         tables, _, _, _ = make_quadratic_font(records, (800, -200, 0))
         write(name, tables)
-        expect_font(name, 0, tables, check=False)
+        expect_font(name, 0, check=False)
         for code, glyph in maps.items():
             expect("map", code, glyph)
 
@@ -464,7 +464,7 @@ def write_quadratic():
     tables, _, _, _ = make_quadratic_font([(0, 3, wrong)], (800, -200, 0), glyf=b"".join(parts), loca=u16(*(place // 2 for place in places)),
                                           maxp=u32(0x00010000) + u16(len(parts)) + b"\0" * 26)
     write("limits.ttf", tables)
-    expect_font("limits.ttf", 0, tables, check=False)
+    expect_font("limits.ttf", 0, check=False)
     expect("glyph", 1, path_text(points_path(SIMPLE[1] + [[(x + 1, y + 2, on) for x, y, on in SIMPLE[1][0]]])))
     expect("glyph", 13, "damaged")
     return collected
@@ -510,7 +510,7 @@ def write_kern():
     ]
     tables, _, _, _ = make_quadratic_font(cmap, hhea, kern=u16(0, len(subtables)) + b"".join(subtables))
     write("kern.ttf", tables)
-    expect_font("kern.ttf", 0, tables, check=False)
+    expect_font("kern.ttf", 0, check=False)
     # In classes, glyph 1 is the first row and 2 the second, and glyph 2 the second column and 3 the third
     for left, right, value in ((1, 2, -57), (1, 3, -99), (2, 1, 20), (2, 2, 11), (2, 3, 13), (3, 3, 8), (3, 1, 9), (1, 1, 6), (5, 5, 3), (5, 4, 0), (0, 0, 0), (4, 1, 0), (1, 0, -70)):
         expect("kern", left, right, "-", value)
@@ -532,7 +532,7 @@ def write_kern():
     ]
     tables, _, _, _ = make_quadratic_font(cmap, hhea, kern=u32(0x00010000, len(subtables)) + b"".join(subtables))
     write("kern_apple.ttf", tables)
-    expect_font("kern_apple.ttf", 0, tables, check=False)
+    expect_font("kern_apple.ttf", 0, check=False)
     # In format 3, glyph 1 is the second row with -40 in its middle column, 2 the third with 25 there, and glyph 2 is that column, 3 the last.
     # The first row has a value there isn't, 5 is a column there isn't, and there are 6 glyphs
     for left, right, value in ((1, 2, -51), (1, 3, 0), (2, 2, 25), (2, 3, -40), (3, 3, 4), (3, 2, 0), (7, 2, 0), (8, 2, 0), (1, 5, 0)):
@@ -647,7 +647,7 @@ def write_gpos():
     kern = u16(0, 1) + u16(0, 6 + 8 + 6, 1) + pairs_body([(1, 2, -77)])
     tables, _, _, _ = make_quadratic_font([(3, 1, map_segments([(0x2D, 0x2D, 3 - 0x2D, None), (0x41, 0x43, 1 - 0x41, None)]))], (800, -200, 0), GPOS=make_layout(scripts, features, lookups), kern=kern)
     write("gpos.ttf", tables)
-    expect_font("gpos.ttf", 0, tables, check=False)
+    expect_font("gpos.ttf", 0, check=False)
     # Glyph 1 is in class 1 on the left and the others in 0, and on the right 2 is in class 1, 5 and 6 in 2, and 9 in one there isn't
     for left, right, script, value in (
         (1, 1, "latn", -11), (1, 3, "latn", -13), (2, 2, "latn", 21), (1, 2, "latn", -41), (1, 5, "latn", -42), (1, 7, "latn", 0), (2, 5, "latn", -5),
@@ -662,7 +662,7 @@ def write_gpos():
                          [(2, [pair_glyphs(coverage_list([1]), 0x4, 0, [[(1, value)]])]) for value in (-3, -6)])
     tables, _, _, _ = make_quadratic_font([(3, 1, map_segments([(0x41, 0x43, 1 - 0x41, None)]))], (800, -200, 0), GPOS=layout)
     write("gpos_latin.ttf", tables)
-    expect_font("gpos_latin.ttf", 0, tables, check=False)
+    expect_font("gpos_latin.ttf", 0, check=False)
     for script, value in (("cyrl", -3), ("latn", -6), ("thai", -6), ("-", -6), ("geor", -6), ("grek", -3)):
         expect("kern", 1, 1, script, value)
 
@@ -935,7 +935,7 @@ def write_cubic():
     table = make_cff(charstrings, shared, top, private, local, make_charset(sids, 0))
     tables = make_cubic_font(table, cmap, len(order))
     write("cff.otf", tables)
-    expect_font("cff.otf", 0, tables, codes)
+    expect_font("cff.otf", 0, codes)
     expect("metrics", 800, -200, 0, 800, -200, 0)
     for code, glyph in codes.items():
         expect("map", code, glyph)
@@ -947,13 +947,13 @@ def write_cubic():
         table = make_cff(charstrings, shared, [], private, local, make_charset(sids, form))
         tables = make_cubic_font(table, cmap, len(order))
         write(name, tables)
-        expect_font(name, 0, tables, {0xC1: accented_at})
+        expect_font(name, 0, {0xC1: accented_at})
         expect_glyphs(name, accented_at)
     standard = [program("endchar")] * (NAME_ACUTE + 2)
     standard[NAME_A + 1], standard[NAME_ACUTE], standard[NAME_ACUTE + 1] = program(glyphs["B"][0]), program(acute[0]), program(accented[0])
     tables = make_cubic_font(make_cff(standard, shared, [], private, local), map_segments([(0xC1, 0xC1, NAME_ACUTE + 1 - 0xC1, None)]), len(standard))
     write("cff_standard.otf", tables)
-    expect_font("cff_standard.otf", 0, tables, {0xC1: NAME_ACUTE + 1})
+    expect_font("cff_standard.otf", 0, {0xC1: NAME_ACUTE + 1})
     expect("glyph", NAME_ACUTE + 1, path_text(accented_path))
     expect("glyph", 0, "")
 
@@ -969,7 +969,7 @@ def write_cubic():
     # One glyph more than there are charstrings
     tables = make_cubic_font(make_cff([program(text) for text in texts], many, [], private, each), map_segments([(0x41, 0x41, 1 - 0x41, None)]), len(texts) + 1)
     write("limits.otf", tables)
-    expect_font("limits.otf", 0, tables, {0x41: 1})
+    expect_font("limits.otf", 0, {0x41: 1})
     expect("glyph", 1, path_text(Pen().move(100, 100).line(30, 40, -30, 40, 100, 0).done()))
     for glyph in (2, 3, 4):
         expect("glyph", glyph, "damaged")
@@ -993,7 +993,7 @@ def write_cid():
     cmap = map_segments([(0x41, 0x46, 1 - 0x41, None)])
     codes = {0x41 + index: 1 + index for index in range(6)}
 
-    def make(name, matrices, top_matrix, selection, fonts, version2=False, glyph_programs=None, expected=None, num_shared=0, **more):
+    def make(matrices, selection, version2=False):
         def add_fonts(add, found, length):
             dictionaries = []
             for index, commands in enumerate(subroutines[:len(matrices)]):
@@ -1010,19 +1010,16 @@ def write_cid():
         places = [(0x0C24, "fonts"), (0x0C25, "selection")]
         return add_fonts, places
 
-    def halves(value, matrix):
-        return [float(number) * value for number in matrix]
-
     # A range of glyphs for each dictionary, one with a matrix of half the size. FreeType draws those at 0.512 of it, and isn't asked about
     # them here nor in the next font, while Windows draws them at half the size too
     half = ("0.0005", 0, 0, "0.0005", 0, 0)
     selection = u8(3) + u16(3, 0) + u8(0) + u16(3) + u8(1) + u16(4) + u8(2) + u16(7)
-    extra = make("cid.otf", [None, half, None], None, selection, 3)
+    extra = make([None, half, None], selection)
     top = [(0x0C1E, 391, 392, 0), (0x0C22, 7)]
     table = make_cff(charstrings, [], top, None, None, u8(2) + u16(1, 5), extra)
     tables = make_cubic_font(table, cmap, 7)
     write("cid.otf", tables)
-    expect_font("cid.otf", 0, tables, {code: glyph for code, glyph in codes.items() if glyph != 3})
+    expect_font("cid.otf", 0, {code: glyph for code, glyph in codes.items() if glyph != 3})
     for glyph, font in enumerate((0, 0, 0, 1, 2, 2, 2)):
         path = Pen().move(100, 100).line(*lines[font]).done()
         expect("glyph", glyph, path_text(transform(path, (0.5, 0, 0, 0.5, 0, 0)) if font == 1 else path))
@@ -1030,12 +1027,12 @@ def write_cid():
     # A dictionary for each glyph, their matrices and the top one's put together, and a glyph of a dictionary there isn't
     skewed = ("1", 0, "-0.25", "1", 20, 0)
     selection = u8(0) + bytes([0, 1, 0, 1, 0, 1, 9])
-    extra = make("cid_matrices.otf", [("0.5", 0, 0, "0.5", 0, 0), skewed], None, selection, 2)
+    extra = make([("0.5", 0, 0, "0.5", 0, 0), skewed], selection)
     top = [(0x0C1E, 391, 392, 0), (0x0C07, "0.001", 0, 0, "0.001", 0, 0), (0x0C22, 7)]
     table = make_cff(charstrings, [], top, None, None, u8(2) + u16(1, 5), extra)
     tables = make_cubic_font(table, cmap, 7)
     write("cid_matrices.otf", tables)
-    expect_font("cid_matrices.otf", 0, tables, {code: glyph for code, glyph in codes.items() if glyph in (1, 3, 5)})
+    expect_font("cid_matrices.otf", 0, {code: glyph for code, glyph in codes.items() if glyph in (1, 3, 5)})
     for glyph in range(7):
         path = Pen().move(100, 100).line(*lines[glyph % 2]).done()
         expect("glyph", glyph, "damaged" if glyph == 6 else path_text(transform(path, (1, 0, -0.25, 1, 20, 0) if glyph % 2 else (0.5, 0, 0, 0.5, 0, 0))))
@@ -1059,7 +1056,7 @@ def write_cid():
     store_head = 8 + 4 * len(data)
     store = u16(1) + u32(store_head) + u16(len(data)) + u32(store_head + len(regions), store_head + len(regions) + len(data[0])) + regions + b"".join(data)
     for name, selection in (("cff2.otf", u8(3) + u16(2, 0) + u8(0) + u16(4) + u8(1) + u16(7)), ("cff2_long.otf", u8(4) + u32(2, 0) + u16(0) + u32(4) + u16(1) + u32(7))):
-        add_fonts, _ = make(name, [None, None], None, selection, 2, True)
+        add_fonts, _ = make([None, None], selection, True)
 
         def build(places):
             top = dictionary([(0x0C07, "0.001", 0, 0, "0.001", 0, 0), (17, integer(places["charstrings"], 5)), (24, integer(places["store"], 5)),
@@ -1082,7 +1079,7 @@ def write_cid():
         tables = make_cubic_font(table, cmap, 7, version2=True)
         write(name, tables)
         # FreeType reads the ranges of 16 bits, and not those of 32 that a font of more glyphs can have
-        expect_font(name, 0, tables, {code: glyph for code, glyph in codes.items() if glyph != 5}, check=name == "cff2.otf")
+        expect_font(name, 0, {code: glyph for code, glyph in codes.items() if glyph != 5}, check=name == "cff2.otf")
         for glyph, path in enumerate(paths):
             expect("glyph", glyph, path_text(path.done()) if path else "damaged")
 

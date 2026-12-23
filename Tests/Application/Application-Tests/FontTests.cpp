@@ -1,5 +1,6 @@
 #include "FontTests.h"
 
+#include "TestCommon/TestFile.h"
 #include "TestCommon/TestHarness.h"
 #include "TestCommon/TestMacros.h"
 
@@ -34,12 +35,6 @@ static TArray<int32> FindCharacterStarts(const FString& Text)
     }
 
     return Starts;
-}
-
-static bool ReadBytes(const FString& Path, TArray<uint8>& OutBytes)
-{
-    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForRead(Path);
-    return Handle && File::ReadFile(Handle.Get(), OutBytes);
 }
 
 static FString GetFontFixture(const FString& Name)
@@ -151,7 +146,7 @@ bool FontAtlasPacking_Test()
 
     TEST_SECTION(TEXT("An OpenType font with cubic outlines builds too, and what isn't a font leaves the atlas invalid"));
     TArray<uint8> OpenType;
-    TEST_EXPECT(ReadBytes(GetFontFixture(TEXT("cff.otf")), OpenType));
+    TEST_CHECK(TestFile::ReadBytes(GetFontFixture(TEXT("cff.otf")), OpenType) && !OpenType.IsEmpty());
 
     FFontAtlas OpenTypeAtlas;
     TEST_EXPECT(OpenTypeAtlas.Build(OpenType, 32) && !OpenTypeAtlas.GetGlyph('B').AtlasRectangle.IsEmpty() && OpenTypeAtlas.GetGlyph(' ').AtlasRectangle.IsEmpty());
@@ -198,7 +193,7 @@ bool FontGlyphLookup_Test()
     TArray<uint8> FontData;
     FFontFace     Reader;
     FString       ErrorMessage;
-    TEST_EXPECT(ReadBytes(Paths::GetAssetDir() + TEXT("/Editor/Fonts/consola.ttf"), FontData) && Reader.Load(FontData.Data(), static_cast<uint64>(FontData.Size()), 0, ErrorMessage));
+    TEST_EXPECT(TestFile::ReadBytes(Paths::GetAssetDir() + TEXT("/Editor/Fonts/consola.ttf"), FontData) && Reader.Load(FontData.Data(), static_cast<uint64>(FontData.Size()), 0, ErrorMessage));
 
     const float   Scale       = Reader.GetScaleForLineHeight(static_cast<float>(GTestPixelHeight));
     bool          bAsRead     = true;
@@ -345,14 +340,14 @@ bool FontKerning_Test()
     TEST_SECTION(TEXT("Punctuation is of no script itself, and is corrected as one of the script of the letter beside it, on either side"));
     TArray<uint8> Scripts;
     FFontAtlas    ScriptAtlas;
-    TEST_EXPECT(ReadBytes(GetFontFixture(TEXT("gpos.ttf")), Scripts) && ScriptAtlas.Build(Scripts, 200));
+    TEST_EXPECT(TestFile::ReadBytes(GetFontFixture(TEXT("gpos.ttf")), Scripts) && ScriptAtlas.Build(Scripts, 200));
     TEST_EXPECT_EQ(ScriptAtlas.GetKerning('A', '-'), -3);
     TEST_EXPECT_EQ(ScriptAtlas.GetKerning('-', 'A'), -6);
 
     TEST_SECTION(TEXT("A character the font lacks has no correction, though the font has one for its missing glyph"));
     TArray<uint8> Pairs;
     FFontAtlas    PairAtlas;
-    TEST_EXPECT(ReadBytes(GetFontFixture(TEXT("kern.ttf")), Pairs) && PairAtlas.Build(Pairs, 200));
+    TEST_EXPECT(TestFile::ReadBytes(GetFontFixture(TEXT("kern.ttf")), Pairs) && PairAtlas.Build(Pairs, 200));
     TEST_EXPECT_EQ(PairAtlas.GetKerning('A', 'B'), -11);
     TEST_EXPECT_EQ(PairAtlas.GetKerning('A', 0x65E5), 0);
 
@@ -603,7 +598,7 @@ bool FontFallback_Test()
     TEST_EXPECT(Missing.AtlasRectangle == Missing2.AtlasRectangle);
 
     TArray<uint8> CubicFont;
-    TEST_EXPECT(ReadBytes(GetFontFixture(TEXT("cff.otf")), CubicFont));
+    TEST_EXPECT(TestFile::ReadBytes(GetFontFixture(TEXT("cff.otf")), CubicFont));
 
     TEST_SECTION(TEXT("A page the sheet doubles more than once for is there on the first asking, and so are the ones before it"));
     FFontAtlas GrownAtlas;
