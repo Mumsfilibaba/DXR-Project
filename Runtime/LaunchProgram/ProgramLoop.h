@@ -12,7 +12,7 @@ struct FProgramLoop
      *
      * @param ConsoleTitle Title for the console window.
      * @param Body         The program itself, whose return value becomes the exit code.
-     * @return The value returned by the body, or 1 when the console could not be opened.
+     * @return The value returned by the body, or 1 when the console could not be opened or there is no body.
      */
     static int32 Run(const CHAR_T* ConsoleTitle, const TFunction<int32()>& Body);
 

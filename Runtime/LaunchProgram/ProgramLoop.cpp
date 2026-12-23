@@ -8,9 +8,10 @@
 
 IMPLEMENT_ENGINE_MODULE(IModule, LaunchProgram);
 
-const CHAR_T*      GProgramTitle = TEXT("Program");
-TFunction<int32()> GProgramBody;
-TArray<FString>    GProgramArgs;
+const CHAR_T* GProgramTitle      = TEXT("Program");
+int32         (*GProgramBody)()  = nullptr;
+
+TArray<FString> GProgramArgs;
 
 bool FProgramLoop::bExitRequested = false;
 
@@ -57,11 +58,15 @@ int32 FProgramLoop::Run(const CHAR_T* ConsoleTitle, const TFunction<int32()>& Bo
 
     FConsoleManager::Get().LoadFromCommandLine();
 
-    int32 Result = 0;
+    int32 Result = 1;
     if (Body)
     {
         TFunction<int32()> BodyCopy = Body;
         Result = BodyCopy();
+    }
+    else
+    {
+        LOG_ERROR("[Program] The program has nothing to run");
     }
 
     FOutputDeviceManager::Get()->UnregisterOutputDevice(Console.Get());
