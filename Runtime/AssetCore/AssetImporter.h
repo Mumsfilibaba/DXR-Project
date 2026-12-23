@@ -161,7 +161,7 @@ private:
     NODISCARD FJsonValue RecordBuiltFrom(const FJsonValue& BuiltFrom, const FAssetMetadata& Metadata) const;
 
     FAssetImportResult CopyToContentSources(IAssetFactory& Factory, const FString& SourcePath, const FString& DestinationFolder, FString& OutCopiedSource) const;
-    FAssetImportResult RunImport(IAssetFactory& Factory, const FString& SourcePath, const FString& DestinationFolder, const FJsonValue& Settings, const FString& ImportName, bool bReplaceExisting, bool bOverwriteEditedAssets, const TMap<FString, FGuid>& RequestedGuids) const;
+    FAssetImportResult RunImport(IAssetFactory& Factory, const FString& SourcePath, const FString& DestinationFolder, const FJsonValue& Settings, const FString& ImportName, bool bReplaceExisting, bool bOverwriteEditedAssets, const TMap<FString, FGuid>& RequestedGuids, const FString& ReplacedSource) const;
 
     FContentMounts                    Mounts;
     TArray<TSharedPtr<IAssetFactory>> Factories;

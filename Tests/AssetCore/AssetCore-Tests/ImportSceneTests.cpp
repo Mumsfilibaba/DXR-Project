@@ -198,6 +198,15 @@ bool ImportScene_Test()
         Mirrored.LocalTransform = FMatrix4::Scale(-1.0f, 1.0f, 1.0f);
         Mirrored.Mesh           = 0;
 
+        // Flattened along X, as a decal is, and mirrored too
+        for (const float Y : { 1.0f, -1.0f })
+        {
+            FImportNode& Flattened = Scene.Nodes.Emplace();
+            Flattened.Name           = TEXT("Flattened");
+            Flattened.LocalTransform = FMatrix4::Scale(0.0f, Y, 1.0f);
+            Flattened.Mesh           = 0;
+        }
+
         TEST_EXPECT(ImportScenes::GetWorldTransform(Scene, 1).GetTranslation() == FVector3(10.0f, 5.0f, 0.0f));
 
         const FMeshData Meshes[] = { ImportScenes::BakeNodeMesh(Scene, 1), ImportScenes::BakeNodeMesh(Scene, 2), ImportScenes::BakeNodeMesh(Scene, 3) };
@@ -220,6 +229,19 @@ bool ImportScene_Test()
         }
 
         TEST_EXPECT(Scene.Meshes.Size() == 1 && IsNear(Scene.Meshes[0].Vertices[1].Position, FVector3(1.0f, 0.0f, 0.0f)));
+
+        // What's left of a normal is along the axis it's flattened on, whichever way the scale is written
+        for (const int32 Node : { 4, 5 })
+        {
+            const FMeshData Flat = ImportScenes::BakeNodeMesh(Scene, Node);
+            bool bAlongX = !Flat.Vertices.IsEmpty();
+            for (const FSourceVertex& Vertex : Flat.Vertices)
+            {
+                bAlongX = bAlongX && !Vertex.Normal.ContainsNaN() && Math::Abs(Math::Abs(Vertex.Normal.X) - 1.0f) < 1.0e-5f && Vertex.Normal.Y == 0.0f && Vertex.Normal.Z == 0.0f && Vertex.Position.X == 0.0f;
+            }
+
+            TEST_EXPECT(bAlongX);
+        }
     }
 
     TEST_SECTION(TEXT("A quad splits from its first corner, or its second where that would turn a triangle over, whichever way it faces"));

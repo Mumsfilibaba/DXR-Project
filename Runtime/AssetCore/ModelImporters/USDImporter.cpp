@@ -2680,7 +2680,7 @@ private:
     }
 
     // A dome light's panorama, which imports as an environment asset, turned the way the dome is: its pole along +Y for a DomeLight, along
-    // the stage's up axis for a DomeLight_1, or as an authored poleAxis says, which tools write on either
+    // the stage's up axis for a DomeLight_1, or as an authored poleAxis says, which tools write on either. Its node is the next one added
     void ConvertDomeLight(const FString& Path, const FString& TypeName, const FDoubleMatrix& World)
     {
         const FUSDValue* Texture = GetValue(Path + TEXT(".inputs:texture:file"));
@@ -2698,6 +2698,7 @@ private:
         // A panorama in a package is carried in the scene, as its textures are
         FImportEnvironment Environment;
         Environment.Name       = GetName(Path);
+        Environment.Node       = Scene.Nodes.Size();
         Environment.SourcePath = ResolveFile(File::NormalizePath(Texture->Strings[0]));
         if (IsPackaged(Environment.SourcePath))
         {

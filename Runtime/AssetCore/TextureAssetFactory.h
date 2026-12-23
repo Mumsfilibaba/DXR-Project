@@ -106,6 +106,19 @@ struct FTextureImportSettings
 
     /** @brief Alpha-test only when the channel is mostly clear or solid, as the model factory's Auto blend mode masks such a texture's material */
     bool bAlphaCutoffWhenClean = false;
+
+    /** @brief Alpha-test only when more than MinClearAlphaShare of the channel is clear, as a material whose alpha its source didn't declare is masked then */
+    bool bAlphaCutoffWhenClear = false;
+};
+
+// How much of each of a texture's channels is clear, as its build measures it from the decoded image, for a model telling a mask from a blend
+struct FTextureAlpha
+{
+    /** @brief The share of the channel's texels between 0.1 and 0.9, neither nearly clear nor nearly solid, or -1 when it wasn't measured */
+    float Partial[4] = { -1.0f, -1.0f, -1.0f, -1.0f };
+
+    /** @brief The share of the channel's texels below a half, clear to an alpha test, or -1 */
+    float Clear[4] = { -1.0f, -1.0f, -1.0f, -1.0f };
 };
 
 struct FTextureBuildJob
@@ -124,14 +137,9 @@ struct FTextureBuildJob
     /** @brief For a panorama, the width it's shrunk to as it's decoded, keeping its shape, when it's wider; 0 keeps it as it is */
     int32 PanoramaWidth = 0;
 
-    /** @brief A channel, 0 to 3, whose share of texels between 0.1 and 0.9 is measured from the decoded image into PartialAlpha, or -1 for none */
-    int32 AlphaChannel = -1;
-
-    /** @brief The share AlphaChannel asks for, from 0 to 1, or -1 when it wasn't measured; a DDS whose blocks are kept is measured at its thumbnail */
-    float PartialAlpha = -1.0f;
-
-    /** @brief The share of AlphaChannel's texels below a half, clear to an alpha test, measured with PartialAlpha, or -1 */
-    float ClearAlpha = -1.0f;
+    /** @brief Measure each channel into Alpha from the decoded image, or for a DDS whose blocks are kept from its thumbnail */
+    bool          bMeasureAlpha = false;
+    FTextureAlpha Alpha;
 
     /** @brief The size of the picture decoded, a cube map's once unwrapped into a panorama, before mips are dropped or a panorama shrunk */
     int32 SourceWidth  = 0;
@@ -186,13 +194,25 @@ public:
     static void ReportBuild(FAssetImportContext& Context, const FTextureBuildJob& Job, FImportedAsset& InOutAsset);
 
     /**
-     * @return Returns the settings a texture is built with in the one form any two of the same settings share, with the alpha channel the
-     * build measures, which a built texture is found by (see FAssetImportContext::FindBuiltAsset); null where they can't be read
+     * @return Returns whether an image is one whose own mips are taken unless its settings say otherwise, a DDS, by the first bytes of
+     * SourceBytes, or of the file when that's empty
      */
-    NODISCARD static FJsonValue MakeBuildKey(const FJsonValue& Settings, int32 AlphaChannel);
+    NODISCARD static bool HasSourceMips(const FString& SourcePath, const TArray64<uint8>& SourceBytes);
 
-    /** @return Returns what a finished build of Key's settings was built from, for its asset's BuiltFrom: its file, Key, and the alpha it measured */
+    /**
+     * @return Returns the settings a texture is built with in the one form any two of the same settings share, with whether the build
+     * measures its alpha, which a built texture is found by (see FAssetImportContext::FindBuiltAsset); null where they can't be read
+     */
+    NODISCARD static FJsonValue MakeBuildKey(const FJsonValue& Settings, bool bMeasureAlpha);
+
+    /**
+     * @return Returns what a finished build of Key's settings was built from, for its asset's BuiltFrom: its file, Key, and the alpha it
+     * measured; null for a null Key, as an image embedded in another file takes
+     */
     NODISCARD static FJsonValue MakeBuiltFrom(const FTextureBuildJob& Job, const FJsonValue& Key);
+
+    /** @return Returns the alpha a BuiltFrom's Measured holds, -1 throughout without any */
+    NODISCARD static FTextureAlpha ReadMeasured(const FJsonValue& Measured);
 
     /** @param InCompressor Encodes compressed textures; without one, every texture is stored uncompressed */
     explicit FTextureAssetFactory(const TSharedPtr<ITextureBlockCompressor>& InCompressor = nullptr);
@@ -204,9 +224,9 @@ public:
     virtual bool Import(FAssetImportContext& Context, TArray<FImportedAsset>& OutAssets, FJsonValue& OutSettings, FString& OutError) override;
 
     /**
-     * @brief Build the payloads and thumbnails of several textures. Decoding, resizing, mips and thumbnails run in parallel;
-     * compression runs on the calling thread, one texture at a time. OnFinished, when given, is called on the calling thread with each
-     * job's index in order once its payload is written or it has failed, so the caller can take each payload before the next is compressed
+     * @brief Build the payloads and thumbnails of several textures. Decoding, resizing, mips and thumbnails run in parallel, and several
+     * textures are encoded at once. OnFinished, when given, is called on the calling thread with each job's index in order once its payload
+     * is written or it has failed, so the caller can take each payload before the next is written
      * @return Returns true if every job succeeded, and otherwise each failed job says why in its Error
      */
     bool BuildTextures(TArray<FTextureBuildJob>& Jobs, TFunction<void(int32)> OnFinished = TFunction<void(int32)>()) const;

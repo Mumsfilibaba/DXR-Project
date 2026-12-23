@@ -250,7 +250,7 @@ public:
         Declared.AddMember(TEXT("Mode"), FJsonValue(TEXT("Staged")));
         Context.SetUsedSettings(Declared);
 
-        const FString FirstName  = Context.GetImportName() + TEXT("_A");
+        const FString FirstName  = (Lines.Contains(FString(TEXT("in a folder"))) ? FString(TEXT("Made/Deeper/")) : FString()) + Context.GetImportName() + TEXT("_A");
         const FString SecondName = Lines.Contains(FString(TEXT("duplicate"))) ? FirstName : Context.GetImportName() + TEXT("_B");
 
         for (const FString& Line : Lines)
@@ -608,6 +608,23 @@ bool AssetImporter_Test()
             TEST_EXPECT(!FPlatformFile::IsFile(*(Staged + TEXT("/") + Name + TEXT("_A.dxrasset"))) && !FPlatformFile::IsFile(*(Staged + TEXT("/") + Name + TEXT("_A.dxrasset.staged"))));
             TEST_EXPECT(!FPlatformFile::IsFile(*(Staged + TEXT("/") + Name + TEXT("_B.dxrasset"))) && !FPlatformFile::IsFile(*(Staged + TEXT("/") + Name + TEXT("_B.dxrasset.staged"))));
         }
+
+        // Folders it made go again when it fails, up to the one that was there; one that was there stays, empty or not
+        TEST_EXPECT(File::CreateDirectoryTree(ProjectDir + TEXT("/Content/Kept/Empty")));
+        for (const CHAR_T* Folder : { TEXT("/Project/New/Deeper"), TEXT("/Project/Kept/Deeper"), TEXT("/Project/Kept") })
+        {
+            TEST_EXPECT(Importer.ImportFile(ProjectDir + TEXT("/Sources/BrokenFail.teststaged"), Folder).Error == EAssetImportError::ImportFailed);
+        }
+
+        TEST_EXPECT(!FPlatformFile::IsDirectory(*(ProjectDir + TEXT("/Content/New"))) && !FPlatformFile::IsDirectory(*(ProjectDir + TEXT("/Content/Kept/Deeper"))));
+        TEST_EXPECT(FPlatformFile::IsDirectory(*(ProjectDir + TEXT("/Content/Kept/Empty"))));
+
+        // And so do those it made for its assets beside ones that were there
+        TEST_EXPECT(WriteText(ProjectDir + TEXT("/Sources/BrokenFolder.teststaged"), TEXT("broken\nin a folder\nfail\n")));
+        TEST_EXPECT(Importer.ImportFile(ProjectDir + TEXT("/Sources/BrokenFolder.teststaged"), TEXT("/Project/Kept")).Error == EAssetImportError::ImportFailed);
+        TEST_EXPECT(!FPlatformFile::IsDirectory(*(ProjectDir + TEXT("/Content/Kept/Made"))) && FPlatformFile::IsDirectory(*(ProjectDir + TEXT("/Content/Kept/Empty"))));
+        TEST_EXPECT(Importer.ImportFile(ProjectDir + TEXT("/Sources/Crate.teststaged"), TEXT("/Project/New/Deeper")).Error == EAssetImportError::None);
+        TEST_EXPECT(FPlatformFile::IsFile(*(ProjectDir + TEXT("/Content/New/Deeper/Crate_A.dxrasset"))));
     }
 
     TEST_SECTION(TEXT("An import records the other files it read with their hashes, written ahead or not, and CheckSource tells which changed or went missing"));

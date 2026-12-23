@@ -1242,6 +1242,25 @@ def Xform "Garden"
             }
 
             TEST_EXPECT(bInside && Two.Meshes[0].Vertices.Size() == 16);
+
+            // One of no triangles between them, as a material no face uses gives, stays empty and inside the vertices
+            FMeshAssetData Gapped;
+            Gapped.Mesh = Two.Meshes[0];
+            Gapped.MaterialSlots.Resize(2);
+            FSubMesh Gap = Gapped.Mesh.SubMeshes[0];
+            Gap.BaseVertex  = Gapped.Mesh.Vertices.Size() + 8;
+            Gap.StartIndex += Gap.IndexCount;
+            Gap.IndexCount  = 0;
+            Gapped.Mesh.SubMeshes.Insert(1, Gap);
+            Gapped.Mesh.ComputeNormals(180.0f);
+            bInside = Gapped.Mesh.SubMeshes.Size() == 3 && Gapped.Mesh.SubMeshes[1].VertexCount == 0 && Gapped.Mesh.SubMeshes[2].BaseVertex == 8;
+            for (const FSubMesh& SubMesh : Gapped.Mesh.SubMeshes)
+            {
+                bInside = bInside && SubMesh.BaseVertex + SubMesh.VertexCount <= static_cast<uint32>(Gapped.Mesh.Vertices.Size());
+            }
+
+            TArray64<uint8> Payload;
+            TEST_EXPECT(bInside && MeshAssets::Write(Gapped, Payload, Error));
         }
 
         TEST_EXPECT(OBJ.ImportFromFile(FStringView(Cubes + TEXT("/plain.obj")), EMeshImportFlags::Default, Scene, Error) && Scene.Meshes.Size() == 1);
@@ -1256,6 +1275,31 @@ def Xform "Garden"
             }
 
             TEST_EXPECT(bDiagonal);
+
+            // A corner's normal doesn't take the faces without area at it, and however many there are takes no longer: 100,000 on one point
+            static constexpr int32 NumCollapsed = 100000;
+            FMeshData              Crowded      = Mesh;
+            Crowded.Indices.Reserve(Mesh.Indices.Size() + NumCollapsed * 3);
+            for (int32 Corner = 0; Corner < NumCollapsed * 3; ++Corner)
+            {
+                Crowded.Indices.Add(0);
+            }
+
+            Crowded.SubMeshes.Clear();
+            FMeshData Smooth = Crowded;
+            Crowded.ComputeNormals(60.0f);
+            Smooth.ComputeNormals(90.0f);
+            bool bFlat = Crowded.Indices.Size() == Mesh.Indices.Size() + NumCollapsed * 3;
+            for (int32 Corner = 0; bFlat && Corner < Mesh.Indices.Size(); ++Corner)
+            {
+                const FVector3& Normal = Crowded.Vertices[Crowded.Indices[Corner]].Normal;
+                bFlat = Math::Max(Math::Max(Math::Abs(Normal.X), Math::Abs(Normal.Y)), Math::Abs(Normal.Z)) > 0.99999f;
+            }
+
+            // On their own they've no direction to be within an angle of: up below a right angle, and every face's together from one on
+            const FVector3 Alone    = Crowded.Vertices[Crowded.Indices.Last()].Normal;
+            const FVector3 Together = Smooth.Vertices[Smooth.Indices.Last()].Normal;
+            TEST_EXPECT(bFlat && Alone == FVector3(0.0f, 1.0f, 0.0f) && (Together - Mesh.Vertices[0].Position.GetNormalized()).GetLength() < 1.0e-5f);
         }
     }
 

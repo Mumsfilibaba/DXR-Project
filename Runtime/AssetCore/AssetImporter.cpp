@@ -1,6 +1,7 @@
 #include "AssetCore/AssetImporter.h"
 #include "AssetCore/AssetFile.h"
 #include "AssetCore/AssetMetadata.h"
+#include "Core/Containers/Set.h"
 #include "Core/Containers/StringConversion.h"
 #include "Core/Filesystem/File.h"
 #include "Core/Json/Json.h"
@@ -193,10 +194,95 @@ struct FBuiltAssetEntry
     FAssetRef  Asset;
 };
 
-// Every asset under the mounts that an import built from a file on its own, but this import's own, which it writes again: those of its source
-// and name in its destination, as the same source imported into another folder is another import
-static void IndexBuiltAssets(const FAssetImporter& Importer, const FContentMounts& Mounts, const FString& OwnSource, const FString& ImportName, const FString& DestinationDirectory,
-                             TArray<FBuiltAssetEntry>& OutEntries)
+// The folders under a directory that hold no file, and the directory itself if it doesn't either, taken away
+static void RemoveEmptyDirectories(const FString& Directory)
+{
+    TArray<FDirectoryEntry> Entries;
+    FPlatformFile::IterateDirectory(*Directory, Entries);
+    for (const FDirectoryEntry& Entry : Entries)
+    {
+        if (Entry.bIsDirectory)
+        {
+            RemoveEmptyDirectories(File::CombinePath(Directory, Entry.Name));
+        }
+    }
+
+    TArray<FDirectoryEntry> Left;
+    if (FPlatformFile::IterateDirectory(*Directory, Left) && Left.IsEmpty())
+    {
+        FPlatformFile::RemoveDirectory(*Directory);
+    }
+}
+
+// The folders an import makes for its assets, taken away again when it fails unless they came to hold something
+class FImportDirectories : public FNonCopyable
+{
+public:
+    explicit FImportDirectories(const FString& InDestination);
+    ~FImportDirectories();
+
+    void Keep() { bKeep = true; }
+
+private:
+    // The destination, or the outermost folder above it that wasn't there, and the folders the destination held
+    FString         Outermost;
+    FString         Destination;
+    TArray<FString> Existing;
+    bool            bKeep;
+};
+
+FImportDirectories::FImportDirectories(const FString& InDestination)
+    : Outermost()
+    , Destination(InDestination)
+    , Existing()
+    , bKeep(false)
+{
+    for (FString Directory = Destination; !Directory.IsEmpty() && !FPlatformFile::IsDirectory(*Directory); Directory = File::GetDirectoryOf(Directory))
+    {
+        Outermost = Directory;
+    }
+
+    TArray<FDirectoryEntry> Entries;
+    if (Outermost.IsEmpty() && FPlatformFile::IterateDirectory(*Destination, Entries))
+    {
+        for (const FDirectoryEntry& Entry : Entries)
+        {
+            if (Entry.bIsDirectory)
+            {
+                Existing.Add(Entry.Name);
+            }
+        }
+    }
+}
+
+FImportDirectories::~FImportDirectories()
+{
+    if (bKeep)
+    {
+        return;
+    }
+
+    if (!Outermost.IsEmpty())
+    {
+        RemoveEmptyDirectories(Outermost);
+        return;
+    }
+
+    TArray<FDirectoryEntry> Entries;
+    FPlatformFile::IterateDirectory(*Destination, Entries);
+    for (const FDirectoryEntry& Entry : Entries)
+    {
+        if (Entry.bIsDirectory && !Existing.Contains(Entry.Name))
+        {
+            RemoveEmptyDirectories(File::CombinePath(Destination, Entry.Name));
+        }
+    }
+}
+
+// Every asset under the mounts that an import built from a file on its own, but this import's own, which it writes again: those of its source,
+// or the one it replaces when that moved, and name in its destination, as the same source imported into another folder is another import
+static void IndexBuiltAssets(const FAssetImporter& Importer, const FContentMounts& Mounts, const FString& OwnSource, const FString& ReplacedSource, const FString& ImportName,
+                             const FString& DestinationDirectory, TArray<FBuiltAssetEntry>& OutEntries)
 {
     TRACE_SCOPE(TEXT("Import: index built assets"));
     for (const FContentMount& Mount : Mounts.GetMounts())
@@ -218,7 +304,8 @@ static void IndexBuiltAssets(const FAssetImporter& Importer, const FContentMount
             const FJsonValue* Hash      = Metadata.BuiltFrom.Find(TEXT("Hash"));
             const FJsonValue* Settings  = Metadata.BuiltFrom.Find(TEXT("Settings"));
             const FJsonValue* Measured  = Metadata.BuiltFrom.Find(TEXT("Measured"));
-            const bool        bOwn      = Metadata.SourceFile.Equals(OwnSource) && Metadata.ImportName.Equals(ImportName) && File::IsUnderDirectory(Path, DestinationDirectory);
+            const bool        bSource   = Metadata.SourceFile.Equals(OwnSource) || (!ReplacedSource.IsEmpty() && Metadata.SourceFile.Equals(ReplacedSource));
+            const bool        bOwn      = bSource && Metadata.ImportName.Equals(ImportName) && File::IsUnderDirectory(Path, DestinationDirectory);
             if (bOwn || !BuiltFile || !Hash || !Settings || !Mounts.ToVirtualPath(Path, VirtualPath))
             {
                 return true;
@@ -537,7 +624,7 @@ FAssetImportResult FAssetImporter::ImportFile(const FString& SourcePath, const F
     }
 
     const FJsonValue Settings = Options.Settings.IsObject() ? Options.Settings : FJsonValue::MakeObject();
-    return RunImport(*Factory, ImportSource, DestinationFolder, Settings, File::ExtractFilenameWithoutExtension(AbsoluteSource), Options.bReplaceExisting, Options.bOverwriteEditedAssets, Options.Guids);
+    return RunImport(*Factory, ImportSource, DestinationFolder, Settings, File::ExtractFilenameWithoutExtension(AbsoluteSource), Options.bReplaceExisting, Options.bOverwriteEditedAssets, Options.Guids, FString());
 }
 
 FAssetImportResult FAssetImporter::Reimport(const FString& AssetPath, const FString& LocatedSourcePath, bool bOverwriteEditedAssets)
@@ -580,7 +667,7 @@ FAssetImportResult FAssetImporter::Reimport(const FString& AssetPath, const FStr
 
     const FString DestinationFolder = AssetPath.SubString(0, AssetPath.Length() - NamedPath.Length());
     const FString ImportName        = Metadata.ImportName.IsEmpty() ? Metadata.Name : Metadata.ImportName;
-    return RunImport(*Factory, SourcePath, DestinationFolder, Metadata.ImportSettings, ImportName, true, bOverwriteEditedAssets, TMap<FString, FGuid>());
+    return RunImport(*Factory, SourcePath, DestinationFolder, Metadata.ImportSettings, ImportName, true, bOverwriteEditedAssets, TMap<FString, FGuid>(), Metadata.SourceFile);
 }
 
 FAssetImportResult FAssetImporter::CopyToContentSources(IAssetFactory& Factory, const FString& SourcePath, const FString& DestinationFolder, FString& OutCopiedSource) const
@@ -672,7 +759,7 @@ FAssetImportResult FAssetImporter::CopyToContentSources(IAssetFactory& Factory, 
     return FAssetImportResult();
 }
 
-FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FString& SourcePath, const FString& DestinationFolder, const FJsonValue& Settings, const FString& ImportName, bool bReplaceExisting, bool bOverwriteEditedAssets, const TMap<FString, FGuid>& RequestedGuids) const
+FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FString& SourcePath, const FString& DestinationFolder, const FJsonValue& Settings, const FString& ImportName, bool bReplaceExisting, bool bOverwriteEditedAssets, const TMap<FString, FGuid>& RequestedGuids, const FString& ReplacedSource) const
 {
     TRACE_SCOPE(TEXT("Import"));
     FString DestinationDirectory;
@@ -687,6 +774,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         Context.RequestGuid(Requested.First, Requested.Second);
     }
 
+    FImportDirectories     Directories(DestinationDirectory);
     TArray<FImportedAsset> Assets;
     FJsonValue             UsedSettings;
     FString                Error;
@@ -719,7 +807,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
     // left for them to refuse
     const TArray<EAssetType> AllowedTypes = Factory.GetAssetTypes();
     FAssetMetadata           StagedMetadata;
-    TArray<FString>          StagedNames;
+    TSet<FString>            StagedNames;
     FStagedWrites            StagedWrites;
     bool                     bStagingHashed = false;
     bool                     bStagingHashRead = false;
@@ -730,7 +818,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         const FString AssetFile = File::CombinePath(DestinationDirectory, FileName);
         const bool    bStageable = Asset.StagedFile.IsEmpty() && !AssetTypes::GetTextExtension(Asset.Type) && IsValidAssetName(Asset.Name) &&
                                    AllowedTypes.Contains(Asset.Type) && (bReplaceExisting || !FPlatformFile::IsFile(*AssetFile)) &&
-                                   !StagedNames.ContainsWithPredicate([&FileName](const FString& Staged) { return Staged.Equals(FileName, EStringCaseType::NoCase); });
+                                   !StagedNames.Contains(FileName.ToLower());
         if (!bStageable)
         {
             return;
@@ -780,7 +868,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         Asset.Thumbnail.Clear(true);
         Asset.DataFile   = FString();
         Asset.StagedFile = Write->StagedFile;
-        StagedNames.Add(FileName);
+        StagedNames.Add(FileName.ToLower());
     });
 
     // Assets other imports built from a file on their own, which a factory can use rather than build again, indexed from the mounts the
@@ -793,7 +881,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         if (!bBuiltAssetsIndexed)
         {
             bBuiltAssetsIndexed = true;
-            IndexBuiltAssets(*this, Mounts, OwnSource, ImportName, DestinationDirectory, BuiltAssets);
+            IndexBuiltAssets(*this, Mounts, OwnSource, ReplacedSource, ImportName, DestinationDirectory, BuiltAssets);
         }
 
         // The file is hashed only once an asset built from it with the settings is found, to tell whether it changed since
@@ -855,6 +943,7 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
 
     // Everything is checked before anything is written into place
     TArray<FJsonValue> TextDocuments;
+    TSet<FString>      FileNames;
     TextDocuments.Resize(Assets.Size());
 
     for (int32 Index = 0; Index < Assets.Size(); ++Index)
@@ -867,14 +956,12 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
             return FailWithWarnings(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory returned an asset named '%s' of type %s, which it can't produce"), Factory.GetName(), *Asset.Name, AssetTypes::GetName(Asset.Type)));
         }
 
-        for (int32 Previous = 0; Previous < Index; ++Previous)
+        if (FileNames.Contains(FileName.ToLower()))
         {
-            if ((Assets[Previous].Name + GetFileExtension(Assets[Previous].Type)).Equals(FileName, EStringCaseType::NoCase))
-            {
-                return FailWithWarnings(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory returned two assets named '%s'"), Factory.GetName(), *FileName));
-            }
+            return FailWithWarnings(EAssetImportError::ImportFailed, FString::Printf(TEXT("The %s factory returned two assets named '%s'"), Factory.GetName(), *FileName));
         }
 
+        FileNames.Add(FileName.ToLower());
         if (!bReplaceExisting && FPlatformFile::IsFile(*File::CombinePath(DestinationDirectory, FileName)))
         {
             return FailWithWarnings(EAssetImportError::DestinationExists, FString::Printf(TEXT("'%s' exists already; reimport it, or replace it"), *File::CombinePath(DestinationFolder, FileName)));
@@ -1001,5 +1088,6 @@ FAssetImportResult FAssetImporter::RunImport(IAssetFactory& Factory, const FStri
         Result.WrittenAssets.Add(VirtualPath);
     }
 
+    Directories.Keep();
     return Result;
 }

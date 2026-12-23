@@ -314,7 +314,9 @@ FMeshData ImportScenes::BakeNodeMesh(const FImportScene& Scene, int32 NodeIndex,
 
     if (!(World == FMatrix4::Identity()))
     {
-        const FMatrix4 NormalTransform = World.GetInverse().GetTranspose();
+        // A node flattened along an axis has no inverse; its adjugate is the inverse but for a scale, and finite
+        const FMatrix4 Inverse         = World.GetInverse();
+        const FMatrix4 NormalTransform = (Inverse.ContainsNaN() || Inverse.ContainsInfinity() ? World.GetAdjugate() : Inverse).GetTranspose();
         const bool     bMirrors        = World.GetDeterminant() < 0.0f;
 
         for (FSourceVertex& Vertex : Mesh.Vertices)

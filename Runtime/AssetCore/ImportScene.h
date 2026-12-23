@@ -86,7 +86,7 @@ struct FImportMaterial
     /** @brief Multiplies the opacity the alpha test compares with its cutoff of 0.5, so a source cutoff c becomes a factor of 0.5 / c */
     float                Opacity;
 
-    /** @brief The source blends with its opacity, which the engine doesn't yet; the import settings make it alpha-tested or opaque */
+    /** @brief The source blends with its opacity; the import settings say whether the material is translucent or alpha-tested */
     bool                 bAlphaBlend;
 
     /**
@@ -234,6 +234,9 @@ struct FImportEnvironment
 
     /** @brief The encoded panorama of one in a package; empty for a file on disk */
     TArray64<uint8> EmbeddedData;
+
+    /** @brief The dome light's node, or -1 for one the source has no node for, which every import takes */
+    int32 Node = -1;
 
     /** @brief The dome light's intensity, its exposure applied */
     float    Intensity = 1.0f;

@@ -37,7 +37,6 @@ static float WidenHalf(uint16 Bits)
     return Half.GetFloat();
 }
 
-
 bool TextureDecoding::DecodeChannel(const FTextureAssetData& Texture, int32 MipIndex, uint32 Channel, TArray<float>& OutValues)
 {
     if (!Texture.Mips.IsValidIndex(MipIndex) || Channel > 3)

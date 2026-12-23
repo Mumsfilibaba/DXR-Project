@@ -1121,6 +1121,21 @@ def Xform "Rig"
         TEST_EXPECT(Result.Error == EAssetImportError::None);
         TEST_EXPECT(EnvironmentFactory->SourcePaths.Size() == 2 && EnvironmentFactory->SourcePaths[0].EndsWith(TEXT("sky.hdr")));
         TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Sky/Environments/Sky.dxrasset"))) && Result.WrittenAssets.Contains(FString(TEXT("/Project/Sky/Environments/Upright.dxrasset"))));
+
+        // The panorama is one of the import's files, and one node's sky comes alone
+        FAssetMetadata      SkyMetadata;
+        FAssetImportOptions SkyOptions;
+        FJsonValue          SkyNodes = FJsonValue::MakeArray();
+        SkyNodes.Add(FJsonValue(FModelAssetFactory::GetNodePath(Scene, FindNode(Scene, TEXT("Upright")))));
+        SkyOptions.Settings = FJsonValue::MakeObject();
+        SkyOptions.Settings.AddMember(TEXT("Nodes"), ::Move(SkyNodes));
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Sky/Environments/Sky.dxrasset"), SkyMetadata, Error));
+        TEST_EXPECT(SkyMetadata.CompanionFiles.ContainsWithPredicate([](const FAssetSourceFile& File) { return File.File.EndsWith(TEXT("sky.hdr")); }));
+        TArray<FString> SkyCompanions;
+        ModelFactory->GetCompanionFiles(Root + TEXT("/Lights/lights.usda"), SkyCompanions);
+        TEST_EXPECT(SkyCompanions.ContainsWithPredicate([](const FString& File) { return File.EndsWith(TEXT("sky.hdr")); }));
+        Result = AssetImporter.ImportFile(Root + TEXT("/Lights/lights.usda"), TEXT("/Project/OneSky"), SkyOptions);
+        TEST_EXPECT(Result.Error == EAssetImportError::None && Result.WrittenAssets.Size() == 1 && Result.WrittenAssets[0].EndsWith(TEXT("/Environments/Upright.dxrasset")));
     }
 
     TEST_SECTION(TEXT("Blender's default scene imports its cube with its material, its camera, its light and its dome light"));
@@ -1838,6 +1853,17 @@ def Xform "Door"
         40: (20, 0, 4),
     }
     uniform token[] xformOpOrder = ["xformOp:translate"]
+
+    def Xform "Panel"
+    {
+        def Mesh "Handle"
+        {
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            uniform token subdivisionScheme = "none"
+        }
+    }
 }
 
 def Xform "Fan"
@@ -1936,6 +1962,31 @@ def Xform "Still"
         TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Animated/Animations/animation.dxrasset"), Metadata, Error));
         const FJsonValue* Nodes = Metadata.Details.IsObject() ? Metadata.Details.Find(TEXT("AnimatedNodes")) : nullptr;
         TEST_EXPECT(Nodes && Nodes->Num() == 2 && IsNear(static_cast<float>(Metadata.Details.Find(TEXT("EndTime"))->GetDoubleOr(0.0)), 40.0f / 30.0f));
+
+        // Of the nodes picked, only their caches and the animation that moves one of them: the door's has no cache, the cloth's no animation
+        for (const bool bDoor : { true, false })
+        {
+            FAssetImportOptions Options;
+            FJsonValue          Selected = FJsonValue::MakeArray();
+            Selected.Add(FJsonValue(bDoor ? TEXT("Door") : TEXT("Still/Cloth")));
+            Options.Settings = FJsonValue::MakeObject();
+            Options.Settings.AddMember(TEXT("Nodes"), ::Move(Selected));
+            const FString            Folder = bDoor ? TEXT("/Project/OnlyDoor") : TEXT("/Project/OnlyCloth");
+            const FAssetImportResult Only   = AssetImporter.ImportFile(Root + TEXT("/Animated/animation.usda"), Folder, Options);
+            TEST_EXPECT(Only.Error == EAssetImportError::None && Only.WrittenAssets.Contains(Folder + TEXT("/Animations/animation.dxrasset")) == bDoor);
+            TEST_EXPECT(Only.WrittenAssets.Contains(Folder + TEXT("/GeometryCaches/Cloth.dxrasset")) != bDoor);
+        }
+
+        // One picked two levels under the door is moved by it, and the fan's moves are no part of its animation
+        FAssetImportOptions Under;
+        FJsonValue          Handle = FJsonValue::MakeArray();
+        Handle.Add(FJsonValue(TEXT("Door/Panel/Handle")));
+        Under.Settings = FJsonValue::MakeObject();
+        Under.Settings.AddMember(TEXT("Nodes"), ::Move(Handle));
+        TEST_EXPECT(AssetImporter.ImportFile(Root + TEXT("/Animated/animation.usda"), TEXT("/Project/OnlyHandle"), Under).Error == EAssetImportError::None);
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/OnlyHandle/Animations/animation.dxrasset"), Metadata, Error));
+        Nodes = Metadata.Details.IsObject() ? Metadata.Details.Find(TEXT("AnimatedNodes")) : nullptr;
+        TEST_EXPECT(Nodes && Nodes->Num() == 1 && (*Nodes)[0].GetStringOr(TEXT("")).Equals(TEXT("Door")));
 
         // The cloth's cache is written as an asset, read back a frame at a time
         FGeometryCacheReader Reader;

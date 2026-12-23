@@ -1,3 +1,5 @@
+#include "Core/Containers/Map.h"
+#include "Core/Containers/Set.h"
 #include "Core/Containers/StringConversion.h"
 #include "Core/Containers/UniquePtr.h"
 #include "Core/Filesystem/File.h"
@@ -20,6 +22,9 @@
 #include "AssetCore/VolumeAsset.h"
 
 #include <cmath>
+
+// The smallest scale an import takes, and the inverse of the largest, both of which a float holds
+static constexpr double MIN_SCALE = 1.0e-30;
 
 static constexpr const CHAR_T* MeshFolder      = TEXT("Meshes/");
 static constexpr const CHAR_T* MaterialFolder  = TEXT("Materials/");
@@ -93,9 +98,11 @@ public:
         const FString Base      = FString(Folder) + FModelAssetFactory::MakeFileName(Name);
         FString       Candidate = Base;
 
-        for (int32 Suffix = 2; Used.Contains(Candidate.ToLower()); ++Suffix)
+        // Numbers count on from the last the name was given, so thousands of one name don't each try them all
+        int32& Suffix = NextSuffixes.FindOrAdd(Base.ToLower(), 2);
+        while (Used.Contains(Candidate.ToLower()))
         {
-            Candidate = FString::Printf(TEXT("%s_%d"), *Base, Suffix);
+            Candidate = FString::Printf(TEXT("%s_%d"), *Base, Suffix++);
         }
 
         Used.Add(Candidate.ToLower());
@@ -103,7 +110,8 @@ public:
     }
 
 private:
-    TArray<FString> Used;
+    TSet<FString>        Used;
+    TMap<FString, int32> NextSuffixes;
 };
 
 static bool ReadBool(const FJsonValue& Object, const CHAR_T* Name, bool& OutValue, FString& OutError)
@@ -164,8 +172,8 @@ static FMatrix4 MakeZUpTurn()
 }
 
 // A material's source texture slots, as warnings name them
-static const CHAR_T* const SourceTextureNames[] = { TEXT("base colour"), TEXT("normal"), TEXT("specular"), TEXT("emissive"), TEXT("ambient occlusion"), TEXT("roughness"),
-                                                    TEXT("metallic"), TEXT("alpha mask"), TEXT("translucency"), TEXT("transmission"), TEXT("height") };
+static constexpr const CHAR_T* SourceTextureNames[] = { TEXT("base colour"), TEXT("normal"), TEXT("specular"), TEXT("emissive"), TEXT("ambient occlusion"), TEXT("roughness"),
+                                                       TEXT("metallic"), TEXT("alpha mask"), TEXT("translucency"), TEXT("transmission"), TEXT("height") };
 static_assert(ARRAY_COUNT(SourceTextureNames) == EMaterialTexture::Count, "Name every source texture slot");
 
 static bool GetTextureUsage(const FImportMaterial& Material, EMaterialTexture::Type SourceTexture, ETextureUsage& OutUsage)
@@ -197,45 +205,47 @@ static bool GetTextureUsage(const FImportMaterial& Material, EMaterialTexture::T
 }
 
 // The alpha test a texture's opacity takes for the materials reading it: the value its channel is tested at, from 0 to 1, and whether only
-// when it comes out clean, as the Auto blend mode masks a material then
+// when it comes out clean, as the Auto blend mode masks a material then, or with enough of it clear, as alpha a source didn't declare counts
 struct FTextureAlphaTest
 {
     float Cutoff     = 0.0f;
     int32 Channel    = -1;
     bool  bWhenClean = false;
+    bool  bWhenClear = false;
     bool  bConflict  = false;
 };
 
 // Where a material alpha-tests its opacity, as the material built below will: masked by its source, or blended by its source and masked by
 // the blend mode, always or (Auto, at an opacity factor of 1) when the texture is clean, or reading opacity from a texture of its own. The
 // test passes where the texture times the opacity factor reaches 0.5, and the factor a mask gets is scaled by 0.5 over its cutoff
-static float GetAlphaTestCutoff(const FImportMaterial& Material, const FModelImportSettings& Settings, bool& bOutWhenClean)
+static FTextureAlphaTest GetAlphaTest(const FImportMaterial& Material, const FModelImportSettings& Settings)
 {
     const FMaterialSourceRoute& Route  = Material.Routes[EMaterialScalar::Opacity];
     const float                 Factor = Math::Max(Material.Opacity, 1.0e-3f);
-    bOutWhenClean = false;
+    FTextureAlphaTest           Test;
     if (Material.Transmission > 0.0f || !Route.IsRouted() || Route.bInvert)
     {
-        return 0.0f;
+        return Test;
     }
 
+    Test.Channel = static_cast<int32>(Route.Channel);
     if (IsEnumFlagSet(Material.MaterialFlags, EMaterialFlags::EnableAlpha))
     {
-        return Math::Min(0.5f / Factor, 1.0f);
+        Test.Cutoff = Math::Min(0.5f / Factor, 1.0f);
     }
-
-    if (Material.bAlphaBlend || (Settings.bAlphaFromBaseColor && Material.bAlphaFromBaseColor))
+    else if (Material.bAlphaBlend || (Settings.bAlphaFromBaseColor && Material.bAlphaFromBaseColor))
     {
-        if (Settings.bBlendAsMask || Settings.BlendMode == EModelBlendMode::Mask)
-        {
-            return Math::Min(Settings.BlendMaskCutoff / Factor, 1.0f);
-        }
-
-        bOutWhenClean = Settings.BlendMode == EModelBlendMode::Auto && Material.Opacity >= 1.0f;
-        return bOutWhenClean ? Math::Min(Settings.BlendMaskCutoff / Factor, 1.0f) : 0.0f;
+        const bool bMask = Settings.bBlendAsMask || Settings.BlendMode == EModelBlendMode::Mask;
+        Test.bWhenClean = !bMask && Settings.BlendMode == EModelBlendMode::Auto && Material.Opacity >= 1.0f;
+        Test.bWhenClear = !Material.bAlphaBlend;
+        Test.Cutoff     = bMask || Test.bWhenClean ? Math::Min(Settings.BlendMaskCutoff / Factor, 1.0f) : 0.0f;
+    }
+    else if (Route.Texture != EMaterialTexture::Diffuse)
+    {
+        Test.Cutoff = Math::Min(0.5f / Factor, 1.0f);
     }
 
-    return Route.Texture != EMaterialTexture::Diffuse ? Math::Min(0.5f / Factor, 1.0f) : 0.0f;
+    return Test;
 }
 
 // A material without its textures keeps its factors; emission, transmission and opacity a texture gives go with it, as their factor alone
@@ -286,11 +296,12 @@ static void LeaveOutTextures(FImportMaterial& Material)
 
 // Whether a material blends with its base colour's alpha though its source declares no transparency: asked to, and with enough of the
 // texture clear, as its build measured
-static bool IsAlphaFromBaseColor(const FImportMaterial& Material, const FModelImportSettings& Settings, const TArray<float>& ClearAlphas)
+static bool IsAlphaFromBaseColor(const FImportMaterial& Material, const FModelImportSettings& Settings, const TArray<FTextureAlpha>& Alphas)
 {
     const FMaterialSourceRoute& Route   = Material.Routes[EMaterialScalar::Opacity];
     const int32                 Texture = Route.IsRouted() ? Material.Textures[Route.Texture] : -1;
-    return Settings.bAlphaFromBaseColor && Material.bAlphaFromBaseColor && Texture >= 0 && ClearAlphas[Texture] > FTextureAssetFactory::MinClearAlphaShare;
+    return Settings.bAlphaFromBaseColor && Material.bAlphaFromBaseColor && Texture >= 0 &&
+        Alphas[Texture].Clear[static_cast<int32>(Route.Channel)] > FTextureAssetFactory::MinClearAlphaShare;
 }
 
 // A node's mesh baked with Transform and appended to a combined mesh, its materials becoming the combined mesh's slots once each
@@ -707,9 +718,10 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
             continue;
         }
 
-        if (!Number->TryGetDouble(Read) || !std::isfinite(Read) || (Index == 0 ? Read <= 0.0 : (Read < 0.0 || Read > 180.0)))
+        const bool bInRange = Number->TryGetDouble(Read) && (Index == 0 ? Read >= MIN_SCALE && Read <= 1.0 / MIN_SCALE : Read >= 0.0 && Read <= 180.0);
+        if (!bInRange)
         {
-            OutError = Index == 0 ? FString(TEXT("Scale isn't a number above 0")) : FString(TEXT("NormalSmoothingAngle isn't an angle from 0 to 180 degrees"));
+            OutError = Index == 0 ? FString(TEXT("Scale isn't a number above 0 that a float and its inverse hold")) : FString(TEXT("NormalSmoothingAngle isn't an angle from 0 to 180 degrees"));
             return false;
         }
 
@@ -838,7 +850,7 @@ FString FModelAssetFactory::MakeFileName(const FString& Name)
     for (int32 Index = 0; Index < Result.Length(); ++Index)
     {
         const CHAR_T Char = Result[Index];
-        if (Char < 32 || Char == '\\' || Char == '/' || Char == ':' || Char == '*' || Char == '?' || Char == '"' || Char == '<' || Char == '>' || Char == '|')
+        if ((Char >= 0 && Char < 32) || Char == '\\' || Char == '/' || Char == ':' || Char == '*' || Char == '?' || Char == '"' || Char == '<' || Char == '>' || Char == '|')
         {
             Result[Index] = '_';
         }
@@ -905,6 +917,28 @@ void FModelAssetFactory::GetCompanionFiles(const FString& SourcePath, TArray<FSt
         for (const FString& File : Scene.CompanionFiles)
         {
             OutFiles.AddUnique(File);
+        }
+
+        for (const FImportEnvironment& Environment : Scene.Environments)
+        {
+            if (EnvironmentFactory && Environment.EmbeddedData.IsEmpty() && FPlatformFile::IsFile(*Environment.SourcePath))
+            {
+                OutFiles.AddUnique(Environment.SourcePath);
+            }
+        }
+
+        for (const FImportVolume& Volume : Scene.Volumes)
+        {
+            for (const FImportVolumeField& Field : Volume.Fields)
+            {
+                for (const FString& File : Field.SourcePaths)
+                {
+                    if (VolumeFactory && FPlatformFile::IsFile(*File))
+                    {
+                        OutFiles.AddUnique(File);
+                    }
+                }
+            }
         }
     }
 }
@@ -1121,6 +1155,32 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         }
     }
 
+    // The volumes a selected node places, and the paths of the nodes whose moves carry a selected one along: itself and those above it
+    TArray<bool>  SelectedVolumes;
+    TSet<FString> MovingPaths;
+    SelectedVolumes.Reset(Scene.Volumes.Size(), Settings.Nodes.IsEmpty());
+    if (!Settings.Nodes.IsEmpty())
+    {
+        TArray<bool> Carries = SelectedNodes;
+        for (int32 NodeIndex = Scene.Nodes.Size() - 1; NodeIndex >= 0; --NodeIndex)
+        {
+            const FImportNode& Node = Scene.Nodes[NodeIndex];
+            if (SelectedNodes[NodeIndex] && Node.Volume >= 0)
+            {
+                SelectedVolumes[Node.Volume] = true;
+            }
+
+            if (Carries[NodeIndex])
+            {
+                MovingPaths.Add(GetNodePath(Scene, NodeIndex));
+                if (Node.Parent >= 0)
+                {
+                    Carries[Node.Parent] = true;
+                }
+            }
+        }
+    }
+
     TArray<int32> MeshOrder;
     TArray<int32> FirstNodeOfMesh;
     TArray<bool>  UsedMaterials;
@@ -1312,20 +1372,43 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         }
     }
 
-    // The channel each texture gives a blended material's opacity, which its build measures for the Auto blend mode, and a base colour
-    // whose alpha may hold transparency the source didn't declare, measured whatever the mode to tell whether it does
-    const bool    bMeasureAlpha = !Settings.bBlendAsMask && Settings.BlendMode == EModelBlendMode::Auto;
-    TArray<int32> AlphaChannels;
-    AlphaChannels.Reset(Scene.Textures.Size(), -1);
+    for (const FImportEnvironment& Environment : Scene.Environments)
+    {
+        const bool bSelected = Environment.Node < 0 || SelectedNodes[Environment.Node];
+        if (EnvironmentFactory && bSelected && Environment.EmbeddedData.IsEmpty() && FPlatformFile::IsFile(*Environment.SourcePath))
+        {
+            Context.AddCompanionFile(Environment.SourcePath);
+        }
+    }
+
+    for (int32 VolumeIndex = 0; VolumeIndex < Scene.Volumes.Size(); ++VolumeIndex)
+    {
+        for (const FImportVolumeField& Field : Scene.Volumes[VolumeIndex].Fields)
+        {
+            for (const FString& File : Field.SourcePaths)
+            {
+                if (VolumeFactory && SelectedVolumes[VolumeIndex] && FPlatformFile::IsFile(*File))
+                {
+                    Context.AddCompanionFile(File);
+                }
+            }
+        }
+    }
+
+    // The textures giving a blended material's opacity, which their builds measure for the Auto blend mode, and a base colour whose alpha
+    // may hold transparency the source didn't declare, measured whatever the mode to tell whether it does
+    const bool   bMeasureAlpha = !Settings.bBlendAsMask && Settings.BlendMode == EModelBlendMode::Auto;
+    TArray<bool> MeasuredTextures;
+    MeasuredTextures.Reset(Scene.Textures.Size(), false);
     for (int32 MaterialIndex = 0; MaterialIndex < Scene.Materials.Size(); ++MaterialIndex)
     {
         const FImportMaterial&      Source    = Scene.Materials[MaterialIndex];
         const FMaterialSourceRoute& Route     = Source.Routes[EMaterialScalar::Opacity];
         const int32                 Index     = Route.IsRouted() ? Source.Textures[Route.Texture] : -1;
         const bool                  bMeasured = (bMeasureAlpha && Source.bAlphaBlend) || (Settings.bAlphaFromBaseColor && Source.bAlphaFromBaseColor);
-        if (UsedMaterials[MaterialIndex] && bMeasured && Index >= 0 && AlphaChannels[Index] < 0)
+        if (UsedMaterials[MaterialIndex] && bMeasured && Index >= 0)
         {
-            AlphaChannels[Index] = static_cast<int32>(Route.Channel);
+            MeasuredTextures[Index] = true;
         }
     }
 
@@ -1341,11 +1424,10 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             continue;
         }
 
-        const FImportMaterial&      Source     = Scene.Materials[MaterialIndex];
-        const FMaterialSourceRoute& Route      = Source.Routes[EMaterialScalar::Opacity];
-        bool                        bWhenClean = false;
-        const float                 Cutoff     = GetAlphaTestCutoff(Source, Settings, bWhenClean);
-        const int32                 Opacity    = Route.IsRouted() ? Source.Textures[Route.Texture] : -1;
+        const FImportMaterial&      Source  = Scene.Materials[MaterialIndex];
+        const FMaterialSourceRoute& Route   = Source.Routes[EMaterialScalar::Opacity];
+        const FTextureAlphaTest     Asked   = GetAlphaTest(Source, Settings);
+        const int32                 Opacity = Route.IsRouted() ? Source.Textures[Route.Texture] : -1;
         for (int32 Slot = 0; Slot < EMaterialTexture::Count; ++Slot)
         {
             for (int32 Tile = -1; Tile < Source.UDIMTiles.Size(); ++Tile)
@@ -1357,18 +1439,18 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
                 }
 
                 FTextureAlphaTest& Test    = AlphaTests[Index];
-                const bool         bTested = Cutoff > 0.0f && (Index == Opacity || (Tile >= 0 && Slot == Route.Texture));
+                const bool         bTested = Asked.Cutoff > 0.0f && (Index == Opacity || (Tile >= 0 && Slot == Route.Texture));
                 if (!bTested)
                 {
                     Test.bConflict = true;
                 }
                 else if (Test.Channel < 0)
                 {
-                    Test.Cutoff     = Cutoff;
-                    Test.Channel    = static_cast<int32>(Route.Channel);
-                    Test.bWhenClean = bWhenClean;
+                    const bool bConflict = Test.bConflict;
+                    Test           = Asked;
+                    Test.bConflict = bConflict;
                 }
-                else if (Test.Channel != static_cast<int32>(Route.Channel) || Math::Abs(Test.Cutoff - Cutoff) > 1.0e-3f || Test.bWhenClean != bWhenClean)
+                else if (Test.Channel != Asked.Channel || Math::Abs(Test.Cutoff - Asked.Cutoff) > 1.0e-3f || Test.bWhenClean != Asked.bWhenClean || Test.bWhenClear != Asked.bWhenClear)
                 {
                     Test.bConflict = true;
                 }
@@ -1382,11 +1464,9 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     TArray<FJsonValue>       JobKeys;
     TArray<FString>          OverriddenTextures;
     TArray<FAssetRef>        TextureRefs;
-    TArray<float>            PartialAlphas;
-    TArray<float>            ClearAlphas;
+    TArray<FTextureAlpha>    Alphas;
     TextureRefs.Resize(Scene.Textures.Size());
-    PartialAlphas.Reset(Scene.Textures.Size(), -1.0f);
-    ClearAlphas.Reset(Scene.Textures.Size(), -1.0f);
+    Alphas.Resize(Scene.Textures.Size());
 
     for (int32 TextureIndex = 0; TextureIndex < Scene.Textures.Size(); ++TextureIndex)
     {
@@ -1401,12 +1481,16 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         TextureSettings.bCompress     = Settings.bCompressTextures;
         TextureSettings.MaxResolution = Settings.MaxTextureResolution;
 
+        // A DDS keeps its blocks and mips here as it does imported on its own
+        TextureSettings.bUseSourceMips = FTextureAssetFactory::HasSourceMips(Scene.Textures[TextureIndex].SourcePath, Scene.Textures[TextureIndex].EmbeddedData);
+
         const FTextureAlphaTest& Test = AlphaTests[TextureIndex];
         if (Test.Channel >= 0 && !Test.bConflict)
         {
             TextureSettings.AlphaCutoff           = Test.Cutoff;
             TextureSettings.AlphaCutoffChannel    = Test.Channel;
             TextureSettings.bAlphaCutoffWhenClean = Test.bWhenClean;
+            TextureSettings.bAlphaCutoffWhenClear = Test.bWhenClear;
         }
 
         // Named before it's built, so the settings given to it by name replace the ones the import gives it
@@ -1425,22 +1509,19 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
         // A texture another import built from the same file with the same settings, the file unchanged since, is used rather than built
         // again, with the alpha its build measured
-        const FJsonValue Key = Texture.EmbeddedData.IsEmpty() ? FTextureAssetFactory::MakeBuildKey(JobSettings, AlphaChannels[TextureIndex]) : FJsonValue();
+        const FJsonValue Key = Texture.EmbeddedData.IsEmpty() ? FTextureAssetFactory::MakeBuildKey(JobSettings, MeasuredTextures[TextureIndex]) : FJsonValue();
         FJsonValue       Measured;
         if (Key.IsObject() && Context.FindBuiltAsset(EAssetType::Texture, Texture.SourcePath, Key, TextureRefs[TextureIndex], Measured))
         {
-            const FJsonValue* PartialAlpha = Measured.IsObject() ? Measured.Find(TEXT("PartialAlpha")) : nullptr;
-            const FJsonValue* ClearAlpha   = Measured.IsObject() ? Measured.Find(TEXT("ClearAlpha")) : nullptr;
-            PartialAlphas[TextureIndex] = PartialAlpha ? static_cast<float>(PartialAlpha->GetDoubleOr(-1.0)) : -1.0f;
-            ClearAlphas[TextureIndex]   = ClearAlpha ? static_cast<float>(ClearAlpha->GetDoubleOr(-1.0)) : -1.0f;
+            Alphas[TextureIndex] = FTextureAssetFactory::ReadMeasured(Measured);
             continue;
         }
 
         FTextureBuildJob& Job = Jobs.Emplace();
-        Job.SourcePath   = Texture.SourcePath;
-        Job.SourceBytes  = Texture.EmbeddedData;
-        Job.Settings     = ::Move(JobSettings);
-        Job.AlphaChannel = AlphaChannels[TextureIndex];
+        Job.SourcePath    = Texture.SourcePath;
+        Job.SourceBytes   = Texture.EmbeddedData;
+        Job.Settings      = ::Move(JobSettings);
+        Job.bMeasureAlpha = MeasuredTextures[TextureIndex];
         JobTextures.Add(TextureIndex);
         JobNames.Add(Name);
         JobKeys.Add(Key);
@@ -1461,8 +1542,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         TextureFactory->BuildTextures(Jobs, [&](int32 JobIndex)
         {
             FTextureBuildJob& Job = Jobs[JobIndex];
-            PartialAlphas[JobTextures[JobIndex]] = Job.PartialAlpha;
-            ClearAlphas[JobTextures[JobIndex]]   = Job.ClearAlpha;
+            Alphas[JobTextures[JobIndex]] = Job.Alpha;
             if (!Job.Error.IsEmpty())
             {
                 for (const FString& Warning : Job.Warnings)
@@ -1531,13 +1611,13 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             Material.Info.RefractionStrength  = 1.0f;
             Material.Info.Opacity            *= Route.IsRouted() && Route.Texture == EMaterialTexture::Transmission ? 1.0f : 1.0f - Source.Transmission;
         }
-        else if (Source.bAlphaBlend || IsAlphaFromBaseColor(Source, Settings, ClearAlphas))
+        else if (Source.bAlphaBlend || IsAlphaFromBaseColor(Source, Settings, Alphas))
         {
             // Auto makes a mask of an opacity texture mostly clear or solid, or one whose alpha wasn't measured, at a factor of 1, and blends
             // the rest
             const FMaterialSourceRoute& Route   = Source.Routes[EMaterialScalar::Opacity];
             const int32                 Texture = Route.IsRouted() ? Source.Textures[Route.Texture] : -1;
-            const float                 Partial = Texture >= 0 ? PartialAlphas[Texture] : 1.0f;
+            const float                 Partial = Texture >= 0 ? Alphas[Texture].Partial[static_cast<int32>(Route.Channel)] : 1.0f;
             const bool bClean = Partial <= FTextureAssetFactory::CleanAlphaShare && Source.Opacity >= 1.0f;
             const bool bMask  = Settings.bBlendAsMask || Settings.BlendMode == EModelBlendMode::Mask || (Settings.BlendMode == EModelBlendMode::Auto && bClean);
 
@@ -1908,26 +1988,22 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Context.FinishAsset(Asset);
     }
 
-    // Each sky as an environment asset beside the model's, imported by the environment factory with its defaults; skies sharing a name are
-    // numbered apart
-    TArray<FString> EnvironmentNames;
+    // Each selected node's sky as an environment asset beside the model's, imported by the environment factory with its defaults
     for (FImportEnvironment& Environment : Scene.Environments)
     {
+        if (Environment.Node >= 0 && !SelectedNodes[Environment.Node])
+        {
+            continue;
+        }
+
         if (!EnvironmentFactory)
         {
             Context.AddWarning(FString::Printf(TEXT("'%s' lights the scene with '%s', which only the editor imports as an environment"), *Environment.Name, *Environment.SourcePath));
             continue;
         }
 
-        FString EnvironmentName = MakeFileName(Environment.Name);
-        for (int32 Number = 2; EnvironmentNames.ContainsWithPredicate([&EnvironmentName](const FString& Name) { return Name.Equals(EnvironmentName, EStringCaseType::NoCase); }); ++Number)
-        {
-            EnvironmentName = MakeFileName(Environment.Name) + FString::Printf(TEXT("_%d"), Number);
-        }
-
-        EnvironmentNames.Add(EnvironmentName);
-
-        FAssetImportContext    EnvironmentContext(Environment.SourcePath, Context.GetDestinationFolder(), Context.GetDestinationDirectory(), FJsonValue(), FString(TEXT("Environments/")) + EnvironmentName);
+        const FString          EnvironmentName = Names.Add(TEXT("Environments/"), Environment.Name);
+        FAssetImportContext    EnvironmentContext(Environment.SourcePath, Context.GetDestinationFolder(), Context.GetDestinationDirectory(), FJsonValue(), EnvironmentName);
         EnvironmentContext.SetSourceBytes(::Move(Environment.EmbeddedData));
         TArray<FImportedAsset> EnvironmentAssets;
         FJsonValue             EnvironmentSettings;
@@ -1961,13 +2037,24 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         }
     }
 
-    // Each file a scene's volumes read imported once through the volume factory as a volume asset beside the model's, holding every grid of
-    // the file; a field with a file per time sample also gets a sequence of them at the times the scene gives, playing the field's grid
-    TArray<FString> VolumeFiles;
-    TArray<FGuid>   VolumeGuids;
-    TArray<FString> VolumePaths;
-    for (const FImportVolume& Volume : Scene.Volumes)
+    // Each file the volumes of selected nodes read imported once through the volume factory as a volume asset beside the model's, holding every
+    // grid of the file; a field with a file per time sample also gets a sequence of them at the times the scene gives, playing the field's grid
+    struct FVolumeFile
     {
+        FString         Source;
+        FAssetRef       Volume;
+        TArray<FString> Grids;
+    };
+
+    TArray<FVolumeFile> VolumeFiles;
+    for (int32 VolumeIndex = 0; VolumeIndex < Scene.Volumes.Size(); ++VolumeIndex)
+    {
+        const FImportVolume& Volume = Scene.Volumes[VolumeIndex];
+        if (!SelectedVolumes[VolumeIndex])
+        {
+            continue;
+        }
+
         if (!VolumeFactory)
         {
             Context.AddWarning(FString::Printf(TEXT("'%s' is a volume of %d fields in their own files, which only the editor imports, so it's left out"), *Volume.Name, Volume.Fields.Size()));
@@ -1976,13 +2063,15 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
         for (const FImportVolumeField& Field : Volume.Fields)
         {
+            // The volume names the grids that share a name "name[0]", "name[1]" and so on
+            const FString            IndexedGrid = FString::Printf(TEXT("%s[%d]"), *Field.GridName, Math::Max(Field.GridIndex, 0));
             FVolumeSequenceAssetData Sequence;
             Sequence.FrameRate = 0.0;
-            Sequence.Grid      = Field.GridIndex > 0 ? FString::Printf(TEXT("%s[%d]"), *Field.GridName, Field.GridIndex) : Field.GridName;
+            Sequence.Grid      = Field.GridIndex > 0 ? IndexedGrid : Field.GridName;
             for (int32 Sample = 0; Sample < Field.SourcePaths.Size(); ++Sample)
             {
                 const FString& Source = Field.SourcePaths[Sample];
-                int32 Index = VolumeFiles.FindWithPredicate([&Source](const FString& File) { return File.Equals(Source, EStringCaseType::NoCase); });
+                int32 Index = VolumeFiles.FindWithPredicate([&Source](const FVolumeFile& File) { return File.Source.Equals(Source, EStringCaseType::NoCase); });
                 if (Index < 0)
                 {
                     // A file's own numbering doesn't pull its neighbours in: the scene says which files it reads
@@ -1993,14 +2082,28 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
                     TArray<FImportedAsset> VolumeAssets;
                     FJsonValue             VolumeSettings;
                     FString                VolumeError;
-                    // A file of point grids alone imports as a point cloud, with no volume for the field to play
+                    // A file of point grids alone imports as a point cloud, with no volume for the field to play. One without a volume is
+                    // kept too, so another sample reading it neither tries nor warns again
                     const bool  bImported = VolumeFactory->Import(VolumeContext, VolumeAssets, VolumeSettings, VolumeError);
                     const int32 Imported  = VolumeAssets.FindWithPredicate([](const FImportedAsset& Asset) { return Asset.Type == EAssetType::Volume; });
+                    Index = VolumeFiles.Size();
+                    FVolumeFile& Added = VolumeFiles.Emplace();
+                    Added.Source = Source;
                     if (!bImported || Imported < 0)
                     {
                         Context.AddWarning(FString::Printf(TEXT("'%s''s field '%s' couldn't import '%s': %s"), *Volume.Name, *Field.Name, *Source,
                                                            bImported ? TEXT("it has no voxel grids") : *VolumeError));
-                        continue;
+                    }
+                    else
+                    {
+                        const FJsonValue* Grids = VolumeAssets[Imported].Details.Find(TEXT("Grids"));
+                        for (int32 Grid = 0; Grids && Grid < Grids->Num(); ++Grid)
+                        {
+                            const FJsonValue* GridName = (*Grids)[Grid].Find(TEXT("Name"));
+                            Added.Grids.Add(GridName ? GridName->GetStringOr(TEXT("")) : FString());
+                        }
+
+                        Added.Volume = FAssetRef(VolumeAssets[Imported].Guid, Context.GetAssetPath(VolumeAssets[Imported].Name, VolumeAssets[Imported].Type));
                     }
 
                     for (const FString& Warning : VolumeContext.GetWarnings())
@@ -2008,21 +2111,31 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
                         Context.AddWarning(Warning);
                     }
 
-                    Index = VolumeFiles.Size();
-                    VolumeFiles.Add(Source);
-                    VolumeGuids.Add(VolumeAssets[Imported].Guid);
-                    VolumePaths.Add(Context.GetAssetPath(VolumeAssets[Imported].Name, VolumeAssets[Imported].Type));
                     for (FImportedAsset& Asset : VolumeAssets)
                     {
+                        // What a failed import had written goes with it
+                        if (!bImported)
+                        {
+                            FPlatformFile::DeleteFile(*Asset.DataFile);
+                            continue;
+                        }
+
                         Context.RequestGuid(Asset.Name, Asset.Guid);
                         OutAssets.Add(::Move(Asset));
                     }
                 }
 
+                if (!VolumeFiles[Index].Volume.IsSet())
+                {
+                    continue;
+                }
+
+                Sequence.Grid = VolumeFiles[Index].Grids.Contains(IndexedGrid) ? IndexedGrid : Sequence.Grid;
+
                 FVolumeSequenceFrame& Frame = Sequence.Frames.Emplace();
                 Frame.Frame  = Sample;
                 Frame.Time   = Sample < Field.Times.Size() ? Field.Times[Sample] : 0.0;
-                Frame.Volume = FAssetRef(VolumeGuids[Index], VolumePaths[Index]);
+                Frame.Volume = VolumeFiles[Index].Volume;
             }
 
             if (Sequence.Frames.Size() < 2)
@@ -2190,13 +2303,29 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Context.FinishAsset(Asset);
     }
 
-    // Each animation as a stub, its metadata naming what it moves and when, until assets can hold the animation itself
-    for (const FImportAnimation& Animation : Scene.Animations)
+    // Each animation as a stub, its metadata naming what it moves and when, until assets can hold the animation itself; with Nodes set, of
+    // the nodes that move a selected one, and none that moves no such node
+    const auto GetMovingNodes = [&Settings, &MovingPaths](const TArray<FString>& Paths)
     {
         FJsonValue Nodes = FJsonValue::MakeArray();
-        for (const FString& Node : Animation.AnimatedNodes)
+        for (const FString& Path : Paths)
         {
-            Nodes.Add(FJsonValue(Node));
+            if (Settings.Nodes.IsEmpty() || MovingPaths.Contains(Path))
+            {
+                Nodes.Add(FJsonValue(Path));
+            }
+        }
+
+        return Nodes;
+    };
+
+    for (const FImportAnimation& Animation : Scene.Animations)
+    {
+        FJsonValue Nodes        = GetMovingNodes(Animation.AnimatedNodes);
+        FJsonValue SkinnedNodes = GetMovingNodes(Animation.SkinnedNodes);
+        if (!Settings.Nodes.IsEmpty() && Nodes.Num() == 0 && SkinnedNodes.Num() == 0)
+        {
+            continue;
         }
 
         FImportedAsset& Asset = OutAssets.Emplace();
@@ -2226,7 +2355,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             Asset.Details.AddMember(TEXT("Skeleton"), ::Move(Skeleton));
             Asset.Details.AddMember(TEXT("AnimatedJoints"), MakeArray(Animation.AnimatedJoints));
             Asset.Details.AddMember(TEXT("BlendShapes"), MakeArray(Animation.BlendShapes));
-            Asset.Details.AddMember(TEXT("SkinnedNodes"), MakeArray(Animation.SkinnedNodes));
+            Asset.Details.AddMember(TEXT("SkinnedNodes"), ::Move(SkinnedNodes));
         }
     }
 

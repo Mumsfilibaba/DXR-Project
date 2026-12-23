@@ -1,6 +1,4 @@
 #include "AssetCore/TextureAssetFactory.h"
-#include "Core/Containers/ArrayView.h"
-#include "Core/Containers/StringConversion.h"
 #include "Core/Filesystem/File.h"
 #include "Core/Image/Exif.h"
 #include "Core/Image/ICC.h"
@@ -9,10 +7,8 @@
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/FrameProfiler.h"
-#include "Core/Misc/OutputDeviceManager.h"
 #include "Core/Platform/PlatformFile.h"
 #include "Core/Tasks/ParallelFor.h"
-#include "Core/Templates/CString.h"
 #include "Core/Tasks/Tasks.h"
 #include "Core/Templates/Utility/BitCast.h"
 #include "FormatDDS/DDS.h"
@@ -100,8 +96,9 @@ struct FImageLevel
     TArray64<float> Colors;
 };
 
-struct FSRGBToLinearTable
+class FSRGBToLinearTable
 {
+public:
     FSRGBToLinearTable()
     {
         for (int32 Index = 0; Index < 256; ++Index)
@@ -111,6 +108,12 @@ struct FSRGBToLinearTable
         }
     }
 
+    float Decode(uint8 Value) const
+    {
+        return Values[Value];
+    }
+
+private:
     float Values[256];
 };
 
@@ -123,7 +126,7 @@ static int32 GetRowsPerJob(int32 Width)
 static float SRGBToLinear(uint8 Value)
 {
     static const FSRGBToLinearTable Table;
-    return Table.Values[Value];
+    return Table.Decode(Value);
 }
 
 // The sRGB curve for a value in [0, 1], as the table gives it for bytes
@@ -141,6 +144,27 @@ static float LinearToSRGB(float Value)
 static uint8 ToByte(float Value)
 {
     return static_cast<uint8>(Math::Clamp(Value, 0.0f, 1.0f) * 255.0f + 0.5f);
+}
+
+// Values that aren't finite, as a renderer's stray texels hold, made ones that are, so neither the mips nor an environment's bake spread
+// them: NaN is 0 and an infinity the largest a half float holds. Returns how many there were
+static int64 MakeFinite(TArray64<float>& InOutValues)
+{
+    static constexpr uint32 ExponentMask = 0x7F800000u;
+    static constexpr uint32 MantissaMask = 0x007FFFFFu;
+
+    int64 NumChanged = 0;
+    for (float& Value : InOutValues)
+    {
+        const uint32 Bits = BitCast<uint32>(Value);
+        if ((Bits & ExponentMask) == ExponentMask)
+        {
+            Value = (Bits & MantissaMask) != 0 ? 0.0f : ((Bits >> 31) != 0 ? -MaxHalfValue : MaxHalfValue);
+            ++NumChanged;
+        }
+    }
+
+    return NumChanged;
 }
 
 // The smallest value at which ToByte(LinearToSRGB(Value)) reaches each byte, worked out once from those functions themselves
@@ -332,15 +356,16 @@ static void GetEXRDisplaySize(const FEXRHeader& Header, int32& OutWidth, int32& 
 
 // An EXR layer's colour in one level, in Rec. 709's primaries and divided by its alpha, since OpenEXR premultiplies and textures don't,
 // unless the settings say it's straight. The full-size level is framed by the display window, transparent black where the data window
-// doesn't reach
+// doesn't reach. Adds how many values weren't finite to InOutNonFinite
 static bool DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, bool bUnpremultiply, int32& OutWidth, int32& OutHeight, TArray64<float>& OutColors,
-    FString& OutError)
+    int64& InOutNonFinite, FString& OutError)
 {
     const FEXRImage& Part  = File.Parts[Layer.PartIndex];
     const FEXRLevel& Level = Part.Levels[LevelIndex];
 
     TArray64<float> Colors;
     OpenEXR::GetLayerColors(File, Layer, LevelIndex, Colors);
+    InOutNonFinite += MakeFinite(Colors);
 
     // Level 0 is cut to the display window, unless the data window is the same
     const FEXRBox& DataWindow    = Part.Header.DataWindow;
@@ -401,10 +426,11 @@ static bool DecodeEXRColors(const FEXRFile& File, const FEXRLayer& Layer, int32 
 
 // An EXR level as the factory's float image for HDR use, or quantized to 8 bits like any other source, through the sRGB curve when it's
 // stored as sRGB
-static bool DecodeEXR(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, bool bFloat, bool bSRGB, bool bUnpremultiply, FImageLevel& OutLevel, FString& OutError)
+static bool DecodeEXR(const FEXRFile& File, const FEXRLayer& Layer, int32 LevelIndex, bool bFloat, bool bSRGB, bool bUnpremultiply, FImageLevel& OutLevel, int64& InOutNonFinite,
+    FString& OutError)
 {
     TArray64<float> Colors;
-    if (!DecodeEXRColors(File, Layer, LevelIndex, bUnpremultiply, OutLevel.Width, OutLevel.Height, Colors, OutError))
+    if (!DecodeEXRColors(File, Layer, LevelIndex, bUnpremultiply, OutLevel.Width, OutLevel.Height, Colors, InOutNonFinite, OutError))
     {
         return false;
     }
@@ -454,18 +480,27 @@ static bool FindEXRMips(const FEXRImage& Part, TArray<int32>& OutLevelIndices)
     return true;
 }
 
+// The side of a cube-map EXR's faces, six of them stacked down, as OpenEXR's CubeMap::sizeOfFace gives it; 0 for an image too small for six
+static int32 GetEXRFaceSize(int32 Width, int32 Height)
+{
+    return Math::Min(Width, Height / 6);
+}
+
 // A cube-map EXR, its faces +X, -X, +Y, -Y, +Z, -Z stacked down, as the engine's latitude-longitude panorama, four faces across and two
 // down. Each panorama pixel's direction, as the environment bake reads it (u = atan2(x, z) / 2pi, v = acos(y) / pi), is mirrored on Z into
 // OpenEXR's right-handed space, as models are, and sampled from the face it meets where ImfEnvmap's CubeMap puts it. OpenEXR's own
 // latitude-longitude maps need nothing of this: mirrored the same way they are already laid out as the engine's panoramas
-static void UnwrapEXRCube(const FImageLevel& Strip, FImageLevel& OutPanorama)
+static bool UnwrapEXRCube(const FImageLevel& Strip, FImageLevel& OutPanorama, FString& OutError)
 {
-    const int32 FaceSize = Math::Max(Math::Min(Strip.Width, Strip.Height / 6), 1);
+    const int32 FaceSize = GetEXRFaceSize(Strip.Width, Strip.Height);
     const float Last     = float(FaceSize - 1);
 
     OutPanorama.Width  = FaceSize * 4;
     OutPanorama.Height = FaceSize * 2;
-    OutPanorama.Colors.Resize(int64(OutPanorama.Width) * OutPanorama.Height * 4);
+    if (!ImageMemory::Allocate(OutPanorama.Width, OutPanorama.Height, 4, OutPanorama.Colors, OutError))
+    {
+        return false;
+    }
 
     for (int32 Row = 0; Row < OutPanorama.Height; ++Row)
     {
@@ -531,6 +566,8 @@ static void UnwrapEXRCube(const FImageLevel& Strip, FImageLevel& OutPanorama)
             }
         }
     }
+
+    return true;
 }
 
 // The texture format a DDS's blocks are kept in, or Unknown for a format the asset doesn't hold, which is decoded instead
@@ -583,11 +620,6 @@ static FString DescribeDDSShape(const FDDSFile& File)
     return FString(File.bCube ? TEXT("a cube map") : TEXT("a 2D texture"));
 }
 
-static float LinearizeSRGB(float Value)
-{
-    return Value <= 0.04045f ? Value / 12.92f : Math::Pow((Value + 0.055f) / 1.055f, 2.4f);
-}
-
 // A DDS surface's RGBA floats as a level: floats for HDR, with sRGB colour made linear; bytes otherwise, as stored, signed values moved
 // from [-1, 1] to [0, 1] as unsigned normal maps hold them
 static bool ConvertDDSColors(TArray64<float>&& Colors, int32 Width, int32 Height, bool bFloat, bool bSRGB, bool bSigned, FImageLevel& OutLevel, FString& OutError)
@@ -598,7 +630,7 @@ static bool ConvertDDSColors(TArray64<float>&& Colors, int32 Width, int32 Height
     {
         for (int64 Index = 0; bSRGB && Index < Colors.Size(); ++Index)
         {
-            Colors[Index] = (Index % 4) == 3 ? Colors[Index] : LinearizeSRGB(Colors[Index]);
+            Colors[Index] = (Index % 4) == 3 ? Colors[Index] : SRGBToLinear(Colors[Index]);
         }
 
         OutLevel.Colors = ::Move(Colors);
@@ -763,7 +795,7 @@ static void ConvertTIFFImage(FTIFFImage&& Image, bool bFloat, FImageLevel& OutLe
         for (int64 Index = 0; Index < Image.Pixels.Size(); ++Index)
         {
             const float Value = static_cast<float>(Image.Pixels[Index]) / 255.0f;
-            OutLevel.Colors[Index] = (Index % 4) == 3 ? Value : LinearizeSRGB(Value);
+            OutLevel.Colors[Index] = (Index % 4) == 3 ? Value : SRGBToLinear(Value);
         }
     }
     else if (bFloat)
@@ -867,14 +899,18 @@ static void UnswizzleColors(TArray64<float>& InOutColors, const FChannelSwizzle&
     }
 }
 
-// A DXT5 normal map stored as DXT5nm without a FourCC saying so, X in alpha and Y in green: its red is the same everywhere while its
-// alpha isn't, which no normal map with X in red is
+// A DXT5 normal map stored as DXT5nm without a FourCC saying so, X in alpha and Y in green: its red is the same everywhere while its alpha
+// isn't. A map that only turns along Y, with something else such as gloss in its alpha, looks the same but for its red, green and blue being
+// unit vectors already
 static bool IsDXT5nm(const FImageLevel& Level)
 {
-    static constexpr int32 FlatRange = 8;
+    static constexpr int32 FlatRange       = 8;
+    static constexpr float UnitTolerance   = 0.25f;
+    static constexpr float MinNormalsShare = 0.9f;
 
-    int32 Low[2]  = { 255, 255 };
-    int32 High[2] = { 0, 0 };
+    int32 Low[2]     = { 255, 255 };
+    int32 High[2]    = { 0, 0 };
+    int64 NumNormals = 0;
     for (int64 Texel = 0; Texel + 3 < Level.Pixels.Size(); Texel += 4)
     {
         const int32 Values[2] = { Level.Pixels[Texel], Level.Pixels[Texel + 3] };
@@ -883,9 +919,15 @@ static bool IsDXT5nm(const FImageLevel& Level)
             Low[Index]  = Math::Min(Low[Index], Values[Index]);
             High[Index] = Math::Max(High[Index], Values[Index]);
         }
+
+        const float X = Level.Pixels[Texel] / 127.5f - 1.0f;
+        const float Y = Level.Pixels[Texel + 1] / 127.5f - 1.0f;
+        const float Z = Level.Pixels[Texel + 2] / 127.5f - 1.0f;
+        NumNormals += Z > 0.0f && Math::Abs(X * X + Y * Y + Z * Z - 1.0f) < UnitTolerance ? 1 : 0;
     }
 
-    return !Level.Pixels.IsEmpty() && High[0] - Low[0] <= FlatRange && High[1] - Low[1] > FlatRange;
+    const bool bNormals = double(NumNormals) * 4.0 > double(Level.Pixels.Size()) * MinNormalsShare;
+    return !Level.Pixels.IsEmpty() && High[0] - Low[0] <= FlatRange && High[1] - Low[1] > FlatRange && !bNormals;
 }
 
 // Premultiplied colour divided by its alpha, so the asset holds straight alpha as every other texture does: an sRGB format's in linear
@@ -904,7 +946,7 @@ static void UnpremultiplyColors(TArray64<float>& InOutColors, bool bSRGB, bool b
         for (int32 Channel = 0; Channel < 3; ++Channel)
         {
             float Value = InOutColors[Texel + Channel];
-            Value = (bSRGB ? LinearizeSRGB(Value) : Value) / Alpha;
+            Value = (bSRGB ? SRGBToLinear(Value) : Value) / Alpha;
             Value = bHDR ? Value : Math::Min(Value, 1.0f);
             InOutColors[Texel + Channel] = bSRGB ? LinearToSRGB(Value) : Value;
         }
@@ -937,7 +979,7 @@ static void ApplySourceSettings(FImageLevel& Level, bool bUnpremultiply, bool bS
         for (int32 Channel = 0; Channel < 3 && bUnpremultiply && Alpha > 0.0f; ++Channel)
         {
             const float Value    = Pixel[Channel] / 255.0f;
-            const float Straight = Math::Min((bSRGB ? LinearizeSRGB(Value) : Value) / Alpha, 1.0f);
+            const float Straight = Math::Min((bSRGB ? SRGBToLinear(Value) : Value) / Alpha, 1.0f);
             Pixel[Channel] = static_cast<uint8>(Math::Clamp(static_cast<int32>((bSRGB ? LinearToSRGB(Straight) : Straight) * 255.0f + 0.5f), 0, 255));
         }
 
@@ -946,13 +988,16 @@ static void ApplySourceSettings(FImageLevel& Level, bool bUnpremultiply, bool bS
     }
 }
 
-// A DDS surface's colours as decoded and then put right: a swizzled layout undone, premultiplied alpha divided out
-static bool DecodeDDSColors(const FDDSFile& File, int32 SurfaceIndex, TArray64<float>& OutColors, FString& OutError)
+// A DDS surface's colours as decoded and then put right: values that aren't finite made ones that are and added to InOutNonFinite, a
+// swizzled layout undone, premultiplied alpha divided out
+static bool DecodeDDSColors(const FDDSFile& File, int32 SurfaceIndex, TArray64<float>& OutColors, int64& InOutNonFinite, FString& OutError)
 {
     if (!DDS::DecodeSurface(File, SurfaceIndex, OutColors, OutError))
     {
         return false;
     }
+
+    InOutNonFinite += MakeFinite(OutColors);
 
     UnswizzleColors(OutColors, GetDDSSwizzle(File));
     if (File.AlphaMode == EDDSAlphaMode::Premultiplied)
@@ -963,12 +1008,12 @@ static bool DecodeDDSColors(const FDDSFile& File, int32 SurfaceIndex, TArray64<f
     return true;
 }
 
-static bool DecodeDDSLevel(const FDDSFile& File, int32 Layer, int32 Mip, bool bFloat, FImageLevel& OutLevel, FString& OutError)
+static bool DecodeDDSLevel(const FDDSFile& File, int32 Layer, int32 Mip, bool bFloat, FImageLevel& OutLevel, int64& InOutNonFinite, FString& OutError)
 {
     const int32        SurfaceIndex = DDS::GetSurfaceIndex(File, Layer, Mip);
     const FDDSSurface& Surface      = File.Surfaces[SurfaceIndex];
     TArray64<float>    Colors;
-    return DecodeDDSColors(File, SurfaceIndex, Colors, OutError) &&
+    return DecodeDDSColors(File, SurfaceIndex, Colors, InOutNonFinite, OutError) &&
         ConvertDDSColors(::Move(Colors), Surface.Width, Surface.Height, bFloat, File.bSRGB, DDS::IsSigned(File), OutLevel, OutError);
 }
 
@@ -976,20 +1021,20 @@ static bool DecodeDDSLevel(const FDDSFile& File, int32 Layer, int32 Mip, bool bF
 // panorama, four faces across and two down. Each panorama pixel's direction, as the environment bake reads it (u = atan2(x, z) / 2pi,
 // v = acos(y) / pi), picks its face and place by the cube map face selection Direct3D and OpenGL share, in the engine's own space, which the
 // faces are made for
-static bool UnwrapDDSCube(const FDDSFile& File, int32 Cube, FImageLevel& OutPanorama, FString& OutError)
+static bool UnwrapDDSCube(const FDDSFile& File, int32 Cube, FImageLevel& OutPanorama, int64& InOutNonFinite, FString& OutError)
 {
     const int32 FaceSize = File.Width;
     TArray64<float> Faces[6];
     for (int32 Face = 0; Face < 6; ++Face)
     {
-        if (!DecodeDDSColors(File, DDS::GetSurfaceIndex(File, Cube * 6 + Face, 0), Faces[Face], OutError))
+        if (!DecodeDDSColors(File, DDS::GetSurfaceIndex(File, Cube * 6 + Face, 0), Faces[Face], InOutNonFinite, OutError))
         {
             return false;
         }
 
         for (int64 Index = 0; File.bSRGB && Index < Faces[Face].Size(); ++Index)
         {
-            Faces[Face][Index] = (Index % 4) == 3 ? Faces[Face][Index] : LinearizeSRGB(Faces[Face][Index]);
+            Faces[Face][Index] = (Index % 4) == 3 ? Faces[Face][Index] : SRGBToLinear(Faces[Face][Index]);
         }
     }
 
@@ -1078,8 +1123,9 @@ static void RebuildNormalZ(FImageLevel& InOutLevel)
 }
 
 // A byte as the value the mips average it as: over 255, or in linear light by the sRGB table
-struct FDownsampleTables
+class FDownsampleTables
 {
+public:
     FDownsampleTables()
     {
         for (int32 Index = 0; Index < 256; ++Index)
@@ -1089,6 +1135,12 @@ struct FDownsampleTables
         }
     }
 
+    const float* GetTable(bool bSRGB) const
+    {
+        return bSRGB ? SRGB : Linear;
+    }
+
+private:
     float Linear[256];
     float SRGB[256];
 };
@@ -1220,7 +1272,8 @@ static void DownsampleOddLevel(const FImageLevel& Source, ETextureUsage Usage, b
     }, GetRowsPerJob(OutLevel.Width));
 }
 
-static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, bool bSRGB, FImageLevel& OutLevel)
+// A normal map's mip from the level above, its vectors summed and renormalised
+static void DownsampleNormals(const FImageLevel& Source, FImageLevel& OutLevel)
 {
     TRACE_SCOPE(TEXT("Texture: mip"));
     OutLevel.Width  = Math::Max(Source.Width / 2, 1);
@@ -1243,41 +1296,19 @@ static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, boo
                     const uint8* Texel = &Source.Pixels[(int64(Row) * Source.Width + Column) * 4];
                     for (int32 Channel = 0; Channel < 3; ++Channel)
                     {
-                        if (Usage == ETextureUsage::Normal)
-                        {
-                            Sum[Channel] += static_cast<float>(Texel[Channel]) / 127.5f - 1.0f;
-                        }
-                        else if (bSRGB)
-                        {
-                            Sum[Channel] += SRGBToLinear(Texel[Channel]);
-                        }
-                        else
-                        {
-                            Sum[Channel] += static_cast<float>(Texel[Channel]) / 255.0f;
-                        }
+                        Sum[Channel] += static_cast<float>(Texel[Channel]) / 127.5f - 1.0f;
                     }
 
                     Sum[3] += static_cast<float>(Texel[3]) / 255.0f;
                 }
             }
 
-            uint8* Destination = &OutLevel.Pixels[(int64(Y) * OutLevel.Width + X) * 4];
-            if (Usage == ETextureUsage::Normal)
+            uint8*      Destination = &OutLevel.Pixels[(int64(Y) * OutLevel.Width + X) * 4];
+            const float Length      = Math::Sqrt(Sum[0] * Sum[0] + Sum[1] * Sum[1] + Sum[2] * Sum[2]);
+            const float Scale       = (Length > 0.0f) ? (1.0f / Length) : 0.0f;
+            for (int32 Channel = 0; Channel < 3; ++Channel)
             {
-                const float Length = Math::Sqrt(Sum[0] * Sum[0] + Sum[1] * Sum[1] + Sum[2] * Sum[2]);
-                const float Scale  = (Length > 0.0f) ? (1.0f / Length) : 0.0f;
-                for (int32 Channel = 0; Channel < 3; ++Channel)
-                {
-                    Destination[Channel] = ToByte(Sum[Channel] * Scale * 0.5f + 0.5f);
-                }
-            }
-            else
-            {
-                for (int32 Channel = 0; Channel < 3; ++Channel)
-                {
-                    const float Average = Sum[Channel] * 0.25f;
-                    Destination[Channel] = ToByte(bSRGB ? LinearToSRGB(Average) : Average);
-                }
+                Destination[Channel] = ToByte(Sum[Channel] * Scale * 0.5f + 0.5f);
             }
 
             Destination[3] = ToByte(Sum[3] * 0.25f);
@@ -1285,9 +1316,9 @@ static void DownsamplePixels(const FImageLevel& Source, ETextureUsage Usage, boo
     }, GetRowsPerJob(OutLevel.Width));
 }
 
-// The share of a level's texels whose Channel is neither nearly clear nor nearly solid, which tells a mask from a blend, and optionally the
-// share below a half, which an alpha test leaves out
-static float GetPartialShare(const FImageLevel& Level, int32 Channel, float* OutClearShare = nullptr)
+// The share of a level's texels whose Channel is neither nearly clear nor nearly solid, which tells a mask from a blend, and the share below
+// a half, which an alpha test leaves out
+static float GetPartialShare(const FImageLevel& Level, int32 Channel, float& OutClearShare)
 {
     const int64 Texels  = int64(Level.Width) * Level.Height;
     int64       Partial = 0;
@@ -1299,12 +1330,16 @@ static float GetPartialShare(const FImageLevel& Level, int32 Channel, float* Out
         Clear   += Value < 0.5f ? 1 : 0;
     }
 
-    if (OutClearShare)
-    {
-        *OutClearShare = Texels > 0 ? static_cast<float>(double(Clear) / double(Texels)) : -1.0f;
-    }
-
+    OutClearShare = Texels > 0 ? static_cast<float>(double(Clear) / double(Texels)) : -1.0f;
     return Texels > 0 ? static_cast<float>(double(Partial) / double(Texels)) : -1.0f;
+}
+
+static void MeasureAlpha(const FImageLevel& Level, FTextureAlpha& OutAlpha)
+{
+    for (int32 Channel = 0; Channel < 4; ++Channel)
+    {
+        OutAlpha.Partial[Channel] = GetPartialShare(Level, Channel, OutAlpha.Clear[Channel]);
+    }
 }
 
 // The share of a level's texels whose Channel, scaled by Scale and rounded as a byte, reaches Cutoff, from the channel's histogram
@@ -1490,7 +1525,7 @@ static void FillHiddenColor(FImageLevel& InOutLevel, int32 Cutoff)
     }
 }
 
-// A colour or mask mip from the level above, as DownsamplePixels makes it but with lookups rather than a division and powf per channel
+// A colour or mask mip from the level above, averaged in linear light by lookups rather than a division and powf per channel
 static void DownsampleColorPixels(const FImageLevel& Source, bool bSRGB, FImageLevel& OutLevel)
 {
     TRACE_SCOPE(TEXT("Texture: mip"));
@@ -1501,7 +1536,8 @@ static void DownsampleColorPixels(const FImageLevel& Source, bool bSRGB, FImageL
     OutLevel.Height = Math::Max(Source.Height / 2, 1);
     OutLevel.Pixels.ResizeUninitialized(int64(OutLevel.Width) * OutLevel.Height * 4);
 
-    const float* Colors = bSRGB ? Tables.SRGB : Tables.Linear;
+    const float* Colors = Tables.GetTable(bSRGB);
+    const float* Alphas = Tables.GetTable(false);
     Tasks::ParallelFor(OutLevel.Height, [&](int32 Y)
     {
         const uint8* Rows[2] = { Source.Pixels.Data() + int64(Math::Min(Y * 2, Source.Height - 1)) * Source.Width * 4,
@@ -1521,7 +1557,7 @@ static void DownsampleColorPixels(const FImageLevel& Source, bool bSRGB, FImageL
                     Sum[0] += Colors[Texel[0]];
                     Sum[1] += Colors[Texel[1]];
                     Sum[2] += Colors[Texel[2]];
-                    Sum[3] += Tables.Linear[Texel[3]];
+                    Sum[3] += Alphas[Texel[3]];
                 }
             }
 
@@ -1721,10 +1757,11 @@ static void ResizeLevel(const FImageLevel& Source, int32 Width, int32 Height, ET
     }
 }
 
-// The nearest size that's whole blocks, at least one
-static int32 RoundToBlocks(int32 Size)
+// The nearest size that's whole blocks, at least one, and otherwise at most MaxSize, which Size is
+static int32 RoundToBlocks(int32 Size, int32 MaxSize)
 {
-    return Math::Max((Size + TextureAssets::BlockSize / 2) / TextureAssets::BlockSize, 1) * TextureAssets::BlockSize;
+    const int32 Nearest = (Size + TextureAssets::BlockSize / 2) / TextureAssets::BlockSize;
+    return Math::Max(Math::Min(Nearest, MaxSize / TextureAssets::BlockSize), 1) * TextureAssets::BlockSize;
 }
 
 // A Radiance picture's texels as RGBA floats, or as bytes the way an OpenEXR's are, shrunk to Width on the way when that's narrower
@@ -1821,7 +1858,7 @@ static bool EncodeThumbnail(const FImageLevel& Level, ETextureUsage Usage, TArra
         {
             for (int32 Channel = 0; Channel < 3; ++Channel)
             {
-                const float Value = Level.Colors[Index * 4 + Channel];
+                const float Value = Math::Max(Level.Colors[Index * 4 + Channel], 0.0f);
                 Destination[Channel] = ToByte(LinearToSRGB(Value / (1.0f + Value)));
             }
 
@@ -2051,15 +2088,30 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         // An environment's cube map, or a cube map array's that the ArrayLayer setting picks, is unwrapped into a panorama; whether the rest
         // is one image waits for that setting
         const bool bCube = DDSFile.bCube && Job.bPanorama;
+        if (bCube && DDSFile.Width != DDSFile.Height)
+        {
+            Job.Error = FString::Printf(TEXT("'%s' is a cube map whose faces are %dx%d, which aren't square"), *Job.SourcePath, DDSFile.Width, DDSFile.Height);
+            return false;
+        }
+
         Width    = bCube ? DDSFile.Width * 4 : DDSFile.Width;
         Height   = bCube ? DDSFile.Width * 2 : DDSFile.Height;
         Channels = DDS::GetNumChannels(DDSFile);
     }
     else if (bTIFF)
     {
-        if (!TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, TIFFImage, Job.Error))
+        // The first page, or the one the Page setting picks, which is taken ahead of the other settings as what it holds guides them
+        const FJsonValue* PageSetting = Job.Settings.IsObject() ? Job.Settings.Find(TEXT("Page")) : nullptr;
+        int64             Page        = 0;
+        if (PageSetting && (!PageSetting->TryGetInt64(Page) || Page < 0 || Page > TNumericLimits<int32>::Max()))
         {
-            Job.Error = FString::Printf(TEXT("'%s' isn't a TIFF image that can be read: %s"), *Job.SourcePath, *Job.Error);
+            Page = 0;
+        }
+
+        if (!TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, TIFFImage, Job.Error, static_cast<int32>(Page)))
+        {
+            Job.Error = Page == 0 ? FString::Printf(TEXT("'%s' isn't a TIFF image that can be read: %s"), *Job.SourcePath, *Job.Error)
+                                  : FString::Printf(TEXT("The settings for '%s' aren't valid: %s"), *Job.SourcePath, *Job.Error);
             return false;
         }
 
@@ -2267,24 +2319,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         }
     }
 
-    // A TIFF's page as the Page setting picks it, its size read again when it's another than the first
-    if (bTIFF && Settings.Page != 0)
-    {
-        if (!TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, TIFFImage, Job.Error, Settings.Page))
-        {
-            Job.Error = FString::Printf(TEXT("The settings for '%s' aren't valid: %s"), *Job.SourcePath, *Job.Error);
-            return false;
-        }
-
-        Width    = TIFFImage.Width;
-        Height   = TIFFImage.Height;
-        Channels = TIFFImage.NumChannels;
-        if (!CheckSize())
-        {
-            return false;
-        }
-    }
-    else if (bTIFF && TIFFImage.NumPages > 1)
+    if (bTIFF && Settings.Page == 0 && TIFFImage.NumPages > 1)
     {
         Job.Warnings.Add(FString::Printf(TEXT("'%s' has %d pages, of which the import takes the first, as no Page setting picks another"), *Job.SourcePath, TIFFImage.NumPages));
     }
@@ -2305,6 +2340,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         }
 
         GetEXRDisplaySize(EXR.Parts[EXRLayer.PartIndex].Header, Width, Height);
+        Channels = CountEXRColorChannels(EXRLayer);
         if (!CheckSize())
         {
             return false;
@@ -2326,7 +2362,19 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         const TOptional<EEXREnvMap>& EnvMap = EXR.Parts[EXRLayer.PartIndex].Header.EnvMap;
         if (EnvMap.HasValue() && EnvMap.GetValue() == EEXREnvMap::Cube)
         {
-            const int32 FaceSize = Math::Max(Math::Min(Width, Height / 6), 1);
+            const int32 FaceSize = GetEXRFaceSize(Width, Height);
+            if (FaceSize < 1)
+            {
+                Job.Error = FString::Printf(TEXT("'%s' is a cube map of %dx%d, too small for its six faces"), *Job.SourcePath, Width, Height);
+                return false;
+            }
+
+            if (Width != FaceSize || Height != FaceSize * 6)
+            {
+                Job.Warnings.Add(FString::Printf(TEXT("'%s' is a cube map of %dx%d, which isn't six square faces, so they're read as the first %d pixels across of every %d rows"),
+                                                 *Job.SourcePath, Width, Height, FaceSize, FaceSize));
+            }
+
             Job.SourceWidth  = FaceSize * 4;
             Job.SourceHeight = FaceSize * 2;
         }
@@ -2376,7 +2424,8 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     // What a file says of its colours concerns textures of colour, read through the sRGB curve when an LDR image becomes HDR
     const bool bColorSamples = Settings.Usage == ETextureUsage::Color || Settings.Usage == ETextureUsage::HDR;
     const bool bReadAsSRGB   = Settings.Usage == ETextureUsage::HDR || Settings.bSRGB;
-    bool                bDecoded = true;
+    bool       bDecoded      = true;
+    int64      NumNonFinite  = 0;
     if (bKeepBlocks)
     {
         // Only their sizes until the thumbnail's level is known
@@ -2391,14 +2440,14 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     {
         if (Job.bPanorama && DDSFile.bCube)
         {
-            bDecoded = UnwrapDDSCube(DDSFile, DDSLayer, Levels.Emplace(), Job.Error);
+            bDecoded = UnwrapDDSCube(DDSFile, DDSLayer, Levels.Emplace(), NumNonFinite, Job.Error);
         }
         else
         {
             const int32 NumMips = Settings.bGenerateMips && Settings.bUseSourceMips && bWholeChain ? DDSFile.NumMips : 1;
             for (int32 Mip = 0; bDecoded && Mip < NumMips; ++Mip)
             {
-                bDecoded = DecodeDDSLevel(DDSFile, DDSLayer, Mip, bFloat, Levels.Emplace(), Job.Error);
+                bDecoded = DecodeDDSLevel(DDSFile, DDSLayer, Mip, bFloat, Levels.Emplace(), NumNonFinite, Job.Error);
             }
         }
     }
@@ -2415,6 +2464,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
             AddICCWarning(TIFFImage.ICCProfile, bColorSamples, Job);
         }
 
+        NumNonFinite += MakeFinite(TIFFImage.Colors);
         ConvertTIFFImage(::Move(TIFFImage), bFloat, Levels.Emplace());
     }
     else if (bEXR)
@@ -2427,7 +2477,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
 
         for (int32 LevelIndex : EXRLevels)
         {
-            bDecoded = bDecoded && DecodeEXR(EXR, EXRLayer, LevelIndex, bFloat, Settings.bSRGB, Settings.SourceAlpha != ETextureSourceAlpha::Straight, Levels.Emplace(), Job.Error);
+            bDecoded = bDecoded && DecodeEXR(EXR, EXRLayer, LevelIndex, bFloat, Settings.bSRGB, Settings.SourceAlpha != ETextureSourceAlpha::Straight, Levels.Emplace(), NumNonFinite, Job.Error);
         }
 
         // An environment's cube map becomes the panorama the environment bakes from
@@ -2435,7 +2485,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         if (bDecoded && Job.bPanorama && bFloat && EnvMap.HasValue() && EnvMap.GetValue() == EEXREnvMap::Cube)
         {
             FImageLevel Panorama;
-            UnwrapEXRCube(Levels[0], Panorama);
+            bDecoded = UnwrapEXRCube(Levels[0], Panorama, Job.Error);
             Levels.Clear();
             Levels.Add(::Move(Panorama));
         }
@@ -2510,6 +2560,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
             }
 
             AddICCWarning(PSDImage.ICCProfile, bColorSamples, Job);
+            NumNonFinite += MakeFinite(PSDImage.Colors);
             ConvertDecodedImage(::Move(PSDImage.Pixels), ::Move(PSDImage.Samples), ::Move(PSDImage.Colors), PSDImage.Width, PSDImage.Height, bFloat, Levels.Emplace());
         }
     }
@@ -2540,6 +2591,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
                 Job.Warnings.Add(FString::Printf(TEXT("'%s': %s"), *Job.SourcePath, *Warning));
             }
 
+            NumNonFinite += MakeFinite(PNMImage.Colors);
             ConvertDecodedImage(::Move(PNMImage.Pixels), ::Move(PNMImage.Samples), ::Move(PNMImage.Colors), PNMImage.Width, PNMImage.Height, bFloat, Levels.Emplace());
         }
     }
@@ -2586,6 +2638,16 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         return false;
     }
 
+    for (FImageLevel& Level : Levels)
+    {
+        NumNonFinite += MakeFinite(Level.Colors);
+    }
+
+    if (NumNonFinite > 0)
+    {
+        Job.Warnings.Add(FString::Printf(TEXT("'%s' holds %lld values that aren't finite numbers, read as 0, or as %g for an infinity"), *Job.SourcePath, NumNonFinite, MaxHalfValue));
+    }
+
     // A panorama wider than the environment bakes from is shrunk to that width, keeping its shape; a Radiance one already was
     if (bShrinkPanorama && Levels.Size() == 1 && Levels[0].Width > Job.PanoramaWidth && !Levels[0].Colors.IsEmpty())
     {
@@ -2619,17 +2681,21 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     // How much of the channel an opacity reads is neither nearly clear nor nearly solid, for a model telling a mask from a blend
-    if (Job.AlphaChannel >= 0 && Job.AlphaChannel < 4 && !bKeepBlocks && !Levels.IsEmpty())
+    if (Job.bMeasureAlpha && !bKeepBlocks && !Levels.IsEmpty())
     {
-        Job.PartialAlpha = GetPartialShare(Levels[0], Job.AlphaChannel, &Job.ClearAlpha);
+        MeasureAlpha(Levels[0], Job.Alpha);
     }
 
-    // An alpha-tested texture, when asked only for a clean channel only if it is one, as the material it's built for is then masked
+    // An alpha-tested texture, when asked only for a clean channel or one with enough of it clear only if it is, as the material it's built
+    // for is then masked
     const int32 CutoffByte = Math::Clamp(static_cast<int32>(Math::Ceil(Settings.AlphaCutoff * 255.0f - 1.0e-3f)), 1, 255);
     bool        bAlphaTest = Settings.AlphaCutoff > 0.0f && !bKeepBlocks && !Levels.IsEmpty() && !Levels[0].Pixels.IsEmpty();
-    if (bAlphaTest && Settings.bAlphaCutoffWhenClean)
+    if (bAlphaTest && (Settings.bAlphaCutoffWhenClean || Settings.bAlphaCutoffWhenClear))
     {
-        bAlphaTest = GetPartialShare(Levels[0], Settings.AlphaCutoffChannel) <= FTextureAssetFactory::CleanAlphaShare;
+        float       ClearShare   = 0.0f;
+        const float PartialShare = GetPartialShare(Levels[0], Settings.AlphaCutoffChannel, ClearShare);
+        bAlphaTest = (!Settings.bAlphaCutoffWhenClean || PartialShare <= FTextureAssetFactory::CleanAlphaShare) &&
+            (!Settings.bAlphaCutoffWhenClear || ClearShare > FTextureAssetFactory::MinClearAlphaShare);
     }
 
     // DXT5nm without a FourCC saying so has X moved from alpha into red, as a swizzled FourCC's layout has already been undone
@@ -2684,7 +2750,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
             }
             else if (Settings.Usage == ETextureUsage::Normal)
             {
-                DownsamplePixels(Levels.Last(), Settings.Usage, Settings.bSRGB, Level);
+                DownsampleNormals(Levels.Last(), Level);
             }
             else
             {
@@ -2710,8 +2776,8 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     // it are made again from it. One smaller than a block isn't worth it, and a strip such as a gradient's would only be stretched
     const FImageLevel& Top         = Levels[FirstLevel];
     const bool         bBlockSized = Top.Width >= TextureAssets::BlockSize && Top.Height >= TextureAssets::BlockSize;
-    const int32        BlockWidth  = RoundToBlocks(Top.Width);
-    const int32        BlockHeight = RoundToBlocks(Top.Height);
+    const int32        BlockWidth  = RoundToBlocks(Top.Width, MaxResolution);
+    const int32        BlockHeight = RoundToBlocks(Top.Height, MaxResolution);
     if (!bKeepBlocks && Settings.bCompress && Settings.bResizeToCompress && bCanCompress && bBlockSized && (BlockWidth != Top.Width || BlockHeight != Top.Height))
     {
         FImageLevel Resized;
@@ -2732,18 +2798,21 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
         ++ThumbnailLevel;
     }
 
-    // Blocks kept are measured at the thumbnail's level, the one they're decoded at
+    // Blocks kept are decoded for their thumbnail, and to measure their alpha the largest too, as in a smaller one a mask's edges are as soft
+    // as a blend's
     if (bKeepBlocks)
     {
-        if (!DecodeDDSLevel(DDSFile, 0, ThumbnailLevel, bFloat, Levels[ThumbnailLevel], Job.Error))
+        FImageLevel Largest;
+        if (!DecodeDDSLevel(DDSFile, 0, ThumbnailLevel, bFloat, Levels[ThumbnailLevel], NumNonFinite, Job.Error) ||
+            (Job.bMeasureAlpha && !DecodeDDSLevel(DDSFile, 0, 0, bFloat, Largest, NumNonFinite, Job.Error)))
         {
             Job.Error = FString::Printf(TEXT("'%s' couldn't be decoded: %s"), *Job.SourcePath, *Job.Error);
             return false;
         }
 
-        if (Job.AlphaChannel >= 0 && Job.AlphaChannel < 4)
+        if (Job.bMeasureAlpha)
         {
-            Job.PartialAlpha = GetPartialShare(Levels[ThumbnailLevel], Job.AlphaChannel, &Job.ClearAlpha);
+            MeasureAlpha(Largest, Job.Alpha);
         }
     }
 
@@ -3066,7 +3135,8 @@ bool FTextureAssetFactory::ReadSettings(const FJsonValue& Value, ETextureUsage D
         Settings.AlphaCutoffChannel = static_cast<int32>(Number);
     }
 
-    if (!ReadBool(Value, TEXT("AlphaCutoffWhenClean"), Settings.bAlphaCutoffWhenClean, OutError))
+    if (!ReadBool(Value, TEXT("AlphaCutoffWhenClean"), Settings.bAlphaCutoffWhenClean, OutError) ||
+        !ReadBool(Value, TEXT("AlphaCutoffWhenClear"), Settings.bAlphaCutoffWhenClear, OutError))
     {
         return false;
     }
@@ -3146,6 +3216,10 @@ FJsonValue FTextureAssetFactory::WriteSettings(const FTextureImportSettings& Set
         Value.AddMember(TEXT("AlphaCutoff"), FJsonValue(Settings.AlphaCutoff));
         Value.AddMember(TEXT("AlphaCutoffChannel"), FJsonValue(Settings.AlphaCutoffChannel));
         Value.AddMember(TEXT("AlphaCutoffWhenClean"), FJsonValue(Settings.bAlphaCutoffWhenClean));
+        if (Settings.bAlphaCutoffWhenClear)
+        {
+            Value.AddMember(TEXT("AlphaCutoffWhenClear"), FJsonValue(true));
+        }
     }
 
     return Value;
@@ -3211,7 +3285,19 @@ void FTextureAssetFactory::ReportBuild(FAssetImportContext& Context, const FText
     InOutAsset.Details.AddMember(TEXT("Uncompressed"), FJsonValue(Job.Uncompressed));
 }
 
-FJsonValue FTextureAssetFactory::MakeBuildKey(const FJsonValue& Settings, int32 AlphaChannel)
+bool FTextureAssetFactory::HasSourceMips(const FString& SourcePath, const TArray64<uint8>& SourceBytes)
+{
+    if (!SourceBytes.IsEmpty())
+    {
+        return DDS::IsDDS(SourceBytes.Data(), static_cast<uint64>(SourceBytes.Size()));
+    }
+
+    uint8                   Magic[4] = {};
+    TFileRef<IPlatformFile> Handle   = FPlatformFile::OpenForRead(SourcePath);
+    return Handle && Handle->Size() > static_cast<int64>(sizeof(Magic)) && File::ReadBytes(Handle.Get(), Magic, sizeof(Magic)) && DDS::IsDDS(Magic, sizeof(Magic));
+}
+
+FJsonValue FTextureAssetFactory::MakeBuildKey(const FJsonValue& Settings, bool bMeasureAlpha)
 {
     // Read and written again, every setting is there in one order, whether given or left to its default
     FTextureImportSettings Read;
@@ -3222,26 +3308,51 @@ FJsonValue FTextureAssetFactory::MakeBuildKey(const FJsonValue& Settings, int32 
     }
 
     FJsonValue Key = WriteSettings(Read);
-    Key.AddMember(TEXT("AlphaChannel"), FJsonValue(AlphaChannel));
+    Key.AddMember(TEXT("MeasureAlpha"), FJsonValue(bMeasureAlpha));
     return Key;
 }
 
 FJsonValue FTextureAssetFactory::MakeBuiltFrom(const FTextureBuildJob& Job, const FJsonValue& Key)
 {
-    if (!Key.IsObject() || !Job.SourceBytes.IsEmpty())
+    if (!Key.IsObject())
     {
         return FJsonValue();
     }
 
     FJsonValue Measured = FJsonValue::MakeObject();
-    Measured.AddMember(TEXT("PartialAlpha"), FJsonValue(double(Job.PartialAlpha)));
-    Measured.AddMember(TEXT("ClearAlpha"), FJsonValue(double(Job.ClearAlpha)));
+    if (Job.bMeasureAlpha)
+    {
+        FJsonValue Partial = FJsonValue::MakeArray();
+        FJsonValue Clear   = FJsonValue::MakeArray();
+        for (int32 Channel = 0; Channel < 4; ++Channel)
+        {
+            Partial.Add(FJsonValue(double(Job.Alpha.Partial[Channel])));
+            Clear.Add(FJsonValue(double(Job.Alpha.Clear[Channel])));
+        }
+
+        Measured.AddMember(TEXT("PartialAlpha"), ::Move(Partial));
+        Measured.AddMember(TEXT("ClearAlpha"), ::Move(Clear));
+    }
 
     FJsonValue BuiltFrom = FJsonValue::MakeObject();
     BuiltFrom.AddMember(TEXT("File"), FJsonValue(Job.SourcePath));
     BuiltFrom.AddMember(TEXT("Settings"), FJsonValue(Key));
     BuiltFrom.AddMember(TEXT("Measured"), ::Move(Measured));
     return BuiltFrom;
+}
+
+FTextureAlpha FTextureAssetFactory::ReadMeasured(const FJsonValue& Measured)
+{
+    FTextureAlpha     Alpha;
+    const FJsonValue* Partial = Measured.IsObject() ? Measured.Find(TEXT("PartialAlpha")) : nullptr;
+    const FJsonValue* Clear   = Measured.IsObject() ? Measured.Find(TEXT("ClearAlpha")) : nullptr;
+    for (int32 Channel = 0; Channel < 4 && Partial && Clear && Partial->IsArray() && Clear->IsArray() && Partial->Num() == 4 && Clear->Num() == 4; ++Channel)
+    {
+        Alpha.Partial[Channel] = static_cast<float>((*Partial)[Channel].GetDoubleOr(-1.0));
+        Alpha.Clear[Channel]   = static_cast<float>((*Clear)[Channel].GetDoubleOr(-1.0));
+    }
+
+    return Alpha;
 }
 
 bool FTextureAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAsset>& OutAssets, FJsonValue& OutSettings, FString& OutError)
@@ -3269,7 +3380,7 @@ bool FTextureAssetFactory::Import(FAssetImportContext& Context, TArray<FImported
     Asset.Guid      = Context.GetGuid(Asset.Name, Asset.Type);
     Asset.Data      = ::Move(Jobs[0].Data);
     Asset.Thumbnail = ::Move(Jobs[0].Thumbnail);
-    Asset.BuiltFrom = MakeBuiltFrom(Jobs[0], MakeBuildKey(Jobs[0].UsedSettings, Jobs[0].AlphaChannel));
+    Asset.BuiltFrom = MakeBuiltFrom(Jobs[0], MakeBuildKey(Jobs[0].UsedSettings, Jobs[0].bMeasureAlpha));
     ReportBuild(Context, Jobs[0], Asset);
 
     OutSettings = ::Move(Jobs[0].UsedSettings);

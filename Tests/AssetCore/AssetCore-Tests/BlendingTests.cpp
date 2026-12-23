@@ -298,18 +298,72 @@ bool Blending_Test()
             TEST_EXPECT((Bark.Info.MaterialFlags & Alpha) == EMaterialFlags::None);
         }
 
+        // Imported again beside it, it uses the textures already built and what they measured of each channel, and blends alike
+        const FAssetImportResult Again = Importer.ImportFile(Source + TEXT("/foliage.fbx"), TEXT("/Project/Again"));
+        TEST_EXPECT(Again.Error == EAssetImportError::None && !Again.WrittenAssets.ContainsWithPredicate([](const FString& Path) { return Path.Contains(TEXT("/Textures/")); }));
+        for (const CHAR_T* Name : { TEXT("Leaf"), TEXT("Bark"), TEXT("Haze"), TEXT("Veil") })
+        {
+            FMaterialAssetData First;
+            FMaterialAssetData Second;
+            TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/Allowed/Materials/") + Name + TEXT(".dxrmaterial"), First, Error));
+            TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/Again/Materials/") + Name + TEXT(".dxrmaterial"), Second, Error) && First.Info.MaterialFlags == Second.Info.MaterialFlags);
+        }
+
         // One clear texel in a 32 x 32 picture is under 0.5%, too few to count
         TArray<uint8> BarelyClear;
         for (int32 Index = 0; Index < 32 * 32; ++Index)
         {
-            BarelyClear.Append({ 90, 70, 50, static_cast<uint8>(Index == 0 ? 0 : 255) });
+            BarelyClear.Append({ static_cast<uint8>(Index == 0 ? 200 : 90), 70, 50, static_cast<uint8>(Index == 0 ? 0 : 255) });
         }
 
         FMaterialAssetData Sparse;
-        TEST_EXPECT(PNG::WriteFile(Source + TEXT("/cutout.png"), FImageView(BarelyClear.Data(), 32, 32), Error));
+        TEST_EXPECT(PNG::WriteFile(Source + TEXT("/cutout.png"), FImageView(BarelyClear.Data(), 32, 32), Error) && PNG::WriteFile(Source + TEXT("/opaque.png"), FImageView(BarelyClear.Data(), 32, 32), Error));
         TEST_EXPECT(Importer.ImportFile(Source + TEXT("/foliage.fbx"), TEXT("/Project/Barely")).Error == EAssetImportError::None);
         TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/Barely/Materials/Leaf.dxrmaterial"), Sparse, Error));
         TEST_EXPECT((Sparse.Info.MaterialFlags & (EMaterialFlags::EnableAlpha | EMaterialFlags::Translucent | EMaterialFlags::DoubleSided)) == EMaterialFlags::None);
+
+        // Shown opaque, each keeps the colour its clear texel has rather than its neighbours': the one another material reads its transparency
+        // from too, and the one no material does
+        for (const CHAR_T* Name : { TEXT("cutout"), TEXT("opaque") })
+        {
+            FAssetFileReader  Reader;
+            TArray64<uint8>   Payload;
+            FTextureAssetData Picture;
+            TEST_EXPECT(Reader.Open(Content + TEXT("/Barely/Textures/") + Name + TEXT(".dxrasset"), Error) && Reader.ReadChunk(AssetChunk::Data, Payload, Error) && TextureAssets::Read(Payload, Picture, Error));
+            TEST_EXPECT(!Picture.Mips.IsEmpty() && Picture.Mips[0].Data.Size() == BarelyClear.Size() && Memory::Memcmp(Picture.Mips[0].Data.Data(), BarelyClear.Data(), BarelyClear.Size()) == 0);
+        }
+
+        // Two materials reading their opacity from two channels of one picture, each by its own: red is a clean cut-out, green a ramp
+        TArray<uint8> Packed;
+        for (int32 Index = 0; Index < 32 * 32; ++Index)
+        {
+            Packed.Append({ static_cast<uint8>(Index % 32 < 16 ? 255 : 0), static_cast<uint8>((Index % 32) * 8), 0, 255 });
+        }
+
+        for (const bool bCleanFirst : { true, false })
+        {
+            const auto Write = [&Source](const CHAR_T* Name, const FString& Text)
+            {
+                TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Source + Name);
+                return Handle && File::WriteTextFile(Handle.Get(), Text);
+            };
+
+            const FString Folder = bCleanFirst ? TEXT("CleanFirst") : TEXT("SoftFirst");
+            TEST_EXPECT(PNG::WriteFile(Source + TEXT("/packed.png"), FImageView(Packed.Data(), 32, 32), Error));
+            TEST_EXPECT(Write(TEXT("/packed.mtl"), FString::Printf(TEXT("newmtl One\nmap_d -imfchan %c packed.png\nnewmtl Two\nmap_d -imfchan %c packed.png\n"), bCleanFirst ? 'r' : 'g', bCleanFirst ? 'g' : 'r')));
+            TEST_EXPECT(Write(TEXT("/packed.obj"), TEXT("mtllib packed.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nusemtl One\nf 1/1 2/2 3/3\nusemtl Two\nf 3/3 2/2 1/1\n")));
+
+            FMaterialAssetData One;
+            FMaterialAssetData Two;
+            TEST_EXPECT(Importer.ImportFile(Source + TEXT("/packed.obj"), FString(TEXT("/Project/")) + Folder).Error == EAssetImportError::None);
+            TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/") + Folder + TEXT("/Materials/One.dxrmaterial"), One, Error) &&
+                MaterialAssets::LoadFromFile(Content + TEXT("/") + Folder + TEXT("/Materials/Two.dxrmaterial"), Two, Error));
+            const FMaterialAssetData& Clean = bCleanFirst ? One : Two;
+            const FMaterialAssetData& Ramp  = bCleanFirst ? Two : One;
+            TEST_EXPECT(IsEnumFlagSet(Clean.Info.MaterialFlags, EMaterialFlags::EnableAlpha) && !IsEnumFlagSet(Clean.Info.MaterialFlags, EMaterialFlags::Translucent));
+            TEST_EXPECT(IsEnumFlagSet(Ramp.Info.MaterialFlags, EMaterialFlags::Translucent) && !IsEnumFlagSet(Ramp.Info.MaterialFlags, EMaterialFlags::EnableAlpha));
+        }
+
         File::DeleteDirectoryTree(Scratch);
     }
 

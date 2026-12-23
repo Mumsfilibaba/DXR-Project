@@ -70,6 +70,35 @@ static TArray<uint8> MakeHeaderOnlyHdr()
     return Bytes;
 }
 
+// A DXT1 DDS of 8x8 with its whole mip chain, seven blocks of eight bytes counting up, which no build makes of anything else
+static TArray<uint8> MakeBlockDDS(TArray<uint8>& OutBlocks)
+{
+    TArray<uint8> Bytes;
+    Bytes.Reset(128, 0);
+    const auto Write = [&Bytes](int32 Offset, uint32 Value)
+    {
+        Memory::Memcpy(&Bytes[Offset], &Value, 4);
+    };
+
+    Write(0, 0x20534444);
+    Write(4, 124);
+    Write(8, 0x1 | 0x2 | 0x4 | 0x1000 | 0x20000);
+    Write(12, 8);
+    Write(16, 8);
+    Write(28, 4);
+    Write(76, 32);
+    Write(80, 0x4);
+    Write(84, 0x31545844);
+    Write(108, 0x1000 | 0x400008);
+    for (int32 Byte = 0; Byte < 7 * 8; ++Byte)
+    {
+        OutBlocks.Add(static_cast<uint8>(Byte + 1));
+    }
+
+    Bytes.Append(OutBlocks);
+    return Bytes;
+}
+
 static bool ReadPayload(const FString& DiskPath, TArray64<uint8>& OutData, FGuid& OutGuid)
 {
     FAssetFileReader Reader;
@@ -141,6 +170,7 @@ bool ModelAsset_Test()
         TEST_EXPECT(FModelAssetFactory::MakeFileName(TEXT("street_light:lamp_1")).Equals(TEXT("street_light_lamp_1")));
         TEST_EXPECT(FModelAssetFactory::MakeFileName(TEXT("Door <left>. ")).Equals(TEXT("Door _left_")));
         TEST_EXPECT(FModelAssetFactory::MakeFileName(TEXT("")).Equals(TEXT("Unnamed")));
+        TEST_EXPECT(FModelAssetFactory::MakeFileName(TEXT("T\xC3\xBCr\t<1>")).Equals(TEXT("T\xC3\xBCr__1_")));
 
         TArray<FString> Companions;
         ModelFactory->GetCompanionFiles(Sources + TEXT("/Crate.obj"), Companions);
@@ -445,6 +475,119 @@ bool ModelAsset_Test()
         FString            Error;
         TEST_EXPECT(Importer.Reimport(Folder + TEXT("/Meshes/Lid.dxrasset")).Error == EAssetImportError::None);
         TEST_EXPECT(Importer.CheckSource(Folder + TEXT("/Meshes/Lid.dxrasset"), Status, Error) && Status.State == EAssetSourceState::Unchanged);
+    }
+
+    TEST_SECTION(TEXT("A model's DDS texture keeps its blocks and mips as it does imported on its own, and is the texture imported on its own where there is one"));
+    {
+        TArray<uint8> Blocks;
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Textures/bark.dds"), MakeBlockDDS(Blocks)));
+        TEST_EXPECT(WriteText(Sources + TEXT("/Stump.mtl"), TEXT("newmtl Bark\nmap_Kd Textures/bark.dds\n")));
+        TEST_EXPECT(WriteText(Sources + TEXT("/Stump.obj"), TEXT("mtllib Stump.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\no Stump\nusemtl Bark\nf 1/1 2/2 3/3\n")));
+
+        FTextureAssetData Bark;
+        FGuid             BarkGuid;
+        TEST_EXPECT(Importer.ImportFile(Sources + TEXT("/Stump.obj"), TEXT("/Project/Stump")).Error == EAssetImportError::None);
+        TEST_EXPECT(ReadTexture(Content + TEXT("/Stump/Textures/bark.dxrasset"), Bark, BarkGuid) && Bark.Format == ETextureFormat::BC1_UNorm && Bark.Mips.Size() == 4);
+        int32 Offset = 0;
+        for (const FTextureMip& Mip : Bark.Mips)
+        {
+            TEST_EXPECT(Offset + Mip.Data.Size() <= Blocks.Size() && Memory::Memcmp(Mip.Data.Data(), Blocks.Data() + Offset, Mip.Data.Size()) == 0);
+            Offset += static_cast<int32>(Mip.Data.Size());
+        }
+
+        // One inside a glTF's buffer, after a triangle's positions and texture coordinates, keeps them the same
+        const float   Triangle[15] = { 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f };
+        TArray<uint8> Unused;
+        TArray<uint8> Buffer;
+        Buffer.Append(reinterpret_cast<const uint8*>(Triangle), static_cast<int32>(sizeof(Triangle)));
+        Buffer.Append(MakeBlockDDS(Unused));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Twig.bin"), Buffer));
+        TEST_EXPECT(WriteText(Sources + TEXT("/Twig.gltf"),
+            TEXT("{ \"asset\": { \"version\": \"2.0\" }, \"scene\": 0, \"scenes\": [ { \"nodes\": [ 0 ] } ], \"nodes\": [ { \"mesh\": 0, \"name\": \"Twig\" } ],\n")
+            TEXT("\"meshes\": [ { \"name\": \"Twig\", \"primitives\": [ { \"attributes\": { \"POSITION\": 0, \"TEXCOORD_0\": 1 }, \"material\": 0 } ] } ],\n")
+            TEXT("\"materials\": [ { \"name\": \"Bark\", \"pbrMetallicRoughness\": { \"baseColorTexture\": { \"index\": 0 } } } ], \"textures\": [ { \"source\": 0 } ],\n")
+            TEXT("\"images\": [ { \"name\": \"rind\", \"bufferView\": 2, \"mimeType\": \"image/vnd-ms.dds\" } ],\n")
+            TEXT("\"accessors\": [ { \"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\", \"min\": [ 0, 0, 0 ], \"max\": [ 1, 1, 0 ] },\n")
+            TEXT("{ \"bufferView\": 1, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC2\" } ],\n")
+            TEXT("\"bufferViews\": [ { \"buffer\": 0, \"byteLength\": 36 }, { \"buffer\": 0, \"byteOffset\": 36, \"byteLength\": 24 }, { \"buffer\": 0, \"byteOffset\": 60, \"byteLength\": 184 } ],\n")
+            TEXT("\"buffers\": [ { \"uri\": \"Twig.bin\", \"byteLength\": 244 } ] }\n")));
+        TEST_EXPECT(Buffer.Size() == 244 && Importer.ImportFile(Sources + TEXT("/Twig.gltf"), TEXT("/Project/Twig")).Error == EAssetImportError::None);
+        FTextureAssetData Rind;
+        TEST_EXPECT(ReadTexture(Content + TEXT("/Twig/Textures/rind.dxrasset"), Rind, BarkGuid) && Rind.Format == ETextureFormat::BC1_UNorm && Rind.Mips.Size() == 4);
+        TEST_EXPECT(Rind.Mips.Size() == 4 && Rind.Mips[3].Data.Size() == 8 && Memory::Memcmp(Rind.Mips[3].Data.Data(), Blocks.Data() + 48, 8) == 0);
+
+        // Imported on its own first, a model takes that one
+        TEST_EXPECT(FPlatformFile::CopyFile(*(Sources + TEXT("/Textures/bark.dds")), *(Sources + TEXT("/Textures/lone.dds")), true));
+        TEST_EXPECT(WriteText(Sources + TEXT("/Log.mtl"), TEXT("newmtl Bark\nmap_Kd Textures/lone.dds\n")));
+        TEST_EXPECT(WriteText(Sources + TEXT("/Log.obj"), TEXT("mtllib Log.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\no Log\nusemtl Bark\nf 1/1 2/2 3/3\n")));
+        TEST_EXPECT(Importer.ImportFile(Sources + TEXT("/Textures/lone.dds"), TEXT("/Project/Lone")).Error == EAssetImportError::None);
+        const FAssetImportResult Result = Importer.ImportFile(Sources + TEXT("/Log.obj"), TEXT("/Project/Log"));
+        FMaterialAssetData       Material;
+        FString                  Error;
+        TEST_EXPECT(Result.Error == EAssetImportError::None && !Result.WrittenAssets.Contains(FString(TEXT("/Project/Log/Textures/lone.dxrasset"))));
+        TEST_EXPECT(MaterialAssets::LoadFromFile(Content + TEXT("/Log/Materials/Bark.dxrmaterial"), Material, Error) && Material.Textures[EMaterialTextureSlot::BaseColor].GetPath().Equals(TEXT("/Project/Lone/lone.dxrasset")));
+    }
+
+    TEST_SECTION(TEXT("Meshes of one name are numbered on from the last, past a name another has, and a scale a float or its inverse can't hold is refused"));
+    {
+        // Three triangles' meshes named alike but for case, around one named like the second's number would be
+        const FString Names[] = { TEXT("Rock"), TEXT("Rock_2"), TEXT("rock"), TEXT("Rock"), TEXT("Rock_2"), TEXT("Rock") };
+        FString       Nodes;
+        FString       NodeList;
+        FString       Meshes;
+        for (int32 Index = 0; Index < 6; ++Index)
+        {
+            const CHAR_T* Comma = Index == 0 ? TEXT("") : TEXT(",");
+            NodeList += FString::Printf(TEXT("%s%d"), Comma, Index);
+            Nodes    += FString::Printf(TEXT("%s{\"mesh\":%d,\"name\":\"%s\"}"), Comma, Index, *Names[Index]);
+            Meshes   += FString::Printf(TEXT("%s{\"name\":\"%s\",\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}"), Comma, *Names[Index]);
+        }
+
+        TEST_EXPECT(WriteText(Sources + TEXT("/Rocks.gltf"), FString(TEXT("{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[")) + NodeList + TEXT("]}],\"nodes\":[") + Nodes + TEXT("],\"meshes\":[") + Meshes +
+            TEXT("],\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA\",\"byteLength\":36}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],")
+            TEXT("\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]}]}")));
+        const FAssetImportResult Result = Importer.ImportFile(Sources + TEXT("/Rocks.gltf"), TEXT("/Project/Rocks"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None && Result.WrittenAssets.Size() == 6);
+        for (const CHAR_T* Name : { TEXT("Rock"), TEXT("Rock_2"), TEXT("rock_3"), TEXT("Rock_4"), TEXT("Rock_2_2"), TEXT("Rock_5") })
+        {
+            TEST_EXPECT(Result.WrittenAssets.Contains(FString(TEXT("/Project/Rocks/Meshes/")) + Name + TEXT(".dxrasset")));
+        }
+
+        FAssetImportOptions Options;
+        for (const double Scale : { 0.0, -1.0, 1.0e39, 1.0e-50 })
+        {
+            Options.Settings = MakeSettings(TEXT("Scale"), FJsonValue(Scale));
+            const FAssetImportResult Refused = Importer.ImportFile(Sources + TEXT("/Crate.obj"), TEXT("/Project/Scaled"), Options);
+            TEST_EXPECT(Refused.Error == EAssetImportError::ImportFailed && Refused.Message.Contains(TEXT("Scale isn't")));
+        }
+
+        Options.Settings = MakeSettings(TEXT("Scale"), FJsonValue(0.001));
+        TEST_EXPECT(Importer.ImportFile(Sources + TEXT("/Crate.obj"), TEXT("/Project/Scaled"), Options).Error == EAssetImportError::None);
+    }
+
+    TEST_SECTION(TEXT("A model reimported from where it was moved to writes the textures its import made again rather than taking them for another's"));
+    {
+        const FString First = ProjectDir + TEXT("/Moving/First");
+        const FString Next  = ProjectDir + TEXT("/Moving/Next");
+        TEST_EXPECT(WritePng(ProjectDir + TEXT("/Moving/Shared/tile.png"), 33));
+        TEST_EXPECT(WriteText(First + TEXT("/Floor.mtl"), TEXT("newmtl Tile\nmap_Kd ../Shared/tile.png\n")));
+        TEST_EXPECT(WriteText(First + TEXT("/Floor.obj"), TEXT("mtllib Floor.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\no Floor\nusemtl Tile\nf 1/1 2/2 3/3\n")));
+        TEST_EXPECT(Importer.ImportFile(First + TEXT("/Floor.obj"), TEXT("/Project/Floor")).Error == EAssetImportError::None);
+        TEST_EXPECT(File::CreateDirectoryTree(Next));
+        for (const CHAR_T* Name : { TEXT("/Floor.obj"), TEXT("/Floor.mtl") })
+        {
+            TEST_EXPECT(FPlatformFile::MoveFile(*(First + Name), *(Next + Name)));
+        }
+
+        const FString            Tile   = TEXT("/Project/Floor/Textures/tile.dxrasset");
+        const FAssetImportResult Result = Importer.Reimport(TEXT("/Project/Floor/Meshes/Floor.dxrasset"), Next + TEXT("/Floor.obj"));
+        TEST_EXPECT(Result.Error == EAssetImportError::None && Result.WrittenAssets.Contains(Tile));
+
+        FAssetMetadata Metadata;
+        FString        Error;
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Floor/Textures/tile.dxrasset"), Metadata, Error) && Metadata.SourceFile.EndsWith(TEXT("Moving/Next/Floor.obj")));
+        FAssetSourceStatus Status;
+        TEST_EXPECT(Importer.CheckSource(Tile, Status, Error) && Status.State == EAssetSourceState::Unchanged);
     }
 
     TEST_SECTION(TEXT("Only the selected nodes are imported, with the materials they use, the textures those read being the crate's, built as they'd be built here"));

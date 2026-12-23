@@ -598,12 +598,12 @@ static TArray<uint8> MakeLegacyBC3DDS(const char* FourCC, const TArray<FBC3Block
 
 static uint8 Expand5(uint8 Value)
 {
-    return static_cast<uint8>((Value << 3) | (Value >> 2));
+    return static_cast<uint8>((Value * 255 + 15) / 31);
 }
 
 static uint8 Expand6(uint8 Value)
 {
-    return static_cast<uint8>((Value << 2) | (Value >> 4));
+    return static_cast<uint8>((Value * 255 + 31) / 63);
 }
 
 // The blue a normal map's rebuilt z gives for its x and y bytes
@@ -721,6 +721,82 @@ static TArray<uint8> MakeGreyPages(const TArray<TArray<uint8>>& Rows)
     }
 
     return Bytes;
+}
+
+// An uncompressed OpenEXR of one scanline part with FLOAT channels, A, B, G and R unless Names gives others in the order files keep them,
+// written to disk a line at a time, as it can be past 2 GB; GetValue takes a channel counted from the last, so R is 0
+template<typename GetValueType>
+static bool WriteFloatEXR(const FString& Filename, int32 Width, int32 Height, const GetValueType& GetValue, const TArray<const char*>& Names = { "A", "B", "G", "R" })
+{
+    const int32   NumChannels = Names.Size();
+    TArray<uint8> Header = { 0x76, 0x2F, 0x31, 0x01, 2, 0, 0, 0 };
+    const auto AppendAttribute = [&Header](const char* Name, const char* Type, const TArray<uint8>& Value)
+    {
+        Header.Append(reinterpret_cast<const uint8*>(Name), static_cast<int32>(strlen(Name)) + 1);
+        Header.Append(reinterpret_cast<const uint8*>(Type), static_cast<int32>(strlen(Type)) + 1);
+        AppendUInt32(Header, static_cast<uint32>(Value.Size()));
+        Header.Append(Value);
+    };
+
+    TArray<uint8> Channels;
+    for (const char* Name : Names)
+    {
+        Channels.Append(reinterpret_cast<const uint8*>(Name), static_cast<int32>(strlen(Name)) + 1);
+        Channels.Append({ 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 });
+    }
+
+    Channels.Add(0);
+    TArray<uint8> Window;
+    for (uint32 Value : { 0u, 0u, static_cast<uint32>(Width - 1), static_cast<uint32>(Height - 1) })
+    {
+        AppendUInt32(Window, Value);
+    }
+
+    const float   One    = 1.0f;
+    const float   Zero[] = { 0.0f, 0.0f };
+    TArray<uint8> AspectBytes(reinterpret_cast<const uint8*>(&One), 4);
+    AppendAttribute("channels", "chlist", Channels);
+    AppendAttribute("compression", "compression", { 0 });
+    AppendAttribute("dataWindow", "box2i", Window);
+    AppendAttribute("displayWindow", "box2i", Window);
+    AppendAttribute("lineOrder", "lineOrder", { 0 });
+    AppendAttribute("pixelAspectRatio", "float", AspectBytes);
+    AppendAttribute("screenWindowCenter", "v2f", TArray<uint8>(reinterpret_cast<const uint8*>(Zero), 8));
+    AppendAttribute("screenWindowWidth", "float", AspectBytes);
+    Header.Add(0);
+
+    // Each line is its y, its size and its channels' floats in turn, after the table of where each starts
+    const int64     LineSize = int64(Width) * NumChannels * 4;
+    TArray<uint64>  Offsets;
+    for (int32 Y = 0; Y < Height; ++Y)
+    {
+        Offsets.Add(static_cast<uint64>(Header.Size()) + uint64(Height) * 8 + uint64(Y) * uint64(8 + LineSize));
+    }
+
+    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Filename);
+    bool bWritten = Handle && Handle->Write(Header.Data(), static_cast<uint32>(Header.Size())) == Header.Size() &&
+                    Handle->Write(reinterpret_cast<const uint8*>(Offsets.Data()), static_cast<uint32>(Offsets.Size() * 8)) == Offsets.Size() * 8;
+
+    TArray<uint8> Line;
+    Line.ResizeUninitialized(static_cast<int32>(8 + LineSize));
+    for (int32 Y = 0; bWritten && Y < Height; ++Y)
+    {
+        const uint32 Size = static_cast<uint32>(LineSize);
+        Memory::Memcpy(&Line[0], &Y, 4);
+        Memory::Memcpy(&Line[4], &Size, 4);
+        for (int32 Channel = 0; Channel < NumChannels; ++Channel)
+        {
+            for (int32 X = 0; X < Width; ++X)
+            {
+                const float Value = static_cast<float>(GetValue(X, Y, NumChannels - 1 - Channel));
+                Memory::Memcpy(&Line[8 + (Channel * Width + X) * 4], &Value, 4);
+            }
+        }
+
+        bWritten = Handle->Write(Line.Data(), static_cast<uint32>(Line.Size())) == Line.Size();
+    }
+
+    return bWritten;
 }
 
 // A copy of an OpenEXR with other values in every attribute of a name and type, from the first or a later one on
@@ -951,6 +1027,52 @@ static bool MatchesResizedPixels(const FTextureMip& Mip, const TArray<uint8>& So
     return true;
 }
 
+// A little-endian TIFF of a page of 8-bit greys and one of floats, each one row high
+static TArray<uint8> MakeGreyAndFloatPages(const TArray<uint8>& Greys, const TArray<float>& Floats)
+{
+    TArray<uint8> Bytes = { 'I', 'I', 42, 0 };
+    AppendUInt32(Bytes, 8);
+    for (int32 Page = 0; Page < 2; ++Page)
+    {
+        const uint32 Start  = static_cast<uint32>(Bytes.Size());
+        const uint32 Sample = Start + 2 + 8 * 12 + 4;
+        const uint32 Width  = static_cast<uint32>(Page == 0 ? Greys.Size() : Floats.Size());
+        const uint32 Size   = Page == 0 ? Width : Width * 4;
+        const uint32 Fields[8][2] = { { 256, Width }, { 257, 1 }, { 258, Page == 0 ? 8u : 32u }, { 262, 1 }, { 273, Sample }, { 277, 1 }, { 279, Size }, { 339, Page == 0 ? 1u : 3u } };
+        Bytes.Append({ 8, 0 });
+        for (const uint32 (&Field)[2] : Fields)
+        {
+            Bytes.Append({ static_cast<uint8>(Field[0]), static_cast<uint8>(Field[0] >> 8), 4, 0 });
+            AppendUInt32(Bytes, 1);
+            AppendUInt32(Bytes, Field[1]);
+        }
+
+        const uint32 Padded = (Size + 3) & ~3u;
+        AppendUInt32(Bytes, Page == 0 ? Sample + Padded : 0);
+        Bytes.Append(Page == 0 ? Greys.Data() : reinterpret_cast<const uint8*>(Floats.Data()), static_cast<int32>(Size));
+        while (Bytes.Size() < static_cast<int32>(Sample + Padded))
+        {
+            Bytes.Add(0);
+        }
+    }
+
+    return Bytes;
+}
+
+static bool IsFinite(const FTextureAssetData& Texture)
+{
+    bool bFinite = Texture.Format == ETextureFormat::R16G16B16A16_Float && !Texture.Mips.IsEmpty();
+    for (const FTextureMip& Mip : Texture.Mips)
+    {
+        for (int64 Index = 0; bFinite && Index < Mip.Data.Size() / 2; ++Index)
+        {
+            bFinite = (ReadHalf(Mip, static_cast<int32>(Index)) & 0x7C00) != 0x7C00;
+        }
+    }
+
+    return bFinite;
+}
+
 // The suite's scratch project and its sections, in several functions as an optimizing compiler takes gigabytes for all of them in one
 class FTextureAssetTest
 {
@@ -968,6 +1090,7 @@ private:
     bool TestColor();
     bool TestAlpha();
     bool TestPicked();
+    bool TestUnusual();
     bool TestPayloads();
     bool TestSizes();
 
@@ -1000,6 +1123,7 @@ bool FTextureAssetTest::Run()
     bPassed = TestColor() && bPassed;
     bPassed = TestAlpha() && bPassed;
     bPassed = TestPicked() && bPassed;
+    bPassed = TestUnusual() && bPassed;
     bPassed = TestPayloads() && bPassed;
     bPassed = TestSizes() && bPassed;
     return bPassed;
@@ -2069,13 +2193,37 @@ bool FTextureAssetTest::TestAlpha()
         TEST_EXPECT(WritePng(Sources + TEXT("/Solid.png"), Size, Size, Solid));
         TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Solid.png"), Cutoff, Tested) && BuildOne(Factory, Sources + TEXT("/Solid.png"), Settings, Plain) && HaveSameMips(Tested, Plain));
 
-        // Blocks kept are measured at their thumbnail: the DDS of two BC3 blocks, alpha 200 and 60, is all partial and half clear (3.23c)
+        // Blocks kept are measured too: the DDS of two BC3 blocks, alpha 200 and 60, is all partial and half clear, and its red, all of it and a
+        // quarter, half partial (3.23c)
         TArray<FTextureBuildJob> Jobs;
         FString                  ReadError;
         Jobs.Emplace().SourcePath = Sources + TEXT("/PlainChain.dds");
-        Jobs[0].AlphaChannel = 3;
+        Jobs[0].bMeasureAlpha = true;
         TEST_EXPECT(Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, Tested, ReadError) && Tested.Format == ETextureFormat::BC3_UNorm);
-        TEST_EXPECT(Jobs[0].PartialAlpha == 1.0f && Jobs[0].ClearAlpha == 0.5f);
+        TEST_EXPECT(Jobs[0].Alpha.Partial[3] == 1.0f && Jobs[0].Alpha.Clear[3] == 0.5f && Jobs[0].Alpha.Partial[0] == 0.5f && Jobs[0].Alpha.Clear[0] == 0.5f);
+
+        // They're measured at their largest mip, where this mask is clean, not at the thumbnail's, whose texels average it to a half
+        static constexpr int32 LeafSize = 512;
+        static constexpr int32 LeafMips = 10;
+        TArray<uint8> Leaf;
+        for (int32 Mip = 0; Mip < LeafMips; ++Mip)
+        {
+            // Every other texel solid, or in the smaller mips all of them at 128
+            const uint8 Block[16]  = { 255, 0, 0x08, 0x82, 0x20, 0x08, 0x82, 0x20 };
+            const uint8 Middle[16] = { 128, 128 };
+            const int32 BlocksWide = Math::Max((LeafSize >> Mip) / 4, 1);
+            for (int32 Index = 0; Index < BlocksWide * BlocksWide; ++Index)
+            {
+                Leaf.Append(Mip == 0 ? Block : Middle, 16);
+            }
+        }
+
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Leaf.dds"), MakeDDS(77, LeafSize, LeafSize, LeafMips, false, 1, Leaf)));
+        Jobs[0] = FTextureBuildJob();
+        Jobs[0].SourcePath    = Sources + TEXT("/Leaf.dds");
+        Jobs[0].bMeasureAlpha = true;
+        TEST_EXPECT(Factory.BuildTextures(Jobs) && TextureAssets::Read(Jobs[0].Data, Tested, ReadError) && Tested.Format == ETextureFormat::BC3_UNorm);
+        TEST_EXPECT(Jobs[0].Alpha.Partial[3] == 0.0f && Jobs[0].Alpha.Clear[3] == 0.5f);
 
         // A cutoff on another channel scales that channel and leaves the colour
         FJsonValue Red = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color")));
@@ -2383,6 +2531,232 @@ bool FTextureAssetTest::TestPicked()
         const FAssetImportResult Result = Importer.ImportFile(Sources + TEXT("/Checker.png"), TEXT("/Project/Textures"), Options);
         TEST_EXPECT(Result.Error == EAssetImportError::ImportFailed && Result.Message.Contains(TEXT("Usage")));
         TEST_EXPECT(!FPlatformFile::IsFile(*(ProjectDir + TEXT("/Content/Textures/Checker.dxrasset"))));
+    }
+
+    TEST_END();
+}
+
+bool FTextureAssetTest::TestUnusual()
+{
+    TEST_BEGIN();
+
+    const FString ExrFixtures = Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/EXR/");
+
+    TEST_SECTION(TEXT("An OpenEXR whose display window ends before it starts, or spans more than an image can, is refused as a texture and as a panorama"));
+    {
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        const int32         Low       = TNumericLimits<int32>::Min();
+        const int32         High      = TNumericLimits<int32>::Max();
+        const TArray<int32> Windows[] = { { 0, 0, -11, 99 }, { 0, 0, -1, 99 }, { 0, 0, -1, -1 }, { 0, 0, 7, -1 }, { Low, 0, High, 0 }, { 0, 0, High, High } };
+        for (const TArray<int32>& Window : Windows)
+        {
+            const FString File = Sources + TEXT("/OddWindow.exr");
+            TEST_EXPECT(WritePatchedEXR(ExrFixtures + TEXT("windows_inside.exr"), File, "displayWindow", "box2i", Window));
+            for (const bool bPanorama : { false, true })
+            {
+                FString Error;
+                TEST_EXPECT(!BuildOne(Factory, File, FJsonValue(), Texture, &Error, bPanorama) && Error.Contains(TEXT("OddWindow.exr")) && Error.Contains(TEXT("display window")) && Error.Contains(TEXT("isn't valid")));
+            }
+        }
+    }
+
+    TEST_SECTION(TEXT("Cube maps whose faces aren't square: a DDS's are refused, an OpenEXR's take the squares they hold with a warning, and one too small for six is refused"));
+    {
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        FString              Error;
+        for (const bool bWide : { true, false })
+        {
+            TArray<uint8> Faces;
+            Faces.Reset(8 * 4 * 4 * 6, 128);
+            TEST_EXPECT(WriteBytes(Sources + TEXT("/Oblong.dds"), MakeDDS(28, bWide ? 8 : 4, bWide ? 4 : 8, 1, true, 1, Faces)));
+            TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Oblong.dds"), FJsonValue(), Texture, &Error, true) && Error.Contains(TEXT("aren't square")));
+        }
+
+        const FString Cube = Sources + TEXT("/ShortCube.exr");
+        TEST_EXPECT(WritePatchedEXR(ExrFixtures + TEXT("envmap_cube.exr"), Cube, "displayWindow", "box2i", { 0, 0, 3, 3 }));
+        TEST_EXPECT(!BuildOne(Factory, Cube, FJsonValue(), Texture, &Error, true) && Error.Contains(TEXT("4x4, too small for its six faces")));
+
+        // 20 rows make faces of 3, as OpenEXR takes them
+        TEST_EXPECT(WritePatchedEXR(ExrFixtures + TEXT("envmap_cube.exr"), Cube, "displayWindow", "box2i", { 0, 0, 3, 19 }));
+        TEST_EXPECT(BuildOne(Factory, Cube, FJsonValue(), Texture, nullptr, true) && Texture.Mips[0].Width == 12 && Texture.Mips[0].Height == 6);
+        TEST_EXPECT(HasWarning(BuildWarnings(Factory, Cube, FJsonValue(), true), TEXT("4x20"), TEXT("isn't six square faces")));
+        TEST_EXPECT(BuildWarnings(Factory, ExrFixtures + TEXT("envmap_cube.exr"), FJsonValue(), true).IsEmpty());
+    }
+
+    TEST_SECTION(TEXT("Values that aren't finite, as renderers leave in a texel or two, are read as 0 or as the largest a half holds and said, so no mip spreads them"));
+    {
+        // Red isn't a number in the first texel, green is infinite in the second and blue minus infinity in the third, the rest 1
+        const float NotANumber = BitCast<float>(0x7FC00000u);
+        const float Infinite   = BitCast<float>(0x7F800000u);
+        const auto  GetValue   = [NotANumber, Infinite](int32 X, int32 Y, int32 Channel)
+        {
+            return Y != 0 || X != Channel || Channel == 3 ? 1.0f : (Channel == 0 ? NotANumber : (Channel == 1 ? Infinite : -Infinite));
+        };
+
+        TArray<uint8> Pixels;
+        TArray<uint8> Portable = { 'P', 'F', '\n', '4', ' ', '4', '\n', '-', '1', '.', '0', '\n' };
+        for (int32 Texel = 0; Texel < 16; ++Texel)
+        {
+            for (int32 Channel = 0; Channel < 4; ++Channel)
+            {
+                // A PFM's rows go up from the bottom
+                const float Value = GetValue(Texel % 4, Texel / 4, Channel);
+                const float Up    = GetValue(Texel % 4, 3 - Texel / 4, Channel);
+                Pixels.Append(reinterpret_cast<const uint8*>(&Value), 4);
+                if (Channel < 3)
+                {
+                    Portable.Append(reinterpret_cast<const uint8*>(&Up), 4);
+                }
+            }
+        }
+
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Stray.pfm"), Portable) && WriteBytes(Sources + TEXT("/Stray.dds"), MakeDDS(2, 4, 4, 1, false, 1, Pixels)));
+        TEST_EXPECT(WriteFloatEXR(Sources + TEXT("/Stray.exr"), 4, 4, GetValue));
+
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        const float          Average[3] = { 15.0f / 16.0f, (15.0f + 65504.0f) / 16.0f, 0.0f };
+        for (const CHAR_T* Extension : { TEXT(".pfm"), TEXT(".dds"), TEXT(".exr") })
+        {
+            const FString File = Sources + TEXT("/Stray") + Extension;
+            TEST_EXPECT(BuildOne(Factory, File, FJsonValue(), Texture) && Texture.Mips.Size() == 3 && IsFinite(Texture));
+            TEST_EXPECT(HasWarning(BuildWarnings(Factory, File, FJsonValue()), TEXT("Stray"), TEXT("holds 3 values that aren't finite numbers")));
+            if (Texture.Mips.Size() == 3)
+            {
+                TEST_EXPECT(ReadHalfFloat(Texture.Mips[0], 0) == 0.0f && ReadHalfFloat(Texture.Mips[0], 5) == 65504.0f && ReadHalfFloat(Texture.Mips[0], 10) == 0.0f && ReadHalfFloat(Texture.Mips[0], 4) == 1.0f);
+                TEST_EXPECT(ReadHalfFloat(Texture.Mips[2], 0) == Average[0] && Math::Abs(ReadHalfFloat(Texture.Mips[2], 1) - Average[1]) <= 2.0f && ReadHalfFloat(Texture.Mips[2], 2) == Average[2]);
+            }
+
+            TEST_EXPECT(BuildPanorama(File, 1, Texture) && Texture.Mips[0].Width == 1 && IsFinite(Texture));
+        }
+
+        // As a colour texture they're the darkest and the brightest there is
+        FJsonValue Color = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Color")));
+        for (const CHAR_T* Extension : { TEXT(".pfm"), TEXT(".dds"), TEXT(".exr") })
+        {
+            const FString File = Sources + TEXT("/Stray") + Extension;
+            TEST_EXPECT(BuildOne(Factory, File, Color, Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm);
+            TEST_EXPECT(!Texture.Mips.IsEmpty() && Texture.Mips[0].Data[0] == 0 && Texture.Mips[0].Data[5] == 255 && Texture.Mips[0].Data[10] == 0);
+            TEST_EXPECT(HasWarning(BuildWarnings(Factory, File, Color), TEXT("Stray"), TEXT("holds 3 values that aren't finite numbers")));
+        }
+
+        FJsonValue ColorPage = Color;
+        ColorPage.AddMember(TEXT("Page"), FJsonValue(1));
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/StrayPages.tif"), MakeGreyAndFloatPages({ 10, 20, 30, 40 }, { NotANumber, Infinite, -Infinite, 1.0f })));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/StrayPages.tif"), ColorPage, Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm);
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && Texture.Mips[0].Data[0] == 0 && Texture.Mips[0].Data[4] == 255 && Texture.Mips[0].Data[8] == 0 && Texture.Mips[0].Data[12] == 255);
+
+        // A document of 4x1 pixels with a raw 32-bit composite and nothing else, its numbers big-endian
+        TArray<uint8> Document = { '8', 'B', 'P', 'S', 0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 4, 0, 32, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+        for (int32 Value = 0; Value < 12; ++Value)
+        {
+            const uint32 Bits = BitCast<uint32>(GetValue(Value % 4, 0, Value / 4));
+            Document.Append({ static_cast<uint8>(Bits >> 24), static_cast<uint8>(Bits >> 16), static_cast<uint8>(Bits >> 8), static_cast<uint8>(Bits) });
+        }
+
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Stray.psd"), Document) && BuildOne(Factory, Sources + TEXT("/Stray.psd"), Color, Texture) && Texture.Format == ETextureFormat::R8G8B8A8_UNorm);
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && Texture.Mips[0].Data[0] == 0 && Texture.Mips[0].Data[5] == 255 && Texture.Mips[0].Data[10] == 0 && Texture.Mips[0].Data[12] == 255);
+    }
+
+    TEST_SECTION(TEXT("A layer of an OpenEXR and a page of a TIFF are read by what they hold, not what the first does: a two-channel normal's z rebuilt, a float page kept as floats, one too wide refused"));
+    {
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        TEST_EXPECT(WriteFloatEXR(Sources + TEXT("/Layered.exr"), 4, 4, [](int32, int32, int32 Channel) { return Channel < 2 ? 0.5f : 0.0f; }, { "B", "G", "R", "normal.G", "normal.R" }));
+        FJsonValue Layer = MakeSettings(TEXT("Layer"), FJsonValue(TEXT("normal")));
+        Layer.AddMember(TEXT("Usage"), FJsonValue(TEXT("Normal")));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Layered.exr"), Layer, Texture) && Texture.Usage == ETextureUsage::Normal && Texture.Mips.Size() == 3);
+        for (const FTextureMip& Mip : Texture.Mips)
+        {
+            TEST_EXPECT(Mip.Data.Size() == int64(Mip.Width) * Mip.Height * 4 && Mip.Data[0] == 128 && Mip.Data[1] == 128 && Mip.Data[2] == 255);
+        }
+
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Mixed.tif"), MakeGreyAndFloatPages({ 10, 20, 30, 40 }, { 0.5f, 2.0f, 40.0f, 0.0f })));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Mixed.tif"), FJsonValue(), Texture) && Texture.Usage == ETextureUsage::Single && Texture.Format == ETextureFormat::R8_UNorm);
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Mixed.tif"), MakeSettings(TEXT("Page"), FJsonValue(1)), Texture) && Texture.Usage == ETextureUsage::HDR);
+        TEST_EXPECT(Texture.Format == ETextureFormat::R16G16B16A16_Float && !Texture.Mips.IsEmpty() && ReadHalfFloat(Texture.Mips[0], 8) == 40.0f);
+
+        FString       Error;
+        TArray<uint8> Row;
+        Row.Reset(32769, 7);
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/WidePage.tif"), MakeGreyPages({ { 1, 2, 3, 4 }, Row })));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/WidePage.tif"), FJsonValue(), Texture) && Texture.Mips[0].Width == 4);
+        TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/WidePage.tif"), MakeSettings(TEXT("Page"), FJsonValue(1)), Texture, &Error) && Error.Contains(TEXT("32769x1, larger than")));
+        TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/WidePage.tif"), MakeSettings(TEXT("Page"), FJsonValue(2)), Texture, &Error) && Error.Contains(TEXT("settings")));
+        for (const int64 Page : { int64(-1), (int64(1) << 32) + 1 })
+        {
+            TEST_EXPECT(!BuildOne(Factory, Sources + TEXT("/Mixed.tif"), MakeSettings(TEXT("Page"), FJsonValue(Page)), Texture, &Error) && Error.Contains(TEXT("Page isn't a page number")));
+        }
+
+        // An sRGB DDS read as HDR has its colour made linear, and its alpha, which is linear as it is, kept
+        TArray<uint8> Halves;
+        Halves.Reset(4 * 4 * 4, 128);
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Linear.dds"), MakeDDS(29, 4, 4, 1, false, 1, Halves)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Linear.dds"), MakeSettings(TEXT("Usage"), FJsonValue(TEXT("HDR"))), Texture) && Texture.Format == ETextureFormat::R16G16B16A16_Float);
+        TEST_EXPECT(!Texture.Mips.IsEmpty() && Math::Abs(ReadHalfFloat(Texture.Mips[0], 0) - 0.21586f) < 1.0e-3f && Math::Abs(ReadHalfFloat(Texture.Mips[0], 3) - 128.0f / 255.0f) < 1.0e-3f);
+    }
+
+    TEST_SECTION(TEXT("A normal map flat along X with something else in its alpha isn't one with X in it, and an alpha test asked for only with enough of it clear leaves the rest as they are"));
+    {
+        FTextureAssetFactory Factory;
+        FTextureAssetData    Texture;
+        FTextureAssetData    Plain;
+        FJsonValue           Normal = MakeSettings(TEXT("Usage"), FJsonValue(TEXT("Normal")));
+        Normal.AddMember(TEXT("Compress"), FJsonValue(false));
+        const TArray<FBC3Block> Planks = { { 16, 32, 31, 200 }, { 16, 50, 28, 60 }, { 16, 14, 28, 120 } };
+        TEST_EXPECT(WriteBytes(Sources + TEXT("/Planks.dds"), MakeLegacyBC3DDS("DXT5", Planks)));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Planks.dds"), Normal, Texture) &&
+            HasBlockTexels(Texture, { Expand5(16), Expand6(32), Expand5(31), 200, Expand5(16), Expand6(50), Expand5(28), 60, Expand5(16), Expand6(14), Expand5(28), 120 }));
+
+        // One clear texel of 1024, then 16 of them, each of another colour than the solid ones about it
+        FJsonValue Settings = MakeSettings(TEXT("Compress"), FJsonValue(false));
+        FJsonValue Tested   = MakeSettings(TEXT("Compress"), FJsonValue(false));
+        Tested.AddMember(TEXT("AlphaCutoff"), FJsonValue(0.5f));
+        Tested.AddMember(TEXT("AlphaCutoffWhenClear"), FJsonValue(true));
+        for (const int32 NumClear : { 1, 16 })
+        {
+            TArray<uint8> Pixels;
+            for (int32 Index = 0; Index < 32 * 32; ++Index)
+            {
+                const bool bClear = Index < NumClear;
+                Pixels.Append({ static_cast<uint8>(bClear ? 200 : 90), static_cast<uint8>(bClear ? 10 : 70), 50, static_cast<uint8>(bClear ? 0 : 255) });
+            }
+
+            TEST_EXPECT(WritePng(Sources + TEXT("/Marks.png"), 32, 32, Pixels));
+            TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/Marks.png"), Tested, Texture) && BuildOne(Factory, Sources + TEXT("/Marks.png"), Settings, Plain));
+            TEST_EXPECT(HaveSameMips(Texture, Plain) == (NumClear == 1));
+        }
+
+        FTextureImportSettings Written;
+        FTextureImportSettings Read;
+        FString                Error;
+        Written.AlphaCutoff           = 0.5f;
+        Written.bAlphaCutoffWhenClear = true;
+        TEST_EXPECT(FTextureAssetFactory::ReadSettings(FTextureAssetFactory::WriteSettings(Written), ETextureUsage::Color, false, Read, Error) && Read.bAlphaCutoffWhenClear && !Read.bAlphaCutoffWhenClean);
+        Written.bAlphaCutoffWhenClear = false;
+        TEST_EXPECT(FTextureAssetFactory::WriteSettings(Written).Find(TEXT("AlphaCutoffWhenClear")) == nullptr);
+    }
+
+    TEST_SECTION(TEXT("A size limit that isn't whole blocks is kept to when resizing to them, and a colour below zero has a black thumbnail"));
+    {
+        TSharedPtr<FTestBlockCompressor> Compressor = MakeSharedPtr<FTestBlockCompressor>();
+        FTextureAssetFactory             Factory(Compressor);
+        FTextureAssetData                Texture;
+        TArray<uint8>                    Pixels;
+        Pixels.Reset(1022 * 6 * 4, 200);
+        TEST_EXPECT(WritePng(Sources + TEXT("/NearBlocks.png"), 1022, 6, Pixels));
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/NearBlocks.png"), MakeSettings(TEXT("MaxResolution"), FJsonValue(1022)), Texture) && Texture.Mips[0].Width == 1020 && Texture.Mips[0].Height == 8);
+        TEST_EXPECT(BuildOne(Factory, Sources + TEXT("/NearBlocks.png"), FJsonValue(), Texture) && Texture.Mips[0].Width == 1024);
+
+        TEST_EXPECT(WriteFloatEXR(Sources + TEXT("/Negative.exr"), 4, 4, [](int32, int32, int32 Channel) { return Channel == 0 ? -3.0f : 1.0f; }));
+        TArray<FTextureBuildJob> Jobs;
+        Jobs.Emplace().SourcePath = Sources + TEXT("/Negative.exr");
+        FPNGImage Thumbnail;
+        FString   Error;
+        TEST_EXPECT(Factory.BuildTextures(Jobs) && PNG::Read(Jobs[0].Thumbnail.Data(), static_cast<uint64>(Jobs[0].Thumbnail.Size()), true, Thumbnail, Error));
+        TEST_EXPECT(!Thumbnail.Pixels.IsEmpty() && Thumbnail.Pixels[0] == 0 && Thumbnail.Pixels[1] > 128);
     }
 
     TEST_END();
@@ -2840,79 +3214,6 @@ bool PanoramaLarge_Test()
     File::DeleteDirectoryTree(Root);
 
     TEST_END();
-}
-
-// An uncompressed OpenEXR of one scanline part with FLOAT A, B, G and R channels, written to disk a line at a time, as it can be past 2 GB
-template<typename GetValueType>
-static bool WriteFloatEXR(const FString& Filename, int32 Width, int32 Height, const GetValueType& GetValue)
-{
-    TArray<uint8> Header = { 0x76, 0x2F, 0x31, 0x01, 2, 0, 0, 0 };
-    const auto AppendAttribute = [&Header](const char* Name, const char* Type, const TArray<uint8>& Value)
-    {
-        Header.Append(reinterpret_cast<const uint8*>(Name), static_cast<int32>(strlen(Name)) + 1);
-        Header.Append(reinterpret_cast<const uint8*>(Type), static_cast<int32>(strlen(Type)) + 1);
-        AppendUInt32(Header, static_cast<uint32>(Value.Size()));
-        Header.Append(Value);
-    };
-
-    TArray<uint8> Channels;
-    for (const char* Name : { "A", "B", "G", "R" })
-    {
-        Channels.Append({ static_cast<uint8>(Name[0]), 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 });
-    }
-
-    Channels.Add(0);
-    TArray<uint8> Window;
-    for (uint32 Value : { 0u, 0u, static_cast<uint32>(Width - 1), static_cast<uint32>(Height - 1) })
-    {
-        AppendUInt32(Window, Value);
-    }
-
-    const float   One    = 1.0f;
-    const float   Zero[] = { 0.0f, 0.0f };
-    TArray<uint8> AspectBytes(reinterpret_cast<const uint8*>(&One), 4);
-    AppendAttribute("channels", "chlist", Channels);
-    AppendAttribute("compression", "compression", { 0 });
-    AppendAttribute("dataWindow", "box2i", Window);
-    AppendAttribute("displayWindow", "box2i", Window);
-    AppendAttribute("lineOrder", "lineOrder", { 0 });
-    AppendAttribute("pixelAspectRatio", "float", AspectBytes);
-    AppendAttribute("screenWindowCenter", "v2f", TArray<uint8>(reinterpret_cast<const uint8*>(Zero), 8));
-    AppendAttribute("screenWindowWidth", "float", AspectBytes);
-    Header.Add(0);
-
-    // Each line is its y, its size and its channels' floats in turn, after the table of where each starts
-    const int64     LineSize = int64(Width) * 16;
-    TArray<uint64>  Offsets;
-    for (int32 Y = 0; Y < Height; ++Y)
-    {
-        Offsets.Add(static_cast<uint64>(Header.Size()) + uint64(Height) * 8 + uint64(Y) * uint64(8 + LineSize));
-    }
-
-    TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Filename);
-    bool bWritten = Handle && Handle->Write(Header.Data(), static_cast<uint32>(Header.Size())) == Header.Size() &&
-                    Handle->Write(reinterpret_cast<const uint8*>(Offsets.Data()), static_cast<uint32>(Offsets.Size() * 8)) == Offsets.Size() * 8;
-
-    TArray<uint8> Line;
-    Line.ResizeUninitialized(static_cast<int32>(8 + LineSize));
-    for (int32 Y = 0; bWritten && Y < Height; ++Y)
-    {
-        const uint32 Size = static_cast<uint32>(LineSize);
-        Memory::Memcpy(&Line[0], &Y, 4);
-        Memory::Memcpy(&Line[4], &Size, 4);
-        for (int32 Channel = 0; Channel < 4; ++Channel)
-        {
-            for (int32 X = 0; X < Width; ++X)
-            {
-                const float Value = static_cast<float>(GetValue(X, Y, 3 - Channel));
-                Memory::Memcpy(&Line[8 + (Channel * Width + X) * 4], &Value, 4);
-            }
-        }
-
-        bWritten = Handle->Write(Line.Data(), static_cast<uint32>(Line.Size())) == Line.Size();
-    }
-
-    return bWritten;
 }
 
 bool TextureLarge_Test()
