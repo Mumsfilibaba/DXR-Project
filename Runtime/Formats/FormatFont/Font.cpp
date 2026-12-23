@@ -9,56 +9,56 @@
 
 // After the OpenType specification 1.9 and, for what it leaves to it, Apple's TrueType Reference Manual
 
-static constexpr uint32 TagTrueType   = 0x00010000;
-static constexpr uint32 TagAppleTrue  = MakeFontTag('t', 'r', 'u', 'e');
-static constexpr uint32 TagOpenType   = MakeFontTag('O', 'T', 'T', 'O');
-static constexpr uint32 TagCollection = MakeFontTag('t', 't', 'c', 'f');
-static constexpr uint32 TagWOFF       = MakeFontTag('w', 'O', 'F', 'F');
-static constexpr uint32 TagWOFF2      = MakeFontTag('w', 'O', 'F', '2');
+static constexpr uint32 TAG_TRUE_TYPE  = 0x00010000;
+static constexpr uint32 TAG_APPLE_TRUE = MakeFontTag('t', 'r', 'u', 'e');
+static constexpr uint32 TAG_OPEN_TYPE  = MakeFontTag('O', 'T', 'T', 'O');
+static constexpr uint32 TAG_COLLECTION = MakeFontTag('t', 't', 'c', 'f');
+static constexpr uint32 TAG_WOFF       = MakeFontTag('w', 'O', 'F', 'F');
+static constexpr uint32 TAG_WOFF2      = MakeFontTag('w', 'O', 'F', '2');
 
-static constexpr uint64 DirectorySize      = 12;
-static constexpr uint64 DirectoryEntrySize = 16;
-static constexpr uint64 HeadTableSize      = 54;
-static constexpr uint64 HheaTableSize      = 36;
-static constexpr int32  MaxFaces           = 65535;
+static constexpr uint64 DIRECTORY_SIZE       = 12;
+static constexpr uint64 DIRECTORY_ENTRY_SIZE = 16;
+static constexpr uint64 HEAD_TABLE_SIZE      = 54;
+static constexpr uint64 HHEA_TABLE_SIZE      = 36;
+static constexpr int32  MAX_FACES            = 65535;
 
-static constexpr uint16 PlatformUnicode   = 0;
-static constexpr uint16 PlatformMacintosh = 1;
-static constexpr uint16 PlatformWindows   = 3;
-static constexpr uint16 LanguageEnglishUS = 0x0409;
-static constexpr uint16 LanguagePrimary   = 0x03FF;
-static constexpr uint16 LanguageEnglish   = 0x0009;
+static constexpr uint16 FONT_PLATFORM_UNICODE    = 0;
+static constexpr uint16 FONT_PLATFORM_MACINTOSH  = 1;
+static constexpr uint16 FONT_PLATFORM_WINDOWS    = 3;
+static constexpr uint16 FONT_LANGUAGE_ENGLISH_US = 0x0409;
+static constexpr uint16 FONT_LANGUAGE_PRIMARY    = 0x03FF;
+static constexpr uint16 FONT_LANGUAGE_ENGLISH    = 0x0009;
 
 // Where Windows' symbol fonts have their 256 characters
-static constexpr uint32 SymbolPage = 0xF000;
+static constexpr uint32 SYMBOL_PAGE = 0xF000;
 
-static constexpr int32 RegularWeight = 400;
-static constexpr int32 BoldWeight    = 700;
+static constexpr int32 REGULAR_WEIGHT = 400;
+static constexpr int32 BOLD_WEIGHT    = 700;
 
 // A simple glyph's points
-static constexpr uint8 PointOnCurve = 0x01;
-static constexpr uint8 PointShortX  = 0x02;
-static constexpr uint8 PointShortY  = 0x04;
-static constexpr uint8 PointRepeats = 0x08;
-static constexpr uint8 PointSameX   = 0x10;
-static constexpr uint8 PointSameY   = 0x20;
+static constexpr uint8 POINT_ON_CURVE = 0x01;
+static constexpr uint8 POINT_SHORT_X  = 0x02;
+static constexpr uint8 POINT_SHORT_Y  = 0x04;
+static constexpr uint8 POINT_REPEATS  = 0x08;
+static constexpr uint8 POINT_SAME_X   = 0x10;
+static constexpr uint8 POINT_SAME_Y   = 0x20;
 
 // A composite glyph's components
-static constexpr uint16 ComponentWords        = 0x0001;
-static constexpr uint16 ComponentOffsets      = 0x0002;
-static constexpr uint16 ComponentScale        = 0x0008;
-static constexpr uint16 ComponentMore         = 0x0020;
-static constexpr uint16 ComponentScaleXY      = 0x0040;
-static constexpr uint16 ComponentMatrix       = 0x0080;
-static constexpr uint16 ComponentScaledOffset = 0x0800;
+static constexpr uint16 COMPONENT_WORDS         = 0x0001;
+static constexpr uint16 COMPONENT_OFFSETS       = 0x0002;
+static constexpr uint16 COMPONENT_SCALE         = 0x0008;
+static constexpr uint16 COMPONENT_MORE          = 0x0020;
+static constexpr uint16 COMPONENT_SCALE_XY      = 0x0040;
+static constexpr uint16 COMPONENT_MATRIX        = 0x0080;
+static constexpr uint16 COMPONENT_SCALED_OFFSET = 0x0800;
 
 // Our own limits, which end glyphs made of each other over and over
-static constexpr int32 MaxComponentDepth = 32;
-static constexpr int32 MaxComponents     = 4096;
-static constexpr int32 MaxGlyphPoints    = 1 << 20;
+static constexpr int32 MAX_COMPONENT_DEPTH  = 32;
+static constexpr int32 MAX_GLYPH_COMPONENTS = 4096;
+static constexpr int32 MAX_GLYPH_POINTS     = 1 << 20;
 
 // The code points of Mac OS Roman's upper half
-static constexpr uint16 MacRomanCodepoints[128] =
+static constexpr uint16 MAC_ROMAN_CODEPOINTS[128] =
 {
     0x00C4, 0x00C5, 0x00C7, 0x00C9, 0x00D1, 0x00D6, 0x00DC, 0x00E1, 0x00E0, 0x00E2, 0x00E4, 0x00E3, 0x00E5, 0x00E7, 0x00E9, 0x00E8,
     0x00EA, 0x00EB, 0x00ED, 0x00EC, 0x00EE, 0x00EF, 0x00F1, 0x00F3, 0x00F2, 0x00F4, 0x00F6, 0x00F5, 0x00FA, 0x00F9, 0x00FB, 0x00FC,
@@ -78,7 +78,7 @@ struct FScriptRange
 };
 
 // The blocks of Unicode that belong to one script, in order, with the script's OpenType tag
-static constexpr FScriptRange ScriptRanges[] =
+static constexpr FScriptRange SCRIPT_RANGES[] =
 {
     { 0x00041, 0x0005A, MakeFontTag('l', 'a', 't', 'n') }, { 0x00061, 0x0007A, MakeFontTag('l', 'a', 't', 'n') },
     { 0x000AA, 0x000AA, MakeFontTag('l', 'a', 't', 'n') }, { 0x000BA, 0x000BA, MakeFontTag('l', 'a', 't', 'n') },
@@ -221,17 +221,17 @@ static int32 RankCharacterMap(uint16 Platform, uint16 Encoding, uint16 Format)
         return 0;
     }
 
-    if (Platform == PlatformWindows)
+    if (Platform == FONT_PLATFORM_WINDOWS)
     {
         return Encoding == 10 ? 6 : Encoding == 1 ? 4 : Encoding == 0 ? 2 : 0;
     }
 
-    if (Platform == PlatformUnicode)
+    if (Platform == FONT_PLATFORM_UNICODE)
     {
         return Encoding == 4 || Encoding == 6 ? 5 : 3;
     }
 
-    return Platform == PlatformMacintosh && Encoding == 0 ? 1 : 0;
+    return Platform == FONT_PLATFORM_MACINTOSH && Encoding == 0 ? 1 : 0;
 }
 
 struct FFontFace::FTables
@@ -284,7 +284,7 @@ bool FFontFace::FTables::ReadSimplePoints(const FFontSpan& Data, int32 NumContou
     const int32  NumPoints    = Data.GetUInt16(10 + ContoursSize - 2) + 1;
     const int32  FirstPoint   = OutPoints.Size();
     uint64       Offset       = 10 + ContoursSize + 2 + Data.GetUInt16(10 + ContoursSize);
-    if (Offset > Data.GetSize() || FirstPoint + NumPoints > MaxGlyphPoints)
+    if (Offset > Data.GetSize() || FirstPoint + NumPoints > MAX_GLYPH_POINTS)
     {
         return false;
     }
@@ -311,11 +311,11 @@ bool FFontFace::FTables::ReadSimplePoints(const FFontSpan& Data, int32 NumContou
     for (int32 Point = 0; Point < NumPoints;)
     {
         const uint8 Flag   = Data.GetUInt8(Offset++);
-        const int32 Repeat = (Flag & PointRepeats) ? Data.GetUInt8(Offset++) : 0;
+        const int32 Repeat = (Flag & POINT_REPEATS) ? Data.GetUInt8(Offset++) : 0;
         for (int32 Index = 0; Index <= Repeat && Point < NumPoints; ++Index, ++Point)
         {
             Flags[Point]           = Flag;
-            Points[Point].bOnCurve = (Flag & PointOnCurve) != 0;
+            Points[Point].bOnCurve = (Flag & POINT_ON_CURVE) != 0;
         }
     }
 
@@ -340,14 +340,14 @@ bool FFontFace::FTables::ReadSimplePoints(const FFontSpan& Data, int32 NumContou
     int32 X = 0;
     for (int32 Point = 0; Point < NumPoints; ++Point)
     {
-        X += ReadCoordinate(Flags[Point], PointShortX, PointSameX);
+        X += ReadCoordinate(Flags[Point], POINT_SHORT_X, POINT_SAME_X);
         Points[Point].Position.X = static_cast<float>(X);
     }
 
     int32 Y = 0;
     for (int32 Point = 0; Point < NumPoints; ++Point)
     {
-        Y += ReadCoordinate(Flags[Point], PointShortY, PointSameY);
+        Y += ReadCoordinate(Flags[Point], POINT_SHORT_Y, POINT_SAME_Y);
         Points[Point].Position.Y = static_cast<float>(Y);
     }
 
@@ -386,7 +386,7 @@ bool FFontFace::FTables::ReadPoints(int32 Glyph, int32 Depth, int32& InOutNumCom
     uint16      Flags      = 0;
     do
     {
-        if (Depth >= MaxComponentDepth || ++InOutNumComponents > MaxComponents || Offset + 6 > Data.GetSize())
+        if (Depth >= MAX_COMPONENT_DEPTH || ++InOutNumComponents > MAX_GLYPH_COMPONENTS || Offset + 6 > Data.GetSize())
         {
             return false;
         }
@@ -396,8 +396,8 @@ bool FFontFace::FTables::ReadPoints(int32 Glyph, int32 Depth, int32& InOutNumCom
         Offset += 4;
 
         // Two numbers, an offset, or a point of the ones so far and one of its own to put on it
-        const bool bWords   = (Flags & ComponentWords) != 0;
-        const bool bOffsets = (Flags & ComponentOffsets) != 0;
+        const bool bWords   = (Flags & COMPONENT_WORDS) != 0;
+        const bool bOffsets = (Flags & COMPONENT_OFFSETS) != 0;
         int32      Numbers[2];
         for (int32& Number : Numbers)
         {
@@ -416,17 +416,17 @@ bool FFontFace::FTables::ReadPoints(int32 Glyph, int32 Depth, int32& InOutNumCom
 
         // The x and the y of what x becomes, then of y
         float Matrix[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
-        if (Flags & ComponentScale)
+        if (Flags & COMPONENT_SCALE)
         {
             Matrix[0] = ReadScale();
             Matrix[3] = Matrix[0];
         }
-        else if (Flags & ComponentScaleXY)
+        else if (Flags & COMPONENT_SCALE_XY)
         {
             Matrix[0] = ReadScale();
             Matrix[3] = ReadScale();
         }
-        else if (Flags & ComponentMatrix)
+        else if (Flags & COMPONENT_MATRIX)
         {
             for (float& Number : Matrix)
             {
@@ -450,7 +450,7 @@ bool FFontFace::FTables::ReadPoints(int32 Glyph, int32 Depth, int32& InOutNumCom
         if (bOffsets)
         {
             Move = FVector2(static_cast<float>(Numbers[0]), static_cast<float>(Numbers[1]));
-            if (Flags & ComponentScaledOffset)
+            if (Flags & COMPONENT_SCALED_OFFSET)
             {
                 Move.X *= std::hypot(Matrix[0], Matrix[2]);
                 Move.Y *= std::hypot(Matrix[1], Matrix[3]);
@@ -472,7 +472,7 @@ bool FFontFace::FTables::ReadPoints(int32 Glyph, int32 Depth, int32& InOutNumCom
         {
             OutPoints[Point].Position += Move;
         }
-    } while (Flags & ComponentMore);
+    } while (Flags & COMPONENT_MORE);
 
     return true;
 }
@@ -486,22 +486,22 @@ int32 FFontFace::GetNumFaces(const uint8* Data, uint64 Size)
 {
     const FFontSpan File(Data, Data ? Size : 0);
     const uint32    Tag = File.GetUInt32(0);
-    if (Size < DirectorySize)
+    if (Size < DIRECTORY_SIZE)
     {
         return 0;
     }
 
-    if (Tag == TagCollection)
+    if (Tag == TAG_COLLECTION)
     {
-        return static_cast<int32>(Math::Min<uint32>(File.GetUInt32(8), MaxFaces));
+        return static_cast<int32>(Math::Min<uint32>(File.GetUInt32(8), MAX_FACES));
     }
 
-    return Tag == TagTrueType || Tag == TagAppleTrue || Tag == TagOpenType ? 1 : 0;
+    return Tag == TAG_TRUE_TYPE || Tag == TAG_APPLE_TRUE || Tag == TAG_OPEN_TYPE ? 1 : 0;
 }
 
 uint32 FFontFace::FindScript(int32 Codepoint)
 {
-    for (const FScriptRange& Range : ScriptRanges)
+    for (const FScriptRange& Range : SCRIPT_RANGES)
     {
         if (static_cast<uint32>(Codepoint) <= Range.Last)
         {
@@ -520,7 +520,7 @@ FFontFace::FFontFace()
     , UnitsPerEm(0)
     , CapHeight(0)
     , XHeight(0)
-    , Weight(RegularWeight)
+    , Weight(REGULAR_WEIGHT)
     , bItalic(false)
 {
 }
@@ -549,7 +549,7 @@ void FFontFace::Reset()
     UnitsPerEm         = 0;
     CapHeight          = 0;
     XHeight            = 0;
-    Weight             = RegularWeight;
+    Weight             = REGULAR_WEIGHT;
     bItalic            = false;
 }
 
@@ -557,9 +557,9 @@ bool FFontFace::LoadTables(const uint8* InData, uint64 InSize, int32 FaceIndex, 
 {
     const FFontSpan File(InData, InData ? InSize : 0);
     const uint32    FileTag = File.GetUInt32(0);
-    if (FileTag == TagWOFF || FileTag == TagWOFF2)
+    if (FileTag == TAG_WOFF || FileTag == TAG_WOFF2)
     {
-        OutError = FString::Printf(TEXT("it's a %s, a font packed for the web, which has to be unpacked to a .ttf or .otf first"), FileTag == TagWOFF ? TEXT("WOFF") : TEXT("WOFF2"));
+        OutError = FString::Printf(TEXT("it's a %s, a font packed for the web, which has to be unpacked to a .ttf or .otf first"), FileTag == TAG_WOFF ? TEXT("WOFF") : TEXT("WOFF2"));
         return false;
     }
 
@@ -577,14 +577,14 @@ bool FFontFace::LoadTables(const uint8* InData, uint64 InSize, int32 FaceIndex, 
     }
 
     // A table's offset is from the start of the file, in a collection too
-    const uint64 Directory = FileTag == TagCollection ? File.GetUInt32(12 + uint64(FaceIndex) * 4) : 0;
+    const uint64 Directory = FileTag == TAG_COLLECTION ? File.GetUInt32(12 + uint64(FaceIndex) * 4) : 0;
     const uint32 NumTables = File.GetUInt16(Directory + 4);
     const auto   FindTable = [&](const char (&Name)[5])
     {
         const uint32 Tag = MakeFontTag(Name[0], Name[1], Name[2], Name[3]);
         for (uint32 Index = 0; Index < NumTables; ++Index)
         {
-            const uint64 Entry = Directory + DirectorySize + uint64(Index) * DirectoryEntrySize;
+            const uint64 Entry = Directory + DIRECTORY_SIZE + uint64(Index) * DIRECTORY_ENTRY_SIZE;
             if (File.GetUInt32(Entry) == Tag)
             {
                 return File.GetPart(File.GetUInt32(Entry + 8), File.GetUInt32(Entry + 12));
@@ -598,7 +598,7 @@ bool FFontFace::LoadTables(const uint8* InData, uint64 InSize, int32 FaceIndex, 
     const FFontSpan Hhea = FindTable("hhea");
     const FFontSpan Maxp = FindTable("maxp");
     Tables->HorizontalMetrics = FindTable("hmtx");
-    if (Head.GetSize() < HeadTableSize || Hhea.GetSize() < HheaTableSize || Maxp.GetSize() < 6 || Tables->HorizontalMetrics.GetSize() < 4)
+    if (Head.GetSize() < HEAD_TABLE_SIZE || Hhea.GetSize() < HHEA_TABLE_SIZE || Maxp.GetSize() < 6 || Tables->HorizontalMetrics.GetSize() < 4)
     {
         OutError = FString(TEXT("it lacks a whole head, hhea, maxp or hmtx table, which every font has"));
         return false;
@@ -607,7 +607,7 @@ bool FFontFace::LoadTables(const uint8* InData, uint64 InSize, int32 FaceIndex, 
     const uint16 Style = Head.GetUInt16(44);
     UnitsPerEm = Head.GetUInt16(18);
     NumGlyphs  = Maxp.GetUInt16(4);
-    Weight     = (Style & 1) ? BoldWeight : RegularWeight;
+    Weight     = (Style & 1) ? BOLD_WEIGHT : REGULAR_WEIGHT;
     bItalic    = (Style & 2) != 0;
     if (UnitsPerEm == 0 || NumGlyphs == 0)
     {
@@ -671,8 +671,8 @@ bool FFontFace::LoadTables(const uint8* InData, uint64 InSize, int32 FaceIndex, 
         {
             Best                 = Rank;
             Tables->CharacterMap = Map;
-            Tables->bSymbolMap   = Platform == PlatformWindows && Encoding == 0;
-            Tables->bMacRomanMap = Platform == PlatformMacintosh;
+            Tables->bSymbolMap   = Platform == FONT_PLATFORM_WINDOWS && Encoding == 0;
+            Tables->bMacRomanMap = Platform == FONT_PLATFORM_MACINTOSH;
         }
     }
 
@@ -723,7 +723,7 @@ int32 FFontFace::FindGlyph(int32 Codepoint) const
     if (Tables->bMacRomanMap && Code >= 128)
     {
         uint32 Index = 0;
-        while (Index < 128 && MacRomanCodepoints[Index] != Code)
+        while (Index < 128 && MAC_ROMAN_CODEPOINTS[Index] != Code)
         {
             ++Index;
         }
@@ -739,7 +739,7 @@ int32 FFontFace::FindGlyph(int32 Codepoint) const
     Glyph = FindMappedGlyph(Tables->CharacterMap, Code);
     if (Glyph == 0 && Tables->bSymbolMap && Code < 256)
     {
-        Glyph = FindMappedGlyph(Tables->CharacterMap, SymbolPage + Code);
+        Glyph = FindMappedGlyph(Tables->CharacterMap, SYMBOL_PAGE + Code);
     }
 
     return Glyph < static_cast<uint32>(NumGlyphs) ? static_cast<int32>(Glyph) : 0;
@@ -952,15 +952,15 @@ FString FFontFace::GetName(EFontName Name) const
         }
 
         int32 Rank = 0;
-        if (Platform == PlatformWindows && (Encoding == 0 || Encoding == 1 || Encoding == 10))
+        if (Platform == FONT_PLATFORM_WINDOWS && (Encoding == 0 || Encoding == 1 || Encoding == 10))
         {
-            Rank = Language == LanguageEnglishUS ? 5 : (Language & LanguagePrimary) == LanguageEnglish ? 4 : 1;
+            Rank = Language == FONT_LANGUAGE_ENGLISH_US ? 5 : (Language & FONT_LANGUAGE_PRIMARY) == FONT_LANGUAGE_ENGLISH ? 4 : 1;
         }
-        else if (Platform == PlatformUnicode)
+        else if (Platform == FONT_PLATFORM_UNICODE)
         {
             Rank = 3;
         }
-        else if (Platform == PlatformMacintosh && Encoding == 0 && Language == 0)
+        else if (Platform == FONT_PLATFORM_MACINTOSH && Encoding == 0 && Language == 0)
         {
             Rank = 2;
         }
@@ -980,12 +980,12 @@ FString FFontFace::GetName(EFontName Name) const
 
     const FFontSpan Text = Names.GetPart(uint64(Names.GetUInt16(4)) + Names.GetUInt16(Found + 10), Names.GetUInt16(Found + 8));
 
-    if (Names.GetUInt16(Found) == PlatformMacintosh)
+    if (Names.GetUInt16(Found) == FONT_PLATFORM_MACINTOSH)
     {
         for (uint64 Index = 0; Index < Text.GetSize(); ++Index)
         {
             const uint8 Byte = Text.GetUInt8(Index);
-            FStringConversion::AppendCodePoint(Result, Byte < 128 ? Byte : MacRomanCodepoints[Byte - 128]);
+            FStringConversion::AppendCodePoint(Result, Byte < 128 ? Byte : MAC_ROMAN_CODEPOINTS[Byte - 128]);
         }
 
         return Result;

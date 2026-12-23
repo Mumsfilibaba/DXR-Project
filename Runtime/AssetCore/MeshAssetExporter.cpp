@@ -14,10 +14,10 @@
 #include <cmath>
 
 // What wrote the files, on their first line, by which the importer knows their normal maps are green-up
-static constexpr const CHAR_T* WriterComment = TEXT("DXR-Engine");
+static constexpr const CHAR_T* WRITER_COMMENT = TEXT("DXR-Engine");
 
 // The textures decoded and written at once, each holding its image in memory
-static constexpr int32 TexturesAtOnce = 4;
+static constexpr int32 TEXTURES_AT_ONCE = 4;
 
 // A scalar of a material: its factor, times the channel of a texture where one is routed to it
 struct FScalarInput
@@ -463,9 +463,9 @@ bool FMaterialExporter::WriteTextures(FString& OutError)
         }
     }
 
-    for (int32 First = 0; First < Textures.Size(); First += TexturesAtOnce)
+    for (int32 First = 0; First < Textures.Size(); First += TEXTURES_AT_ONCE)
     {
-        const int32 Count = Math::Min(TexturesAtOnce, Textures.Size() - First);
+        const int32 Count = Math::Min(TEXTURES_AT_ONCE, Textures.Size() - First);
         Tasks::ParallelFor(Count, [&](int32 Index)
         {
             WriteTexture(Context, Textures[First + Index]);
@@ -683,7 +683,7 @@ bool FMeshAssetExporter::Export(FAssetExportContext& Context, FString& OutError)
     Payload.Clear(true);
 
     FOBJWriteOptions Options;
-    Options.Comment = WriterComment;
+    Options.Comment = WRITER_COMMENT;
     Options.bFloats = true;
 
     // The files the OBJ and the MTL name are a word each, as some readers split a name at its spaces

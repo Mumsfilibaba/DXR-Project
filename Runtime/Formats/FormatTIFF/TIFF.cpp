@@ -14,75 +14,75 @@
 
 // After the TIFF 6.0 specification (Adobe, 1992), and the BigTIFF and later compression and predictor extensions as libtiff reads them
 
-static constexpr uint16 ClassicMagic = 42;
-static constexpr uint16 BigTIFFMagic = 43;
-static constexpr int32  MaxSide      = 65536;
-static constexpr int32  MaxPages     = 4096;
+static constexpr uint16 CLASSIC_MAGIC = 42;
+static constexpr uint16 BIGTIFF_MAGIC = 43;
+static constexpr int32  MAX_SIDE      = 65536;
+static constexpr int32  MAX_PAGES     = 4096;
 
 // The fewest pixels worth a task of their own
-static constexpr int64 PixelsPerJob = 65536;
+static constexpr int64 PIXELS_PER_JOB = 65536;
 
-static constexpr uint16 TagNewSubfileType      = 254;
-static constexpr uint16 TagImageWidth          = 256;
-static constexpr uint16 TagImageLength         = 257;
-static constexpr uint16 TagBitsPerSample       = 258;
-static constexpr uint16 TagCompression         = 259;
-static constexpr uint16 TagPhotometric         = 262;
-static constexpr uint16 TagFillOrder           = 266;
-static constexpr uint16 TagOrientation         = 274;
-static constexpr uint16 TagStripOffsets        = 273;
-static constexpr uint16 TagSamplesPerPixel     = 277;
-static constexpr uint16 TagRowsPerStrip        = 278;
-static constexpr uint16 TagStripByteCounts     = 279;
-static constexpr uint16 TagPlanarConfiguration = 284;
-static constexpr uint16 TagPredictor           = 317;
-static constexpr uint16 TagColorMap            = 320;
-static constexpr uint16 TagTileWidth           = 322;
-static constexpr uint16 TagTileLength          = 323;
-static constexpr uint16 TagTileOffsets         = 324;
-static constexpr uint16 TagTileByteCounts      = 325;
-static constexpr uint16 TagInkSet              = 332;
-static constexpr uint16 TagExtraSamples        = 338;
-static constexpr uint16 TagSampleFormat        = 339;
-static constexpr uint16 TagJPEGTables          = 347;
-static constexpr uint16 TagICCProfile          = 34675;
+static constexpr uint16 TAG_NEW_SUBFILE_TYPE     = 254;
+static constexpr uint16 TAG_IMAGE_WIDTH          = 256;
+static constexpr uint16 TAG_IMAGE_LENGTH         = 257;
+static constexpr uint16 TAG_BITS_PER_SAMPLE      = 258;
+static constexpr uint16 TAG_COMPRESSION          = 259;
+static constexpr uint16 TAG_PHOTOMETRIC          = 262;
+static constexpr uint16 TAG_FILL_ORDER           = 266;
+static constexpr uint16 TAG_ORIENTATION          = 274;
+static constexpr uint16 TAG_STRIP_OFFSETS        = 273;
+static constexpr uint16 TAG_SAMPLES_PER_PIXEL    = 277;
+static constexpr uint16 TAG_ROWS_PER_STRIP       = 278;
+static constexpr uint16 TAG_STRIP_BYTE_COUNTS    = 279;
+static constexpr uint16 TAG_PLANAR_CONFIGURATION = 284;
+static constexpr uint16 TAG_PREDICTOR            = 317;
+static constexpr uint16 TAG_COLOR_MAP            = 320;
+static constexpr uint16 TAG_TILE_WIDTH           = 322;
+static constexpr uint16 TAG_TILE_LENGTH          = 323;
+static constexpr uint16 TAG_TILE_OFFSETS         = 324;
+static constexpr uint16 TAG_TILE_BYTE_COUNTS     = 325;
+static constexpr uint16 TAG_INK_SET              = 332;
+static constexpr uint16 TAG_EXTRA_SAMPLES        = 338;
+static constexpr uint16 TAG_SAMPLE_FORMAT        = 339;
+static constexpr uint16 TAG_JPEG_TABLES          = 347;
+static constexpr uint16 TAG_ICC_PROFILE          = 34675;
 
-static constexpr uint32 CompressionNone        = 1;
-static constexpr uint32 CompressionLZW         = 5;
-static constexpr uint32 CompressionJPEG        = 7;
-static constexpr uint32 CompressionDeflate     = 8;
-static constexpr uint32 CompressionPackBits    = 32773;
-static constexpr uint32 CompressionOldDeflate  = 32946;
-static constexpr uint32 CompressionZSTD        = 50000;
+static constexpr uint32 COMPRESSION_NONE        = 1;
+static constexpr uint32 COMPRESSION_LZW         = 5;
+static constexpr uint32 COMPRESSION_JPEG        = 7;
+static constexpr uint32 COMPRESSION_DEFLATE     = 8;
+static constexpr uint32 COMPRESSION_PACK_BITS   = 32773;
+static constexpr uint32 COMPRESSION_OLD_DEFLATE = 32946;
+static constexpr uint32 COMPRESSION_ZSTD        = 50000;
 
 // NewSubfileType's bits for a reduced-resolution image and for a transparency mask of another image
-static constexpr uint64 SubfileReduced = 1;
-static constexpr uint64 SubfileMask    = 4;
+static constexpr uint64 SUBFILE_REDUCED = 1;
+static constexpr uint64 SUBFILE_MASK    = 4;
 
-static constexpr uint32 PredictorNone       = 1;
-static constexpr uint32 PredictorHorizontal = 2;
-static constexpr uint32 PredictorFloat      = 3;
+static constexpr uint32 PREDICTOR_NONE       = 1;
+static constexpr uint32 PREDICTOR_HORIZONTAL = 2;
+static constexpr uint32 PREDICTOR_FLOAT      = 3;
 
-static constexpr uint32 PlanarSeparate = 2;
+static constexpr uint32 PLANAR_SEPARATE = 2;
 
-static constexpr uint32 LZWClear    = 256;
-static constexpr uint32 LZWEnd      = 257;
-static constexpr uint32 LZWFirst    = 258;
-static constexpr uint32 LZWMaxCodes = 4096;
+static constexpr uint32 LZW_CLEAR     = 256;
+static constexpr uint32 LZW_END       = 257;
+static constexpr uint32 LZW_FIRST     = 258;
+static constexpr uint32 LZW_MAX_CODES = 4096;
 
-static constexpr uint32 PhotometricMinIsWhite = 0;
-static constexpr uint32 PhotometricMinIsBlack = 1;
-static constexpr uint32 PhotometricRGB        = 2;
-static constexpr uint32 PhotometricPalette    = 3;
-static constexpr uint32 PhotometricSeparated  = 5;
-static constexpr uint32 PhotometricYCbCr      = 6;
+static constexpr uint32 PHOTOMETRIC_MIN_IS_WHITE = 0;
+static constexpr uint32 PHOTOMETRIC_MIN_IS_BLACK = 1;
+static constexpr uint32 PHOTOMETRIC_RGB          = 2;
+static constexpr uint32 PHOTOMETRIC_PALETTE      = 3;
+static constexpr uint32 PHOTOMETRIC_SEPARATED    = 5;
+static constexpr uint32 PHOTOMETRIC_YCBCR        = 6;
 
-static constexpr uint32 InkSetCMYK = 1;
+static constexpr uint32 INK_SET_CMYK = 1;
 
-static constexpr uint32 SampleFormatUInt      = 1;
-static constexpr uint32 SampleFormatInt       = 2;
-static constexpr uint32 SampleFormatFloat     = 3;
-static constexpr uint32 ExtraSampleAssociated = 1;
+static constexpr uint32 SAMPLE_FORMAT_UINT      = 1;
+static constexpr uint32 SAMPLE_FORMAT_INT       = 2;
+static constexpr uint32 SAMPLE_FORMAT_FLOAT     = 3;
+static constexpr uint32 EXTRA_SAMPLE_ASSOCIATED = 1;
 
 // A field as the directory holds it: where its values start in the file
 struct FTIFFField
@@ -119,9 +119,9 @@ struct FTIFFPage
     int64          Height          = 0;
     uint32         SamplesPerPixel = 1;
     uint32         BitsPerSample   = 1;
-    uint32         SampleFormat    = SampleFormatUInt;
-    uint32         Compression     = CompressionNone;
-    uint32         Photometric     = PhotometricMinIsBlack;
+    uint32         SampleFormat    = SAMPLE_FORMAT_UINT;
+    uint32         Compression     = COMPRESSION_NONE;
+    uint32         Photometric     = PHOTOMETRIC_MIN_IS_BLACK;
     uint32         Planar          = 1;
     uint32         Predictor       = 1;
     uint64         RowsPerStrip    = 0;
@@ -131,7 +131,7 @@ struct FTIFFPage
     bool           bAssociatedAlpha = false;
     uint32         FillOrder       = 1;
     uint32         Orientation     = 1;
-    uint32         InkSet          = InkSetCMYK;
+    uint32         InkSet          = INK_SET_CMYK;
     TArray<uint64> ColorMap;
     uint64         TablesOffset    = 0;
     uint64         TablesSize      = 0;
@@ -163,12 +163,12 @@ static uint64 GetLargestRatio(uint32 Compression)
 {
     switch (Compression)
     {
-        case CompressionNone:       return 1;
-        case CompressionPackBits:   return 64;
-        case CompressionLZW:        return 2560;
-        case CompressionDeflate:
-        case CompressionOldDeflate: return 1032;
-        default:                    return 0;
+        case COMPRESSION_NONE:        return 1;
+        case COMPRESSION_PACK_BITS:   return 64;
+        case COMPRESSION_LZW:         return 2560;
+        case COMPRESSION_DEFLATE:
+        case COMPRESSION_OLD_DEFLATE: return 1032;
+        default:                      return 0;
     }
 }
 
@@ -327,14 +327,14 @@ static bool FindPage(const FTIFFFile& File, uint64 FirstOffset, int32 Wanted, TA
     TArray<uint64>     Visited;
     uint64             Offset = FirstOffset;
     OutNumPages = 0;
-    for (int32 Page = 0; Page < MaxPages && Offset != 0 && !Visited.Contains(Offset); ++Page)
+    for (int32 Page = 0; Page < MAX_PAGES && Offset != 0 && !Visited.Contains(Offset); ++Page)
     {
         Visited.Add(Offset);
 
         // A broken directory past the page read ends the count rather than the read
         uint64 Next        = 0;
         uint64 SubfileType = 0;
-        if (!ReadDirectory(File, Offset, Fields, Next, OutError) || !ReadShared(File, Fields, TagNewSubfileType, 0, SubfileType, OutError))
+        if (!ReadDirectory(File, Offset, Fields, Next, OutError) || !ReadShared(File, Fields, TAG_NEW_SUBFILE_TYPE, 0, SubfileType, OutError))
         {
             if (OutNumPages > Wanted)
             {
@@ -345,7 +345,7 @@ static bool FindPage(const FTIFFFile& File, uint64 FirstOffset, int32 Wanted, TA
             return false;
         }
 
-        if ((SubfileType & (SubfileReduced | SubfileMask)) == 0)
+        if ((SubfileType & (SUBFILE_REDUCED | SUBFILE_MASK)) == 0)
         {
             if (OutNumPages == Wanted)
             {
@@ -370,22 +370,22 @@ static bool FindPage(const FTIFFFile& File, uint64 FirstOffset, int32 Wanted, TA
 static bool ReadPage(const FTIFFFile& File, const TArray<FTIFFField>& Fields, FTIFFPage& OutPage, FString& OutError)
 {
     uint64 Width = 0, Height = 0, Samples = 0, Bits = 0, Format = 0, Compression = 0, Photometric = 0, Planar = 0, Predictor = 0, RowsPerStrip = 0;
-    if (!ReadShared(File, Fields, TagImageWidth, 0, Width, OutError) || !ReadShared(File, Fields, TagImageLength, 0, Height, OutError) ||
-        !ReadShared(File, Fields, TagSamplesPerPixel, 1, Samples, OutError) || !ReadShared(File, Fields, TagBitsPerSample, 1, Bits, OutError) ||
-        !ReadShared(File, Fields, TagSampleFormat, SampleFormatUInt, Format, OutError) || !ReadShared(File, Fields, TagCompression, CompressionNone, Compression, OutError) ||
-        !ReadShared(File, Fields, TagPlanarConfiguration, 1, Planar, OutError) || !ReadShared(File, Fields, TagPredictor, 1, Predictor, OutError) ||
-        !ReadShared(File, Fields, TagRowsPerStrip, 0xFFFFFFFFull, RowsPerStrip, OutError))
+    if (!ReadShared(File, Fields, TAG_IMAGE_WIDTH, 0, Width, OutError) || !ReadShared(File, Fields, TAG_IMAGE_LENGTH, 0, Height, OutError) ||
+        !ReadShared(File, Fields, TAG_SAMPLES_PER_PIXEL, 1, Samples, OutError) || !ReadShared(File, Fields, TAG_BITS_PER_SAMPLE, 1, Bits, OutError) ||
+        !ReadShared(File, Fields, TAG_SAMPLE_FORMAT, SAMPLE_FORMAT_UINT, Format, OutError) || !ReadShared(File, Fields, TAG_COMPRESSION, COMPRESSION_NONE, Compression, OutError) ||
+        !ReadShared(File, Fields, TAG_PLANAR_CONFIGURATION, 1, Planar, OutError) || !ReadShared(File, Fields, TAG_PREDICTOR, 1, Predictor, OutError) ||
+        !ReadShared(File, Fields, TAG_ROWS_PER_STRIP, 0xFFFFFFFFull, RowsPerStrip, OutError))
     {
         return false;
     }
 
     // Without a photometric field, few samples are grey and more are RGB
-    if (!ReadShared(File, Fields, TagPhotometric, Samples >= 3 ? PhotometricRGB : PhotometricMinIsBlack, Photometric, OutError))
+    if (!ReadShared(File, Fields, TAG_PHOTOMETRIC, Samples >= 3 ? PHOTOMETRIC_RGB : PHOTOMETRIC_MIN_IS_BLACK, Photometric, OutError))
     {
         return false;
     }
 
-    if (Width == 0 || Height == 0 || Width > MaxSide || Height > MaxSide || Samples == 0 || Samples > 64)
+    if (Width == 0 || Height == 0 || Width > MAX_SIDE || Height > MAX_SIDE || Samples == 0 || Samples > 64)
     {
         OutError = FString::Printf(TEXT("its size, %llu x %llu with %llu samples a pixel, isn't one that can be read"), Width, Height, Samples);
         return false;
@@ -395,17 +395,17 @@ static bool ReadPage(const FTIFFFile& File, const TArray<FTIFFField>& Fields, FT
     OutPage.Height          = static_cast<int64>(Height);
     OutPage.SamplesPerPixel = static_cast<uint32>(Samples);
     OutPage.BitsPerSample   = static_cast<uint32>(Bits);
-    OutPage.SampleFormat    = static_cast<uint32>(Format == 4 ? SampleFormatUInt : Format);
+    OutPage.SampleFormat    = static_cast<uint32>(Format == 4 ? SAMPLE_FORMAT_UINT : Format);
     OutPage.Compression     = static_cast<uint32>(Compression);
     OutPage.Photometric     = static_cast<uint32>(Photometric);
     OutPage.Planar          = static_cast<uint32>(Planar);
     OutPage.Predictor       = static_cast<uint32>(Predictor);
     OutPage.RowsPerStrip    = Math::Clamp<uint64>(RowsPerStrip, 1, Height);
-    OutPage.bTiled          = FindField(Fields, TagTileWidth) != nullptr;
+    OutPage.bTiled          = FindField(Fields, TAG_TILE_WIDTH) != nullptr;
 
-    uint64 FillOrder = 1, Orientation = 1, InkSet = InkSetCMYK;
-    if (!ReadShared(File, Fields, TagFillOrder, 1, FillOrder, OutError) || !ReadShared(File, Fields, TagOrientation, 1, Orientation, OutError) ||
-        !ReadShared(File, Fields, TagInkSet, InkSetCMYK, InkSet, OutError))
+    uint64 FillOrder = 1, Orientation = 1, InkSet = INK_SET_CMYK;
+    if (!ReadShared(File, Fields, TAG_FILL_ORDER, 1, FillOrder, OutError) || !ReadShared(File, Fields, TAG_ORIENTATION, 1, Orientation, OutError) ||
+        !ReadShared(File, Fields, TAG_INK_SET, INK_SET_CMYK, InkSet, OutError))
     {
         return false;
     }
@@ -413,7 +413,7 @@ static bool ReadPage(const FTIFFFile& File, const TArray<FTIFFField>& Fields, FT
     OutPage.FillOrder   = static_cast<uint32>(FillOrder);
     OutPage.Orientation = Orientation >= 1 && Orientation <= 8 ? static_cast<uint32>(Orientation) : 1;
     OutPage.InkSet      = static_cast<uint32>(InkSet);
-    if (const FTIFFField* ColorMap = FindField(Fields, TagColorMap))
+    if (const FTIFFField* ColorMap = FindField(Fields, TAG_COLOR_MAP))
     {
         ReadIntegers(File, *ColorMap, OutPage.ColorMap);
 
@@ -430,34 +430,34 @@ static bool ReadPage(const FTIFFFile& File, const TArray<FTIFFField>& Fields, FT
         }
     }
 
-    if (const FTIFFField* Tables = FindField(Fields, TagJPEGTables); Tables && GetTypeSize(Tables->Type) == 1)
+    if (const FTIFFField* Tables = FindField(Fields, TAG_JPEG_TABLES); Tables && GetTypeSize(Tables->Type) == 1)
     {
         OutPage.TablesOffset = Tables->Offset;
         OutPage.TablesSize   = Tables->Count;
     }
 
-    if (const FTIFFField* Profile = FindField(Fields, TagICCProfile); Profile && GetTypeSize(Profile->Type) == 1 && Profile->Count <= uint64(TNumericLimits<int32>::Max()))
+    if (const FTIFFField* Profile = FindField(Fields, TAG_ICC_PROFILE); Profile && GetTypeSize(Profile->Type) == 1 && Profile->Count <= uint64(TNumericLimits<int32>::Max()))
     {
         OutPage.ICCOffset = Profile->Offset;
         OutPage.ICCSize   = Profile->Count;
     }
 
-    if (const FTIFFField* Extra = FindField(Fields, TagExtraSamples))
+    if (const FTIFFField* Extra = FindField(Fields, TAG_EXTRA_SAMPLES))
     {
         TArray<uint64> Kinds;
-        OutPage.bAssociatedAlpha = ReadIntegers(File, *Extra, Kinds) && !Kinds.IsEmpty() && Kinds[0] == ExtraSampleAssociated;
+        OutPage.bAssociatedAlpha = ReadIntegers(File, *Extra, Kinds) && !Kinds.IsEmpty() && Kinds[0] == EXTRA_SAMPLE_ASSOCIATED;
     }
 
     // Tiles have a size and their own offsets; a tile's width and length are multiples of 16
     if (OutPage.bTiled)
     {
         uint64 TileWidth = 0, TileLength = 0;
-        if (!ReadShared(File, Fields, TagTileWidth, 0, TileWidth, OutError) || !ReadShared(File, Fields, TagTileLength, 0, TileLength, OutError))
+        if (!ReadShared(File, Fields, TAG_TILE_WIDTH, 0, TileWidth, OutError) || !ReadShared(File, Fields, TAG_TILE_LENGTH, 0, TileLength, OutError))
         {
             return false;
         }
 
-        if (TileWidth == 0 || TileLength == 0 || TileWidth > MaxSide || TileLength > MaxSide)
+        if (TileWidth == 0 || TileLength == 0 || TileWidth > MAX_SIDE || TileLength > MAX_SIDE)
         {
             OutError = FString::Printf(TEXT("its tiles, %llu x %llu, aren't a size that can be read"), TileWidth, TileLength);
             return false;
@@ -467,8 +467,8 @@ static bool ReadPage(const FTIFFFile& File, const TArray<FTIFFField>& Fields, FT
         OutPage.TileLength = static_cast<int64>(TileLength);
     }
 
-    const FTIFFField* Offsets = FindField(Fields, OutPage.bTiled ? TagTileOffsets : TagStripOffsets);
-    const FTIFFField* Counts  = FindField(Fields, OutPage.bTiled ? TagTileByteCounts : TagStripByteCounts);
+    const FTIFFField* Offsets = FindField(Fields, OutPage.bTiled ? TAG_TILE_OFFSETS : TAG_STRIP_OFFSETS);
+    const FTIFFField* Counts  = FindField(Fields, OutPage.bTiled ? TAG_TILE_BYTE_COUNTS : TAG_STRIP_BYTE_COUNTS);
     const bool        bOffsets = Offsets && ReadIntegers(File, *Offsets, OutPage.Offsets);
 
     // Without byte counts, a page's only strip or tile runs to the end of the file at most
@@ -501,7 +501,7 @@ public:
     {
         if (Position + NumBits > Size * 8)
         {
-            return LZWEnd;
+            return LZW_END;
         }
 
         // A code is 12 bits at most, so it's within three bytes wherever it starts
@@ -528,10 +528,10 @@ static bool DecodeLZW(const uint8* Data, uint64 Size, uint8* Output, uint64 Capa
     const bool    bOldStyle = Size >= 2 && Data[0] == 0 && (Data[1] & 1) != 0;
     FLZWBitReader Reader(Data, Size, bOldStyle);
 
-    uint16 Prefixes[LZWMaxCodes];
-    uint8  Suffixes[LZWMaxCodes];
-    uint8  Firsts[LZWMaxCodes];
-    uint16 Lengths[LZWMaxCodes];
+    uint16 Prefixes[LZW_MAX_CODES];
+    uint8  Suffixes[LZW_MAX_CODES];
+    uint8  Firsts[LZW_MAX_CODES];
+    uint16 Lengths[LZW_MAX_CODES];
     for (uint32 Code = 0; Code < 256; ++Code)
     {
         Prefixes[Code] = 0;
@@ -540,33 +540,33 @@ static bool DecodeLZW(const uint8* Data, uint64 Size, uint8* Output, uint64 Capa
         Lengths[Code]  = 1;
     }
 
-    uint32 Next     = LZWFirst;
+    uint32 Next     = LZW_FIRST;
     uint32 Width    = 9;
-    uint32 Previous = LZWMaxCodes;
+    uint32 Previous = LZW_MAX_CODES;
     OutWritten = 0;
     while (OutWritten < Capacity)
     {
         const uint32 Code = Reader.Read(Width);
-        if (Code == LZWEnd)
+        if (Code == LZW_END)
         {
             break;
         }
 
-        if (Code == LZWClear)
+        if (Code == LZW_CLEAR)
         {
-            Next     = LZWFirst;
+            Next     = LZW_FIRST;
             Width    = 9;
-            Previous = LZWMaxCodes;
+            Previous = LZW_MAX_CODES;
             continue;
         }
 
         // A code one past the table is the previous string and its own first byte
-        if (Code > Next || Code >= LZWMaxCodes || (Code == Next && Previous == LZWMaxCodes))
+        if (Code > Next || Code >= LZW_MAX_CODES || (Code == Next && Previous == LZW_MAX_CODES))
         {
             return false;
         }
 
-        if (Previous != LZWMaxCodes && Next < LZWMaxCodes)
+        if (Previous != LZW_MAX_CODES && Next < LZW_MAX_CODES)
         {
             Prefixes[Next] = static_cast<uint16>(Previous);
             Suffixes[Next] = Code == Next ? Firsts[Previous] : Firsts[Code];
@@ -631,12 +631,12 @@ static bool DecompressBlock(uint32 Compression, const uint8* Data, uint64 Size, 
     uint64 Written = 0;
     switch (Compression)
     {
-        case CompressionNone:
+        case COMPRESSION_NONE:
             Written = Math::Min<uint64>(Size, uint64(InOutBlock.Size()));
             Memory::Memcpy(InOutBlock.Data(), Data, Written);
             break;
 
-        case CompressionLZW:
+        case COMPRESSION_LZW:
             if (!DecodeLZW(Data, Size, InOutBlock.Data(), uint64(InOutBlock.Size()), Written))
             {
                 return false;
@@ -644,8 +644,8 @@ static bool DecompressBlock(uint32 Compression, const uint8* Data, uint64 Size, 
 
             break;
 
-        case CompressionDeflate:
-        case CompressionOldDeflate:
+        case COMPRESSION_DEFLATE:
+        case COMPRESSION_OLD_DEFLATE:
             if (!Inflate::DecompressZlib(Data, Size, InOutBlock.Data(), uint64(InOutBlock.Size()), &Written))
             {
                 return false;
@@ -653,11 +653,11 @@ static bool DecompressBlock(uint32 Compression, const uint8* Data, uint64 Size, 
 
             break;
 
-        case CompressionPackBits:
+        case COMPRESSION_PACK_BITS:
             DecodePackBits(Data, Size, InOutBlock.Data(), uint64(InOutBlock.Size()), Written);
             break;
 
-        case CompressionZSTD:
+        case COMPRESSION_ZSTD:
         {
             FString Reason;
             if (!Zstd::Decompress(Data, Size, InOutBlock.Data(), uint64(InOutBlock.Size()), Written, Reason))
@@ -700,9 +700,9 @@ static bool CheckSupported(FTIFFPage& InOutPage, FString& OutError)
 {
     const FTIFFPage& Page        = InOutPage;
     const uint32     Compression = Page.Compression;
-    const bool       bJPEG       = Compression == CompressionJPEG;
-    if (Compression != CompressionNone && Compression != CompressionLZW && Compression != CompressionDeflate && Compression != CompressionOldDeflate &&
-        Compression != CompressionPackBits && Compression != CompressionZSTD && !bJPEG)
+    const bool       bJPEG       = Compression == COMPRESSION_JPEG;
+    if (Compression != COMPRESSION_NONE && Compression != COMPRESSION_LZW && Compression != COMPRESSION_DEFLATE && Compression != COMPRESSION_OLD_DEFLATE &&
+        Compression != COMPRESSION_PACK_BITS && Compression != COMPRESSION_ZSTD && !bJPEG)
     {
         const CHAR_T* Name = GetCompressionName(Compression);
         OutError = Name ? FString::Printf(TEXT("it uses %s compression, which this reader doesn't read"), Name) :
@@ -710,16 +710,16 @@ static bool CheckSupported(FTIFFPage& InOutPage, FString& OutError)
         return false;
     }
 
-    if ((Page.Planar != 1 && Page.Planar != PlanarSeparate) || (Page.FillOrder != 1 && Page.FillOrder != 2))
+    if ((Page.Planar != 1 && Page.Planar != PLANAR_SEPARATE) || (Page.FillOrder != 1 && Page.FillOrder != 2))
     {
         OutError = FString::Printf(TEXT("its planar configuration %u or fill order %u isn't one TIFF defines"), Page.Planar, Page.FillOrder);
         return false;
     }
 
     const uint32 Bits    = Page.BitsPerSample;
-    const bool   bFloat  = Page.SampleFormat == SampleFormatFloat;
-    const bool   bSigned = Page.SampleFormat == SampleFormatInt;
-    const bool   bKnown  = Page.SampleFormat == SampleFormatUInt || bSigned || bFloat;
+    const bool   bFloat  = Page.SampleFormat == SAMPLE_FORMAT_FLOAT;
+    const bool   bSigned = Page.SampleFormat == SAMPLE_FORMAT_INT;
+    const bool   bKnown  = Page.SampleFormat == SAMPLE_FORMAT_UINT || bSigned || bFloat;
     const bool   bDepths = bFloat ? (Bits == 16 || Bits == 32 || Bits == 64) : (Bits == 8 || Bits == 16 || Bits == 32 || (!bSigned && (Bits == 1 || Bits == 2 || Bits == 4)));
     if (!bKnown || !bDepths)
     {
@@ -728,21 +728,21 @@ static bool CheckSupported(FTIFFPage& InOutPage, FString& OutError)
     }
 
     // The predictor is part of these compressions; the field means nothing beside another, whose samples libtiff takes as they are
-    if (Compression != CompressionLZW && Compression != CompressionDeflate && Compression != CompressionOldDeflate && Compression != CompressionZSTD)
+    if (Compression != COMPRESSION_LZW && Compression != COMPRESSION_DEFLATE && Compression != COMPRESSION_OLD_DEFLATE && Compression != COMPRESSION_ZSTD)
     {
-        InOutPage.Predictor = PredictorNone;
+        InOutPage.Predictor = PREDICTOR_NONE;
     }
 
     // The horizontal predictor differences integers of 8 bits or more, the floating-point one floats' bytes
-    if ((Page.Predictor == PredictorHorizontal && (bFloat || Bits < 8)) || (Page.Predictor == PredictorFloat && !bFloat) ||
-        (Page.Predictor != PredictorNone && Page.Predictor != PredictorHorizontal && Page.Predictor != PredictorFloat))
+    if ((Page.Predictor == PREDICTOR_HORIZONTAL && (bFloat || Bits < 8)) || (Page.Predictor == PREDICTOR_FLOAT && !bFloat) ||
+        (Page.Predictor != PREDICTOR_NONE && Page.Predictor != PREDICTOR_HORIZONTAL && Page.Predictor != PREDICTOR_FLOAT))
     {
         OutError = FString::Printf(TEXT("it uses predictor %u on %u-bit %s samples, which TIFF doesn't define"), Page.Predictor, Bits, bFloat ? TEXT("float") : TEXT("integer"));
         return false;
     }
 
     // JPEG holds 8-bit grey or colour, every sample in each strip or tile
-    if (bJPEG && (Bits != 8 || Page.SampleFormat != SampleFormatUInt || Page.Planar != 1 || (Page.SamplesPerPixel != 1 && Page.SamplesPerPixel != 3)))
+    if (bJPEG && (Bits != 8 || Page.SampleFormat != SAMPLE_FORMAT_UINT || Page.Planar != 1 || (Page.SamplesPerPixel != 1 && Page.SamplesPerPixel != 3)))
     {
         OutError = FString::Printf(TEXT("it holds %u %u-bit samples a pixel as JPEG, which this reader takes only as 8-bit grey or colour, all samples together"), Page.SamplesPerPixel, Bits);
         return false;
@@ -750,14 +750,14 @@ static bool CheckSupported(FTIFFPage& InOutPage, FString& OutError)
 
     switch (Page.Photometric)
     {
-        case PhotometricMinIsWhite: InOutPage.Color = ETIFFColor::InvertedGrey; InOutPage.NumColor = 1; break;
-        case PhotometricMinIsBlack: InOutPage.Color = ETIFFColor::Grey;         InOutPage.NumColor = 1; break;
-        case PhotometricRGB:        InOutPage.Color = ETIFFColor::RGB;          InOutPage.NumColor = 3; break;
+        case PHOTOMETRIC_MIN_IS_WHITE: InOutPage.Color = ETIFFColor::InvertedGrey; InOutPage.NumColor = 1; break;
+        case PHOTOMETRIC_MIN_IS_BLACK: InOutPage.Color = ETIFFColor::Grey;         InOutPage.NumColor = 1; break;
+        case PHOTOMETRIC_RGB:          InOutPage.Color = ETIFFColor::RGB;          InOutPage.NumColor = 3; break;
 
-        case PhotometricPalette:
+        case PHOTOMETRIC_PALETTE:
             InOutPage.Color    = ETIFFColor::Palette;
             InOutPage.NumColor = 1;
-            if (Bits > 8 || Page.SampleFormat != SampleFormatUInt || uint64(Page.ColorMap.Size()) != (3ull << Bits))
+            if (Bits > 8 || Page.SampleFormat != SAMPLE_FORMAT_UINT || uint64(Page.ColorMap.Size()) != (3ull << Bits))
             {
                 OutError = FString::Printf(TEXT("its palette of %u-bit indices has %d entries where it needs %llu"), Bits, Page.ColorMap.Size(), 3ull << Math::Min<uint32>(Bits, 32));
                 return false;
@@ -765,10 +765,10 @@ static bool CheckSupported(FTIFFPage& InOutPage, FString& OutError)
 
             break;
 
-        case PhotometricSeparated:
+        case PHOTOMETRIC_SEPARATED:
             InOutPage.Color    = ETIFFColor::CMYK;
             InOutPage.NumColor = 4;
-            if (Page.InkSet != InkSetCMYK)
+            if (Page.InkSet != INK_SET_CMYK)
             {
                 OutError = FString::Printf(TEXT("it's separated into inks other than CMYK (ink set %u), which this reader doesn't read"), Page.InkSet);
                 return false;
@@ -777,7 +777,7 @@ static bool CheckSupported(FTIFFPage& InOutPage, FString& OutError)
             break;
 
         // The JPEG decoder makes RGB of YCbCr
-        case PhotometricYCbCr:
+        case PHOTOMETRIC_YCBCR:
             InOutPage.Color    = ETIFFColor::RGB;
             InOutPage.NumColor = 3;
             if (!bJPEG)
@@ -840,7 +840,7 @@ static FTIFFBlock GetBlock(const FTIFFPage& Page, int64 Number)
     const int64 Index  = Number % (Across * Down);
     Block.X          = (Index % Across) * Block.Width;
     Block.Y          = (Index / Across) * Block.Height;
-    Block.Plane      = Page.Planar == PlanarSeparate ? static_cast<int32>(Number / (Across * Down)) : -1;
+    Block.Plane      = Page.Planar == PLANAR_SEPARATE ? static_cast<int32>(Number / (Across * Down)) : -1;
     Block.NumSamples = Block.Plane < 0 ? Page.SamplesPerPixel : 1;
     Block.RowBytes   = (Block.Width * Block.NumSamples * Page.BitsPerSample + 7) / 8;
     Block.NeededRows = Page.bTiled ? Block.Height : Math::Min(Block.Height, Page.Height - Block.Y);
@@ -856,7 +856,7 @@ static bool CanHold(const FTIFFFile& File, const FTIFFPage& Page, const FTIFFBlo
 
 static bool IsByteSamples(const FTIFFPage& Page)
 {
-    return Page.SampleFormat == SampleFormatUInt && Page.BitsPerSample <= 8;
+    return Page.SampleFormat == SAMPLE_FORMAT_UINT && Page.BitsPerSample <= 8;
 }
 
 // The floating-point predictor, as libtiff's fpAcc: a row's bytes summed with the bytes a pixel before, then regrouped from planes of each
@@ -902,7 +902,7 @@ static uint64 ReadSampleBits(const uint8* Row, int64 Index, uint32 Bits, bool bB
 static float ConvertSample(const FTIFFPage& Page, uint64 Value)
 {
     const uint32 Bits = Page.BitsPerSample;
-    if (Page.SampleFormat == SampleFormatFloat)
+    if (Page.SampleFormat == SAMPLE_FORMAT_FLOAT)
     {
         if (Bits == 16)
         {
@@ -925,7 +925,7 @@ static float ConvertSample(const FTIFFPage& Page, uint64 Value)
     }
 
     const uint64 Largest = Bits >= 64 ? ~0ull : (1ull << Bits) - 1ull;
-    if (Page.SampleFormat == SampleFormatInt)
+    if (Page.SampleFormat == SAMPLE_FORMAT_INT)
     {
         const int64 Signed = static_cast<int64>(Value << (64 - Bits)) >> (64 - Bits);
         return Math::Max(static_cast<float>(double(Signed) / double(Largest >> 1)), -1.0f);
@@ -946,7 +946,7 @@ static bool DecodeJPEGBlock(const FTIFFFile& File, const FTIFFPage& Page, const 
         Options.TablesSize = Page.TablesSize;
     }
 
-    Options.ColorSpace = Page.Photometric == PhotometricYCbCr ? EJPEGColorSpace::YCbCr : (Samples == 1 ? EJPEGColorSpace::Grey : EJPEGColorSpace::RGB);
+    Options.ColorSpace = Page.Photometric == PHOTOMETRIC_YCBCR ? EJPEGColorSpace::YCbCr : (Samples == 1 ? EJPEGColorSpace::Grey : EJPEGColorSpace::RGB);
 
     FJPEGImage Image;
     FString    Error;
@@ -991,7 +991,7 @@ static bool DecodeBlock(const FTIFFFile& File, const FTIFFPage& Page, const FTIF
 
     // Bits filled from the lowest are put back highest first; a JPEG stream's are never filled so, as libtiff has it
     const uint8* Data = File.Data + Offset;
-    if (Page.FillOrder == 2 && Page.Compression != CompressionJPEG)
+    if (Page.FillOrder == 2 && Page.Compression != COMPRESSION_JPEG)
     {
         Scratch.Reset(Data, static_cast<int64>(Bytes));
         for (uint8& Byte : Scratch)
@@ -1002,14 +1002,14 @@ static bool DecodeBlock(const FTIFFFile& File, const FTIFFPage& Page, const FTIF
         Data = Scratch.Data();
     }
 
-    if (Page.Compression == CompressionJPEG ? !DecodeJPEGBlock(File, Page, Data, Bytes, BlockSamples, NumColumns, NeededRows, RowBytes, Buffer)
+    if (Page.Compression == COMPRESSION_JPEG ? !DecodeJPEGBlock(File, Page, Data, Bytes, BlockSamples, NumColumns, NeededRows, RowBytes, Buffer)
                                             : !DecompressBlock(Page.Compression, Data, Bytes, Buffer, uint64(NeededRows * RowBytes)))
     {
         return false;
     }
 
     // Floats with their predictor undone have their bytes from the highest whatever the file's order
-    const bool  bFloatPredictor = Page.Predictor == PredictorFloat;
+    const bool  bFloatPredictor = Page.Predictor == PREDICTOR_FLOAT;
     const bool  bBigEndian      = File.bBigEndian || bFloatPredictor;
     const bool  bBytes          = IsByteSamples(Page);
     const int64 Mask            = Bits >= 64 ? -1 : int64((1ull << Bits) - 1ull);
@@ -1030,7 +1030,7 @@ static bool DecodeBlock(const FTIFFFile& File, const FTIFFPage& Page, const FTIF
             for (int64 Sample = 0; Sample < BlockSamples; ++Sample)
             {
                 uint64 Value = ReadSampleBits(RowData, Column * BlockSamples + Sample, Bits, bBigEndian);
-                if (Page.Predictor == PredictorHorizontal && Column > 0)
+                if (Page.Predictor == PREDICTOR_HORIZONTAL && Column > 0)
                 {
                     Value = (Value + Previous[static_cast<int32>(Sample)]) & uint64(Mask);
                 }
@@ -1181,8 +1181,8 @@ bool TIFF::IsTIFF(const uint8* Data, uint64 Size)
         return false;
     }
 
-    const bool bLittle = Data[0] == 'I' && Data[1] == 'I' && (Data[2] == ClassicMagic || Data[2] == BigTIFFMagic) && Data[3] == 0;
-    const bool bBig    = Data[0] == 'M' && Data[1] == 'M' && Data[2] == 0 && (Data[3] == ClassicMagic || Data[3] == BigTIFFMagic);
+    const bool bLittle = Data[0] == 'I' && Data[1] == 'I' && (Data[2] == CLASSIC_MAGIC || Data[2] == BIGTIFF_MAGIC) && Data[3] == 0;
+    const bool bBig    = Data[0] == 'M' && Data[1] == 'M' && Data[2] == 0 && (Data[3] == CLASSIC_MAGIC || Data[3] == BIGTIFF_MAGIC);
     return bLittle || bBig;
 }
 
@@ -1200,7 +1200,7 @@ bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutIma
     File.Data       = Data;
     File.Size       = Size;
     File.bBigEndian = Data[0] == 'M';
-    File.bBigTIFF   = ReadUnsigned(File, 2, 2) == BigTIFFMagic;
+    File.bBigTIFF   = ReadUnsigned(File, 2, 2) == BIGTIFF_MAGIC;
 
     // A BigTIFF's header names 8-byte offsets and takes 16 bytes
     if (File.bBigTIFF && (Size < 16 || ReadUnsigned(File, 4, 2) != 8 || ReadUnsigned(File, 6, 2) != 0))
@@ -1224,7 +1224,7 @@ bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutIma
     OutImage.Height      = static_cast<int32>(bSwap ? Page.Width : Page.Height);
     OutImage.NumChannels = (bColor ? 3 : 1) + (Page.SamplesPerPixel > Page.NumColor ? 1 : 0);
     OutImage.bDeep       = !IsByteSamples(Page);
-    OutImage.bHDR        = Page.SampleFormat == SampleFormatFloat;
+    OutImage.bHDR        = Page.SampleFormat == SAMPLE_FORMAT_FLOAT;
     OutImage.Warning     = Page.Color == ETIFFColor::CMYK ? FString(TEXT("its CMYK was converted to RGB without colour management")) : FString();
     OutImage.ICCProfile.Reset(File.Data + Page.ICCOffset, static_cast<int32>(Page.ICCSize));
     if (!bDecode)
@@ -1236,7 +1236,7 @@ bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutIma
     const FTIFFBlock First     = GetBlock(Page, 0);
     const int64      Across    = (Page.Width + First.Width - 1) / First.Width;
     const int64      Down      = (Page.Height + First.Height - 1) / First.Height;
-    const int64      NumPlanes = Page.Planar == PlanarSeparate ? Page.SamplesPerPixel : 1;
+    const int64      NumPlanes = Page.Planar == PLANAR_SEPARATE ? Page.SamplesPerPixel : 1;
     if (int64(Page.Offsets.Size()) < Across * Down * NumPlanes)
     {
         OutError = FString::Printf(TEXT("it has %d %s where its image needs %lld"), Page.Offsets.Size(), Page.bTiled ? TEXT("tiles") : TEXT("strips"), Across * Down * NumPlanes);
@@ -1285,7 +1285,7 @@ bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutIma
                 return;
             }
         }
-    }, static_cast<int32>(Math::Clamp<int64>(PixelsPerJob / (First.Width * First.Height), 1, NumBlocks)));
+    }, static_cast<int32>(Math::Clamp<int64>(PIXELS_PER_JOB / (First.Width * First.Height), 1, NumBlocks)));
 
     if (Failed < NumBlocks)
     {
@@ -1295,7 +1295,7 @@ bool TIFF::Read(const uint8* Data, uint64 Size, bool bDecode, FTIFFImage& OutIma
     Tasks::ParallelFor(static_cast<int32>(Page.Height), [&](int32 Row)
     {
         ConvertRow(Page, Samples, Row, OutImage);
-    }, static_cast<int32>(PixelsPerJob / Page.Width));
+    }, static_cast<int32>(PIXELS_PER_JOB / Page.Width));
 
     if (!OrientPixels(Page.Orientation, Page.Width, Page.Height, OutImage.Pixels) || !OrientPixels(Page.Orientation, Page.Width, Page.Height, OutImage.Colors))
     {

@@ -16,13 +16,13 @@
 // import keeps Y up, scales to metres (Maya writes centimetres), mirrors into the engine's space as the other importers do, and winds
 // every triangle as the engine expects
 
-static constexpr int32  NurbsSegmentsPerSpan = 8;
-static constexpr double MayaMetersPerUnit    = 0.01;
-static constexpr int32  MaxDepth             = 256;
+static constexpr int32  NURBS_SEGMENTS_PER_SPAN = 8;
+static constexpr double MAYA_METERS_PER_UNIT    = 0.01;
+static constexpr int32  MAX_DEPTH               = 256;
 
 // What a small file can ask for without holding it: a node for each instance of an instance, and a frame for each sample stored once
-static constexpr int32  MaxNodes             = 1 << 22;
-static constexpr uint32 MaxCacheFrames       = 1u << 20;
+static constexpr int32  MAX_NODES        = 1 << 22;
+static constexpr uint32 MAX_CACHE_FRAMES = 1u << 20;
 
 // The import's space: the source's units in metres, and the mirrors the import flags ask for, each of which turns the winding over
 class FAlembicSpace
@@ -482,7 +482,7 @@ static bool ReadSurface(const FAlembicArchive& Archive, int32 Object, const FAle
         {
             FAlembicNuPatch     Patch;
             FAlembicSurfaceMesh Tessellated;
-            if (!AlembicSchemas::ReadNuPatch(Archive, Object, Selector, Patch, OutError) || !AlembicSchemas::TessellateNuPatch(Patch, NurbsSegmentsPerSpan, Tessellated, OutError))
+            if (!AlembicSchemas::ReadNuPatch(Archive, Object, Selector, Patch, OutError) || !AlembicSchemas::TessellateNuPatch(Patch, NURBS_SEGMENTS_PER_SPAN, Tessellated, OutError))
             {
                 return false;
             }
@@ -695,7 +695,7 @@ public:
             Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' was written by %s, whose Alembic files are in centimetres, so it's scaled to metres"), *Filename, *Info.Application));
         }
 
-        Space = FAlembicSpace(bMaya ? MayaMetersPerUnit : 1.0, Options.Flags);
+        Space = FAlembicSpace(bMaya ? MAYA_METERS_PER_UNIT : 1.0, Options.Flags);
 
         // The time the options give, within the archive's own; an archive that doesn't change has no time to keep within. Given a start, the
         // first frame is the first sample at or after it, as a cache's first frame is
@@ -735,9 +735,9 @@ private:
             return;
         }
 
-        if (Depth > MaxDepth)
+        if (Depth > MAX_DEPTH)
         {
-            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' nests deeper than %d objects, as instances of their own ancestors do, so what's below is left out"), *Archive->GetFullName(Object), MaxDepth));
+            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' nests deeper than %d objects, as instances of their own ancestors do, so what's below is left out"), *Archive->GetFullName(Object), MAX_DEPTH));
             return;
         }
 
@@ -755,9 +755,9 @@ private:
         }
 
         const int32 NodeIndex = Scene.Nodes.Size();
-        if (NodeIndex >= MaxNodes)
+        if (NodeIndex >= MAX_NODES)
         {
-            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' places more than %d objects, its instances' own among them, so the rest are left out"), *Filename, MaxNodes));
+            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' places more than %d objects, its instances' own among them, so the rest are left out"), *Filename, MAX_NODES));
             bFull = true;
             return;
         }
@@ -929,9 +929,9 @@ private:
         const FAlembicTimeSampling& Sampling    = Archive->GetTimeSampling(Property.TimeSampling);
         const uint32                FirstSample = Sampling.GetFloorSample(StartTime, Property.NumSamples).Index;
         const uint32                LastSample  = Sampling.GetCeilSample(EndTime, Property.NumSamples).Index;
-        if (LastSample - FirstSample >= MaxCacheFrames)
+        if (LastSample - FirstSample >= MAX_CACHE_FRAMES)
         {
-            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' has %u samples of its points, more than the %u frames a geometry cache is imported with, so it's imported as its first frame"), *Path, Property.NumSamples, MaxCacheFrames));
+            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' has %u samples of its points, more than the %u frames a geometry cache is imported with, so it's imported as its first frame"), *Path, Property.NumSamples, MAX_CACHE_FRAMES));
             return;
         }
 

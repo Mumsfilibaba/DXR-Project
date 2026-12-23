@@ -3,15 +3,15 @@
 #include "Core/Misc/ByteOrder.h"
 
 // LZ4: a match is at least 4 bytes, and a nibble of 15 continues its length in bytes of 255 until a smaller one
-static constexpr uint64 LZ4MinMatch        = 4;
-static constexpr uint64 LZ4NibbleContinues = 15;
-static constexpr uint8  LZ4ByteContinues   = 255;
+static constexpr uint64 LZ4_MIN_MATCH        = 4;
+static constexpr uint64 LZ4_NIBBLE_CONTINUES = 15;
+static constexpr uint8  LZ4_BYTE_CONTINUES   = 255;
 
 // Reads a length that continues in bytes of 255, adding them to Length
 static bool ReadLZ4Length(const uint8* Input, uint64 InputSize, uint64& InOutPosition, uint64& InOutLength)
 {
-    uint8 Byte = LZ4ByteContinues;
-    while (Byte == LZ4ByteContinues)
+    uint8 Byte = LZ4_BYTE_CONTINUES;
+    while (Byte == LZ4_BYTE_CONTINUES)
     {
         if (InOutPosition >= InputSize)
         {
@@ -41,7 +41,7 @@ bool LZ4::DecompressBlock(const uint8* Input, uint64 InputSize, uint8* Output, u
         const uint8 Token = Input[In++];
 
         uint64 LiteralLength = Token >> 4;
-        if (LiteralLength == LZ4NibbleContinues && !ReadLZ4Length(Input, InputSize, In, LiteralLength))
+        if (LiteralLength == LZ4_NIBBLE_CONTINUES && !ReadLZ4Length(Input, InputSize, In, LiteralLength))
         {
             return false;
         }
@@ -75,12 +75,12 @@ bool LZ4::DecompressBlock(const uint8* Input, uint64 InputSize, uint8* Output, u
         }
 
         uint64 MatchLength = Token & 0x0F;
-        if (MatchLength == LZ4NibbleContinues && !ReadLZ4Length(Input, InputSize, In, MatchLength))
+        if (MatchLength == LZ4_NIBBLE_CONTINUES && !ReadLZ4Length(Input, InputSize, In, MatchLength))
         {
             return false;
         }
 
-        MatchLength += LZ4MinMatch;
+        MatchLength += LZ4_MIN_MATCH;
         if (MatchLength > OutputCapacity - Out)
         {
             return false;

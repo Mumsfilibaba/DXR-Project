@@ -12,7 +12,7 @@
 // and ".geom" for the rest, ".faceset" for face sets; an object's visibility is "visible" in its top compound. Bounds are six doubles, the
 // minimum and then the maximum corner
 
-static constexpr double DegreesToRadians = 3.14159265358979323846 / 180.0;
+static constexpr double DEGREES_TO_RADIANS = 3.14159265358979323846 / 180.0;
 
 struct FAlembicSchemaName
 {
@@ -21,7 +21,7 @@ struct FAlembicSchemaName
     const CHAR_T*  Compound;
 };
 
-static constexpr FAlembicSchemaName SchemaNames[] =
+static constexpr FAlembicSchemaName SCHEMA_NAMES[] =
 {
     { TEXT("AbcGeom_Xform_v3"),             EAlembicSchema::Xform,       TEXT(".xform") },
     { TEXT("AbcGeom_PolyMesh_v1"),          EAlembicSchema::PolyMesh,    TEXT(".geom") },
@@ -39,7 +39,7 @@ static constexpr FAlembicSchemaName SchemaNames[] =
 static const FAlembicSchemaName* FindSchemaName(const FAlembicArchive& Archive, int32 Object)
 {
     const FString Title = Archive.GetObjectAt(Object).MetaData.Get(FString(TEXT("schema")));
-    for (const FAlembicSchemaName& Name : SchemaNames)
+    for (const FAlembicSchemaName& Name : SCHEMA_NAMES)
     {
         if (Title == Name.Title)
         {
@@ -175,8 +175,8 @@ static FDoubleMatrix MakeRotation(double X, double Y, double Z, double Angle)
     X /= Length;
     Y /= Length;
     Z /= Length;
-    const double Cosine = std::cos(Angle * DegreesToRadians);
-    const double Sine   = std::sin(Angle * DegreesToRadians);
+    const double Cosine = std::cos(Angle * DEGREES_TO_RADIANS);
+    const double Sine   = std::sin(Angle * DEGREES_TO_RADIANS);
     const double Rest   = 1.0 - Cosine;
     Matrix.M[0][0] = X * X * Rest + Cosine;
     Matrix.M[0][1] = X * Y * Rest + Z * Sine;

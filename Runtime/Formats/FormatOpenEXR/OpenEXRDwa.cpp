@@ -34,18 +34,18 @@ enum EDwaCounter
     DwaNumCounters,
 };
 
-static constexpr uint64 DwaStaticHuffman = 0;
-static constexpr uint64 DwaDeflate       = 1;
+static constexpr uint64 DWA_STATIC_HUFFMAN = 0;
+static constexpr uint64 DWA_DEFLATE        = 1;
 
 // A run of zero AC coefficients is 0xFF00 plus its length, 0xFF00 itself ending the block
-static constexpr uint16 DwaRunMask = 0xFF00;
+static constexpr uint16 DWA_RUN_MASK = 0xFF00;
 
 // The most DEFLATE unpacks a byte to; OpenEXR's Huffman data, 255 values of 2 bytes from 9 bits, unpacks to less
-static constexpr uint64 DwaLargestRatio = 1032;
+static constexpr uint64 DWA_LARGEST_RATIO = 1032;
 
-static constexpr int32 DwaBlockSize   = 8;
-static constexpr int32 DwaBlockValues = 64;
-static constexpr int32 DwaMaxSuffix   = 128;
+static constexpr int32 DWA_BLOCK_SIZE   = 8;
+static constexpr int32 DWA_BLOCK_VALUES = 64;
+static constexpr int32 DWA_MAX_SUFFIX   = 128;
 
 // Which channels a chunk compresses how, by the name after the last '.' and the pixel type, with the slot of an RGB triplet
 struct FDwaRule
@@ -66,7 +66,7 @@ struct FDwaStaticRule
 };
 
 // The rules of version 0 and 1 chunks, matched ignoring case; version 2 chunks carry their own
-static constexpr FDwaStaticRule DwaLegacyRules[] =
+static constexpr FDwaStaticRule DWA_LEGACY_RULES[] =
 {
     { TEXT("r"),     EDwaScheme::LossyDct, EEXRPixelType::Half,   0 },
     { TEXT("r"),     EDwaScheme::LossyDct, EEXRPixelType::Float,  0 },
@@ -96,7 +96,7 @@ static constexpr FDwaStaticRule DwaLegacyRules[] =
 };
 
 // The zig-zag position of each coefficient in row-major order
-static constexpr uint8 DwaZigZag[DwaBlockValues] =
+static constexpr uint8 DWA_ZIG_ZAG[DWA_BLOCK_VALUES] =
 {
      0,  1,  5,  6, 14, 15, 27, 28,
      2,  4,  7, 13, 16, 26, 29, 42,
@@ -208,14 +208,14 @@ static void InverseDct8x8(float* Data)
         Values[7 * Stride] = Gamma[0] - Beta[0];
     };
 
-    for (int32 Row = 0; Row < DwaBlockSize; ++Row)
+    for (int32 Row = 0; Row < DWA_BLOCK_SIZE; ++Row)
     {
-        Transform(Data + Row * DwaBlockSize, 1);
+        Transform(Data + Row * DWA_BLOCK_SIZE, 1);
     }
 
-    for (int32 Column = 0; Column < DwaBlockSize; ++Column)
+    for (int32 Column = 0; Column < DWA_BLOCK_SIZE; ++Column)
     {
-        Transform(Data + Column, DwaBlockSize);
+        Transform(Data + Column, DWA_BLOCK_SIZE);
     }
 }
 
@@ -262,7 +262,7 @@ static bool ReadRules(FBinaryReader& Reader, TArray<FDwaRule>& OutRules)
     while (!Rules.HasError() && Rules.GetRemaining() > 0)
     {
         FDwaRule& Rule = OutRules.Emplace();
-        Rule.Suffix = Rules.ReadNullTerminatedString(DwaMaxSuffix + 1);
+        Rule.Suffix = Rules.ReadNullTerminatedString(DWA_MAX_SUFFIX + 1);
 
         const uint8 Value = Rules.ReadUInt8();
         const uint8 Type  = Rules.ReadUInt8();
@@ -288,8 +288,8 @@ static bool DecodeLossyDct(FDwaChannel* const* Channels, int32 NumChannels, cons
 {
     const int32 Width       = Channels[0]->Width;
     const int32 Height      = Channels[0]->Height;
-    const int32 NumBlocksX  = (Width + DwaBlockSize - 1) / DwaBlockSize;
-    const int32 NumBlocksY  = (Height + DwaBlockSize - 1) / DwaBlockSize;
+    const int32 NumBlocksX  = (Width + DWA_BLOCK_SIZE - 1) / DWA_BLOCK_SIZE;
+    const int32 NumBlocksY  = (Height + DWA_BLOCK_SIZE - 1) / DWA_BLOCK_SIZE;
     const int32 PlaneBlocks = NumBlocksX * NumBlocksY;
     if (InOutDcRemaining < uint64(NumChannels) * PlaneBlocks)
     {
@@ -306,25 +306,25 @@ static bool DecodeLossyDct(FDwaChannel* const* Channels, int32 NumChannels, cons
     TArray64<uint16> RowBlocks[3];
     for (int32 Channel = 0; Channel < NumChannels; ++Channel)
     {
-        if (!RowBlocks[Channel].TryResizeUninitialized(int64(NumBlocksX) * DwaBlockValues))
+        if (!RowBlocks[Channel].TryResizeUninitialized(int64(NumBlocksX) * DWA_BLOCK_VALUES))
         {
             return false;
         }
     }
 
-    float Block[3][DwaBlockValues];
+    float Block[3][DWA_BLOCK_VALUES];
     for (int32 BlockY = 0; BlockY < NumBlocksY; ++BlockY)
     {
         for (int32 BlockX = 0; BlockX < NumBlocksX; ++BlockX)
         {
             for (int32 Channel = 0; Channel < NumChannels; ++Channel)
             {
-                uint16 Zigzag[DwaBlockValues] = {};
+                uint16 Zigzag[DWA_BLOCK_VALUES] = {};
                 Zigzag[0] = *Dc[Channel]++;
 
                 int32 LastNonZero = 0;
                 int32 Component   = 1;
-                while (Component < DwaBlockValues)
+                while (Component < DWA_BLOCK_VALUES)
                 {
                     if (InOutAc >= AcEnd)
                     {
@@ -332,10 +332,10 @@ static bool DecodeLossyDct(FDwaChannel* const* Channels, int32 NumChannels, cons
                     }
 
                     const uint16 Value = *InOutAc++;
-                    if ((Value & DwaRunMask) == DwaRunMask)
+                    if ((Value & DWA_RUN_MASK) == DWA_RUN_MASK)
                     {
                         const int32 Run = Value & 0xFF;
-                        Component += Run == 0 ? DwaBlockValues : Run;
+                        Component += Run == 0 ? DWA_BLOCK_VALUES : Run;
                     }
                     else
                     {
@@ -356,9 +356,9 @@ static bool DecodeLossyDct(FDwaChannel* const* Channels, int32 NumChannels, cons
                 }
                 else
                 {
-                    for (int32 Index = 0; Index < DwaBlockValues; ++Index)
+                    for (int32 Index = 0; Index < DWA_BLOCK_VALUES; ++Index)
                     {
-                        Values[Index] = WidenHalf(Zigzag[DwaZigZag[Index]]);
+                        Values[Index] = WidenHalf(Zigzag[DWA_ZIG_ZAG[Index]]);
                     }
 
                     InverseDct8x8(Values);
@@ -367,7 +367,7 @@ static bool DecodeLossyDct(FDwaChannel* const* Channels, int32 NumChannels, cons
 
             if (NumChannels == 3)
             {
-                for (int32 Index = 0; Index < DwaBlockValues; ++Index)
+                for (int32 Index = 0; Index < DWA_BLOCK_VALUES; ++Index)
                 {
                     const float Y  = Block[0][Index];
                     const float Cb = Block[1][Index];
@@ -380,8 +380,8 @@ static bool DecodeLossyDct(FDwaChannel* const* Channels, int32 NumChannels, cons
 
             for (int32 Channel = 0; Channel < NumChannels; ++Channel)
             {
-                uint16* Destination = RowBlocks[Channel].Data() + int64(BlockX) * DwaBlockValues;
-                for (int32 Index = 0; Index < DwaBlockValues; ++Index)
+                uint16* Destination = RowBlocks[Channel].Data() + int64(BlockX) * DWA_BLOCK_VALUES;
+                for (int32 Index = 0; Index < DWA_BLOCK_VALUES; ++Index)
                 {
                     Destination[Index] = NarrowFloat(Block[Channel][Index]);
                 }
@@ -389,15 +389,15 @@ static bool DecodeLossyDct(FDwaChannel* const* Channels, int32 NumChannels, cons
         }
 
         // The blocks' halves into the channel's lines, back to linear
-        const int32 LastY = Math::Min((BlockY + 1) * DwaBlockSize, Height);
+        const int32 LastY = Math::Min((BlockY + 1) * DWA_BLOCK_SIZE, Height);
         for (int32 Channel = 0; Channel < NumChannels; ++Channel)
         {
-            for (int32 Y = BlockY * DwaBlockSize; Y < LastY; ++Y)
+            for (int32 Y = BlockY * DWA_BLOCK_SIZE; Y < LastY; ++Y)
             {
                 uint8* Row = Channels[Channel]->Rows[Y];
                 for (int32 X = 0; X < Width; ++X)
                 {
-                    const uint16 Half = RowBlocks[Channel][int64(X / DwaBlockSize) * DwaBlockValues + (Y % DwaBlockSize) * DwaBlockSize + X % DwaBlockSize];
+                    const uint16 Half = RowBlocks[Channel][int64(X / DWA_BLOCK_SIZE) * DWA_BLOCK_VALUES + (Y % DWA_BLOCK_SIZE) * DWA_BLOCK_SIZE + X % DWA_BLOCK_SIZE];
                     const uint16 Out  = ToLinear ? ToLinear[Half] : Half;
                     Row[X * 2]     = static_cast<uint8>(Out & 0xFF);
                     Row[X * 2 + 1] = static_cast<uint8>(Out >> 8);
@@ -456,7 +456,7 @@ bool EXRCodecs::DecompressDWA(const FEXRChunkLines& Lines, const uint8* Packed, 
     TArray<FDwaRule> Rules;
     if (Version < 2)
     {
-        AddStaticRules(DwaLegacyRules, ARRAY_COUNT(DwaLegacyRules), true, Rules);
+        AddStaticRules(DWA_LEGACY_RULES, ARRAY_COUNT(DWA_LEGACY_RULES), true, Rules);
     }
     else if (!ReadRules(Reader, Rules))
     {
@@ -551,7 +551,7 @@ bool EXRCodecs::DecompressDWA(const FEXRChunkLines& Lines, const uint8* Packed, 
     const uint64 RleStored     = Counters[DwaRleRawSize];
     if (RowOffset != OutputSize || UnknownStored < UnknownSize || RleStored < RleSize || UnknownStored + RleStored > OutputSize ||
         (UnknownSize == 0) != (UnknownStored == 0 && Counters[DwaUnknownCompressedSize] == 0) || (RleSize == 0) != (RleStored == 0 && Counters[DwaRleCompressedSize] == 0) ||
-        Counters[DwaRleUncompressedSize] > 2 * RleStored + 2 || Counters[DwaAcUncompressedCount] > LossyBlocks * (DwaBlockValues - 1) ||
+        Counters[DwaRleUncompressedSize] > 2 * RleStored + 2 || Counters[DwaAcUncompressedCount] > LossyBlocks * (DWA_BLOCK_VALUES - 1) ||
         Counters[DwaDcUncompressedCount] > LossyBlocks)
     {
         return false;
@@ -559,7 +559,7 @@ bool EXRCodecs::DecompressDWA(const FEXRChunkLines& Lines, const uint8* Packed, 
 
     const auto CanUnpackTo = [&Counters](int32 CompressedSize, uint64 Size)
     {
-        return Size / DwaLargestRatio <= Counters[CompressedSize];
+        return Size / DWA_LARGEST_RATIO <= Counters[CompressedSize];
     };
 
     if (!CanUnpackTo(DwaUnknownCompressedSize, UnknownStored) || !CanUnpackTo(DwaRleCompressedSize, Counters[DwaRleUncompressedSize]) ||
@@ -585,9 +585,9 @@ bool EXRCodecs::DecompressDWA(const FEXRChunkLines& Lines, const uint8* Packed, 
 
     if (Counters[DwaAcCompressedSize] > 0)
     {
-        const bool bAcRead = Counters[DwaAcCompression] == DwaStaticHuffman
+        const bool bAcRead = Counters[DwaAcCompression] == DWA_STATIC_HUFFMAN
             ? DecodeHuffman(Ac, Counters[DwaAcCompressedSize], AcData.Data(), Counters[DwaAcUncompressedCount])
-            : Counters[DwaAcCompression] == DwaDeflate && Inflate::DecompressZlib(Ac, Counters[DwaAcCompressedSize], reinterpret_cast<uint8*>(AcData.Data()), Counters[DwaAcUncompressedCount] * 2);
+            : Counters[DwaAcCompression] == DWA_DEFLATE && Inflate::DecompressZlib(Ac, Counters[DwaAcCompressedSize], reinterpret_cast<uint8*>(AcData.Data()), Counters[DwaAcUncompressedCount] * 2);
         if (!bAcRead)
         {
             return false;

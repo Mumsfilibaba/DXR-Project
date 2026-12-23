@@ -15,9 +15,9 @@
 // bindings as UsdSkelCache finds them, and points and normals as UsdSkelBakeSkinning bakes them; and against Blender's own evaluated mesh
 // for a rig Blender exported (write_skel_blender_fixture.py)
 
-static constexpr double MatrixTolerance = 1e-5;
-static constexpr double PointTolerance  = 1e-5;
-static constexpr double BlenderTolerance = 1e-4;
+static constexpr double MATRIX_TOLERANCE = 1e-5;
+static constexpr double POINT_TOLERANCE  = 1e-5;
+static constexpr double BLENDER_TOLERANCE = 1e-4;
 
 static FString GetSkelFixturePath(const CHAR_T* Name)
 {
@@ -222,12 +222,12 @@ bool USDSkel_Test()
                 const bool bComputed = USDSkel::ComputeJointTransforms(Stage, Skeleton, Time, false, Joint, Error) && USDSkel::ComputeSkinningTransforms(Stage, Skeleton, Time, Skinning, Error);
                 const double JointError    = CompareMatrices(Joint, *Times[TimeIndex].Find(TEXT("skel")));
                 const double SkinningError = CompareMatrices(Skinning, *Times[TimeIndex].Find(TEXT("skinning")));
-                if (!bComputed || JointError > MatrixTolerance || SkinningError > MatrixTolerance)
+                if (!bComputed || JointError > MATRIX_TOLERANCE || SkinningError > MATRIX_TOLERANCE)
                 {
                     LOG_ERROR("%s at %g: %s, joint error %g, skinning error %g", *Path, Time, *Error, JointError, SkinningError);
                 }
 
-                TEST_EXPECT(bComputed && JointError <= MatrixTolerance && SkinningError <= MatrixTolerance);
+                TEST_EXPECT(bComputed && JointError <= MATRIX_TOLERANCE && SkinningError <= MATRIX_TOLERANCE);
             }
         }
     }
@@ -268,12 +268,12 @@ bool USDSkel_Test()
                 const bool bBaked = BakePrim(Stage, Path, Time, ReadMatrix(*Expected.Find(TEXT("skelToGprim"))), Points, Normals, Error);
                 const double PointError  = CompareValues(Points, *Expected.Find(TEXT("points")));
                 const double NormalError = Expected.Find(TEXT("normals")) ? CompareValues(Normals, *Expected.Find(TEXT("normals"))) : 0.0;
-                if (!bBaked || PointError > PointTolerance || NormalError > PointTolerance)
+                if (!bBaked || PointError > POINT_TOLERANCE || NormalError > POINT_TOLERANCE)
                 {
                     LOG_ERROR("%s at %g: %s, point error %g, normal error %g", *Path, Time, *Error, PointError, NormalError);
                 }
 
-                TEST_EXPECT(bBaked && PointError <= PointTolerance && NormalError <= PointTolerance);
+                TEST_EXPECT(bBaked && PointError <= POINT_TOLERANCE && NormalError <= POINT_TOLERANCE);
             }
         }
     }
@@ -294,12 +294,12 @@ bool USDSkel_Test()
             Error = FString();
             const bool bBaked = BakePrim(BlenderStage, Mesh, Time, ReadMatrix(*Frames[Frame].Find(TEXT("skelToWorld"))), Points, Normals, Error);
             const double PointError = CompareValues(Points, *Frames[Frame].Find(TEXT("points")));
-            if (!bBaked || PointError > BlenderTolerance)
+            if (!bBaked || PointError > BLENDER_TOLERANCE)
             {
                 LOG_ERROR("Blender's rig at frame %g: %s, point error %g", Time, *Error, PointError);
             }
 
-            TEST_EXPECT(bBaked && PointError <= BlenderTolerance);
+            TEST_EXPECT(bBaked && PointError <= BLENDER_TOLERANCE);
         }
     }
 

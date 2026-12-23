@@ -6,12 +6,12 @@
 
 // After Softimage's PIC file format description: a 104-byte header, chained channel packets, and each row's channels as the packets say
 
-static constexpr uint64 HeaderSize   = 104;
-static constexpr uint8  Magic[4]     = { 0x53, 0x80, 0xF6, 0x34 };
-static constexpr int32  MaxPackets   = 10;
-static constexpr uint8  Uncompressed = 0;
-static constexpr uint8  PureRuns     = 1;
-static constexpr uint8  MixedRuns    = 2;
+static constexpr uint64 HEADER_SIZE  = 104;
+static constexpr uint8  MAGIC[4]     = { 0x53, 0x80, 0xF6, 0x34 };
+static constexpr int32  MAX_PACKETS  = 10;
+static constexpr uint8  UNCOMPRESSED = 0;
+static constexpr uint8  PURE_RUNS    = 1;
+static constexpr uint8  MIXED_RUNS   = 2;
 
 // One stored pixel's channels into Pixel's, in R, G, B, A order of the mask; false when the data ends first
 static FORCEINLINE bool ReadChannels(const uint8* Data, uint64 Size, uint64& InOutPosition, uint8 Mask, uint8* OutValues)
@@ -45,7 +45,7 @@ static FORCEINLINE void StoreChannels(uint8* Pixel, uint8 Mask, const uint8* Val
 
 bool PIC::IsPIC(const uint8* Data, uint64 Size)
 {
-    return Size >= HeaderSize && Memory::Memcmp(Data, Magic, 4) == 0 && Memory::Memcmp(Data + 88, "PICT", 4) == 0;
+    return Size >= HEADER_SIZE && Memory::Memcmp(Data, MAGIC, 4) == 0 && Memory::Memcmp(Data + 88, "PICT", 4) == 0;
 }
 
 bool PIC::Read(const uint8* Data, uint64 Size, bool bDecode, FPICImage& OutImage, FString& OutError)
@@ -68,7 +68,7 @@ bool PIC::Read(const uint8* Data, uint64 Size, bool bDecode, FPICImage& OutImage
     }
 
     // The packets, chained until one says it's the last
-    uint64 Position    = HeaderSize;
+    uint64 Position    = HEADER_SIZE;
     uint8  AllChannels = 0;
     bool   bChained    = true;
     while (bChained)
@@ -79,9 +79,9 @@ bool PIC::Read(const uint8* Data, uint64 Size, bool bDecode, FPICImage& OutImage
             return false;
         }
 
-        if (OutImage.Packets.Size() >= MaxPackets)
+        if (OutImage.Packets.Size() >= MAX_PACKETS)
         {
-            OutError = FString::Printf(TEXT("it has more than %d channel packets"), MaxPackets);
+            OutError = FString::Printf(TEXT("it has more than %d channel packets"), MAX_PACKETS);
             return false;
         }
 
@@ -97,7 +97,7 @@ bool PIC::Read(const uint8* Data, uint64 Size, bool bDecode, FPICImage& OutImage
             return false;
         }
 
-        if (Packet.Compression > MixedRuns)
+        if (Packet.Compression > MIXED_RUNS)
         {
             OutError = FString::Printf(TEXT("a channel packet's compression is %u, which PIC doesn't have"), Packet.Compression);
             return false;
@@ -126,7 +126,7 @@ bool PIC::Read(const uint8* Data, uint64 Size, bool bDecode, FPICImage& OutImage
         for (const FPICImage::FPacket& Packet : OutImage.Packets)
         {
             uint8 Values[4] = { 0, 0, 0, 0 };
-            if (Packet.Compression == Uncompressed)
+            if (Packet.Compression == UNCOMPRESSED)
             {
                 for (int64 X = 0; X < Width && !bShort; ++X)
                 {
@@ -150,7 +150,7 @@ bool PIC::Read(const uint8* Data, uint64 Size, bool bDecode, FPICImage& OutImage
                 }
 
                 int64 Count = Data[Position++];
-                if (Packet.Compression == PureRuns)
+                if (Packet.Compression == PURE_RUNS)
                 {
                     // A count and one pixel repeated that many times
                     bShort   = !ReadChannels(Data, Size, Position, Packet.Channels, Values);

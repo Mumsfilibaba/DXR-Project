@@ -16,38 +16,38 @@
 // The layout and legacy formats follow DirectXTex's DDS reader (MIT, Copyright Microsoft Corporation, see LICENSE-DirectXTex.md):
 // DirectXTexDDS.cpp and DDS.h
 
-static constexpr uint32 DDSMagic           = 0x20534444;
-static constexpr uint32 HeaderSize         = 124;
-static constexpr uint32 PixelFormatSize    = 32;
-static constexpr uint32 DX10HeaderSize     = 20;
-static constexpr uint32 PaletteEntries     = 256;
-static constexpr int32  MaxSide            = 65536;
-static constexpr int32  MaxArraySize       = 65536;
-static constexpr uint32 HeaderFlagTexture  = 0x00001007;
-static constexpr uint32 HeaderFlagPitch    = 0x00000008;
-static constexpr uint32 HeaderFlagMips     = 0x00020000;
-static constexpr uint32 HeaderFlagLinear   = 0x00080000;
-static constexpr uint32 HeaderFlagDepth    = 0x00800000;
-static constexpr uint32 PixelAlphaPixels   = 0x00000001;
-static constexpr uint32 PixelAlpha         = 0x00000002;
-static constexpr uint32 PixelFourCC        = 0x00000004;
-static constexpr uint32 PixelPalette8      = 0x00000020;
-static constexpr uint32 PixelRGB           = 0x00000040;
-static constexpr uint32 PixelLuminance     = 0x00020000;
-static constexpr uint32 PixelBumpLuminance = 0x00040000;
-static constexpr uint32 PixelBumpDuDv      = 0x00080000;
-static constexpr uint32 PixelNVTTFlags     = 0xC0000000;
-static constexpr uint32 PixelNVTTSRGB      = 0x40000000;
-static constexpr uint32 PixelNVTTNormal    = 0x80000000;
-static constexpr uint32 CapsComplex        = 0x00000008;
-static constexpr uint32 CapsTexture        = 0x00001000;
-static constexpr uint32 CapsMips           = 0x00400000;
-static constexpr uint32 Caps2Cube          = 0x00000200;
-static constexpr uint32 Caps2AllFaces      = 0x0000FC00;
-static constexpr uint32 Caps2Volume        = 0x00200000;
-static constexpr uint32 MiscTextureCube    = 0x4;
-static constexpr uint32 AlphaModeMask      = 0x7;
-static constexpr int32  NumCubeFaces       = 6;
+static constexpr uint32 DDS_MAGIC            = 0x20534444;
+static constexpr uint32 HEADER_SIZE          = 124;
+static constexpr uint32 PIXEL_FORMAT_SIZE    = 32;
+static constexpr uint32 DX10_HEADER_SIZE     = 20;
+static constexpr uint32 NUM_PALETTE_ENTRIES  = 256;
+static constexpr int32  MAX_SIDE             = 65536;
+static constexpr int32  MAX_ARRAY_SIZE       = 65536;
+static constexpr uint32 HEADER_FLAG_TEXTURE  = 0x00001007;
+static constexpr uint32 HEADER_FLAG_PITCH    = 0x00000008;
+static constexpr uint32 HEADER_FLAG_MIPS     = 0x00020000;
+static constexpr uint32 HEADER_FLAG_LINEAR   = 0x00080000;
+static constexpr uint32 HEADER_FLAG_DEPTH    = 0x00800000;
+static constexpr uint32 PIXEL_ALPHA_PIXELS   = 0x00000001;
+static constexpr uint32 PIXEL_ALPHA          = 0x00000002;
+static constexpr uint32 PIXEL_FOURCC         = 0x00000004;
+static constexpr uint32 PIXEL_PALETTE8       = 0x00000020;
+static constexpr uint32 PIXEL_RGB            = 0x00000040;
+static constexpr uint32 PIXEL_LUMINANCE      = 0x00020000;
+static constexpr uint32 PIXEL_BUMP_LUMINANCE = 0x00040000;
+static constexpr uint32 PIXEL_BUMP_DUDV      = 0x00080000;
+static constexpr uint32 PIXEL_NVTT_FLAGS     = 0xC0000000;
+static constexpr uint32 PIXEL_NVTT_SRGB      = 0x40000000;
+static constexpr uint32 PIXEL_NVTT_NORMAL    = 0x80000000;
+static constexpr uint32 CAPS_COMPLEX         = 0x00000008;
+static constexpr uint32 CAPS_TEXTURE         = 0x00001000;
+static constexpr uint32 CAPS_MIPS            = 0x00400000;
+static constexpr uint32 CAPS2_CUBE           = 0x00000200;
+static constexpr uint32 CAPS2_ALL_FACES      = 0x0000FC00;
+static constexpr uint32 CAPS2_VOLUME         = 0x00200000;
+static constexpr uint32 MISC_TEXTURE_CUBE    = 0x4;
+static constexpr uint32 ALPHA_MODE_MASK      = 0x7;
+static constexpr int32  NUM_CUBE_FACES       = 6;
 
 enum class EDDSChannelType : uint8
 {
@@ -128,80 +128,80 @@ static constexpr FDDSChannelBits FloatBits(uint8 Offset, uint8 Bits)
     return { Offset, Bits, EDDSChannelType::Float };
 }
 
-static constexpr FDDSChannelBits NoBits = {};
+static constexpr FDDSChannelBits NO_BITS = {};
 
 // Every DXGI format a texture can have; a typeless one reads as its UNORM, or FLOAT for 32-bit channels, variant
-static constexpr FDDSFormatInfo FormatInfos[] =
+static constexpr FDDSFormatInfo FORMAT_INFOS[] =
 {
     { 1,   TEXT("R32G32B32A32_TYPELESS"),      EDDSLayout::Plain, 128, { FloatBits(0, 32), FloatBits(32, 32), FloatBits(64, 32), FloatBits(96, 32) } },
     { 2,   TEXT("R32G32B32A32_FLOAT"),         EDDSLayout::Plain, 128, { FloatBits(0, 32), FloatBits(32, 32), FloatBits(64, 32), FloatBits(96, 32) } },
     { 3,   TEXT("R32G32B32A32_UINT"),          EDDSLayout::Plain, 128, { UIntBits(0, 32), UIntBits(32, 32), UIntBits(64, 32), UIntBits(96, 32) } },
     { 4,   TEXT("R32G32B32A32_SINT"),          EDDSLayout::Plain, 128, { SIntBits(0, 32), SIntBits(32, 32), SIntBits(64, 32), SIntBits(96, 32) } },
-    { 5,   TEXT("R32G32B32_TYPELESS"),         EDDSLayout::Plain, 96,  { FloatBits(0, 32), FloatBits(32, 32), FloatBits(64, 32), NoBits } },
-    { 6,   TEXT("R32G32B32_FLOAT"),            EDDSLayout::Plain, 96,  { FloatBits(0, 32), FloatBits(32, 32), FloatBits(64, 32), NoBits } },
-    { 7,   TEXT("R32G32B32_UINT"),             EDDSLayout::Plain, 96,  { UIntBits(0, 32), UIntBits(32, 32), UIntBits(64, 32), NoBits } },
-    { 8,   TEXT("R32G32B32_SINT"),             EDDSLayout::Plain, 96,  { SIntBits(0, 32), SIntBits(32, 32), SIntBits(64, 32), NoBits } },
+    { 5,   TEXT("R32G32B32_TYPELESS"),         EDDSLayout::Plain, 96,  { FloatBits(0, 32), FloatBits(32, 32), FloatBits(64, 32), NO_BITS } },
+    { 6,   TEXT("R32G32B32_FLOAT"),            EDDSLayout::Plain, 96,  { FloatBits(0, 32), FloatBits(32, 32), FloatBits(64, 32), NO_BITS } },
+    { 7,   TEXT("R32G32B32_UINT"),             EDDSLayout::Plain, 96,  { UIntBits(0, 32), UIntBits(32, 32), UIntBits(64, 32), NO_BITS } },
+    { 8,   TEXT("R32G32B32_SINT"),             EDDSLayout::Plain, 96,  { SIntBits(0, 32), SIntBits(32, 32), SIntBits(64, 32), NO_BITS } },
     { 9,   TEXT("R16G16B16A16_TYPELESS"),      EDDSLayout::Plain, 64,  { UNormBits(0, 16), UNormBits(16, 16), UNormBits(32, 16), UNormBits(48, 16) } },
     { 10,  TEXT("R16G16B16A16_FLOAT"),         EDDSLayout::Plain, 64,  { FloatBits(0, 16), FloatBits(16, 16), FloatBits(32, 16), FloatBits(48, 16) } },
     { 11,  TEXT("R16G16B16A16_UNORM"),         EDDSLayout::Plain, 64,  { UNormBits(0, 16), UNormBits(16, 16), UNormBits(32, 16), UNormBits(48, 16) } },
     { 12,  TEXT("R16G16B16A16_UINT"),          EDDSLayout::Plain, 64,  { UIntBits(0, 16), UIntBits(16, 16), UIntBits(32, 16), UIntBits(48, 16) } },
     { 13,  TEXT("R16G16B16A16_SNORM"),         EDDSLayout::Plain, 64,  { SNormBits(0, 16), SNormBits(16, 16), SNormBits(32, 16), SNormBits(48, 16) } },
     { 14,  TEXT("R16G16B16A16_SINT"),          EDDSLayout::Plain, 64,  { SIntBits(0, 16), SIntBits(16, 16), SIntBits(32, 16), SIntBits(48, 16) } },
-    { 15,  TEXT("R32G32_TYPELESS"),            EDDSLayout::Plain, 64,  { FloatBits(0, 32), FloatBits(32, 32), NoBits, NoBits } },
-    { 16,  TEXT("R32G32_FLOAT"),               EDDSLayout::Plain, 64,  { FloatBits(0, 32), FloatBits(32, 32), NoBits, NoBits } },
-    { 17,  TEXT("R32G32_UINT"),                EDDSLayout::Plain, 64,  { UIntBits(0, 32), UIntBits(32, 32), NoBits, NoBits } },
-    { 18,  TEXT("R32G32_SINT"),                EDDSLayout::Plain, 64,  { SIntBits(0, 32), SIntBits(32, 32), NoBits, NoBits } },
-    { 19,  TEXT("R32G8X24_TYPELESS"),          EDDSLayout::Plain, 64,  { FloatBits(0, 32), UIntBits(32, 8), NoBits, NoBits } },
-    { 20,  TEXT("D32_FLOAT_S8X24_UINT"),       EDDSLayout::Plain, 64,  { FloatBits(0, 32), UIntBits(32, 8), NoBits, NoBits } },
-    { 21,  TEXT("R32_FLOAT_X8X24_TYPELESS"),   EDDSLayout::Plain, 64,  { FloatBits(0, 32), NoBits, NoBits, NoBits } },
-    { 22,  TEXT("X32_TYPELESS_G8X24_UINT"),    EDDSLayout::Plain, 64,  { NoBits, UIntBits(32, 8), NoBits, NoBits } },
+    { 15,  TEXT("R32G32_TYPELESS"),            EDDSLayout::Plain, 64,  { FloatBits(0, 32), FloatBits(32, 32), NO_BITS, NO_BITS } },
+    { 16,  TEXT("R32G32_FLOAT"),               EDDSLayout::Plain, 64,  { FloatBits(0, 32), FloatBits(32, 32), NO_BITS, NO_BITS } },
+    { 17,  TEXT("R32G32_UINT"),                EDDSLayout::Plain, 64,  { UIntBits(0, 32), UIntBits(32, 32), NO_BITS, NO_BITS } },
+    { 18,  TEXT("R32G32_SINT"),                EDDSLayout::Plain, 64,  { SIntBits(0, 32), SIntBits(32, 32), NO_BITS, NO_BITS } },
+    { 19,  TEXT("R32G8X24_TYPELESS"),          EDDSLayout::Plain, 64,  { FloatBits(0, 32), UIntBits(32, 8), NO_BITS, NO_BITS } },
+    { 20,  TEXT("D32_FLOAT_S8X24_UINT"),       EDDSLayout::Plain, 64,  { FloatBits(0, 32), UIntBits(32, 8), NO_BITS, NO_BITS } },
+    { 21,  TEXT("R32_FLOAT_X8X24_TYPELESS"),   EDDSLayout::Plain, 64,  { FloatBits(0, 32), NO_BITS, NO_BITS, NO_BITS } },
+    { 22,  TEXT("X32_TYPELESS_G8X24_UINT"),    EDDSLayout::Plain, 64,  { NO_BITS, UIntBits(32, 8), NO_BITS, NO_BITS } },
     { 23,  TEXT("R10G10B10A2_TYPELESS"),       EDDSLayout::Plain, 32,  { UNormBits(0, 10), UNormBits(10, 10), UNormBits(20, 10), UNormBits(30, 2) } },
     { 24,  TEXT("R10G10B10A2_UNORM"),          EDDSLayout::Plain, 32,  { UNormBits(0, 10), UNormBits(10, 10), UNormBits(20, 10), UNormBits(30, 2) } },
     { 25,  TEXT("R10G10B10A2_UINT"),           EDDSLayout::Plain, 32,  { UIntBits(0, 10), UIntBits(10, 10), UIntBits(20, 10), UIntBits(30, 2) } },
-    { 26,  TEXT("R11G11B10_FLOAT"),            EDDSLayout::PackedFloat, 32, { FloatBits(0, 11), FloatBits(11, 11), FloatBits(22, 10), NoBits } },
+    { 26,  TEXT("R11G11B10_FLOAT"),            EDDSLayout::PackedFloat, 32, { FloatBits(0, 11), FloatBits(11, 11), FloatBits(22, 10), NO_BITS } },
     { 27,  TEXT("R8G8B8A8_TYPELESS"),          EDDSLayout::Plain, 32,  { UNormBits(0, 8), UNormBits(8, 8), UNormBits(16, 8), UNormBits(24, 8) } },
     { 28,  TEXT("R8G8B8A8_UNORM"),             EDDSLayout::Plain, 32,  { UNormBits(0, 8), UNormBits(8, 8), UNormBits(16, 8), UNormBits(24, 8) } },
     { 29,  TEXT("R8G8B8A8_UNORM_SRGB"),        EDDSLayout::Plain, 32,  { UNormBits(0, 8), UNormBits(8, 8), UNormBits(16, 8), UNormBits(24, 8) }, true },
     { 30,  TEXT("R8G8B8A8_UINT"),              EDDSLayout::Plain, 32,  { UIntBits(0, 8), UIntBits(8, 8), UIntBits(16, 8), UIntBits(24, 8) } },
     { 31,  TEXT("R8G8B8A8_SNORM"),             EDDSLayout::Plain, 32,  { SNormBits(0, 8), SNormBits(8, 8), SNormBits(16, 8), SNormBits(24, 8) } },
     { 32,  TEXT("R8G8B8A8_SINT"),              EDDSLayout::Plain, 32,  { SIntBits(0, 8), SIntBits(8, 8), SIntBits(16, 8), SIntBits(24, 8) } },
-    { 33,  TEXT("R16G16_TYPELESS"),            EDDSLayout::Plain, 32,  { UNormBits(0, 16), UNormBits(16, 16), NoBits, NoBits } },
-    { 34,  TEXT("R16G16_FLOAT"),               EDDSLayout::Plain, 32,  { FloatBits(0, 16), FloatBits(16, 16), NoBits, NoBits } },
-    { 35,  TEXT("R16G16_UNORM"),               EDDSLayout::Plain, 32,  { UNormBits(0, 16), UNormBits(16, 16), NoBits, NoBits } },
-    { 36,  TEXT("R16G16_UINT"),                EDDSLayout::Plain, 32,  { UIntBits(0, 16), UIntBits(16, 16), NoBits, NoBits } },
-    { 37,  TEXT("R16G16_SNORM"),               EDDSLayout::Plain, 32,  { SNormBits(0, 16), SNormBits(16, 16), NoBits, NoBits } },
-    { 38,  TEXT("R16G16_SINT"),                EDDSLayout::Plain, 32,  { SIntBits(0, 16), SIntBits(16, 16), NoBits, NoBits } },
-    { 39,  TEXT("R32_TYPELESS"),               EDDSLayout::Plain, 32,  { FloatBits(0, 32), NoBits, NoBits, NoBits } },
-    { 40,  TEXT("D32_FLOAT"),                  EDDSLayout::Plain, 32,  { FloatBits(0, 32), NoBits, NoBits, NoBits } },
-    { 41,  TEXT("R32_FLOAT"),                  EDDSLayout::Plain, 32,  { FloatBits(0, 32), NoBits, NoBits, NoBits } },
-    { 42,  TEXT("R32_UINT"),                   EDDSLayout::Plain, 32,  { UIntBits(0, 32), NoBits, NoBits, NoBits } },
-    { 43,  TEXT("R32_SINT"),                   EDDSLayout::Plain, 32,  { SIntBits(0, 32), NoBits, NoBits, NoBits } },
-    { 44,  TEXT("R24G8_TYPELESS"),             EDDSLayout::Plain, 32,  { UNormBits(0, 24), UIntBits(24, 8), NoBits, NoBits } },
-    { 45,  TEXT("D24_UNORM_S8_UINT"),          EDDSLayout::Plain, 32,  { UNormBits(0, 24), UIntBits(24, 8), NoBits, NoBits } },
-    { 46,  TEXT("R24_UNORM_X8_TYPELESS"),      EDDSLayout::Plain, 32,  { UNormBits(0, 24), NoBits, NoBits, NoBits } },
-    { 47,  TEXT("X24_TYPELESS_G8_UINT"),       EDDSLayout::Plain, 32,  { NoBits, UIntBits(24, 8), NoBits, NoBits } },
-    { 48,  TEXT("R8G8_TYPELESS"),              EDDSLayout::Plain, 16,  { UNormBits(0, 8), UNormBits(8, 8), NoBits, NoBits } },
-    { 49,  TEXT("R8G8_UNORM"),                 EDDSLayout::Plain, 16,  { UNormBits(0, 8), UNormBits(8, 8), NoBits, NoBits } },
-    { 50,  TEXT("R8G8_UINT"),                  EDDSLayout::Plain, 16,  { UIntBits(0, 8), UIntBits(8, 8), NoBits, NoBits } },
-    { 51,  TEXT("R8G8_SNORM"),                 EDDSLayout::Plain, 16,  { SNormBits(0, 8), SNormBits(8, 8), NoBits, NoBits } },
-    { 52,  TEXT("R8G8_SINT"),                  EDDSLayout::Plain, 16,  { SIntBits(0, 8), SIntBits(8, 8), NoBits, NoBits } },
-    { 53,  TEXT("R16_TYPELESS"),               EDDSLayout::Plain, 16,  { UNormBits(0, 16), NoBits, NoBits, NoBits } },
-    { 54,  TEXT("R16_FLOAT"),                  EDDSLayout::Plain, 16,  { FloatBits(0, 16), NoBits, NoBits, NoBits } },
-    { 55,  TEXT("D16_UNORM"),                  EDDSLayout::Plain, 16,  { UNormBits(0, 16), NoBits, NoBits, NoBits } },
-    { 56,  TEXT("R16_UNORM"),                  EDDSLayout::Plain, 16,  { UNormBits(0, 16), NoBits, NoBits, NoBits } },
-    { 57,  TEXT("R16_UINT"),                   EDDSLayout::Plain, 16,  { UIntBits(0, 16), NoBits, NoBits, NoBits } },
-    { 58,  TEXT("R16_SNORM"),                  EDDSLayout::Plain, 16,  { SNormBits(0, 16), NoBits, NoBits, NoBits } },
-    { 59,  TEXT("R16_SINT"),                   EDDSLayout::Plain, 16,  { SIntBits(0, 16), NoBits, NoBits, NoBits } },
-    { 60,  TEXT("R8_TYPELESS"),                EDDSLayout::Plain, 8,   { UNormBits(0, 8), NoBits, NoBits, NoBits } },
-    { 61,  TEXT("R8_UNORM"),                   EDDSLayout::Plain, 8,   { UNormBits(0, 8), NoBits, NoBits, NoBits } },
-    { 62,  TEXT("R8_UINT"),                    EDDSLayout::Plain, 8,   { UIntBits(0, 8), NoBits, NoBits, NoBits } },
-    { 63,  TEXT("R8_SNORM"),                   EDDSLayout::Plain, 8,   { SNormBits(0, 8), NoBits, NoBits, NoBits } },
-    { 64,  TEXT("R8_SINT"),                    EDDSLayout::Plain, 8,   { SIntBits(0, 8), NoBits, NoBits, NoBits } },
-    { 65,  TEXT("A8_UNORM"),                   EDDSLayout::Plain, 8,   { NoBits, NoBits, NoBits, UNormBits(0, 8) } },
-    { 66,  TEXT("R1_UNORM"),                   EDDSLayout::Bit,   1,   { UNormBits(0, 1), NoBits, NoBits, NoBits } },
-    { 67,  TEXT("R9G9B9E5_SHAREDEXP"),         EDDSLayout::SharedExponent, 32, { FloatBits(0, 9), FloatBits(9, 9), FloatBits(18, 9), NoBits } },
-    { 68,  TEXT("R8G8_B8G8_UNORM"),            EDDSLayout::Pairs, 16,  { UNormBits(0, 8), UNormBits(8, 8), UNormBits(16, 8), NoBits } },
-    { 69,  TEXT("G8R8_G8B8_UNORM"),            EDDSLayout::Pairs, 16,  { UNormBits(8, 8), UNormBits(0, 8), UNormBits(24, 8), NoBits } },
+    { 33,  TEXT("R16G16_TYPELESS"),            EDDSLayout::Plain, 32,  { UNormBits(0, 16), UNormBits(16, 16), NO_BITS, NO_BITS } },
+    { 34,  TEXT("R16G16_FLOAT"),               EDDSLayout::Plain, 32,  { FloatBits(0, 16), FloatBits(16, 16), NO_BITS, NO_BITS } },
+    { 35,  TEXT("R16G16_UNORM"),               EDDSLayout::Plain, 32,  { UNormBits(0, 16), UNormBits(16, 16), NO_BITS, NO_BITS } },
+    { 36,  TEXT("R16G16_UINT"),                EDDSLayout::Plain, 32,  { UIntBits(0, 16), UIntBits(16, 16), NO_BITS, NO_BITS } },
+    { 37,  TEXT("R16G16_SNORM"),               EDDSLayout::Plain, 32,  { SNormBits(0, 16), SNormBits(16, 16), NO_BITS, NO_BITS } },
+    { 38,  TEXT("R16G16_SINT"),                EDDSLayout::Plain, 32,  { SIntBits(0, 16), SIntBits(16, 16), NO_BITS, NO_BITS } },
+    { 39,  TEXT("R32_TYPELESS"),               EDDSLayout::Plain, 32,  { FloatBits(0, 32), NO_BITS, NO_BITS, NO_BITS } },
+    { 40,  TEXT("D32_FLOAT"),                  EDDSLayout::Plain, 32,  { FloatBits(0, 32), NO_BITS, NO_BITS, NO_BITS } },
+    { 41,  TEXT("R32_FLOAT"),                  EDDSLayout::Plain, 32,  { FloatBits(0, 32), NO_BITS, NO_BITS, NO_BITS } },
+    { 42,  TEXT("R32_UINT"),                   EDDSLayout::Plain, 32,  { UIntBits(0, 32), NO_BITS, NO_BITS, NO_BITS } },
+    { 43,  TEXT("R32_SINT"),                   EDDSLayout::Plain, 32,  { SIntBits(0, 32), NO_BITS, NO_BITS, NO_BITS } },
+    { 44,  TEXT("R24G8_TYPELESS"),             EDDSLayout::Plain, 32,  { UNormBits(0, 24), UIntBits(24, 8), NO_BITS, NO_BITS } },
+    { 45,  TEXT("D24_UNORM_S8_UINT"),          EDDSLayout::Plain, 32,  { UNormBits(0, 24), UIntBits(24, 8), NO_BITS, NO_BITS } },
+    { 46,  TEXT("R24_UNORM_X8_TYPELESS"),      EDDSLayout::Plain, 32,  { UNormBits(0, 24), NO_BITS, NO_BITS, NO_BITS } },
+    { 47,  TEXT("X24_TYPELESS_G8_UINT"),       EDDSLayout::Plain, 32,  { NO_BITS, UIntBits(24, 8), NO_BITS, NO_BITS } },
+    { 48,  TEXT("R8G8_TYPELESS"),              EDDSLayout::Plain, 16,  { UNormBits(0, 8), UNormBits(8, 8), NO_BITS, NO_BITS } },
+    { 49,  TEXT("R8G8_UNORM"),                 EDDSLayout::Plain, 16,  { UNormBits(0, 8), UNormBits(8, 8), NO_BITS, NO_BITS } },
+    { 50,  TEXT("R8G8_UINT"),                  EDDSLayout::Plain, 16,  { UIntBits(0, 8), UIntBits(8, 8), NO_BITS, NO_BITS } },
+    { 51,  TEXT("R8G8_SNORM"),                 EDDSLayout::Plain, 16,  { SNormBits(0, 8), SNormBits(8, 8), NO_BITS, NO_BITS } },
+    { 52,  TEXT("R8G8_SINT"),                  EDDSLayout::Plain, 16,  { SIntBits(0, 8), SIntBits(8, 8), NO_BITS, NO_BITS } },
+    { 53,  TEXT("R16_TYPELESS"),               EDDSLayout::Plain, 16,  { UNormBits(0, 16), NO_BITS, NO_BITS, NO_BITS } },
+    { 54,  TEXT("R16_FLOAT"),                  EDDSLayout::Plain, 16,  { FloatBits(0, 16), NO_BITS, NO_BITS, NO_BITS } },
+    { 55,  TEXT("D16_UNORM"),                  EDDSLayout::Plain, 16,  { UNormBits(0, 16), NO_BITS, NO_BITS, NO_BITS } },
+    { 56,  TEXT("R16_UNORM"),                  EDDSLayout::Plain, 16,  { UNormBits(0, 16), NO_BITS, NO_BITS, NO_BITS } },
+    { 57,  TEXT("R16_UINT"),                   EDDSLayout::Plain, 16,  { UIntBits(0, 16), NO_BITS, NO_BITS, NO_BITS } },
+    { 58,  TEXT("R16_SNORM"),                  EDDSLayout::Plain, 16,  { SNormBits(0, 16), NO_BITS, NO_BITS, NO_BITS } },
+    { 59,  TEXT("R16_SINT"),                   EDDSLayout::Plain, 16,  { SIntBits(0, 16), NO_BITS, NO_BITS, NO_BITS } },
+    { 60,  TEXT("R8_TYPELESS"),                EDDSLayout::Plain, 8,   { UNormBits(0, 8), NO_BITS, NO_BITS, NO_BITS } },
+    { 61,  TEXT("R8_UNORM"),                   EDDSLayout::Plain, 8,   { UNormBits(0, 8), NO_BITS, NO_BITS, NO_BITS } },
+    { 62,  TEXT("R8_UINT"),                    EDDSLayout::Plain, 8,   { UIntBits(0, 8), NO_BITS, NO_BITS, NO_BITS } },
+    { 63,  TEXT("R8_SNORM"),                   EDDSLayout::Plain, 8,   { SNormBits(0, 8), NO_BITS, NO_BITS, NO_BITS } },
+    { 64,  TEXT("R8_SINT"),                    EDDSLayout::Plain, 8,   { SIntBits(0, 8), NO_BITS, NO_BITS, NO_BITS } },
+    { 65,  TEXT("A8_UNORM"),                   EDDSLayout::Plain, 8,   { NO_BITS, NO_BITS, NO_BITS, UNormBits(0, 8) } },
+    { 66,  TEXT("R1_UNORM"),                   EDDSLayout::Bit,   1,   { UNormBits(0, 1), NO_BITS, NO_BITS, NO_BITS } },
+    { 67,  TEXT("R9G9B9E5_SHAREDEXP"),         EDDSLayout::SharedExponent, 32, { FloatBits(0, 9), FloatBits(9, 9), FloatBits(18, 9), NO_BITS } },
+    { 68,  TEXT("R8G8_B8G8_UNORM"),            EDDSLayout::Pairs, 16,  { UNormBits(0, 8), UNormBits(8, 8), UNormBits(16, 8), NO_BITS } },
+    { 69,  TEXT("G8R8_G8B8_UNORM"),            EDDSLayout::Pairs, 16,  { UNormBits(8, 8), UNormBits(0, 8), UNormBits(24, 8), NO_BITS } },
     { 70,  TEXT("BC1_TYPELESS"),               EDDSLayout::Block, 8 },
     { 71,  TEXT("BC1_UNORM"),                  EDDSLayout::Block, 8 },
     { 72,  TEXT("BC1_UNORM_SRGB"),             EDDSLayout::Block, 8, {}, true },
@@ -217,15 +217,15 @@ static constexpr FDDSFormatInfo FormatInfos[] =
     { 82,  TEXT("BC5_TYPELESS"),               EDDSLayout::Block, 16 },
     { 83,  TEXT("BC5_UNORM"),                  EDDSLayout::Block, 16 },
     { 84,  TEXT("BC5_SNORM"),                  EDDSLayout::Block, 16 },
-    { 85,  TEXT("B5G6R5_UNORM"),               EDDSLayout::Plain, 16,  { UNormBits(11, 5), UNormBits(5, 6), UNormBits(0, 5), NoBits } },
+    { 85,  TEXT("B5G6R5_UNORM"),               EDDSLayout::Plain, 16,  { UNormBits(11, 5), UNormBits(5, 6), UNormBits(0, 5), NO_BITS } },
     { 86,  TEXT("B5G5R5A1_UNORM"),             EDDSLayout::Plain, 16,  { UNormBits(10, 5), UNormBits(5, 5), UNormBits(0, 5), UNormBits(15, 1) } },
     { 87,  TEXT("B8G8R8A8_UNORM"),             EDDSLayout::Plain, 32,  { UNormBits(16, 8), UNormBits(8, 8), UNormBits(0, 8), UNormBits(24, 8) } },
-    { 88,  TEXT("B8G8R8X8_UNORM"),             EDDSLayout::Plain, 32,  { UNormBits(16, 8), UNormBits(8, 8), UNormBits(0, 8), NoBits } },
+    { 88,  TEXT("B8G8R8X8_UNORM"),             EDDSLayout::Plain, 32,  { UNormBits(16, 8), UNormBits(8, 8), UNormBits(0, 8), NO_BITS } },
     { 89,  TEXT("R10G10B10_XR_BIAS_A2_UNORM"), EDDSLayout::BiasedXR, 32, { UNormBits(0, 10), UNormBits(10, 10), UNormBits(20, 10), UNormBits(30, 2) } },
     { 90,  TEXT("B8G8R8A8_TYPELESS"),          EDDSLayout::Plain, 32,  { UNormBits(16, 8), UNormBits(8, 8), UNormBits(0, 8), UNormBits(24, 8) } },
     { 91,  TEXT("B8G8R8A8_UNORM_SRGB"),        EDDSLayout::Plain, 32,  { UNormBits(16, 8), UNormBits(8, 8), UNormBits(0, 8), UNormBits(24, 8) }, true },
-    { 92,  TEXT("B8G8R8X8_TYPELESS"),          EDDSLayout::Plain, 32,  { UNormBits(16, 8), UNormBits(8, 8), UNormBits(0, 8), NoBits } },
-    { 93,  TEXT("B8G8R8X8_UNORM_SRGB"),        EDDSLayout::Plain, 32,  { UNormBits(16, 8), UNormBits(8, 8), UNormBits(0, 8), NoBits }, true },
+    { 92,  TEXT("B8G8R8X8_TYPELESS"),          EDDSLayout::Plain, 32,  { UNormBits(16, 8), UNormBits(8, 8), UNormBits(0, 8), NO_BITS } },
+    { 93,  TEXT("B8G8R8X8_UNORM_SRGB"),        EDDSLayout::Plain, 32,  { UNormBits(16, 8), UNormBits(8, 8), UNormBits(0, 8), NO_BITS }, true },
     { 94,  TEXT("BC6H_TYPELESS"),              EDDSLayout::Block, 16 },
     { 95,  TEXT("BC6H_UF16"),                  EDDSLayout::Block, 16 },
     { 96,  TEXT("BC6H_SF16"),                  EDDSLayout::Block, 16 },
@@ -243,7 +243,7 @@ struct FDDSRefusedFormat
     const CHAR_T* Name   = nullptr;
 };
 
-static constexpr FDDSRefusedFormat RefusedFormats[] =
+static constexpr FDDSRefusedFormat REFUSED_FORMATS[] =
 {
     { 100, TEXT("AYUV") }, { 101, TEXT("Y410") }, { 102, TEXT("Y416") }, { 103, TEXT("NV12") }, { 104, TEXT("P010") }, { 105, TEXT("P016") },
     { 106, TEXT("420_OPAQUE") }, { 107, TEXT("YUY2") }, { 108, TEXT("Y210") }, { 109, TEXT("Y216") }, { 110, TEXT("NV11") }, { 111, TEXT("AI44") },
@@ -261,7 +261,7 @@ struct FDDSFourCC
     bool   bSwizzled      = false;
 };
 
-static constexpr FDDSFourCC FourCCFormats[] =
+static constexpr FDDSFourCC FOURCC_FORMATS[] =
 {
     { DDS::MakeFourCC('D', 'X', 'T', '1'), 71 }, { DDS::MakeFourCC('D', 'X', 'T', '3'), 74 }, { DDS::MakeFourCC('D', 'X', 'T', '5'), 77 },
     { DDS::MakeFourCC('D', 'X', 'T', '2'), 74, true }, { DDS::MakeFourCC('D', 'X', 'T', '4'), 77, true },
@@ -289,7 +289,7 @@ struct FDDSLegacyFormat
     FDDSMasks Masks;
 };
 
-static constexpr FDDSLegacyFormat LegacyFormats[] =
+static constexpr FDDSLegacyFormat LEGACY_FORMATS[] =
 {
     { 71, DDS::MakeFourCC('D', 'X', 'T', '1') }, { 74, DDS::MakeFourCC('D', 'X', 'T', '3') }, { 77, DDS::MakeFourCC('D', 'X', 'T', '5') },
     { 80, DDS::MakeFourCC('A', 'T', 'I', '1') }, { 81, DDS::MakeFourCC('B', 'C', '4', 'S') }, { 83, DDS::MakeFourCC('A', 'T', 'I', '2') },
@@ -308,7 +308,7 @@ static constexpr FDDSLegacyFormat LegacyFormats[] =
 
 // The two layouts of 10:10:10:2 a legacy header can name, which DirectXTex reads with red and blue the other way round, as D3DX wrote
 // them reversed
-static constexpr uint32 Masks1010102[2][4] =
+static constexpr uint32 MASKS1010102[2][4] =
 {
     { 0x000003FF, 0x000FFC00, 0x3FF00000, 0xC0000000 },
     { 0x3FF00000, 0x000FFC00, 0x000003FF, 0xC0000000 },
@@ -316,7 +316,7 @@ static constexpr uint32 Masks1010102[2][4] =
 
 static const FDDSFormatInfo* FindFormatInfo(uint32 Format)
 {
-    for (const FDDSFormatInfo& Info : FormatInfos)
+    for (const FDDSFormatInfo& Info : FORMAT_INFOS)
     {
         if (Info.Format == Format)
         {
@@ -329,7 +329,7 @@ static const FDDSFormatInfo* FindFormatInfo(uint32 Format)
 
 static const CHAR_T* FindRefusedName(uint32 Format)
 {
-    for (const FDDSRefusedFormat& Refused : RefusedFormats)
+    for (const FDDSRefusedFormat& Refused : REFUSED_FORMATS)
     {
         if (Refused.Format == Format)
         {
@@ -383,7 +383,7 @@ static void GetPitch(const FDDSFile& File, const FDDSFormatInfo* Info, int32 Wid
 // The file's layers, six for each cube
 static int64 CountLayers(const FDDSFile& File)
 {
-    return int64(File.ArraySize) * (File.bCube ? NumCubeFaces : 1);
+    return int64(File.ArraySize) * (File.bCube ? NUM_CUBE_FACES : 1);
 }
 
 // Each layer's mips in turn, each mip's depth slices together. False when they take more than MaxBytes; OutSize is what they all take either way
@@ -435,14 +435,14 @@ static bool ReadLegacyFormat(FBinaryReader& Reader, bool bNVTT, FDDSFile& OutFil
     // NVIDIA's tools mark sRGB and normal maps in the top bits
     if (bNVTT)
     {
-        OutFile.bSRGB      = (Flags & PixelNVTTSRGB) != 0;
-        OutFile.bNormalMap = (Flags & PixelNVTTNormal) != 0;
-        Flags &= ~PixelNVTTFlags;
+        OutFile.bSRGB      = (Flags & PIXEL_NVTT_SRGB) != 0;
+        OutFile.bNormalMap = (Flags & PIXEL_NVTT_NORMAL) != 0;
+        Flags &= ~PIXEL_NVTT_FLAGS;
     }
 
-    if ((Flags & PixelFourCC) != 0 || (Size == 0 && Flags == 0 && FourCC != 0))
+    if ((Flags & PIXEL_FOURCC) != 0 || (Size == 0 && Flags == 0 && FourCC != 0))
     {
-        for (const FDDSFourCC& Entry : FourCCFormats)
+        for (const FDDSFourCC& Entry : FOURCC_FORMATS)
         {
             if (Entry.FourCC == FourCC)
             {
@@ -471,7 +471,7 @@ static bool ReadLegacyFormat(FBinaryReader& Reader, bool bNVTT, FDDSFile& OutFil
     FDDSMasks& Layout = OutFile.Masks;
     Layout.BitCount = BitCount;
     Memory::Memcpy(Layout.Masks, Masks, sizeof(Masks));
-    if ((Flags & PixelPalette8) != 0)
+    if ((Flags & PIXEL_PALETTE8) != 0)
     {
         Layout.Kind = EDDSMaskKind::Palette;
         if (BitCount != 8 && !(BitCount == 16 && Masks[3] == 0xFF00))
@@ -484,7 +484,7 @@ static bool ReadLegacyFormat(FBinaryReader& Reader, bool bNVTT, FDDSFile& OutFil
         return true;
     }
 
-    if ((Flags & PixelRGB) != 0)
+    if ((Flags & PIXEL_RGB) != 0)
     {
         // D3DX's R32F has its whole pixel in red
         if (BitCount == 32 && Masks[0] == 0xFFFFFFFF && Masks[1] == 0 && Masks[2] == 0 && Masks[3] == 0)
@@ -493,9 +493,9 @@ static bool ReadLegacyFormat(FBinaryReader& Reader, bool bNVTT, FDDSFile& OutFil
             return true;
         }
 
-        if (BitCount == 32 && (Flags & PixelAlphaPixels) != 0)
+        if (BitCount == 32 && (Flags & PIXEL_ALPHA_PIXELS) != 0)
         {
-            for (const uint32 (&Swapped)[4] : Masks1010102)
+            for (const uint32 (&Swapped)[4] : MASKS1010102)
             {
                 if (Memory::Memcmp(Masks, Swapped, sizeof(Masks)) == 0)
                 {
@@ -505,17 +505,17 @@ static bool ReadLegacyFormat(FBinaryReader& Reader, bool bNVTT, FDDSFile& OutFil
             }
         }
 
-        Layout.Masks[3] = (Flags & PixelAlphaPixels) != 0 ? Masks[3] : 0;
+        Layout.Masks[3] = (Flags & PIXEL_ALPHA_PIXELS) != 0 ? Masks[3] : 0;
         Layout.Kind     = EDDSMaskKind::RGB;
     }
-    else if ((Flags & PixelLuminance) != 0)
+    else if ((Flags & PIXEL_LUMINANCE) != 0)
     {
         Layout.Masks[1] = 0;
         Layout.Masks[2] = 0;
-        Layout.Masks[3] = (Flags & PixelAlphaPixels) != 0 ? Masks[3] : 0;
+        Layout.Masks[3] = (Flags & PIXEL_ALPHA_PIXELS) != 0 ? Masks[3] : 0;
         Layout.Kind     = EDDSMaskKind::Luminance;
     }
-    else if ((Flags & PixelAlpha) != 0)
+    else if ((Flags & PIXEL_ALPHA) != 0)
     {
         Layout.Masks[0] = 0;
         Layout.Masks[1] = 0;
@@ -523,12 +523,12 @@ static bool ReadLegacyFormat(FBinaryReader& Reader, bool bNVTT, FDDSFile& OutFil
         Layout.Masks[3] = Masks[3] != 0 ? Masks[3] : (BitCount >= 32 ? 0xFFFFFFFFu : (1u << BitCount) - 1u);
         Layout.Kind     = EDDSMaskKind::Alpha;
     }
-    else if ((Flags & PixelBumpDuDv) != 0)
+    else if ((Flags & PIXEL_BUMP_DUDV) != 0)
     {
         // Direct3D's Q8W8V8U8 has a fourth channel without the flag for alpha
         Layout.Kind = EDDSMaskKind::BumpDuDv;
     }
-    else if ((Flags & PixelBumpLuminance) != 0)
+    else if ((Flags & PIXEL_BUMP_LUMINANCE) != 0)
     {
         Layout.Masks[3] = 0;
         Layout.Kind     = EDDSMaskKind::BumpLuminance;
@@ -567,7 +567,7 @@ bool DDS::IsDDS(const uint8* Data, uint64 Size)
         Memory::Memcpy(&Magic, Data, sizeof(uint32));
     }
 
-    return Magic == DDSMagic;
+    return Magic == DDS_MAGIC;
 }
 
 bool DDS::Read(const uint8* Data, uint64 Size, FDDSFile& OutFile, FString& OutError)
@@ -576,7 +576,7 @@ bool DDS::Read(const uint8* Data, uint64 Size, FDDSFile& OutFile, FString& OutEr
     OutFile = FDDSFile();
 
     FBinaryReader Reader(Data, Size);
-    if (Reader.ReadUInt32() != DDSMagic)
+    if (Reader.ReadUInt32() != DDS_MAGIC)
     {
         OutError = FString(TEXT("it doesn't start with the DDS magic number"));
         return false;
@@ -598,21 +598,21 @@ bool DDS::Read(const uint8* Data, uint64 Size, FDDSFile& OutFile, FString& OutEr
     const uint32 FourCC     = Reader.ReadUInt32();
     Reader.Seek(Header + 108);
     const uint32 Caps2 = Reader.ReadUInt32();
-    Reader.Seek(Header + HeaderSize);
-    if (Reader.HasError() || Length != HeaderSize || (PixelSize != PixelFormatSize && PixelSize != 0 && PixelSize != 24))
+    Reader.Seek(Header + HEADER_SIZE);
+    if (Reader.HasError() || Length != HEADER_SIZE || (PixelSize != PIXEL_FORMAT_SIZE && PixelSize != 0 && PixelSize != 24))
     {
         OutError = FString(TEXT("its header isn't valid"));
         return false;
     }
 
-    if ((PixelFlags & PixelFourCC) != 0 && FourCC == DDS::MakeFourCC('D', 'X', '1', '0'))
+    if ((PixelFlags & PIXEL_FOURCC) != 0 && FourCC == DDS::MakeFourCC('D', 'X', '1', '0'))
     {
         const uint32 Format    = Reader.ReadUInt32();
         const uint32 Dimension = Reader.ReadUInt32();
         const uint32 Misc      = Reader.ReadUInt32();
         const int64  ArraySize = Math::Max<int64>(Reader.ReadUInt32(), 1);
         const uint32 Misc2     = Reader.ReadUInt32();
-        if (Reader.HasError() || PixelSize != PixelFormatSize)
+        if (Reader.HasError() || PixelSize != PIXEL_FORMAT_SIZE)
         {
             OutError = FString(TEXT("its DX10 header isn't valid"));
             return false;
@@ -632,8 +632,8 @@ bool DDS::Read(const uint8* Data, uint64 Size, FDDSFile& OutFile, FString& OutEr
 
         OutFile.Format    = Format;
         OutFile.bSRGB     = FindFormatInfo(Format)->bSRGB;
-        OutFile.AlphaMode = static_cast<EDDSAlphaMode>(Math::Min<uint32>(Misc2 & AlphaModeMask, 4));
-        OutFile.ArraySize = static_cast<int32>(Math::Min<int64>(ArraySize, MaxArraySize + 1));
+        OutFile.AlphaMode = static_cast<EDDSAlphaMode>(Math::Min<uint32>(Misc2 & ALPHA_MODE_MASK, 4));
+        OutFile.ArraySize = static_cast<int32>(Math::Min<int64>(ArraySize, MAX_ARRAY_SIZE + 1));
 
         // A dimension left unknown is a 2D texture, as DirectXTex reads it
         switch (Dimension)
@@ -645,7 +645,7 @@ bool DDS::Read(const uint8* Data, uint64 Size, FDDSFile& OutFile, FString& OutEr
             case 0:
             case 3:
                 OutFile.Dimension = EDDSDimension::Texture2D;
-                OutFile.bCube     = (Misc & MiscTextureCube) != 0;
+                OutFile.bCube     = (Misc & MISC_TEXTURE_CUBE) != 0;
                 break;
 
             case 4:
@@ -671,14 +671,14 @@ bool DDS::Read(const uint8* Data, uint64 Size, FDDSFile& OutFile, FString& OutEr
             return false;
         }
 
-        Reader.Seek(Header + HeaderSize);
-        if ((Flags & HeaderFlagDepth) != 0)
+        Reader.Seek(Header + HEADER_SIZE);
+        if ((Flags & HEADER_FLAG_DEPTH) != 0)
         {
             OutFile.Dimension = EDDSDimension::Texture3D;
         }
-        else if ((Caps2 & Caps2Cube) != 0)
+        else if ((Caps2 & CAPS2_CUBE) != 0)
         {
-            if ((Caps2 & Caps2AllFaces) != Caps2AllFaces)
+            if ((Caps2 & CAPS2_ALL_FACES) != CAPS2_ALL_FACES)
             {
                 OutError = FString(TEXT("it's a cube map without all six faces"));
                 return false;
@@ -694,7 +694,7 @@ bool DDS::Read(const uint8* Data, uint64 Size, FDDSFile& OutFile, FString& OutEr
 
         if (OutFile.Masks.Kind == EDDSMaskKind::Palette && OutFile.Format == 0)
         {
-            OutFile.Palette.Resize(PaletteEntries);
+            OutFile.Palette.Resize(NUM_PALETTE_ENTRIES);
             for (uint32& Entry : OutFile.Palette)
             {
                 Entry = Reader.ReadUInt32();
@@ -705,7 +705,7 @@ bool DDS::Read(const uint8* Data, uint64 Size, FDDSFile& OutFile, FString& OutEr
     // A 1D texture is one row; a volume has depth
     const int64 Rows   = OutFile.Dimension == EDDSDimension::Texture1D ? 1 : Height;
     const int64 Slices = OutFile.Dimension == EDDSDimension::Texture3D ? Depth : 1;
-    if (Reader.HasError() || Width < 1 || Rows < 1 || Slices < 1 || Width > MaxSide || Rows > MaxSide || Slices > MaxSide || OutFile.ArraySize > MaxArraySize)
+    if (Reader.HasError() || Width < 1 || Rows < 1 || Slices < 1 || Width > MAX_SIDE || Rows > MAX_SIDE || Slices > MAX_SIDE || OutFile.ArraySize > MAX_ARRAY_SIZE)
     {
         OutError = FString::Printf(TEXT("its size, %lld x %lld x %lld in %d layers, isn't one that can be read"), Width, Rows, Slices, OutFile.ArraySize);
         return false;
@@ -1078,7 +1078,7 @@ static bool CanBeWritten(const FDDSFile& File, FString& OutError)
         return false;
     }
 
-    if (File.Format == 0 && File.Masks.Kind == EDDSMaskKind::Palette && File.Palette.Size() != static_cast<int32>(PaletteEntries))
+    if (File.Format == 0 && File.Masks.Kind == EDDSMaskKind::Palette && File.Palette.Size() != static_cast<int32>(NUM_PALETTE_ENTRIES))
     {
         OutError = FString::Printf(TEXT("a legacy palette has 256 entries, not %d"), File.Palette.Size());
         return false;
@@ -1088,8 +1088,8 @@ static bool CanBeWritten(const FDDSFile& File, FString& OutError)
                             File.Dimension == EDDSDimension::Texture2D ? File.Depth == 1 :
                                                                          File.ArraySize == 1 && !File.bCube;
 
-    const bool bSides = File.Width >= 1 && File.Height >= 1 && File.Depth >= 1 && File.Width <= MaxSide && File.Height <= MaxSide && File.Depth <= MaxSide;
-    if (!bDimension || !bSides || File.ArraySize < 1 || File.ArraySize > MaxArraySize || File.NumMips < 1 || File.NumMips > CountMips(File.Width, File.Height, File.Depth))
+    const bool bSides = File.Width >= 1 && File.Height >= 1 && File.Depth >= 1 && File.Width <= MAX_SIDE && File.Height <= MAX_SIDE && File.Depth <= MAX_SIDE;
+    if (!bDimension || !bSides || File.ArraySize < 1 || File.ArraySize > MAX_ARRAY_SIZE || File.NumMips < 1 || File.NumMips > CountMips(File.Width, File.Height, File.Depth))
     {
         OutError = FString::Printf(TEXT("%d x %d x %d with %d mips, %d items%s isn't a texture a DDS can hold"), File.Width, File.Height, File.Depth, File.NumMips, File.ArraySize,
             File.bCube ? TEXT(", of cubes,") : TEXT(""));
@@ -1132,7 +1132,7 @@ static uint32 GetSRGBFormat(uint32 Format)
 // Whether a file's channels are swapped as only its FourCC says
 static bool IsSwizzled(const FDDSFile& File)
 {
-    for (const FDDSFourCC& Entry : FourCCFormats)
+    for (const FDDSFourCC& Entry : FOURCC_FORMATS)
     {
         if (Entry.bSwizzled && Entry.Format == File.Format && Entry.FourCC == File.FourCC)
         {
@@ -1166,7 +1166,7 @@ static bool GetLegacyFormat(const FDDSFile& File, uint32& OutFourCC, FDDSMasks& 
     }
 
     // The FourCC it was read with, such as a swizzled DXT5's, says more than its format does
-    for (const FDDSFourCC& Entry : FourCCFormats)
+    for (const FDDSFourCC& Entry : FOURCC_FORMATS)
     {
         if (Entry.Format == File.Format && Entry.bPremultiplied == bPremultiplied && (File.FourCC != 0 ? Entry.FourCC == File.FourCC : bPremultiplied))
         {
@@ -1175,7 +1175,7 @@ static bool GetLegacyFormat(const FDDSFile& File, uint32& OutFourCC, FDDSMasks& 
         }
     }
 
-    for (const FDDSLegacyFormat& Entry : LegacyFormats)
+    for (const FDDSLegacyFormat& Entry : LEGACY_FORMATS)
     {
         if (Entry.Format == File.Format && !bPremultiplied)
         {
@@ -1192,22 +1192,22 @@ static void AppendLegacyFormat(TArray64<uint8>& Bytes, uint32 FourCC, const FDDS
 {
     uint32 Masks[4];
     Memory::Memcpy(Masks, Layout.Masks, sizeof(Masks));
-    uint32 Flags = FourCC != 0 ? PixelFourCC : 0;
+    uint32 Flags = FourCC != 0 ? PIXEL_FOURCC : 0;
     if (FourCC == 0)
     {
-        const uint32 AlphaFlag = Masks[3] != 0 ? PixelAlphaPixels : 0;
+        const uint32 AlphaFlag = Masks[3] != 0 ? PIXEL_ALPHA_PIXELS : 0;
         switch (Layout.Kind)
         {
-            case EDDSMaskKind::RGB:           Flags = PixelRGB | AlphaFlag; break;
-            case EDDSMaskKind::Luminance:     Flags = PixelLuminance | AlphaFlag; break;
-            case EDDSMaskKind::Alpha:         Flags = PixelAlpha; break;
-            case EDDSMaskKind::BumpDuDv:      Flags = PixelBumpDuDv; break;
-            case EDDSMaskKind::BumpLuminance: Flags = PixelBumpLuminance; break;
-            case EDDSMaskKind::Palette:       Flags = PixelPalette8 | AlphaFlag; Masks[0] = 0; break;
+            case EDDSMaskKind::RGB:           Flags = PIXEL_RGB | AlphaFlag; break;
+            case EDDSMaskKind::Luminance:     Flags = PIXEL_LUMINANCE | AlphaFlag; break;
+            case EDDSMaskKind::Alpha:         Flags = PIXEL_ALPHA; break;
+            case EDDSMaskKind::BumpDuDv:      Flags = PIXEL_BUMP_DUDV; break;
+            case EDDSMaskKind::BumpLuminance: Flags = PIXEL_BUMP_LUMINANCE; break;
+            case EDDSMaskKind::Palette:       Flags = PIXEL_PALETTE8 | AlphaFlag; Masks[0] = 0; break;
         }
 
         // 10:10:10:2 is read with red and blue the other way round, as D3DX wrote it
-        for (const uint32 (&Swapped)[4] : Masks1010102)
+        for (const uint32 (&Swapped)[4] : MASKS1010102)
         {
             if (Layout.Kind == EDDSMaskKind::RGB && Memory::Memcmp(Layout.Masks, Swapped, sizeof(Masks)) == 0)
             {
@@ -1217,7 +1217,7 @@ static void AppendLegacyFormat(TArray64<uint8>& Bytes, uint32 FourCC, const FDDS
         }
     }
 
-    AppendUInt32(Bytes, PixelFormatSize);
+    AppendUInt32(Bytes, PIXEL_FORMAT_SIZE);
     AppendUInt32(Bytes, Flags | NVTTFlags);
     AppendUInt32(Bytes, FourCC);
     AppendUInt32(Bytes, FourCC != 0 ? 0 : Layout.BitCount);
@@ -1294,10 +1294,10 @@ bool DDS::Write(const FDDSFile& File, TArray64<uint8>& OutBytes, FString& OutErr
     const bool         bBlocks = IsBlockCompressed(File.Format);
     const bool         bVolume = File.Dimension == EDDSDimension::Texture3D;
     const bool         bMips   = File.NumMips > 1;
-    OutBytes.Reserve(static_cast<int64>(DataSize + HeaderSize + DX10HeaderSize + sizeof(uint32) * (1 + PaletteEntries)));
-    AppendUInt32(OutBytes, DDSMagic);
-    AppendUInt32(OutBytes, HeaderSize);
-    AppendUInt32(OutBytes, HeaderFlagTexture | (bBlocks ? HeaderFlagLinear : HeaderFlagPitch) | (bMips ? HeaderFlagMips : 0) | (bVolume ? HeaderFlagDepth : 0));
+    OutBytes.Reserve(static_cast<int64>(DataSize + HEADER_SIZE + DX10_HEADER_SIZE + sizeof(uint32) * (1 + NUM_PALETTE_ENTRIES)));
+    AppendUInt32(OutBytes, DDS_MAGIC);
+    AppendUInt32(OutBytes, HEADER_SIZE);
+    AppendUInt32(OutBytes, HEADER_FLAG_TEXTURE | (bBlocks ? HEADER_FLAG_LINEAR : HEADER_FLAG_PITCH) | (bMips ? HEADER_FLAG_MIPS : 0) | (bVolume ? HEADER_FLAG_DEPTH : 0));
     AppendUInt32(OutBytes, static_cast<uint32>(File.Height));
     AppendUInt32(OutBytes, static_cast<uint32>(File.Width));
     AppendUInt32(OutBytes, static_cast<uint32>(bBlocks ? Largest.SlicePitch : Largest.RowPitch));
@@ -1305,15 +1305,15 @@ bool DDS::Write(const FDDSFile& File, TArray64<uint8>& OutBytes, FString& OutErr
     AppendUInt32(OutBytes, static_cast<uint32>(File.NumMips));
 
     // Eleven reserved numbers, the tenth of which marks NVIDIA's flags in a legacy pixel format
-    const uint32 NVTTFlags = bLegacy ? (File.bSRGB ? PixelNVTTSRGB : 0) | (File.bNormalMap ? PixelNVTTNormal : 0) : 0;
+    const uint32 NVTTFlags = bLegacy ? (File.bSRGB ? PIXEL_NVTT_SRGB : 0) | (File.bNormalMap ? PIXEL_NVTT_NORMAL : 0) : 0;
     for (int32 Index = 0; Index < 11; ++Index)
     {
         AppendUInt32(OutBytes, Index == 9 && NVTTFlags != 0 ? DDS::MakeFourCC('N', 'V', 'T', 'T') : 0);
     }
 
     AppendLegacyFormat(OutBytes, bLegacy ? FourCC : DDS::MakeFourCC('D', 'X', '1', '0'), Masks, NVTTFlags);
-    AppendUInt32(OutBytes, CapsTexture | (bMips ? CapsMips : 0) | (bMips || bVolume || CountLayers(File) > 1 ? CapsComplex : 0));
-    AppendUInt32(OutBytes, bVolume ? Caps2Volume : File.bCube ? Caps2Cube | Caps2AllFaces : 0);
+    AppendUInt32(OutBytes, CAPS_TEXTURE | (bMips ? CAPS_MIPS : 0) | (bMips || bVolume || CountLayers(File) > 1 ? CAPS_COMPLEX : 0));
+    AppendUInt32(OutBytes, bVolume ? CAPS2_VOLUME : File.bCube ? CAPS2_CUBE | CAPS2_ALL_FACES : 0);
     AppendUInt32(OutBytes, 0);
     AppendUInt32(OutBytes, 0);
     AppendUInt32(OutBytes, 0);
@@ -1321,7 +1321,7 @@ bool DDS::Write(const FDDSFile& File, TArray64<uint8>& OutBytes, FString& OutErr
     {
         AppendUInt32(OutBytes, Format);
         AppendUInt32(OutBytes, static_cast<uint32>(File.Dimension));
-        AppendUInt32(OutBytes, File.bCube ? MiscTextureCube : 0);
+        AppendUInt32(OutBytes, File.bCube ? MISC_TEXTURE_CUBE : 0);
         AppendUInt32(OutBytes, static_cast<uint32>(File.ArraySize));
         AppendUInt32(OutBytes, static_cast<uint32>(File.AlphaMode));
     }

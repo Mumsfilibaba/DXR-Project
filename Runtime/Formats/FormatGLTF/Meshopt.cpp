@@ -8,18 +8,18 @@
 // Arseny Kapoulkine, see LICENSE-meshoptimizer.md), settling what they leave open: where the vertex codec's tail padding sits, how its
 // 16-bit and XOR channels combine their byte planes, and how the filters round
 
-static constexpr uint8  VertexHeader       = 0xA0;
-static constexpr uint8  TriangleHeader     = 0xE0;
-static constexpr uint8  SequenceHeader     = 0xD0;
-static constexpr int32  VertexTailMinimum[2] = { 32, 24 };
-static constexpr int32  MaxVertexBlock     = 256;
-static constexpr int32  GroupSize          = 16;
-static constexpr int32  TriangleTableSize  = 16;
-static constexpr int32  SequenceTailSize   = 4;
+static constexpr uint8  VERTEX_HEADER       = 0xA0;
+static constexpr uint8  TRIANGLE_HEADER     = 0xE0;
+static constexpr uint8  SEQUENCE_HEADER     = 0xD0;
+static constexpr int32  VERTEX_TAIL_MINIMUM[2] = { 32, 24 };
+static constexpr int32  MAX_VERTEX_BLOCK     = 256;
+static constexpr int32  GROUP_SIZE          = 16;
+static constexpr int32  TRIANGLE_TABLE_SIZE  = 16;
+static constexpr int32  SEQUENCE_TAIL_SIZE   = 4;
 
 // The bits a group's header selects: version 0's, and version 1's for its two control modes that have headers
-static constexpr int32 VersionZeroBits[4] = { 0, 2, 4, 8 };
-static constexpr int32 ControlBits[2][4]  = { { 0, 1, 2, 4 }, { 1, 2, 4, 8 } };
+static constexpr int32 VERSION_ZERO_BITS[4] = { 0, 2, 4, 8 };
+static constexpr int32 CONTROL_BITS[2][4]   = { { 0, 1, 2, 4 }, { 1, 2, 4, 8 } };
 
 // A varint of up to five bytes, seven bits each, least significant first; false where it runs past End or doesn't end in five
 static bool ReadVarint(const uint8*& Data, const uint8* End, uint32& OutValue)
@@ -69,8 +69,8 @@ static int32 RoundAway(float Value)
 // One byte plane of a vertex block: its groups' header bits and packed deltas, or a version 1 control mode's literal bytes or zeros
 static bool DecodePlane(const uint8*& Data, const uint8* End, int32 Version, int32 Control, int32 Count, uint8* OutPlane)
 {
-    const int32 Aligned   = (Count + GroupSize - 1) & ~(GroupSize - 1);
-    const int32 NumGroups = Aligned / GroupSize;
+    const int32 Aligned   = (Count + GROUP_SIZE - 1) & ~(GROUP_SIZE - 1);
+    const int32 NumGroups = Aligned / GROUP_SIZE;
     Memory::Memzero(OutPlane, Aligned);
     if (Version == 1 && Control == 2)
     {
@@ -89,7 +89,7 @@ static bool DecodePlane(const uint8*& Data, const uint8* End, int32 Version, int
         return true;
     }
 
-    const int32* Bits       = Version == 0 ? VersionZeroBits : ControlBits[Control];
+    const int32* Bits       = Version == 0 ? VERSION_ZERO_BITS : CONTROL_BITS[Control];
     const int32  HeaderSize = (NumGroups + 3) / 4;
     if (End - Data < HeaderSize)
     {
@@ -101,7 +101,7 @@ static bool DecodePlane(const uint8*& Data, const uint8* End, int32 Version, int
     for (int32 Group = 0; Group < NumGroups; ++Group)
     {
         const int32 Width  = Bits[(Header[Group / 4] >> ((Group % 4) * 2)) & 3];
-        uint8*      Values = OutPlane + Group * GroupSize;
+        uint8*      Values = OutPlane + Group * GROUP_SIZE;
         if (Width == 0)
         {
             continue;
@@ -109,18 +109,18 @@ static bool DecodePlane(const uint8*& Data, const uint8* End, int32 Version, int
 
         if (Width == 8)
         {
-            if (End - Data < GroupSize)
+            if (End - Data < GROUP_SIZE)
             {
                 return false;
             }
 
-            Memory::Memcpy(Values, Data, GroupSize);
-            Data += GroupSize;
+            Memory::Memcpy(Values, Data, GROUP_SIZE);
+            Data += GROUP_SIZE;
             continue;
         }
 
         // Fields of 1 bit are least significant first, of 2 and 4 bits most significant first; a field of all ones is a byte after them
-        const int32 PackedSize = GroupSize * Width / 8;
+        const int32 PackedSize = GROUP_SIZE * Width / 8;
         if (End - Data < PackedSize)
         {
             return false;
@@ -129,7 +129,7 @@ static bool DecodePlane(const uint8*& Data, const uint8* End, int32 Version, int
         const uint8* Packed   = Data;
         const uint8  Sentinel = static_cast<uint8>((1 << Width) - 1);
         Data += PackedSize;
-        for (int32 Element = 0; Element < GroupSize; ++Element)
+        for (int32 Element = 0; Element < GROUP_SIZE; ++Element)
         {
             const int32 Bit   = Element * Width;
             const int32 Shift = Width == 1 ? Bit % 8 : 8 - Width - Bit % 8;
@@ -161,7 +161,7 @@ bool Meshopt::DecodeVertexBuffer(uint8* Output, int32 Count, int32 Stride, const
     }
 
     const int32 Version = Size > 0 ? Data[0] & 0x0F : -1;
-    if (Size <= 0 || (Data[0] & 0xF0) != VertexHeader || Version > 1)
+    if (Size <= 0 || (Data[0] & 0xF0) != VERTEX_HEADER || Version > 1)
     {
         OutError = FString::Printf(TEXT("its attribute header is 0x%02x, not 0xa0 or 0xa1"), Size > 0 ? Data[0] : 0);
         return false;
@@ -169,7 +169,7 @@ bool Meshopt::DecodeVertexBuffer(uint8* Output, int32 Count, int32 Stride, const
 
     // The tail ends the stream: the baseline element and version 1's channel modes, after zeros that bring it to its minimum size
     const int32 RawTail    = Stride + (Version == 1 ? Stride / 4 : 0);
-    const int32 PaddedTail = Math::Max(RawTail, VertexTailMinimum[Version]);
+    const int32 PaddedTail = Math::Max(RawTail, VERTEX_TAIL_MINIMUM[Version]);
     if (Size - 1 < PaddedTail)
     {
         OutError = FString::Printf(TEXT("its %lld bytes are shorter than its %d-byte tail"), Size, PaddedTail);
@@ -189,10 +189,10 @@ bool Meshopt::DecodeVertexBuffer(uint8* Output, int32 Count, int32 Stride, const
     }
 
     uint8 Last[256];
-    uint8 Planes[256][MaxVertexBlock];
+    uint8 Planes[256][MAX_VERTEX_BLOCK];
     Memory::Memcpy(Last, Baseline, Stride);
 
-    const int32  BlockSize = Math::Min((8192 / Stride) & ~(GroupSize - 1), MaxVertexBlock);
+    const int32  BlockSize = Math::Min((8192 / Stride) & ~(GROUP_SIZE - 1), MAX_VERTEX_BLOCK);
     const uint8* Cursor    = Data + 1;
     const uint8* End       = Data + Size - PaddedTail;
     for (int32 Start = 0; Start < Count; Start += BlockSize)
@@ -334,7 +334,7 @@ bool Meshopt::DecodeIndexBuffer(uint8* Output, int32 Count, int32 IndexSize, con
     }
 
     const int32 Version = Size > 0 ? Data[0] & 0x0F : -1;
-    if (Size < 1 + NumTriangles + TriangleTableSize || (Data[0] & 0xF0) != TriangleHeader || Version > 1)
+    if (Size < 1 + NumTriangles + TRIANGLE_TABLE_SIZE || (Data[0] & 0xF0) != TRIANGLE_HEADER || Version > 1)
     {
         OutError = FString::Printf(TEXT("its triangle header is 0x%02x, not 0xe0 or 0xe1, or its %lld bytes are too few for %d triangles"), Size > 0 ? Data[0] : 0, Size, NumTriangles);
         return false;
@@ -343,7 +343,7 @@ bool Meshopt::DecodeIndexBuffer(uint8* Output, int32 Count, int32 IndexSize, con
     // Version 0 has no codes for the last index plus or minus one
     const uint8* Codes    = Data + 1;
     const uint8* Cursor   = Codes + NumTriangles;
-    const uint8* End      = Data + Size - TriangleTableSize;
+    const uint8* End      = Data + Size - TRIANGLE_TABLE_SIZE;
     const uint8* Table    = End;
     const int32  MaxCached = Version == 1 ? 13 : 15;
 
@@ -498,7 +498,7 @@ bool Meshopt::DecodeIndexSequence(uint8* Output, int32 Count, int32 IndexSize, c
         return false;
     }
 
-    if (Size < 1 + static_cast<int64>(Count) + SequenceTailSize || (Data[0] & 0xF0) != SequenceHeader || (Data[0] & 0x0F) > 1)
+    if (Size < 1 + static_cast<int64>(Count) + SEQUENCE_TAIL_SIZE || (Data[0] & 0xF0) != SEQUENCE_HEADER || (Data[0] & 0x0F) > 1)
     {
         OutError = FString::Printf(TEXT("its index header is 0x%02x, not 0xd0 or 0xd1, or its %lld bytes are too few for %d indices"), Size > 0 ? Data[0] : 0, Size, Count);
         return false;
@@ -506,7 +506,7 @@ bool Meshopt::DecodeIndexSequence(uint8* Output, int32 Count, int32 IndexSize, c
 
     // Each index is a delta from one of two baselines, which its low bit picks
     const uint8* Cursor   = Data + 1;
-    const uint8* End      = Data + Size - SequenceTailSize;
+    const uint8* End      = Data + Size - SEQUENCE_TAIL_SIZE;
     uint32       Last[2]  = { 0, 0 };
     for (int32 Index = 0; Index < Count; ++Index)
     {

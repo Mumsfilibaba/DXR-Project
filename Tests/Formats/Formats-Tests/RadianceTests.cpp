@@ -8,8 +8,8 @@
 
 #include "TestCommon/TestMacros.h"
 
-static constexpr int32 PictureWidth  = 23;
-static constexpr int32 PictureHeight = 9;
+static constexpr int32 PICTURE_WIDTH  = 23;
+static constexpr int32 PICTURE_HEIGHT = 9;
 
 // The test picture's texel at a position from the top left: mantissas of 128 or more, as Radiance normalises them, so none reads as an
 // old-style run, and a stretch of each row the same, so the encoder makes runs
@@ -257,12 +257,12 @@ bool Radiance_Test()
     {
         FRadianceImage Image;
         FString        Error;
-        const TArray<uint8> File = MakePicture("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n", "-Y 9 +X 23", PictureWidth, PictureHeight, false);
-        TEST_EXPECT(ReadPicture(File, Image, Error) && MatchesPicture(Image, PictureWidth, PictureHeight));
+        const TArray<uint8> File = MakePicture("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n", "-Y 9 +X 23", PICTURE_WIDTH, PICTURE_HEIGHT, false);
+        TEST_EXPECT(ReadPicture(File, Image, Error) && MatchesPicture(Image, PICTURE_WIDTH, PICTURE_HEIGHT));
         TEST_EXPECT(!Image.bXYZ && Image.Exposure == 1.0f && Image.Primaries.IsEmpty());
 
         FRadianceImage Header;
-        TEST_EXPECT(Radiance::Read(File.Data(), static_cast<uint64>(File.Size()), false, Header, Error) && Header.Width == PictureWidth && Header.Height == PictureHeight &&
+        TEST_EXPECT(Radiance::Read(File.Data(), static_cast<uint64>(File.Size()), false, Header, Error) && Header.Width == PICTURE_WIDTH && Header.Height == PICTURE_HEIGHT &&
                     Header.Texels.IsEmpty());
     }
 
@@ -275,8 +275,8 @@ bool Radiance_Test()
             {
                 FRadianceImage Image;
                 FString        Error;
-                const bool     bRead = ReadPicture(MakePicture("#?RGBE\n", Order, PictureWidth, PictureHeight, bFlat), Image, Error);
-                TEST_EXPECT(bRead && MatchesPicture(Image, PictureWidth, PictureHeight));
+                const bool     bRead = ReadPicture(MakePicture("#?RGBE\n", Order, PICTURE_WIDTH, PICTURE_HEIGHT, bFlat), Image, Error);
+                TEST_EXPECT(bRead && MatchesPicture(Image, PICTURE_WIDTH, PICTURE_HEIGHT));
             }
         }
     }
@@ -285,7 +285,7 @@ bool Radiance_Test()
     {
         FRadianceImage Image;
         FString        Error;
-        TEST_EXPECT(ReadPicture(MakePicture("#?RADIANCE\r\nFORMAT=32-bit_rle_rgbe\r\n\r", "-Y 9 +X 6", 6, PictureHeight, true), Image, Error) && MatchesPicture(Image, 6, PictureHeight));
+        TEST_EXPECT(ReadPicture(MakePicture("#?RADIANCE\r\nFORMAT=32-bit_rle_rgbe\r\n\r", "-Y 9 +X 6", 6, PICTURE_HEIGHT, true), Image, Error) && MatchesPicture(Image, 6, PICTURE_HEIGHT));
 
         // 300 repeats are a marker of 44 and one of 1, which counts 256
         TArray<uint8> File;

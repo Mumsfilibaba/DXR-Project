@@ -4,10 +4,10 @@
 #include <cmath>
 
 // A curve is split in half this many times at most
-static constexpr int32 MaxCurveDepth = 16;
+static constexpr int32 MAX_CURVE_DEPTH = 16;
 
 // A damaged glyph's points can be anywhere, and its bounds stay within this
-static constexpr float MaxPixel = 1.0e6f;
+static constexpr float MAX_PIXEL = 1.0e6f;
 
 // A glyph's pixels as it's drawn. A line covers what's right of it, so each only says where that starts: Changes has, for every pixel, how much more
 // of it is covered than of the one to its left, and adding a row's up gives how much of each is
@@ -134,7 +134,7 @@ static void AddQuadratic(FCoverage& Coverage, const FVector2& Start, const FVect
 {
     const FVector2 Middle   = (Start + Control * 2.0f + End) * 0.25f;
     const FVector2 Distance = (Start + End) * 0.5f - Middle;
-    if (Depth < MaxCurveDepth && Distance.GetLengthSquared() > FlatnessSquared)
+    if (Depth < MAX_CURVE_DEPTH && Distance.GetLengthSquared() > FlatnessSquared)
     {
         AddQuadratic(Coverage, Start, (Start + Control) * 0.5f, Middle, FlatnessSquared, Depth + 1);
         AddQuadratic(Coverage, Middle, (Control + End) * 0.5f, End, FlatnessSquared, Depth + 1);
@@ -149,7 +149,7 @@ static void AddCubic(FCoverage& Coverage, const FVector2& Start, const FVector2&
 {
     const float Longest  = (Control0 - Start).GetLength() + (Control1 - Control0).GetLength() + (End - Control1).GetLength();
     const float Shortest = (End - Start).GetLength();
-    if (Depth < MaxCurveDepth && Longest * Longest - Shortest * Shortest > FlatnessSquared)
+    if (Depth < MAX_CURVE_DEPTH && Longest * Longest - Shortest * Shortest > FlatnessSquared)
     {
         const FVector2 First       = (Start + Control0) * 0.5f;
         const FVector2 Second      = (Control0 + Control1) * 0.5f;
@@ -196,7 +196,7 @@ FFontPixelBounds FontRasterizer::GetPixelBounds(const FFontOutline& Outline, flo
         }
     }
 
-    const auto ToPixel = [](float Value) { return static_cast<int32>(Math::Clamp(Value, -MaxPixel, MaxPixel)); };
+    const auto ToPixel = [](float Value) { return static_cast<int32>(Math::Clamp(Value, -MAX_PIXEL, MAX_PIXEL)); };
     Bounds.Left   = ToPixel(std::floor(Min.X * Scale));
     Bounds.Top    = ToPixel(std::floor(-Max.Y * Scale));
     Bounds.Right  = ToPixel(std::ceil(Max.X * Scale));

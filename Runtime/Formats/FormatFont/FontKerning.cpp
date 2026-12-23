@@ -3,34 +3,34 @@
 
 #include <bit>
 
-static constexpr uint32 TagKern          = MakeFontTag('k', 'e', 'r', 'n');
-static constexpr uint32 TagDefaultScript = MakeFontTag('D', 'F', 'L', 'T');
-static constexpr uint32 TagLatin         = MakeFontTag('l', 'a', 't', 'n');
+static constexpr uint32 TAG_KERN           = MakeFontTag('k', 'e', 'r', 'n');
+static constexpr uint32 TAG_DEFAULT_SCRIPT = MakeFontTag('D', 'F', 'L', 'T');
+static constexpr uint32 TAG_LATIN          = MakeFontTag('l', 'a', 't', 'n');
 
-static constexpr uint16 LookupPairs     = 2;
-static constexpr uint16 LookupExtension = 9;
+static constexpr uint16 LOOKUP_PAIRS     = 2;
+static constexpr uint16 LOOKUP_EXTENSION = 9;
 
 // A value record has a 16-bit number for each of these bits its format sets, in this order
-static constexpr uint32 ValuePlacement = 0x0003;
-static constexpr uint32 ValueAdvanceX  = 0x0004;
+static constexpr uint32 VALUE_PLACEMENT = 0x0003;
+static constexpr uint32 VALUE_ADVANCE_X = 0x0004;
 
-static constexpr uint16 NotCovered = 0xFFFF;
+static constexpr uint16 NOT_COVERED = 0xFFFF;
 
 // Limits of our own, for tables whose parts share one another: the features and lookups gone through for all scripts, and the subtables for a pair
 static constexpr uint32 MAX_LAYOUT_STEPS = 1 << 20;
 static constexpr uint32 MAX_PAIR_STEPS   = 1 << 14;
 
 // A kern subtable's coverage: OpenType's low bits, whose format is in the high ones, and Apple's high bits, whose format is in the low ones
-static constexpr uint16 KernHorizontal       = 0x0001;
-static constexpr uint16 KernMinimum          = 0x0002;
-static constexpr uint16 KernCrossStream      = 0x0004;
-static constexpr uint16 KernOverride         = 0x0008;
-static constexpr uint16 AppleKernVertical    = 0x8000;
-static constexpr uint16 AppleKernCrossStream = 0x4000;
-static constexpr uint16 AppleKernVariation   = 0x2000;
-static constexpr uint32 AppleKernVersion     = 0x00010000;
-static constexpr uint32 KernHeaderSize       = 6;
-static constexpr uint32 AppleKernHeaderSize  = 8;
+static constexpr uint16 KERN_HORIZONTAL         = 0x0001;
+static constexpr uint16 KERN_MINIMUM            = 0x0002;
+static constexpr uint16 KERN_CROSS_STREAM       = 0x0004;
+static constexpr uint16 KERN_OVERRIDE           = 0x0008;
+static constexpr uint16 APPLE_KERN_VERTICAL     = 0x8000;
+static constexpr uint16 APPLE_KERN_CROSS_STREAM = 0x4000;
+static constexpr uint16 APPLE_KERN_VARIATION    = 0x2000;
+static constexpr uint32 APPLE_KERN_VERSION      = 0x00010000;
+static constexpr uint32 KERN_HEADER_SIZE        = 6;
+static constexpr uint32 APPLE_KERN_HEADER_SIZE  = 8;
 
 // A table's 16-bit count of the entries from EntriesAt on, or as many as it has room for when that's fewer
 static uint32 GetCount(const FFontSpan& Table, uint64 CountAt, uint64 EntriesAt, uint32 Stride)
@@ -68,7 +68,7 @@ static uint16 FindCoverage(const FFontSpan& Table, uint32 Glyph)
     if (Format == 1)
     {
         const uint32 Index = FindRange(Table, 4, Count, 2, 0, Glyph);
-        return Index < Count && Table.GetUInt16(4 + uint64(Index) * 2) == Glyph ? static_cast<uint16>(Index) : NotCovered;
+        return Index < Count && Table.GetUInt16(4 + uint64(Index) * 2) == Glyph ? static_cast<uint16>(Index) : NOT_COVERED;
     }
 
     if (Format == 2)
@@ -81,7 +81,7 @@ static uint16 FindCoverage(const FFontSpan& Table, uint32 Glyph)
         }
     }
 
-    return NotCovered;
+    return NOT_COVERED;
 }
 
 // A glyph's class, 0 for one a class definition doesn't name
@@ -110,7 +110,7 @@ static uint32 FindClass(const FFontSpan& Table, uint32 Glyph)
 static bool FindPairAdjustment(const FFontSpan& Table, uint32 Left, uint32 Right, int32& OutValue)
 {
     const uint16 Coverage = FindCoverage(Table.GetPart(Table.GetUInt16(2)), Left);
-    if (Coverage == NotCovered)
+    if (Coverage == NOT_COVERED)
     {
         return false;
     }
@@ -119,7 +119,7 @@ static bool FindPairAdjustment(const FFontSpan& Table, uint32 Left, uint32 Right
     const uint32 FirstValues  = Table.GetUInt16(4);
     const uint32 SecondValues = Table.GetUInt16(6);
     const uint32 RecordSize   = static_cast<uint32>(std::popcount(FirstValues) + std::popcount(SecondValues)) * 2;
-    const uint64 AdvanceAt    = static_cast<uint64>(std::popcount(FirstValues & ValuePlacement)) * 2;
+    const uint64 AdvanceAt    = static_cast<uint64>(std::popcount(FirstValues & VALUE_PLACEMENT)) * 2;
     if (Format == 1)
     {
         if (Coverage >= Table.GetUInt16(8))
@@ -137,7 +137,7 @@ static bool FindPairAdjustment(const FFontSpan& Table, uint32 Left, uint32 Right
             return false;
         }
 
-        OutValue = (FirstValues & ValueAdvanceX) ? Pairs.GetInt16(Record + 2 + AdvanceAt) : 0;
+        OutValue = (FirstValues & VALUE_ADVANCE_X) ? Pairs.GetInt16(Record + 2 + AdvanceAt) : 0;
         return true;
     }
 
@@ -154,7 +154,7 @@ static bool FindPairAdjustment(const FFontSpan& Table, uint32 Left, uint32 Right
         }
 
         const uint64 Record = 16 + (uint64(LeftClass) * NumRight + RightClass) * RecordSize;
-        OutValue = (FirstValues & ValueAdvanceX) ? Table.GetInt16(Record + AdvanceAt) : 0;
+        OutValue = (FirstValues & VALUE_ADVANCE_X) ? Table.GetInt16(Record + AdvanceAt) : 0;
         return true;
     }
 
@@ -295,7 +295,7 @@ void FFontKerning::LoadPositioning(const FFontSpan& Table)
 
             const uint32 FeatureIndex = LanguageSystem.GetUInt16(6 + uint64(Index) * 2);
             const uint64 Feature      = 2 + uint64(FeatureIndex) * 6;
-            if (FeatureIndex >= NumFeatures || FeatureList.GetUInt32(Feature) != TagKern)
+            if (FeatureIndex >= NumFeatures || FeatureList.GetUInt32(Feature) != TAG_KERN)
             {
                 continue;
             }
@@ -327,9 +327,9 @@ void FFontKerning::LoadPositioning(const FFontSpan& Table)
 
 void FFontKerning::LoadKernTable(const FFontSpan& Table)
 {
-    const bool   bApple     = Table.GetUInt32(0) == AppleKernVersion;
+    const bool   bApple     = Table.GetUInt32(0) == APPLE_KERN_VERSION;
     const uint32 NumTables  = bApple ? Table.GetUInt32(4) : Table.GetUInt16(2);
-    const uint32 HeaderSize = bApple ? AppleKernHeaderSize : KernHeaderSize;
+    const uint32 HeaderSize = bApple ? APPLE_KERN_HEADER_SIZE : KERN_HEADER_SIZE;
     uint64       Offset     = bApple ? 8 : 4;
     if (!bApple && Table.GetUInt16(0) != 0)
     {
@@ -349,15 +349,16 @@ void FFontKerning::LoadKernTable(const FFontSpan& Table)
             const uint16 Coverage = PairTable.Data.GetUInt16(4);
             Size             = PairTable.Data.GetUInt32(0);
             PairTable.Format = static_cast<uint8>(Coverage & 0xFF);
-            bUsed            = (Coverage & (AppleKernVertical | AppleKernCrossStream | AppleKernVariation)) == 0 && (PairTable.Format == 0 || PairTable.Format == 2 || PairTable.Format == 3);
+            bUsed            = (Coverage & (APPLE_KERN_VERTICAL | APPLE_KERN_CROSS_STREAM | APPLE_KERN_VARIATION)) == 0 && (PairTable.Format == 0 || PairTable.Format == 2 || PairTable.Format == 3);
         }
         else
         {
             const uint16 Coverage = PairTable.Data.GetUInt16(4);
             Size                = PairTable.Data.GetUInt16(2);
             PairTable.Format    = static_cast<uint8>(Coverage >> 8);
-            PairTable.bOverride = (Coverage & KernOverride) != 0;
-            bUsed               = (Coverage & (KernHorizontal | KernMinimum | KernCrossStream)) == KernHorizontal && (PairTable.Format == 0 || PairTable.Format == 2);
+            PairTable.bOverride = (Coverage & KERN_OVERRIDE) != 0;
+            bUsed               = (Coverage & (KERN_HORIZONTAL | KERN_MINIMUM | KERN_CROSS_STREAM)) == KERN_HORIZONTAL &&
+                                  (PairTable.Format == 0 || PairTable.Format == 2);
         }
 
         // Sorted pairs count themselves, as more than 10,920 of them take more bytes than a 16-bit size can say
@@ -389,7 +390,7 @@ void FFontKerning::LoadKernTable(const FFontSpan& Table)
 
 const FFontKerning::FScriptLookups* FFontKerning::FindLookups(uint32 Script) const
 {
-    for (const uint32 Tag : { Script, TagDefaultScript, TagLatin })
+    for (const uint32 Tag : { Script, TAG_DEFAULT_SCRIPT, TAG_LATIN })
     {
         for (const FScriptLookups& Candidate : Scripts)
         {
@@ -423,7 +424,7 @@ int32 FFontKerning::Find(int32 LeftGlyph, int32 RightGlyph, uint32 Script) const
             const FFontSpan Lookup       = LookupList.GetPart(LookupList.GetUInt16(2 + uint64(LookupIndex) * 2));
             const uint16    Type         = Lookup.GetUInt16(0);
             const uint32    NumSubtables = GetCount(Lookup, 4, 6, 2);
-            if (Type != LookupPairs && Type != LookupExtension)
+            if (Type != LOOKUP_PAIRS && Type != LOOKUP_EXTENSION)
             {
                 continue;
             }
@@ -434,9 +435,9 @@ int32 FFontKerning::Find(int32 LeftGlyph, int32 RightGlyph, uint32 Script) const
                 ++NumSteps;
 
                 FFontSpan Subtable = Lookup.GetPart(Lookup.GetUInt16(6 + uint64(Index) * 2));
-                if (Type == LookupExtension)
+                if (Type == LOOKUP_EXTENSION)
                 {
-                    if (Subtable.GetUInt16(2) != LookupPairs)
+                    if (Subtable.GetUInt16(2) != LOOKUP_PAIRS)
                     {
                         break;
                     }

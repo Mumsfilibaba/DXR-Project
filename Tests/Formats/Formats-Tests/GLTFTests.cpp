@@ -121,7 +121,7 @@ static TArray64<uint8> MakeAccessorBuffer()
     return Bytes;
 }
 
-static const char AccessorJson[] = R"JSON({
+static const char ACCESSOR_JSON[] = R"JSON({
   "asset": { "version": "2.0", "generator": "hand" },
   "buffers": [ { "byteLength": 104 } ],
   "bufferViews": [
@@ -147,7 +147,7 @@ static const char AccessorJson[] = R"JSON({
   ]
 })JSON";
 
-static const char SceneJson[] = R"JSON({
+static const char SCENE_JSON[] = R"JSON({
   "asset": { "version": "2.0" },
   "extensionsUsed": [ "KHR_lights_punctual", "KHR_materials_variants", "EXT_mesh_gpu_instancing", "KHR_texture_transform", "KHR_materials_clearcoat", "VENDOR_unknown",
                       "KHR_materials_volume", "KHR_materials_specular", "KHR_texture_basisu", "KHR_draco_mesh_compression", "EXT_meshopt_compression" ],
@@ -212,7 +212,7 @@ bool GLTF_Test()
 
     TEST_SECTION(TEXT("A binary file's chunks are read, and its accessors as floats: normalized integers as fractions, signed ones not below -1, strides, a matrix's padded columns and sparse values"));
     {
-        const TArray64<uint8> Bytes = MakeGLB(AccessorJson, MakeAccessorBuffer());
+        const TArray64<uint8> Bytes = MakeGLB(ACCESSOR_JSON, MakeAccessorBuffer());
         FGLTFDocument         Document;
         FString               Error;
         TEST_EXPECT(GLTF::IsBinary(Bytes.Data(), Bytes.Size()) && GLTF::Read(Bytes.Data(), Bytes.Size(), Document, Error));
@@ -244,7 +244,7 @@ bool GLTF_Test()
     {
         FGLTFDocument Document;
         FString       Error;
-        TEST_EXPECT(ReadText(SceneJson, Document, Error));
+        TEST_EXPECT(ReadText(SCENE_JSON, Document, Error));
         TEST_EXPECT(Document.Buffers.Size() == 2 && Document.Buffers[0].bLoaded && Document.Buffers[0].Data.Size() == 4 && Document.Buffers[0].Data[3] == 3 && !Document.Buffers[1].bLoaded);
         TEST_EXPECT(Document.ExtensionsUsed.Size() == 11 && Document.ExtensionsUsed[5] == TEXT("VENDOR_unknown") && Document.ExtensionsRequired.Size() == 1);
         TEST_EXPECT(Document.Variants.Size() == 2 && Document.Variants[1] == TEXT("Blue") && Document.Scene == 1 && Document.Scenes.Size() == 2 && Document.Scenes[0].Nodes.Size() == 1);
@@ -317,7 +317,7 @@ bool GLTF_Test()
         TEST_EXPECT(Document.Buffers[1].bLoaded && Document.Buffers[1].Data[7] == 8);
         TEST_EXPECT(GLTF::GetBufferViewData(Document, 0) != nullptr && GLTF::GetBufferViewData(Document, 1) == nullptr);
         FGLTFDocument Missing;
-        TEST_EXPECT(ReadText(SceneJson, Missing, Error) && !GLTF::LoadBuffers(Missing, Root + TEXT("/nowhere"), Error) && Error.Contains(TEXT("buffer 1's file")));
+        TEST_EXPECT(ReadText(SCENE_JSON, Missing, Error) && !GLTF::LoadBuffers(Missing, Root + TEXT("/nowhere"), Error) && Error.Contains(TEXT("buffer 1's file")));
         File::DeleteDirectoryTree(Root);
 
         TEST_EXPECT(GLTF::DecodeUri(TEXT("a%20b%2Fc.png")) == TEXT("a b/c.png") && GLTF::DecodeUri(TEXT("100%.png")) == TEXT("100%.png"));

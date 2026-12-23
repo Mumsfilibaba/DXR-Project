@@ -1,19 +1,19 @@
 #include "Core/Image/ICC.h"
 #include "Core/Misc/ByteOrder.h"
 
-static constexpr uint32 HeaderSize   = 128;
-static constexpr uint32 TagEntrySize = 12;
-static constexpr uint32 MaxTags      = 1024;
+static constexpr uint32 HEADER_SIZE    = 128;
+static constexpr uint32 TAG_ENTRY_SIZE = 12;
+static constexpr uint32 MAX_TAGS       = 1024;
 
 static constexpr uint32 MakeSignature(char A, char B, char C, char D)
 {
     return (uint32(uint8(A)) << 24) | (uint32(uint8(B)) << 16) | (uint32(uint8(C)) << 8) | uint32(uint8(D));
 }
 
-static constexpr uint32 SignatureProfile     = MakeSignature('a', 'c', 's', 'p');
-static constexpr uint32 SignatureDescription = MakeSignature('d', 'e', 's', 'c');
-static constexpr uint32 SignatureUnicode     = MakeSignature('m', 'l', 'u', 'c');
-static constexpr uint32 SignatureRGB         = MakeSignature('R', 'G', 'B', ' ');
+static constexpr uint32 SIGNATURE_PROFILE     = MakeSignature('a', 'c', 's', 'p');
+static constexpr uint32 SIGNATURE_DESCRIPTION = MakeSignature('d', 'e', 's', 'c');
+static constexpr uint32 SIGNATURE_UNICODE     = MakeSignature('m', 'l', 'u', 'c');
+static constexpr uint32 SIGNATURE_RGB         = MakeSignature('R', 'G', 'B', ' ');
 
 // A version 2 textDescriptionType's ASCII invariant description
 static void ReadTextDescription(const uint8* Tag, uint32 Size, FString& OutDescription)
@@ -46,7 +46,7 @@ static void ReadUnicodeDescription(const uint8* Tag, uint32 Size, FString& OutDe
     }
 
     const uint8* Chosen = nullptr;
-    for (uint32 Record = 0; Record < NumRecords && Record < MaxTags; ++Record)
+    for (uint32 Record = 0; Record < NumRecords && Record < MAX_TAGS; ++Record)
     {
         const uint64 At = 16 + uint64(Record) * RecordSize;
         if (At + 12 > Size)
@@ -90,7 +90,7 @@ static void ReadUnicodeDescription(const uint8* Tag, uint32 Size, FString& OutDe
 bool ICC::Read(const uint8* Data, uint64 Size, FICCProfile& OutProfile, FString& OutError)
 {
     OutProfile = FICCProfile();
-    if (!Data || Size < HeaderSize + 4 || ByteOrder::ReadBigEndian<uint32>(Data + 36) != SignatureProfile)
+    if (!Data || Size < HEADER_SIZE + 4 || ByteOrder::ReadBigEndian<uint32>(Data + 36) != SIGNATURE_PROFILE)
     {
         OutError = FString(TEXT("it isn't an ICC profile"));
         return false;
@@ -99,8 +99,8 @@ bool ICC::Read(const uint8* Data, uint64 Size, FICCProfile& OutProfile, FString&
     OutProfile.MajorVersion = Data[8];
     OutProfile.ColorSpace   = ByteOrder::ReadBigEndian<uint32>(Data + 16);
 
-    const uint32 NumTags = ByteOrder::ReadBigEndian<uint32>(Data + HeaderSize);
-    if (NumTags > MaxTags || HeaderSize + 4 + uint64(NumTags) * TagEntrySize > Size)
+    const uint32 NumTags = ByteOrder::ReadBigEndian<uint32>(Data + HEADER_SIZE);
+    if (NumTags > MAX_TAGS || HEADER_SIZE + 4 + uint64(NumTags) * TAG_ENTRY_SIZE > Size)
     {
         OutError = FString(TEXT("its tag table runs past its end"));
         return false;
@@ -108,22 +108,22 @@ bool ICC::Read(const uint8* Data, uint64 Size, FICCProfile& OutProfile, FString&
 
     for (uint32 Index = 0; Index < NumTags; ++Index)
     {
-        const uint8* Entry     = Data + HeaderSize + 4 + uint64(Index) * TagEntrySize;
+        const uint8* Entry     = Data + HEADER_SIZE + 4 + uint64(Index) * TAG_ENTRY_SIZE;
         const uint32 Signature = ByteOrder::ReadBigEndian<uint32>(Entry);
         const uint32 Offset    = ByteOrder::ReadBigEndian<uint32>(Entry + 4);
         const uint32 TagSize   = ByteOrder::ReadBigEndian<uint32>(Entry + 8);
-        if (Signature != SignatureDescription || TagSize < 8 || uint64(Offset) + TagSize > Size)
+        if (Signature != SIGNATURE_DESCRIPTION || TagSize < 8 || uint64(Offset) + TagSize > Size)
         {
             continue;
         }
 
         const uint8* Tag  = Data + Offset;
         const uint32 Type = ByteOrder::ReadBigEndian<uint32>(Tag);
-        if (Type == SignatureDescription)
+        if (Type == SIGNATURE_DESCRIPTION)
         {
             ReadTextDescription(Tag, TagSize, OutProfile.Description);
         }
-        else if (Type == SignatureUnicode)
+        else if (Type == SIGNATURE_UNICODE)
         {
             ReadUnicodeDescription(Tag, TagSize, OutProfile.Description);
         }
@@ -136,7 +136,7 @@ bool ICC::Read(const uint8* Data, uint64 Size, FICCProfile& OutProfile, FString&
 
 bool ICC::IsSRGB(const FICCProfile& Profile)
 {
-    if (Profile.ColorSpace != SignatureRGB)
+    if (Profile.ColorSpace != SIGNATURE_RGB)
     {
         return false;
     }

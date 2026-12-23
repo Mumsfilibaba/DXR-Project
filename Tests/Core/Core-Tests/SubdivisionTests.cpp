@@ -15,8 +15,8 @@
 // for what Blender can't author (write_opensubdiv_fixtures.js), refined again here and compared vertex by vertex, face by face and UV by
 // UV, matched by position since each numbers its vertices its own way
 
-static constexpr double PositionTolerance = 1e-5;
-static constexpr double UVTolerance       = 1e-5;
+static constexpr double POSITION_TOLERANCE = 1e-5;
+static constexpr double UV_TOLERANCE       = 1e-5;
 
 static FString GetSubdivisionFixturePath(const FString& Name)
 {
@@ -276,7 +276,7 @@ static bool CompareCase(const FJsonValue& Case, const TArray<int32>& Holes, bool
 
     TArray<int32> Matches;
     const double PositionError = MatchPoints(Points, ExpectedPoints, Matches);
-    if (PositionError > PositionTolerance)
+    if (PositionError > POSITION_TOLERANCE)
     {
         int32 Worst = 0;
         for (int32 Index = 0; Index < Matches.Size(); ++Index)
@@ -376,7 +376,7 @@ static bool CompareCase(const FJsonValue& Case, const TArray<int32>& Holes, bool
         }
     }
 
-    if (UVError > UVTolerance)
+    if (UVError > UV_TOLERANCE)
     {
         OutDifference = FString::Printf(TEXT("a UV is %g away from the oracle's"), UVError);
         return false;

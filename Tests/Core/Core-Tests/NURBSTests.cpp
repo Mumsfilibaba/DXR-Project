@@ -10,12 +10,12 @@
 // Surfaces whose shapes are known exactly: a rational quadratic arc lies on its circle wherever it's evaluated, and a trimmed patch keeps
 // exactly the parameter area its trim polylines leave
 
-static constexpr double HalfRoot2 = 0.70710678118654752440;
+static constexpr double HALF_ROOT2 = 0.70710678118654752440;
 
 // A cylinder of radius 2 around +Z, height 3: a full circle of four rational quadratic arcs along u, a line along v
 static FNURBSSurface MakeCylinder()
 {
-    static constexpr double Circle[9][3] = { { 2, 0, 1 }, { 2, 2, HalfRoot2 }, { 0, 2, 1 }, { -2, 2, HalfRoot2 }, { -2, 0, 1 }, { -2, -2, HalfRoot2 }, { 0, -2, 1 }, { 2, -2, HalfRoot2 }, { 2, 0, 1 } };
+    static constexpr double Circle[9][3] = { { 2, 0, 1 }, { 2, 2, HALF_ROOT2 }, { 0, 2, 1 }, { -2, 2, HALF_ROOT2 }, { -2, 0, 1 }, { -2, -2, HALF_ROOT2 }, { 0, -2, 1 }, { 2, -2, HALF_ROOT2 }, { 2, 0, 1 } };
 
     FNURBSSurface Surface;
     Surface.UCount = 9;
@@ -40,7 +40,7 @@ static FNURBSSurface MakeCylinder()
 // one point
 static FNURBSSurface MakeHemisphere()
 {
-    static constexpr double Quarter[3][3] = { { 1, 0, 1 }, { 1, 1, HalfRoot2 }, { 0, 1, 1 } };
+    static constexpr double Quarter[3][3] = { { 1, 0, 1 }, { 1, 1, HALF_ROOT2 }, { 0, 1, 1 } };
 
     const FNURBSSurface Cylinder = MakeCylinder();
 
@@ -80,7 +80,7 @@ static FNURBSSurface MakeSquare()
 // A circle of radius Radius around (0.5, 0.5) in parameter space, as one rational quadratic trim curve of four arcs
 static FNURBSTrimLoop MakeCircleLoop(double Radius)
 {
-    static constexpr double Unit[9][3] = { { 1, 0, 1 }, { 1, 1, HalfRoot2 }, { 0, 1, 1 }, { -1, 1, HalfRoot2 }, { -1, 0, 1 }, { -1, -1, HalfRoot2 }, { 0, -1, 1 }, { 1, -1, HalfRoot2 }, { 1, 0, 1 } };
+    static constexpr double Unit[9][3] = { { 1, 0, 1 }, { 1, 1, HALF_ROOT2 }, { 0, 1, 1 }, { -1, 1, HALF_ROOT2 }, { -1, 0, 1 }, { -1, -1, HALF_ROOT2 }, { 0, -1, 1 }, { 1, -1, HALF_ROOT2 }, { 1, 0, 1 } };
 
     FNURBSTrimLoop  Loop;
     FNURBSTrimCurve& Curve = Loop.Curves.Emplace();
@@ -115,8 +115,8 @@ static FNURBSTrimLoop MakeSquareLoop()
 static double GetCirclePolygonArea(double Radius)
 {
     static constexpr double Arcs[4][3][3] = {
-        { { 1, 0, 1 }, { 1, 1, HalfRoot2 }, { 0, 1, 1 } }, { { 0, 1, 1 }, { -1, 1, HalfRoot2 }, { -1, 0, 1 } },
-        { { -1, 0, 1 }, { -1, -1, HalfRoot2 }, { 0, -1, 1 } }, { { 0, -1, 1 }, { 1, -1, HalfRoot2 }, { 1, 0, 1 } } };
+        { { 1, 0, 1 }, { 1, 1, HALF_ROOT2 }, { 0, 1, 1 } }, { { 0, 1, 1 }, { -1, 1, HALF_ROOT2 }, { -1, 0, 1 } },
+        { { -1, 0, 1 }, { -1, -1, HALF_ROOT2 }, { 0, -1, 1 } }, { { 0, -1, 1 }, { 1, -1, HALF_ROOT2 }, { 1, 0, 1 } } };
 
     TArray<double> Points;
     for (const double (&Arc)[3][3] : Arcs)

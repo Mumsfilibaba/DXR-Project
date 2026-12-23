@@ -2,7 +2,7 @@
 #include "Core/Memory/Memory.h"
 
 // A float's exponent, all ones in an infinity or a NaN, which fast floating-point math takes no float for
-static constexpr uint32 FloatExponentMask = 0x7F800000;
+static constexpr uint32 FLOAT_EXPONENT_MASK = 0x7F800000;
 
 // Each step rounds as OpenEXR's do, so the order of its float operations is kept
 DISABLE_FAST_FLOAT_MATH
@@ -41,7 +41,7 @@ bool Chromaticities::IsFinite(const FMatrix3& Matrix)
         {
             uint32 Bits = 0;
             Memory::Memcpy(&Bits, &Matrix.M[Row][Column], sizeof(uint32));
-            if ((Bits & FloatExponentMask) == FloatExponentMask)
+            if ((Bits & FLOAT_EXPONENT_MASK) == FLOAT_EXPONENT_MASK)
             {
                 return false;
             }

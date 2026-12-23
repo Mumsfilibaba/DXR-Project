@@ -11,20 +11,20 @@
 // dual quaternions (Apache 2.0 modified, Copyright Pixar, see LICENSE-OpenUSD.md). Skinning transforms reach a prim's own joint order as
 // UsdSkelBakeSkinning remaps them, a joint the skeleton doesn't have getting the identity
 
-static constexpr double MinVectorLength     = 1.0e-10;
-static constexpr double FactorEpsilon       = 1.0e-10;
-static constexpr double JointScaleTolerance = 1.0e-6;
-static constexpr float  BlendShapeEpsilon   = 1.0e-6f;
-static constexpr int64  MaxFlattenedValues  = int64(1) << 28;
-static constexpr int32  MaxOrthogonalizeIterations = 20;
-static constexpr int32  MaxJacobiSweeps     = 50;
+static constexpr double MIN_VECTOR_LENGTH     = 1.0e-10;
+static constexpr double FACTOR_EPSILON        = 1.0e-10;
+static constexpr double JOINT_SCALE_TOLERANCE = 1.0e-6;
+static constexpr float  BLEND_SHAPE_EPSILON   = 1.0e-6f;
+static constexpr int64  MAX_FLATTENED_VALUES  = int64(1) << 28;
+static constexpr int32  MAX_ORTHOGONALIZE_ITERATIONS = 20;
+static constexpr int32  MAX_JACOBI_SWEEPS     = 50;
 
-static constexpr uint32 SomeSourceValuesMapToTarget    = 0x1;
-static constexpr uint32 AllSourceValuesMapToTarget     = 0x2;
-static constexpr uint32 SourceOverridesAllTargetValues = 0x4;
-static constexpr uint32 OrderedMap                     = 0x8;
-static constexpr uint32 IdentityMap                    = AllSourceValuesMapToTarget | SourceOverridesAllTargetValues | OrderedMap;
-static constexpr uint32 NonNullMap                     = SomeSourceValuesMapToTarget | AllSourceValuesMapToTarget;
+static constexpr uint32 SOME_SOURCE_VALUES_MAP_TO_TARGET   = 0x1;
+static constexpr uint32 ALL_SOURCE_VALUES_MAP_TO_TARGET    = 0x2;
+static constexpr uint32 SOURCE_OVERRIDES_ALL_TARGET_VALUES = 0x4;
+static constexpr uint32 ORDERED_MAP                        = 0x8;
+static constexpr uint32 IDENTITY_MAP                       = ALL_SOURCE_VALUES_MAP_TO_TARGET | SOURCE_OVERRIDES_ALL_TARGET_VALUES | ORDERED_MAP;
+static constexpr uint32 NON_NULL_MAP                       = SOME_SOURCE_VALUES_MAP_TO_TARGET | ALL_SOURCE_VALUES_MAP_TO_TARGET;
 
 struct FQuaternion
 {
@@ -77,7 +77,7 @@ public:
             if (bEqual)
             {
                 Offset = Position;
-                Flags  = OrderedMap | AllSourceValuesMapToTarget | (Position == 0 && Source.Size() == Target.Size() ? SourceOverridesAllTargetValues : 0);
+                Flags  = ORDERED_MAP | ALL_SOURCE_VALUES_MAP_TO_TARGET | (Position == 0 && Source.Size() == Target.Size() ? SOURCE_OVERRIDES_ALL_TARGET_VALUES : 0);
                 return;
             }
         }
@@ -103,28 +103,28 @@ public:
             }
         }
 
-        Flags = NumMapped == Source.Size() ? AllSourceValuesMapToTarget : SomeSourceValuesMapToTarget;
+        Flags = NumMapped == Source.Size() ? ALL_SOURCE_VALUES_MAP_TO_TARGET : SOME_SOURCE_VALUES_MAP_TO_TARGET;
         if (!TargetMapped.Contains(false))
         {
-            Flags |= SourceOverridesAllTargetValues;
+            Flags |= SOURCE_OVERRIDES_ALL_TARGET_VALUES;
         }
     }
 
     NODISCARD bool IsNull() const
     {
-        return (Flags & NonNullMap) == 0;
+        return (Flags & NON_NULL_MAP) == 0;
     }
 
     NODISCARD bool IsSparse() const
     {
-        return (Flags & SourceOverridesAllTargetValues) == 0;
+        return (Flags & SOURCE_OVERRIDES_ALL_TARGET_VALUES) == 0;
     }
 
     // The target keeps its values where the source doesn't reach, and is grown to the target order's size with Default
     template<typename ElementType>
     void Remap(const TArray<ElementType>& Source, TArray<ElementType>& InOutTarget, const ElementType& Default) const
     {
-        if ((Flags & IdentityMap) == IdentityMap && Source.Size() == TargetSize)
+        if ((Flags & IDENTITY_MAP) == IDENTITY_MAP && Source.Size() == TargetSize)
         {
             InOutTarget = Source;
             return;
@@ -142,7 +142,7 @@ public:
             return;
         }
 
-        if ((Flags & OrderedMap) != 0)
+        if ((Flags & ORDERED_MAP) != 0)
         {
             const int32 Count = Math::Min(Source.Size(), TargetSize - Offset);
             for (int32 Index = 0; Index < Count; ++Index)
@@ -460,7 +460,7 @@ static double Dot3(const double* Left, const double* Right)
 static void Normalize3(double* Vector)
 {
     const double Length = std::sqrt(Dot3(Vector, Vector));
-    const double Divisor = Length > MinVectorLength ? Length : MinVectorLength;
+    const double Divisor = Length > MIN_VECTOR_LENGTH ? Length : MIN_VECTOR_LENGTH;
     for (int32 Axis = 0; Axis < 3; ++Axis)
     {
         Vector[Axis] /= Divisor;
@@ -470,7 +470,7 @@ static void Normalize3(double* Vector)
 static void NormalizeFloat3(float* Vector)
 {
     const float Length = std::sqrt(Vector[0] * Vector[0] + Vector[1] * Vector[1] + Vector[2] * Vector[2]);
-    const float Divisor = Length > static_cast<float>(MinVectorLength) ? Length : static_cast<float>(MinVectorLength);
+    const float Divisor = Length > static_cast<float>(MIN_VECTOR_LENGTH) ? Length : static_cast<float>(MIN_VECTOR_LENGTH);
     for (int32 Axis = 0; Axis < 3; ++Axis)
     {
         Vector[Axis] /= Divisor;
@@ -500,14 +500,14 @@ static void Orthonormalize(FMatrix3d& Matrix)
         for (int32 Second = First + 1; Second < 3; ++Second)
         {
             double Difference[3] = { A[First][0] - A[Second][0], A[First][1] - A[Second][1], A[First][2] - A[Second][2] };
-            if (Dot3(Difference, Difference) <= MinVectorLength * MinVectorLength)
+            if (Dot3(Difference, Difference) <= MIN_VECTOR_LENGTH * MIN_VECTOR_LENGTH)
             {
                 return;
             }
         }
     }
 
-    for (int32 Iteration = 0; Iteration < MaxOrthogonalizeIterations; ++Iteration)
+    for (int32 Iteration = 0; Iteration < MAX_ORTHOGONALIZE_ITERATIONS; ++Iteration)
     {
         double B[3][3];
         double C[3][3];
@@ -545,7 +545,7 @@ static void Orthonormalize(FMatrix3d& Matrix)
             Error += Dot3(Difference, Difference);
         }
 
-        if (Error < MinVectorLength * MinVectorLength)
+        if (Error < MIN_VECTOR_LENGTH * MIN_VECTOR_LENGTH)
         {
             break;
         }
@@ -615,7 +615,7 @@ static void Jacobi3(const FMatrix3d& Matrix, double (&OutValues)[3], double (&Ou
 
     double B[3] = { OutValues[0], OutValues[1], OutValues[2] };
     double Z[3] = {};
-    for (int32 Sweep = 0; Sweep < MaxJacobiSweeps; ++Sweep)
+    for (int32 Sweep = 0; Sweep < MAX_JACOBI_SWEEPS; ++Sweep)
     {
         double Sum = 0.0;
         for (int32 P = 0; P < 2; ++P)
@@ -726,12 +726,12 @@ static bool Factor(const FDoubleMatrix& Matrix, FMatrix3d& OutU, double (&OutTra
     FMatrix3d InverseScale = {};
     for (int32 Axis = 0; Axis < 3; ++Axis)
     {
-        const double Scale = Values[Axis] < FactorEpsilon ? Sign * FactorEpsilon : Sign * std::sqrt(Values[Axis]);
+        const double Scale = Values[Axis] < FACTOR_EPSILON ? Sign * FACTOR_EPSILON : Sign * std::sqrt(Values[Axis]);
         InverseScale.M[Axis][Axis] = 1.0 / Scale;
     }
 
     OutU = Multiply3(Multiply3(Multiply3(R, InverseScale), Transpose3(R)), A);
-    return Determinant * Sign >= FactorEpsilon;
+    return Determinant * Sign >= FACTOR_EPSILON;
 }
 
 static FQuaternion MultiplyQuaternions(const FQuaternion& Left, const FQuaternion& Right)
@@ -773,7 +773,7 @@ static void ScaleQuaternion(FQuaternion& InOut, double Scale)
 static void NormalizeQuaternion(FQuaternion& InOut)
 {
     const double Length = std::sqrt(DotQuaternions(InOut, InOut));
-    if (Length < MinVectorLength)
+    if (Length < MIN_VECTOR_LENGTH)
     {
         InOut = FQuaternion();
         InOut.Real = 1.0;
@@ -815,7 +815,7 @@ static FDualQuaternion MakeDualQuaternion(const FQuaternion& Rotation, const dou
 static void NormalizeDualQuaternion(FDualQuaternion& InOut)
 {
     const double Length = std::sqrt(DotQuaternions(InOut.Real, InOut.Real));
-    if (Length < MinVectorLength)
+    if (Length < MIN_VECTOR_LENGTH)
     {
         InOut = FDualQuaternion();
         InOut.Real.Real = 1.0;
@@ -846,7 +846,7 @@ static bool IsIdentity3(const FMatrix3d& Matrix)
     {
         for (int32 Column = 0; Column < 3; ++Column)
         {
-            if (std::fabs(Matrix.M[Row][Column] - (Row == Column ? 1.0 : 0.0)) >= JointScaleTolerance)
+            if (std::fabs(Matrix.M[Row][Column] - (Row == Column ? 1.0 : 0.0)) >= JOINT_SCALE_TOLERANCE)
             {
                 return false;
             }
@@ -984,7 +984,7 @@ static bool ComputeFlattened(const FUSDLayer& Stage, const FString& AttributePat
     }
 
     const int32 NumIndices = USD::GetNumElements(Indices);
-    if (static_cast<int64>(NumIndices) * ElementSize > MaxFlattenedValues)
+    if (static_cast<int64>(NumIndices) * ElementSize > MAX_FLATTENED_VALUES)
     {
         return false;
     }
@@ -1442,7 +1442,7 @@ bool USDSkel::ApplyBlendShapes(const FUSDLayer& Stage, const FUSDSkinBinding& Bi
             }
 
             const float Weight = static_cast<float>(USD::GetComponent(*InbetweenWeight, 0));
-            if (std::fabs(Weight) >= BlendShapeEpsilon && std::fabs(Weight - 1.0f) >= BlendShapeEpsilon)
+            if (std::fabs(Weight) >= BLEND_SHAPE_EPSILON && std::fabs(Weight - 1.0f) >= BLEND_SHAPE_EPSILON)
             {
                 SubShapes.Add({ Shape, Weight, Target + TEXT(".") + Name + Suffix });
             }
@@ -1502,16 +1502,16 @@ bool USDSkel::ApplyBlendShapes(const FUSDLayer& Stage, const FUSDSkinBinding& Bi
         }
 
         const float Delta = SubShapes[Upper].Weight - SubShapes[Lower].Weight;
-        if (Delta > BlendShapeEpsilon)
+        if (Delta > BLEND_SHAPE_EPSILON)
         {
             const float Alpha = (Weight - SubShapes[Lower].Weight) / Delta;
-            if (SubShapes[Lower].Weight != 0.0f && std::fabs(Alpha - 1.0f) >= BlendShapeEpsilon)
+            if (SubShapes[Lower].Weight != 0.0f && std::fabs(Alpha - 1.0f) >= BLEND_SHAPE_EPSILON)
             {
                 Applied.Add(Lower);
                 AppliedWeights.Add(static_cast<float>(1.0 - Alpha));
             }
 
-            if (SubShapes[Upper].Weight != 0.0f && std::fabs(Alpha) >= BlendShapeEpsilon)
+            if (SubShapes[Upper].Weight != 0.0f && std::fabs(Alpha) >= BLEND_SHAPE_EPSILON)
             {
                 Applied.Add(Upper);
                 AppliedWeights.Add(Alpha);
@@ -1546,7 +1546,7 @@ bool USDSkel::ApplyBlendShapes(const FUSDLayer& Stage, const FUSDSkinBinding& Bi
     {
         const TArray<float>& ShapeOffsets = Offsets[Applied[Index]];
         const float Weight = AppliedWeights[Index];
-        if (ShapeOffsets.IsEmpty() || std::fabs(Weight) < BlendShapeEpsilon)
+        if (ShapeOffsets.IsEmpty() || std::fabs(Weight) < BLEND_SHAPE_EPSILON)
         {
             continue;
         }

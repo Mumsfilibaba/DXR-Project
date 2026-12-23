@@ -18,11 +18,11 @@
 // grid's data. A grid's data starts with its compression flags and its metadata, then its transform, topology and buffers. Strings are a
 // 32-bit length and that many bytes; everything is little-endian
 
-static constexpr uint64 Magic          = 0x56444220;
-static constexpr uint64 UuidLength     = 36;
-static constexpr uint64 HeaderSize     = 8 + 4 + 4 + 4 + 1 + UuidLength;
-static constexpr uint32 MaxNameLength  = 1u << 20;
-static constexpr CHAR_T HalfFloatSuffix[] = TEXT("_HalfFloat");
+static constexpr uint64 MAGIC               = 0x56444220;
+static constexpr uint64 UUID_LENGTH         = 36;
+static constexpr uint64 HEADER_SIZE         = 8 + 4 + 4 + 4 + 1 + UUID_LENGTH;
+static constexpr uint32 MAX_NAME_LENGTH     = 1u << 20;
+static constexpr CHAR_T HALF_FLOAT_SUFFIX[] = TEXT("_HalfFloat");
 
 struct FOpenVDBTypeName
 {
@@ -31,7 +31,7 @@ struct FOpenVDBTypeName
 };
 
 // OpenVDB's registered metadata types by name; point indices are stored as the integers they wrap
-static constexpr FOpenVDBTypeName MetadataTypes[] =
+static constexpr FOpenVDBTypeName METADATA_TYPES[] =
 {
     { TEXT("bool"), EOpenVDBMetadataType::Bool },
     { TEXT("int32"), EOpenVDBMetadataType::Int32 },
@@ -66,7 +66,7 @@ struct FOpenVDBValueType
 
 // The value types OpenVDB registers grids of, with the bytes a value takes and whether a grid saved as half floats halves it; a mask grid's
 // values are bools
-static constexpr FOpenVDBValueType ValueTypes[] =
+static constexpr FOpenVDBValueType VALUE_TYPES[] =
 {
     { TEXT("float"), 4, true },
     { TEXT("double"), 8, true },
@@ -94,7 +94,7 @@ struct FOpenVDBPointType
 // The attribute arrays OpenVDB registers for point data grids, by value type and codec, with the bytes a value takes in the codec's storage
 // and what it decodes to: halves (trnc), fixed point within a voxel (fxpt) or the unit range (ufxpt) in 8 or 16 bits, and unit vectors in 16
 // bits (uvec); strings (str) are indices into the descriptor's strings and group arrays (grp) eight groups' bits
-static constexpr FOpenVDBPointType PointTypes[] =
+static constexpr FOpenVDBPointType POINT_TYPES[] =
 {
     { TEXT("bool"), TEXT("null"), 1, EOpenVDBPointValueType::Bool, 1 },
     { TEXT("int8"), TEXT("null"), 1, EOpenVDBPointValueType::Int8, 1 },
@@ -127,19 +127,19 @@ static constexpr FOpenVDBPointType PointTypes[] =
 
 // An attribute array's serialization flags: a stride written, one value for every point, compressed in memory (which OpenVDB 13 ignores),
 // and values in paged streams; any higher bit is one OpenVDB can't read
-static constexpr uint8 WriteStrided     = 0x1;
-static constexpr uint8 WriteUniform     = 0x2;
-static constexpr uint8 WritePaged       = 0x8;
-static constexpr uint8 MaxSerialization = 0x10;
+static constexpr uint8 WRITE_STRIDED     = 0x1;
+static constexpr uint8 WRITE_UNIFORM     = 0x2;
+static constexpr uint8 WRITE_PAGED       = 0x8;
+static constexpr uint8 MAX_SERIALIZATION = 0x10;
 
 // A leaf's voxel offsets are written whole after a 16-bit size: of their Blosc chunk, or this for the offsets as they are
-static constexpr uint16 RawVoxelBuffer = 0xFFFF;
+static constexpr uint16 RAW_VOXEL_BUFFER = 0xFFFF;
 
 // OpenVDB pads what it gives Blosc with zeros to this many bytes, so a chunk of fewer holds this many
-static constexpr uint64 BloscPadBytes = 128;
+static constexpr uint64 BLOSC_PAD_BYTES = 128;
 
 // Bounds on a descriptor's attribute and group counts, far beyond any OpenVDB writes, so a corrupt count is refused before it's allocated
-static constexpr uint64 MaxPointAttributes = 1u << 16;
+static constexpr uint64 MAX_POINT_ATTRIBUTES = 1u << 16;
 
 // How a node's values are stored when the active mask compresses them: which inactive values are written and whether a mask chooses between them
 enum class EOpenVDBMaskCompression : int8
@@ -153,14 +153,14 @@ enum class EOpenVDBMaskCompression : int8
     NoMaskAndAllValues       = 6,
 };
 
-static constexpr int32 MaxTreeDepth = 8;
+static constexpr int32 MAX_TREE_DEPTH = 8;
 
 // The widest a root's child can be for its voxels' coordinates to fit 32 bits; OpenVDB's own trees are 12
-static constexpr int32 MaxTotalLog2Dim = 30;
+static constexpr int32 MAX_TOTAL_LOG2_DIM = 30;
 
 // The bytes a stream reads of a loaded range at a time, which a test may make small
-static constexpr uint64 DefaultReadWindowSize = 16ull << 20;
-static uint64           ReadWindowSize        = DefaultReadWindowSize;
+static constexpr uint64 DEFAULT_READ_WINDOW_SIZE = 16ull << 20;
+static uint64           ReadWindowSize        = DEFAULT_READ_WINDOW_SIZE;
 
 // Reads values in order from a file, each checked against the file's end. Within a range loaded first, such as a grid's buffers, the file
 // is read a window at a time and the values then from memory, rather than with a read of the file for each
@@ -232,7 +232,7 @@ public:
     {
         uint32        Length = 0;
         TArray<uint8> Bytes;
-        if (!Read(Length) || Length > MaxNameLength || !ReadBytes(Length, Bytes))
+        if (!Read(Length) || Length > MAX_NAME_LENGTH || !ReadBytes(Length, Bytes))
         {
             return false;
         }
@@ -336,7 +336,7 @@ static bool ReadMetadataMap(FOpenVDBStream& Stream, TArray<FOpenVDBMetadata>& Ou
 
 EOpenVDBMetadataType OpenVDB::GetMetadataType(const FString& TypeName)
 {
-    for (const FOpenVDBTypeName& Entry : MetadataTypes)
+    for (const FOpenVDBTypeName& Entry : METADATA_TYPES)
     {
         if (TypeName == Entry.Name)
         {
@@ -1001,7 +1001,7 @@ static bool ReadLeafBuffer(FOpenVDBStream& Stream, FOpenVDBTree& Tree, int32 Lea
 
 static const FOpenVDBPointType* FindPointType(const FOpenVDBPointAttribute& Attribute)
 {
-    for (const FOpenVDBPointType& Entry : PointTypes)
+    for (const FOpenVDBPointType& Entry : POINT_TYPES)
     {
         if (Attribute.ValueType == Entry.ValueType && Attribute.Codec == Entry.Codec)
         {
@@ -1017,7 +1017,7 @@ static bool DecompressPadded(const uint8* Chunk, uint64 ChunkSize, uint64 Expect
 {
     uint64 Size = 0;
     if (!Blosc::GetDecompressedSize(Chunk, ChunkSize, Size) || Expected > static_cast<uint64>(std::numeric_limits<int32>::max()) ||
-        (Size != Expected && !(Size == BloscPadBytes && Expected <= BloscPadBytes)))
+        (Size != Expected && !(Size == BLOSC_PAD_BYTES && Expected <= BLOSC_PAD_BYTES)))
     {
         OutError = FString::Printf(TEXT("a Blosc chunk holds %llu bytes where %llu are expected"), Size, Expected);
         return false;
@@ -1038,7 +1038,7 @@ static bool DecompressPadded(const uint8* Chunk, uint64 ChunkSize, uint64 Expect
 static bool ReadPointDescriptor(FOpenVDBStream& Stream, const FOpenVDBGridInfo& Grid, FOpenVDBPointDescriptor& OutDescriptor, FString& OutError)
 {
     uint64 NumAttributes = 0;
-    if (!Stream.Read(NumAttributes) || NumAttributes > MaxPointAttributes)
+    if (!Stream.Read(NumAttributes) || NumAttributes > MAX_POINT_ATTRIBUTES)
     {
         OutError = FString::Printf(TEXT("grid '%s''s point descriptor is cut short or has %llu attributes"), *Grid.Name, NumAttributes);
         return false;
@@ -1076,7 +1076,7 @@ static bool ReadPointDescriptor(FOpenVDBStream& Stream, const FOpenVDBGridInfo& 
     }
 
     uint64 NumGroups = 0;
-    if (!Stream.Read(NumGroups) || NumGroups > MaxPointAttributes * 8)
+    if (!Stream.Read(NumGroups) || NumGroups > MAX_POINT_ATTRIBUTES * 8)
     {
         OutError = FString::Printf(TEXT("grid '%s''s point descriptor is cut short or has %llu groups"), *Grid.Name, NumGroups);
         return false;
@@ -1207,14 +1207,14 @@ static bool ReadPointBuffers(FOpenVDBStream& Stream, FOpenVDBTree& Tree, const F
             FOpenVDBPointArray& Array = PointLeaf.Arrays.Emplace();
             uint64 Size  = 0;
             uint8  Flags = 0;
-            if (!Stream.Read(Size) || !Stream.Read(Array.Flags) || !Stream.Read(Flags) || !Stream.Read(Array.Size) || Size < 6 || Flags >= MaxSerialization ||
-                ((Flags & WriteStrided) != 0 && !Stream.Read(Array.StrideOrTotalSize)))
+            if (!Stream.Read(Size) || !Stream.Read(Array.Flags) || !Stream.Read(Flags) || !Stream.Read(Array.Size) || Size < 6 || Flags >= MAX_SERIALIZATION ||
+                ((Flags & WRITE_STRIDED) != 0 && !Stream.Read(Array.StrideOrTotalSize)))
             {
                 OutError = FString::Printf(TEXT("grid '%s''s attribute '%s''s metadata is cut short or has serialization flags OpenVDB doesn't know"), *Grid.Name, *Attribute.Name);
                 return false;
             }
 
-            Array.bUniform = (Flags & WriteUniform) != 0;
+            Array.bUniform = (Flags & WRITE_UNIFORM) != 0;
             Bytes[Leaf].Add(Size - 6);
             Serialization[Leaf].Add(Flags);
         }
@@ -1232,7 +1232,7 @@ static bool ReadPointBuffers(FOpenVDBStream& Stream, FOpenVDBTree& Tree, const F
         for (int32 Leaf = 0; Leaf < Nodes.Size(); ++Leaf)
         {
             Pages.LeafPage[Leaf] = -1;
-            if (Attribute >= Bytes[Leaf].Size() || (Serialization[Leaf][Attribute] & WritePaged) == 0)
+            if (Attribute >= Bytes[Leaf].Size() || (Serialization[Leaf][Attribute] & WRITE_PAGED) == 0)
             {
                 continue;
             }
@@ -1279,7 +1279,7 @@ static bool ReadPointBuffers(FOpenVDBStream& Stream, FOpenVDBTree& Tree, const F
         const uint64 Expected = static_cast<uint64>(NumValues) * sizeof(uint32);
         if (!bValues)
         {
-            if (!Stream.Skip(Size == RawVoxelBuffer ? Expected : Size))
+            if (!Stream.Skip(Size == RAW_VOXEL_BUFFER ? Expected : Size))
             {
                 OutError = FString::Printf(TEXT("grid '%s''s voxel offsets are cut short"), *Grid.Name);
                 return false;
@@ -1289,7 +1289,7 @@ static bool ReadPointBuffers(FOpenVDBStream& Stream, FOpenVDBTree& Tree, const F
         }
 
         TArray<uint8> Chunk;
-        if (Size == RawVoxelBuffer ? !Stream.ReadBytes(Expected, Node.Values) : (!Stream.ReadBytes(Size, Chunk) || !DecompressPadded(Chunk.Data(), Size, Expected, Node.Values, OutError)))
+        if (Size == RAW_VOXEL_BUFFER ? !Stream.ReadBytes(Expected, Node.Values) : (!Stream.ReadBytes(Size, Chunk) || !DecompressPadded(Chunk.Data(), Size, Expected, Node.Values, OutError)))
         {
             OutError = FString::Printf(TEXT("grid '%s''s voxel offsets at (%d, %d, %d) can't be read: %s"), *Grid.Name, Node.Origin[0], Node.Origin[1], Node.Origin[2],
                                        OutError.IsEmpty() ? TEXT("they're cut short") : *OutError);
@@ -1329,7 +1329,7 @@ static bool ReadPointBuffers(FOpenVDBStream& Stream, FOpenVDBTree& Tree, const F
             const FOpenVDBPointAttribute& Desc       = OutPoints.Descriptors[PointLeaf.Descriptor].Attributes[Attribute];
             const uint64                  Count      = Bytes[Leaf][Attribute];
             const uint64                  Expected   = GetPointDataSize(Array) * static_cast<uint64>(FindPointType(Desc)->StorageSize);
-            if ((Serialization[Leaf][Attribute] & WritePaged) != 0)
+            if ((Serialization[Leaf][Attribute] & WRITE_PAGED) != 0)
             {
                 if (Pages.LeafPage[Leaf] != PageIndex)
                 {
@@ -1409,7 +1409,7 @@ static bool ReadPointBuffers(FOpenVDBStream& Stream, FOpenVDBTree& Tree, const F
 
 int32 OpenVDB::GetValueSize(const FString& ValueType)
 {
-    for (const FOpenVDBValueType& Entry : ValueTypes)
+    for (const FOpenVDBValueType& Entry : VALUE_TYPES)
     {
         if (ValueType == Entry.Name)
         {
@@ -1422,7 +1422,7 @@ int32 OpenVDB::GetValueSize(const FString& ValueType)
 
 void OpenVDB::SetReadWindowSize(uint64 Size)
 {
-    ReadWindowSize = Size > 0 ? Size : DefaultReadWindowSize;
+    ReadWindowSize = Size > 0 ? Size : DEFAULT_READ_WINDOW_SIZE;
 }
 
 uint64 OpenVDB::GetReadWindowSize()
@@ -1432,7 +1432,7 @@ uint64 OpenVDB::GetReadWindowSize()
 
 bool OpenVDB::IsRealValueType(const FString& ValueType)
 {
-    for (const FOpenVDBValueType& Entry : ValueTypes)
+    for (const FOpenVDBValueType& Entry : VALUE_TYPES)
     {
         if (ValueType == Entry.Name)
         {
@@ -1750,8 +1750,8 @@ static bool ReadTopology(FOpenVDBStream& Stream, const FOpenVDBGridInfo& Owner, 
         return false;
     }
 
-    if (OutTree.Log2Dims.Size() > MaxTreeDepth || OutTree.Log2Dims.ContainsWithPredicate([](int32 Log2Dim) { return Log2Dim < 1 || Log2Dim > 7; }) ||
-        OpenVDB::GetTotalLog2Dim(OutTree, OutTree.Log2Dims.Size() - 1) > MaxTotalLog2Dim)
+    if (OutTree.Log2Dims.Size() > MAX_TREE_DEPTH || OutTree.Log2Dims.ContainsWithPredicate([](int32 Log2Dim) { return Log2Dim < 1 || Log2Dim > 7; }) ||
+        OpenVDB::GetTotalLog2Dim(OutTree, OutTree.Log2Dims.Size() - 1) > MAX_TOTAL_LOG2_DIM)
     {
         OutError = FString::Printf(TEXT("grid '%s''s tree of type %s has nodes of sizes OpenVDB can't build"), *Owner.Name, *Owner.GridType);
         return false;
@@ -1819,8 +1819,8 @@ bool FOpenVDBFile::Open(const FString& Filename, FString& OutError)
         return false;
     }
 
-    uint8 Header[HeaderSize] = {};
-    if (Reader.GetSize() < HeaderSize || !Reader.Read(0, Header, HeaderSize))
+    uint8 Header[HEADER_SIZE] = {};
+    if (Reader.GetSize() < HEADER_SIZE || !Reader.Read(0, Header, HEADER_SIZE))
     {
         OutError = FString(TEXT("it's too short for an OpenVDB header"));
         return false;
@@ -1833,8 +1833,8 @@ bool FOpenVDBFile::Open(const FString& Filename, FString& OutError)
     Memory::Memcpy(&LibraryMajorVersion, Header + 12, sizeof(LibraryMajorVersion));
     Memory::Memcpy(&LibraryMinorVersion, Header + 16, sizeof(LibraryMinorVersion));
     Memory::Memcpy(&bHasGridOffsets, Header + 20, sizeof(bHasGridOffsets));
-    Uuid = StringCast<CHAR_T>(reinterpret_cast<const ANSICHAR*>(Header + 21), static_cast<int32>(UuidLength)).ToString();
-    if (FileMagic != Magic)
+    Uuid = StringCast<CHAR_T>(reinterpret_cast<const ANSICHAR*>(Header + 21), static_cast<int32>(UUID_LENGTH)).ToString();
+    if (FileMagic != MAGIC)
     {
         OutError = FString(TEXT("it isn't an OpenVDB file"));
         return false;
@@ -1852,7 +1852,7 @@ bool FOpenVDBFile::Open(const FString& Filename, FString& OutError)
         return false;
     }
 
-    FOpenVDBStream Stream(Reader, HeaderSize);
+    FOpenVDBStream Stream(Reader, HEADER_SIZE);
     if (!ReadMetadataMap(Stream, Metadata, TEXT("the file"), OutError))
     {
         return false;
@@ -1878,8 +1878,8 @@ bool FOpenVDBFile::Open(const FString& Filename, FString& OutError)
 
         const int32 Separator = Grid.UniqueName.IsEmpty() ? -1 : Grid.UniqueName.FindChar(OpenVDB::UniqueNameSeparator);
         Grid.Name             = Separator >= 0 ? Grid.UniqueName.SubString(0, Separator) : Grid.UniqueName;
-        Grid.bSaveFloatAsHalf = GridType.EndsWith(HalfFloatSuffix);
-        Grid.GridType         = Grid.bSaveFloatAsHalf ? GridType.SubString(0, GridType.Length() - (static_cast<int32>(sizeof(HalfFloatSuffix) / sizeof(CHAR_T)) - 1)) : GridType;
+        Grid.bSaveFloatAsHalf = GridType.EndsWith(HALF_FLOAT_SUFFIX);
+        Grid.GridType         = Grid.bSaveFloatAsHalf ? GridType.SubString(0, GridType.Length() - (static_cast<int32>(sizeof(HALF_FLOAT_SUFFIX) / sizeof(CHAR_T)) - 1)) : GridType;
 
         // Each grid's data lies after its descriptor and ends where the next descriptor starts; in a stream, where its buffers and its end lie
         // are found by reading it

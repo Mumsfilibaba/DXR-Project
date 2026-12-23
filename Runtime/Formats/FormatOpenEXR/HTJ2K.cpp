@@ -12,50 +12,50 @@
 // follow the standard; the packet headers, lifting and conversions follow OpenJPH (BSD-2-Clause, Copyright Aous Naman, Kakadu Software and the
 // University of New South Wales, see LICENSE-OpenJPH.md), with which OpenEXR writes these codestreams
 
-static constexpr uint16 MarkerSOC = 0xFF4F;
-static constexpr uint16 MarkerCAP = 0xFF50;
-static constexpr uint16 MarkerSIZ = 0xFF51;
-static constexpr uint16 MarkerCOD = 0xFF52;
-static constexpr uint16 MarkerCOC = 0xFF53;
-static constexpr uint16 MarkerQCD = 0xFF5C;
-static constexpr uint16 MarkerQCC = 0xFF5D;
-static constexpr uint16 MarkerRGN = 0xFF5E;
-static constexpr uint16 MarkerPOC = 0xFF5F;
-static constexpr uint16 MarkerPPM = 0xFF60;
-static constexpr uint16 MarkerPPT = 0xFF61;
-static constexpr uint16 MarkerNLT = 0xFF76;
-static constexpr uint16 MarkerSOT = 0xFF90;
-static constexpr uint16 MarkerSOP = 0xFF91;
-static constexpr uint16 MarkerEPH = 0xFF92;
-static constexpr uint16 MarkerSOD = 0xFF93;
-static constexpr uint16 MarkerEOC = 0xFFD9;
+static constexpr uint16 MARKER_SOC = 0xFF4F;
+static constexpr uint16 MARKER_CAP = 0xFF50;
+static constexpr uint16 MARKER_SIZ = 0xFF51;
+static constexpr uint16 MARKER_COD = 0xFF52;
+static constexpr uint16 MARKER_COC = 0xFF53;
+static constexpr uint16 MARKER_QCD = 0xFF5C;
+static constexpr uint16 MARKER_QCC = 0xFF5D;
+static constexpr uint16 MARKER_RGN = 0xFF5E;
+static constexpr uint16 MARKER_POC = 0xFF5F;
+static constexpr uint16 MARKER_PPM = 0xFF60;
+static constexpr uint16 MARKER_PPT = 0xFF61;
+static constexpr uint16 MARKER_NLT = 0xFF76;
+static constexpr uint16 MARKER_SOT = 0xFF90;
+static constexpr uint16 MARKER_SOP = 0xFF91;
+static constexpr uint16 MARKER_EPH = 0xFF92;
+static constexpr uint16 MARKER_SOD = 0xFF93;
+static constexpr uint16 MARKER_EOC = 0xFFD9;
 
 // Part 2's markers, for extensions this decoder doesn't read
-static constexpr uint16 FirstPart2Marker = 0xFF70;
-static constexpr uint16 LastPart2Marker  = 0xFF7F;
+static constexpr uint16 FIRST_PART2_MARKER = 0xFF70;
+static constexpr uint16 LAST_PART2_MARKER  = 0xFF7F;
 
 // Code block styles: vertically causal context, HT blocks, and HT mixed with Part 1 ones
-static constexpr uint8 StyleCausal = 0x08;
-static constexpr uint8 StyleHT     = 0x40;
-static constexpr uint8 StyleMixed  = 0x80;
+static constexpr uint8 STYLE_CAUSAL = 0x08;
+static constexpr uint8 STYLE_HT     = 0x40;
+static constexpr uint8 STYLE_MIXED  = 0x80;
 
 // The nonlinearities: none; a lookup table; the binary complement, which codes negative integers' magnitudes the way positive ones are; and
 // the binary complement after a lookup table
-static constexpr uint8 NonlinearityNone          = 0;
-static constexpr uint8 NonlinearityTable         = 2;
-static constexpr uint8 NonlinearityComplement    = 3;
-static constexpr uint8 NonlinearityComplementTable = 4;
+static constexpr uint8 NONLINEARITY_NONE          = 0;
+static constexpr uint8 NONLINEARITY_TABLE         = 2;
+static constexpr uint8 NONLINEARITY_COMPLEMENT    = 3;
+static constexpr uint8 NONLINEARITY_COMPLEMENT_TABLE = 4;
 
 // The 9/7 wavelet's lifting steps in synthesis order and its scaling, and the irreversible colour transform's weights, as OpenJPH has them
-static constexpr float LiftingSteps97[4] = { 0.443506852043971f, 0.882911075530934f, -0.052980118572961f, -1.586134342059924f };
-static constexpr float Scaling97         = 1.230174104914001f;
-static constexpr float RedWeight         = 0.299f;
-static constexpr float GreenWeight       = 0.587f;
-static constexpr float BlueWeight        = 0.114f;
+static constexpr float LIFTING_STEPS97[4] = { 0.443506852043971f, 0.882911075530934f, -0.052980118572961f, -1.586134342059924f };
+static constexpr float SCALING97          = 1.230174104914001f;
+static constexpr float RED_WEIGHT         = 0.299f;
+static constexpr float GREEN_WEIGHT       = 0.587f;
+static constexpr float BLUE_WEIGHT        = 0.114f;
 
-static constexpr uint16 AllComponents = 0xFFFF;
-static constexpr int32  MaxLevels     = 32;
-static constexpr int64  MaxTiles      = 65535;
+static constexpr uint16 ALL_COMPONENTS = 0xFFFF;
+static constexpr int32  MAX_LEVELS     = 32;
+static constexpr int64  MAX_TILES      = 65535;
 
 struct FJ2KCoding
 {
@@ -69,8 +69,8 @@ struct FJ2KCoding
     bool  bReversible = true;
 
     /** @brief Each resolution's precinct size as a power of 2 */
-    uint8 PrecinctWidths[MaxLevels + 1];
-    uint8 PrecinctHeights[MaxLevels + 1];
+    uint8 PrecinctWidths[MAX_LEVELS + 1];
+    uint8 PrecinctHeights[MAX_LEVELS + 1];
 };
 
 struct FJ2KQuantization
@@ -87,7 +87,7 @@ struct FJ2KQuantization
 // between Min and Max, with a point of room either side
 struct FJ2KNonlinearity
 {
-    uint8         Type     = NonlinearityNone;
+    uint8         Type     = NONLINEARITY_NONE;
     int32         BitDepth = 0;
     bool          bSigned  = false;
     float         Min      = 0.0f;
@@ -233,7 +233,7 @@ static void ReadCodingStyle(FBinaryReader& Reader, bool bPrecincts, FJ2KCoding& 
     OutCoding.BlockStyle  = Reader.ReadUInt8();
     OutCoding.Wavelet     = Reader.ReadUInt8();
     OutCoding.bReversible = OutCoding.Wavelet == 1;
-    for (int32 Level = 0; Level <= MaxLevels; ++Level)
+    for (int32 Level = 0; Level <= MAX_LEVELS; ++Level)
     {
         const uint8 Size = (bPrecincts && Level <= OutCoding.NumLevels) ? Reader.ReadUInt8() : 0xFF;
         OutCoding.PrecinctWidths[Level]  = static_cast<uint8>(Size & 0xF);
@@ -261,12 +261,12 @@ static bool ReadNonlinearity(FBinaryReader& Reader, FJ2KNonlinearity& OutNonline
     OutNonlinearity.Type     = Reader.ReadUInt8();
     OutNonlinearity.BitDepth = (Depth & 0x7F) + 1;
     OutNonlinearity.bSigned  = (Depth & 0x80) != 0;
-    if (OutNonlinearity.Type == NonlinearityNone || OutNonlinearity.Type == NonlinearityComplement)
+    if (OutNonlinearity.Type == NONLINEARITY_NONE || OutNonlinearity.Type == NONLINEARITY_COMPLEMENT)
     {
         return !Reader.HasError();
     }
 
-    if (OutNonlinearity.Type != NonlinearityTable && OutNonlinearity.Type != NonlinearityComplementTable)
+    if (OutNonlinearity.Type != NONLINEARITY_TABLE && OutNonlinearity.Type != NONLINEARITY_COMPLEMENT_TABLE)
     {
         return false;
     }
@@ -310,7 +310,7 @@ static bool ReadNonlinearity(FBinaryReader& Reader, FJ2KNonlinearity& OutNonline
 // The main header's markers, leaving the reader at the first tile part
 static bool ReadMainHeader(FBinaryReader& Reader, FJ2KHeader& OutHeader, FString& OutError)
 {
-    if (Reader.ReadUInt16BE() != MarkerSOC)
+    if (Reader.ReadUInt16BE() != MARKER_SOC)
     {
         OutError = FString(TEXT("the codestream doesn't start with SOC"));
         return false;
@@ -327,7 +327,7 @@ static bool ReadMainHeader(FBinaryReader& Reader, FJ2KHeader& OutHeader, FString
     {
         const uint64 Start  = Reader.Tell();
         const uint16 Marker = Reader.ReadUInt16BE();
-        if (Marker == MarkerSOT)
+        if (Marker == MARKER_SOT)
         {
             Reader.Seek(Start);
             break;
@@ -342,7 +342,7 @@ static bool ReadMainHeader(FBinaryReader& Reader, FJ2KHeader& OutHeader, FString
         }
 
         const int32 NumComponents = OutHeader.Components.Size();
-        if (Marker == MarkerSIZ)
+        if (Marker == MARKER_SIZ)
         {
             Reader.ReadUInt16BE();
             OutHeader.Width      = Reader.ReadUInt32BE();
@@ -370,7 +370,7 @@ static bool ReadMainHeader(FBinaryReader& Reader, FJ2KHeader& OutHeader, FString
             Nonlinearities.Reset(Count, -1);
             bSize = true;
         }
-        else if (Marker == MarkerCOD)
+        else if (Marker == MARKER_COD)
         {
             const uint8 Style = Reader.ReadUInt8();
             OutHeader.Progression     = Reader.ReadUInt8();
@@ -393,7 +393,7 @@ static bool ReadMainHeader(FBinaryReader& Reader, FJ2KHeader& OutHeader, FString
 
             bCoding = true;
         }
-        else if (Marker == MarkerCOC)
+        else if (Marker == MARKER_COC)
         {
             const int32 Index = NumComponents < 257 ? Reader.ReadUInt8() : Reader.ReadUInt16BE();
             const uint8 Style = Reader.ReadUInt8();
@@ -406,7 +406,7 @@ static bool ReadMainHeader(FBinaryReader& Reader, FJ2KHeader& OutHeader, FString
             ReadCodingStyle(Reader, (Style & 0x1) != 0, OutHeader.Components[Index].Coding);
             bComponentCoding[Index] = true;
         }
-        else if (Marker == MarkerQCD)
+        else if (Marker == MARKER_QCD)
         {
             FJ2KQuantization Quantization;
             ReadQuantization(Reader, End, Quantization);
@@ -417,7 +417,7 @@ static bool ReadMainHeader(FBinaryReader& Reader, FJ2KHeader& OutHeader, FString
 
             bSteps = true;
         }
-        else if (Marker == MarkerQCC)
+        else if (Marker == MARKER_QCC)
         {
             const int32 Index = NumComponents < 257 ? Reader.ReadUInt8() : Reader.ReadUInt16BE();
             if (Index >= NumComponents)
@@ -429,7 +429,7 @@ static bool ReadMainHeader(FBinaryReader& Reader, FJ2KHeader& OutHeader, FString
             ReadQuantization(Reader, End, OutHeader.Components[Index].Quantization);
             bComponentSteps[Index] = true;
         }
-        else if (Marker == MarkerNLT)
+        else if (Marker == MARKER_NLT)
         {
             const uint16 Index = Reader.ReadUInt16BE();
             FJ2KNonlinearity Nonlinearity;
@@ -442,14 +442,14 @@ static bool ReadMainHeader(FBinaryReader& Reader, FJ2KHeader& OutHeader, FString
             for (int32 Component = 0; Component < NumComponents; ++Component)
             {
                 // A component's own NLT outranks the one for all
-                if ((Index == AllComponents && Nonlinearities[Component] < 0) || Index == Component)
+                if ((Index == ALL_COMPONENTS && Nonlinearities[Component] < 0) || Index == Component)
                 {
                     OutHeader.Components[Component].Nonlinearity = Nonlinearity;
-                    Nonlinearities[Component] = Index == AllComponents ? -1 : Component;
+                    Nonlinearities[Component] = Index == ALL_COMPONENTS ? -1 : Component;
                 }
             }
         }
-        else if (Marker == MarkerPOC || Marker == MarkerRGN || Marker == MarkerPPM || (Marker >= FirstPart2Marker && Marker <= LastPart2Marker))
+        else if (Marker == MARKER_POC || Marker == MARKER_RGN || Marker == MARKER_PPM || (Marker >= FIRST_PART2_MARKER && Marker <= LAST_PART2_MARKER))
         {
             OutError = FString::Printf(TEXT("it uses marker 0x%04X, which this decoder doesn't read"), Marker);
             return false;
@@ -476,14 +476,14 @@ static bool ReadMainHeader(FBinaryReader& Reader, FJ2KHeader& OutHeader, FString
     for (const FJ2KComponentInfo& Component : OutHeader.Components)
     {
         const uint8 Style = Component.Coding.BlockStyle;
-        if (Component.XR == 0 || Component.YR == 0 || Component.Coding.NumLevels > MaxLevels || Component.Coding.BlockWidth + Component.Coding.BlockHeight > 12 ||
+        if (Component.XR == 0 || Component.YR == 0 || Component.Coding.NumLevels > MAX_LEVELS || Component.Coding.BlockWidth + Component.Coding.BlockHeight > 12 ||
             Component.Coding.BlockWidth > 10 || Component.Coding.BlockHeight > 10 || Component.BitDepth > 38)
         {
             OutError = FString(TEXT("a component's coding parameters aren't valid"));
             return false;
         }
 
-        if ((Style & StyleHT) == 0 || (Style & StyleMixed) != 0)
+        if ((Style & STYLE_HT) == 0 || (Style & STYLE_MIXED) != 0)
         {
             OutError = FString(TEXT("it has JPEG 2000 Part 1 code blocks, where this decoder reads HT ones"));
             return false;
@@ -723,7 +723,7 @@ static void GetPrecinctBlocks(const FJ2KResolution& Resolution, const FJ2KBand& 
 static bool ReadPacket(const FJ2KHeader& Header, FJ2KResolution& Resolution, int32 Level, int32 PrecinctX, int32 PrecinctY, const TArray<uint8>& Data, int64& Cursor)
 {
     // A packet may start with an SOP marker and its sequence number
-    if (Header.bSOP && Cursor + 6 <= Data.Size() && Data[static_cast<int32>(Cursor)] == (MarkerSOP >> 8) && Data[static_cast<int32>(Cursor + 1)] == (MarkerSOP & 0xFF))
+    if (Header.bSOP && Cursor + 6 <= Data.Size() && Data[static_cast<int32>(Cursor)] == (MARKER_SOP >> 8) && Data[static_cast<int32>(Cursor + 1)] == (MARKER_SOP & 0xFF))
     {
         Cursor += 6;
     }
@@ -911,7 +911,7 @@ static bool ReadPacket(const FJ2KHeader& Header, FJ2KResolution& Resolution, int
     Bits.Terminate();
     if (Header.bEPH)
     {
-        if (Cursor + 2 > Data.Size() || Data[static_cast<int32>(Cursor)] != (MarkerEPH >> 8) || Data[static_cast<int32>(Cursor + 1)] != (MarkerEPH & 0xFF))
+        if (Cursor + 2 > Data.Size() || Data[static_cast<int32>(Cursor)] != (MARKER_EPH >> 8) || Data[static_cast<int32>(Cursor + 1)] != (MARKER_EPH & 0xFF))
         {
             return false;
         }
@@ -1074,10 +1074,10 @@ static void Synthesize(const float* Low, const float* High, int32 Width, bool bE
     Lows.Resize(NumLow + 2);
     Highs.Resize(NumHigh + 2);
 
-    const float InverseScaling = 1.0f / Scaling97;
+    const float InverseScaling = 1.0f / SCALING97;
     for (int32 Index = 0; Index < NumLow; ++Index)
     {
-        Lows[Index + 1] = Low[Index] * Scaling97;
+        Lows[Index + 1] = Low[Index] * SCALING97;
     }
 
     for (int32 Index = 0; Index < NumHigh; ++Index)
@@ -1090,7 +1090,7 @@ static void Synthesize(const float* Low, const float* High, int32 Width, bool bE
     int32  NumChanged   = NumLow;
     int32  NumOther     = NumHigh;
     bool   bChangedEven = bEven;
-    for (float Step : LiftingSteps97)
+    for (float Step : LIFTING_STEPS97)
     {
         Other[-1]       = Other[0];
         Other[NumOther] = Other[NumOther - 1];
@@ -1183,16 +1183,16 @@ static int64 ConvertThroughTable(float Value, const FJ2KNonlinearity& Table)
     const float  Half    = float(1ull << (Table.BitDepth - 1));
     const uint32 Bias    = static_cast<uint32>(1ull << (Table.BitDepth - 1)) + 1u;
     const int32  Integer = RoundToInteger(Mapped * Table.Scale - Half);
-    return Table.Type == NonlinearityComplementTable && Integer < 0 ? int64(static_cast<int32>(0u - static_cast<uint32>(Integer) - Bias)) : int64(Integer);
+    return Table.Type == NONLINEARITY_COMPLEMENT_TABLE && Integer < 0 ? int64(static_cast<int32>(0u - static_cast<uint32>(Integer) - Bias)) : int64(Integer);
 }
 
 // The inverse irreversible colour transform of one sample, Y, Cb and Cr to red, green and blue in place, as OpenJPH's ict_backward
 static void InverseICT(float& InOutY, float& InOutCb, float& InOutCr)
 {
-    static const float RedFromCr   = float(2.0 * (1.0 - double(RedWeight)));
-    static const float BlueFromCb  = float(2.0 * (1.0 - double(BlueWeight)));
-    static const float GreenFromCr = float(2.0 * double(RedWeight) * (1.0 - double(RedWeight)) / double(GreenWeight));
-    static const float GreenFromCb = float(2.0 * double(BlueWeight) * (1.0 - double(BlueWeight)) / double(GreenWeight));
+    static const float RedFromCr   = float(2.0 * (1.0 - double(RED_WEIGHT)));
+    static const float BlueFromCb  = float(2.0 * (1.0 - double(BLUE_WEIGHT)));
+    static const float GreenFromCr = float(2.0 * double(RED_WEIGHT) * (1.0 - double(RED_WEIGHT)) / double(GREEN_WEIGHT));
+    static const float GreenFromCb = float(2.0 * double(BLUE_WEIGHT) * (1.0 - double(BLUE_WEIGHT)) / double(GREEN_WEIGHT));
 
     const float Y  = InOutY;
     const float Cb = InOutCb;
@@ -1337,7 +1337,7 @@ static bool DecodeTile(const FJ2KHeader& Header, int64 TileX0, int64 TileY0, int
         FJ2KTileComponent&       Component     = Components[Index];
         const FJ2KComponentInfo& Info          = Header.Components[Index];
         const bool               bReversible   = Info.Coding.bReversible;
-        const bool               bStripeCausal = (Info.Coding.BlockStyle & StyleCausal) != 0;
+        const bool               bStripeCausal = (Info.Coding.BlockStyle & STYLE_CAUSAL) != 0;
 
         // Every band's samples, LL first, dequantized: a reversible band's magnitude bits above its Kmax, an irreversible one's 31 bits from the
         // top times its step, as OpenJPH's 32-bit blocks hold them
@@ -1481,7 +1481,7 @@ bool HTJ2K::Decode(const uint8* Data, uint64 Size, const FHTJ2KLimits& Limits, F
     // Each tile's data from its tile parts in turn, as packets run on across them
     const int64 NumTilesX = CeilDiv(int64(Header.Width) - Header.TileX0, Header.TileWidth);
     const int64 NumTilesY = CeilDiv(int64(Header.Height) - Header.TileY0, Header.TileHeight);
-    if (NumTilesX > MaxTiles || NumTilesY > MaxTiles || NumTilesX * NumTilesY > MaxTiles)
+    if (NumTilesX > MAX_TILES || NumTilesY > MAX_TILES || NumTilesX * NumTilesY > MAX_TILES)
     {
         OutError = FString(TEXT("its tiles aren't valid"));
         return false;
@@ -1493,7 +1493,7 @@ bool HTJ2K::Decode(const uint8* Data, uint64 Size, const FHTJ2KLimits& Limits, F
     {
         const uint64 Start  = Reader.Tell();
         const uint16 Marker = Reader.ReadUInt16BE();
-        if (Marker == MarkerEOC)
+        if (Marker == MARKER_EOC)
         {
             break;
         }
@@ -1504,7 +1504,7 @@ bool HTJ2K::Decode(const uint8* Data, uint64 Size, const FHTJ2KLimits& Limits, F
         Reader.ReadUInt8();
         Reader.ReadUInt8();
         const uint64 End = Bytes == 0 ? Size - 2 : Start + Bytes;
-        if (Marker != MarkerSOT || Length != 10 || Tile >= TileData.Size() || End > Size || End < Reader.Tell())
+        if (Marker != MARKER_SOT || Length != 10 || Tile >= TileData.Size() || End > Size || End < Reader.Tell())
         {
             OutError = FString(TEXT("a tile part isn't valid"));
             return false;
@@ -1514,13 +1514,13 @@ bool HTJ2K::Decode(const uint8* Data, uint64 Size, const FHTJ2KLimits& Limits, F
         while (!Reader.HasError() && Reader.Tell() < End)
         {
             const uint16 PartMarker = Reader.ReadUInt16BE();
-            if (PartMarker == MarkerSOD)
+            if (PartMarker == MARKER_SOD)
             {
                 break;
             }
 
-            if (PartMarker == MarkerPPT || PartMarker == MarkerPOC || PartMarker == MarkerCOD || PartMarker == MarkerCOC || PartMarker == MarkerQCD || PartMarker == MarkerQCC ||
-                PartMarker == MarkerRGN)
+            if (PartMarker == MARKER_PPT || PartMarker == MARKER_POC || PartMarker == MARKER_COD || PartMarker == MARKER_COC || PartMarker == MARKER_QCD || PartMarker == MARKER_QCC ||
+                PartMarker == MARKER_RGN)
             {
                 OutError = FString::Printf(TEXT("a tile part has marker 0x%04X, which this decoder doesn't read"), PartMarker);
                 return false;
@@ -1589,10 +1589,10 @@ bool HTJ2K::Decode(const uint8* Data, uint64 Size, const FHTJ2KLimits& Limits, F
     {
         FHTJ2KComponent&        Component    = OutComponents[Index];
         const FJ2KNonlinearity& Nonlinearity = Header.Components[Index].Nonlinearity;
-        const bool              bTable       = Nonlinearity.Type == NonlinearityTable || Nonlinearity.Type == NonlinearityComplementTable;
+        const bool              bTable       = Nonlinearity.Type == NONLINEARITY_TABLE || Nonlinearity.Type == NONLINEARITY_COMPLEMENT_TABLE;
         if (!Header.Components[Index].Coding.bReversible)
         {
-            const bool bComplement = Nonlinearity.Type == NonlinearityComplement;
+            const bool bComplement = Nonlinearity.Type == NONLINEARITY_COMPLEMENT;
             for (int32 Sample = 0; Sample < Component.Samples.Size(); ++Sample)
             {
                 Component.Samples[Sample] = bTable ? ConvertThroughTable(Floats[Index][Sample], Nonlinearity) :
@@ -1611,7 +1611,7 @@ bool HTJ2K::Decode(const uint8* Data, uint64 Size, const FHTJ2KLimits& Limits, F
         const int64 Half = int64(1) << (Component.BitDepth - 1);
         for (int64& Sample : Component.Samples)
         {
-            if (Nonlinearity.Type == NonlinearityComplement && Component.bSigned)
+            if (Nonlinearity.Type == NONLINEARITY_COMPLEMENT && Component.bSigned)
             {
                 Sample = Sample >= 0 ? Sample : (-Sample - Half - 1);
             }

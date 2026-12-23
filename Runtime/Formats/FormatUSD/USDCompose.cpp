@@ -21,13 +21,13 @@
 // strength order, namespace mapped by Pcp's map functions, list ops as SdfListOp applies them, and names composed weakest first as
 // PcpComposeSiteChildNames does (Apache 2.0 modified, Copyright Pixar, see LICENSE-OpenUSD.md)
 
-static constexpr int32 MaxIndexNodes = 4096;
+static constexpr int32 MAX_INDEX_NODES = 4096;
 
 // More clips than a clip template can reasonably mean, each of which is looked for on disk
-static constexpr double MaxTemplateClips = 100000;
+static constexpr double MAX_TEMPLATE_CLIPS = 100000;
 
 // Lists longer than this are searched through a set, as a prim can have a hundred thousand children
-static constexpr int32 MaxSearchedItems = 64;
+static constexpr int32 MAX_SEARCHED_ITEMS = 64;
 
 // In Pcp's strength order, which sibling nodes are sorted by first
 enum class EUSDArc : uint8
@@ -998,10 +998,10 @@ static void ApplyListOp(TArray<FUSDListItem>& InOutList, const FUSDValue& ListOp
         for (int32 Index = 0; Index < Count; ++Index)
         {
             const FString Key = GetListItemKey(Explicit, Index);
-            if (Count > MaxSearchedItems ? !Seen.Contains(Key) : FindListItem(InOutList, Key) < 0)
+            if (Count > MAX_SEARCHED_ITEMS ? !Seen.Contains(Key) : FindListItem(InOutList, Key) < 0)
             {
                 InOutList.Add(MakeItem(Explicit, Index));
-                if (Count > MaxSearchedItems)
+                if (Count > MAX_SEARCHED_ITEMS)
                 {
                     Seen.Add(Key);
                 }
@@ -1294,9 +1294,9 @@ static bool IsDictionaryLess(const std::string& Left, const std::string& Right)
 }
 
 // Value clips' ends of time and UsdTimeCode::SafeStep, which moves the first of two mappings at one stage time just before it
-static constexpr double ClipTimesEarliest = -std::numeric_limits<double>::max();
-static constexpr double ClipTimesLatest   = std::numeric_limits<double>::max();
-static constexpr double TimeCodeSafeStep  = std::numeric_limits<double>::epsilon() * 1e6 * 10.0 * 2.0;
+static constexpr double CLIP_TIMES_EARLIEST = -std::numeric_limits<double>::max();
+static constexpr double CLIP_TIMES_LATEST   = std::numeric_limits<double>::max();
+static constexpr double TIME_CODE_SAFE_STEP = std::numeric_limits<double>::epsilon() * 1e6 * 10.0 * 2.0;
 
 // A clip set's definition as one node and then all of a prim's nodes compose it: where its asset paths are anchored, its order among the
 // sets that layer stack names, and its info dictionary, stronger opinions over weaker
@@ -3766,9 +3766,9 @@ private:
             return -1;
         }
 
-        if (Graph.Nodes.Size() >= MaxIndexNodes)
+        if (Graph.Nodes.Size() >= MAX_INDEX_NODES)
         {
-            Fail(FString::Printf(TEXT("a prim's composition has more than %d arcs"), MaxIndexNodes));
+            Fail(FString::Printf(TEXT("a prim's composition has more than %d arcs"), MAX_INDEX_NODES));
             return -1;
         }
 
@@ -3810,9 +3810,9 @@ private:
                 return -1;
             }
 
-            if (Graph.Nodes.Size() + Subgraph.Nodes.Size() > MaxIndexNodes)
+            if (Graph.Nodes.Size() + Subgraph.Nodes.Size() > MAX_INDEX_NODES)
             {
-                Fail(FString::Printf(TEXT("a prim's composition has more than %d arcs"), MaxIndexNodes));
+                Fail(FString::Printf(TEXT("a prim's composition has more than %d arcs"), MAX_INDEX_NODES));
                 return -1;
             }
 
@@ -4856,7 +4856,7 @@ private:
 
             if (const FUSDValue* Names = USD::FindField(*Spec, NamesField))
             {
-                const bool    bMany = OutNames.Size() + Names->Strings.Size() > MaxSearchedItems;
+                const bool    bMany = OutNames.Size() + Names->Strings.Size() > MAX_SEARCHED_ITEMS;
                 TSet<FString> Known;
                 for (int32 Name = 0; bMany && Name < OutNames.Size(); ++Name)
                 {
@@ -5383,7 +5383,7 @@ private:
     {
         // The clips' times are counted up in steps of the stride, which has to move them
         const bool bFinite = std::isfinite(Stride) && std::isfinite(StartTime) && std::isfinite(EndTime) && (!ActiveOffset || std::isfinite(*ActiveOffset));
-        if (!bFinite || Stride <= 0 || (ActiveOffset && std::abs(*ActiveOffset) > Stride) || StartTime > EndTime || (EndTime - StartTime) / Stride > MaxTemplateClips ||
+        if (!bFinite || Stride <= 0 || (ActiveOffset && std::abs(*ActiveOffset) > Stride) || StartTime > EndTime || (EndTime - StartTime) / Stride > MAX_TEMPLATE_CLIPS ||
             StartTime + Stride == StartTime || EndTime + Stride == EndTime || std::abs(StartTime) > TNumericLimits<int32>::Max() || std::abs(EndTime) > TNumericLimits<int32>::Max())
         {
             Warn(FString::Printf(TEXT("%s's clip set '%s' has a template it can't expand"), *Definition.PrimPath, *Definition.Name));
@@ -5767,7 +5767,7 @@ private:
         {
             if (Set.Times[Index].External == Set.Times[Index + 1].External)
             {
-                Set.Times[Index].External -= TimeCodeSafeStep;
+                Set.Times[Index].External -= TIME_CODE_SAFE_STEP;
                 Set.Times[Index].bJump     = true;
             }
         }
@@ -5794,8 +5794,8 @@ private:
             FUSDClip& Clip = Set.Clips.AddDefault();
             Clip.Layer             = LoadLayer(Assets[static_cast<int32>(Active[Index + 1])]);
             Clip.AuthoredStartTime = Active[Index];
-            Clip.StartTime         = Position == 0 ? ClipTimesEarliest : Active[Index];
-            Clip.EndTime           = Position + 1 == ActiveOrder.Size() ? ClipTimesLatest : Active[ActiveOrder[Position + 1]];
+            Clip.StartTime         = Position == 0 ? CLIP_TIMES_EARLIEST : Active[Index];
+            Clip.EndTime           = Position + 1 == ActiveOrder.Size() ? CLIP_TIMES_LATEST : Active[ActiveOrder[Position + 1]];
         }
 
         if (Set.Clips.IsEmpty())
@@ -6187,9 +6187,9 @@ private:
     bool ComposeChildren(const FUSDGraph& Graph, int32 SpecIndex, const FString& StagePath)
     {
         // A layer's prims are no deeper than this, but layers that refer to the next from their deepest prim add up
-        if (CountPathElements(StagePath) > MaxPathDepth)
+        if (CountPathElements(StagePath) > MAX_PATH_DEPTH)
         {
-            return Fail(FString::Printf(TEXT("its prims are more than %d deep"), MaxPathDepth));
+            return Fail(FString::Printf(TEXT("its prims are more than %d deep"), MAX_PATH_DEPTH));
         }
 
         TArray<FUSDListItem> ChildNames;

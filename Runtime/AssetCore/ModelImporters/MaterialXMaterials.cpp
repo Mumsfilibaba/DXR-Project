@@ -9,11 +9,11 @@
 // Nodes MaterialX defines as graphs of other nodes, such as gltf_image, tiledimage, UsdUVTexture and place2d, are followed through their
 // implementation graphs in the standard libraries, so only the nodes those graphs are built from are known here
 
-static constexpr int32 MaxReductionDepth = 128;
-static constexpr float DegreesToRadians  = 0.0174532925f;
+static constexpr int32 MAX_REDUCTION_DEPTH = 128;
+static constexpr float DEGREES_TO_RADIANS  = 0.0174532925f;
 
 // The nodes one input is followed through at most, those of an implementation graph again for each node it implements
-static constexpr int32 MaxReducedNodes = 65536;
+static constexpr int32 MAX_REDUCED_NODES = 65536;
 
 enum class EMaterialXSymbolKind : uint8
 {
@@ -93,13 +93,13 @@ struct THash<FMaterialXNodeKey>
 };
 
 // Colours linear in another space as linear Rec. 709, for row vectors, as MaterialX's cmlib has them
-static constexpr float AP1ToRec709[9]       = { 1.705050992658f, -0.130256417507f, -0.024003356805f, -0.621792120657f, 1.140804736575f, -0.128968976065f, -0.083258872001f, -0.010548319068f, 1.15297233287f };
-static constexpr float AdobeRGBToRec709[9]  = { 1.39835574f, 0.0f, 0.0f, -0.398355744f, 1.0f, -0.0429289893f, 0.0f, 0.0f, 1.04292899f };
-static constexpr float DisplayP3ToRec709[9] = { 1.22493029f, -0.04205868f, -0.01964128f, -0.22492968f, 1.04205894f, -0.07864794f, 0.00000006f, -0.00000001f, 1.09828925f };
+static constexpr float AP1_TO_REC709[9]        = { 1.705050992658f, -0.130256417507f, -0.024003356805f, -0.621792120657f, 1.140804736575f, -0.128968976065f, -0.083258872001f, -0.010548319068f, 1.15297233287f };
+static constexpr float ADOBE_RGB_TO_REC709[9]  = { 1.39835574f, 0.0f, 0.0f, -0.398355744f, 1.0f, -0.0429289893f, 0.0f, 0.0f, 1.04292899f };
+static constexpr float DISPLAY_P3_TO_REC709[9] = { 1.22493029f, -0.04205868f, -0.01964128f, -0.22492968f, 1.04205894f, -0.07864794f, 0.00000006f, -0.00000001f, 1.09828925f };
 
-// The exponents of the encoded spaces, where SRGBCurve stands for the sRGB curve
-static constexpr float SRGBCurve     = 0.0f;
-static constexpr float AdobeRGBGamma = 563.0f / 256.0f;
+// The exponents of the encoded spaces, where SRGB_CURVE stands for the sRGB curve
+static constexpr float SRGB_CURVE      = 0.0f;
+static constexpr float ADOBE_RGB_GAMMA = 563.0f / 256.0f;
 
 struct FMaterialXColorSpace
 {
@@ -109,10 +109,10 @@ struct FMaterialXColorSpace
 };
 
 // The colour spaces a constant is converted from, by MaterialX's names and those of the ASWF's interoperability forum
-static constexpr FMaterialXColorSpace ColorSpaces[] =
+static constexpr FMaterialXColorSpace COLOR_SPACES[] =
 {
-    { TEXT("srgb_texture"),        SRGBCurve,     nullptr           },
-    { TEXT("srgb_rec709_scene"),   SRGBCurve,     nullptr           },
+    { TEXT("srgb_texture"),        SRGB_CURVE,     nullptr           },
+    { TEXT("srgb_rec709_scene"),   SRGB_CURVE,     nullptr           },
     { TEXT("g18_rec709"),          1.8f,          nullptr           },
     { TEXT("g18_rec709_scene"),    1.8f,          nullptr           },
     { TEXT("gamma18"),             1.8f,          nullptr           },
@@ -121,20 +121,20 @@ static constexpr FMaterialXColorSpace ColorSpaces[] =
     { TEXT("gamma22"),             2.2f,          nullptr           },
     { TEXT("rec709_display"),      2.4f,          nullptr           },
     { TEXT("gamma24"),             2.4f,          nullptr           },
-    { TEXT("acescg"),              1.0f,          AP1ToRec709       },
-    { TEXT("lin_ap1"),             1.0f,          AP1ToRec709       },
-    { TEXT("lin_ap1_scene"),       1.0f,          AP1ToRec709       },
-    { TEXT("g22_ap1"),             2.2f,          AP1ToRec709       },
-    { TEXT("g22_ap1_scene"),       2.2f,          AP1ToRec709       },
-    { TEXT("srgb_ap1_scene"),      SRGBCurve,     AP1ToRec709       },
-    { TEXT("lin_adobergb"),        1.0f,          AdobeRGBToRec709  },
-    { TEXT("lin_adobergb_scene"),  1.0f,          AdobeRGBToRec709  },
-    { TEXT("adobergb"),            AdobeRGBGamma, AdobeRGBToRec709  },
-    { TEXT("g22_adobergb_scene"),  AdobeRGBGamma, AdobeRGBToRec709  },
-    { TEXT("lin_displayp3"),       1.0f,          DisplayP3ToRec709 },
-    { TEXT("lin_p3d65_scene"),     1.0f,          DisplayP3ToRec709 },
-    { TEXT("srgb_displayp3"),      SRGBCurve,     DisplayP3ToRec709 },
-    { TEXT("srgb_p3d65_scene"),    SRGBCurve,     DisplayP3ToRec709 },
+    { TEXT("acescg"),              1.0f,          AP1_TO_REC709       },
+    { TEXT("lin_ap1"),             1.0f,          AP1_TO_REC709       },
+    { TEXT("lin_ap1_scene"),       1.0f,          AP1_TO_REC709       },
+    { TEXT("g22_ap1"),             2.2f,          AP1_TO_REC709       },
+    { TEXT("g22_ap1_scene"),       2.2f,          AP1_TO_REC709       },
+    { TEXT("srgb_ap1_scene"),      SRGB_CURVE,     AP1_TO_REC709       },
+    { TEXT("lin_adobergb"),        1.0f,          ADOBE_RGB_TO_REC709  },
+    { TEXT("lin_adobergb_scene"),  1.0f,          ADOBE_RGB_TO_REC709  },
+    { TEXT("adobergb"),            ADOBE_RGB_GAMMA, ADOBE_RGB_TO_REC709  },
+    { TEXT("g22_adobergb_scene"),  ADOBE_RGB_GAMMA, ADOBE_RGB_TO_REC709  },
+    { TEXT("lin_displayp3"),       1.0f,          DISPLAY_P3_TO_REC709 },
+    { TEXT("lin_p3d65_scene"),     1.0f,          DISPLAY_P3_TO_REC709 },
+    { TEXT("srgb_displayp3"),      SRGB_CURVE,     DISPLAY_P3_TO_REC709 },
+    { TEXT("srgb_p3d65_scene"),    SRGB_CURVE,     DISPLAY_P3_TO_REC709 },
 };
 
 // Spaces whose textures are stored with the sRGB curve or a display gamma, which the engine decodes as sRGB
@@ -161,10 +161,10 @@ static bool HasRec709Primaries(const FString& ColorSpace)
 static void DecodeColor(FMaterialXSymbol& Symbol, const FString& ColorSpace)
 {
     const FString Name = ColorSpace.ToLower();
-    float         Gamma    = IsSRGBColorSpace(ColorSpace) ? SRGBCurve : 1.0f;
+    float         Gamma    = IsSRGBColorSpace(ColorSpace) ? SRGB_CURVE : 1.0f;
     const float*  ToRec709 = nullptr;
     bool          bKnown   = HasRec709Primaries(ColorSpace);
-    for (const FMaterialXColorSpace& Space : ColorSpaces)
+    for (const FMaterialXColorSpace& Space : COLOR_SPACES)
     {
         if (Name == Space.Name)
         {
@@ -178,7 +178,7 @@ static void DecodeColor(FMaterialXSymbol& Symbol, const FString& ColorSpace)
     for (int32 Index = 0; Index < 3; ++Index)
     {
         const float Value = Symbol.Bias[Index];
-        Color[Index] = Gamma == 1.0f ? Value : Gamma == SRGBCurve ? FSourceVertex::DecodeSRGB(Value) : std::pow(Math::Max(Value, 0.0f), Gamma);
+        Color[Index] = Gamma == 1.0f ? Value : Gamma == SRGB_CURVE ? FSourceVertex::DecodeSRGB(Value) : std::pow(Math::Max(Value, 0.0f), Gamma);
     }
 
     for (int32 Index = 0; Index < 3; ++Index)
@@ -576,7 +576,7 @@ public:
             return NodeDef ? NodeDef->GetActiveInput(Name) : nullptr;
         }
 
-        for (int32 Depth = 0; Input && Input->HasAttribute(TEXT("interfacename")) && Depth < MaxReductionDepth; ++Depth)
+        for (int32 Depth = 0; Input && Input->HasAttribute(TEXT("interfacename")) && Depth < MAX_REDUCTION_DEPTH; ++Depth)
         {
             const FString InterfaceName = Input->GetAttribute(TEXT("interfacename"));
             if (Frame && Input->GetAncestorGraph() == Frame->Graph)
@@ -665,7 +665,7 @@ private:
 
     FMaterialXSymbol ReducePort(const FMaterialXElement& Port, const FMaterialXFrame* Frame, int32 Depth)
     {
-        if (Depth > MaxReductionDepth)
+        if (Depth > MAX_REDUCTION_DEPTH)
         {
             return MakeUnreduced(Port, TEXT("where the graph goes too deep"));
         }
@@ -710,9 +710,9 @@ private:
             return *Existing;
         }
 
-        if (Depth > MaxReductionDepth || Reduced.Size() >= MaxReducedNodes)
+        if (Depth > MAX_REDUCTION_DEPTH || Reduced.Size() >= MAX_REDUCED_NODES)
         {
-            return MakeUnreduced(Node, Depth > MaxReductionDepth ? TEXT("where the graph goes too deep") : TEXT("where the graph has too many nodes"));
+            return MakeUnreduced(Node, Depth > MAX_REDUCTION_DEPTH ? TEXT("where the graph goes too deep") : TEXT("where the graph has too many nodes"));
         }
 
         // What it reads finds this in its place until it's followed
@@ -881,8 +881,8 @@ private:
             }
 
             // rotate2d's (ca x + sa y, -sa x + ca y), applied after the transform so far
-            const float Sine   = std::sin(Amount.Bias[0] * DegreesToRadians);
-            const float Cosine = std::cos(Amount.Bias[0] * DegreesToRadians);
+            const float Sine   = std::sin(Amount.Bias[0] * DEGREES_TO_RADIANS);
+            const float Cosine = std::cos(Amount.Bias[0] * DEGREES_TO_RADIANS);
             float* const Transform = Symbol.Coordinates.Transform;
             for (int32 Column = 0; Column < 3; ++Column)
             {
@@ -1067,7 +1067,7 @@ struct FMaterialXSurfaceInputs
     const CHAR_T* IndexOfRefraction;
 };
 
-static constexpr FMaterialXSurfaceInputs SurfaceInputs[] =
+static constexpr FMaterialXSurfaceInputs SURFACE_INPUTS[] =
 {
     { TEXT("standard_surface"), TEXT("base_color"), 0.8f, TEXT("base"), TEXT("specular_roughness"), 0.2f, TEXT("metalness"), 0.0f, TEXT("normal"), nullptr,
       TEXT("opacity"), TEXT("emission"), 0.0f, TEXT("emission_color"), 1.0f, TEXT("transmission"), TEXT("specular_IOR") },
@@ -1092,7 +1092,7 @@ struct FMaterialXUnreadLobes
     const CHAR_T* Inputs[4];
 };
 
-static constexpr FMaterialXUnreadLobes UnreadLobes[] =
+static constexpr FMaterialXUnreadLobes UNREAD_LOBES[] =
 {
     { TEXT("standard_surface"), { TEXT("coat"), TEXT("sheen"), TEXT("subsurface"), TEXT("thin_film_thickness") } },
     { TEXT("open_pbr_surface"), { TEXT("coat_weight"), TEXT("fuzz_weight"), TEXT("subsurface_weight"), TEXT("thin_film_weight") } },
@@ -1122,7 +1122,7 @@ public:
     void WarnUnreadLobes(const FMaterialXElement& Shader)
     {
         FString List;
-        for (const FMaterialXUnreadLobes& Lobes : UnreadLobes)
+        for (const FMaterialXUnreadLobes& Lobes : UNREAD_LOBES)
         {
             for (int32 Index = 0; Shader.GetCategory() == Lobes.Category && Index < 4 && Lobes.Inputs[Index]; ++Index)
             {
@@ -1693,7 +1693,7 @@ void FMaterialXMaterialConverter::Convert(const FMaterialXElement& Node, FImport
         }
     }
 
-    for (const FMaterialXSurfaceInputs& Inputs : SurfaceInputs)
+    for (const FMaterialXSurfaceInputs& Inputs : SURFACE_INPUTS)
     {
         if (Shader->GetCategory() == Inputs.Category)
         {

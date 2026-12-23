@@ -20,11 +20,11 @@ struct FFBXTextureSlot
 };
 
 // FBX gives its units as centimetres per unit, and the engine works in metres
-static constexpr float CentimetresPerMetre = 100.0f;
+static constexpr float CENTIMETRES_PER_METRE = 100.0f;
 
 // The properties a texture fills a slot through: a classic FBX material's, then 3ds Max's Physical Material's, whose bump map is a normal map
 // unless its texture's name says otherwise, and Blender's, which puts roughness on the shininess and metalness on the reflection factor
-static constexpr FFBXTextureSlot PhysicalTextureSlots[] =
+static constexpr FFBXTextureSlot PHYSICAL_TEXTURE_SLOTS[] =
 {
     { TEXT("3dsMax|Parameters|base_color_map"),   EMaterialTexture::Diffuse },
     { TEXT("3dsMax|Parameters|roughness_map"),    EMaterialTexture::Roughness },
@@ -37,14 +37,14 @@ static constexpr FFBXTextureSlot PhysicalTextureSlots[] =
     { TEXT("3dsMax|Parameters|displacement_map"), EMaterialTexture::Height },
 };
 
-static constexpr FFBXTextureSlot BlenderTextureSlots[] =
+static constexpr FFBXTextureSlot BLENDER_TEXTURE_SLOTS[] =
 {
     { TEXT("ShininessExponent"), EMaterialTexture::Roughness },
     { TEXT("Shininess"),         EMaterialTexture::Roughness },
     { TEXT("ReflectionFactor"),  EMaterialTexture::Metallic },
 };
 
-static constexpr FFBXTextureSlot TextureSlots[] =
+static constexpr FFBXTextureSlot TEXTURE_SLOTS[] =
 {
     { TEXT("DiffuseColor"),  EMaterialTexture::Diffuse },
     { TEXT("NormalMap"),     EMaterialTexture::Normal },
@@ -72,7 +72,7 @@ struct FFBXApertureFormat
 };
 
 // FbxCamera::EApertureFormat's gates, custom first; the anamorphic one squeezes its width by 2
-static constexpr FFBXApertureFormat ApertureFormats[] =
+static constexpr FFBXApertureFormat APERTURE_FORMATS[] =
 {
     { 0.816, 0.612 },
     { 0.404, 0.295 },
@@ -88,22 +88,22 @@ static constexpr FFBXApertureFormat ApertureFormats[] =
     { 2.772, 2.072 },
 };
 
-static constexpr int64  AnamorphicApertureFormat = 7;
-static constexpr double MillimetresPerInch       = 25.4;
-static constexpr double DegreesToRadians         = 3.14159265358979323846 / 180.0;
+static constexpr int64  ANAMORPHIC_APERTURE_FORMAT = 7;
+static constexpr double MILLIMETRES_PER_INCH       = 25.4;
+static constexpr double DEGREES_TO_RADIANS         = 3.14159265358979323846 / 180.0;
 
 // Maya's orthographic camera is 30 units wide at a zoom of 1; Blender writes its orthographic scale, the width in metres, as the zoom
-static constexpr double OrthographicUnitsPerZoom = 30.0;
+static constexpr double ORTHOGRAPHIC_UNITS_PER_ZOOM = 30.0;
 
 // FBX aims a camera down its node's +X axis with +Y up and a light down -Y with -Z up, where the import's nodes aim both down -Z with +Y
 // up, as Blender turns them. Each row is where a node axis of the import's points in the FBX node's space
-static constexpr double CameraAim[3][3] = { { 0.0, 0.0, 1.0 }, { 0.0, 1.0, 0.0 }, { -1.0, 0.0, 0.0 } };
-static constexpr double LightAim[3][3]  = { { 1.0, 0.0, 0.0 }, { 0.0, 0.0, -1.0 }, { 0.0, 1.0, 0.0 } };
+static constexpr double CAMERA_AIM[3][3] = { { 0.0, 0.0, 1.0 }, { 0.0, 1.0, 0.0 }, { -1.0, 0.0, 0.0 } };
+static constexpr double LIGHT_AIM[3][3]  = { { 1.0, 0.0, 0.0 }, { 0.0, 0.0, -1.0 }, { 0.0, 1.0, 0.0 } };
 
 // The turn a model's node takes to aim its light or camera as the import does, or its inverse, the identity for other models
 static FDoubleMatrix GetAimCorrection(const FFBXObject& Model, bool bInverse)
 {
-    const double (*Aim)[3] = Model.SubClass == TEXT("Camera") ? CameraAim : Model.SubClass == TEXT("Light") ? LightAim : nullptr;
+    const double (*Aim)[3] = Model.SubClass == TEXT("Camera") ? CAMERA_AIM : Model.SubClass == TEXT("Light") ? LIGHT_AIM : nullptr;
     FDoubleMatrix Correction = DoubleMatrix::MakeIdentity();
     for (int32 Row = 0; Aim && Row < 3; ++Row)
     {
@@ -293,7 +293,7 @@ static FFBXPlacement GetPlacement(const FFBXTexture& Texture, bool bBlenderFile)
 {
     FFBXPlacement Placement;
     Placement.UVSet    = Texture.UVSet;
-    Placement.Rotation = Texture.Rotation[2] * (bBlenderFile ? 1.0 : DegreesToRadians);
+    Placement.Rotation = Texture.Rotation[2] * (bBlenderFile ? 1.0 : DEGREES_TO_RADIANS);
     Placement.bSwap    = Texture.bSwapUV;
     for (int32 Axis = 0; Axis < 2; ++Axis)
     {
@@ -394,7 +394,7 @@ public:
             CentimetresPerUnit = 1.0;
         }
 
-        MetresPerUnit        = bApplyScaleFactor ? static_cast<float>(CentimetresPerUnit) / CentimetresPerMetre : 1.0f;
+        MetresPerUnit        = bApplyScaleFactor ? static_cast<float>(CentimetresPerUnit) / CENTIMETRES_PER_METRE : 1.0f;
         bReverseHandedness   = (InFlags & EMeshImportFlags::ForceLeftHanded) != EMeshImportFlags::None;
 
         // The file's axes as the engine's Y-up: its side axis becomes X, its up axis Y and its front axis Z, each with its sign, so a Z-up
@@ -680,16 +680,16 @@ private:
 
         if (bPhysical)
         {
-            LinkTextures(Object, Links, PhysicalTextureSlots, Data, Placement);
+            LinkTextures(Object, Links, PHYSICAL_TEXTURE_SLOTS, Data, Placement);
         }
         else if (bBlenderFile)
         {
-            LinkTextures(Object, Links, BlenderTextureSlots, Data, Placement);
+            LinkTextures(Object, Links, BLENDER_TEXTURE_SLOTS, Data, Placement);
         }
 
         // A Physical Material's cutout comes from its cutout map alone, not a transparency texture the exporter also linked the classic way
         const int32 Cutout = Data.Textures[EMaterialTexture::AlphaMask];
-        LinkTextures(Object, Links, TextureSlots, Data, Placement);
+        LinkTextures(Object, Links, TEXTURE_SLOTS, Data, Placement);
         if (bPhysical)
         {
             Data.Textures[EMaterialTexture::AlphaMask] = Cutout;
@@ -1373,8 +1373,8 @@ private:
             const double Outer = Source.GetNumber(Attribute, TEXT("OuterAngle"), Source.GetNumber(Attribute, TEXT("ConeAngle"), Source.GetNumber(Attribute, TEXT("Cone angle"), 45.0)));
             const double Inner = Source.GetNumber(Attribute, TEXT("InnerAngle"), Source.GetNumber(Attribute, TEXT("HotSpot"), 0.0));
             Light.Type           = EImportLightType::Spot;
-            Light.OuterConeAngle = static_cast<float>(Math::Clamp(Outer, 0.0, 180.0) * 0.5 * DegreesToRadians);
-            Light.InnerConeAngle = Math::Min(static_cast<float>(Math::Clamp(Inner, 0.0, 180.0) * 0.5 * DegreesToRadians), Light.OuterConeAngle);
+            Light.OuterConeAngle = static_cast<float>(Math::Clamp(Outer, 0.0, 180.0) * 0.5 * DEGREES_TO_RADIANS);
+            Light.InnerConeAngle = Math::Min(static_cast<float>(Math::Clamp(Inner, 0.0, 180.0) * 0.5 * DEGREES_TO_RADIANS), Light.OuterConeAngle);
         }
         else if (Type == 3 && Source.GetInteger(Attribute, TEXT("AreaLightShape"), 0) == 1)
         {
@@ -1389,7 +1389,7 @@ private:
             Light.Shape          = EImportLightShape::Rect;
             Light.Width          = 2.0f * MetresPerUnit;
             Light.Height         = 2.0f * MetresPerUnit;
-            Light.OuterConeAngle = static_cast<float>(90.0 * DegreesToRadians);
+            Light.OuterConeAngle = static_cast<float>(90.0 * DEGREES_TO_RADIANS);
             Light.InnerConeAngle = Light.OuterConeAngle;
         }
         else
@@ -1416,10 +1416,10 @@ private:
 
         // A film without a size takes its format's, or FbxCamera's default of a 35mm TV projection's
         const int64  Format       = Source.GetInteger(Attribute, TEXT("ApertureFormat"), 0);
-        const bool   bKnownFormat = Format > 0 && Format < static_cast<int64>(sizeof(ApertureFormats) / sizeof(ApertureFormats[0]));
-        const double FilmWidth    = Source.GetNumber(Attribute, TEXT("FilmWidth"), ApertureFormats[bKnownFormat ? Format : 0].Width);
-        const double FilmHeight   = Source.GetNumber(Attribute, TEXT("FilmHeight"), ApertureFormats[bKnownFormat ? Format : 0].Height);
-        const double Squeeze      = Source.GetNumber(Attribute, TEXT("FilmSqueezeRatio"), Format == AnamorphicApertureFormat ? 2.0 : 1.0);
+        const bool   bKnownFormat = Format > 0 && Format < static_cast<int64>(sizeof(APERTURE_FORMATS) / sizeof(APERTURE_FORMATS[0]));
+        const double FilmWidth    = Source.GetNumber(Attribute, TEXT("FilmWidth"), APERTURE_FORMATS[bKnownFormat ? Format : 0].Width);
+        const double FilmHeight   = Source.GetNumber(Attribute, TEXT("FilmHeight"), APERTURE_FORMATS[bKnownFormat ? Format : 0].Height);
+        const double Squeeze      = Source.GetNumber(Attribute, TEXT("FilmSqueezeRatio"), Format == ANAMORPHIC_APERTURE_FORMAT ? 2.0 : 1.0);
         const double FilmX        = FilmWidth > 0.0 ? FilmWidth * (Squeeze > 0.0 ? Squeeze : 1.0) : 1.0;
         const double FilmY        = FilmHeight > 0.0 ? FilmHeight : 1.0;
 
@@ -1470,8 +1470,8 @@ private:
         {
             const double OrthoZoom         = Source.GetNumber(Attribute, TEXT("OrthoZoom"), 1.0);
             const double Zoom              = OrthoZoom > 0.0 ? OrthoZoom : 1.0;
-            const double FileMetresPerUnit = CentimetresPerUnit / CentimetresPerMetre;
-            const double Size              = bBlenderFile ? Zoom * MetresPerUnit / FileMetresPerUnit : OrthographicUnitsPerZoom * Zoom * MetresPerUnit;
+            const double FileMetresPerUnit = CentimetresPerUnit / CENTIMETRES_PER_METRE;
+            const double Size              = bBlenderFile ? Zoom * MetresPerUnit / FileMetresPerUnit : ORTHOGRAPHIC_UNITS_PER_ZOOM * Zoom * MetresPerUnit;
             Camera.bOrthographic      = true;
             Camera.OrthographicWidth  = static_cast<float>(0.5 * (GateFit == 1 ? Size * Aspect : Size));
             Camera.OrthographicHeight = static_cast<float>(0.5 * (GateFit == 2 ? Size / Aspect : Size));
@@ -1485,24 +1485,24 @@ private:
             double TangentY = 0.0;
             if (ApertureMode == 0)
             {
-                TangentX = std::tan(Source.GetNumber(Attribute, TEXT("FieldOfViewX"), 40.0) * 0.5 * DegreesToRadians);
-                TangentY = std::tan(Source.GetNumber(Attribute, TEXT("FieldOfViewY"), 40.0) * 0.5 * DegreesToRadians);
+                TangentX = std::tan(Source.GetNumber(Attribute, TEXT("FieldOfViewX"), 40.0) * 0.5 * DEGREES_TO_RADIANS);
+                TangentY = std::tan(Source.GetNumber(Attribute, TEXT("FieldOfViewY"), 40.0) * 0.5 * DEGREES_TO_RADIANS);
             }
             else if (ApertureMode == 1)
             {
-                TangentX = std::tan(Source.GetNumber(Attribute, TEXT("FieldOfView"), 25.115) * 0.5 * DegreesToRadians);
+                TangentX = std::tan(Source.GetNumber(Attribute, TEXT("FieldOfView"), 25.115) * 0.5 * DEGREES_TO_RADIANS);
                 TangentY = TangentX / Aspect;
             }
             else if (ApertureMode == 2)
             {
-                TangentY = std::tan(Source.GetNumber(Attribute, TEXT("FieldOfView"), 25.115) * 0.5 * DegreesToRadians);
+                TangentY = std::tan(Source.GetNumber(Attribute, TEXT("FieldOfView"), 25.115) * 0.5 * DEGREES_TO_RADIANS);
                 TangentX = TangentY * Aspect;
             }
             else
             {
                 const double FocalLength = Math::Max(Source.GetNumber(Attribute, TEXT("FocalLength"), 34.893), 1.0e-6);
-                TangentX = GateX * MillimetresPerInch * 0.5 / FocalLength;
-                TangentY = GateY * MillimetresPerInch * 0.5 / FocalLength;
+                TangentX = GateX * MILLIMETRES_PER_INCH * 0.5 / FocalLength;
+                TangentY = GateY * MILLIMETRES_PER_INCH * 0.5 / FocalLength;
             }
 
             if (TangentX > 0.0 && TangentY > 0.0)

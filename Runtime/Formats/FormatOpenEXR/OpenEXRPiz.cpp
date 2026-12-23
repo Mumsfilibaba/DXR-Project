@@ -6,26 +6,26 @@
 // OpenEXR Project, see LICENSE-OpenEXR.md): the data is the format's, so the decoder follows OpenEXR's bit for bit
 
 // Huffman: codes of up to 58 bits for the 65536 values plus a run symbol, decoded 14 bits at a time with longer codes listed per entry
-static constexpr int32  HuffmanEncodeBits = 16;
-static constexpr int32  HuffmanDecodeBits = 14;
-static constexpr int32  HuffmanEncodeSize = (1 << HuffmanEncodeBits) + 1;
-static constexpr int32  HuffmanDecodeSize = 1 << HuffmanDecodeBits;
-static constexpr uint64 HuffmanDecodeMask = HuffmanDecodeSize - 1;
-static constexpr int32  HuffmanMaxCodeLength = 58;
-static constexpr uint64 HuffmanHeaderSize = 20;
+static constexpr int32  HUFFMAN_ENCODE_BITS = 16;
+static constexpr int32  HUFFMAN_DECODE_BITS = 14;
+static constexpr int32  HUFFMAN_ENCODE_SIZE = (1 << HUFFMAN_ENCODE_BITS) + 1;
+static constexpr int32  HUFFMAN_DECODE_SIZE = 1 << HUFFMAN_DECODE_BITS;
+static constexpr uint64 HUFFMAN_DECODE_MASK = HUFFMAN_DECODE_SIZE - 1;
+static constexpr int32  HUFFMAN_MAX_CODE_LENGTH = 58;
+static constexpr uint64 HUFFMAN_HEADER_SIZE = 20;
 
 // In the packed code table a length of 59 to 62 is a short run of zero lengths, and 63 a long run with its length in the next 8 bits
-static constexpr uint64 ShortZeroRun   = 59;
-static constexpr uint64 LongZeroRun    = 63;
-static constexpr int32  ShortestLongRun = 2 + int32(LongZeroRun - ShortZeroRun);
+static constexpr uint64 SHORT_ZERO_RUN   = 59;
+static constexpr uint64 LONG_ZERO_RUN    = 63;
+static constexpr int32  SHORTEST_LONG_RUN = 2 + int32(LONG_ZERO_RUN - SHORT_ZERO_RUN);
 
 // PIZ: a bitmap of the 16-bit values the chunk uses, which the wavelet works on renumbered densely
-static constexpr int32 ShortRange = 1 << 16;
-static constexpr int32 BitmapSize = ShortRange >> 3;
+static constexpr int32 SHORT_RANGE = 1 << 16;
+static constexpr int32 BITMAP_SIZE = SHORT_RANGE >> 3;
 
 struct FHuffmanDecodeEntry
 {
-    // A code of at most HuffmanDecodeBits: its length and the value it stands for
+    // A code of at most HUFFMAN_DECODE_BITS: its length and the value it stands for
     int32 Length = 0;
     int32 Value  = 0;
 
@@ -88,14 +88,14 @@ private:
 // Each value's code length in the table becomes its length and canonical code, the numerically lowest codes going to the longest lengths
 static void BuildCanonicalCodes(TArray<uint64>& InOutCodes)
 {
-    uint64 CountPerLength[HuffmanMaxCodeLength + 1] = {};
+    uint64 CountPerLength[HUFFMAN_MAX_CODE_LENGTH + 1] = {};
     for (uint64 Length : InOutCodes)
     {
         CountPerLength[Length] += 1;
     }
 
     uint64 Code = 0;
-    for (int32 Length = HuffmanMaxCodeLength; Length > 0; --Length)
+    for (int32 Length = HUFFMAN_MAX_CODE_LENGTH; Length > 0; --Length)
     {
         const uint64 Next = (Code + CountPerLength[Length]) >> 1;
         CountPerLength[Length] = Code;
@@ -114,7 +114,7 @@ static void BuildCanonicalCodes(TArray<uint64>& InOutCodes)
 
 static bool UnpackCodeTable(FHuffmanBitReader& Reader, int32 Min, int32 Max, TArray<uint64>& OutCodes)
 {
-    OutCodes.Reset(HuffmanEncodeSize, 0);
+    OutCodes.Reset(HUFFMAN_ENCODE_SIZE, 0);
     for (int32 Value = Min; Value <= Max; ++Value)
     {
         uint64 Length = 0;
@@ -124,17 +124,17 @@ static bool UnpackCodeTable(FHuffmanBitReader& Reader, int32 Min, int32 Max, TAr
         }
 
         OutCodes[Value] = Length;
-        if (Length >= ShortZeroRun)
+        if (Length >= SHORT_ZERO_RUN)
         {
-            uint64 Run = Length - ShortZeroRun + 2;
-            if (Length == LongZeroRun)
+            uint64 Run = Length - SHORT_ZERO_RUN + 2;
+            if (Length == LONG_ZERO_RUN)
             {
                 if (!Reader.Read(8, Run))
                 {
                     return false;
                 }
 
-                Run += ShortestLongRun;
+                Run += SHORTEST_LONG_RUN;
             }
 
             if (Value + int64(Run) > int64(Max) + 1)
@@ -157,7 +157,7 @@ static bool UnpackCodeTable(FHuffmanBitReader& Reader, int32 Min, int32 Max, TAr
 
 static bool BuildDecodeTable(const TArray<uint64>& Codes, int32 Min, int32 Max, TArray<FHuffmanDecodeEntry>& OutTable)
 {
-    OutTable.Resize(HuffmanDecodeSize);
+    OutTable.Resize(HUFFMAN_DECODE_SIZE);
     for (int32 Value = Min; Value <= Max; ++Value)
     {
         const uint64 Code   = GetCode(Codes[Value]);
@@ -167,9 +167,9 @@ static bool BuildDecodeTable(const TArray<uint64>& Codes, int32 Min, int32 Max, 
             return false;
         }
 
-        if (Length > HuffmanDecodeBits)
+        if (Length > HUFFMAN_DECODE_BITS)
         {
-            FHuffmanDecodeEntry& Entry = OutTable[static_cast<int32>(Code >> (Length - HuffmanDecodeBits))];
+            FHuffmanDecodeEntry& Entry = OutTable[static_cast<int32>(Code >> (Length - HUFFMAN_DECODE_BITS))];
             if (Entry.Length != 0)
             {
                 return false;
@@ -179,8 +179,8 @@ static bool BuildDecodeTable(const TArray<uint64>& Codes, int32 Min, int32 Max, 
         }
         else if (Length > 0)
         {
-            const int32 First = static_cast<int32>(Code << (HuffmanDecodeBits - Length));
-            for (int32 Index = 0; Index < (1 << (HuffmanDecodeBits - Length)); ++Index)
+            const int32 First = static_cast<int32>(Code << (HUFFMAN_DECODE_BITS - Length));
+            for (int32 Index = 0; Index < (1 << (HUFFMAN_DECODE_BITS - Length)); ++Index)
             {
                 FHuffmanDecodeEntry& Entry = OutTable[First + Index];
                 if (Entry.Length != 0 || !Entry.LongValues.IsEmpty())
@@ -273,9 +273,9 @@ static bool DecodeCodes(const TArray<uint64>& Codes, const TArray<FHuffmanDecode
         Bits      = (Bits << 8) | *Data++;
         BitCount += 8;
 
-        while (BitCount >= HuffmanDecodeBits)
+        while (BitCount >= HUFFMAN_DECODE_BITS)
         {
-            const FHuffmanDecodeEntry& Entry = Table[static_cast<int32>((Bits >> (BitCount - HuffmanDecodeBits)) & HuffmanDecodeMask)];
+            const FHuffmanDecodeEntry& Entry = Table[static_cast<int32>((Bits >> (BitCount - HUFFMAN_DECODE_BITS)) & HUFFMAN_DECODE_MASK)];
             if (Entry.Length > 0)
             {
                 BitCount -= Entry.Length;
@@ -323,7 +323,7 @@ static bool DecodeCodes(const TArray<uint64>& Codes, const TArray<FHuffmanDecode
     BitCount  -= Unused;
     while (BitCount > 0)
     {
-        const FHuffmanDecodeEntry& Entry = Table[static_cast<int32>((Bits << (HuffmanDecodeBits - BitCount)) & HuffmanDecodeMask)];
+        const FHuffmanDecodeEntry& Entry = Table[static_cast<int32>((Bits << (HUFFMAN_DECODE_BITS - BitCount)) & HUFFMAN_DECODE_MASK)];
         if (Entry.Length == 0 || Entry.Length > BitCount)
         {
             return false;
@@ -473,14 +473,14 @@ bool EXRCodecs::DecodeHuffman(const uint8* Packed, uint64 PackedSize, uint16* Ou
     const int32  Max     = static_cast<int32>(Header.ReadUInt32());
     Header.Skip(4);
     const uint32 NumBits = Header.ReadUInt32();
-    if (Header.HasError() || PackedSize < HuffmanHeaderSize || Min < 0 || Min >= HuffmanEncodeSize || Max < 0 || Max >= HuffmanEncodeSize)
+    if (Header.HasError() || PackedSize < HUFFMAN_HEADER_SIZE || Min < 0 || Min >= HUFFMAN_ENCODE_SIZE || Max < 0 || Max >= HUFFMAN_ENCODE_SIZE)
     {
         return false;
     }
 
     const uint8* const End = Packed + PackedSize;
 
-    FHuffmanBitReader TableReader(Packed + HuffmanHeaderSize, End);
+    FHuffmanBitReader TableReader(Packed + HUFFMAN_HEADER_SIZE, End);
     TArray<uint64>    Codes;
     if (!UnpackCodeTable(TableReader, Min, Max, Codes))
     {
@@ -537,12 +537,12 @@ bool EXRCodecs::DecompressPIZ(const FEXRChunkLines& Lines, const uint8* Packed, 
     FBinaryReader Reader(Packed, PackedSize);
     const uint16 MinNonZero = Reader.ReadUInt16();
     const uint16 MaxNonZero = Reader.ReadUInt16();
-    if (MaxNonZero >= BitmapSize)
+    if (MaxNonZero >= BITMAP_SIZE)
     {
         return false;
     }
 
-    uint8 Bitmap[BitmapSize] = {};
+    uint8 Bitmap[BITMAP_SIZE] = {};
     if (MinNonZero <= MaxNonZero)
     {
         Reader.ReadBytes(Bitmap + MinNonZero, uint64(MaxNonZero) - MinNonZero + 1);
@@ -550,10 +550,10 @@ bool EXRCodecs::DecompressPIZ(const FEXRChunkLines& Lines, const uint8* Packed, 
 
     // The values the bitmap marks, numbered densely from 0, which is always there; the wavelet works on their numbers
     TArray<uint16> Lookup;
-    Lookup.Reset(ShortRange, 0);
+    Lookup.Reset(SHORT_RANGE, 0);
 
     int32 NumUsed = 0;
-    for (int32 Value = 0; Value < ShortRange; ++Value)
+    for (int32 Value = 0; Value < SHORT_RANGE; ++Value)
     {
         if (Value == 0 || (Bitmap[Value >> 3] & (1 << (Value & 7))) != 0)
         {

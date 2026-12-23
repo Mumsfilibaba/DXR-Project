@@ -2,11 +2,11 @@
 #include "Core/Misc/CRC.h"
 #include "Core/Tasks/ParallelFor.h"
 
-static constexpr uint32 Polynomial = 0xEDB88320;
+static constexpr uint32 POLYNOMIAL = 0xEDB88320;
 
-// A source smaller than this is summed on the calling thread, and a larger one in blocks of ParallelBlockSize
-static constexpr uint64 MinParallelSize   = uint64(16) << 20;
-static constexpr uint64 ParallelBlockSize = uint64(4) << 20;
+// A source smaller than this is summed on the calling thread, and a larger one in blocks of PARALLEL_BLOCK_SIZE
+static constexpr uint64 MIN_PARALLEL_SIZE   = uint64(16) << 20;
+static constexpr uint64 PARALLEL_BLOCK_SIZE = uint64(4) << 20;
 
 // Polynomials modulo CRC-32's, bit-reflected as its sums are: A times B
 static constexpr uint32 MultiplyModulo(uint32 A, uint32 B)
@@ -25,7 +25,7 @@ static constexpr uint32 MultiplyModulo(uint32 A, uint32 B)
         }
 
         Mask >>= 1;
-        B = (B & 1) ? (B >> 1) ^ Polynomial : B >> 1;
+        B = (B & 1) ? (B >> 1) ^ POLYNOMIAL : B >> 1;
     }
 
     return Product;
@@ -57,7 +57,7 @@ struct FCRC32Table
             uint32 CRC = Index;
             for (uint32 Bit = 0; Bit < 8; Bit++)
             {
-                CRC = (CRC >> 1) ^ ((CRC & 1) * Polynomial);
+                CRC = (CRC >> 1) ^ ((CRC & 1) * POLYNOMIAL);
             }
             
             Table[0][Index] = CRC;
@@ -105,26 +105,26 @@ uint32 CRC32::Generate(const void* Source, uint64 SourceSize, uint32 Previous)
 
 uint32 CRC32::GenerateParallel(const void* Source, uint64 SourceSize)
 {
-    if (SourceSize < MinParallelSize || !FTaskGraph::IsInitialized())
+    if (SourceSize < MIN_PARALLEL_SIZE || !FTaskGraph::IsInitialized())
     {
         return Generate(Source, SourceSize);
     }
 
     const uint8*  Data      = reinterpret_cast<const uint8*>(Source);
-    const int32   NumBlocks = static_cast<int32>((SourceSize + ParallelBlockSize - 1) / ParallelBlockSize);
+    const int32   NumBlocks = static_cast<int32>((SourceSize + PARALLEL_BLOCK_SIZE - 1) / PARALLEL_BLOCK_SIZE);
     TArray<uint32> Blocks;
     Blocks.ResizeUninitialized(NumBlocks);
     Tasks::ParallelFor(NumBlocks, [&Blocks, Data, SourceSize](int32 Index)
     {
-        const uint64 Offset = uint64(Index) * ParallelBlockSize;
-        Blocks[Index] = Generate(Data + Offset, Math::Min(ParallelBlockSize, SourceSize - Offset));
+        const uint64 Offset = uint64(Index) * PARALLEL_BLOCK_SIZE;
+        Blocks[Index] = Generate(Data + Offset, Math::Min(PARALLEL_BLOCK_SIZE, SourceSize - Offset));
     });
 
     uint32 Result = Blocks[0];
     for (int32 Index = 1; Index < NumBlocks; ++Index)
     {
-        const uint64 Offset = uint64(Index) * ParallelBlockSize;
-        Result = Combine(Result, Blocks[Index], Math::Min(ParallelBlockSize, SourceSize - Offset));
+        const uint64 Offset = uint64(Index) * PARALLEL_BLOCK_SIZE;
+        Result = Combine(Result, Blocks[Index], Math::Min(PARALLEL_BLOCK_SIZE, SourceSize - Offset));
     }
 
     return Result;

@@ -12,16 +12,16 @@
 
 // After the glTF 2.0 specification and the Khronos registry's KHR_ and EXT_ extensions
 
-static constexpr uint32 BinaryMagic     = 0x46546C67;
-static constexpr uint32 JsonChunkType   = 0x4E4F534A;
-static constexpr uint32 BinaryChunkType = 0x004E4942;
-static constexpr int64  BinaryHeaderSize = 12;
+static constexpr uint32 BINARY_MAGIC       = 0x46546C67;
+static constexpr uint32 JSON_CHUNK_TYPE    = 0x4E4F534A;
+static constexpr uint32 BINARY_CHUNK_TYPE  = 0x004E4942;
+static constexpr int64  BINARY_HEADER_SIZE = 12;
 
 // The most values an accessor without a buffer view may have, which are zeros the file holds nothing for
-static constexpr int64  MaxZeroValues    = int64(1) << 28;
+static constexpr int64  MAX_ZERO_VALUES = int64(1) << 28;
 
 // The most a byte of a compressed stream may decode to: two bits say a plane of 256 bytes is zeros
-static constexpr int64  MaxMeshoptRatio  = 1024;
+static constexpr int64  MAX_MESHOPT_RATIO = 1024;
 
 // Whether a range is inside Total bytes, for offsets and lengths that may be anything
 static bool IsWithin(int64 Offset, int64 Length, int64 Total)
@@ -912,7 +912,7 @@ int32 FGLTFPrimitive::FindAttribute(const CHAR_T* Name) const
 
 bool GLTF::IsBinary(const uint8* Data, int64 Size)
 {
-    return Size >= BinaryHeaderSize && ByteOrder::ReadLittleEndian<uint32>(Data) == BinaryMagic;
+    return Size >= BINARY_HEADER_SIZE && ByteOrder::ReadLittleEndian<uint32>(Data) == BINARY_MAGIC;
 }
 
 bool GLTF::Read(const uint8* Data, int64 Size, FGLTFDocument& OutDocument, FString& OutError)
@@ -929,13 +929,13 @@ bool GLTF::Read(const uint8* Data, int64 Size, FGLTFDocument& OutDocument, FStri
     {
         const uint32 Version = ByteOrder::ReadLittleEndian<uint32>(Data + 4);
         const int64  Length  = ByteOrder::ReadLittleEndian<uint32>(Data + 8);
-        if (Version != 2 || Length > Size || Length < BinaryHeaderSize + 8)
+        if (Version != 2 || Length > Size || Length < BINARY_HEADER_SIZE + 8)
         {
             OutError = FString::Printf(TEXT("its binary header says version %u and %lld bytes, of the file's %lld"), Version, Length, Size);
             return false;
         }
 
-        int64 Offset = BinaryHeaderSize;
+        int64 Offset = BINARY_HEADER_SIZE;
         for (int32 Chunk = 0; Offset + 8 <= Length; ++Chunk)
         {
             const int64  ChunkSize = ByteOrder::ReadLittleEndian<uint32>(Data + Offset);
@@ -946,7 +946,7 @@ bool GLTF::Read(const uint8* Data, int64 Size, FGLTFDocument& OutDocument, FStri
                 return false;
             }
 
-            if (Chunk == 0 && Type != JsonChunkType)
+            if (Chunk == 0 && Type != JSON_CHUNK_TYPE)
             {
                 OutError = FString(TEXT("its first chunk isn't JSON"));
                 return false;
@@ -957,7 +957,7 @@ bool GLTF::Read(const uint8* Data, int64 Size, FGLTFDocument& OutDocument, FStri
                 Json     = Data + Offset + 8;
                 JsonSize = ChunkSize;
             }
-            else if (Chunk == 1 && Type == BinaryChunkType)
+            else if (Chunk == 1 && Type == BINARY_CHUNK_TYPE)
             {
                 Binary     = Data + Offset + 8;
                 BinarySize = ChunkSize;
@@ -1063,7 +1063,7 @@ bool GLTF::LoadBuffers(FGLTFDocument& Document, const FString& Directory, FStrin
         }
 
         // An index takes a byte at least and a triangle's three one between them, so a count the stream can't hold isn't given memory
-        const int64 MinimumSize = Compression.Mode == TEXT("TRIANGLES") ? Compression.Count / 3 : Compression.Mode == TEXT("INDICES") ? Compression.Count : View.ByteLength / MaxMeshoptRatio;
+        const int64 MinimumSize = Compression.Mode == TEXT("TRIANGLES") ? Compression.Count / 3 : Compression.Mode == TEXT("INDICES") ? Compression.Count : View.ByteLength / MAX_MESHOPT_RATIO;
         if (Compression.ByteLength < MinimumSize)
         {
             OutError = FString::Printf(TEXT("buffer view %d can't be decoded: its stream of %lld bytes can't hold %d elements of %d bytes"), Index, Compression.ByteLength, Compression.Count, Compression.ByteStride);
@@ -1200,7 +1200,7 @@ bool GLTF::ReadFloats(const FGLTFDocument& Document, int32 AccessorIndex, int32 
     }
 
     const int64 NumValues = static_cast<int64>(Accessor.Count) * NumComponents;
-    if (NumValues > (Accessor.BufferView >= 0 ? INT32_MAX : MaxZeroValues))
+    if (NumValues > (Accessor.BufferView >= 0 ? INT32_MAX : MAX_ZERO_VALUES))
     {
         OutError = FString::Printf(TEXT("accessor %d has %d elements of %d components, more than are read"), AccessorIndex, Accessor.Count, NumComponents);
         return false;

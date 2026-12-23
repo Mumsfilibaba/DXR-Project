@@ -9,11 +9,11 @@
 DISABLE_FAST_FLOAT_MATH
 
 // OPACITY_MAX_TEXEL_POSITION, OPACITY_MAX_CELLS, OPACITY_MAX_POLYGON_VERTICES and OPACITY_EMPTY_BOUNDS
-static constexpr float MaxTexelPosition   = 8388608.0f;
-static constexpr float MaxCells           = 257.0f * 257.0f;
-static constexpr int32 MaxPolygonVertices = 8;
-static constexpr float EmptyBoundsMin     = 1.0e30f;
-static constexpr float EmptyBoundsMax     = -1.0e30f;
+static constexpr float MAX_TEXEL_POSITION   = 8388608.0f;
+static constexpr float MAX_CELLS            = 257.0f * 257.0f;
+static constexpr int32 MAX_POLYGON_VERTICES = 8;
+static constexpr float EMPTY_BOUNDS_MIN     = 1.0e30f;
+static constexpr float EMPTY_BOUNDS_MAX     = -1.0e30f;
 
 struct FPoint
 {
@@ -23,8 +23,8 @@ struct FPoint
 
 struct FBounds
 {
-    float Min = EmptyBoundsMin;
-    float Max = EmptyBoundsMax;
+    float Min = EMPTY_BOUNDS_MIN;
+    float Max = EMPTY_BOUNDS_MAX;
 };
 
 // What one request's classification reads: the mask and the values the shaders take from their constants
@@ -146,9 +146,9 @@ static float EvaluateBilinear(const float (&Corners)[4], const FPoint& Position)
     return Lerp(Lerp(Corners[0], Corners[1], Position.X), Lerp(Corners[2], Corners[3], Position.X), Position.Y);
 }
 
-static void ClipPolygon(FPoint (&Vertices)[MaxPolygonVertices], int32& NumVertices, int32 Axis, float Bound, bool bKeepAbove)
+static void ClipPolygon(FPoint (&Vertices)[MAX_POLYGON_VERTICES], int32& NumVertices, int32 Axis, float Bound, bool bKeepAbove)
 {
-    FPoint Clipped[MaxPolygonVertices];
+    FPoint Clipped[MAX_POLYGON_VERTICES];
     int32  NumClipped = 0;
 
     for (int32 Index = 0; Index < NumVertices; ++Index)
@@ -161,12 +161,12 @@ static void ClipPolygon(FPoint (&Vertices)[MaxPolygonVertices], int32& NumVertic
         const float CurrentDistance   = bKeepAbove ? CurrentCoordinate - Bound : Bound - CurrentCoordinate;
         const float NextDistance      = bKeepAbove ? NextCoordinate - Bound : Bound - NextCoordinate;
 
-        if (CurrentDistance >= 0.0f && NumClipped < MaxPolygonVertices)
+        if (CurrentDistance >= 0.0f && NumClipped < MAX_POLYGON_VERTICES)
         {
             Clipped[NumClipped++] = Current;
         }
 
-        if ((CurrentDistance >= 0.0f) != (NextDistance >= 0.0f) && NumClipped < MaxPolygonVertices)
+        if ((CurrentDistance >= 0.0f) != (NextDistance >= 0.0f) && NumClipped < MAX_POLYGON_VERTICES)
         {
             const float Fraction = CurrentDistance / (CurrentDistance - NextDistance);
             Clipped[NumClipped++] = FPoint{ Lerp(Current.X, Next.X, Fraction), Lerp(Current.Y, Next.Y, Fraction) };
@@ -186,7 +186,7 @@ static bool AccumulateCellBounds(const FClassifyContext& Context, const FPoint (
     const float OriginX = static_cast<float>(CellX);
     const float OriginY = static_cast<float>(CellY);
 
-    FPoint Polygon[MaxPolygonVertices];
+    FPoint Polygon[MAX_POLYGON_VERTICES];
     for (int32 Index = 0; Index < 3; ++Index)
     {
         Polygon[Index] = FPoint{ Corners[Index].X - OriginX, Corners[Index].Y - OriginY };
@@ -338,7 +338,7 @@ static bool AreCornersOnTexelGrid(const FPoint (&Corners)[3])
 {
     for (const FPoint& Corner : Corners)
     {
-        if (!(Math::Abs(Corner.X) < MaxTexelPosition && Math::Abs(Corner.Y) < MaxTexelPosition))
+        if (!(Math::Abs(Corner.X) < MAX_TEXEL_POSITION && Math::Abs(Corner.Y) < MAX_TEXEL_POSITION))
         {
             return false;
         }
@@ -352,7 +352,7 @@ static bool CanWalkCells(const FPoint (&Corners)[3])
     const float ExtentX  = Math::Max(Math::Max(Corners[0].X, Corners[1].X), Corners[2].X) - Math::Min(Math::Min(Corners[0].X, Corners[1].X), Corners[2].X);
     const float ExtentY  = Math::Max(Math::Max(Corners[0].Y, Corners[1].Y), Corners[2].Y) - Math::Min(Math::Min(Corners[0].Y, Corners[1].Y), Corners[2].Y);
     const float NumCells = (ExtentX + 1.0f) * (ExtentY + 1.0f);
-    return AreCornersOnTexelGrid(Corners) && NumCells <= MaxCells;
+    return AreCornersOnTexelGrid(Corners) && NumCells <= MAX_CELLS;
 }
 
 static uint8 GetUnknownState(const FClassifyContext& Context, const FPoint (&Corners)[3])

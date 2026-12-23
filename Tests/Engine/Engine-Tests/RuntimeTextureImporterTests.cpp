@@ -13,13 +13,13 @@
 #include "TestCommon/TestFile.h"
 #include "TestCommon/TestMacros.h"
 
-static constexpr uint32 DDSHeaderSize = 128;
-static constexpr uint32 DDSFlagsMips  = 0x1 | 0x2 | 0x4 | 0x1000 | 0x20000;
-static constexpr uint32 DDSFourCC     = 0x4;
-static constexpr uint32 DDSRGB        = 0x40;
-static constexpr uint32 DDSAlpha      = 0x1;
-static constexpr uint32 DDSLuminance  = 0x20000;
-static constexpr uint32 DDSBumpDuDv   = 0x80000;
+static constexpr uint32 DDS_HEADER_SIZE = 128;
+static constexpr uint32 DDS_FLAGS_MIPS  = 0x1 | 0x2 | 0x4 | 0x1000 | 0x20000;
+static constexpr uint32 DDS_FOURCC      = 0x4;
+static constexpr uint32 DDSRGB          = 0x40;
+static constexpr uint32 DDS_ALPHA       = 0x1;
+static constexpr uint32 DDS_LUMINANCE   = 0x20000;
+static constexpr uint32 DDS_BUMP_DUDV   = 0x80000;
 
 static void WriteLittle32(TArray<uint8>& Bytes, int32 Offset, uint32 Value)
 {
@@ -33,11 +33,11 @@ static void WriteLittle32(TArray<uint8>& Bytes, int32 Offset, uint32 Value)
 static TArray<uint8> MakeDDSHeader(uint32 Width, uint32 Height, uint32 NumMips, uint32 PixelFlags, uint32 FourCC, uint32 BitCount, const uint32 (&Masks)[4])
 {
     TArray<uint8> Bytes;
-    Bytes.Resize(DDSHeaderSize);
-    Memory::Memzero(Bytes.Data(), DDSHeaderSize);
+    Bytes.Resize(DDS_HEADER_SIZE);
+    Memory::Memzero(Bytes.Data(), DDS_HEADER_SIZE);
     WriteLittle32(Bytes, 0, 0x20534444);
     WriteLittle32(Bytes, 4, 124);
-    WriteLittle32(Bytes, 8, DDSFlagsMips);
+    WriteLittle32(Bytes, 8, DDS_FLAGS_MIPS);
     WriteLittle32(Bytes, 12, Height);
     WriteLittle32(Bytes, 16, Width);
     WriteLittle32(Bytes, 28, NumMips);
@@ -127,7 +127,7 @@ bool RuntimeTextureImporters_Test()
     TEST_SECTION(TEXT("A DDS loads in the format it names, with every mip's pitches and bytes as the file holds them"));
     {
         static constexpr uint32 NoMasks[4] = { 0, 0, 0, 0 };
-        TArray<uint8> File = MakeDDSHeader(8, 8, 4, DDSFourCC, 0x31545844, 0, NoMasks);
+        TArray<uint8> File = MakeDDSHeader(8, 8, 4, DDS_FOURCC, 0x31545844, 0, NoMasks);
         AppendMip(File, 32, 1);
         AppendMip(File, 8, 2);
         AppendMip(File, 8, 3);
@@ -140,19 +140,19 @@ bool RuntimeTextureImporters_Test()
         {
             const FTexture2D& Texture2D = *Texture->GetTexture2D();
             TEST_EXPECT(Texture2D.GetWidth() == 8 && Texture2D.GetHeight() == 8);
-            TEST_EXPECT(MatchesMip(Texture2D, 0, File, DDSHeaderSize, 16, 32));
-            TEST_EXPECT(MatchesMip(Texture2D, 1, File, DDSHeaderSize + 32, 8, 8));
-            TEST_EXPECT(MatchesMip(Texture2D, 2, File, DDSHeaderSize + 40, 8, 8));
-            TEST_EXPECT(MatchesMip(Texture2D, 3, File, DDSHeaderSize + 48, 8, 8));
+            TEST_EXPECT(MatchesMip(Texture2D, 0, File, DDS_HEADER_SIZE, 16, 32));
+            TEST_EXPECT(MatchesMip(Texture2D, 1, File, DDS_HEADER_SIZE + 32, 8, 8));
+            TEST_EXPECT(MatchesMip(Texture2D, 2, File, DDS_HEADER_SIZE + 40, 8, 8));
+            TEST_EXPECT(MatchesMip(Texture2D, 3, File, DDS_HEADER_SIZE + 48, 8, 8));
             TEST_EXPECT(!Texture2D.GetTextureResourceData()->GetMipData(4));
         }
 
-        File = MakeDDSHeader(4, 4, 1, DDSFourCC, 0x30315844, 0, NoMasks);
+        File = MakeDDSHeader(4, 4, 1, DDS_FOURCC, 0x30315844, 0, NoMasks);
         AppendDX10Header(File, 99, 0);
         AppendMip(File, 16, 5);
         TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/BC7.dds"), File));
         Texture = DDSImporter.ImportFromFile(FStringView(Root + TEXT("/BC7.dds")));
-        TEST_EXPECT(Texture && Texture->GetFormat() == EFormat::BC7_UNorm_SRGB && MatchesMip(*Texture->GetTexture2D(), 0, File, DDSHeaderSize + 20, 16, 16));
+        TEST_EXPECT(Texture && Texture->GetFormat() == EFormat::BC7_UNorm_SRGB && MatchesMip(*Texture->GetTexture2D(), 0, File, DDS_HEADER_SIZE + 20, 16, 16));
     }
 
     TEST_SECTION(TEXT("A DDS with more mips than a texture resource holds isn't loaded, and one with as many is"));
@@ -161,7 +161,7 @@ bool RuntimeTextureImporters_Test()
         for (const uint32 NumMips : { uint32(MAX_TEXTURE_MIPS), uint32(MAX_TEXTURE_MIPS + 1) })
         {
             const uint32  Width = 1u << (NumMips - 1);
-            TArray<uint8> File  = MakeDDSHeader(Width, 4, NumMips, DDSFourCC, 0x31545844, 0, NoMasks);
+            TArray<uint8> File  = MakeDDSHeader(Width, 4, NumMips, DDS_FOURCC, 0x31545844, 0, NoMasks);
             for (uint32 Mip = 0; Mip < NumMips; ++Mip)
             {
                 AppendMip(File, static_cast<int32>(Math::Max(Width >> (Mip + 2), 1u) * 8), static_cast<uint8>(Mip));
@@ -178,32 +178,32 @@ bool RuntimeTextureImporters_Test()
     {
         static constexpr uint32 RGBAMasks[4]      = { 0xFF, 0xFF00, 0xFF0000, 0xFF000000 };
         static constexpr uint32 LuminanceMasks[4] = { 0xFF, 0, 0, 0 };
-        TArray<uint8> File = MakeDDSHeader(2, 2, 2, DDSRGB | DDSAlpha, 0, 32, RGBAMasks);
+        TArray<uint8> File = MakeDDSHeader(2, 2, 2, DDSRGB | DDS_ALPHA, 0, 32, RGBAMasks);
         AppendMip(File, 16, 6);
         AppendMip(File, 4, 7);
         TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/RGBA.dds"), File));
         TSharedPtr<FTexture> Texture = DDSImporter.ImportFromFile(FStringView(Root + TEXT("/RGBA.dds")));
         TEST_EXPECT(Texture && Texture->GetFormat() == EFormat::R8G8B8A8_Unorm);
-        TEST_EXPECT(Texture && MatchesMip(*Texture->GetTexture2D(), 0, File, DDSHeaderSize, 8, 16) && MatchesMip(*Texture->GetTexture2D(), 1, File, DDSHeaderSize + 16, 4, 4));
+        TEST_EXPECT(Texture && MatchesMip(*Texture->GetTexture2D(), 0, File, DDS_HEADER_SIZE, 8, 16) && MatchesMip(*Texture->GetTexture2D(), 1, File, DDS_HEADER_SIZE + 16, 4, 4));
 
-        File = MakeDDSHeader(3, 2, 1, DDSLuminance, 0, 8, LuminanceMasks);
+        File = MakeDDSHeader(3, 2, 1, DDS_LUMINANCE, 0, 8, LuminanceMasks);
         AppendMip(File, 6, 8);
         TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/L8.dds"), File));
         Texture = DDSImporter.ImportFromFile(FStringView(Root + TEXT("/L8.dds")));
-        TEST_EXPECT(Texture && Texture->GetFormat() == EFormat::R8_Unorm && MatchesMip(*Texture->GetTexture2D(), 0, File, DDSHeaderSize, 3, 6));
+        TEST_EXPECT(Texture && Texture->GetFormat() == EFormat::R8_Unorm && MatchesMip(*Texture->GetTexture2D(), 0, File, DDS_HEADER_SIZE, 3, 6));
 
         // Q8W8V8U8 as Direct3D wrote it, without the flag for alpha
-        File = MakeDDSHeader(2, 2, 1, DDSBumpDuDv, 0, 32, RGBAMasks);
+        File = MakeDDSHeader(2, 2, 1, DDS_BUMP_DUDV, 0, 32, RGBAMasks);
         AppendMip(File, 16, 9);
         TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Bump.dds"), File));
         Texture = DDSImporter.ImportFromFile(FStringView(Root + TEXT("/Bump.dds")));
-        TEST_EXPECT(Texture && Texture->GetFormat() == EFormat::R8G8B8A8_Snorm && MatchesMip(*Texture->GetTexture2D(), 0, File, DDSHeaderSize, 8, 16));
+        TEST_EXPECT(Texture && Texture->GetFormat() == EFormat::R8G8B8A8_Snorm && MatchesMip(*Texture->GetTexture2D(), 0, File, DDS_HEADER_SIZE, 8, 16));
     }
 
     TEST_SECTION(TEXT("A cube map DDS, or one in a format the engine has none of, isn't loaded"));
     {
         static constexpr uint32 NoMasks[4] = { 0, 0, 0, 0 };
-        TArray<uint8> File = MakeDDSHeader(4, 4, 1, DDSFourCC, 0x30315844, 0, NoMasks);
+        TArray<uint8> File = MakeDDSHeader(4, 4, 1, DDS_FOURCC, 0x30315844, 0, NoMasks);
         AppendDX10Header(File, 98, 0x4);
         for (int32 Face = 0; Face < 6; ++Face)
         {
@@ -213,7 +213,7 @@ bool RuntimeTextureImporters_Test()
         TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/Cube.dds"), File));
         TEST_EXPECT(!DDSImporter.ImportFromFile(FStringView(Root + TEXT("/Cube.dds"))));
 
-        File = MakeDDSHeader(4, 4, 1, DDSFourCC, 0x30315844, 0, NoMasks);
+        File = MakeDDSHeader(4, 4, 1, DDS_FOURCC, 0x30315844, 0, NoMasks);
         AppendDX10Header(File, 130, 0);
         AppendMip(File, 32, 9);
         TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/YUV.dds"), File));

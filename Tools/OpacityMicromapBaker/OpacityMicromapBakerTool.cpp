@@ -23,7 +23,7 @@
 #include <RendererCore/RayTracing/OpacityMicromapCPUBaker.h>
 
 // The folder FRayTracingStructureCache keeps its entries in, under the engine's and the project's Cache folders
-static constexpr const CHAR_T* CacheFolderName = TEXT("/RayTracing");
+static constexpr const CHAR_T* CACHE_FOLDER_NAME = TEXT("/RayTracing");
 
 struct FSettingOption
 {
@@ -31,7 +31,7 @@ struct FSettingOption
     const CHAR_T* Variable;
 };
 
-static constexpr FSettingOption SettingOptions[] =
+static constexpr FSettingOption SETTING_OPTIONS[] =
 {
     { TEXT("MaxSubdivisionLevel"),    TEXT("Renderer.RayTracing.OpacityMicromaps.MaxSubdivisionLevel") },
     { TEXT("TexelsPerMicroTriangle"), TEXT("Renderer.RayTracing.OpacityMicromaps.TexelsPerMicroTriangle") },
@@ -299,8 +299,8 @@ static uint64 CountContradictions(const FOpacityMicromapBakeResult& Baked, const
 
 static FDiskAccelerationStructureCacheBackend* GetCache(const FString& MeshPath, TMap<FString, TUniquePtr<FDiskAccelerationStructureCacheBackend>>& Caches)
 {
-    const FString EngineCacheDir  = File::NormalizePath(Paths::GetEngineCacheDir() + CacheFolderName);
-    const FString ProjectCacheDir = File::NormalizePath(Paths::GetProjectCacheDir() + CacheFolderName);
+    const FString EngineCacheDir  = File::NormalizePath(Paths::GetEngineCacheDir() + CACHE_FOLDER_NAME);
+    const FString ProjectCacheDir = File::NormalizePath(Paths::GetProjectCacheDir() + CACHE_FOLDER_NAME);
 
     const FString& Directory = MeshPath.StartsWith(FContentMounts::EngineRoot) ? EngineCacheDir : ProjectCacheDir;
     if (TUniquePtr<FDiskAccelerationStructureCacheBackend>* Existing = Caches.Find(Directory))
@@ -650,7 +650,7 @@ bool OpacityMicromapBakerTool::ParseOptions(FOpacityMicromapBakerOptions& OutOpt
         const FString Value     = bHasValue ? FString(Argument.Data() + NameEnd + 1, Argument.Length() - NameEnd - 1) : FString();
 
         const FSettingOption* Setting = nullptr;
-        for (const FSettingOption& Option : SettingOptions)
+        for (const FSettingOption& Option : SETTING_OPTIONS)
         {
             Setting = Name.Equals(Option.Name, EStringCaseType::NoCase) ? &Option : Setting;
         }

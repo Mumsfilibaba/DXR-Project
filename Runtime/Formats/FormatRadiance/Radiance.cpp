@@ -12,17 +12,17 @@
 #include <cstdlib>
 
 // A header line longer than this isn't a Radiance header, whatever follows
-static constexpr int32 MaxHeaderLine = 4096;
+static constexpr int32 MAX_HEADER_LINE = 4096;
 
 // New-style run-length scanlines are between these lengths; any other is stored a texel at a time
-static constexpr int32 MinEncodedLength = 8;
-static constexpr int32 MaxEncodedLength = 0x7FFF;
+static constexpr int32 MIN_ENCODED_LENGTH = 8;
+static constexpr int32 MAX_ENCODED_LENGTH = 0x7FFF;
 
 // Radiance's own primaries and its equal-energy white (color.h's CIE_x_r and the rest), which an XYZE picture is converted through
-static constexpr FChromaticities RadiancePrimaries = { { 0.640f, 0.330f }, { 0.290f, 0.600f }, { 0.150f, 0.060f }, { 1.0f / 3.0f, 1.0f / 3.0f } };
+static constexpr FChromaticities RADIANCE_PRIMARIES = { { 0.640f, 0.330f }, { 0.290f, 0.600f }, { 0.150f, 0.060f }, { 1.0f / 3.0f, 1.0f / 3.0f } };
 
 // A header's PRIMARIES within this of a set's are taken as that set, since writers round them to three or four places
-static constexpr float PrimariesTolerance = 1.0e-3f;
+static constexpr float PRIMARIES_TOLERANCE = 1.0e-3f;
 
 class FRadianceCursor
 {
@@ -38,7 +38,7 @@ public:
         const uint64 Start = Offset;
         while (Offset < Size && Data[Offset] != '\n')
         {
-            if (Offset - Start >= static_cast<uint64>(MaxHeaderLine))
+            if (Offset - Start >= static_cast<uint64>(MAX_HEADER_LINE))
             {
                 return false;
             }
@@ -118,7 +118,7 @@ static bool IsSamePrimaries(const TArray<float>& Primaries, const FChromaticitie
     const FChromaticity* Points[] = { &Set.Red, &Set.Green, &Set.Blue, &Set.White };
     for (int32 Index = 0; Index < 4; ++Index)
     {
-        if (Math::Abs(Primaries[Index * 2] - Points[Index]->X) > PrimariesTolerance || Math::Abs(Primaries[Index * 2 + 1] - Points[Index]->Y) > PrimariesTolerance)
+        if (Math::Abs(Primaries[Index * 2] - Points[Index]->X) > PRIMARIES_TOLERANCE || Math::Abs(Primaries[Index * 2 + 1] - Points[Index]->Y) > PRIMARIES_TOLERANCE)
         {
             return false;
         }
@@ -211,7 +211,7 @@ static bool ReadFlatScanline(FRadianceCursor& Cursor, const uint8* FirstTexel, i
 // marker, when its length allows; otherwise, or when the marker isn't there, flat
 static bool ReadScanline(FRadianceCursor& Cursor, int32 Length, uint8* OutTexels, FString& OutError)
 {
-    if (Length < MinEncodedLength || Length > MaxEncodedLength)
+    if (Length < MIN_ENCODED_LENGTH || Length > MAX_ENCODED_LENGTH)
     {
         return ReadFlatScanline(Cursor, nullptr, Length, OutTexels, OutError);
     }
@@ -430,10 +430,10 @@ void Radiance::GetRowColors(const FRadianceImage& Image, int32 Row, float* OutCo
     bool     bConvert = false;
     if (Image.bXYZ)
     {
-        ToRGB    = Chromaticities::GetRGBToXYZ(RadiancePrimaries).GetInverse();
+        ToRGB    = Chromaticities::GetRGBToXYZ(RADIANCE_PRIMARIES).GetInverse();
         bConvert = true;
     }
-    else if (Image.Primaries.Size() == 8 && !IsSamePrimaries(Image.Primaries, RadiancePrimaries) && !IsSamePrimaries(Image.Primaries, FChromaticities()))
+    else if (Image.Primaries.Size() == 8 && !IsSamePrimaries(Image.Primaries, RADIANCE_PRIMARIES) && !IsSamePrimaries(Image.Primaries, FChromaticities()))
     {
         FChromaticities Primaries;
         Primaries.Red   = { Image.Primaries[0], Image.Primaries[1] };

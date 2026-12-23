@@ -4,12 +4,12 @@
 #include "AssetCore/ModelImporters/ImportTextureFiles.h"
 
 // The tile numbers a <UDIM> path stands for, those from 1001 to the last of ten rows imported and any past it said to be left out
-static constexpr int32 FirstUDIMTile    = 1001;
-static constexpr int32 LastImportedTile = 1100;
-static constexpr int32 LastUDIMTile     = 1999;
-static constexpr int32 UDIMDigits       = 4;
+static constexpr int32 FIRST_UDIM_TILE    = 1001;
+static constexpr int32 LAST_IMPORTED_TILE = 1100;
+static constexpr int32 LAST_UDIM_TILE     = 1999;
+static constexpr int32 UDIM_DIGITS        = 4;
 
-static constexpr const CHAR_T* UDIMPattern = TEXT("<UDIM>");
+static constexpr const CHAR_T* UDIM_PATTERN = TEXT("<UDIM>");
 
 FImportTextureFiles::FImportTextureFiles(FImportScene& InScene, IImportFilePackages* InPackages, bool bInLookForFiles)
     : Scene(InScene)
@@ -100,7 +100,7 @@ TArray<int32> FImportTextureFiles::FindTiles(const FString& Before, const FStrin
     const bool bPackaged = Packages && Packages->IsPackaged(Before + TEXT("1001") + After);
     if (bPackaged || After.FindChar('/') >= 0)
     {
-        for (int32 Tile = FirstUDIMTile; Tile <= LastUDIMTile; ++Tile)
+        for (int32 Tile = FIRST_UDIM_TILE; Tile <= LAST_UDIM_TILE; ++Tile)
         {
             const FString Resolved = ResolveFile(Before + FString::Printf(TEXT("%d"), Tile) + After);
             if (bPackaged ? Packages->HasFile(Resolved) : FPlatformFile::IsFile(*Resolved))
@@ -114,19 +114,19 @@ TArray<int32> FImportTextureFiles::FindTiles(const FString& Before, const FStrin
 
     for (const FString& Candidate : ListDirectory(File::GetDirectoryOf(Before + After)))
     {
-        if (Candidate.Length() != Before.Length() + UDIMDigits + After.Length() || !Candidate.StartsWith(Before, EStringCaseType::NoCase) || !Candidate.EndsWith(After, EStringCaseType::NoCase))
+        if (Candidate.Length() != Before.Length() + UDIM_DIGITS + After.Length() || !Candidate.StartsWith(Before, EStringCaseType::NoCase) || !Candidate.EndsWith(After, EStringCaseType::NoCase))
         {
             continue;
         }
 
         int32 Tile = 0;
-        for (int32 Digit = 0; Digit < UDIMDigits; ++Digit)
+        for (int32 Digit = 0; Digit < UDIM_DIGITS; ++Digit)
         {
             const CHAR_T Char = Candidate[Before.Length() + Digit];
             Tile = Tile >= 0 && Char >= '0' && Char <= '9' ? Tile * 10 + (Char - '0') : -1;
         }
 
-        if (Tile >= FirstUDIMTile && Tile <= LastUDIMTile)
+        if (Tile >= FIRST_UDIM_TILE && Tile <= LAST_UDIM_TILE)
         {
             Tiles.AddUnique(Tile);
         }
@@ -138,14 +138,14 @@ TArray<int32> FImportTextureFiles::FindTiles(const FString& Before, const FStrin
 
 int32 FImportTextureFiles::AddMaterialTexture(FImportMaterial& Material, EMaterialTexture::Type Slot, const FString& Path, bool bLinear)
 {
-    if (!bLookForFiles || Path.Find(UDIMPattern) < 0)
+    if (!bLookForFiles || Path.Find(UDIM_PATTERN) < 0)
     {
         return AddTexture(Path, bLinear);
     }
 
     const FString Normalized = File::NormalizePath(Path);
-    const int32   Number     = Normalized.Find(UDIMPattern);
-    const int32   Rest       = Number + CString::Strlen(UDIMPattern);
+    const int32   Number     = Normalized.Find(UDIM_PATTERN);
+    const int32   Rest       = Number + CString::Strlen(UDIM_PATTERN);
     const FString Before     = Normalized.SubString(0, Number);
     const FString After      = Normalized.SubString(Rest, Normalized.Length() - Rest);
 
@@ -154,9 +154,9 @@ int32 FImportTextureFiles::AddMaterialTexture(FImportMaterial& Material, EMateri
     for (int32 Tile : FindTiles(Before, After))
     {
         // Tiles past the tenth row are left out, said once for the first there
-        if (Tile > LastImportedTile)
+        if (Tile > LAST_IMPORTED_TILE)
         {
-            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' has UDIM tiles past %d in '%s', such as %d, which are left out"), *Material.Name, LastImportedTile, *Path, Tile));
+            Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' has UDIM tiles past %d in '%s', such as %d, which are left out"), *Material.Name, LAST_IMPORTED_TILE, *Path, Tile));
             break;
         }
 
@@ -170,7 +170,7 @@ int32 FImportTextureFiles::AddMaterialTexture(FImportMaterial& Material, EMateri
 
     if (First < 0)
     {
-        Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' names UDIM tiles in '%s', but no tile from %d to %d is there, so it's left out"), *Material.Name, *Path, FirstUDIMTile, LastImportedTile));
+        Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' names UDIM tiles in '%s', but no tile from %d to %d is there, so it's left out"), *Material.Name, *Path, FIRST_UDIM_TILE, LAST_IMPORTED_TILE));
         return -1;
     }
 

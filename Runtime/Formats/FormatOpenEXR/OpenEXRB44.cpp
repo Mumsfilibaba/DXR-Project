@@ -12,11 +12,11 @@
 // block of one value. Values are kept in an order that sorts like their numbers, and channels marked linear were stored through a log
 // curve. Every other channel is stored as it is
 
-static constexpr int32 B44BlockSize = 14;
-static constexpr int32 B44FlatSize  = 3;
+static constexpr int32 B44_BLOCK_SIZE = 14;
+static constexpr int32 B44_FLAT_SIZE  = 3;
 
 // A third byte of 13 << 2 or more, a shift no 14-byte block uses, marks a flat block
-static constexpr uint8 B44FlatMarker = 13 << 2;
+static constexpr uint8 B44_FLAT_MARKER = 13 << 2;
 
 // Back from the order that sorts like the numbers: negative values have every bit flipped, the others only the sign
 static uint16 FromSortable(uint16 Value)
@@ -49,7 +49,7 @@ static void UnpackBlock(const uint8* Bytes, uint16 OutValues[16])
     for (int32 Index = 0; Index < 15; ++Index)
     {
         const int32  FirstBit   = 22 + Index * 6;
-        const uint32 Pair       = (uint32(Bytes[FirstBit / 8]) << 8) | (FirstBit / 8 + 1 < B44BlockSize ? Bytes[FirstBit / 8 + 1] : 0);
+        const uint32 Pair       = (uint32(Bytes[FirstBit / 8]) << 8) | (FirstBit / 8 + 1 < B44_BLOCK_SIZE ? Bytes[FirstBit / 8 + 1] : 0);
         const uint32 Difference = (Pair >> (16 - FirstBit % 8 - 6)) & 0x3Fu;
 
         const int32 Target = Order[Index];
@@ -118,15 +118,15 @@ bool EXRCodecs::DecompressB44(const FEXRChunkLines& Lines, const uint8* Packed, 
             for (int32 X = 0; X < Width; X += 4)
             {
                 uint16 Values[16];
-                if (End - In >= B44FlatSize && In[2] >= B44FlatMarker)
+                if (End - In >= B44_FLAT_SIZE && In[2] >= B44_FLAT_MARKER)
                 {
                     UnpackFlat(In, Values);
-                    In += B44FlatSize;
+                    In += B44_FLAT_SIZE;
                 }
-                else if (End - In >= B44BlockSize)
+                else if (End - In >= B44_BLOCK_SIZE)
                 {
                     UnpackBlock(In, Values);
-                    In += B44BlockSize;
+                    In += B44_BLOCK_SIZE;
                 }
                 else
                 {

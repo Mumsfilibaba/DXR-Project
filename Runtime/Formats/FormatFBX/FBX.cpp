@@ -18,18 +18,18 @@
 // footer that repeats the version. ASCII FBX writes the same tree as text: "Name: values {" blocks, quoted strings, ";" comments, and from
 // version 7 arrays as "*N { a: ... }"
 
-static constexpr uint8  BinaryMagic[22]      = { 'K', 'a', 'y', 'd', 'a', 'r', 'a', ' ', 'F', 'B', 'X', ' ', 'B', 'i', 'n', 'a', 'r', 'y', ' ', ' ', 0x00, 0x1A };
-static constexpr uint8  FooterMagic[16]      = { 0xF8, 0x5A, 0x8C, 0x6A, 0xDE, 0xF5, 0xD9, 0x7E, 0xEC, 0xE9, 0x0C, 0xE3, 0x75, 0x8F, 0x29, 0x0B };
-static constexpr uint32 WideRecordVersion    = 7500;
-static constexpr uint64 FooterZeros          = 120;
-static constexpr int32  MaxDepth             = 128;
-static constexpr uint64 MaxDeflateRatio      = 1032;
-static constexpr uint64 MaxPropertyBytes     = static_cast<uint64>(std::numeric_limits<int32>::max());
-static constexpr int32  FileBuffer           = 0;
-static constexpr int32  TextBuffer           = 1;
+static constexpr uint8  BINARY_MAGIC[22]    = { 'K', 'a', 'y', 'd', 'a', 'r', 'a', ' ', 'F', 'B', 'X', ' ', 'B', 'i', 'n', 'a', 'r', 'y', ' ', ' ', 0x00, 0x1A };
+static constexpr uint8  FOOTER_MAGIC[16]    = { 0xF8, 0x5A, 0x8C, 0x6A, 0xDE, 0xF5, 0xD9, 0x7E, 0xEC, 0xE9, 0x0C, 0xE3, 0x75, 0x8F, 0x29, 0x0B };
+static constexpr uint32 WIDE_RECORD_VERSION = 7500;
+static constexpr uint64 FOOTER_ZEROS        = 120;
+static constexpr int32  MAX_DEPTH           = 128;
+static constexpr uint64 MAX_DEFLATE_RATIO   = 1032;
+static constexpr uint64 MAX_PROPERTY_BYTES  = static_cast<uint64>(std::numeric_limits<int32>::max());
+static constexpr int32  FILE_BUFFER         = 0;
+static constexpr int32  TEXT_BUFFER         = 1;
 
 // ASCII FBX's escapes in quoted text, as the FBX SDK writes them
-static constexpr const char* TextEscapes[3][2] = { { "&quot;", "\"" }, { "&lf;", "\n" }, { "&cr;", "\r" } };
+static constexpr const char* TEXT_ESCAPES[3][2] = { { "&quot;", "\"" }, { "&lf;", "\n" }, { "&cr;", "\r" } };
 
 // Bytes as text, kept whole: FBX joins a name and its class with a zero byte, which a copy that stops at the first zero would lose
 static FString BytesToString(const uint8* Bytes, uint64 Count)
@@ -145,16 +145,16 @@ public:
     FFBXBinaryParser(FFBXDocument& InDocument, FString& InError)
         : Document(InDocument)
         , Error(InError)
-        , Reader(InDocument.Buffers[FileBuffer].Data(), static_cast<uint64>(InDocument.Buffers[FileBuffer].Size()))
+        , Reader(InDocument.Buffers[FILE_BUFFER].Data(), static_cast<uint64>(InDocument.Buffers[FILE_BUFFER].Size()))
     {
     }
 
     bool Parse()
     {
-        Reader.Skip(sizeof(BinaryMagic));
+        Reader.Skip(sizeof(BINARY_MAGIC));
         bBigEndian       = Reader.ReadUInt8() != 0;
         Document.Version = ReadUInt32();
-        bWide            = Document.Version >= WideRecordVersion;
+        bWide            = Document.Version >= WIDE_RECORD_VERSION;
         SentinelSize     = bWide ? 25 : 13;
 
         // The top-level nodes end at a null record
@@ -231,9 +231,9 @@ private:
             return Fail(Parent, Start, FString::Printf(TEXT("has a node record that claims to end at offset %llu, outside its bytes"), EndOffset));
         }
 
-        if (Depth >= MaxDepth)
+        if (Depth >= MAX_DEPTH)
         {
-            return Fail(Parent, Start, FString::Printf(TEXT("nests nodes deeper than %d"), MaxDepth));
+            return Fail(Parent, Start, FString::Printf(TEXT("nests nodes deeper than %d"), MAX_DEPTH));
         }
 
         // Each property takes at least two bytes
@@ -317,8 +317,8 @@ private:
             {
                 Property.Size   = ReadUInt32();
                 Property.Offset = Reader.Tell();
-                Property.Buffer = FileBuffer;
-                if (Property.Type == EFBXPropertyType::String && Property.Size > MaxPropertyBytes)
+                Property.Buffer = FILE_BUFFER;
+                if (Property.Type == EFBXPropertyType::String && Property.Size > MAX_PROPERTY_BYTES)
                 {
                     return Fail(Node, Start, FString::Printf(TEXT("has property %d, a string of %llu bytes, more than the reader can hold"), Index, Property.Size));
                 }
@@ -363,7 +363,7 @@ private:
         const uint32 Encoding   = ReadUInt32();
         const uint64 StoredSize = ReadUInt32();
         const uint64 Size       = Count * GetElementSize(Property.Type);
-        if (Size > MaxPropertyBytes)
+        if (Size > MAX_PROPERTY_BYTES)
         {
             return Fail(Node, Start, FString::Printf(TEXT("has array property %d of %llu elements, more than the reader can hold"), Index, Count));
         }
@@ -383,7 +383,7 @@ private:
                 return Fail(Node, Start, FString::Printf(TEXT("has array property %d of %llu elements stored in %llu bytes, which should be %llu"), Index, Count, StoredSize, Size));
             }
 
-            Property.Buffer = FileBuffer;
+            Property.Buffer = FILE_BUFFER;
             Property.Offset = Stored - Reader.GetData();
             if (bBigEndian)
             {
@@ -398,7 +398,7 @@ private:
             return Fail(Node, Start, FString::Printf(TEXT("has array property %d of the unknown encoding %u"), Index, Encoding));
         }
 
-        if (Size > StoredSize * MaxDeflateRatio + 64)
+        if (Size > StoredSize * MAX_DEFLATE_RATIO + 64)
         {
             return Fail(Node, Start, FString::Printf(TEXT("has array property %d of %llu elements, more than its %llu deflated bytes can hold"), Index, Count, StoredSize));
         }
@@ -416,7 +416,7 @@ private:
             return true;
         }
 
-        Property.Buffer     = FileBuffer;
+        Property.Buffer     = FILE_BUFFER;
         Property.Offset     = Stored - Reader.GetData();
         Property.bDeflated  = true;
         Property.StoredSize = StoredSize;
@@ -446,13 +446,13 @@ private:
     {
         const uint64 Size = Reader.GetSize();
         const uint8* Data = Reader.GetData();
-        if (Size < Reader.Tell() + sizeof(FooterMagic) + FooterZeros + sizeof(uint32) || Memory::Memcmp(Data + Size - sizeof(FooterMagic), FooterMagic, sizeof(FooterMagic)) != 0)
+        if (Size < Reader.Tell() + sizeof(FOOTER_MAGIC) + FOOTER_ZEROS + sizeof(uint32) || Memory::Memcmp(Data + Size - sizeof(FOOTER_MAGIC), FOOTER_MAGIC, sizeof(FOOTER_MAGIC)) != 0)
         {
             return;
         }
 
-        const uint64 VersionOffset = Size - sizeof(FooterMagic) - FooterZeros - sizeof(uint32);
-        for (uint64 Index = VersionOffset + sizeof(uint32); Index < Size - sizeof(FooterMagic); ++Index)
+        const uint64 VersionOffset = Size - sizeof(FOOTER_MAGIC) - FOOTER_ZEROS - sizeof(uint32);
+        for (uint64 Index = VersionOffset + sizeof(uint32); Index < Size - sizeof(FOOTER_MAGIC); ++Index)
         {
             if (Data[Index] != 0)
             {
@@ -504,8 +504,8 @@ public:
     FFBXTextParser(FFBXDocument& InDocument, FString& InError)
         : Document(InDocument)
         , Error(InError)
-        , Text(reinterpret_cast<const char*>(InDocument.Buffers[FileBuffer].Data()))
-        , Size(static_cast<uint64>(InDocument.Buffers[FileBuffer].Size()))
+        , Text(reinterpret_cast<const char*>(InDocument.Buffers[FILE_BUFFER].Data()))
+        , Size(static_cast<uint64>(InDocument.Buffers[FILE_BUFFER].Size()))
     {
         Document.Buffers.Emplace();
         if (Size >= 3 && static_cast<uint8>(Text[0]) == 0xEF && static_cast<uint8>(Text[1]) == 0xBB && static_cast<uint8>(Text[2]) == 0xBF)
@@ -823,19 +823,19 @@ private:
     // Quoted text as the FBX SDK unescapes it: &quot; for a quote, &lf; and &cr; for line ends
     void AddString(FFBXProperty& Property, const FFBXToken& Token)
     {
-        TArray64<uint8>& Strings = Document.Buffers[TextBuffer];
+        TArray64<uint8>& Strings = Document.Buffers[TEXT_BUFFER];
         Property.Type   = EFBXPropertyType::String;
-        Property.Buffer = TextBuffer;
+        Property.Buffer = TEXT_BUFFER;
         Property.Offset = Strings.Size();
         for (uint64 Index = Token.Start; Index < Token.Start + Token.Length; ++Index)
         {
             bool bEscaped = false;
             for (int32 Escape = 0; Escape < 3 && !bEscaped && Text[Index] == '&'; ++Escape)
             {
-                const uint64 Length = std::strlen(TextEscapes[Escape][0]);
-                if (Index + Length <= Token.Start + Token.Length && Memory::Memcmp(Text + Index, TextEscapes[Escape][0], Length) == 0)
+                const uint64 Length = std::strlen(TEXT_ESCAPES[Escape][0]);
+                if (Index + Length <= Token.Start + Token.Length && Memory::Memcmp(Text + Index, TEXT_ESCAPES[Escape][0], Length) == 0)
                 {
-                    Strings.Add(static_cast<uint8>(TextEscapes[Escape][1][0]));
+                    Strings.Add(static_cast<uint8>(TEXT_ESCAPES[Escape][1][0]));
                     Index += Length - 1;
                     bEscaped = true;
                 }
@@ -894,7 +894,7 @@ private:
         int64  Declared = 0;
         double Unused   = 0.0;
         if (CountToken.Type != EFBXToken::Number || !ParseNumber(CountToken, bInteger, Declared, Unused) || !bInteger || Declared < 0 ||
-            static_cast<uint64>(Declared) > Math::Min((Size - Position) / 2 + 1, MaxPropertyBytes / 8))
+            static_cast<uint64>(Declared) > Math::Min((Size - Position) / 2 + 1, MAX_PROPERTY_BYTES / 8))
         {
             return Fail(Node, CountToken.Line, FString(TEXT("has an array whose length isn't a count its text can hold")));
         }
@@ -1028,9 +1028,9 @@ private:
 
     bool ParseNodes(int32 Parent, int32 Depth, bool bInBlock)
     {
-        if (Depth >= MaxDepth)
+        if (Depth >= MAX_DEPTH)
         {
-            return Fail(Parent, Line, FString::Printf(TEXT("nests nodes deeper than %d"), MaxDepth));
+            return Fail(Parent, Line, FString::Printf(TEXT("nests nodes deeper than %d"), MAX_DEPTH));
         }
 
         while (true)
@@ -1078,7 +1078,8 @@ private:
 
 bool FFBXDocument::IsBinary(const uint8* Data, uint64 Size)
 {
-    return Size >= sizeof(BinaryMagic) + sizeof(uint8) + sizeof(uint32) && Memory::Memcmp(Data, BinaryMagic, sizeof(BinaryMagic)) == 0 && Data[sizeof(BinaryMagic)] <= 1;
+    return Size >= sizeof(BINARY_MAGIC) + sizeof(uint8) + sizeof(uint32) && Memory::Memcmp(Data, BINARY_MAGIC, sizeof(BINARY_MAGIC)) == 0 &&
+           Data[sizeof(BINARY_MAGIC)] <= 1;
 }
 
 bool FFBXDocument::IsASCII(const uint8* Data, uint64 Size)
@@ -1160,7 +1161,7 @@ const uint8* FFBXDocument::GetBytes(const FFBXProperty& Property) const
     {
         Inflated = MakeUniquePtr<TArray64<uint8>>();
         Inflated->Reset(static_cast<int64>(Property.Size), 0);
-        if (Property.Size > 0 && !Inflate::DecompressZlib(Buffers[FileBuffer].Data() + Property.Offset, Property.StoredSize, Inflated->Data(), Property.Size))
+        if (Property.Size > 0 && !Inflate::DecompressZlib(Buffers[FILE_BUFFER].Data() + Property.Offset, Property.StoredSize, Inflated->Data(), Property.Size))
         {
             Inflated->Reset(static_cast<int64>(Property.Size), 0);
         }
@@ -1171,7 +1172,7 @@ const uint8* FFBXDocument::GetBytes(const FFBXProperty& Property) const
 
 FString FFBXDocument::GetString(const FFBXProperty& Property) const
 {
-    return IsStringType(Property.Type) && Property.Size <= MaxPropertyBytes ? BytesToString(GetBytes(Property), Property.Size) : FString();
+    return IsStringType(Property.Type) && Property.Size <= MAX_PROPERTY_BYTES ? BytesToString(GetBytes(Property), Property.Size) : FString();
 }
 
 int64 FFBXDocument::GetInteger(const FFBXProperty& Property) const
@@ -1227,7 +1228,7 @@ bool FFBXDocument::ConvertArray(const FFBXProperty& Property, TArray<ElementType
     if (Property.bDeflated)
     {
         Inflated.Resize(static_cast<int64>(Property.Size));
-        if (Property.Size > 0 && !Inflate::DecompressZlib(Buffers[FileBuffer].Data() + Property.Offset, Property.StoredSize, Inflated.Data(), Property.Size))
+        if (Property.Size > 0 && !Inflate::DecompressZlib(Buffers[FILE_BUFFER].Data() + Property.Offset, Property.StoredSize, Inflated.Data(), Property.Size))
         {
             return false;
         }

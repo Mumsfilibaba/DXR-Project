@@ -7,7 +7,7 @@
 // Generated from the BPTC chapter (bptc.txt) of the Khronos Data Format Specification, Copyright The Khronos Group Inc., licensed under
 // CC-BY 4.0 (https://github.com/KhronosGroup/DataFormat): partition and anchor tables, and BC6H block layouts
 
-static constexpr uint8 BPTCPartitions2[64][16] =
+static constexpr uint8 BPTC_PARTITIONS2[64][16] =
 {
     { 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1 },
     { 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 },
@@ -75,7 +75,7 @@ static constexpr uint8 BPTCPartitions2[64][16] =
     { 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1 },
 };
 
-static constexpr uint8 BPTCPartitions3[64][16] =
+static constexpr uint8 BPTC_PARTITIONS3[64][16] =
 {
     { 0, 0, 1, 1, 0, 0, 1, 1, 0, 2, 2, 1, 2, 2, 2, 2 },
     { 0, 0, 0, 1, 0, 0, 1, 1, 2, 2, 1, 1, 2, 2, 2, 1 },
@@ -143,7 +143,7 @@ static constexpr uint8 BPTCPartitions3[64][16] =
     { 0, 1, 1, 1, 2, 0, 1, 1, 2, 2, 0, 1, 2, 2, 2, 0 },
 };
 
-static constexpr uint8 BPTCAnchors2[64] =
+static constexpr uint8 BPTC_ANCHORS2[64] =
 {
     15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
     15,  2,  8,  2,  2,  8,  8, 15,  2,  8,  2,  2,  8,  8,  2,  2,
@@ -151,7 +151,7 @@ static constexpr uint8 BPTCAnchors2[64] =
      6,  2,  6,  8, 15, 15,  2,  2, 15, 15, 15, 15, 15,  2,  2, 15,
 };
 
-static constexpr uint8 BPTCAnchors32[64] =
+static constexpr uint8 BPTC_ANCHORS32[64] =
 {
      3,  3, 15, 15,  8,  3, 15, 15,  8,  8,  6,  6,  6,  5,  3,  3,
      3,  3,  8, 15,  3,  3,  6, 10,  5,  8,  8,  6,  8,  5, 15, 15,
@@ -159,7 +159,7 @@ static constexpr uint8 BPTCAnchors32[64] =
      3, 15,  5,  5,  5,  8,  5, 10,  5, 10,  8, 13, 15, 12,  3,  3,
 };
 
-static constexpr uint8 BPTCAnchors33[64] =
+static constexpr uint8 BPTC_ANCHORS33[64] =
 {
     15,  8,  8,  3, 15, 15,  3,  8, 15, 15, 15, 15, 15, 15, 15,  8,
     15,  8, 15,  3, 15,  8, 15,  8,  3, 15,  6, 10, 15, 15, 10,  8,
@@ -182,7 +182,7 @@ struct FBC6HLayout
     FBC6HField Fields[32];
 };
 
-static constexpr FBC6HLayout BC6HLayouts[] =
+static constexpr FBC6HLayout BC6H_LAYOUTS[] =
 {
     { 0, 21, { { 0, 1, 0 }, { 9, 4, 4 }, { 10, 4, 4 }, { 13, 4, 4 }, { 2, 9, 0 }, { 3, 9, 0 }, { 4, 9, 0 }, { 5, 4, 0 }, { 12, 4, 4 }, { 9, 3, 0 }, { 6, 4, 0 }, { 13, 0, 0 }, { 12, 3, 0 }, { 7, 4, 0 }, { 13, 1, 1 }, { 10, 3, 0 }, { 8, 4, 0 }, { 13, 2, 2 }, { 11, 4, 0 }, { 13, 3, 3 }, { 1, 4, 0 } } },
     { 1, 25, { { 0, 1, 0 }, { 9, 5, 5 }, { 12, 4, 4 }, { 12, 5, 5 }, { 2, 6, 0 }, { 13, 0, 0 }, { 13, 1, 1 }, { 10, 4, 4 }, { 3, 6, 0 }, { 10, 5, 5 }, { 13, 2, 2 }, { 9, 4, 4 }, { 4, 6, 0 }, { 13, 3, 3 }, { 13, 5, 5 }, { 13, 4, 4 }, { 5, 5, 0 }, { 9, 3, 0 }, { 6, 5, 0 }, { 12, 3, 0 }, { 7, 5, 0 }, { 10, 3, 0 }, { 8, 5, 0 }, { 11, 5, 0 }, { 1, 4, 0 } } },
@@ -215,7 +215,7 @@ struct FBC7Mode
     uint8 SecondaryIndexBits;
 };
 
-static constexpr FBC7Mode BC7Modes[8] =
+static constexpr FBC7Mode BC7_MODES[8] =
 {
     { 3, 4, 0, 0, 4, 0, 1, 0, 3, 0 },
     { 2, 6, 0, 0, 6, 0, 0, 1, 3, 0 },
@@ -238,7 +238,7 @@ struct FBC6HMode
     uint8 DeltaBits[3];
 };
 
-static constexpr FBC6HMode BC6HModes[] =
+static constexpr FBC6HMode BC6H_MODES[] =
 {
     {  0, true,  5, 10, {  5,  5,  5 } },
     {  1, true,  5,  7, {  6,  6,  6 } },
@@ -256,11 +256,11 @@ static constexpr FBC6HMode BC6HModes[] =
     { 15, true,  0, 16, {  4,  4,  4 } },
 };
 
-static constexpr uint8 BPTCWeights2[4]  = { 0, 21, 43, 64 };
-static constexpr uint8 BPTCWeights3[8]  = { 0, 9, 18, 27, 37, 46, 55, 64 };
-static constexpr uint8 BPTCWeights4[16] = { 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 };
+static constexpr uint8 BPTC_WEIGHTS2[4]  = { 0, 21, 43, 64 };
+static constexpr uint8 BPTC_WEIGHTS3[8]  = { 0, 9, 18, 27, 37, 46, 55, 64 };
+static constexpr uint8 BPTC_WEIGHTS4[16] = { 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 };
 
-static constexpr int32 BlockTexels = BlockDecoding::BlockSize * BlockDecoding::BlockSize;
+static constexpr int32 BLOCK_TEXELS = BlockDecoding::BlockSize * BlockDecoding::BlockSize;
 
 // Reads a 128-bit block's bits from the lowest up
 class FBlockBitReader
@@ -298,9 +298,9 @@ static uint32 GetBPTCWeight(uint32 IndexBits, uint32 Index)
 {
     switch (IndexBits)
     {
-        case 2:  return BPTCWeights2[Index];
-        case 3:  return BPTCWeights3[Index];
-        default: return BPTCWeights4[Index];
+        case 2:  return BPTC_WEIGHTS2[Index];
+        case 3:  return BPTC_WEIGHTS3[Index];
+        default: return BPTC_WEIGHTS4[Index];
     }
 }
 
@@ -311,7 +311,7 @@ static uint32 GetBPTCSubset(uint32 NumSubsets, uint32 Partition, uint32 Texel)
         return 0;
     }
 
-    return NumSubsets == 2 ? BPTCPartitions2[Partition][Texel] : BPTCPartitions3[Partition][Texel];
+    return NumSubsets == 2 ? BPTC_PARTITIONS2[Partition][Texel] : BPTC_PARTITIONS3[Partition][Texel];
 }
 
 // The texel of a subset whose index has its top bit left out, as it is always zero
@@ -324,10 +324,10 @@ static uint32 GetBPTCAnchor(uint32 NumSubsets, uint32 Partition, uint32 Subset)
 
     if (NumSubsets == 2)
     {
-        return BPTCAnchors2[Partition];
+        return BPTC_ANCHORS2[Partition];
     }
 
-    return Subset == 1 ? BPTCAnchors32[Partition] : BPTCAnchors33[Partition];
+    return Subset == 1 ? BPTC_ANCHORS32[Partition] : BPTC_ANCHORS33[Partition];
 }
 
 static uint32 InterpolateBPTC(uint32 Endpoint0, uint32 Endpoint1, uint32 Weight)
@@ -402,7 +402,7 @@ void BlockDecoding::DecodeBC1Block(const uint8* Block, bool bAllowTransparent, f
     }
 
     const uint32 Codes = ByteOrder::ReadLittleEndian<uint32>(Block + 4);
-    for (int32 Texel = 0; Texel < BlockTexels; ++Texel)
+    for (int32 Texel = 0; Texel < BLOCK_TEXELS; ++Texel)
     {
         Memory::Memcpy(OutTexels[Texel], Palette[(Codes >> (2 * Texel)) & 3u], sizeof(OutTexels[Texel]));
     }
@@ -411,7 +411,7 @@ void BlockDecoding::DecodeBC1Block(const uint8* Block, bool bAllowTransparent, f
 void BlockDecoding::DecodeBC2Block(const uint8* Block, float (&OutTexels)[16][4])
 {
     DecodeBC1Block(Block + 8, false, OutTexels);
-    for (int32 Texel = 0; Texel < BlockTexels; ++Texel)
+    for (int32 Texel = 0; Texel < BLOCK_TEXELS; ++Texel)
     {
         OutTexels[Texel][3] = static_cast<float>((Block[Texel / 2] >> (4 * (Texel & 1))) & 15u) / 15.0f;
     }
@@ -422,7 +422,7 @@ void BlockDecoding::DecodeBC3Block(const uint8* Block, float (&OutTexels)[16][4]
     float Alphas[16];
     DecodeBC4Block(Block, false, Alphas);
     DecodeBC1Block(Block + 8, false, OutTexels);
-    for (int32 Texel = 0; Texel < BlockTexels; ++Texel)
+    for (int32 Texel = 0; Texel < BLOCK_TEXELS; ++Texel)
     {
         OutTexels[Texel][3] = Alphas[Texel];
     }
@@ -465,7 +465,7 @@ void BlockDecoding::DecodeBC4Block(const uint8* Block, bool bSigned, float (&Out
         Codes |= static_cast<uint64>(Block[2 + Byte]) << (8 * Byte);
     }
 
-    for (int32 Texel = 0; Texel < BlockTexels; ++Texel)
+    for (int32 Texel = 0; Texel < BLOCK_TEXELS; ++Texel)
     {
         OutTexels[Texel] = Palette[(Codes >> (3 * Texel)) & 7u];
     }
@@ -477,7 +477,7 @@ void BlockDecoding::DecodeBC5Block(const uint8* Block, bool bSigned, float (&Out
     float Greens[16];
     DecodeBC4Block(Block, bSigned, Reds);
     DecodeBC4Block(Block + 8, bSigned, Greens);
-    for (int32 Texel = 0; Texel < BlockTexels; ++Texel)
+    for (int32 Texel = 0; Texel < BLOCK_TEXELS; ++Texel)
     {
         OutTexels[Texel][0] = Reds[Texel];
         OutTexels[Texel][1] = Greens[Texel];
@@ -497,10 +497,10 @@ void BlockDecoding::DecodeBC6HBlock(const uint8* Block, bool bSigned, uint16 (&O
 
     const FBC6HMode*   Mode   = nullptr;
     const FBC6HLayout* Layout = nullptr;
-    for (int32 Index = 0; Index < static_cast<int32>(ARRAY_COUNT(BC6HModes)); ++Index)
+    for (int32 Index = 0; Index < static_cast<int32>(ARRAY_COUNT(BC6H_MODES)); ++Index)
     {
-        Mode   = BC6HModes[Index].Mode == ModeNumber ? &BC6HModes[Index] : Mode;
-        Layout = BC6HLayouts[Index].Mode == ModeNumber ? &BC6HLayouts[Index] : Layout;
+        Mode   = BC6H_MODES[Index].Mode == ModeNumber ? &BC6H_MODES[Index] : Mode;
+        Layout = BC6H_LAYOUTS[Index].Mode == ModeNumber ? &BC6H_LAYOUTS[Index] : Layout;
     }
 
     // Reserved modes decode to black
@@ -555,9 +555,9 @@ void BlockDecoding::DecodeBC6HBlock(const uint8* Block, bool bSigned, uint16 (&O
     const uint32 IndexBits = NumSubsets == 2 ? 3 : 4;
     Reader.Seek(NumSubsets == 2 ? 82 : 65);
 
-    for (uint32 Texel = 0; Texel < BlockTexels; ++Texel)
+    for (uint32 Texel = 0; Texel < BLOCK_TEXELS; ++Texel)
     {
-        const uint32 Subset  = NumSubsets == 2 ? BPTCPartitions2[Partition][Texel] : 0;
+        const uint32 Subset  = NumSubsets == 2 ? BPTC_PARTITIONS2[Partition][Texel] : 0;
         const bool   bAnchor = Texel == GetBPTCAnchor(NumSubsets, Partition, Subset);
         const uint32 Index   = Reader.Read(IndexBits - (bAnchor ? 1 : 0));
         const uint32 Weight  = GetBPTCWeight(IndexBits, Index);
@@ -593,7 +593,7 @@ void BlockDecoding::DecodeBC7Block(const uint8* Block, uint8 (&OutTexels)[16][4]
         return;
     }
 
-    const FBC7Mode& Mode = BC7Modes[ModeIndex];
+    const FBC7Mode& Mode = BC7_MODES[ModeIndex];
 
     FBlockBitReader Reader(Block);
     Reader.Read(ModeIndex + 1);
@@ -655,19 +655,19 @@ void BlockDecoding::DecodeBC7Block(const uint8* Block, uint8 (&OutTexels)[16][4]
     }
 
     uint32 PrimaryIndices[16];
-    for (uint32 Texel = 0; Texel < BlockTexels; ++Texel)
+    for (uint32 Texel = 0; Texel < BLOCK_TEXELS; ++Texel)
     {
         const uint32 Subset = GetBPTCSubset(Mode.NumSubsets, Partition, Texel);
         PrimaryIndices[Texel] = Reader.Read(Mode.IndexBits - (Texel == GetBPTCAnchor(Mode.NumSubsets, Partition, Subset) ? 1u : 0u));
     }
 
     uint32 SecondaryIndices[16] = {};
-    for (uint32 Texel = 0; Texel < BlockTexels && Mode.SecondaryIndexBits != 0; ++Texel)
+    for (uint32 Texel = 0; Texel < BLOCK_TEXELS && Mode.SecondaryIndexBits != 0; ++Texel)
     {
         SecondaryIndices[Texel] = Reader.Read(Mode.SecondaryIndexBits - (Texel == 0 ? 1u : 0u));
     }
 
-    for (uint32 Texel = 0; Texel < BlockTexels; ++Texel)
+    for (uint32 Texel = 0; Texel < BLOCK_TEXELS; ++Texel)
     {
         const uint32  Subset    = GetBPTCSubset(Mode.NumSubsets, Partition, Texel);
         const uint32* Endpoint0 = Endpoints[Subset * 2];

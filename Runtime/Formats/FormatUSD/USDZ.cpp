@@ -7,19 +7,19 @@
 // USDZ packages as OpenUSD's UsdZipFile reads them: a zip archive whose files are stored uncompressed, with zip64 sizes and offsets read
 // where the archive needs them
 
-static constexpr uint32 LocalHeaderSignature     = 0x04034b50;
-static constexpr uint32 DirectoryEntrySignature  = 0x02014b50;
-static constexpr uint32 EndOfDirectorySignature  = 0x06054b50;
-static constexpr uint32 Zip64EndSignature        = 0x06064b50;
-static constexpr uint32 Zip64LocatorSignature    = 0x07064b50;
-static constexpr uint32 Zip64ExtraField          = 0x0001;
-static constexpr uint32 Unknown32                = 0xFFFFFFFF;
-static constexpr uint64 MaxCommentSize           = 65535;
-static constexpr uint64 EndOfDirectorySize       = 22;
-static constexpr uint64 DirectoryEntrySize       = 46;
-static constexpr uint64 LocalHeaderSize          = 30;
-static constexpr uint64 Zip64LocatorSize         = 20;
-static constexpr uint64 Zip64EndSize             = 56;
+static constexpr uint32 LOCAL_HEADER_SIGNATURE     = 0x04034b50;
+static constexpr uint32 DIRECTORY_ENTRY_SIGNATURE  = 0x02014b50;
+static constexpr uint32 END_OF_DIRECTORY_SIGNATURE = 0x06054b50;
+static constexpr uint32 ZIP64_END_SIGNATURE        = 0x06064b50;
+static constexpr uint32 ZIP64_LOCATOR_SIGNATURE    = 0x07064b50;
+static constexpr uint32 ZIP64_EXTRA_FIELD          = 0x0001;
+static constexpr uint32 UNKNOWN32                  = 0xFFFFFFFF;
+static constexpr uint64 MAX_COMMENT_SIZE           = 65535;
+static constexpr uint64 END_OF_DIRECTORY_SIZE      = 22;
+static constexpr uint64 DIRECTORY_ENTRY_SIZE       = 46;
+static constexpr uint64 LOCAL_HEADER_SIZE          = 30;
+static constexpr uint64 ZIP64_LOCATOR_SIZE         = 20;
+static constexpr uint64 ZIP64_END_SIZE             = 56;
 
 static bool IsInside(uint64 Offset, uint64 Bytes, uint64 Size)
 {
@@ -100,7 +100,7 @@ static FString GetInnerDirectory(const FString& Inner)
 
 bool USD::IsUSDZ(const uint8* Data, uint64 Size)
 {
-    return Size >= 4 && ByteOrder::ReadLittleEndian<uint32>(Data) == LocalHeaderSignature;
+    return Size >= 4 && ByteOrder::ReadLittleEndian<uint32>(Data) == LOCAL_HEADER_SIGNATURE;
 }
 
 bool USD::SplitPackagePath(const FString& Path, FString& OutPackage, FString& OutInner)
@@ -149,7 +149,7 @@ bool FUSDZPackage::Open(TArray64<uint8>&& InBytes, FString& OutError)
 
     const uint8* Data = Bytes.Data();
     const uint64 Size = static_cast<uint64>(Bytes.Size());
-    if (!USD::IsUSDZ(Data, Size) || Size < EndOfDirectorySize)
+    if (!USD::IsUSDZ(Data, Size) || Size < END_OF_DIRECTORY_SIZE)
     {
         OutError = FString(TEXT("it isn't a zip archive"));
         return false;
@@ -157,14 +157,14 @@ bool FUSDZPackage::Open(TArray64<uint8>&& InBytes, FString& OutError)
 
     // The directory's end record: the last 22 bytes, or before a comment of up to 64 KiB
     int64 End = -1;
-    for (uint64 Position = Size - EndOfDirectorySize; End < 0; --Position)
+    for (uint64 Position = Size - END_OF_DIRECTORY_SIZE; End < 0; --Position)
     {
-        if (ByteOrder::ReadLittleEndian<uint32>(Data + Position) == EndOfDirectorySignature)
+        if (ByteOrder::ReadLittleEndian<uint32>(Data + Position) == END_OF_DIRECTORY_SIGNATURE)
         {
             End = static_cast<int64>(Position);
         }
 
-        if (Position == 0 || Size - Position >= EndOfDirectorySize + MaxCommentSize)
+        if (Position == 0 || Size - Position >= END_OF_DIRECTORY_SIZE + MAX_COMMENT_SIZE)
         {
             break;
         }
@@ -179,10 +179,10 @@ bool FUSDZPackage::Open(TArray64<uint8>&& InBytes, FString& OutError)
     uint64 Count           = ByteOrder::ReadLittleEndian<uint16>(Data + End + 10);
     uint64 DirectorySize   = ByteOrder::ReadLittleEndian<uint32>(Data + End + 12);
     uint64 DirectoryOffset = ByteOrder::ReadLittleEndian<uint32>(Data + End + 16);
-    if (static_cast<uint64>(End) >= Zip64LocatorSize && ByteOrder::ReadLittleEndian<uint32>(Data + End - Zip64LocatorSize) == Zip64LocatorSignature)
+    if (static_cast<uint64>(End) >= ZIP64_LOCATOR_SIZE && ByteOrder::ReadLittleEndian<uint32>(Data + End - ZIP64_LOCATOR_SIZE) == ZIP64_LOCATOR_SIGNATURE)
     {
-        const uint64 Zip64End = ByteOrder::ReadLittleEndian<uint64>(Data + End - Zip64LocatorSize + 8);
-        if (IsInside(Zip64End, Zip64EndSize, Size) && ByteOrder::ReadLittleEndian<uint32>(Data + Zip64End) == Zip64EndSignature)
+        const uint64 Zip64End = ByteOrder::ReadLittleEndian<uint64>(Data + End - ZIP64_LOCATOR_SIZE + 8);
+        if (IsInside(Zip64End, ZIP64_END_SIZE, Size) && ByteOrder::ReadLittleEndian<uint32>(Data + Zip64End) == ZIP64_END_SIGNATURE)
         {
             Count           = ByteOrder::ReadLittleEndian<uint64>(Data + Zip64End + 32);
             DirectorySize   = ByteOrder::ReadLittleEndian<uint64>(Data + Zip64End + 40);
@@ -199,7 +199,7 @@ bool FUSDZPackage::Open(TArray64<uint8>&& InBytes, FString& OutError)
     uint64 Position = DirectoryOffset;
     for (uint64 Index = 0; Index < Count; ++Index)
     {
-        if (!IsInside(Position, DirectoryEntrySize, Size) || ByteOrder::ReadLittleEndian<uint32>(Data + Position) != DirectoryEntrySignature)
+        if (!IsInside(Position, DIRECTORY_ENTRY_SIZE, Size) || ByteOrder::ReadLittleEndian<uint32>(Data + Position) != DIRECTORY_ENTRY_SIGNATURE)
         {
             OutError = FString(TEXT("its zip directory is damaged"));
             return false;
@@ -213,28 +213,28 @@ bool FUSDZPackage::Open(TArray64<uint8>&& InBytes, FString& OutError)
         const uint16 ExtraLength   = ByteOrder::ReadLittleEndian<uint16>(Data + Position + 30);
         const uint16 CommentLength = ByteOrder::ReadLittleEndian<uint16>(Data + Position + 32);
         uint64       LocalOffset   = ByteOrder::ReadLittleEndian<uint32>(Data + Position + 42);
-        if (Position + DirectoryEntrySize + NameLength + ExtraLength + CommentLength > Size)
+        if (Position + DIRECTORY_ENTRY_SIZE + NameLength + ExtraLength + CommentLength > Size)
         {
             OutError = FString(TEXT("its zip directory is damaged"));
             return false;
         }
 
-        const char*   NameBytes = reinterpret_cast<const char*>(Data + Position + DirectoryEntrySize);
+        const char*   NameBytes = reinterpret_cast<const char*>(Data + Position + DIRECTORY_ENTRY_SIZE);
         const FString Name      = StringCast<CHAR_T>(NameBytes, NameLength).ToString();
 
         // Sizes and the offset too large for 32 bits are in the zip64 field, in that order, each only when its own field says so
-        const uint8* Extra = Data + Position + DirectoryEntrySize + NameLength;
+        const uint8* Extra = Data + Position + DIRECTORY_ENTRY_SIZE + NameLength;
         for (uint64 At = 0; At + 4 <= ExtraLength;)
         {
             const uint16 Id     = ByteOrder::ReadLittleEndian<uint16>(Extra + At);
             const uint16 Length = ByteOrder::ReadLittleEndian<uint16>(Extra + At + 2);
-            if (Id == Zip64ExtraField)
+            if (Id == ZIP64_EXTRA_FIELD)
             {
                 uint64       Field    = At + 4;
                 const uint64 FieldEnd = Math::Min<uint64>(Field + Length, ExtraLength);
                 for (uint64* Value : { &Uncompressed, &Compressed, &LocalOffset })
                 {
-                    if (*Value == Unknown32 && Field + 8 <= FieldEnd)
+                    if (*Value == UNKNOWN32 && Field + 8 <= FieldEnd)
                     {
                         *Value = ByteOrder::ReadLittleEndian<uint64>(Extra + Field);
                         Field += 8;
@@ -245,7 +245,7 @@ bool FUSDZPackage::Open(TArray64<uint8>&& InBytes, FString& OutError)
             At += 4 + Length;
         }
 
-        Position += DirectoryEntrySize + NameLength + ExtraLength + CommentLength;
+        Position += DIRECTORY_ENTRY_SIZE + NameLength + ExtraLength + CommentLength;
         if (Name.EndsWith(TEXT("/")))
         {
             continue;
@@ -264,7 +264,7 @@ bool FUSDZPackage::Open(TArray64<uint8>&& InBytes, FString& OutError)
         }
 
         // The data follows the local header, whose name and extra field can differ in length from the directory's
-        if (!IsInside(LocalOffset, LocalHeaderSize, Size) || ByteOrder::ReadLittleEndian<uint32>(Data + LocalOffset) != LocalHeaderSignature)
+        if (!IsInside(LocalOffset, LOCAL_HEADER_SIZE, Size) || ByteOrder::ReadLittleEndian<uint32>(Data + LocalOffset) != LOCAL_HEADER_SIGNATURE)
         {
             OutError = FString::Printf(TEXT("'%s' in it has no local header"), *Name);
             return false;
@@ -272,7 +272,7 @@ bool FUSDZPackage::Open(TArray64<uint8>&& InBytes, FString& OutError)
 
         const uint64 LocalNameLength  = ByteOrder::ReadLittleEndian<uint16>(Data + LocalOffset + 26);
         const uint64 LocalExtraLength = ByteOrder::ReadLittleEndian<uint16>(Data + LocalOffset + 28);
-        const uint64 DataOffset       = LocalOffset + LocalHeaderSize + LocalNameLength + LocalExtraLength;
+        const uint64 DataOffset       = LocalOffset + LOCAL_HEADER_SIZE + LocalNameLength + LocalExtraLength;
         if (!IsInside(DataOffset, Uncompressed, Size))
         {
             OutError = FString::Printf(TEXT("'%s' in it lies outside the file"), *Name);

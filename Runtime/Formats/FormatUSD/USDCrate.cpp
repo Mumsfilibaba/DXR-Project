@@ -13,41 +13,41 @@
 // integerCoding.cpp, TfFastCompression's LZ4 chunks and the spline data of Ts's binary.cpp (Apache 2.0 modified, Copyright Pixar, see
 // LICENSE-OpenUSD.md)
 
-static constexpr uint8  NewestMinorVersion      = 15;
-static constexpr uint64 BootStrapSize           = 88;
-static constexpr uint64 SectionNameSize         = 16;
-static constexpr uint64 SectionSize             = SectionNameSize + 16;
-static constexpr uint64 IsArrayBit              = 1ull << 63;
-static constexpr uint64 IsInlinedBit            = 1ull << 62;
-static constexpr uint64 IsCompressedBit         = 1ull << 61;
-static constexpr uint64 IsArrayEditBit          = 1ull << 60;
-static constexpr uint64 PayloadMask             = (1ull << 48) - 1;
-static constexpr uint64 MinCompressedArraySize  = 16;
-static constexpr uint32 FieldSetTerminator      = ~0u;
-static constexpr uint32 LegacyConfigVariability = 2;
-static constexpr int32  MaxValueDepth           = 64;
-static constexpr uint64 MaxDataBytes            = static_cast<uint64>(std::numeric_limits<int32>::max());
+static constexpr uint8  NEWEST_MINOR_VERSION      = 15;
+static constexpr uint64 BOOT_STRAP_SIZE           = 88;
+static constexpr uint64 SECTION_NAME_SIZE         = 16;
+static constexpr uint64 SECTION_SIZE              = SECTION_NAME_SIZE + 16;
+static constexpr uint64 IS_ARRAY_BIT              = 1ull << 63;
+static constexpr uint64 IS_INLINED_BIT            = 1ull << 62;
+static constexpr uint64 IS_COMPRESSED_BIT         = 1ull << 61;
+static constexpr uint64 IS_ARRAY_EDIT_BIT         = 1ull << 60;
+static constexpr uint64 PAYLOAD_MASK              = (1ull << 48) - 1;
+static constexpr uint64 MIN_COMPRESSED_ARRAY_SIZE = 16;
+static constexpr uint32 FIELD_SET_TERMINATOR      = ~0u;
+static constexpr uint32 LEGACY_CONFIG_VARIABILITY = 2;
+static constexpr int32  MAX_VALUE_DEPTH           = 64;
+static constexpr uint64 MAX_DATA_BYTES            = static_cast<uint64>(std::numeric_limits<int32>::max());
 
 // The most one byte of an LZ4 block can stand for, so a block that claims more than that is lying
-static constexpr uint64 MaxCompressionRatio     = 255;
+static constexpr uint64 MAX_COMPRESSION_RATIO = 255;
 
 // How many values past one for each byte of the file one field's value may hold, and all of them: values are found by their offsets, so a
 // few that share others can stand for any number of them
-static constexpr uint64 MaxSharedFieldValues    = 1ull << 20;
-static constexpr uint64 MaxSharedValues         = 1ull << 26;
+static constexpr uint64 MAX_SHARED_FIELD_VALUES = 1ull << 20;
+static constexpr uint64 MAX_SHARED_VALUES       = 1ull << 26;
 
 // The characters all of a file's paths may have together, each path holding its parent's again
-static constexpr uint64 MaxPathCharacters       = 1ull << 31;
+static constexpr uint64 MAX_PATH_CHARACTERS = 1ull << 31;
 
 // The path tree's bits in versions before 0.4.0, and the list op header's
-static constexpr uint8 PathHasChildBit    = 1 << 0;
-static constexpr uint8 PathHasSiblingBit  = 1 << 1;
-static constexpr uint8 PathIsPropertyBit  = 1 << 2;
-static constexpr uint8 ListOpIsExplicitBit = 1 << 0;
+static constexpr uint8 PATH_HAS_CHILD_BIT    = 1 << 0;
+static constexpr uint8 PATH_HAS_SIBLING_BIT  = 1 << 1;
+static constexpr uint8 PATH_IS_PROPERTY_BIT  = 1 << 2;
+static constexpr uint8 LIST_OP_IS_EXPLICIT_BIT = 1 << 0;
 
 // A list op header's bit for each of its lists, in the order the lists follow it
-static constexpr uint8 ListOpPartBits[NumListOpParts] = { 1 << 1, 1 << 2, 1 << 5, 1 << 6, 1 << 3, 1 << 4 };
-static constexpr EUSDListOpPart ListOpPartOrder[NumListOpParts] = { EUSDListOpPart::Explicit, EUSDListOpPart::Added, EUSDListOpPart::Prepended, EUSDListOpPart::Appended, EUSDListOpPart::Deleted, EUSDListOpPart::Ordered };
+static constexpr uint8 LIST_OP_PART_BITS[NUM_LIST_OP_PARTS] = { 1 << 1, 1 << 2, 1 << 5, 1 << 6, 1 << 3, 1 << 4 };
+static constexpr EUSDListOpPart LIST_OP_PART_ORDER[NUM_LIST_OP_PARTS] = { EUSDListOpPart::Explicit, EUSDListOpPart::Added, EUSDListOpPart::Prepended, EUSDListOpPart::Appended, EUSDListOpPart::Deleted, EUSDListOpPart::Ordered };
 
 // The fields that make up a layer, beside its metadata, and the types of value they hold
 struct FCrateFieldType
@@ -56,7 +56,7 @@ struct FCrateFieldType
     EUSDValueType Type;
 };
 
-static constexpr FCrateFieldType StructureFieldTypes[] =
+static constexpr FCrateFieldType STRUCTURE_FIELD_TYPES[] =
 {
     { TEXT("specifier"), EUSDValueType::Specifier }, { TEXT("typeName"), EUSDValueType::Token }, { TEXT("custom"), EUSDValueType::Bool }, { TEXT("variability"), EUSDValueType::Variability },
     { TEXT("permission"), EUSDValueType::Permission }, { TEXT("primChildren"), EUSDValueType::TokenVector }, { TEXT("properties"), EUSDValueType::TokenVector },
@@ -71,7 +71,7 @@ static constexpr FCrateFieldType StructureFieldTypes[] =
 
 static EUSDValueType GetFieldType(const FString& Name)
 {
-    for (const FCrateFieldType& Field : StructureFieldTypes)
+    for (const FCrateFieldType& Field : STRUCTURE_FIELD_TYPES)
     {
         if (Name == Field.Name)
         {
@@ -120,7 +120,7 @@ enum class ECrateArrayEditOp : uint8
 
 struct FCrateSection
 {
-    char   Name[SectionNameSize] = {};
+    char   Name[SECTION_NAME_SIZE] = {};
     uint64 Start = 0;
     uint64 Size  = 0;
 };
@@ -302,7 +302,7 @@ private:
     // Whether a compressed block can hold what it says it does, asked before making room for that
     bool CheckCompressed(uint64 CompressedSize, uint64 OutputSize)
     {
-        return OutputSize / MaxCompressionRatio <= CompressedSize || Fail(FString(TEXT("a compressed block claims more than it can hold")));
+        return OutputSize / MAX_COMPRESSION_RATIO <= CompressedSize || Fail(FString(TEXT("a compressed block claims more than it can hold")));
     }
 
     // TfFastCompression: one LZ4 block after a zero byte, or a count of chunks each after its 32-bit size
@@ -362,7 +362,7 @@ private:
 
         const uint64 CompressedSize = Reader.ReadUInt64();
         const uint8* Compressed     = Reader.ReadView(CompressedSize);
-        if (!Compressed || Count > MaxDataBytes / sizeof(IntType))
+        if (!Compressed || Count > MAX_DATA_BYTES / sizeof(IntType))
         {
             return Fail(FString(TEXT("compressed integers run past the end of the file")));
         }
@@ -382,7 +382,7 @@ private:
         }
 
         TArray64<uint8> Encoded;
-        Encoded.Resize(static_cast<int64>(Math::Min(LargestSize, CompressedSize * MaxCompressionRatio)));
+        Encoded.Resize(static_cast<int64>(Math::Min(LargestSize, CompressedSize * MAX_COMPRESSION_RATIO)));
         uint64 Written = 0;
         if (!Decompress(Compressed, CompressedSize, Encoded.Data(), static_cast<uint64>(Encoded.Size()), Written))
         {
@@ -442,7 +442,7 @@ private:
 
     bool ReadBootStrap()
     {
-        if (Size < BootStrapSize || Memory::Memcmp(Data, "PXR-USDC", 8) != 0)
+        if (Size < BOOT_STRAP_SIZE || Memory::Memcmp(Data, "PXR-USDC", 8) != 0)
         {
             return Fail(FString(TEXT("it doesn't start with PXR-USDC")));
         }
@@ -450,9 +450,9 @@ private:
         const uint8 Major = Data[8];
         MinorVersion = Data[9];
         PatchVersion = Data[10];
-        if (Major != 0 || MinorVersion > NewestMinorVersion)
+        if (Major != 0 || MinorVersion > NEWEST_MINOR_VERSION)
         {
-            return Fail(FString::Printf(TEXT("it's crate version %u.%u.%u, newer than 0.%u.0, the newest this reader knows"), Major, MinorVersion, PatchVersion, NewestMinorVersion));
+            return Fail(FString::Printf(TEXT("it's crate version %u.%u.%u, newer than 0.%u.0, the newest this reader knows"), Major, MinorVersion, PatchVersion, NEWEST_MINOR_VERSION));
         }
 
         FBinaryReader Reader = ReaderAt(16);
@@ -464,7 +464,7 @@ private:
 
         Reader.Seek(TableOffset);
         const uint64 NumSections = Reader.ReadUInt64();
-        if (NumSections > Reader.GetRemaining() / SectionSize)
+        if (NumSections > Reader.GetRemaining() / SECTION_SIZE)
         {
             return Fail(FString(TEXT("its table of contents is cut short")));
         }
@@ -472,8 +472,8 @@ private:
         for (uint64 Index = 0; Index < NumSections; ++Index)
         {
             FCrateSection& Section = Sections.Emplace();
-            Reader.ReadBytes(Section.Name, SectionNameSize);
-            Section.Name[SectionNameSize - 1] = '\0';
+            Reader.ReadBytes(Section.Name, SECTION_NAME_SIZE);
+            Section.Name[SECTION_NAME_SIZE - 1] = '\0';
             Section.Start = Reader.ReadUInt64();
             Section.Size  = Reader.ReadUInt64();
             if (Section.Start > Size || Section.Size > Size - Section.Start)
@@ -513,7 +513,7 @@ private:
         {
             const uint64 NumBytes = Reader.ReadUInt64();
             const uint8* Bytes    = Reader.ReadView(NumBytes);
-            if (!Bytes || NumBytes > MaxDataBytes)
+            if (!Bytes || NumBytes > MAX_DATA_BYTES)
             {
                 return Fail(FString(TEXT("its tokens are cut short")));
             }
@@ -525,7 +525,7 @@ private:
             const uint64 UncompressedSize = Reader.ReadUInt64();
             const uint64 CompressedSize   = Reader.ReadUInt64();
             const uint8* Compressed       = Reader.ReadView(CompressedSize);
-            if (!Compressed || UncompressedSize > MaxDataBytes)
+            if (!Compressed || UncompressedSize > MAX_DATA_BYTES)
             {
                 return Fail(FString(TEXT("its tokens are cut short")));
             }
@@ -629,7 +629,7 @@ private:
 
         const uint64 RepsSize   = Reader.ReadUInt64();
         const uint8* Compressed = Reader.ReadView(RepsSize);
-        if (!Compressed || Count > MaxDataBytes / sizeof(uint64))
+        if (!Compressed || Count > MAX_DATA_BYTES / sizeof(uint64))
         {
             return Fail(FString(TEXT("its fields are cut short")));
         }
@@ -669,13 +669,13 @@ private:
             return Fail(FString::Printf(TEXT("its path tree comes to %s twice"), *Paths[Index]));
         }
 
-        if (Depth > MaxPathDepth)
+        if (Depth > MAX_PATH_DEPTH)
         {
-            return Fail(FString::Printf(TEXT("its paths are more than %d elements deep"), MaxPathDepth));
+            return Fail(FString::Printf(TEXT("its paths are more than %d elements deep"), MAX_PATH_DEPTH));
         }
 
         NumPathCharacters += static_cast<uint64>(Parent.Length()) + (Parent.IsEmpty() ? 1 : static_cast<uint64>(Tokens[Token].Length()) + 1);
-        if (NumPathCharacters > MaxPathCharacters)
+        if (NumPathCharacters > MAX_PATH_CHARACTERS)
         {
             return Fail(FString(TEXT("its paths are longer than this reader holds")));
         }
@@ -716,13 +716,13 @@ private:
                 const uint32 Token = Reader.ReadUInt32();
                 const uint8  Bits  = Reader.ReadUInt8();
                 Reader.Skip(3);
-                if (Reader.HasError() || !SetPath(Index, Token, (Bits & PathIsPropertyBit) != 0, Parent, Depth))
+                if (Reader.HasError() || !SetPath(Index, Token, (Bits & PATH_IS_PROPERTY_BIT) != 0, Parent, Depth))
                 {
                     return Fail(FString(TEXT("its path tree is cut short")));
                 }
 
-                bHasChild   = (Bits & PathHasChildBit) != 0;
-                bHasSibling = (Bits & PathHasSiblingBit) != 0;
+                bHasChild   = (Bits & PATH_HAS_CHILD_BIT) != 0;
+                bHasSibling = (Bits & PATH_HAS_SIBLING_BIT) != 0;
                 if (bHasChild)
                 {
                     if (bHasSibling)
@@ -824,7 +824,7 @@ private:
 
         FBinaryReader Reader = ReaderAt(Section->Start);
         const uint64 Count = Reader.ReadUInt64();
-        if (Count > MaxDataBytes || (!AtLeast(4) && Count > Size))
+        if (Count > MAX_DATA_BYTES || (!AtLeast(4) && Count > Size))
         {
             return Fail(FString(TEXT("it names more paths than its bytes could hold")));
         }
@@ -940,7 +940,7 @@ private:
 
     bool CheckCount(FBinaryReader& Reader, uint64 Count, uint64 ElementSize)
     {
-        if (Count > Reader.GetRemaining() / (ElementSize == 0 ? 1 : ElementSize) || Count * ElementSize > MaxDataBytes)
+        if (Count > Reader.GetRemaining() / (ElementSize == 0 ? 1 : ElementSize) || Count * ElementSize > MAX_DATA_BYTES)
         {
             return Fail(FString(TEXT("a value's elements run past the end of the file")));
         }
@@ -956,8 +956,8 @@ private:
         const int32  ElementSize = USD::GetComponentSize(Type) * USD::GetNumComponents(Type);
         const bool   bInteger    = Type == EUSDValueType::Int || Type == EUSDValueType::UInt || Type == EUSDValueType::Int64 || Type == EUSDValueType::UInt64;
         const bool   bReal       = Type == EUSDValueType::Half || Type == EUSDValueType::Float || Type == EUSDValueType::Double;
-        const bool   bCompressed = (Rep & IsCompressedBit) != 0 && ((bInteger && AtLeast(5)) || (bReal && AtLeast(6))) && Count >= MinCompressedArraySize;
-        if (Count > MaxDataBytes / static_cast<uint64>(ElementSize))
+        const bool   bCompressed = (Rep & IS_COMPRESSED_BIT) != 0 && ((bInteger && AtLeast(5)) || (bReal && AtLeast(6))) && Count >= MIN_COMPRESSED_ARRAY_SIZE;
+        if (Count > MAX_DATA_BYTES / static_cast<uint64>(ElementSize))
         {
             return Fail(FString(TEXT("an array is larger than this reader holds")));
         }
@@ -1052,7 +1052,7 @@ private:
     bool ReadArray(uint64 Rep, EUSDValueType Type, FUSDValue& OutValue)
     {
         OutValue = MakeValue(Type, true);
-        const uint64 Payload = Rep & PayloadMask;
+        const uint64 Payload = Rep & PAYLOAD_MASK;
         if (Payload == 0)
         {
             return true;
@@ -1106,7 +1106,7 @@ private:
                 return GetToken(Bits, OutValue.Strings[0]);
 
             case EUSDValueType::Variability:
-                OutValue.Data.Add(static_cast<uint8>(Bits == LegacyConfigVariability ? static_cast<uint32>(EUSDVariability::Uniform) : Bits));
+                OutValue.Data.Add(static_cast<uint8>(Bits == LEGACY_CONFIG_VARIABILITY ? static_cast<uint32>(EUSDVariability::Uniform) : Bits));
                 return true;
 
             case EUSDValueType::Specifier:
@@ -1357,15 +1357,15 @@ private:
     {
         OutValue = MakeListOp(Type);
         const uint8 Header = Reader.ReadUInt8();
-        OutValue.Data[0] = (Header & ListOpIsExplicitBit) != 0 ? 1 : 0;
-        for (int32 Index = 0; Index < NumListOpParts; ++Index)
+        OutValue.Data[0] = (Header & LIST_OP_IS_EXPLICIT_BIT) != 0 ? 1 : 0;
+        for (int32 Index = 0; Index < NUM_LIST_OP_PARTS; ++Index)
         {
-            if ((Header & ListOpPartBits[Index]) == 0)
+            if ((Header & LIST_OP_PART_BITS[Index]) == 0)
             {
                 continue;
             }
 
-            FUSDValue& Items = (*OutValue.Children)[static_cast<int32>(ListOpPartOrder[Index])];
+            FUSDValue& Items = (*OutValue.Children)[static_cast<int32>(LIST_OP_PART_ORDER[Index])];
             const uint64 Count = Reader.ReadUInt64();
             if (!CheckCount(Reader, Count, 1))
             {
@@ -1581,7 +1581,7 @@ private:
     {
         OutValue = MakeValue(EUSDValueType::ArrayEdit);
         TArray<FUSDValue>& Instructions = GetChildren(OutValue);
-        const uint64 Payload = Rep & PayloadMask;
+        const uint64 Payload = Rep & PAYLOAD_MASK;
         if (Payload == 0)
         {
             return true;
@@ -1685,12 +1685,12 @@ private:
     // A value from its rep: inlined, an array or array edit, or written at the offset its payload holds
     bool UnpackValue(uint64 Rep, FUSDValue& OutValue, int32 Depth)
     {
-        if (Depth > MaxValueDepth)
+        if (Depth > MAX_VALUE_DEPTH)
         {
             return Fail(FString(TEXT("values nest too deeply, or one contains itself")));
         }
 
-        if (Depth > 0 && (++NumFieldValues > MaxSharedFieldValues + Size || ++NumValues > MaxSharedValues + Size))
+        if (Depth > 0 && (++NumFieldValues > MAX_SHARED_FIELD_VALUES + Size || ++NumValues > MAX_SHARED_VALUES + Size))
         {
             return Fail(FString(TEXT("it holds more values than its bytes could, one shared by many")));
         }
@@ -1702,22 +1702,22 @@ private:
         }
 
         const EUSDValueType Type = static_cast<EUSDValueType>(TypeNumber);
-        if ((Rep & IsArrayBit) != 0 || (Rep & IsArrayEditBit) != 0)
+        if ((Rep & IS_ARRAY_BIT) != 0 || (Rep & IS_ARRAY_EDIT_BIT) != 0)
         {
             if (!IsTypeWithArrays(Type))
             {
                 return Fail(FString::Printf(TEXT("it holds an array of crate type %u, which has none"), TypeNumber));
             }
 
-            return (Rep & IsArrayEditBit) != 0 ? ReadArrayEdit(Rep, Type, OutValue, Depth) : ReadArray(Rep, Type, OutValue);
+            return (Rep & IS_ARRAY_EDIT_BIT) != 0 ? ReadArrayEdit(Rep, Type, OutValue, Depth) : ReadArray(Rep, Type, OutValue);
         }
 
-        if (IsAlwaysInlined(Type) || (Rep & IsInlinedBit) != 0)
+        if (IsAlwaysInlined(Type) || (Rep & IS_INLINED_BIT) != 0)
         {
             return ReadInlined(Rep, Type, OutValue);
         }
 
-        FBinaryReader Reader = ReaderAt(Rep & PayloadMask);
+        FBinaryReader Reader = ReaderAt(Rep & PAYLOAD_MASK);
         OutValue = MakeValue(Type);
         bool bRead = true;
         switch (Type)
@@ -1952,7 +1952,7 @@ bool FCrateReader::Read(FUSDLayer& OutLayer, FString& OutError)
 
     if (!FieldSets.IsEmpty())
     {
-        FieldSets.Last() = FieldSetTerminator;
+        FieldSets.Last() = FIELD_SET_TERMINATOR;
     }
 
     // Each field name's type of value, looked up once
@@ -1977,7 +1977,7 @@ bool FCrateReader::Read(FUSDLayer& OutLayer, FString& OutError)
         FUSDSpec& Spec = OutLayer.Specs.Emplace();
         Spec.Path = Paths[CrateSpec.Path];
         Spec.Type = static_cast<EUSDSpecType>(CrateSpec.Type);
-        for (uint32 Index = CrateSpec.FieldSet; Index < static_cast<uint32>(FieldSets.Size()) && FieldSets[Index] != FieldSetTerminator; ++Index)
+        for (uint32 Index = CrateSpec.FieldSet; Index < static_cast<uint32>(FieldSets.Size()) && FieldSets[Index] != FIELD_SET_TERMINATOR; ++Index)
         {
             const uint32 FieldIndex = FieldSets[Index];
             if (FieldIndex >= static_cast<uint32>(Fields.Size()) || Fields[FieldIndex].Token >= static_cast<uint32>(Tokens.Size()))

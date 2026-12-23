@@ -13,29 +13,29 @@
 #include "FormatOpenEXR/OpenEXRCodecs.h"
 
 // 20000630, the bytes 76 2F 31 01
-static constexpr uint32 EXRMagic   = 20000630;
-static constexpr uint32 EXRVersion = 2;
+static constexpr uint32 EXR_MAGIC   = 20000630;
+static constexpr uint32 EXR_VERSION = 2;
 
 // The flags above the version number
-static constexpr uint32 EXRTiledFlag     = 0x200;
-static constexpr uint32 EXRNonImageFlag  = 0x800;
-static constexpr uint32 EXRMultipartFlag = 0x1000;
-static constexpr uint32 EXRKnownFlags    = 0x200 | 0x400 | 0x800 | 0x1000;
+static constexpr uint32 EXR_TILED_FLAG     = 0x200;
+static constexpr uint32 EXR_NON_IMAGE_FLAG = 0x800;
+static constexpr uint32 EXR_MULTIPART_FLAG = 0x1000;
+static constexpr uint32 EXR_KNOWN_FLAGS    = 0x200 | 0x400 | 0x800 | 0x1000;
 
 // A chunk of lines starts with its first line's y and its data's size; a tile with its column and row among its level's tiles, its level's
 // numbers across and down, and its data's size
-static constexpr uint64 LineChunkHeaderSize = 8;
-static constexpr uint64 TileChunkHeaderSize = 20;
+static constexpr uint64 LINE_CHUNK_HEADER_SIZE = 8;
+static constexpr uint64 TILE_CHUNK_HEADER_SIZE = 20;
 
 // A deep chunk has, instead of its data's size, the packed sizes of its sample count table and of its samples, and the samples' unpacked
 // size
-static constexpr uint64 DeepSizesSize = 3 * sizeof(uint64);
+static constexpr uint64 DEEP_SIZES_SIZE = 3 * sizeof(uint64);
 
 // OpenEXR's limit on a tile's width and height
-static constexpr uint32 MaxTileSize = 0x7FFFFFFF / 4;
+static constexpr uint32 MAX_TILE_SIZE = 0x7FFFFFFF / 4;
 
 // OpenEXR's limit on a window's corners either side of 0, which keeps a window's size within 32 bits
-static constexpr int32 MaxWindowCorner = 0x7FFFFFFF / 2;
+static constexpr int32 MAX_WINDOW_CORNER = 0x7FFFFFFF / 2;
 
 // Where a tiled level's tiles start among the image's chunks, and how many it has across and down
 struct FEXRLevelTiles
@@ -113,8 +113,8 @@ static bool IsDeep(EEXRPartType Type)
 static uint64 GetChunkHeaderSize(EEXRPartType Type)
 {
     const bool   bTiled = Type == EEXRPartType::Tiled || Type == EEXRPartType::DeepTiled;
-    const uint64 Place  = (bTiled ? TileChunkHeaderSize : LineChunkHeaderSize) - sizeof(int32);
-    return Place + (IsDeep(Type) ? DeepSizesSize : sizeof(int32));
+    const uint64 Place  = (bTiled ? TILE_CHUNK_HEADER_SIZE : LINE_CHUNK_HEADER_SIZE) - sizeof(int32);
+    return Place + (IsDeep(Type) ? DEEP_SIZES_SIZE : sizeof(int32));
 }
 
 static bool ReadBox(const FEXRAttribute& Attribute, FEXRBox& OutBox)
@@ -130,8 +130,8 @@ static bool ReadBox(const FEXRAttribute& Attribute, FEXRBox& OutBox)
 // Whether a window holds a pixel and its corners are within OpenEXR's limit
 static bool IsValidWindow(const FEXRBox& Window)
 {
-    return Window.MinX <= Window.MaxX && Window.MinY <= Window.MaxY && Window.MinX > -MaxWindowCorner && Window.MinY > -MaxWindowCorner &&
-        Window.MaxX < MaxWindowCorner && Window.MaxY < MaxWindowCorner;
+    return Window.MinX <= Window.MaxX && Window.MinY <= Window.MaxY && Window.MinX > -MAX_WINDOW_CORNER && Window.MinY > -MAX_WINDOW_CORNER &&
+        Window.MaxX < MAX_WINDOW_CORNER && Window.MaxY < MAX_WINDOW_CORNER;
 }
 
 static bool ReadChannelList(const FEXRAttribute& Attribute, TArray<FEXRChannel>& OutChannels)
@@ -187,7 +187,7 @@ static bool ReadTileDesc(const FEXRAttribute& Attribute, FEXRTileDesc& OutTiles)
     const uint8  LevelMode = Mode & 0x0F;
     const uint8  Rounding  = Mode >> 4;
 
-    if (Reader.HasError() || !Attribute.Type.Equals(TEXT("tiledesc")) || Width == 0 || Height == 0 || Width > MaxTileSize || Height > MaxTileSize ||
+    if (Reader.HasError() || !Attribute.Type.Equals(TEXT("tiledesc")) || Width == 0 || Height == 0 || Width > MAX_TILE_SIZE || Height > MAX_TILE_SIZE ||
         LevelMode > uint8(EEXRLevelMode::Ripmap) || Rounding > uint8(EEXRLevelRounding::Up))
     {
         return false;
@@ -520,7 +520,7 @@ static bool RebuildOffsets(const uint8* Data, uint64 Size, uint64 TablesEnd, con
 
         const EEXRPartType Type       = File.Parts[PartIndex].Header.Type;
         const uint64       HeaderSize = GetChunkHeaderSize(Type) + (bMultipart ? sizeof(int32) : 0);
-        const uint64       SizesSize  = IsDeep(Type) ? DeepSizesSize : sizeof(int32);
+        const uint64       SizesSize  = IsDeep(Type) ? DEEP_SIZES_SIZE : sizeof(int32);
         if (!Reader.Seek(Offset + HeaderSize - SizesSize))
         {
             return false;
@@ -1178,7 +1178,7 @@ static bool DecodePart(const uint8* Data, uint64 Size, int32 PartIndex, bool bMu
 bool OpenEXR::IsEXR(const uint8* Data, uint64 Size)
 {
     FBinaryReader Reader(Data, Size);
-    return Reader.ReadUInt32() == EXRMagic && !Reader.HasError();
+    return Reader.ReadUInt32() == EXR_MAGIC && !Reader.HasError();
 }
 
 bool OpenEXR::Read(const uint8* Data, uint64 Size, FEXRFile& OutFile, FString& OutError)
@@ -1187,21 +1187,21 @@ bool OpenEXR::Read(const uint8* Data, uint64 Size, FEXRFile& OutFile, FString& O
     OutFile = FEXRFile();
 
     FBinaryReader Reader(Data, Size);
-    if (Reader.ReadUInt32() != EXRMagic)
+    if (Reader.ReadUInt32() != EXR_MAGIC)
     {
         OutError = FString(TEXT("it isn't an OpenEXR file"));
         return false;
     }
 
     const uint32 Version = Reader.ReadUInt32();
-    if ((Version & 0xFF) != EXRVersion || (Version & ~(0xFFu | EXRKnownFlags)) != 0)
+    if ((Version & 0xFF) != EXR_VERSION || (Version & ~(0xFFu | EXR_KNOWN_FLAGS)) != 0)
     {
         OutError = FString::Printf(TEXT("it's OpenEXR version %u with flags 0x%X, which the reader doesn't know"), Version & 0xFF, Version & ~0xFFu);
         return false;
     }
 
-    const bool bMultipart = (Version & EXRMultipartFlag) != 0;
-    if (bMultipart && (Version & EXRTiledFlag) != 0)
+    const bool bMultipart = (Version & EXR_MULTIPART_FLAG) != 0;
+    if (bMultipart && (Version & EXR_TILED_FLAG) != 0)
     {
         OutError = FString(TEXT("it has several parts but sets the flag of a single tiled one"));
         return false;
@@ -1238,8 +1238,8 @@ bool OpenEXR::Read(const uint8* Data, uint64 Size, FEXRFile& OutFile, FString& O
         // file from another leave that behind. In others the type attribute says it, and the flags have to allow it: deep data only with the
         // non-image flag, and a single part with that flag only deep
         FEXRHeader& Header     = OutFile.Parts[PartIndex].Header;
-        const bool  bTiledFlag = (Version & EXRTiledFlag) != 0;
-        const bool  bDeepFlag  = (Version & EXRNonImageFlag) != 0;
+        const bool  bTiledFlag = (Version & EXR_TILED_FLAG) != 0;
+        const bool  bDeepFlag  = (Version & EXR_NON_IMAGE_FLAG) != 0;
         const bool  bOrdinary  = !bMultipart && !bDeepFlag;
         if (bOrdinary)
         {

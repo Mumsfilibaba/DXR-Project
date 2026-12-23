@@ -19,14 +19,14 @@ enum class EUSDListOpPart : uint8
     Ordered   = 5,
 };
 
-inline constexpr int32 NumListOpParts = 6;
+inline constexpr int32 NUM_LIST_OP_PARTS = 6;
 
 // How many elements deep a layer's paths may go, and targets inside targets: far past any real file's, and what composing one recurses to
-inline constexpr int32 MaxPathDepth       = 256;
-inline constexpr int32 MaxPathTargetDepth = 16;
+inline constexpr int32 MAX_PATH_DEPTH        = 256;
+inline constexpr int32 MAX_PATH_TARGET_DEPTH = 16;
 
 // Array edits' indexes: the end of the array, which an append inserts at
-inline constexpr int64 ArrayEditEndIndex = std::numeric_limits<int64>::min();
+inline constexpr int64 ARRAY_EDIT_END_INDEX = std::numeric_limits<int64>::min();
 
 // The end of the identifier that starts at Start, or Start when none does: letters, digits and underscores, a digit not first, and
 // anything past ASCII
@@ -94,7 +94,7 @@ inline bool IsVariantName(const FString& Name)
 inline bool IsValidPath(const FString& Path, bool bPrimsOnly = false, int32 Depth = 0)
 {
     const int32 Length = Path.Length();
-    if (Length == 0 || Path[0] != '/' || Depth > MaxPathTargetDepth)
+    if (Length == 0 || Path[0] != '/' || Depth > MAX_PATH_TARGET_DEPTH)
     {
         return false;
     }
@@ -343,7 +343,7 @@ inline FUSDValue MakeListOp(EUSDValueType ListOpType)
     FUSDValue ListOp = MakeValue(ListOpType);
     ListOp.Data.Add(0);
     TArray<FUSDValue>& Parts = GetChildren(ListOp);
-    for (int32 Part = 0; Part < NumListOpParts; ++Part)
+    for (int32 Part = 0; Part < NUM_LIST_OP_PARTS; ++Part)
     {
         Parts.Add(MakeValue(GetListOpItemType(ListOpType), true));
     }

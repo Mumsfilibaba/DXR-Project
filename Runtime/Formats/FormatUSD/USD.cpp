@@ -10,7 +10,7 @@ struct FUSDFieldType
     EUSDValueType Type;
 };
 
-static constexpr FUSDFieldType FieldTypes[] =
+static constexpr FUSDFieldType FIELD_TYPES[] =
 {
     { TEXT("active"), EUSDValueType::Bool }, { TEXT("allowedTokens"), EUSDValueType::TokenVector }, { TEXT("assetInfo"), EUSDValueType::Dictionary },
     { TEXT("colorConfiguration"), EUSDValueType::AssetPath }, { TEXT("colorManagementSystem"), EUSDValueType::Token },
@@ -37,7 +37,7 @@ static constexpr FUSDFieldType FieldTypes[] =
 
 EUSDValueType GetMetadataType(const FString& Name)
 {
-    for (const FUSDFieldType& Field : FieldTypes)
+    for (const FUSDFieldType& Field : FIELD_TYPES)
     {
         if (Name == Field.Name)
         {

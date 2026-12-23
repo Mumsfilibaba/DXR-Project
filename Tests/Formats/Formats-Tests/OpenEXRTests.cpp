@@ -15,16 +15,16 @@
 
 // The fixtures' image, written by Fixtures/EXR/write_exr_fixtures.py with Blender 5.2: 37 x 21 pixels, its rows bottom-up in Blender and so
 // flipped in the file
-static constexpr int32 FixtureWidth  = 37;
-static constexpr int32 FixtureHeight = 21;
+static constexpr int32 FIXTURE_WIDTH  = 37;
+static constexpr int32 FIXTURE_HEIGHT = 21;
 
 static float GetFixtureValue(int32 X, int32 Row, int32 Channel)
 {
-    const int32 Y = FixtureHeight - 1 - Row;
+    const int32 Y = FIXTURE_HEIGHT - 1 - Row;
     switch (Channel)
     {
-        case 0:  return float(X) / float(FixtureWidth - 1);
-        case 1:  return float(Y) / float(FixtureHeight - 1);
+        case 0:  return float(X) / float(FIXTURE_WIDTH - 1);
+        case 1:  return float(Y) / float(FIXTURE_HEIGHT - 1);
         case 2:  return float((X * 7 + Y * 13) % 17) / 16.0f * 4.0f - 1.0f;
         default: return 0.25f + 0.5f * float((X + Y) % 2);
     }
@@ -111,16 +111,16 @@ static bool MatchesFixture(const FEXRImage& Image, float Tolerance)
 
         TArray64<float> Values;
         OpenEXR::GetChannelFloats(Image, Index, Values);
-        if (Values.Size() != FixtureWidth * FixtureHeight)
+        if (Values.Size() != FIXTURE_WIDTH * FIXTURE_HEIGHT)
         {
             return false;
         }
 
-        for (int32 Row = 0; Row < FixtureHeight; ++Row)
+        for (int32 Row = 0; Row < FIXTURE_HEIGHT; ++Row)
         {
-            for (int32 X = 0; X < FixtureWidth; ++X)
+            for (int32 X = 0; X < FIXTURE_WIDTH; ++X)
             {
-                if (!TestMath::IsNearRelative(Values[Row * FixtureWidth + X], GetFixtureValue(X, Row, Channel), Tolerance))
+                if (!TestMath::IsNearRelative(Values[Row * FIXTURE_WIDTH + X], GetFixtureValue(X, Row, Channel), Tolerance))
                 {
                     return false;
                 }
@@ -952,10 +952,10 @@ bool OpenEXR_Test()
         FEXRImage Float;
         FString   Error;
         TEST_EXPECT(ReadFixture(TEXT("rgba_half_none.exr"), Half, Error) && Error.IsEmpty());
-        TEST_EXPECT(Half.Levels.Size() == 1 && Half.Levels[0].Width == FixtureWidth && Half.Levels[0].Height == FixtureHeight && Half.Header.Channels.Size() == 4);
+        TEST_EXPECT(Half.Levels.Size() == 1 && Half.Levels[0].Width == FIXTURE_WIDTH && Half.Levels[0].Height == FIXTURE_HEIGHT && Half.Header.Channels.Size() == 4);
         TEST_EXPECT(!Half.Header.Tiles.HasValue() && Half.Levels[0].LevelX == 0 && Half.Levels[0].LevelY == 0);
         TEST_EXPECT(Half.Header.Channels[0].Name.Equals(TEXT("A")) && Half.Header.Channels[3].Name.Equals(TEXT("R")) && Half.Header.Channels[0].Type == EEXRPixelType::Half);
-        TEST_EXPECT(Half.Header.Compression == EEXRCompression::None && Half.Header.DataWindow.MaxX == FixtureWidth - 1);
+        TEST_EXPECT(Half.Header.Compression == EEXRCompression::None && Half.Header.DataWindow.MaxX == FIXTURE_WIDTH - 1);
         TEST_EXPECT(MatchesFixture(Half, 1.0e-3f));
 
         TEST_EXPECT(ReadFixture(TEXT("rgba_float_none.exr"), Float, Error));

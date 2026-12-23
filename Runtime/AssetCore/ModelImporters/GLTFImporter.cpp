@@ -15,7 +15,7 @@ struct FImportedExtension
 
 // The extensions whose content the import applies, or warns of on its own; the others a file uses are named in one warning. A file that
 // requires an image format's has no other image for the texture
-static constexpr FImportedExtension ImportedExtensions[] =
+static constexpr FImportedExtension IMPORTED_EXTENSIONS[] =
 {
     { TEXT("KHR_mesh_quantization"),               true  },
     { TEXT("KHR_texture_transform"),               true  },
@@ -34,20 +34,20 @@ static constexpr FImportedExtension ImportedExtensions[] =
 };
 
 // GL's magnification filter that picks the nearest texel
-static constexpr int32 NearestFilter = 9728;
+static constexpr int32 NEAREST_FILTER = 9728;
 
 // GL's wrap modes, as samplers give them
-static constexpr int32 ClampToEdge    = 33071;
-static constexpr int32 MirroredRepeat = 33648;
+static constexpr int32 CLAMP_TO_EDGE   = 33071;
+static constexpr int32 MIRRORED_REPEAT = 33648;
 
 // The texture views of a material, in the order the one that picks the material's texture coordinates is chosen
-static constexpr int32 NumMaterialTextureViews = 6;
+static constexpr int32 NUM_MATERIAL_TEXTURE_VIEWS = 6;
 
 // A mesh converted to nothing, being of points or lines alone, where -1 is a mesh not yet converted
-static constexpr int32 LeftOutMesh = -2;
+static constexpr int32 LEFT_OUT_MESH = -2;
 
 // The most a dielectric reflects head on, about what the engine's surfaces do when they aren't metal
-static constexpr float LargestDielectricSpecular = 0.05f;
+static constexpr float LARGEST_DIELECTRIC_SPECULAR = 0.05f;
 
 // The values of one accessor, read for a primitive's attribute
 struct FAttributeValues
@@ -88,7 +88,7 @@ static void ReserveMore(TArray<ElementType>& Array, int32 Count)
 
 static const FImportedExtension* FindImportedExtension(const FString& Name)
 {
-    for (const FImportedExtension& Extension : ImportedExtensions)
+    for (const FImportedExtension& Extension : IMPORTED_EXTENSIONS)
     {
         if (Name == Extension.Name)
         {
@@ -145,7 +145,7 @@ static bool HasSameCoordinates(const FGLTFTextureInfo& First, const FGLTFTexture
 
 static EMaterialTextureWrap ToWrap(int32 Mode)
 {
-    return Mode == ClampToEdge ? EMaterialTextureWrap::Clamp : Mode == MirroredRepeat ? EMaterialTextureWrap::Mirror : EMaterialTextureWrap::Repeat;
+    return Mode == CLAMP_TO_EDGE ? EMaterialTextureWrap::Clamp : Mode == MIRRORED_REPEAT ? EMaterialTextureWrap::Mirror : EMaterialTextureWrap::Repeat;
 }
 
 // A node's transform from its parent, its matrix or its translation, rotation and scale composed, column by column as glTF has them
@@ -467,7 +467,7 @@ private:
         Material.MaterialFlags = EMaterialFlags::NormalMapPositiveY;
 
         float BaseAlpha = 1.0f;
-        const FGLTFTextureInfo* Views[NumMaterialTextureViews] = {};
+        const FGLTFTextureInfo* Views[NUM_MATERIAL_TEXTURE_VIEWS] = {};
 
         if (Source.bSpecularGlossiness)
         {
@@ -491,7 +491,7 @@ private:
             }
 
             const float* Specular = Source.SpecularGlossinessSpecularFactor;
-            if (Math::Max(Specular[0], Math::Max(Specular[1], Specular[2])) > LargestDielectricSpecular)
+            if (Math::Max(Specular[0], Math::Max(Specular[1], Specular[2])) > LARGEST_DIELECTRIC_SPECULAR)
             {
                 Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' has a specular colour, which the engine doesn't have, so it reflects as a dielectric"), *Material.Name));
             }
@@ -600,11 +600,11 @@ private:
 
         // The first texture picks the coordinates, and its sampler how they're filtered; one on another set of coordinates, which the engine's
         // one set can't give, is left out, and one through another transform reads the first's
-        static const CHAR_T* const ViewNames[NumMaterialTextureViews] = { TEXT("base colour"), TEXT("normal"), TEXT("roughness"), TEXT("occlusion"), TEXT("emissive"), TEXT("transmission") };
-        const EMaterialTexture::Type ViewTextures[NumMaterialTextureViews] = { EMaterialTexture::Diffuse, EMaterialTexture::Normal, Source.bSpecularGlossiness ? EMaterialTexture::Specular : EMaterialTexture::Roughness,
+        static const CHAR_T* const ViewNames[NUM_MATERIAL_TEXTURE_VIEWS] = { TEXT("base colour"), TEXT("normal"), TEXT("roughness"), TEXT("occlusion"), TEXT("emissive"), TEXT("transmission") };
+        const EMaterialTexture::Type ViewTextures[NUM_MATERIAL_TEXTURE_VIEWS] = { EMaterialTexture::Diffuse, EMaterialTexture::Normal, Source.bSpecularGlossiness ? EMaterialTexture::Specular : EMaterialTexture::Roughness,
                                                                                EMaterialTexture::AmbientOcclusion, EMaterialTexture::Emissive, EMaterialTexture::Transmission };
         const FGLTFTextureInfo* First = nullptr;
-        for (int32 View = 0; View < NumMaterialTextureViews; ++View)
+        for (int32 View = 0; View < NUM_MATERIAL_TEXTURE_VIEWS; ++View)
         {
             if (!Views[View] || Views[View]->Texture < 0)
             {
@@ -616,12 +616,12 @@ private:
                 First = Views[View];
                 Coordinates[MaterialIndex] = GetCoordinates(*First);
                 const int32 Sampler = Data.Textures[First->Texture].Sampler;
-                Material.Filter = Sampler >= 0 && Data.Samplers[Sampler].MagFilter == NearestFilter ? EMaterialTextureFilter::Nearest : EMaterialTextureFilter::Linear;
+                Material.Filter = Sampler >= 0 && Data.Samplers[Sampler].MagFilter == NEAREST_FILTER ? EMaterialTextureFilter::Nearest : EMaterialTextureFilter::Linear;
             }
             else if (GetCoordinates(*Views[View]).Set != Coordinates[MaterialIndex].Set)
             {
                 // Emission and transmission go with their texture, as their factor alone would light or clear all of a surface the texture marks parts of
-                static const CHAR_T* const LeftOutWith[NumMaterialTextureViews] = { TEXT(""), TEXT(""), TEXT(""), TEXT(""), TEXT(", and so is the light it gives off"), TEXT(", and so is the light it lets through") };
+                static const CHAR_T* const LeftOutWith[NUM_MATERIAL_TEXTURE_VIEWS] = { TEXT(""), TEXT(""), TEXT(""), TEXT(""), TEXT(", and so is the light it gives off"), TEXT(", and so is the light it lets through") };
                 GetTextureWarnings().AddUnique(FString::Printf(TEXT("'%s' reads its %s texture through texture coordinates %d, where its first reads %d, which the engine's one set of coordinates can't, so it's left out%s"),
                                                                *Material.Name, ViewNames[View], GetCoordinates(*Views[View]).Set, Coordinates[MaterialIndex].Set, LeftOutWith[View]));
                 Material.Textures[ViewTextures[View]] = -1;
@@ -944,7 +944,7 @@ private:
 
         if (Mesh.Indices.IsEmpty())
         {
-            SceneMeshes[MeshIndex] = LeftOutMesh;
+            SceneMeshes[MeshIndex] = LEFT_OUT_MESH;
             return true;
         }
 

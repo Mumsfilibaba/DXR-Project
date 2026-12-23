@@ -48,11 +48,11 @@ struct FPointAttributeEntry
 
 static_assert(sizeof(FPointAttributeEntry) == 32, "A DXPC attribute entry is 32 bytes");
 
-static constexpr uint32 PayloadMagic   = MakeAssetChunkId("DXPC");
-static constexpr uint32 PayloadVersion = 1;
-static constexpr uint8  GroupFlag      = 1u << 0;
+static constexpr uint32 PAYLOAD_MAGIC   = MakeAssetChunkId("DXPC");
+static constexpr uint32 PAYLOAD_VERSION = 1;
+static constexpr uint8  GROUP_FLAG      = 1u << 0;
 
-static constexpr int32  MaxComponents  = 16;
+static constexpr int32  MAX_ATTRIBUTE_COMPONENTS = 16;
 
 static FJsonValue MakeBounds(const float (&Values)[3])
 {
@@ -154,7 +154,7 @@ bool FPointCloudWriter::AddAttribute(const FPointAttributeDesc& Desc, const uint
         return false;
     }
 
-    if (Desc.Components < 1 || Desc.Components > MaxComponents || Desc.Stride < 1 || Size != PointCloudAssets::GetValuesSize(Desc, Cloud.NumPoints))
+    if (Desc.Components < 1 || Desc.Components > MAX_ATTRIBUTE_COMPONENTS || Desc.Stride < 1 || Size != PointCloudAssets::GetValuesSize(Desc, Cloud.NumPoints))
     {
         OutError = FString::Printf(TEXT("attribute '%s' of %d components and %d per point has %llu bytes where %lld points need %llu"), *Desc.Name, Desc.Components, Desc.Stride, Size, Cloud.NumPoints,
                                    PointCloudAssets::GetValuesSize(Desc, Cloud.NumPoints));
@@ -205,7 +205,7 @@ bool FPointCloudWriter::End(FString& OutError)
             Attribute.Size       = Sizes[CloudIndex][Index];
             Attribute.CRC        = CRCs[CloudIndex][Index];
             Attribute.Type       = static_cast<uint8>(Desc.Type);
-            Attribute.Flags      = Desc.bGroup ? GroupFlag : 0;
+            Attribute.Flags      = Desc.bGroup ? GROUP_FLAG : 0;
             Attribute.Components = static_cast<uint16>(Desc.Components);
             Attribute.Stride     = static_cast<uint32>(Desc.Stride);
             Attribute.NumStrings = static_cast<uint32>(Desc.Strings.Size());
@@ -221,8 +221,8 @@ bool FPointCloudWriter::End(FString& OutError)
 
     Payload.PadTo(PointCloudAssets::BufferAlignment);
     FPointCloudPayloadHeader Header = {};
-    Header.Magic       = PayloadMagic;
-    Header.Version     = PayloadVersion;
+    Header.Magic       = PAYLOAD_MAGIC;
+    Header.Version     = PAYLOAD_VERSION;
     Header.NumClouds   = static_cast<uint32>(Clouds.Size());
     Header.TableOffset = Payload.GetPosition();
     Header.TableSize   = static_cast<uint64>(Table.Size());
@@ -309,9 +309,9 @@ bool FPointCloudReader::OpenAsset(const FString& Filename, FString& OutError)
         return false;
     }
 
-    if (Header.Magic != PayloadMagic || Header.Version != PayloadVersion)
+    if (Header.Magic != PAYLOAD_MAGIC || Header.Version != PAYLOAD_VERSION)
     {
-        OutError = FString::Printf(TEXT("the payload isn't a version %u DXPC point cloud"), PayloadVersion);
+        OutError = FString::Printf(TEXT("the payload isn't a version %u DXPC point cloud"), PAYLOAD_VERSION);
         return false;
     }
 
@@ -387,8 +387,8 @@ bool FPointCloudReader::OpenAsset(const FString& Filename, FString& OutError)
             Desc.Type       = static_cast<EPointAttributeType>(Attribute.Type);
             Desc.Components = Attribute.Components;
             Desc.Stride     = static_cast<int32>(Attribute.Stride);
-            Desc.bGroup     = (Attribute.Flags & GroupFlag) != 0;
-            if (!bRead || Attribute.Type > static_cast<uint8>(EPointAttributeType::String) || Desc.Components < 1 || Desc.Components > MaxComponents || Attribute.Stride < 1 ||
+            Desc.bGroup     = (Attribute.Flags & GROUP_FLAG) != 0;
+            if (!bRead || Attribute.Type > static_cast<uint8>(EPointAttributeType::String) || Desc.Components < 1 || Desc.Components > MAX_ATTRIBUTE_COMPONENTS || Attribute.Stride < 1 ||
                 Attribute.Stride > static_cast<uint32>(std::numeric_limits<int32>::max()) || Attribute.Size != PointCloudAssets::GetValuesSize(Desc, Cloud.NumPoints) ||
                 (Attribute.Size > 0 && Attribute.Offset % PointCloudAssets::BufferAlignment != 0) || Attribute.Offset > PayloadSize || Attribute.Size > PayloadSize - Attribute.Offset)
             {

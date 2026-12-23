@@ -32,13 +32,13 @@ static bool ReadDDSFixture(const CHAR_T* Name, TArray64<uint8>& OutBytes)
     return Handle && File::ReadFile(Handle.Get(), OutBytes);
 }
 
-static constexpr uint32 FlagRGB       = 0x40;
-static constexpr uint32 FlagRGBA      = 0x41;
-static constexpr uint32 FlagFourCC    = 0x4;
-static constexpr uint32 FlagLuminance = 0x20000;
-static constexpr uint32 FlagAlpha     = 0x2;
-static constexpr uint32 FlagBumpDuDv  = 0x80000;
-static constexpr uint32 FlagPalette   = 0x20;
+static constexpr uint32 FLAG_RGB       = 0x40;
+static constexpr uint32 FLAG_RGBA      = 0x41;
+static constexpr uint32 FLAG_FOURCC    = 0x4;
+static constexpr uint32 FLAG_LUMINANCE = 0x20000;
+static constexpr uint32 FLAG_ALPHA     = 0x2;
+static constexpr uint32 FLAG_BUMP_DUDV = 0x80000;
+static constexpr uint32 FLAG_PALETTE   = 0x20;
 
 // What a test file's header says: legacy, by FourCC or masks, or with the DX10 header when DXGIFormat is set
 struct FDDSTestHeader
@@ -87,7 +87,7 @@ static TArray<uint8> MakeDDS(const FDDSTestHeader& Header, const TArray<uint8>& 
     }
 
     AppendUInt32(Bytes, 32);
-    AppendUInt32(Bytes, bDX10 ? FlagFourCC : Header.PixelFlags);
+    AppendUInt32(Bytes, bDX10 ? FLAG_FOURCC : Header.PixelFlags);
     AppendUInt32(Bytes, bDX10 ? DDS::MakeFourCC('D', 'X', '1', '0') : Header.FourCC);
     AppendUInt32(Bytes, Header.BitCount);
     for (const uint32 Mask : Header.Masks)
@@ -161,7 +161,7 @@ static bool ReadError(const TArray<uint8>& Bytes, FString& OutError)
 }
 
 // The header of BlueNoise_Vec2_128_RG.dds, R16G16_UNORM of 128 by 128, as tinyddsloader wrote it
-static constexpr uint8 NoiseHeader[148] =
+static constexpr uint8 NOISE_HEADER[148] =
 {
     0x44, 0x44, 0x53, 0x20, 0x7C, 0x00, 0x00, 0x00, 0x0F, 0x10, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00,
     0x80, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
@@ -268,42 +268,42 @@ bool DDS_Test()
         FDDSFile      File;
         TArray64<float> Colors;
 
-        TEST_EXPECT(ReadColors(MakeMasked(2, FlagRGB, 24, 0xFF0000, 0xFF00, 0xFF, 0), { 0x10, 0x20, 0x30, 0xFF, 0x80, 0x00 }, File, Colors));
+        TEST_EXPECT(ReadColors(MakeMasked(2, FLAG_RGB, 24, 0xFF0000, 0xFF00, 0xFF, 0), { 0x10, 0x20, 0x30, 0xFF, 0x80, 0x00 }, File, Colors));
         TEST_EXPECT(File.Format == 0 && IsColor(Colors, 0, 0x30 / 255.0f, 0x20 / 255.0f, 0x10 / 255.0f, 1.0f) && IsColor(Colors, 1, 0.0f, 0x80 / 255.0f, 1.0f, 1.0f));
         TEST_EXPECT(DDS::GetFormatName(File).Equals(TEXT("legacy 24-bit RGB")) && DDS::GetNumChannels(File) == 3);
 
-        TEST_EXPECT(ReadColors(MakeMasked(1, FlagRGBA, 32, 0xFF0000, 0xFF00, 0xFF, 0xFF000000), { 1, 2, 3, 4 }, File, Colors));
+        TEST_EXPECT(ReadColors(MakeMasked(1, FLAG_RGBA, 32, 0xFF0000, 0xFF00, 0xFF, 0xFF000000), { 1, 2, 3, 4 }, File, Colors));
         TEST_EXPECT(IsColor(Colors, 0, 3 / 255.0f, 2 / 255.0f, 1 / 255.0f, 4 / 255.0f) && DDS::GetNumChannels(File) == 4);
 
-        TEST_EXPECT(ReadColors(MakeMasked(1, FlagRGB, 16, 0xF800, 0x07E0, 0x001F, 0), { 0x1F, 0xF8 }, File, Colors) && IsColor(Colors, 0, 1.0f, 0.0f, 1.0f, 1.0f));
-        TEST_EXPECT(ReadColors(MakeMasked(1, FlagRGBA, 16, 0x7C00, 0x03E0, 0x001F, 0x8000), { 0x00, 0xFC }, File, Colors) && IsColor(Colors, 0, 1.0f, 0.0f, 0.0f, 1.0f));
-        TEST_EXPECT(ReadColors(MakeMasked(1, FlagRGBA, 16, 0x0F00, 0x00F0, 0x000F, 0xF000), { 0x3C, 0x5A }, File, Colors));
+        TEST_EXPECT(ReadColors(MakeMasked(1, FLAG_RGB, 16, 0xF800, 0x07E0, 0x001F, 0), { 0x1F, 0xF8 }, File, Colors) && IsColor(Colors, 0, 1.0f, 0.0f, 1.0f, 1.0f));
+        TEST_EXPECT(ReadColors(MakeMasked(1, FLAG_RGBA, 16, 0x7C00, 0x03E0, 0x001F, 0x8000), { 0x00, 0xFC }, File, Colors) && IsColor(Colors, 0, 1.0f, 0.0f, 0.0f, 1.0f));
+        TEST_EXPECT(ReadColors(MakeMasked(1, FLAG_RGBA, 16, 0x0F00, 0x00F0, 0x000F, 0xF000), { 0x3C, 0x5A }, File, Colors));
         TEST_EXPECT(IsColor(Colors, 0, 10 / 15.0f, 3 / 15.0f, 12 / 15.0f, 5 / 15.0f));
 
-        TEST_EXPECT(ReadColors(MakeMasked(1, FlagLuminance, 8, 0xFF, 0, 0, 0), { 0x40 }, File, Colors) && IsColor(Colors, 0, 0x40 / 255.0f, 0x40 / 255.0f, 0x40 / 255.0f, 1.0f));
+        TEST_EXPECT(ReadColors(MakeMasked(1, FLAG_LUMINANCE, 8, 0xFF, 0, 0, 0), { 0x40 }, File, Colors) && IsColor(Colors, 0, 0x40 / 255.0f, 0x40 / 255.0f, 0x40 / 255.0f, 1.0f));
         TEST_EXPECT(DDS::GetNumChannels(File) == 1);
-        TEST_EXPECT(ReadColors(MakeMasked(1, FlagLuminance | 1, 16, 0xFF, 0, 0, 0xFF00), { 0x80, 0x40 }, File, Colors));
+        TEST_EXPECT(ReadColors(MakeMasked(1, FLAG_LUMINANCE | 1, 16, 0xFF, 0, 0, 0xFF00), { 0x80, 0x40 }, File, Colors));
         TEST_EXPECT(IsColor(Colors, 0, 0x80 / 255.0f, 0x80 / 255.0f, 0x80 / 255.0f, 0x40 / 255.0f) && DDS::GetNumChannels(File) == 2);
-        TEST_EXPECT(ReadColors(MakeMasked(1, FlagAlpha, 8, 0, 0, 0, 0xFF), { 0x7F }, File, Colors) && IsColor(Colors, 0, 0.0f, 0.0f, 0.0f, 127 / 255.0f));
+        TEST_EXPECT(ReadColors(MakeMasked(1, FLAG_ALPHA, 8, 0, 0, 0, 0xFF), { 0x7F }, File, Colors) && IsColor(Colors, 0, 0.0f, 0.0f, 0.0f, 127 / 255.0f));
 
         // Bump data is signed, -127 the lowest
-        TEST_EXPECT(ReadColors(MakeMasked(1, FlagBumpDuDv, 16, 0xFF, 0xFF00, 0, 0), { 0x7F, 0x81 }, File, Colors) && IsColor(Colors, 0, 1.0f, -1.0f, 0.0f, 1.0f));
+        TEST_EXPECT(ReadColors(MakeMasked(1, FLAG_BUMP_DUDV, 16, 0xFF, 0xFF00, 0, 0), { 0x7F, 0x81 }, File, Colors) && IsColor(Colors, 0, 1.0f, -1.0f, 0.0f, 1.0f));
 
         // Q8W8V8U8's fourth channel is signed too and has no flag for alpha; A2W10V10U10's of two bits isn't signed
-        TEST_EXPECT(ReadColors(MakeMasked(1, FlagBumpDuDv, 32, 0xFF, 0xFF00, 0xFF0000, 0xFF000000), { 0x7F, 0x81, 0x00, 0x81 }, File, Colors) && IsColor(Colors, 0, 1.0f, -1.0f, 0.0f, -1.0f));
-        TEST_EXPECT(ReadColors(MakeMasked(1, FlagBumpDuDv, 32, 0x3FF00000, 0xFFC00, 0x3FF, 0xC0000000), { 0x01, 0x02, 0xF0, 0xDF }, File, Colors) && IsColor(Colors, 0, 1.0f, 0.0f, -1.0f, 1.0f));
+        TEST_EXPECT(ReadColors(MakeMasked(1, FLAG_BUMP_DUDV, 32, 0xFF, 0xFF00, 0xFF0000, 0xFF000000), { 0x7F, 0x81, 0x00, 0x81 }, File, Colors) && IsColor(Colors, 0, 1.0f, -1.0f, 0.0f, -1.0f));
+        TEST_EXPECT(ReadColors(MakeMasked(1, FLAG_BUMP_DUDV, 32, 0x3FF00000, 0xFFC00, 0x3FF, 0xC0000000), { 0x01, 0x02, 0xF0, 0xDF }, File, Colors) && IsColor(Colors, 0, 1.0f, 0.0f, -1.0f, 1.0f));
         TEST_EXPECT(DDS::IsSigned(File));
 
         // D3DX's R32F names its whole pixel red
         const float   Value = 2.5f;
         TArray<uint8> Float(reinterpret_cast<const uint8*>(&Value), 4);
-        TEST_EXPECT(ReadColors(MakeMasked(1, FlagRGB, 32, 0xFFFFFFFF, 0, 0, 0), Float, File, Colors) && File.Format == 41 && Colors.Size() == 4 && Colors[0] == 2.5f && DDS::IsHDR(File));
+        TEST_EXPECT(ReadColors(MakeMasked(1, FLAG_RGB, 32, 0xFFFFFFFF, 0, 0, 0), Float, File, Colors) && File.Format == 41 && Colors.Size() == 4 && Colors[0] == 2.5f && DDS::IsHDR(File));
 
         // Either 10:10:10:2 header reads with red and blue the other way round from its masks, as D3DX wrote them
         const uint32  Packed = (1023u << 20) | (3u << 30);
         TArray<uint8> Bits(reinterpret_cast<const uint8*>(&Packed), 4);
-        TEST_EXPECT(ReadColors(MakeMasked(1, FlagRGBA, 32, 0x3FF, 0xFFC00, 0x3FF00000, 0xC0000000), Bits, File, Colors) && IsColor(Colors, 0, 1.0f, 0.0f, 0.0f, 1.0f));
-        TEST_EXPECT(ReadColors(MakeMasked(1, FlagRGBA, 32, 0x3FF00000, 0xFFC00, 0x3FF, 0xC0000000), Bits, File, Colors) && IsColor(Colors, 0, 0.0f, 0.0f, 1.0f, 1.0f));
+        TEST_EXPECT(ReadColors(MakeMasked(1, FLAG_RGBA, 32, 0x3FF, 0xFFC00, 0x3FF00000, 0xC0000000), Bits, File, Colors) && IsColor(Colors, 0, 1.0f, 0.0f, 0.0f, 1.0f));
+        TEST_EXPECT(ReadColors(MakeMasked(1, FLAG_RGBA, 32, 0x3FF00000, 0xFFC00, 0x3FF, 0xC0000000), Bits, File, Colors) && IsColor(Colors, 0, 0.0f, 0.0f, 1.0f, 1.0f));
 
         // An 8-bit palette follows the header, red, green, blue and alpha bytes
         TArray<uint8> Palette;
@@ -313,11 +313,11 @@ bool DDS_Test()
         Palette[5 * 4 + 2] = 0x40;
         Palette[5 * 4 + 3] = 0x80;
         Palette.Add(5);
-        TEST_EXPECT(ReadColors(MakeMasked(1, FlagPalette, 8, 0, 0, 0, 0), Palette, File, Colors) && IsColor(Colors, 0, 0x10 / 255.0f, 0x20 / 255.0f, 0x40 / 255.0f, 0x80 / 255.0f));
+        TEST_EXPECT(ReadColors(MakeMasked(1, FLAG_PALETTE, 8, 0, 0, 0, 0), Palette, File, Colors) && IsColor(Colors, 0, 0x10 / 255.0f, 0x20 / 255.0f, 0x40 / 255.0f, 0x80 / 255.0f));
 
         FString Error;
         TEST_EXPECT(ReadError(MakeDDS(MakeMasked(1, 0x100, 8, 0xFF, 0, 0, 0), { 0 }), Error) && Error.Contains(TEXT("0x00000100")));
-        TEST_EXPECT(ReadError(MakeDDS(MakeMasked(1, FlagRGB, 16, 0xF0F0, 0x0F00, 0x000F, 0), { 0, 0 }), Error) && Error.Contains(TEXT("runs of bits")));
+        TEST_EXPECT(ReadError(MakeDDS(MakeMasked(1, FLAG_RGB, 16, 0xF0F0, 0x0F00, 0x000F, 0), { 0, 0 }), Error) && Error.Contains(TEXT("runs of bits")));
     }
 
     TEST_SECTION(TEXT("FourCCs: DXT1 to DXT5 as BC1 to BC3, DXT2 and DXT4 premultiplied, ATI and BC4/BC5 codes, D3DFORMAT numbers, NVIDIA's sRGB flag"));
@@ -326,7 +326,7 @@ bool DDS_Test()
         FDDSTestHeader      Header;
         Header.Width      = 4;
         Header.Height     = 4;
-        Header.PixelFlags = FlagFourCC;
+        Header.PixelFlags = FLAG_FOURCC;
         Header.FourCC     = DDS::MakeFourCC('D', 'X', 'T', '1');
 
         FDDSFile      File;
@@ -338,11 +338,11 @@ bool DDS_Test()
         TEST_EXPECT(Colors.Size() == 64 && Memory::Memcmp(Colors.Data(), Texels, sizeof(Texels)) == 0);
 
         Header.Reserved9  = DDS::MakeFourCC('N', 'V', 'T', 'T');
-        Header.PixelFlags = FlagFourCC | 0x40000000;
+        Header.PixelFlags = FLAG_FOURCC | 0x40000000;
         TEST_EXPECT(ReadColors(Header, Block, File, Colors) && File.Format == 71 && File.bSRGB);
 
         Header.Reserved9  = 0;
-        Header.PixelFlags = FlagFourCC;
+        Header.PixelFlags = FLAG_FOURCC;
         Header.FourCC     = DDS::MakeFourCC('D', 'X', 'T', '4');
         TArray<uint8> Wide = Block;
         Wide.Append(Block);
@@ -355,7 +355,7 @@ bool DDS_Test()
 
         // D3DFMT_A16B16G16R16F
         FDDSTestHeader Halves;
-        Halves.PixelFlags = FlagFourCC;
+        Halves.PixelFlags = FLAG_FOURCC;
         Halves.FourCC     = 113;
         TArray<uint8> Pixel;
         for (const float Channel : { 1.0f, 0.5f, -2.0f, 1.0f })
@@ -491,7 +491,7 @@ bool DDS_Test()
         TEST_EXPECT(DDS::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), File, Error) && File.Surfaces[0].RowPitch == 16 && File.Surfaces[1].Offset == 32 && File.Surfaces[2].Offset == 40);
 
         // A legacy cube map, each face's mips in turn
-        FDDSTestHeader Cube = MakeMasked(4, FlagLuminance, 8, 0xFF, 0, 0, 0);
+        FDDSTestHeader Cube = MakeMasked(4, FLAG_LUMINANCE, 8, 0xFF, 0, 0, 0);
         Cube.Height = 4;
         Cube.Mips   = 2;
         Cube.Caps2  = 0x200 | 0xFC00;
@@ -512,7 +512,7 @@ bool DDS_Test()
         TEST_EXPECT(DDS::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), File, Error) && File.bCube && File.ArraySize == 2 && DDS::GetNumLayers(File) == 12);
 
         // A volume's mips each hold their depth slices, halving too
-        FDDSTestHeader Volume = MakeMasked(4, FlagLuminance, 8, 0xFF, 0, 0, 0);
+        FDDSTestHeader Volume = MakeMasked(4, FLAG_LUMINANCE, 8, 0xFF, 0, 0, 0);
         Volume.Height = 4;
         Volume.Depth  = 4;
         Volume.Mips   = 3;
@@ -631,20 +631,20 @@ bool DDS_Test()
 
         TArray<FDDSTestHeader> Headers =
         {
-            MakeMasked(3, FlagRGB, 24, 0xFF0000, 0xFF00, 0xFF, 0),
-            MakeMasked(3, FlagRGBA, 32, 0xFF0000, 0xFF00, 0xFF, 0xFF000000),
-            MakeMasked(3, FlagRGBA, 32, 0x3FF00000, 0xFFC00, 0x3FF, 0xC0000000),
-            MakeMasked(3, FlagRGBA, 32, 0x3FF, 0xFFC00, 0x3FF00000, 0xC0000000),
-            MakeMasked(3, FlagRGBA, 16, 0x7C00, 0x3E0, 0x1F, 0x8000),
-            MakeMasked(3, FlagLuminance, 8, 0xFF, 0, 0, 0),
-            MakeMasked(3, FlagLuminance | 1, 16, 0xFF, 0, 0, 0xFF00),
-            MakeMasked(3, FlagAlpha, 8, 0, 0, 0, 0xFF),
-            MakeMasked(3, FlagBumpDuDv, 16, 0xFF, 0xFF00, 0, 0),
-            MakeMasked(3, FlagBumpDuDv, 32, 0xFF, 0xFF00, 0xFF0000, 0xFF000000),
-            MakeMasked(3, FlagBumpDuDv, 32, 0x3FF00000, 0xFFC00, 0x3FF, 0xC0000000),
+            MakeMasked(3, FLAG_RGB, 24, 0xFF0000, 0xFF00, 0xFF, 0),
+            MakeMasked(3, FLAG_RGBA, 32, 0xFF0000, 0xFF00, 0xFF, 0xFF000000),
+            MakeMasked(3, FLAG_RGBA, 32, 0x3FF00000, 0xFFC00, 0x3FF, 0xC0000000),
+            MakeMasked(3, FLAG_RGBA, 32, 0x3FF, 0xFFC00, 0x3FF00000, 0xC0000000),
+            MakeMasked(3, FLAG_RGBA, 16, 0x7C00, 0x3E0, 0x1F, 0x8000),
+            MakeMasked(3, FLAG_LUMINANCE, 8, 0xFF, 0, 0, 0),
+            MakeMasked(3, FLAG_LUMINANCE | 1, 16, 0xFF, 0, 0, 0xFF00),
+            MakeMasked(3, FLAG_ALPHA, 8, 0, 0, 0, 0xFF),
+            MakeMasked(3, FLAG_BUMP_DUDV, 16, 0xFF, 0xFF00, 0, 0),
+            MakeMasked(3, FLAG_BUMP_DUDV, 32, 0xFF, 0xFF00, 0xFF0000, 0xFF000000),
+            MakeMasked(3, FLAG_BUMP_DUDV, 32, 0x3FF00000, 0xFFC00, 0x3FF, 0xC0000000),
             MakeMasked(3, 0x40000, 32, 0xFF, 0xFF00, 0xFF0000, 0),
-            MakeMasked(3, FlagPalette, 8, 0, 0, 0, 0),
-            MakeMasked(3, FlagPalette | 1, 16, 0, 0, 0, 0xFF00),
+            MakeMasked(3, FLAG_PALETTE, 8, 0, 0, 0, 0),
+            MakeMasked(3, FLAG_PALETTE | 1, 16, 0, 0, 0, 0xFF00),
         };
 
         for (const uint32 FourCC : { DDS::MakeFourCC('D', 'X', 'T', '1'), DDS::MakeFourCC('D', 'X', 'T', '2'), DDS::MakeFourCC('D', 'X', 'T', '4'),
@@ -653,12 +653,12 @@ bool DDS_Test()
         {
             FDDSTestHeader Header;
             Header.Width      = 3;
-            Header.PixelFlags = FlagFourCC;
+            Header.PixelFlags = FLAG_FOURCC;
             Header.FourCC     = FourCC;
             Headers.Add(Header);
         }
 
-        FDDSTestHeader Marked = MakeMasked(3, FlagRGBA | 0xC0000000, 32, 0xFF, 0xFF00, 0xFF0000, 0xFF000000);
+        FDDSTestHeader Marked = MakeMasked(3, FLAG_RGBA | 0xC0000000, 32, 0xFF, 0xFF00, 0xFF0000, 0xFF000000);
         Marked.Reserved9 = DDS::MakeFourCC('N', 'V', 'T', 'T');
         Headers.Add(Marked);
         for (const FDDSTestHeader& Header : Headers)
@@ -703,7 +703,7 @@ bool DDS_Test()
         const FDDSFile  Noise = MakeNoiseFile(35, EDDSDimension::Texture2D, 128, 128, 1, 1);
         TArray64<uint8> Bytes;
         FString         Error;
-        TEST_EXPECT(DDS::Write(Noise, Bytes, Error) && Bytes.Size() == 148 + 128 * 128 * 4 && Memory::Memcmp(Bytes.Data(), NoiseHeader, sizeof(NoiseHeader)) == 0);
+        TEST_EXPECT(DDS::Write(Noise, Bytes, Error) && Bytes.Size() == 148 + 128 * 128 * 4 && Memory::Memcmp(Bytes.Data(), NOISE_HEADER, sizeof(NOISE_HEADER)) == 0);
 
         // Blocks give the largest mip's size and the rest a row's; mips, layers and volumes are named among the capabilities
         for (const EDDSHeader Header : { EDDSHeader::DX10, EDDSHeader::LegacyWherePossible })

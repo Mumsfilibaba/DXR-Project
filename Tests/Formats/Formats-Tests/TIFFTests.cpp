@@ -9,11 +9,11 @@
 
 #include "TestCommon/TestMacros.h"
 
-static constexpr int32 FixtureWidth  = 37;
-static constexpr int32 FixtureHeight = 21;
+static constexpr int32 FIXTURE_WIDTH  = 37;
+static constexpr int32 FIXTURE_HEIGHT = 21;
 
-static constexpr uint16 TypeShort = 3;
-static constexpr uint16 TypeLong  = 4;
+static constexpr uint16 TYPE_SHORT = 3;
+static constexpr uint16 TYPE_LONG  = 4;
 
 // The fixtures' 8-bit samples, as write_tiff_fixtures.py makes them
 static uint8 GetPattern8(int32 X, int32 Y, int32 Channel)
@@ -52,19 +52,19 @@ static float GetDeepPattern(EDeepPattern Pattern, int32 X, int32 Y, int32 Channe
 // Whether a deeper fixture decoded to its pattern, as floats: grey repeated, and alpha from the last channel or 1
 static bool MatchesDeepPattern(const FTIFFImage& Image, int32 NumChannels, EDeepPattern Pattern)
 {
-    if (Image.Width != FixtureWidth || Image.Height != FixtureHeight || Image.NumChannels != NumChannels || !Image.bDeep || Image.bHDR != (Pattern == EDeepPattern::Float) ||
-        Image.Colors.Size() != FixtureWidth * FixtureHeight * 4)
+    if (Image.Width != FIXTURE_WIDTH || Image.Height != FIXTURE_HEIGHT || Image.NumChannels != NumChannels || !Image.bDeep || Image.bHDR != (Pattern == EDeepPattern::Float) ||
+        Image.Colors.Size() != FIXTURE_WIDTH * FIXTURE_HEIGHT * 4)
     {
         return false;
     }
 
     const bool  bAlpha   = NumChannels == 2 || NumChannels == 4;
     const int32 NumColor = NumChannels >= 3 ? 3 : 1;
-    for (int32 Y = 0; Y < FixtureHeight; ++Y)
+    for (int32 Y = 0; Y < FIXTURE_HEIGHT; ++Y)
     {
-        for (int32 X = 0; X < FixtureWidth; ++X)
+        for (int32 X = 0; X < FIXTURE_WIDTH; ++X)
         {
-            const float* Color = Image.Colors.Data() + (Y * FixtureWidth + X) * 4;
+            const float* Color = Image.Colors.Data() + (Y * FIXTURE_WIDTH + X) * 4;
             for (int32 Channel = 0; Channel < 3; ++Channel)
             {
                 if (Color[Channel] != GetDeepPattern(Pattern, X, Y, NumColor == 3 ? Channel : 0))
@@ -99,18 +99,18 @@ static bool ReadFixture(const CHAR_T* Name, FTIFFImage& OutImage, FString& OutEr
 // Whether an 8-bit fixture decoded to the pattern: grey repeated, RGB as written, and alpha from the last channel or opaque
 static bool MatchesPattern8(const FTIFFImage& Image, int32 NumChannels, bool bAssociated)
 {
-    if (Image.Width != FixtureWidth || Image.Height != FixtureHeight || Image.NumChannels != NumChannels || Image.bDeep || Image.Pixels.Size() != FixtureWidth * FixtureHeight * 4)
+    if (Image.Width != FIXTURE_WIDTH || Image.Height != FIXTURE_HEIGHT || Image.NumChannels != NumChannels || Image.bDeep || Image.Pixels.Size() != FIXTURE_WIDTH * FIXTURE_HEIGHT * 4)
     {
         return false;
     }
 
     const bool  bAlpha   = NumChannels == 2 || NumChannels == 4;
     const int32 NumColor = NumChannels >= 3 ? 3 : 1;
-    for (int32 Y = 0; Y < FixtureHeight; ++Y)
+    for (int32 Y = 0; Y < FIXTURE_HEIGHT; ++Y)
     {
-        for (int32 X = 0; X < FixtureWidth; ++X)
+        for (int32 X = 0; X < FIXTURE_WIDTH; ++X)
         {
-            const uint8* Pixel = Image.Pixels.Data() + (Y * FixtureWidth + X) * 4;
+            const uint8* Pixel = Image.Pixels.Data() + (Y * FIXTURE_WIDTH + X) * 4;
             const uint32 Alpha = bAlpha ? GetPattern8(X, Y, NumColor) : 255;
             for (int32 Channel = 0; Channel < 3; ++Channel)
             {
@@ -139,7 +139,7 @@ static bool MatchesPattern8(const FTIFFImage& Image, int32 NumChannels, bool bAs
 struct FTestField
 {
     uint16         Tag  = 0;
-    uint16         Type = TypeShort;
+    uint16         Type = TYPE_SHORT;
     TArray<uint32> Values;
 };
 
@@ -172,10 +172,10 @@ public:
         {
             FTestField Offsets;
             Offsets.Tag  = 273;
-            Offsets.Type = TypeLong;
+            Offsets.Type = TYPE_LONG;
             FTestField Counts;
             Counts.Tag  = 279;
-            Counts.Type = TypeLong;
+            Counts.Type = TYPE_LONG;
             for (const TArray<uint8>& Strip : Page.Strips)
             {
                 Offsets.Values.Add(static_cast<uint32>(Bytes.Size()));
@@ -211,7 +211,7 @@ public:
             for (int32 Index = 0; Index < Fields.Size(); ++Index)
             {
                 const FTestField& Field = Fields[Index];
-                const int32       Size  = Field.Values.Size() * (Field.Type == TypeShort ? 2 : 4);
+                const int32       Size  = Field.Values.Size() * (Field.Type == TYPE_SHORT ? 2 : 4);
                 int32             At    = Pointers[Index];
                 if (Size > 4)
                 {
@@ -222,7 +222,7 @@ public:
 
                 for (const uint32 Value : Field.Values)
                 {
-                    if (Field.Type == TypeShort)
+                    if (Field.Type == TYPE_SHORT)
                     {
                         Patch16(At, static_cast<uint16>(Value));
                         At += 2;
@@ -271,7 +271,7 @@ private:
     TArray<uint8> Bytes;
 };
 
-static FTestField MakeField(uint16 Tag, const TArray<uint32>& Values, uint16 Type = TypeShort)
+static FTestField MakeField(uint16 Tag, const TArray<uint32>& Values, uint16 Type = TYPE_SHORT)
 {
     FTestField Field;
     Field.Tag    = Tag;
@@ -496,13 +496,13 @@ bool TIFF_Test()
         TArray<uint8>           Bytes;
         TFileRef<IPlatformFile> FileHandle = FPlatformFile::OpenForRead(Paths::GetEngineDir() + TEXT("/Tests/Formats/Formats-Tests/Fixtures/TIFF/rgba8.tif"));
         TEST_EXPECT(FileHandle && File::ReadFile(FileHandle.Get(), Bytes) && TIFF::IsTIFF(Bytes.Data(), static_cast<uint64>(Bytes.Size())));
-        TEST_EXPECT(TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, Image, Error) && Image.Width == FixtureWidth && Image.NumChannels == 4 && Image.Pixels.IsEmpty());
+        TEST_EXPECT(TIFF::Read(Bytes.Data(), static_cast<uint64>(Bytes.Size()), false, Image, Error) && Image.Width == FIXTURE_WIDTH && Image.NumChannels == 4 && Image.Pixels.IsEmpty());
     }
 
     TEST_SECTION(TEXT("A page by its number among the full-resolution ones, a reduced-resolution one between them passed over, and one past them refused"));
     {
         FTestPage Reduced = MakePage(1, 1, 1, 1, { 50 });
-        SetField(Reduced, MakeField(254, { 1 }, TypeLong));
+        SetField(Reduced, MakeField(254, { 1 }, TYPE_LONG));
         const TArray<uint8> Bytes = FTIFFWriter(false).Write({ MakePage(1, 1, 1, 1, { 10 }), Reduced, MakePage(1, 1, 1, 1, { 200 }) });
 
         FTIFFImage First;
@@ -528,7 +528,7 @@ bool TIFF_Test()
 
         // A reduced-resolution page first, as a thumbnail, then the image
         FTestPage Thumbnail = MakePage(1, 1, 1, 1, { 99 });
-        Thumbnail.Fields.Add(MakeField(254, { 1 }, TypeLong));
+        Thumbnail.Fields.Add(MakeField(254, { 1 }, TYPE_LONG));
         TEST_EXPECT(ReadBytes(FTIFFWriter(true).Write({ Thumbnail, MakePage(2, 1, 1, 1, { 10, 20 }) }), Image, Error) && Image.Width == 2 && HasPixel(Image, 1, 20, 20, 20, 255));
 
         // RGB, unassociated alpha and an unspecified extra sample
@@ -793,7 +793,7 @@ bool TIFF_Test()
         TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ MakePage(2, 2, 1, 1, { 1, 2, 3 }) }), Image, Error) && Error.Contains(TEXT("strip 0's 3 bytes")));
 
         FTestPage OnlyThumbnail = MakePage(1, 1, 1, 1, { 1 });
-        OnlyThumbnail.Fields.Add(MakeField(254, { 1 }, TypeLong));
+        OnlyThumbnail.Fields.Add(MakeField(254, { 1 }, TYPE_LONG));
         TEST_EXPECT(!ReadBytes(FTIFFWriter(false).Write({ OnlyThumbnail }), Image, Error) && Error.Contains(TEXT("no full-resolution image")));
 
         TEST_EXPECT(!ReadBytes({ 'P', 'N', 'G', ' ', 0, 0, 0, 0 }, Image, Error) && Error.Contains(TEXT("TIFF header")));
@@ -880,7 +880,7 @@ bool TIFF_Test()
         for (const uint32 Kind : { 1u, 4u, 5u })
         {
             FTestPage Mask = MakePage(1, 1, 1, 1, { 50 });
-            SetField(Mask, MakeField(254, { Kind }, TypeLong));
+            SetField(Mask, MakeField(254, { Kind }, TYPE_LONG));
 
             FTIFFImage Image;
             FString    Error;
@@ -889,7 +889,7 @@ bool TIFF_Test()
 
         // The second of three pages is of a document of several, which is one
         FTestPage Paged = MakePage(1, 1, 1, 1, { 20 });
-        SetField(Paged, MakeField(254, { 2 }, TypeLong));
+        SetField(Paged, MakeField(254, { 2 }, TYPE_LONG));
         FTIFFImage Image;
         FString    Error;
         TEST_EXPECT(ReadBytes(FTIFFWriter(false).Write({ MakePage(1, 1, 1, 1, { 10 }), Paged, MakePage(1, 1, 1, 1, { 30 }) }), Image, Error) && Image.NumPages == 3);
@@ -1003,8 +1003,8 @@ bool TIFF_Test()
 
         FTestPage Tiled = MakePage(16, 16, 64, 1, { 1 });
         SetField(Tiled, MakeField(258, Bits));
-        Tiled.Fields.Add(MakeField(322, { 65536 }, TypeLong));
-        Tiled.Fields.Add(MakeField(323, { 65536 }, TypeLong));
+        Tiled.Fields.Add(MakeField(322, { 65536 }, TYPE_LONG));
+        Tiled.Fields.Add(MakeField(323, { 65536 }, TYPE_LONG));
         Tiled.Fields.Add(MakeField(339, { 3 }));
         for (const uint32 Compression : { 1u, 5u, 8u, 32773u })
         {

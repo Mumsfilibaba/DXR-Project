@@ -9,22 +9,22 @@
 // for column vectors, the rotation in its order and the pre- and post-rotations in XYZ, with the inherit type deciding how a parent's
 // scale reaches its children (FbxTransform::EInheritType)
 
-static constexpr double DegreesToRadians      = 3.14159265358979323846 / 180.0;
-static constexpr int64  TimeUnitsVersion7     = 46186158000;
-static constexpr int64  TimeUnitsVersion8     = 141120000;
-static constexpr int64  TimeCodeHeaderVersion = 1004;
-static constexpr uint32 Version8              = 8000;
-static constexpr uint32 Version7              = 7000;
-static constexpr uint32 Version6              = 6000;
+static constexpr double DEGREES_TO_RADIANS       = 3.14159265358979323846 / 180.0;
+static constexpr int64  TIME_UNITS_VERSION7      = 46186158000;
+static constexpr int64  TIME_UNITS_VERSION8      = 141120000;
+static constexpr int64  TIME_CODE_HEADER_VERSION = 1004;
+static constexpr uint32 VERSION8                 = 8000;
+static constexpr uint32 VERSION7                 = 7000;
+static constexpr uint32 VERSION6                 = 6000;
 
 // FbxTime::EMode's frames a second, by mode; 0 is the default mode and 14 the custom rate
-static constexpr double FrameRates[] =
+static constexpr double FRAME_RATES[] =
 {
     30.0, 120.0, 100.0, 60.0, 50.0, 48.0, 30.0, 30.0, 30.0 / 1.001, 30.0 / 1.001, 25.0, 24.0, 1000.0, 24.0 / 1.001, -1.0, 96.0, 72.0, 60.0 / 1.001, 120.0 / 1.001,
 };
 
 // The Definitions template an object's class and sub-class take, as the FBX SDK names its classes
-static constexpr const CHAR_T* TemplateNames[][3] =
+static constexpr const CHAR_T* TEMPLATE_NAMES[][3] =
 {
     { TEXT("Model"),              nullptr,                      TEXT("FbxNode") },
     { TEXT("Geometry"),           TEXT("Mesh"),                 TEXT("FbxMesh") },
@@ -73,10 +73,10 @@ static constexpr const CHAR_T* TemplateNames[][3] =
 };
 
 // The nodes of a version 6 model that hold its geometry
-static constexpr const CHAR_T* GeometryNodes[] = { TEXT("Vertices"), TEXT("PolygonVertexIndex"), TEXT("Points"), TEXT("KnotVector"), TEXT("KnotVectorU") };
+static constexpr const CHAR_T* GEOMETRY_NODES[] = { TEXT("Vertices"), TEXT("PolygonVertexIndex"), TEXT("Points"), TEXT("KnotVector"), TEXT("KnotVectorU") };
 
 // The properties of a material a version 6 texture element may name without its "Color"
-static constexpr const CHAR_T* ColorNames[] = { TEXT("Diffuse"), TEXT("Emissive"), TEXT("Ambient"), TEXT("Specular"), TEXT("Transparent"), TEXT("Reflection") };
+static constexpr const CHAR_T* COLOR_NAMES[] = { TEXT("Diffuse"), TEXT("Emissive"), TEXT("Ambient"), TEXT("Specular"), TEXT("Transparent"), TEXT("Reflection") };
 
 // The property of a material a version 6 mesh's textures are for by their layer element's name: the diffuse colour for LayerElementTexture,
 // and the one named in LayerElementEmissive_Textures and its like; empty for another element
@@ -96,7 +96,7 @@ static FString GetTextureProperty(const FString& Element)
 
     FString Property = Element.SubString(PrefixLength, Element.Length() - PrefixLength - SuffixLength);
     Property = Property.EndsWith(TEXT("_")) ? Property.SubString(0, Property.Length() - 1) : Property;
-    for (const CHAR_T* Color : ColorNames)
+    for (const CHAR_T* Color : COLOR_NAMES)
     {
         if (Property == Color)
         {
@@ -320,7 +320,7 @@ bool FFBXScene::Read(const FFBXDocument& InDocument, FString& OutError)
     GlobalSettings = FFBXGlobalSettings();
 
     const uint32 Version = Document->GetVersion();
-    if (Version > 0 && Version < Version6)
+    if (Version > 0 && Version < VERSION6)
     {
         OutError = FString::Printf(TEXT("it's FBX version %u, and those before 6000 aren't read"), Version);
         return false;
@@ -609,11 +609,11 @@ int32 FFBXScene::FindTemplate(const FFBXObject& Object) const
         Wanted = Shading == TEXT("lambert") ? FString(TEXT("FbxSurfaceLambert")) : FString(TEXT("FbxSurfacePhong"));
     }
 
-    for (int32 Entry = 0; Entry < static_cast<int32>(sizeof(TemplateNames) / sizeof(TemplateNames[0])) && Wanted.IsEmpty(); ++Entry)
+    for (int32 Entry = 0; Entry < static_cast<int32>(sizeof(TEMPLATE_NAMES) / sizeof(TEMPLATE_NAMES[0])) && Wanted.IsEmpty(); ++Entry)
     {
-        if (Object.Class == TemplateNames[Entry][0] && (!TemplateNames[Entry][1] || Object.SubClass == TemplateNames[Entry][1]))
+        if (Object.Class == TEMPLATE_NAMES[Entry][0] && (!TEMPLATE_NAMES[Entry][1] || Object.SubClass == TEMPLATE_NAMES[Entry][1]))
         {
-            Wanted = TemplateNames[Entry][2];
+            Wanted = TEMPLATE_NAMES[Entry][2];
         }
     }
 
@@ -796,7 +796,7 @@ void FFBXScene::ReadObjects()
         if (bNamed && Node.Name == TEXT("Model"))
         {
             bool bGeometry = false;
-            for (const CHAR_T* GeometryNode : GeometryNodes)
+            for (const CHAR_T* GeometryNode : GEOMETRY_NODES)
             {
                 bGeometry = bGeometry || Document->FindChild(Child, GeometryNode) >= 0;
             }
@@ -1059,15 +1059,15 @@ void FFBXScene::LinkModelTextures()
 void FFBXScene::ReadTimeUnits()
 {
     // Version 8000 counts 141120000 units a second; 7700 does when FBXHeaderExtension > OtherFlags > TCDefinition opts into it
-    TimeUnitsPerSecond = Document->GetVersion() >= Version8 ? TimeUnitsVersion8 : TimeUnitsVersion7;
+    TimeUnitsPerSecond = Document->GetVersion() >= VERSION8 ? TIME_UNITS_VERSION8 : TIME_UNITS_VERSION7;
     const int32 Header        = Document->FindChild(0, TEXT("FBXHeaderExtension"));
     const int32 HeaderVersion = Header >= 0 ? Document->FindChild(Header, TEXT("FBXHeaderVersion")) : -1;
     const int32 OtherFlags    = Header >= 0 ? Document->FindChild(Header, TEXT("OtherFlags")) : -1;
     const int32 Definition    = OtherFlags >= 0 ? Document->FindChild(OtherFlags, TEXT("TCDefinition")) : -1;
     if (HeaderVersion >= 0 && Definition >= 0 && Document->GetNode(HeaderVersion).NumProperties > 0 && Document->GetNode(Definition).NumProperties > 0 &&
-        Document->GetInteger(Document->GetProperty(Document->GetNode(HeaderVersion), 0)) >= TimeCodeHeaderVersion)
+        Document->GetInteger(Document->GetProperty(Document->GetNode(HeaderVersion), 0)) >= TIME_CODE_HEADER_VERSION)
     {
-        TimeUnitsPerSecond = Document->GetInteger(Document->GetProperty(Document->GetNode(Definition), 0)) == 127 ? TimeUnitsVersion7 : TimeUnitsVersion8;
+        TimeUnitsPerSecond = Document->GetInteger(Document->GetProperty(Document->GetNode(Definition), 0)) == 127 ? TIME_UNITS_VERSION7 : TIME_UNITS_VERSION8;
     }
 }
 
@@ -1101,8 +1101,8 @@ void FFBXScene::ReadGlobalSettings()
     Out.DefaultCamera           = GetString(Holder, TEXT("DefaultCamera"), TEXT(""));
 
     // The custom mode, and the default mode when a custom rate is given, use the custom rate
-    const bool bKnown = Out.TimeMode >= 0 && Out.TimeMode < static_cast<int32>(sizeof(FrameRates) / sizeof(FrameRates[0]));
-    Out.FrameRate = bKnown ? FrameRates[Out.TimeMode] : -1.0;
+    const bool bKnown = Out.TimeMode >= 0 && Out.TimeMode < static_cast<int32>(sizeof(FRAME_RATES) / sizeof(FRAME_RATES[0]));
+    Out.FrameRate = bKnown ? FRAME_RATES[Out.TimeMode] : -1.0;
     if ((Out.TimeMode == 14 || Out.TimeMode == 0 || !bKnown) && Out.CustomFrameRate > 0.0)
     {
         Out.FrameRate = Out.CustomFrameRate;
@@ -1119,5 +1119,5 @@ void FFBXScene::ReadGlobalSettings()
     }
 
     Out.DefaultCamera = Rendering >= 0 ? ReadText(Rendering, TEXT("DefaultCamera"), 0) : Out.DefaultCamera;
-    Out.FrameRate     = Out.FrameRate > 0.0 ? Out.FrameRate : FrameRates[0];
+    Out.FrameRate     = Out.FrameRate > 0.0 ? Out.FrameRate : FRAME_RATES[0];
 }

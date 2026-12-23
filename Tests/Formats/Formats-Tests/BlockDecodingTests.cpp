@@ -74,9 +74,9 @@ static uint32 Interpolate(uint32 Endpoint0, uint32 Endpoint1, uint32 Weight)
     return ((64 - Weight) * Endpoint0 + Weight * Endpoint1 + 32) >> 6;
 }
 
-static constexpr uint32 Weights2[4]  = { 0, 21, 43, 64 };
-static constexpr uint32 Weights3[8]  = { 0, 9, 18, 27, 37, 46, 55, 64 };
-static constexpr uint32 Weights4[16] = { 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 };
+static constexpr uint32 WEIGHTS2[4]  = { 0, 21, 43, 64 };
+static constexpr uint32 WEIGHTS3[8]  = { 0, 9, 18, 27, 37, 46, 55, 64 };
+static constexpr uint32 WEIGHTS4[16] = { 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 };
 
 bool BlockDecoding_Test()
 {
@@ -153,7 +153,7 @@ bool BlockDecoding_Test()
             {
                 const uint32 Endpoint0 = (Stored[0][Channel] << 1) | PBits[0];
                 const uint32 Endpoint1 = (Stored[1][Channel] << 1) | PBits[1];
-                bMatches &= Texels[Texel][Channel] == Interpolate(Endpoint0, Endpoint1, Weights4[Texel]);
+                bMatches &= Texels[Texel][Channel] == Interpolate(Endpoint0, Endpoint1, WEIGHTS4[Texel]);
             }
         }
 
@@ -196,7 +196,7 @@ bool BlockDecoding_Test()
         for (uint32 Texel = 0; Texel < 16; ++Texel)
         {
             const bool   bSubset1 = (Texel % 4) >= 2;
-            const uint32 Weight   = Texel == 15 ? Weights3[3] : Weights3[7];
+            const uint32 Weight   = Texel == 15 ? WEIGHTS3[3] : WEIGHTS3[7];
             bMatches &= Texels[Texel][0] == (bSubset1 ? Interpolate(2, 255, Weight) : 0u);
             bMatches &= Texels[Texel][3] == 255;
         }
@@ -237,9 +237,9 @@ bool BlockDecoding_Test()
         BlockDecoding::DecodeBC7Block(Block, Texels);
 
         // With the selection bit set, colour takes the 3-bit indices and alpha the 2-bit ones; rotation 1 then swaps alpha and red
-        TEST_EXPECT(Texels[0][1] == Interpolate(0, 255, Weights3[3]));
-        TEST_EXPECT(Texels[0][3] == Interpolate(0, 255, Weights3[3]));
-        TEST_EXPECT(Texels[0][0] == Interpolate(0, 255, Weights2[1]));
+        TEST_EXPECT(Texels[0][1] == Interpolate(0, 255, WEIGHTS3[3]));
+        TEST_EXPECT(Texels[0][3] == Interpolate(0, 255, WEIGHTS3[3]));
+        TEST_EXPECT(Texels[0][0] == Interpolate(0, 255, WEIGHTS2[1]));
         TEST_EXPECT(Texels[5][0] == 255 && Texels[5][1] == 255 && Texels[5][3] == 255);
     }
 
@@ -282,7 +282,7 @@ bool BlockDecoding_Test()
         // The largest 10-bit endpoint unquantizes to 0xFFFF, which the final step scales to the half float 65504
         TEST_EXPECT(Texels[0][0] == 0);
         TEST_EXPECT(Texels[1][0] == 0x7BFF && Texels[1][2] == 0x7BFF);
-        TEST_EXPECT(Texels[2][1] == static_cast<uint16>((Interpolate(0, 0xFFFF, Weights4[8]) * 31) >> 6));
+        TEST_EXPECT(Texels[2][1] == static_cast<uint16>((Interpolate(0, 0xFFFF, WEIGHTS4[8]) * 31) >> 6));
     }
 
     TEST_SECTION(TEXT("DecodeBC6HBlock (mode 15: a 16-bit base with reversed high bits and 4-bit deltas)"));

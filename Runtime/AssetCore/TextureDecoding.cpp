@@ -5,7 +5,7 @@
 #include "AssetCore/TextureDecoding.h"
 #include "FormatDDS/BlockDecoding.h"
 
-static constexpr int32 BlockTexels = TextureAssets::BlockSize * TextureAssets::BlockSize;
+static constexpr int32 BLOCK_TEXELS = TextureAssets::BlockSize * TextureAssets::BlockSize;
 
 static float LinearizeSRGB(uint8 Value)
 {
@@ -129,7 +129,7 @@ bool TextureDecoding::DecodeChannel(const FTextureAssetData& Texture, int32 MipI
                         }
 
                         // Linearized from the decoded value, as sampling an sRGB view decodes the block first
-                        for (int32 Texel = 0; Texel < BlockTexels; ++Texel)
+                        for (int32 Texel = 0; Texel < BLOCK_TEXELS; ++Texel)
                         {
                             const float Value = Colors[Texel][Channel];
                             Texels[Texel] = bLinearize ? LinearizeSRGBValue(Value) : Value;
@@ -154,7 +154,7 @@ bool TextureDecoding::DecodeChannel(const FTextureAssetData& Texture, int32 MipI
                     {
                         uint16 Halves[16][3];
                         BlockDecoding::DecodeBC6HBlock(Block, false, Halves);
-                        for (int32 Texel = 0; Texel < BlockTexels; ++Texel)
+                        for (int32 Texel = 0; Texel < BLOCK_TEXELS; ++Texel)
                         {
                             Texels[Texel] = Channel < 3 ? WidenHalf(Halves[Texel][Channel]) : 1.0f;
                         }
@@ -163,14 +163,14 @@ bool TextureDecoding::DecodeChannel(const FTextureAssetData& Texture, int32 MipI
                     {
                         uint8 Colors[16][4];
                         BlockDecoding::DecodeBC7Block(Block, Colors);
-                        for (int32 Texel = 0; Texel < BlockTexels; ++Texel)
+                        for (int32 Texel = 0; Texel < BLOCK_TEXELS; ++Texel)
                         {
                             const uint8 Value = Colors[Texel][Channel];
                             Texels[Texel] = bLinearize ? LinearizeSRGB(Value) : static_cast<float>(Value) / 255.0f;
                         }
                     }
 
-                    for (int32 Texel = 0; Texel < BlockTexels; ++Texel)
+                    for (int32 Texel = 0; Texel < BLOCK_TEXELS; ++Texel)
                     {
                         const int32 X = BlockX * TextureAssets::BlockSize + Texel % TextureAssets::BlockSize;
                         const int32 Y = BlockY * TextureAssets::BlockSize + Texel / TextureAssets::BlockSize;

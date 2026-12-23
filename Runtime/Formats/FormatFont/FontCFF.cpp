@@ -6,31 +6,31 @@
 #include <cmath>
 
 // Dictionary operators, those of two bytes with their first, 12, in the high one
-static constexpr uint32 OperatorEscape         = 12;
-static constexpr uint32 OperatorCharacterSet   = 15;
-static constexpr uint32 OperatorCharStrings    = 17;
-static constexpr uint32 OperatorPrivate        = 18;
-static constexpr uint32 OperatorSubroutines    = 19;
-static constexpr uint32 OperatorVariationIndex = 22;
-static constexpr uint32 OperatorVariationStore = 24;
-static constexpr uint32 OperatorCharStringType = 0x0C06;
-static constexpr uint32 OperatorFontMatrix     = 0x0C07;
-static constexpr uint32 OperatorFontArray      = 0x0C24;
-static constexpr uint32 OperatorFontSelection  = 0x0C25;
+static constexpr uint32 OPERATOR_ESCAPE           = 12;
+static constexpr uint32 OPERATOR_CHARACTER_SET    = 15;
+static constexpr uint32 OPERATOR_CHAR_STRINGS     = 17;
+static constexpr uint32 OPERATOR_PRIVATE          = 18;
+static constexpr uint32 OPERATOR_SUBROUTINES      = 19;
+static constexpr uint32 OPERATOR_VARIATION_INDEX  = 22;
+static constexpr uint32 OPERATOR_VARIATION_STORE  = 24;
+static constexpr uint32 OPERATOR_CHAR_STRING_TYPE = 0x0C06;
+static constexpr uint32 OPERATOR_FONT_MATRIX      = 0x0C07;
+static constexpr uint32 OPERATOR_FONT_ARRAY       = 0x0C24;
+static constexpr uint32 OPERATOR_FONT_SELECTION   = 0x0C25;
 
-static constexpr int32 MaxOperands       = 513;
-static constexpr int32 NumMatrixNumbers  = 6;
-static constexpr int32 NumPredefinedSets = 3;
+static constexpr int32 MAX_OPERANDS        = 513;
+static constexpr int32 NUM_MATRIX_NUMBERS  = 6;
+static constexpr int32 NUM_PREDEFINED_SETS = 3;
 
 // A charstring's limits, CFF2's stack being the larger one, and a limit of our own that ends a program calling itself over and over
-static constexpr int32 MaxStack      = 513;
-static constexpr int32 MaxCallDepth  = 10;
-static constexpr int32 MaxOperators  = 1 << 20;
-static constexpr int32 MAX_SEGMENTS  = 1 << 20;
-static constexpr int32 NumTransients = 32;
+static constexpr int32 MAX_STACK      = 513;
+static constexpr int32 MAX_CALL_DEPTH = 10;
+static constexpr int32 MAX_OPERATORS  = 1 << 20;
+static constexpr int32 MAX_SEGMENTS   = 1 << 20;
+static constexpr int32 NUM_TRANSIENTS = 32;
 
 // Numbers are 16 bits and a fraction, which ones computed have to fit too
-static constexpr double MaxNumber = 32768.0;
+static constexpr double MAX_NUMBER = 32768.0;
 
 // Codes of Adobe's standard encoding that follow one another, whose glyphs' name numbers do too
 struct FStandardCodes
@@ -40,7 +40,7 @@ struct FStandardCodes
     uint8 FirstName;
 };
 
-static constexpr FStandardCodes StandardEncoding[] =
+static constexpr FStandardCodes STANDARD_ENCODING[] =
 {
     { 32, 126, 1 },    { 161, 175, 96 },  { 177, 180, 111 }, { 182, 189, 115 }, { 191, 191, 123 }, { 193, 200, 124 }, { 202, 203, 132 },
     { 205, 208, 134 }, { 225, 225, 138 }, { 227, 227, 139 }, { 232, 235, 140 }, { 241, 241, 144 }, { 245, 245, 145 }, { 248, 251, 146 },
@@ -98,14 +98,14 @@ static double ReadReal(const FFontSpan& Data, uint64& InOutOffset)
 // The numbers a dictionary has for an operator, up to MaxNumbers of them. Returns how many it has, 0 when the operator isn't there
 static int32 FindNumbers(const FFontSpan& Dictionary, uint32 Operator, double* OutNumbers, int32 MaxNumbers)
 {
-    double Operands[MaxOperands];
+    double Operands[MAX_OPERANDS];
     int32  Count = 0;
     for (uint64 Offset = 0; Offset < Dictionary.GetSize();)
     {
         const uint32 Byte = Dictionary.GetUInt8(Offset++);
         if (Byte <= 27)
         {
-            const uint32 Found = Byte == OperatorEscape ? (Byte << 8) | Dictionary.GetUInt8(Offset++) : Byte;
+            const uint32 Found = Byte == OPERATOR_ESCAPE ? (Byte << 8) | Dictionary.GetUInt8(Offset++) : Byte;
             if (Found == Operator)
             {
                 for (int32 Index = 0; Index < Math::Min(Count, MaxNumbers); ++Index)
@@ -148,7 +148,7 @@ static int32 FindNumbers(const FFontSpan& Dictionary, uint32 Operator, double* O
             Value = -static_cast<int32>((Byte - 251) * 256 + Dictionary.GetUInt8(Offset++)) - 108;
         }
 
-        if (Count < MaxOperands)
+        if (Count < MAX_OPERANDS)
         {
             Operands[Count++] = Value;
         }
@@ -234,10 +234,10 @@ bool FCFFOutlines::ReadIndex(const FFontSpan& Data, uint64 Offset, bool bLongCou
 bool FCFFOutlines::LoadFont(const FFontSpan& Dictionary, const FFontSpan& TopDictionary, int32 UnitsPerEm, FFont& OutFont) const
 {
     // A font dictionary's matrix goes to the top one's space, and the top one's to the em. Without any, charstrings are in font units
-    double     Outer[NumMatrixNumbers] = {};
-    double     Inner[NumMatrixNumbers] = {};
-    const bool bOuter = FindNumbers(TopDictionary, OperatorFontMatrix, Outer, NumMatrixNumbers) == NumMatrixNumbers;
-    const bool bInner = Dictionary.GetData() != TopDictionary.GetData() && FindNumbers(Dictionary, OperatorFontMatrix, Inner, NumMatrixNumbers) == NumMatrixNumbers;
+    double     Outer[NUM_MATRIX_NUMBERS] = {};
+    double     Inner[NUM_MATRIX_NUMBERS] = {};
+    const bool bOuter = FindNumbers(TopDictionary, OPERATOR_FONT_MATRIX, Outer, NUM_MATRIX_NUMBERS) == NUM_MATRIX_NUMBERS;
+    const bool bInner = Dictionary.GetData() != TopDictionary.GetData() && FindNumbers(Dictionary, OPERATOR_FONT_MATRIX, Inner, NUM_MATRIX_NUMBERS) == NUM_MATRIX_NUMBERS;
     if (bOuter || bInner)
     {
         double* const Matrix = OutFont.Matrix;
@@ -255,7 +255,7 @@ bool FCFFOutlines::LoadFont(const FFontSpan& Dictionary, const FFontSpan& TopDic
             Memory::Memcpy(Matrix, bOuter ? Outer : Inner, sizeof(Outer));
         }
 
-        for (int32 Index = 0; Index < NumMatrixNumbers; ++Index)
+        for (int32 Index = 0; Index < NUM_MATRIX_NUMBERS; ++Index)
         {
             Matrix[Index]       *= UnitsPerEm;
             OutFont.bTransformed = OutFont.bTransformed || std::abs(Matrix[Index] - (Index == 0 || Index == 3 ? 1.0 : 0.0)) > 1.0e-6;
@@ -263,15 +263,15 @@ bool FCFFOutlines::LoadFont(const FFontSpan& Dictionary, const FFontSpan& TopDic
     }
 
     double Private[2] = {};
-    if (FindNumbers(Dictionary, OperatorPrivate, Private, 2) != 2)
+    if (FindNumbers(Dictionary, OPERATOR_PRIVATE, Private, 2) != 2)
     {
         return true;
     }
 
     const uint64    PrivateAt         = ToOffset(Private[1]);
     const FFontSpan PrivateDictionary = Table.GetPart(PrivateAt, ToOffset(Private[0]));
-    const uint64    SubroutinesAt     = FindOffset(PrivateDictionary, OperatorSubroutines);
-    OutFont.VariationDataIndex        = static_cast<int32>(FindOffset(PrivateDictionary, OperatorVariationIndex));
+    const uint64    SubroutinesAt     = FindOffset(PrivateDictionary, OPERATOR_SUBROUTINES);
+    OutFont.VariationDataIndex        = static_cast<int32>(FindOffset(PrivateDictionary, OPERATOR_VARIATION_INDEX));
     return SubroutinesAt == 0 || ReadIndex(Table, PrivateAt + SubroutinesAt, bVersion2, OutFont.Subroutines);
 }
 
@@ -310,13 +310,13 @@ bool FCFFOutlines::Load(const FFontSpan& InTable, bool bInVersion2, int32 UnitsP
     }
 
     double Type = 2.0;
-    if (!bVersion2 && FindNumbers(Top, OperatorCharStringType, &Type, 1) > 0 && Type != 2.0)
+    if (!bVersion2 && FindNumbers(Top, OPERATOR_CHAR_STRING_TYPE, &Type, 1) > 0 && Type != 2.0)
     {
         OutError = FString::Printf(TEXT("its charstrings are of type %d, where OpenType has type 2"), static_cast<int32>(Type));
         return false;
     }
 
-    const uint64 CharStringsAt = FindOffset(Top, OperatorCharStrings);
+    const uint64 CharStringsAt = FindOffset(Top, OPERATOR_CHAR_STRINGS);
     if (!ReadIndex(Table, GlobalsAt, bVersion2, GlobalSubroutines) || CharStringsAt == 0 || !ReadIndex(Table, CharStringsAt, bVersion2, CharStrings) || CharStrings.Count == 0)
     {
         OutError = FString(TEXT("its CFF table's charstrings or subroutines are damaged"));
@@ -324,18 +324,18 @@ bool FCFFOutlines::Load(const FFontSpan& InTable, bool bInVersion2, int32 UnitsP
     }
 
     // The character set tells which glyph has a name, which only a glyph made of two others by their standard codes needs
-    const uint64 CharacterSetAt = FindOffset(Top, OperatorCharacterSet);
-    bPredefinedSet = CharacterSetAt < NumPredefinedSets;
+    const uint64 CharacterSetAt = FindOffset(Top, OPERATOR_CHARACTER_SET);
+    bPredefinedSet = CharacterSetAt < NUM_PREDEFINED_SETS;
     CharacterSet   = Table.GetPart(CharacterSetAt);
 
     if (bVersion2)
     {
         // The store follows its size
-        const uint64 VariationsAt = FindOffset(Top, OperatorVariationStore);
+        const uint64 VariationsAt = FindOffset(Top, OPERATOR_VARIATION_STORE);
         VariationStore = VariationsAt != 0 ? Table.GetPart(VariationsAt + 2) : FFontSpan();
     }
 
-    const uint64 FontArrayAt = FindOffset(Top, OperatorFontArray);
+    const uint64 FontArrayAt = FindOffset(Top, OPERATOR_FONT_ARRAY);
     if (FontArrayAt == 0)
     {
         Fonts.Resize(1);
@@ -365,7 +365,7 @@ bool FCFFOutlines::Load(const FFontSpan& InTable, bool bInVersion2, int32 UnitsP
         }
     }
 
-    const uint64 SelectionAt = FindOffset(Top, OperatorFontSelection);
+    const uint64 SelectionAt = FindOffset(Top, OPERATOR_FONT_SELECTION);
     FontSelection = SelectionAt != 0 ? Table.GetPart(SelectionAt) : FFontSpan();
     return true;
 }
@@ -415,7 +415,7 @@ int32 FCFFOutlines::FindFont(int32 Glyph) const
 int32 FCFFOutlines::FindStandardGlyph(int32 Code) const
 {
     uint32 Name = 0;
-    for (const FStandardCodes& Codes : StandardEncoding)
+    for (const FStandardCodes& Codes : STANDARD_ENCODING)
     {
         if (Code >= Codes.First && Code <= Codes.Last)
         {
@@ -585,7 +585,7 @@ private:
 
     bool Push(double Value)
     {
-        if (NumStack == MaxStack || std::abs(Value) > MaxNumber)
+        if (NumStack == MAX_STACK || std::abs(Value) > MAX_NUMBER)
         {
             return false;
         }
@@ -625,7 +625,7 @@ private:
                 case 22:                                                                         return 4;
             }
 
-            return MaxStack + 1;
+            return MAX_STACK + 1;
         };
 
         const int32 NumTaken = GetNumTaken();
@@ -667,7 +667,7 @@ private:
             case 21:
             {
                 const double Place = Operator == 20 ? Second : First;
-                if (Place < 0.0 || Place >= NumTransients)
+                if (Place < 0.0 || Place >= NUM_TRANSIENTS)
                 {
                     return false;
                 }
@@ -685,7 +685,7 @@ private:
             // A copy of the number so far under the top, which stays where the other was
             case 29:
             {
-                const int32 Under = static_cast<int32>(Math::Clamp(Second, 0.0, double(MaxStack)));
+                const int32 Under = static_cast<int32>(Math::Clamp(Second, 0.0, double(MAX_STACK)));
                 if (Under > NumStack)
                 {
                     return false;
@@ -698,7 +698,7 @@ private:
             // The last so many numbers turned by so many places, towards the top when that's positive
             case 30:
             {
-                if (First < 0.0 || First > NumStack || std::abs(Second) > MaxStack)
+                if (First < 0.0 || First > NumStack || std::abs(Second) > MAX_STACK)
                 {
                     return false;
                 }
@@ -707,7 +707,7 @@ private:
                 if (Count > 1)
                 {
                     const int32 Shift = ((static_cast<int32>(Second) % Count) + Count) % Count;
-                    double      Turned[MaxStack];
+                    double      Turned[MAX_STACK];
                     for (int32 Index = 0; Index < Count; ++Index)
                     {
                         Turned[(Index + Shift) % Count] = Stack[NumStack - Count + Index];
@@ -764,7 +764,7 @@ private:
 
     bool Call(const FIndex& Subroutines, int32 Depth)
     {
-        if (NumStack < 1 || Depth >= MaxCallDepth)
+        if (NumStack < 1 || Depth >= MAX_CALL_DEPTH)
         {
             return false;
         }
@@ -861,7 +861,7 @@ private:
             }
 
             // An operator draws no more than its numbers, so the segments are only a little past their limit when it ends the glyph
-            if (++NumOperators > MaxOperators || Outline.Segments.Size() > MAX_SEGMENTS)
+            if (++NumOperators > MAX_OPERATORS || Outline.Segments.Size() > MAX_SEGMENTS)
             {
                 return false;
             }
@@ -1063,8 +1063,8 @@ private:
     const FCFFOutlines& Outlines;
     FFontOutline&       Outline;
     const FFont*        Font                      = nullptr;
-    double              Stack[MaxStack]           = {};
-    double              Transients[NumTransients] = {};
+    double              Stack[MAX_STACK]           = {};
+    double              Transients[NUM_TRANSIENTS] = {};
     double              X                         = 0.0;
     double              Y                         = 0.0;
     double              StartX                    = 0.0;

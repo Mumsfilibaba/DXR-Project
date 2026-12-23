@@ -20,11 +20,11 @@ struct FInstanceListPayloadPrototype
 static_assert(sizeof(FInstanceListPayloadHeader) == 16, "FInstanceListPayloadHeader is stored in files and must keep its layout");
 static_assert(sizeof(FInstanceListPayloadPrototype) == 20, "FInstanceListPayloadPrototype is stored in files and must keep its layout");
 
-static constexpr uint32 InstanceListPayloadMagic   = MakeAssetChunkId("DXIL");
-static constexpr uint32 InstanceListPayloadVersion = 1;
+static constexpr uint32 INSTANCE_LIST_PAYLOAD_MAGIC   = MakeAssetChunkId("DXIL");
+static constexpr uint32 INSTANCE_LIST_PAYLOAD_VERSION = 1;
 
 // Each instance's prototype index, position, rotation and scale, in that order
-static constexpr uint64 InstanceBytes = sizeof(int32) + sizeof(float) * (3 + 4 + 3);
+static constexpr uint64 INSTANCE_BYTES = sizeof(int32) + sizeof(float) * (3 + 4 + 3);
 
 bool InstanceListAssets::Write(const FInstanceListAssetData& List, TArray64<uint8>& OutPayload, FString& OutError)
 {
@@ -61,10 +61,10 @@ bool InstanceListAssets::Write(const FInstanceListAssetData& List, TArray64<uint
         FAssetFile::AppendBytes(Prototypes, Path.Get(), Entry.PathSize);
     }
 
-    const uint64 Size = sizeof(FInstanceListPayloadHeader) + static_cast<uint64>(Prototypes.Size()) + InstanceBytes * static_cast<uint64>(NumInstances);
+    const uint64 Size = sizeof(FInstanceListPayloadHeader) + static_cast<uint64>(Prototypes.Size()) + INSTANCE_BYTES * static_cast<uint64>(NumInstances);
     FInstanceListPayloadHeader Header;
-    Header.Magic         = InstanceListPayloadMagic;
-    Header.Version       = InstanceListPayloadVersion;
+    Header.Magic         = INSTANCE_LIST_PAYLOAD_MAGIC;
+    Header.Version       = INSTANCE_LIST_PAYLOAD_VERSION;
     Header.NumPrototypes = static_cast<uint32>(List.Prototypes.Size());
     Header.NumInstances  = static_cast<uint32>(NumInstances);
 
@@ -90,9 +90,9 @@ bool InstanceListAssets::Read(const TArray64<uint8>& Payload, FInstanceListAsset
     }
 
     Memory::Memcpy(&Header, Payload.Data(), sizeof(Header));
-    if (Header.Magic != InstanceListPayloadMagic || Header.Version != InstanceListPayloadVersion)
+    if (Header.Magic != INSTANCE_LIST_PAYLOAD_MAGIC || Header.Version != INSTANCE_LIST_PAYLOAD_VERSION)
     {
-        OutError = FString::Printf(TEXT("the instance list has version %u, and this engine reads %u"), Header.Version, InstanceListPayloadVersion);
+        OutError = FString::Printf(TEXT("the instance list has version %u, and this engine reads %u"), Header.Version, INSTANCE_LIST_PAYLOAD_VERSION);
         return false;
     }
 
@@ -121,7 +121,7 @@ bool InstanceListAssets::Read(const TArray64<uint8>& Payload, FInstanceListAsset
     }
 
     const uint64 NumInstances = Header.NumInstances;
-    if ((Size - Offset) / InstanceBytes < NumInstances || Size - Offset != InstanceBytes * NumInstances)
+    if ((Size - Offset) / INSTANCE_BYTES < NumInstances || Size - Offset != INSTANCE_BYTES * NumInstances)
     {
         OutError = FString::Printf(TEXT("the instance list holds %llu bytes for %llu instances"), Size - Offset, NumInstances);
         return false;

@@ -11,15 +11,15 @@
 // LICENSE-Blosc.md): a 16-byte header of the format version (2), the codec's format version, flags, the type size, and the decoded, block
 // and chunk sizes; then, unless the chunk is a plain copy, each block's start. A block holds a stream per byte of the type, each a 32-bit
 // size and that many bytes, stored as they are when the size is the stream's whole length
-static constexpr uint64 BloscHeaderSize      = 16;
-static constexpr uint8  BloscFormatVersion   = 2;
-static constexpr uint8  BloscShuffle         = 0x1;
-static constexpr uint8  BloscCopied          = 0x2;
-static constexpr uint8  BloscBitShuffle      = 0x4;
-static constexpr uint8  BloscReserved        = 0x8;
-static constexpr uint8  BloscDontSplit       = 0x10;
-static constexpr int32  BloscMaxSplits       = 16;
-static constexpr int32  BloscMinSplitBuffer  = 128;
+static constexpr uint64 BLOSC_HEADER_SIZE      = 16;
+static constexpr uint8  BLOSC_FORMAT_VERSION   = 2;
+static constexpr uint8  BLOSC_SHUFFLE          = 0x1;
+static constexpr uint8  BLOSC_COPIED           = 0x2;
+static constexpr uint8  BLOSC_BIT_SHUFFLE      = 0x4;
+static constexpr uint8  BLOSC_RESERVED         = 0x8;
+static constexpr uint8  BLOSC_DONT_SPLIT       = 0x10;
+static constexpr int32  BLOSC_MAX_SPLITS       = 16;
+static constexpr int32  BLOSC_MIN_SPLIT_BUFFER = 128;
 
 enum class EBloscCodec : uint8
 {
@@ -97,7 +97,7 @@ static void UnshuffleBits(int32 TypeSize, int32 BlockSize, const uint8* Source, 
 
 bool Blosc::GetDecompressedSize(const uint8* Input, uint64 InputSize, uint64& OutSize)
 {
-    if (InputSize < BloscHeaderSize)
+    if (InputSize < BLOSC_HEADER_SIZE)
     {
         return false;
     }
@@ -108,7 +108,7 @@ bool Blosc::GetDecompressedSize(const uint8* Input, uint64 InputSize, uint64& Ou
 
 bool Blosc::Decompress(const uint8* Input, uint64 InputSize, uint8* Output, uint64 OutputSize, FString& OutError)
 {
-    if (InputSize < BloscHeaderSize)
+    if (InputSize < BLOSC_HEADER_SIZE)
     {
         OutError = FString(TEXT("a Blosc chunk is too short for its header"));
         return false;
@@ -120,7 +120,7 @@ bool Blosc::Decompress(const uint8* Input, uint64 InputSize, uint8* Output, uint
     const uint32 NumBytes   = ByteOrder::ReadLittleEndian<uint32>(Input + 4);
     const uint32 BlockSize  = ByteOrder::ReadLittleEndian<uint32>(Input + 8);
     const uint32 ChunkSize  = ByteOrder::ReadLittleEndian<uint32>(Input + 12);
-    if (NumBytes != OutputSize || ChunkSize > InputSize || ChunkSize < BloscHeaderSize)
+    if (NumBytes != OutputSize || ChunkSize > InputSize || ChunkSize < BLOSC_HEADER_SIZE)
     {
         OutError = FString::Printf(TEXT("a Blosc chunk of %u bytes in %u holds other than the %llu bytes expected, or is of another size than its %llu"), NumBytes, ChunkSize, OutputSize, InputSize);
         return false;
@@ -131,22 +131,22 @@ bool Blosc::Decompress(const uint8* Input, uint64 InputSize, uint8* Output, uint
         return true;
     }
 
-    if (Version != BloscFormatVersion || (Flags & BloscReserved) != 0 || BlockSize == 0 || BlockSize > static_cast<uint32>(std::numeric_limits<int32>::max()) || TypeSize == 0)
+    if (Version != BLOSC_FORMAT_VERSION || (Flags & BLOSC_RESERVED) != 0 || BlockSize == 0 || BlockSize > static_cast<uint32>(std::numeric_limits<int32>::max()) || TypeSize == 0)
     {
         OutError = FString::Printf(TEXT("a Blosc chunk is of format version %u, flags 0x%02x, or a block or type size of 0, which c-blosc 1 doesn't write"), Version, Flags);
         return false;
     }
 
     const uint32 NumBlocks = NumBytes / BlockSize + (NumBytes % BlockSize != 0 ? 1 : 0);
-    if ((Flags & BloscCopied) != 0)
+    if ((Flags & BLOSC_COPIED) != 0)
     {
-        if (static_cast<uint64>(NumBytes) + BloscHeaderSize != ChunkSize)
+        if (static_cast<uint64>(NumBytes) + BLOSC_HEADER_SIZE != ChunkSize)
         {
             OutError = FString(TEXT("a copied Blosc chunk isn't its header and its bytes"));
             return false;
         }
 
-        Memory::Memcpy(Output, Input + BloscHeaderSize, NumBytes);
+        Memory::Memcpy(Output, Input + BLOSC_HEADER_SIZE, NumBytes);
         return true;
     }
 
@@ -164,7 +164,7 @@ bool Blosc::Decompress(const uint8* Input, uint64 InputSize, uint8* Output, uint
         return false;
     }
 
-    if (NumBlocks > (ChunkSize - BloscHeaderSize) / 4)
+    if (NumBlocks > (ChunkSize - BLOSC_HEADER_SIZE) / 4)
     {
         OutError = FString(TEXT("a Blosc chunk's block starts run past it"));
         return false;
@@ -178,13 +178,13 @@ bool Blosc::Decompress(const uint8* Input, uint64 InputSize, uint8* Output, uint
     {
         const bool   bLeftover = Block == NumBlocks - 1 && NumBytes % BlockSize != 0;
         const int32  Size      = static_cast<int32>(bLeftover ? NumBytes % BlockSize : BlockSize);
-        const bool   bShuffle  = (Flags & BloscShuffle) != 0 && TypeSize > 1;
-        const bool   bBits     = (Flags & BloscBitShuffle) != 0 && Size >= TypeSize;
-        const bool   bSplit    = (Flags & BloscDontSplit) == 0 && TypeSize <= BloscMaxSplits && static_cast<int32>(BlockSize) / TypeSize >= BloscMinSplitBuffer && !bLeftover;
+        const bool   bShuffle  = (Flags & BLOSC_SHUFFLE) != 0 && TypeSize > 1;
+        const bool   bBits     = (Flags & BLOSC_BIT_SHUFFLE) != 0 && Size >= TypeSize;
+        const bool   bSplit    = (Flags & BLOSC_DONT_SPLIT) == 0 && TypeSize <= BLOSC_MAX_SPLITS && static_cast<int32>(BlockSize) / TypeSize >= BLOSC_MIN_SPLIT_BUFFER && !bLeftover;
         const int32  NumSplits = bSplit ? TypeSize : 1;
         const int32  SplitSize = Size / NumSplits;
         uint8* const Target    = bShuffle || bBits ? Shuffled.Data() : Output + static_cast<uint64>(Block) * BlockSize;
-        uint64       Position  = ByteOrder::ReadLittleEndian<uint32>(Input + BloscHeaderSize + 4 * Block);
+        uint64       Position  = ByteOrder::ReadLittleEndian<uint32>(Input + BLOSC_HEADER_SIZE + 4 * Block);
         for (int32 Split = 0; Split < NumSplits; ++Split)
         {
             if (Position + 4 > ChunkSize)

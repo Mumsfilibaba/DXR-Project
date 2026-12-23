@@ -26,23 +26,23 @@
 // The smallest scale an import takes, and the inverse of the largest, both of which a float holds
 static constexpr double MIN_SCALE = 1.0e-30;
 
-static constexpr const CHAR_T* MeshFolder      = TEXT("Meshes/");
-static constexpr const CHAR_T* MaterialFolder  = TEXT("Materials/");
-static constexpr const CHAR_T* TextureFolder   = TEXT("Textures/");
-static constexpr const CHAR_T* InstanceFolder  = TEXT("Instances/");
-static constexpr const CHAR_T* AnimationFolder = TEXT("Animations/");
-static constexpr const CHAR_T* GeometryCacheFolder = TEXT("GeometryCaches/");
+static constexpr const CHAR_T* MESH_FOLDER      = TEXT("Meshes/");
+static constexpr const CHAR_T* MATERIAL_FOLDER  = TEXT("Materials/");
+static constexpr const CHAR_T* TEXTURE_FOLDER   = TEXT("Textures/");
+static constexpr const CHAR_T* INSTANCE_FOLDER  = TEXT("Instances/");
+static constexpr const CHAR_T* ANIMATION_FOLDER = TEXT("Animations/");
+static constexpr const CHAR_T* GEOMETRY_CACHE_FOLDER = TEXT("GeometryCaches/");
 
-static constexpr EMaterialFlags ImportedMaterialFlags = EMaterialFlags::EnableHeight | EMaterialFlags::EnableAlpha | EMaterialFlags::EnableNormalMapping | EMaterialFlags::NormalMapPositiveY | EMaterialFlags::DoubleSided | EMaterialFlags::ForceForwardPass | EMaterialFlags::Translucent | EMaterialFlags::EnableRefraction;
+static constexpr EMaterialFlags IMPORTED_MATERIAL_FLAGS = EMaterialFlags::EnableHeight | EMaterialFlags::EnableAlpha | EMaterialFlags::EnableNormalMapping | EMaterialFlags::NormalMapPositiveY | EMaterialFlags::DoubleSided | EMaterialFlags::ForceForwardPass | EMaterialFlags::Translucent | EMaterialFlags::EnableRefraction;
 
 // How much of a constant-topology cache's frames the weld pass keeps for the write pass, which reads the rest again
-static constexpr int64 KeptCacheFramesBudget = int64(1) << 30;
+static constexpr int64 KEPT_CACHE_FRAMES_BUDGET = int64(1) << 30;
 
 // How many caches' weld passes read ahead of the one being written when every source reads on its own, each keeping up to the budget above
-static constexpr int32 MaxWeldPassesAhead = 2;
+static constexpr int32 MAX_WELD_PASSES_AHEAD = 2;
 
 // How much memory the prototypes baked ahead of the one being written may take
-static constexpr int64 PrototypeBakeBudget = int64(1) << 30;
+static constexpr int64 PROTOTYPE_BAKE_BUDGET = int64(1) << 30;
 
 static int64 GetSourceFrameBytes(const FGeometryCacheSourceFrame& Frame)
 {
@@ -73,7 +73,7 @@ static void ReadWeldPass(const FImportGeometryCache& Cache, FCacheWeldPass& Out)
         Out.Welder.AddFrame(SourceFrame);
 
         const int64 FrameBytes = GetSourceFrameBytes(SourceFrame);
-        if (Out.bRead && Out.KeptFrames.Size() == static_cast<int32>(Frame) && KeptBytes + FrameBytes <= KeptCacheFramesBudget)
+        if (Out.bRead && Out.KeptFrames.Size() == static_cast<int32>(Frame) && KeptBytes + FrameBytes <= KEPT_CACHE_FRAMES_BUDGET)
         {
             KeptBytes += FrameBytes;
             Out.KeptFrames.Add(::Move(SourceFrame));
@@ -115,8 +115,8 @@ private:
 };
 
 // The names an enum setting takes, in the enum's order
-static constexpr const CHAR_T* UpAxisNames[]  = { TEXT("Source"), TEXT("Y"), TEXT("Z") };
-static constexpr const CHAR_T* NormalsNames[] = { TEXT("Import"), TEXT("Compute"), TEXT("SmoothingGroups") };
+static constexpr const CHAR_T* UP_AXIS_NAMES[] = { TEXT("Source"), TEXT("Y"), TEXT("Z") };
+static constexpr const CHAR_T* NORMALS_NAMES[] = { TEXT("Import"), TEXT("Compute"), TEXT("SmoothingGroups") };
 
 // An enum setting by one of its names, ignoring case
 template<typename EnumType, int32 NumNames>
@@ -160,9 +160,9 @@ static FMatrix4 MakeZUpTurn()
 }
 
 // A material's source texture slots, as warnings name them
-static constexpr const CHAR_T* SourceTextureNames[] = { TEXT("base colour"), TEXT("normal"), TEXT("specular"), TEXT("emissive"), TEXT("ambient occlusion"), TEXT("roughness"),
+static constexpr const CHAR_T* SOURCE_TEXTURE_NAMES[] = { TEXT("base colour"), TEXT("normal"), TEXT("specular"), TEXT("emissive"), TEXT("ambient occlusion"), TEXT("roughness"),
                                                        TEXT("metallic"), TEXT("alpha mask"), TEXT("translucency"), TEXT("transmission"), TEXT("height") };
-static_assert(ARRAY_COUNT(SourceTextureNames) == EMaterialTexture::Count, "Name every source texture slot");
+static_assert(ARRAY_COUNT(SOURCE_TEXTURE_NAMES) == EMaterialTexture::Count, "Name every source texture slot");
 
 static bool GetTextureUsage(const FImportMaterial& Material, EMaterialTexture::Type SourceTexture, ETextureUsage& OutUsage)
 {
@@ -689,7 +689,7 @@ bool FModelAssetFactory::ReadSettings(const FJsonValue& Value, FModelImportSetti
         return false;
     }
 
-    if (!ReadName(Value, TEXT("UpAxis"), UpAxisNames, Settings.UpAxis, OutError) || !ReadName(Value, TEXT("Normals"), NormalsNames, Settings.Normals, OutError))
+    if (!ReadName(Value, TEXT("UpAxis"), UP_AXIS_NAMES, Settings.UpAxis, OutError) || !ReadName(Value, TEXT("Normals"), NORMALS_NAMES, Settings.Normals, OutError))
     {
         return false;
     }
@@ -760,8 +760,8 @@ FJsonValue FModelAssetFactory::WriteSettings(const FModelImportSettings& Setting
     Value.AddMember(TEXT("RecalculateTangents"), FJsonValue(Settings.bRecalculateTangents));
     Value.AddMember(TEXT("FindCompanionMaps"), FJsonValue(Settings.bFindCompanionMaps));
     Value.AddMember(TEXT("Scale"), FJsonValue(static_cast<double>(Settings.Scale)));
-    Value.AddMember(TEXT("UpAxis"), FJsonValue(UpAxisNames[static_cast<int32>(Settings.UpAxis)]));
-    Value.AddMember(TEXT("Normals"), FJsonValue(NormalsNames[static_cast<int32>(Settings.Normals)]));
+    Value.AddMember(TEXT("UpAxis"), FJsonValue(UP_AXIS_NAMES[static_cast<int32>(Settings.UpAxis)]));
+    Value.AddMember(TEXT("Normals"), FJsonValue(NORMALS_NAMES[static_cast<int32>(Settings.Normals)]));
     Value.AddMember(TEXT("NormalSmoothingAngle"), FJsonValue(static_cast<double>(Settings.NormalSmoothingAngle)));
     Value.AddMember(TEXT("ImportRenderPurpose"), FJsonValue(Settings.bImportRenderPurpose));
     Value.AddMember(TEXT("ImportProxyPurpose"), FJsonValue(Settings.bImportProxyPurpose));
@@ -1109,7 +1109,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
     if (Basis.GetDeterminant() < 0.0f)
     {
-        Context.AddWarning(FString::Printf(TEXT("UpAxis %s would mirror the axes it stands up by, so they're kept"), UpAxisNames[static_cast<int32>(Settings.UpAxis)]));
+        Context.AddWarning(FString::Printf(TEXT("UpAxis %s would mirror the axes it stands up by, so they're kept"), UP_AXIS_NAMES[static_cast<int32>(Settings.UpAxis)]));
     }
     else if (!(Basis == FMatrix4::Identity()))
     {
@@ -1320,7 +1320,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
             if (!GetTextureUsage(Material, EMaterialTexture::Type(SourceTexture), Usage))
             {
-                Context.AddWarning(FString::Printf(TEXT("'%s''s %s texture '%s' feeds nothing the material reads, so it's left out"), *Material.Name, SourceTextureNames[SourceTexture],
+                Context.AddWarning(FString::Printf(TEXT("'%s''s %s texture '%s' feeds nothing the material reads, so it's left out"), *Material.Name, SOURCE_TEXTURE_NAMES[SourceTexture],
                                                    *Scene.Textures[TextureIndex].SourcePath));
                 continue;
             }
@@ -1484,7 +1484,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         // Named before it's built, so the settings given to it by name replace the ones the import gives it
         const FImportTexture& Texture     = Scene.Textures[TextureIndex];
         FJsonValue            JobSettings = FTextureAssetFactory::WriteSettings(TextureSettings);
-        const FString         Name        = Names.Add(TextureFolder, File::ExtractFilenameWithoutExtension(Texture.SourcePath));
+        const FString         Name        = Names.Add(TEXTURE_FOLDER, File::ExtractFilenameWithoutExtension(Texture.SourcePath));
         if (const FJsonValue* Override = Settings.TextureSettings.Find(Name))
         {
             for (int32 Member = 0; Member < Override->NumMembers(); ++Member)
@@ -1576,7 +1576,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         Material.Info.Metallic         = Source.Metallic;
         Material.Info.Roughness        = Source.Roughness;
         Material.Info.Opacity          = Source.Opacity;
-        Material.Info.MaterialFlags    = Source.MaterialFlags & ImportedMaterialFlags;
+        Material.Info.MaterialFlags    = Source.MaterialFlags & IMPORTED_MATERIAL_FLAGS;
         Material.bMultiplyVertexColor  = Source.bMultiplyVertexColor;
         Material.WrapU                 = Source.WrapU;
         Material.WrapV                 = Source.WrapV;
@@ -1741,7 +1741,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
         MaterialsByContent.Add(Content, MaterialIndex);
         FImportedAsset& Asset = OutAssets.Emplace();
-        Asset.Name    = Names.Add(MaterialFolder, Source.Name);
+        Asset.Name    = Names.Add(MATERIAL_FOLDER, Source.Name);
         Asset.Type    = EAssetType::Material;
         Asset.Guid    = Context.GetGuid(Asset.Name, Asset.Type);
         Material.Guid = Asset.Guid;
@@ -1753,7 +1753,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
     const auto AddMeshAsset = [&](const FMeshAssetData& Mesh)
     {
         FImportedAsset& Asset = OutAssets.Emplace();
-        Asset.Name         = Names.Add(MeshFolder, Mesh.Mesh.Name);
+        Asset.Name         = Names.Add(MESH_FOLDER, Mesh.Mesh.Name);
         Asset.Type         = EAssetType::Mesh;
         Asset.Guid         = Context.GetGuid(Asset.Name, Asset.Type);
         Asset.Dependencies = MeshAssets::GetDependencies(Mesh);
@@ -1863,7 +1863,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             const int32           Job       = NextBake;
             const TArray<int32>   Subtree   = GetSubtree(Children, PrototypeJobs[Job].Second);
             const int64           Estimated = EstimateBakedBytes(Scene, Subtree);
-            if (NextBake > Written && PendingBytes + Estimated > PrototypeBakeBudget)
+            if (NextBake > Written && PendingBytes + Estimated > PROTOTYPE_BAKE_BUDGET)
             {
                 return;
             }
@@ -1944,7 +1944,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
             }
 
             FImportedAsset& Asset = OutAssets.Emplace();
-            Asset.Name         = Names.Add(MeshFolder, Result.Name);
+            Asset.Name         = Names.Add(MESH_FOLDER, Result.Name);
             Asset.Type         = EAssetType::Mesh;
             Asset.Guid         = Context.GetGuid(Asset.Name, Asset.Type);
             Asset.Dependencies = ::Move(Result.Dependencies);
@@ -1962,7 +1962,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         List.Scales       = Instancer.Scales;
 
         FImportedAsset& Asset = OutAssets.Emplace();
-        Asset.Name         = Names.Add(InstanceFolder, Instancer.Name);
+        Asset.Name         = Names.Add(INSTANCE_FOLDER, Instancer.Name);
         Asset.Type         = EAssetType::InstanceList;
         Asset.Guid         = Context.GetGuid(Asset.Name, Asset.Type);
         Asset.Dependencies = InstanceListAssets::GetDependencies(List);
@@ -2174,7 +2174,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
 
     // A cache that keeps one topology passes over its frames twice: first to find the normals and UVs that never differ, which its corners
     // then share as vertices. The frames that fit the budget are kept from the first pass, and the rest read again. While a cache is written,
-    // the next ones' first passes read their frames on workers: as many as MaxWeldPassesAhead when every source reads on its own, else the
+    // the next ones' first passes read their frames on workers: as many as MAX_WELD_PASSES_AHEAD when every source reads on its own, else the
     // next one alone and only while the cache written reads no source, as its frames were all kept
     struct FPassAhead
     {
@@ -2204,7 +2204,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         const FImportGeometryCache& Cache      = Scene.GeometryCaches[CacheIndex];
 
         FImportedAsset& Asset = OutAssets.Emplace();
-        Asset.Name     = Names.Add(GeometryCacheFolder, Cache.Name);
+        Asset.Name     = Names.Add(GEOMETRY_CACHE_FOLDER, Cache.Name);
         Asset.Type     = EAssetType::GeometryCache;
         Asset.Guid     = Context.GetGuid(Asset.Name, Asset.Type);
         Asset.DataFile = File::CombinePath(Context.GetDestinationDirectory(), Asset.Name + TEXT(".dxgc.tmp"));
@@ -2224,7 +2224,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         }
 
         const bool  bAllKept  = Cache.Desc.bConstantTopology && Pass->bRead && Pass->KeptFrames.Size() == static_cast<int32>(Cache.Desc.NumFrames);
-        const int32 NumAhead  = !FTaskGraph::IsInitialized() ? 0 : bIndependent ? MaxWeldPassesAhead : bAllKept ? 1 : 0;
+        const int32 NumAhead  = !FTaskGraph::IsInitialized() ? 0 : bIndependent ? MAX_WELD_PASSES_AHEAD : bAllKept ? 1 : 0;
         while (Ahead.Size() < NumAhead && Item + 1 + Ahead.Size() < CachesToWrite.Size())
         {
             FPassAhead& Pending = Ahead.Emplace();
@@ -2317,7 +2317,7 @@ bool FModelAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedAs
         }
 
         FImportedAsset& Asset = OutAssets.Emplace();
-        Asset.Name    = Names.Add(AnimationFolder, Animation.Name);
+        Asset.Name    = Names.Add(ANIMATION_FOLDER, Animation.Name);
         Asset.Type    = EAssetType::Animation;
         Asset.Guid    = Context.GetGuid(Asset.Name, Asset.Type);
         Asset.Details = FJsonValue::MakeObject();

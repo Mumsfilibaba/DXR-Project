@@ -11,7 +11,7 @@
 // What FBX scenes of the older versions keep in other places than version 7.4 does, and scenes that are damaged, as inline ASCII files. The
 // layouts are those of files that Maya, MotionBuilder and Blender have written
 
-static constexpr int64 SecondsInTime = 46186158000;
+static constexpr int64 SECONDS_IN_TIME = 46186158000;
 
 static bool ReadScene(const FString& Text, FFBXDocument& OutDocument, FFBXScene& OutScene, FString& OutError)
 {
@@ -89,7 +89,7 @@ static bool ReadKeys(const CHAR_T* Keys, FFBXCurve& OutCurve, FString& OutError)
 
 static double EvaluateSeconds(const FFBXCurve& Curve, double Seconds)
 {
-    return FFBXScene::EvaluateCurve(Curve, static_cast<int64>(Seconds * static_cast<double>(SecondsInTime)), SecondsInTime);
+    return FFBXScene::EvaluateCurve(Curve, static_cast<int64>(Seconds * static_cast<double>(SECONDS_IN_TIME)), SECONDS_IN_TIME);
 }
 
 bool FBXScene_Test()
@@ -368,7 +368,7 @@ bool FBXScene_Test()
             "\tDeformer: 2, \"Deformer::Skin\", \"Skin\" {\n\t\tSkinningType: \"Blend\"\n\t\tBlendWeights: *3 {\n\t\t\ta: 0.5,0.25,1\n\t\t}\n\t}\n"
             "\tDeformer: 3, \"Deformer::Odd\", \"Skin\" {\n\t\tBlendIndexes: *1 {\n\t\t\ta: 0\n\t\t}\n\t\tBlendWeights: *2 {\n\t\t\ta: 0.5,0.25\n\t\t}\n\t}\n}\n")), Document, Scene, Error));
         FFBXCurve Curve;
-        TEST_EXPECT(Scene.ReadCurve(Scene.FindObject(1), Curve, Error) && Curve.PostExtrapolation.Type == 'K' && FFBXScene::EvaluateCurve(Curve, 1000, SecondsInTime) == 2.0);
+        TEST_EXPECT(Scene.ReadCurve(Scene.FindObject(1), Curve, Error) && Curve.PostExtrapolation.Type == 'K' && FFBXScene::EvaluateCurve(Curve, 1000, SECONDS_IN_TIME) == 2.0);
 
         FFBXSkin Skin;
         TEST_EXPECT(Scene.ReadSkin(Scene.FindObject(2), Skin, Error) && Skin.BlendIndices.Size() == 3 && Skin.BlendIndices[2] == 2 && Skin.BlendWeights[1] == 0.25);

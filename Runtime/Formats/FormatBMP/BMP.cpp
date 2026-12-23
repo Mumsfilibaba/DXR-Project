@@ -10,46 +10,46 @@
 
 // After Microsoft's BITMAPINFOHEADER to BITMAPV5HEADER documentation and IBM's OS/2 Presentation Manager bitmap headers
 
-static constexpr uint64 FileHeaderSize = 14;
+static constexpr uint64 FILE_HEADER_SIZE = 14;
 
-static constexpr uint32 HeaderOS2V1 = 12;
-static constexpr uint32 HeaderInfo  = 40;
-static constexpr uint32 HeaderV2    = 52;
-static constexpr uint32 HeaderV3    = 56;
-static constexpr uint32 HeaderV4    = 108;
-static constexpr uint32 HeaderV5    = 124;
-static constexpr uint32 HeaderOS2V2 = 64;
+static constexpr uint32 HEADER_OS2_V1 = 12;
+static constexpr uint32 HEADER_INFO   = 40;
+static constexpr uint32 HEADER_V2     = 52;
+static constexpr uint32 HEADER_V3     = 56;
+static constexpr uint32 HEADER_V4     = 108;
+static constexpr uint32 HEADER_V5     = 124;
+static constexpr uint32 HEADER_OS2_V2 = 64;
 
-static constexpr uint32 CompressionRGB            = 0;
-static constexpr uint32 CompressionRLE8           = 1;
-static constexpr uint32 CompressionRLE4           = 2;
-static constexpr uint32 CompressionBitfields      = 3;
-static constexpr uint32 CompressionJPEG           = 4;
-static constexpr uint32 CompressionPNG            = 5;
-static constexpr uint32 CompressionAlphaBitfields = 6;
-static constexpr uint32 CompressionCMYK           = 11;
-static constexpr uint32 CompressionCMYKRLE4       = 13;
+static constexpr uint32 COMPRESSION_RGB             = 0;
+static constexpr uint32 COMPRESSION_RLE8            = 1;
+static constexpr uint32 COMPRESSION_RLE4            = 2;
+static constexpr uint32 COMPRESSION_BITFIELDS       = 3;
+static constexpr uint32 COMPRESSION_JPEG            = 4;
+static constexpr uint32 COMPRESSION_PNG             = 5;
+static constexpr uint32 COMPRESSION_ALPHA_BITFIELDS = 6;
+static constexpr uint32 COMPRESSION_CMYK            = 11;
+static constexpr uint32 COMPRESSION_CMYK_RLE4       = 13;
 
 // OS/2 2.x gives 3 and 4 other meanings
-static constexpr uint32 CompressionOS2Huffman = 3;
-static constexpr uint32 CompressionOS2RLE24   = 4;
+static constexpr uint32 COMPRESSION_OS2_HUFFMAN = 3;
+static constexpr uint32 COMPRESSION_OS2_RLE24   = 4;
 
-static constexpr uint32 ProfileEmbedded = 0x4D424544;
+static constexpr uint32 EMBEDDED_PROFILE = 0x4D424544;
 
 static bool GetHeaderKind(uint32 HeaderSize, EBMPHeader& OutHeader)
 {
     switch (HeaderSize)
     {
-        case HeaderOS2V1: OutHeader = EBMPHeader::OS2V1; return true;
-        case HeaderInfo:  OutHeader = EBMPHeader::Info;  return true;
-        case HeaderV2:    OutHeader = EBMPHeader::V2;    return true;
-        case HeaderV3:    OutHeader = EBMPHeader::V3;    return true;
-        case HeaderV4:    OutHeader = EBMPHeader::V4;    return true;
-        case HeaderV5:    OutHeader = EBMPHeader::V5;    return true;
+        case HEADER_OS2_V1: OutHeader = EBMPHeader::OS2V1; return true;
+        case HEADER_INFO:   OutHeader = EBMPHeader::Info;  return true;
+        case HEADER_V2:     OutHeader = EBMPHeader::V2;    return true;
+        case HEADER_V3:     OutHeader = EBMPHeader::V3;    return true;
+        case HEADER_V4:     OutHeader = EBMPHeader::V4;    return true;
+        case HEADER_V5:     OutHeader = EBMPHeader::V5;    return true;
     }
 
     // OS/2 2.x's header may be cut short after any of its fields from the 16th byte on
-    if (HeaderSize >= 16 && HeaderSize <= HeaderOS2V2)
+    if (HeaderSize >= 16 && HeaderSize <= HEADER_OS2_V2)
     {
         OutHeader = EBMPHeader::OS2V2;
         return true;
@@ -205,7 +205,7 @@ static bool DecodeEmbedded(const uint8* Data, uint64 Size, bool bPNG, bool bDeco
 bool BMP::IsBMP(const uint8* Data, uint64 Size)
 {
     EBMPHeader Header;
-    return Size >= FileHeaderSize + 4 && Data[0] == 'B' && Data[1] == 'M' && GetHeaderKind(ByteOrder::ReadLittleEndian<uint32>(Data + FileHeaderSize), Header);
+    return Size >= FILE_HEADER_SIZE + 4 && Data[0] == 'B' && Data[1] == 'M' && GetHeaderKind(ByteOrder::ReadLittleEndian<uint32>(Data + FILE_HEADER_SIZE), Header);
 }
 
 bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage, FString& OutError)
@@ -225,27 +225,27 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
         return false;
     }
 
-    if (Size < FileHeaderSize + 4 || Data[0] != 'B' || Data[1] != 'M')
+    if (Size < FILE_HEADER_SIZE + 4 || Data[0] != 'B' || Data[1] != 'M')
     {
         OutError = FString(TEXT("it doesn't start with BMP's \"BM\""));
         return false;
     }
 
     const uint64 PixelOffset = ByteOrder::ReadLittleEndian<uint32>(Data + 10);
-    const uint32 HeaderSize  = ByteOrder::ReadLittleEndian<uint32>(Data + FileHeaderSize);
+    const uint32 HeaderSize  = ByteOrder::ReadLittleEndian<uint32>(Data + FILE_HEADER_SIZE);
     if (!GetHeaderKind(HeaderSize, OutImage.Header))
     {
         OutError = FString::Printf(TEXT("its header is %u bytes, which isn't a size any BMP header has"), HeaderSize);
         return false;
     }
 
-    if (FileHeaderSize + HeaderSize > Size)
+    if (FILE_HEADER_SIZE + HeaderSize > Size)
     {
         OutError = FString(TEXT("its header runs past the end of the file"));
         return false;
     }
 
-    const uint8* Info   = Data + FileHeaderSize;
+    const uint8* Info   = Data + FILE_HEADER_SIZE;
     const bool   bOS2V1 = OutImage.Header == EBMPHeader::OS2V1;
     const bool   bOS2V2 = OutImage.Header == EBMPHeader::OS2V2;
     int64        Height = 0;
@@ -261,7 +261,7 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
         OutImage.Width        = static_cast<int32>(ByteOrder::ReadLittleEndian<uint32>(Info + 4));
         Height                = static_cast<int32>(ByteOrder::ReadLittleEndian<uint32>(Info + 8));
         OutImage.BitsPerPixel = ByteOrder::ReadLittleEndian<uint16>(Info + 14);
-        OutImage.Compression  = HeaderSize >= 20 ? ByteOrder::ReadLittleEndian<uint32>(Info + 16) : CompressionRGB;
+        OutImage.Compression  = HeaderSize >= 20 ? ByteOrder::ReadLittleEndian<uint32>(Info + 16) : COMPRESSION_RGB;
         ColorsUsed            = HeaderSize >= 36 ? ByteOrder::ReadLittleEndian<uint32>(Info + 32) : 0;
     }
 
@@ -276,24 +276,24 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
     // Which compression it is, OS/2 2.x's own meanings for 3 and 4 told apart
     const uint32 Compression = OutImage.Compression;
     const int32  Bits        = OutImage.BitsPerPixel;
-    const bool   bRLE24      = bOS2V2 && Compression == CompressionOS2RLE24;
-    if (bOS2V2 && Compression == CompressionOS2Huffman)
+    const bool   bRLE24      = bOS2V2 && Compression == COMPRESSION_OS2_RLE24;
+    if (bOS2V2 && Compression == COMPRESSION_OS2_HUFFMAN)
     {
         OutError = FString(TEXT("it's OS/2's 1-bit Huffman-coded fax bitmap, which no current writer produces"));
         return false;
     }
 
-    if (Compression >= CompressionCMYK && Compression <= CompressionCMYKRLE4)
+    if (Compression >= COMPRESSION_CMYK && Compression <= COMPRESSION_CMYK_RLE4)
     {
         OutError = FString::Printf(TEXT("it's a CMYK bitmap (compression %u), which only printer drivers write"), Compression);
         return false;
     }
 
-    const bool bEmbedded  = !bRLE24 && (Compression == CompressionJPEG || Compression == CompressionPNG);
-    const bool bBitfields = Compression == CompressionBitfields || Compression == CompressionAlphaBitfields;
+    const bool bEmbedded  = !bRLE24 && (Compression == COMPRESSION_JPEG || Compression == COMPRESSION_PNG);
+    const bool bBitfields = Compression == COMPRESSION_BITFIELDS || Compression == COMPRESSION_ALPHA_BITFIELDS;
     const bool bValid     = bEmbedded
-        || (Compression == CompressionRGB && (Bits == 1 || Bits == 2 || Bits == 4 || Bits == 8 || Bits == 16 || Bits == 24 || Bits == 32))
-        || (Compression == CompressionRLE8 && Bits == 8) || (Compression == CompressionRLE4 && Bits == 4) || (bRLE24 && Bits == 24)
+        || (Compression == COMPRESSION_RGB && (Bits == 1 || Bits == 2 || Bits == 4 || Bits == 8 || Bits == 16 || Bits == 24 || Bits == 32))
+        || (Compression == COMPRESSION_RLE8 && Bits == 8) || (Compression == COMPRESSION_RLE4 && Bits == 4) || (bRLE24 && Bits == 24)
         || (bBitfields && (Bits == 16 || Bits == 32));
     if (!bValid)
     {
@@ -304,17 +304,17 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
 
     // Bitfields: from a V2 header on they're in it; after a BITMAPINFOHEADER they follow it, three or four of them
     FBitfield Fields[4];
-    uint64    PaletteAt = FileHeaderSize + HeaderSize;
+    uint64    PaletteAt = FILE_HEADER_SIZE + HeaderSize;
     if (bBitfields)
     {
-        const uint8* Masks    = Info + HeaderInfo;
-        const int32  NumMasks = HeaderSize >= HeaderV3 ? 4 : (HeaderSize >= HeaderV2 ? 3 : (Compression == CompressionAlphaBitfields ? 4 : 3));
-        if (HeaderSize == HeaderInfo)
+        const uint8* Masks    = Info + HEADER_INFO;
+        const int32  NumMasks = HeaderSize >= HEADER_V3 ? 4 : (HeaderSize >= HEADER_V2 ? 3 : (Compression == COMPRESSION_ALPHA_BITFIELDS ? 4 : 3));
+        if (HeaderSize == HEADER_INFO)
         {
             PaletteAt += uint64(NumMasks) * 4;
         }
 
-        if (FileHeaderSize + HeaderInfo + uint64(NumMasks) * 4 > Size)
+        if (FILE_HEADER_SIZE + HEADER_INFO + uint64(NumMasks) * 4 > Size)
         {
             OutError = FString(TEXT("its bitfields run past the end of the file"));
             return false;
@@ -325,7 +325,7 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
             Fields[Index].Initialize(ByteOrder::ReadLittleEndian<uint32>(Masks + Index * 4));
         }
     }
-    else if (Compression == CompressionRGB && Bits == 16)
+    else if (Compression == COMPRESSION_RGB && Bits == 16)
     {
         Fields[0].Initialize(0x7C00);
         Fields[1].Initialize(0x03E0);
@@ -333,12 +333,12 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
     }
 
     // A 32-bit pixel without bitfields is BGR and a byte the format leaves unused, which writers fill with alpha or zeros
-    const bool bUnusedByte = Compression == CompressionRGB && Bits == 32;
+    const bool bUnusedByte = Compression == COMPRESSION_RGB && Bits == 32;
     OutImage.NumChannels   = Fields[3].IsPresent() || bUnusedByte ? 4 : 3;
 
-    if (OutImage.Header == EBMPHeader::V5 && ByteOrder::ReadLittleEndian<uint32>(Info + 56) == ProfileEmbedded)
+    if (OutImage.Header == EBMPHeader::V5 && ByteOrder::ReadLittleEndian<uint32>(Info + 56) == EMBEDDED_PROFILE)
     {
-        const uint64 ProfileAt   = FileHeaderSize + ByteOrder::ReadLittleEndian<uint32>(Info + 112);
+        const uint64 ProfileAt   = FILE_HEADER_SIZE + ByteOrder::ReadLittleEndian<uint32>(Info + 112);
         const uint64 ProfileSize = ByteOrder::ReadLittleEndian<uint32>(Info + 116);
         if (ProfileAt + ProfileSize <= Size)
         {
@@ -354,7 +354,7 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
             return false;
         }
 
-        return DecodeEmbedded(Data + PixelOffset, Size - PixelOffset, Compression == CompressionPNG, bDecode, OutImage, OutError);
+        return DecodeEmbedded(Data + PixelOffset, Size - PixelOffset, Compression == COMPRESSION_PNG, bDecode, OutImage, OutError);
     }
 
     // The palette: 4-byte BGRx entries, 3-byte BGR for OS/2 1.x, as many as it says it uses up to the pixels' start
@@ -418,7 +418,7 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
         Memory::Memcpy(Pixel, Palette.Data() + Index * 4, 4);
     };
 
-    if (Compression == CompressionRLE8 || Compression == CompressionRLE4 || bRLE24)
+    if (Compression == COMPRESSION_RLE8 || Compression == COMPRESSION_RLE4 || bRLE24)
     {
         // Every pixel starts as palette entry 0, or black, which is what deltas and early ends of line leave behind
         for (int64 Pixel = 0; Pixel < NumPixels; ++Pixel)
@@ -473,7 +473,7 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
 
                 for (int32 Repeat = 0; Repeat < Count; ++Repeat)
                 {
-                    const uint32 Value = Compression == CompressionRLE4 ? ((Repeat & 1) ? (Code & 15) : (Code >> 4)) : Code;
+                    const uint32 Value = Compression == COMPRESSION_RLE4 ? ((Repeat & 1) ? (Code & 15) : (Code >> 4)) : Code;
                     Put(Value, Data + Position + 1);
                 }
 
@@ -506,7 +506,7 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
             else
             {
                 // Absolute mode: Code pixels as they are, padded to a 16-bit boundary
-                const uint64 Bytes = Compression == CompressionRLE4 ? (uint64(Code) + 1) / 2 : uint64(Code) * PixelBytes;
+                const uint64 Bytes = Compression == COMPRESSION_RLE4 ? (uint64(Code) + 1) / 2 : uint64(Code) * PixelBytes;
                 if (Position + Bytes > Size)
                 {
                     break;
@@ -514,8 +514,8 @@ bool BMP::Read(const uint8* Data, uint64 Size, bool bDecode, FBMPImage& OutImage
 
                 for (int32 Index = 0; Index < Code; ++Index)
                 {
-                    const uint8* At    = Data + Position + (Compression == CompressionRLE4 ? Index / 2 : Index * PixelBytes);
-                    const uint32 Value = Compression == CompressionRLE4 ? ((Index & 1) ? (At[0] & 15) : (At[0] >> 4)) : At[0];
+                    const uint8* At    = Data + Position + (Compression == COMPRESSION_RLE4 ? Index / 2 : Index * PixelBytes);
+                    const uint32 Value = Compression == COMPRESSION_RLE4 ? ((Index & 1) ? (At[0] & 15) : (At[0] >> 4)) : At[0];
                     Put(Value, At);
                 }
 

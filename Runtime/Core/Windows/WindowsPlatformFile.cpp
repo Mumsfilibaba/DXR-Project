@@ -12,7 +12,7 @@ static constexpr int64 FILETIME_TICKS_PER_SECOND = 10000000;
 static constexpr int64 FILETIME_UNIX_EPOCH       = 116444736000000000;
 
 // CreateDirectoryW's limit, MAX_PATH less room for an 8.3 file name, from which a path takes its long form
-static constexpr int32 MaxShortPathLength = MAX_PATH - 12;
+static constexpr int32 MAX_SHORT_PATH_LENGTH = MAX_PATH - 12;
 
 // How often and how long apart a move is tried again while another program has the file open
 static constexpr int32 MAX_MOVE_RETRIES     = 25;
@@ -206,14 +206,14 @@ FWideString FWindowsPlatformFile::MakeWin32Path(const CHAR_T* Path)
     const FWideString Wide = StringCast<WIDECHAR>(Path).ToString();
     const bool bShareOrDevice = Wide.Length() >= 2 && IsWin32Separator(Wide[0]) && IsWin32Separator(Wide[1]);
     const bool bAbsolute      = bShareOrDevice || (Wide.Length() >= 3 && Wide[1] == L':' && IsWin32Separator(Wide[2]));
-    if ((bAbsolute && Wide.Length() < MaxShortPathLength) || Wide.StartsWith(L"\\\\?\\"))
+    if ((bAbsolute && Wide.Length() < MAX_SHORT_PATH_LENGTH) || Wide.StartsWith(L"\\\\?\\"))
     {
         return Wide;
     }
 
     // GetFullPathNameW takes a path of any length, and makes it absolute, turns its separators and resolves its . and ..
     const DWORD Size = ::GetFullPathNameW(*Wide, 0, nullptr, nullptr);
-    if (Wide.Length() < MaxShortPathLength && Size <= static_cast<DWORD>(MaxShortPathLength))
+    if (Wide.Length() < MAX_SHORT_PATH_LENGTH && Size <= static_cast<DWORD>(MAX_SHORT_PATH_LENGTH))
     {
         return Wide;
     }

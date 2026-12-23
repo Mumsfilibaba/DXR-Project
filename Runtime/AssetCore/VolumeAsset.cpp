@@ -38,9 +38,9 @@ struct FVolumeGridEntry
 
 static_assert(sizeof(FVolumeGridEntry) == 56, "A DXVL grid entry is 56 bytes");
 
-static constexpr uint32 PayloadMagic   = MakeAssetChunkId("DXVL");
-static constexpr uint32 PayloadVersion = 1;
-static constexpr uint32 HalfFlag       = 1u << 0;
+static constexpr uint32 PAYLOAD_MAGIC   = MakeAssetChunkId("DXVL");
+static constexpr uint32 PAYLOAD_VERSION = 1;
+static constexpr uint32 HALF_FLAG       = 1u << 0;
 
 static FJsonValue MakeBounds(const int32 (&Values)[3])
 {
@@ -95,7 +95,7 @@ bool FVolumeWriter::AddGrid(const FVolumeGridDesc& Desc, const uint8* Buffer, ui
     Entry.BufferOffset = Size > 0 ? Payload.GetPosition() : 0;
     Entry.BufferSize   = Size;
     Entry.BufferCRC    = CRC32::Generate(Buffer, Size);
-    Entry.Flags        = Desc.bHalf ? HalfFlag : 0;
+    Entry.Flags        = Desc.bHalf ? HALF_FLAG : 0;
     Entry.NumVoxels    = Desc.NumVoxels;
     for (int32 Axis = 0; Axis < 3; ++Axis)
     {
@@ -130,8 +130,8 @@ bool FVolumeWriter::End(FString& OutError)
 
     Payload.PadTo(VolumeAssets::BufferAlignment);
     FVolumePayloadHeader Header = {};
-    Header.Magic       = PayloadMagic;
-    Header.Version     = PayloadVersion;
+    Header.Magic       = PAYLOAD_MAGIC;
+    Header.Version     = PAYLOAD_VERSION;
     Header.NumGrids    = static_cast<uint32>(Grids.Size());
     Header.TableOffset = Payload.GetPosition();
     Header.TableSize   = static_cast<uint64>(Table.Size());
@@ -206,9 +206,9 @@ bool FVolumeReader::OpenAsset(const FString& Filename, FString& OutError)
         return false;
     }
 
-    if (Header.Magic != PayloadMagic || Header.Version != PayloadVersion)
+    if (Header.Magic != PAYLOAD_MAGIC || Header.Version != PAYLOAD_VERSION)
     {
-        OutError = FString::Printf(TEXT("the payload isn't a version %u DXVL volume"), PayloadVersion);
+        OutError = FString::Printf(TEXT("the payload isn't a version %u DXVL volume"), PAYLOAD_VERSION);
         return false;
     }
 
@@ -261,7 +261,7 @@ bool FVolumeReader::OpenAsset(const FString& Filename, FString& OutError)
         }
 
         Desc.NumVoxels = Entry.NumVoxels;
-        Desc.bHalf     = (Entry.Flags & HalfFlag) != 0;
+        Desc.bHalf     = (Entry.Flags & HALF_FLAG) != 0;
         for (int32 Axis = 0; Axis < 3; ++Axis)
         {
             Desc.BoundsMin[Axis] = Entry.BoundsMin[Axis];

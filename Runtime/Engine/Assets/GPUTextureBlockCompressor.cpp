@@ -5,10 +5,10 @@
 #include "RendererCore/TextureFactory.h"
 
 // The offset D3D12 wants what's copied to a buffer aligned to
-static constexpr uint64 ReadbackAlignment = 512;
+static constexpr uint64 READBACK_ALIGNMENT = 512;
 
 // Vulkan packs the rows it copies tightly, and the others put them a multiple of this apart
-static constexpr uint64 ReadbackRowPitch = 256;
+static constexpr uint64 READBACK_ROW_PITCH = 256;
 
 struct FMipReadback
 {
@@ -115,10 +115,10 @@ TUniquePtr<ITextureBlockEncode> FGPUTextureBlockCompressor::Begin(ETextureFormat
         Readback.Height    = Mips[Index].Height;
         Readback.Offset    = ReadbackSize;
         Readback.RowBytes  = static_cast<uint64>(TextureAssets::GetRowPitch(Format, Mips[Index].Width));
-        Readback.RowStride = Readback.RowBytes % ReadbackRowPitch == 0 ? Readback.RowBytes : Math::AlignUp(Readback.RowBytes, ReadbackAlignment);
+        Readback.RowStride = Readback.RowBytes % READBACK_ROW_PITCH == 0 ? Readback.RowBytes : Math::AlignUp(Readback.RowBytes, READBACK_ALIGNMENT);
         Readback.NumRows   = Blocks[Index].BlocksY;
 
-        ReadbackSize += Math::AlignUp(Readback.RowStride * Readback.NumRows, ReadbackAlignment);
+        ReadbackSize += Math::AlignUp(Readback.RowStride * Readback.NumRows, READBACK_ALIGNMENT);
     }
 
     const FRHIFenceRef  Fence          = RHI::CreateFence();

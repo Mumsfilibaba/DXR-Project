@@ -8,14 +8,14 @@
 
 #include <cstdarg>
 
-static constexpr int32 GMaxErrorMessageLength = 256;
+static constexpr int32 MAX_ERROR_MESSAGE_LENGTH = 256;
 
 // What entities and attributes' defaults may expand to, so that a small document can't fill memory: this much, or this many times the
 // document if that's more
-static constexpr int64 GMinExpandedSizeLimit = 8 * 1024 * 1024;
-static constexpr int64 GMaxExpansionRatio    = 100;
+static constexpr int64 MIN_EXPANDED_SIZE_LIMIT = 8 * 1024 * 1024;
+static constexpr int64 MAX_EXPANSION_RATIO     = 100;
 
-static constexpr int32 GMaxAttributesSearched = 16;
+static constexpr int32 MAX_ATTRIBUTES_SEARCHED = 16;
 
 struct FPredefinedEntity
 {
@@ -23,10 +23,10 @@ struct FPredefinedEntity
     ANSICHAR        Character;
 };
 
-static constexpr FPredefinedEntity GPredefinedEntities[] = { { "lt;", '<' }, { "gt;", '>' }, { "amp;", '&' }, { "apos;", '\'' }, { "quot;", '"' } };
+static constexpr FPredefinedEntity PREDEFINED_ENTITIES[] = { { "lt;", '<' }, { "gt;", '>' }, { "amp;", '&' }, { "apos;", '\'' }, { "quot;", '"' } };
 
 // An attribute's types whose values are tokens, the ones another starts with after it
-static constexpr const ANSICHAR* GTokenizedTypes[] = { "IDREFS", "IDREF", "ID", "ENTITIES", "ENTITY", "NMTOKENS", "NMTOKEN" };
+static constexpr const ANSICHAR* TOKENIZED_TYPES[] = { "IDREFS", "IDREF", "ID", "ENTITIES", "ENTITY", "NMTOKENS", "NMTOKEN" };
 
 static FORCEINLINE bool IsSpace(ANSICHAR Character)
 {
@@ -177,7 +177,7 @@ static bool GetPrefix(const FString& Name, FString& OutPrefix)
 int64 FXmlReader::GetMaxExpandedSize(int64 DocumentSize)
 {
     const int64 StringLimit = static_cast<int64>(TNumericLimits<int32>::Max()) - 1 - DocumentSize;
-    return Math::Min(Math::Max(GMinExpandedSizeLimit, DocumentSize * GMaxExpansionRatio), StringLimit);
+    return Math::Min(Math::Max(MIN_EXPANDED_SIZE_LIMIT, DocumentSize * MAX_EXPANSION_RATIO), StringLimit);
 }
 
 FXmlReader::FXmlReader(EXmlParseFlags InFlags, int32 InMaxDepth)
@@ -857,7 +857,7 @@ bool FXmlReader::ParseReference(FString& OutText, bool bIsInAttribute)
     }
 
     ++Current;
-    for (const FPredefinedEntity& Entity : GPredefinedEntities)
+    for (const FPredefinedEntity& Entity : PREDEFINED_ENTITIES)
     {
         if (Name.Equals(Entity.Name, TCString<ANSICHAR>::Strlen(Entity.Name) - 1))
         {
@@ -952,7 +952,7 @@ void FXmlReader::ParseLenientReference(FString& OutText)
     }
     else
     {
-        for (const FPredefinedEntity& Entity : GPredefinedEntities)
+        for (const FPredefinedEntity& Entity : PREDEFINED_ENTITIES)
         {
             if (StartsWith(Entity.Name))
             {
@@ -1342,7 +1342,7 @@ bool FXmlReader::ParseAttributeType(bool& bOutIsTokenized)
         return RequireSpace() && ParseEnumeration(true);
     }
 
-    for (const ANSICHAR* Type : GTokenizedTypes)
+    for (const ANSICHAR* Type : TOKENIZED_TYPES)
     {
         if (StartsWith(Type))
         {
@@ -1927,7 +1927,7 @@ bool FXmlReader::RequireNoColon(FAnsiStringView Name)
 int32 FXmlReader::FindAttribute(const FXmlElement& Element, const FString& Name)
 {
     const int32 NumAttributes = Element.Attributes.Size();
-    if (NumAttributes <= GMaxAttributesSearched)
+    if (NumAttributes <= MAX_ATTRIBUTES_SEARCHED)
     {
         AttributeIndices.Clear();
         for (int32 Index = 0; Index < NumAttributes; ++Index)
@@ -2016,12 +2016,12 @@ int32 FXmlReader::GetLineAt(const ANSICHAR* Position)
 
 bool FXmlReader::Fail(const CHAR_T* Format, ...)
 {
-    CHAR_T Message[GMaxErrorMessageLength];
+    CHAR_T Message[MAX_ERROR_MESSAGE_LENGTH];
     Message[0] = 0;
 
     va_list ArgList;
     va_start(ArgList, Format);
-    CString::Vsnprintf(Message, GMaxErrorMessageLength, Format, ArgList);
+    CString::Vsnprintf(Message, MAX_ERROR_MESSAGE_LENGTH, Format, ArgList);
     va_end(ArgList);
 
     return Report(Current, Message);
@@ -2029,12 +2029,12 @@ bool FXmlReader::Fail(const CHAR_T* Format, ...)
 
 bool FXmlReader::FailAt(const ANSICHAR* Position, const CHAR_T* Format, ...)
 {
-    CHAR_T Message[GMaxErrorMessageLength];
+    CHAR_T Message[MAX_ERROR_MESSAGE_LENGTH];
     Message[0] = 0;
 
     va_list ArgList;
     va_start(ArgList, Format);
-    CString::Vsnprintf(Message, GMaxErrorMessageLength, Format, ArgList);
+    CString::Vsnprintf(Message, MAX_ERROR_MESSAGE_LENGTH, Format, ArgList);
     va_end(ArgList);
 
     return Report(Position, Message);

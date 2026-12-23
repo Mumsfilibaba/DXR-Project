@@ -12,22 +12,22 @@
 // MaterialX Project, see LICENSE-MaterialX.md): the class each category makes, how names, namespaces, inheritance and connections resolve,
 // how node definitions are matched, and how xi:include libraries are read and imported
 
-static constexpr int32 MaxIncludeDepth = 256;
-static constexpr int32 MaxTreeDepth    = 256;
+static constexpr int32 MAX_INCLUDE_DEPTH = 256;
+static constexpr int32 MAX_TREE_DEPTH    = 256;
 
 // Past this many steps a connection that refers back to itself is given up on, where MaterialX would recurse without end
-static constexpr int32 MaxConnectionDepth = 256;
+static constexpr int32 MAX_CONNECTION_DEPTH = 256;
 
 // Tokens in tokens deeper than this, and values longer than this with their tokens replaced, keep the rest of their tokens as written
-static constexpr int32 MaxTokenDepth     = 64;
-static constexpr int64 MaxResolvedLength = 65536;
+static constexpr int32 MAX_TOKEN_DEPTH     = 64;
+static constexpr int64 MAX_RESOLVED_LENGTH = 65536;
 
 // The least number that rounds to infinity as a float
-static constexpr double FloatOverflow = 3.4028235677973366e+38;
+static constexpr double FLOAT_OVERFLOW = 3.4028235677973366e+38;
 
-static const FString EmptyString;
-static const FString DefaultTypeString     = TEXT("color3");
-static const FString MultiOutputTypeString = TEXT("multioutput");
+static const FString EMPTY_STRING;
+static const FString DEFAULT_TYPE_STRING      = TEXT("color3");
+static const FString MULTI_OUTPUT_TYPE_STRING = TEXT("multioutput");
 
 struct FMaterialXClassInfo
 {
@@ -37,7 +37,7 @@ struct FMaterialXClassInfo
 };
 
 // In the order of EMaterialXElementClass
-static const FMaterialXClassInfo ClassInfos[] =
+static const FMaterialXClassInfo CLASS_INFOS[] =
 {
     { EMaterialXElementClass::Generic,           TEXT("generic"),           TEXT("GenericElement") },
     { EMaterialXElementClass::Document,          TEXT("materialx"),         TEXT("Document") },
@@ -75,7 +75,7 @@ static const FMaterialXClassInfo ClassInfos[] =
     { EMaterialXElementClass::VariantSet,        TEXT("variantset"),        TEXT("VariantSet") },
 };
 
-static_assert(sizeof(ClassInfos) / sizeof(ClassInfos[0]) == static_cast<uint8>(EMaterialXElementClass::VariantSet) + 1, "One entry per class, in order");
+static_assert(sizeof(CLASS_INFOS) / sizeof(CLASS_INFOS[0]) == static_cast<uint8>(EMaterialXElementClass::VariantSet) + 1, "One entry per class, in order");
 
 static bool IsOneOf(CHAR_T Character, const CHAR_T* Set)
 {
@@ -327,7 +327,7 @@ static bool ParseLeadingFloat(const FString& Text, double& OutValue)
 
     const std::string Number = Characters.substr(Start, Index - Start);
     const double Value = std::strtod(Number.c_str(), nullptr);
-    if (std::fabs(Value) >= FloatOverflow || (Value != 0.0 && std::fabs(Value) < 1.17549435e-38))
+    if (std::fabs(Value) >= FLOAT_OVERFLOW || (Value != 0.0 && std::fabs(Value) < 1.17549435e-38))
     {
         return false;
     }
@@ -479,15 +479,15 @@ static constexpr uint64 ClassBit(EMaterialXElementClass Class)
     return uint64(1) << static_cast<uint8>(Class);
 }
 
-static constexpr uint64 AnyClass = ~uint64(0);
+static constexpr uint64 ANY_CLASS = ~uint64(0);
 
-static constexpr uint64 ValueElementClasses = ClassBit(EMaterialXElementClass::Input) | ClassBit(EMaterialXElementClass::Output) | ClassBit(EMaterialXElementClass::Token)
-    | ClassBit(EMaterialXElementClass::Member) | ClassBit(EMaterialXElementClass::GeomProp) | ClassBit(EMaterialXElementClass::Property)
+static constexpr uint64 VALUE_ELEMENT_CLASSES = ClassBit(EMaterialXElementClass::Input) | ClassBit(EMaterialXElementClass::Output)
+    | ClassBit(EMaterialXElementClass::Token) | ClassBit(EMaterialXElementClass::Member) | ClassBit(EMaterialXElementClass::GeomProp) | ClassBit(EMaterialXElementClass::Property)
     | ClassBit(EMaterialXElementClass::PropertyAssign);
 
 bool FMaterialXElement::FindClassOfCategory(const FString& Category, EMaterialXElementClass& OutClass)
 {
-    for (const FMaterialXClassInfo& Info : ClassInfos)
+    for (const FMaterialXClassInfo& Info : CLASS_INFOS)
     {
         if (Category == Info.Category)
         {
@@ -501,12 +501,12 @@ bool FMaterialXElement::FindClassOfCategory(const FString& Category, EMaterialXE
 
 const CHAR_T* FMaterialXElement::GetCategoryOfClass(EMaterialXElementClass Class)
 {
-    return ClassInfos[static_cast<uint8>(Class)].Category;
+    return CLASS_INFOS[static_cast<uint8>(Class)].Category;
 }
 
 const CHAR_T* FMaterialXElement::GetClassName(EMaterialXElementClass Class)
 {
-    return ClassInfos[static_cast<uint8>(Class)].ClassName;
+    return CLASS_INFOS[static_cast<uint8>(Class)].ClassName;
 }
 
 FMaterialXElement::FMaterialXElement(FMaterialXDocument& InDocument, FMaterialXElement* InParent, EMaterialXElementClass InClass, const FString& InCategory, const FString& InName)
@@ -555,7 +555,7 @@ const FString& FMaterialXElement::GetActiveSourceURI() const
         }
     }
 
-    return EmptyString;
+    return EMPTY_STRING;
 }
 
 bool FMaterialXElement::HasAttribute(const FString& Attribute) const
@@ -573,7 +573,7 @@ const FString& FMaterialXElement::GetAttribute(const FString& Attribute) const
         }
     }
 
-    return EmptyString;
+    return EMPTY_STRING;
 }
 
 void FMaterialXElement::SetAttribute(const FString& Attribute, const FString& Value)
@@ -817,7 +817,7 @@ const FString& FMaterialXElement::GetActiveFilePrefix() const
         }
     }
 
-    return EmptyString;
+    return EMPTY_STRING;
 }
 
 const FString& FMaterialXElement::GetActiveGeomPrefix() const
@@ -830,7 +830,7 @@ const FString& FMaterialXElement::GetActiveGeomPrefix() const
         }
     }
 
-    return EmptyString;
+    return EMPTY_STRING;
 }
 
 const FString& FMaterialXElement::GetActiveColorSpace() const
@@ -843,12 +843,12 @@ const FString& FMaterialXElement::GetActiveColorSpace() const
         }
     }
 
-    return EmptyString;
+    return EMPTY_STRING;
 }
 
 FMaterialXElement* FMaterialXElement::GetInheritsFrom() const
 {
-    return HasAttribute(TEXT("inherit")) ? ResolveNameReference(AnyClass, GetAttribute(TEXT("inherit"))) : nullptr;
+    return HasAttribute(TEXT("inherit")) ? ResolveNameReference(ANY_CLASS, GetAttribute(TEXT("inherit"))) : nullptr;
 }
 
 bool FMaterialXElement::GetInheritance(TArray<const FMaterialXElement*>& OutElements) const
@@ -899,12 +899,12 @@ TArray<FMaterialXElement*> FMaterialXElement::GetChildrenOfClass(EMaterialXEleme
 
 TArray<FMaterialXElement*> FMaterialXElement::GetValueElements() const
 {
-    return FindChildren(ValueElementClasses, FString());
+    return FindChildren(VALUE_ELEMENT_CLASSES, FString());
 }
 
 TArray<FMaterialXElement*> FMaterialXElement::GetAllChildren(const FString& ChildCategory) const
 {
-    return FindChildren(AnyClass, ChildCategory);
+    return FindChildren(ANY_CLASS, ChildCategory);
 }
 
 const FString& FMaterialXElement::GetType() const
@@ -914,10 +914,10 @@ const FString& FMaterialXElement::GetType() const
         const TArray<FMaterialXElement*> Outputs = GetActiveOutputs();
         if (Outputs.Size() > 1)
         {
-            return MultiOutputTypeString;
+            return MULTI_OUTPUT_TYPE_STRING;
         }
 
-        return Outputs.Size() == 1 ? Outputs[0]->GetType() : DefaultTypeString;
+        return Outputs.Size() == 1 ? Outputs[0]->GetType() : DEFAULT_TYPE_STRING;
     }
 
     return GetAttribute(TEXT("type"));
@@ -972,12 +972,12 @@ FString FMaterialXElement::ResolveValueString(bool bFilePrefix, int32 Depth, TMa
             if (!InOutTokens.Contains(Token))
             {
                 InOutTokens.Add(Token, Key);
-                const FString Resolved = Depth < MaxTokenDepth ? Token->ResolveValueString(true, Depth + 1, InOutTokens) : Key;
+                const FString Resolved = Depth < MAX_TOKEN_DEPTH ? Token->ResolveValueString(true, Depth + 1, InOutTokens) : Key;
                 InOutTokens[Token] = Resolved;
             }
 
             const FString& Replacement = InOutTokens[Token];
-            if (Value.Length() + NumUses * (Replacement.Length() - Key.Length()) <= MaxResolvedLength)
+            if (Value.Length() + NumUses * (Replacement.Length() - Key.Length()) <= MAX_RESOLVED_LENGTH)
             {
                 Value = FMaterialXStrings::Replace(Value, Key, Replacement);
             }
@@ -1114,7 +1114,7 @@ TArray<FMaterialXElement*> FMaterialXElement::GetActiveTokens() const
 
 TArray<FMaterialXElement*> FMaterialXElement::GetActiveValueElements() const
 {
-    return GatherActive(ValueElementClasses, true);
+    return GatherActive(VALUE_ELEMENT_CLASSES, true);
 }
 
 FMaterialXElement* FMaterialXElement::GetActiveInput(const FString& InputName) const
@@ -1359,7 +1359,7 @@ bool FMaterialXElement::HasExactInputMatch(const FMaterialXElement& Declaration)
 
 FMaterialXElement* FMaterialXElement::FindConnectedNode(int32 Depth) const
 {
-    if (Depth > MaxConnectionDepth)
+    if (Depth > MAX_CONNECTION_DEPTH)
     {
         return nullptr;
     }
@@ -1653,7 +1653,7 @@ public:
                 return false;
             }
 
-            if (ParentIncludes.Size() >= MaxIncludeDepth)
+            if (ParentIncludes.Size() >= MAX_INCLUDE_DEPTH)
             {
                 OutError = TEXT("Maximum XInclude depth exceeded.");
                 return false;
@@ -1712,7 +1712,7 @@ private:
                 continue;
             }
 
-            if (Depth >= MaxTreeDepth)
+            if (Depth >= MAX_TREE_DEPTH)
             {
                 OutError = TEXT("Maximum tree depth exceeded.");
                 return false;

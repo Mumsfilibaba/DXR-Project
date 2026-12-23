@@ -35,7 +35,7 @@ struct FUsageName
     ETextureUsage Usage;
 };
 
-static constexpr FUsageName UsageNames[] =
+static constexpr FUsageName USAGE_NAMES[] =
 {
     { TEXT("normal"), ETextureUsage::Normal }, { TEXT("normals"), ETextureUsage::Normal }, { TEXT("normalmap"), ETextureUsage::Normal },
     { TEXT("norm"), ETextureUsage::Normal }, { TEXT("nrm"), ETextureUsage::Normal }, { TEXT("nor"), ETextureUsage::Normal },
@@ -63,7 +63,7 @@ static constexpr FUsageName UsageNames[] =
 
 // Words that say nothing of what a texture holds: a normal map's handedness, the file type ambientCG names, Megascans' LOD, and map
 // or texture itself
-static constexpr const CHAR_T* IgnoredNameWords[] =
+static constexpr const CHAR_T* IGNORED_NAME_WORDS[] =
 {
     TEXT("gl"), TEXT("dx"), TEXT("ogl"), TEXT("opengl"), TEXT("directx"), TEXT("jpg"), TEXT("jpeg"), TEXT("png"), TEXT("exr"), TEXT("tif"), TEXT("tiff"),
     TEXT("lod"), TEXT("map"), TEXT("tex"), TEXT("texture"),
@@ -72,22 +72,22 @@ static constexpr const CHAR_T* IgnoredNameWords[] =
 static constexpr int32 MaxTextureSize = 32768;
 
 // The largest a texture is imported at, the largest D3D12 and Vulkan load: a larger image keeps its mips from the first that fits (B7)
-static constexpr int32 MaxImportResolution = 16384;
+static constexpr int32 MAX_IMPORT_RESOLUTION = 16384;
 
 // The fewest texels worth a task of their own
-static constexpr int32 TexelsPerJob = 65536;
+static constexpr int32 TEXELS_PER_JOB = 65536;
 
 // The largest value a half float holds, which BC6H_UF16 can't exceed either
 static constexpr float MaxHalfValue = 65504.0f;
 
 // How many uncompressed bytes of textures may be built ahead of the one being compressed, judged by the largest built so far
-static constexpr int64 TextureBuildAheadBudget = int64(1) << 30;
+static constexpr int64 TEXTURE_BUILD_AHEAD_BUDGET = int64(1) << 30;
 
 // How many uncompressed bytes of textures may be encoding at once, so the compressor has one to go on with while another is finished
-static constexpr int64 TextureEncodeAheadBudget = int64(256) << 20;
+static constexpr int64 TEXTURE_ENCODE_AHEAD_BUDGET = int64(256) << 20;
 
 // How many builds each worker may have ahead of the texture being written, so a slow one at the head doesn't leave the rest idle
-static constexpr int32 MaxBuildsAheadPerWorker = 3;
+static constexpr int32 MAX_BUILDS_AHEAD_PER_WORKER = 3;
 
 // One level of the mip chain while it is built: RGBA bytes, or RGBA floats for HDR
 struct FImageLevel
@@ -121,7 +121,7 @@ private:
 // The fewest rows of a level this wide worth a task
 static int32 GetRowsPerJob(int32 Width)
 {
-    return Math::Max(TexelsPerJob / Math::Max(Width, 1), 1);
+    return Math::Max(TEXELS_PER_JOB / Math::Max(Width, 1), 1);
 }
 
 static float SRGBToLinear(uint8 Value)
@@ -806,14 +806,14 @@ static void ConvertTIFFImage(FTIFFImage&& Image, bool bFloat, FImageLevel& OutLe
 // The swizzled DXT5 layouts a legacy FourCC names, as AMD's Compressonator writes them: each character says what the stored red, green,
 // blue and alpha hold, x nothing, so xGxR is DXT5nm's X in alpha and Y in green. Doom 3's RXGB is read as NVIDIA's tools read it, red
 // and alpha swapped
-static constexpr uint32 SwizzledFourCCs[] =
+static constexpr uint32 SWIZZLED_FOURCCS[] =
 {
     DDS::MakeFourCC('x', 'G', 'B', 'R'), DDS::MakeFourCC('R', 'x', 'B', 'G'), DDS::MakeFourCC('R', 'B', 'x', 'G'), DDS::MakeFourCC('x', 'R', 'B', 'G'),
     DDS::MakeFourCC('R', 'G', 'x', 'B'), DDS::MakeFourCC('x', 'G', 'x', 'R'), DDS::MakeFourCC('G', 'X', 'R', 'B'), DDS::MakeFourCC('G', 'R', 'X', 'B'),
     DDS::MakeFourCC('B', 'R', 'G', 'X'),
 };
 
-static constexpr uint32 RXGBFourCC = DDS::MakeFourCC('R', 'X', 'G', 'B');
+static constexpr uint32 RXGB_FOURCC = DDS::MakeFourCC('R', 'X', 'G', 'B');
 
 // For each channel out, red, green, blue and alpha, the stored channel it comes from, or -1 for none
 struct FChannelSwizzle
@@ -825,7 +825,7 @@ struct FChannelSwizzle
 static FChannelSwizzle GetDDSSwizzle(const FDDSFile& File)
 {
     FChannelSwizzle Swizzle;
-    if (File.FourCC == RXGBFourCC)
+    if (File.FourCC == RXGB_FOURCC)
     {
         Swizzle.Source[0] = 3;
         Swizzle.Source[3] = 0;
@@ -833,7 +833,7 @@ static FChannelSwizzle GetDDSSwizzle(const FDDSFile& File)
         return Swizzle;
     }
 
-    for (uint32 FourCC : SwizzledFourCCs)
+    for (uint32 FourCC : SWIZZLED_FOURCCS)
     {
         if (File.FourCC != FourCC)
         {
@@ -2367,7 +2367,7 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     // The mips the asset keeps start where MaxResolution is met, and never above what every RHI loads
-    const int32 MaxResolution = Settings.MaxResolution > 0 ? Math::Min(Settings.MaxResolution, MaxImportResolution) : MaxImportResolution;
+    const int32 MaxResolution = Settings.MaxResolution > 0 ? Math::Min(Settings.MaxResolution, MAX_IMPORT_RESOLUTION) : MAX_IMPORT_RESOLUTION;
     int32 FirstMip = 0;
     while (Math::Max(Math::Max(Width >> FirstMip, 1), Math::Max(Height >> FirstMip, 1)) > MaxResolution)
     {
@@ -2375,9 +2375,9 @@ static bool BuildTexture(FTextureBuildJob& Job, bool bCanCompress, FTextureAsset
     }
 
     // Where the cap rather than the settings leaves mips out, the import says so
-    if (Math::Max(Width, Height) > MaxImportResolution && (Settings.MaxResolution <= 0 || Settings.MaxResolution > MaxImportResolution))
+    if (Math::Max(Width, Height) > MAX_IMPORT_RESOLUTION && (Settings.MaxResolution <= 0 || Settings.MaxResolution > MAX_IMPORT_RESOLUTION))
     {
-        Job.Warnings.Add(FString::Printf(TEXT("'%s' is %dx%d, larger than the %d a texture imports at, so it's shrunk to fit"), *Job.SourcePath, Width, Height, MaxImportResolution));
+        Job.Warnings.Add(FString::Printf(TEXT("'%s' is %dx%d, larger than the %d a texture imports at, so it's shrunk to fit"), *Job.SourcePath, Width, Height, MAX_IMPORT_RESOLUTION));
     }
 
     // A DDS's blocks are kept, with its own mips, when the usage takes its format, it has the whole chain and the first mip kept is whole
@@ -2910,7 +2910,7 @@ static bool IsIgnoredNameWord(const FString& Word)
         return true;
     }
 
-    for (const CHAR_T* Ignored : IgnoredNameWords)
+    for (const CHAR_T* Ignored : IGNORED_NAME_WORDS)
     {
         if (Word.Equals(Ignored))
         {
@@ -2923,7 +2923,7 @@ static bool IsIgnoredNameWord(const FString& Word)
 
 static bool FindUsageName(const FString& Name, ETextureUsage& OutUsage)
 {
-    for (const FUsageName& Entry : UsageNames)
+    for (const FUsageName& Entry : USAGE_NAMES)
     {
         if (Name.Equals(Entry.Name))
         {
@@ -3379,7 +3379,7 @@ bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs, TFuncti
     BuiltSizes.Reset(Jobs.Size(), 0);
 
     // Textures are built on workers ahead of the one being compressed and written, in order, each freed once written: as many as fit
-    // TextureBuildAheadBudget at the size of the largest built so far, up to MaxBuildsAheadPerWorker a worker
+    // TEXTURE_BUILD_AHEAD_BUDGET at the size of the largest built so far, up to MAX_BUILDS_AHEAD_PER_WORKER a worker
     const bool          bCanCompress = Compressor.IsValid();
     const int32         NumWorkers   = FTaskGraph::IsInitialized() ? Math::Max(FTaskGraph::Get().GetNumAnyThreadWorkers(), 1) : 1;
     TArray<FTaskHandle> Builds;
@@ -3388,7 +3388,7 @@ bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs, TFuncti
     int64 LargestBuilt = 0;
     const auto LaunchBuilds = [&](int32 Consumed)
     {
-        const int32 Ahead = LargestBuilt > 0 ? static_cast<int32>(Math::Clamp<int64>(TextureBuildAheadBudget / LargestBuilt, 1, NumWorkers * MaxBuildsAheadPerWorker)) : NumWorkers;
+        const int32 Ahead = LargestBuilt > 0 ? static_cast<int32>(Math::Clamp<int64>(TEXTURE_BUILD_AHEAD_BUDGET / LargestBuilt, 1, NumWorkers * MAX_BUILDS_AHEAD_PER_WORKER)) : NumWorkers;
         while (NextBuild < Jobs.Size() && NextBuild < Consumed + Ahead)
         {
             const int32 Index = NextBuild++;
@@ -3447,7 +3447,8 @@ bool FTextureAssetFactory::BuildTextures(TArray<FTextureBuildJob>& Jobs, TFuncti
     for (int32 Index = 0; Index < Jobs.Size(); ++Index)
     {
         LaunchBuilds(Index);
-        while (NextEncode <= Index || (NextEncode < NextBuild && Builds[NextEncode].IsComplete() && BytesEncoding + BuiltSizes[NextEncode] <= TextureEncodeAheadBudget))
+        while (NextEncode <= Index ||
+               (NextEncode < NextBuild && Builds[NextEncode].IsComplete() && BytesEncoding + BuiltSizes[NextEncode] <= TEXTURE_ENCODE_AHEAD_BUDGET))
         {
             BeginEncode(NextEncode++);
         }

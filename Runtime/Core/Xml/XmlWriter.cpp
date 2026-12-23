@@ -2,10 +2,10 @@
 #include "Core/Containers/Set.h"
 #include "Core/Xml/XmlCharacters.h"
 
-static constexpr int32 GIndentWidth = 2;
+static constexpr int32 INDENT_WIDTH = 2;
 
 // An element's attributes are compared with each other up to this many, and looked up in a set where there are more
-static constexpr int32 GMaxAttributesCompared = 16;
+static constexpr int32 MAX_ATTRIBUTES_COMPARED = 16;
 
 static bool Fail(FString& OutError, const FString& Message)
 {
@@ -70,7 +70,7 @@ static const FXmlAttribute* FindRepeatedAttribute(const TArray<FXmlAttribute>& A
     for (int32 Index = 0; Index < Attributes.Size(); ++Index)
     {
         bool bIsRepeated = false;
-        if (Attributes.Size() <= GMaxAttributesCompared)
+        if (Attributes.Size() <= MAX_ATTRIBUTES_COMPARED)
         {
             for (int32 Before = 0; (Before < Index) && !bIsRepeated; ++Before)
             {
@@ -417,7 +417,7 @@ bool FXmlWriter::WriteNode(const FXmlNode& Node, FString& Output, FString& OutEr
 void FXmlWriter::WriteNewLine(int32 Depth, FString& Output) const
 {
     Output.Append('\n');
-    for (int32 Index = 0; Index < Depth * GIndentWidth; ++Index)
+    for (int32 Index = 0; Index < Depth * INDENT_WIDTH; ++Index)
     {
         Output.Append(' ');
     }

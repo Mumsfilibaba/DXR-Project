@@ -17,44 +17,44 @@
 // and damaged data is read past as libjpeg reads past it, so a decode gives libjpeg-turbo's samples. These parts are based on the work of
 // the Independent JPEG Group (see LICENSE-libjpeg.md)
 
-static constexpr int32 MaxComponents     = 4;
-static constexpr int32 MaxBlocksInMCU    = 10;
-static constexpr int32 MaxSamplingFactor = 4;
-static constexpr int32 NumTables         = 4;
-static constexpr int32 BlockSide         = 8;
-static constexpr int32 BlockArea         = 64;
-static constexpr int32 HuffmanLookupBits = 9;
-static constexpr int32 NumDCStatistics   = 64;
-static constexpr int32 NumACStatistics   = 256;
-static constexpr uint8 FixedStatistic    = 113;
+static constexpr int32 MAX_IMAGE_COMPONENTS = 4;
+static constexpr int32 MAX_BLOCKS_IN_MCU    = 10;
+static constexpr int32 MAX_SAMPLING_FACTOR  = 4;
+static constexpr int32 NUM_TABLES           = 4;
+static constexpr int32 BLOCK_SIDE           = 8;
+static constexpr int32 BLOCK_AREA           = 64;
+static constexpr int32 HUFFMAN_LOOKUP_BITS  = 9;
+static constexpr int32 NUM_DC_STATISTICS    = 64;
+static constexpr int32 NUM_AC_STATISTICS    = 256;
+static constexpr uint8 FIXED_STATISTIC      = 113;
 
-static constexpr uint8 MarkerSOF0  = 0xC0;
-static constexpr uint8 MarkerSOF1  = 0xC1;
-static constexpr uint8 MarkerSOF2  = 0xC2;
-static constexpr uint8 MarkerSOF3  = 0xC3;
-static constexpr uint8 MarkerDHT   = 0xC4;
-static constexpr uint8 MarkerSOF9  = 0xC9;
-static constexpr uint8 MarkerSOF10 = 0xCA;
-static constexpr uint8 MarkerSOF11 = 0xCB;
-static constexpr uint8 MarkerDAC   = 0xCC;
-static constexpr uint8 MarkerRST0  = 0xD0;
-static constexpr uint8 MarkerRST7  = 0xD7;
-static constexpr uint8 MarkerSOI   = 0xD8;
-static constexpr uint8 MarkerEOI   = 0xD9;
-static constexpr uint8 MarkerSOS   = 0xDA;
-static constexpr uint8 MarkerDQT   = 0xDB;
-static constexpr uint8 MarkerDNL   = 0xDC;
-static constexpr uint8 MarkerDRI   = 0xDD;
-static constexpr uint8 MarkerDHP   = 0xDE;
-static constexpr uint8 MarkerEXP   = 0xDF;
-static constexpr uint8 MarkerAPP0  = 0xE0;
-static constexpr uint8 MarkerAPP1  = 0xE1;
-static constexpr uint8 MarkerAPP2  = 0xE2;
-static constexpr uint8 MarkerAPP14 = 0xEE;
-static constexpr uint8 MarkerTEM   = 0x01;
+static constexpr uint8 MARKER_SOF0  = 0xC0;
+static constexpr uint8 MARKER_SOF1  = 0xC1;
+static constexpr uint8 MARKER_SOF2  = 0xC2;
+static constexpr uint8 MARKER_SOF3  = 0xC3;
+static constexpr uint8 MARKER_DHT   = 0xC4;
+static constexpr uint8 MARKER_SOF9  = 0xC9;
+static constexpr uint8 MARKER_SOF10 = 0xCA;
+static constexpr uint8 MARKER_SOF11 = 0xCB;
+static constexpr uint8 MARKER_DAC   = 0xCC;
+static constexpr uint8 MARKER_RST0  = 0xD0;
+static constexpr uint8 MARKER_RST7  = 0xD7;
+static constexpr uint8 MARKER_SOI   = 0xD8;
+static constexpr uint8 MARKER_EOI   = 0xD9;
+static constexpr uint8 MARKER_SOS   = 0xDA;
+static constexpr uint8 MARKER_DQT   = 0xDB;
+static constexpr uint8 MARKER_DNL   = 0xDC;
+static constexpr uint8 MARKER_DRI   = 0xDD;
+static constexpr uint8 MARKER_DHP   = 0xDE;
+static constexpr uint8 MARKER_EXP   = 0xDF;
+static constexpr uint8 MARKER_APP0  = 0xE0;
+static constexpr uint8 MARKER_APP1  = 0xE1;
+static constexpr uint8 MARKER_APP2  = 0xE2;
+static constexpr uint8 MARKER_APP14 = 0xEE;
+static constexpr uint8 MARKER_TEM   = 0x01;
 
 // Where each coefficient in zigzag order goes in the block; 16 more entries hold 63, so a damaged run past the end lands on the last
-static constexpr uint8 ZigZagToNatural[BlockArea + 16] =
+static constexpr uint8 ZIG_ZAG_TO_NATURAL[BLOCK_AREA + 16] =
 {
      0,  1,  8, 16,  9,  2,  3, 10, 17, 24, 32, 25, 18, 11,  4,  5,
     12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13,  6,  7, 14, 21, 28,
@@ -64,13 +64,13 @@ static constexpr uint8 ZigZagToNatural[BlockArea + 16] =
 };
 
 // Annex K.3's tables, which libjpeg takes for table 0 and 1 when a file defines none, as Motion JPEG frames don't
-static constexpr uint8 StandardDCLuminanceCounts[16]   = { 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0 };
-static constexpr uint8 StandardDCChrominanceCounts[16] = { 0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0 };
-static constexpr uint8 StandardDCSymbols[12]           = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
-static constexpr uint8 StandardACLuminanceCounts[16]   = { 0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7D };
-static constexpr uint8 StandardACChrominanceCounts[16] = { 0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 0x77 };
+static constexpr uint8 STANDARD_DC_LUMINANCE_COUNTS[16]   = { 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0 };
+static constexpr uint8 STANDARD_DC_CHROMINANCE_COUNTS[16] = { 0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0 };
+static constexpr uint8 STANDARD_DC_SYMBOLS[12]            = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+static constexpr uint8 STANDARD_AC_LUMINANCE_COUNTS[16]   = { 0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7D };
+static constexpr uint8 STANDARD_AC_CHROMINANCE_COUNTS[16] = { 0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 0x77 };
 
-static constexpr uint8 StandardACLuminanceSymbols[162] =
+static constexpr uint8 STANDARD_AC_LUMINANCE_SYMBOLS[162] =
 {
     0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07, 0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xA1,
     0x08, 0x23, 0x42, 0xB1, 0xC1, 0x15, 0x52, 0xD1, 0xF0, 0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0A, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x25, 0x26,
@@ -82,7 +82,7 @@ static constexpr uint8 StandardACLuminanceSymbols[162] =
     0xFA,
 };
 
-static constexpr uint8 StandardACChrominanceSymbols[162] =
+static constexpr uint8 STANDARD_AC_CHROMINANCE_SYMBOLS[162] =
 {
     0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71, 0x13, 0x22, 0x32, 0x81, 0x08, 0x14, 0x42,
     0x91, 0xA1, 0xB1, 0xC1, 0x09, 0x23, 0x33, 0x52, 0xF0, 0x15, 0x62, 0x72, 0xD1, 0x0A, 0x16, 0x24, 0x34, 0xE1, 0x25, 0xF1, 0x17, 0x18, 0x19,
@@ -103,7 +103,7 @@ struct FQeState
     uint8  bSwitchMPS;
 };
 
-static constexpr FQeState QeStates[114] =
+static constexpr FQeState QE_STATES[114] =
 {
     { 0x5A1D,   1,   1, 1 }, { 0x2586,  14,   2, 0 }, { 0x1114,  16,   3, 0 }, { 0x080B,  18,   4, 0 }, { 0x03D8,  20,   5, 0 },
     { 0x01DA,  23,   6, 0 }, { 0x00E5,  25,   7, 0 }, { 0x006F,  28,   8, 0 }, { 0x0036,  30,   9, 0 }, { 0x001A,  33,  10, 0 },
@@ -130,13 +130,13 @@ static constexpr FQeState QeStates[114] =
     { 0x5A10, 110, 111, 1 }, { 0x5522, 112, 109, 0 }, { 0x59EB, 112, 111, 1 }, { 0x5A1D, 113, 113, 0 },
 };
 
-// A Huffman table: a lookup of the codes up to HuffmanLookupBits long by the bits that start them, and the largest code of each length
+// A Huffman table: a lookup of the codes up to HUFFMAN_LOOKUP_BITS long by the bits that start them, and the largest code of each length
 // for the longer ones
 struct FHuffmanTable
 {
     bool  bDefined = false;
-    uint8 LookupLength[1 << HuffmanLookupBits];
-    uint8 LookupSymbol[1 << HuffmanLookupBits];
+    uint8 LookupLength[1 << HUFFMAN_LOOKUP_BITS];
+    uint8 LookupSymbol[1 << HUFFMAN_LOOKUP_BITS];
     int32 MaxCode[18];
     int32 ValueOffset[17];
     uint8 Symbols[256];
@@ -144,7 +144,7 @@ struct FHuffmanTable
 
     // For AC codes whose value's bits fit in the lookup too: the value, its run of zeros and the bits both take, as
     // (Value << 16) | (Run << 8) | Bits; zero where the code and its bits are longer
-    int32 FastAC[1 << HuffmanLookupBits];
+    int32 FastAC[1 << HUFFMAN_LOOKUP_BITS];
 };
 
 // Codes assigned in order of length as Annex C does; false for a table whose codes run out of room, or reach a code of all ones, which
@@ -167,10 +167,10 @@ static bool BuildHuffmanTable(const uint8* Counts, const uint8* Symbols, int32 N
         OutTable.ValueOffset[Length] = Index - Code;
         for (int32 Count = 0; Count < Counts[Length - 1]; ++Count, ++Code, ++Index)
         {
-            if (Length <= HuffmanLookupBits)
+            if (Length <= HUFFMAN_LOOKUP_BITS)
             {
-                const int32 First  = Code << (HuffmanLookupBits - Length);
-                const int32 Spread = 1 << (HuffmanLookupBits - Length);
+                const int32 First  = Code << (HUFFMAN_LOOKUP_BITS - Length);
+                const int32 Spread = 1 << (HUFFMAN_LOOKUP_BITS - Length);
                 for (int32 Entry = First; Entry < First + Spread; ++Entry)
                 {
                     OutTable.LookupLength[Entry] = static_cast<uint8>(Length);
@@ -186,18 +186,18 @@ static bool BuildHuffmanTable(const uint8* Counts, const uint8* Symbols, int32 N
     OutTable.MaxCode[17] = TNumericLimits<int32>::Max();
     OutTable.bDefined    = true;
 
-    for (int32 Entry = 0; Entry < (1 << HuffmanLookupBits); ++Entry)
+    for (int32 Entry = 0; Entry < (1 << HUFFMAN_LOOKUP_BITS); ++Entry)
     {
         OutTable.FastAC[Entry] = 0;
         const int32 Length    = OutTable.LookupLength[Entry];
         const int32 Run       = OutTable.LookupSymbol[Entry] >> 4;
         const int32 ValueBits = OutTable.LookupSymbol[Entry] & 15;
-        if (Length == 0 || ValueBits == 0 || Length + ValueBits > HuffmanLookupBits)
+        if (Length == 0 || ValueBits == 0 || Length + ValueBits > HUFFMAN_LOOKUP_BITS)
         {
             continue;
         }
 
-        const uint32 Bits  = (uint32(Entry) >> (HuffmanLookupBits - Length - ValueBits)) & ((1u << ValueBits) - 1);
+        const uint32 Bits  = (uint32(Entry) >> (HUFFMAN_LOOKUP_BITS - Length - ValueBits)) & ((1u << ValueBits) - 1);
         const int32  Value = Bits < (1u << (ValueBits - 1)) ? static_cast<int32>(Bits) - (1 << ValueBits) + 1 : static_cast<int32>(Bits);
         OutTable.FastAC[Entry] = static_cast<int32>(uint32(Value) << 16) | (Run << 8) | (Length + ValueBits);
     }
@@ -298,9 +298,9 @@ public:
             }
 
             const uint8 Marker   = Data[At + 1];
-            const bool  bRestart = Marker >= MarkerRST0 && Marker <= MarkerRST7;
-            const int32 Ahead    = (Marker - MarkerRST0 - Due) & 7;
-            if (Marker >= MarkerSOF0 && (!bRestart || Ahead == 1 || Ahead == 2))
+            const bool  bRestart = Marker >= MARKER_RST0 && Marker <= MARKER_RST7;
+            const int32 Ahead    = (Marker - MARKER_RST0 - Due) & 7;
+            if (Marker >= MARKER_SOF0 && (!bRestart || Ahead == 1 || Ahead == 2))
             {
                 return false;
             }
@@ -437,14 +437,14 @@ private:
 static FORCEINLINE int32 DecodeHuffman(FBitReader& Reader, const FHuffmanTable& Table)
 {
     const uint32 Bits   = Reader.Peek16();
-    const uint32 Lookup = Bits >> (16 - HuffmanLookupBits);
+    const uint32 Lookup = Bits >> (16 - HUFFMAN_LOOKUP_BITS);
     if (const int32 Length = Table.LookupLength[Lookup])
     {
         Reader.Skip(Length);
         return Table.LookupSymbol[Lookup];
     }
 
-    for (int32 Length = HuffmanLookupBits + 1; Length <= 16; ++Length)
+    for (int32 Length = HUFFMAN_LOOKUP_BITS + 1; Length <= 16; ++Length)
     {
         const int32 Code = static_cast<int32>(Bits >> (16 - Length));
         if (Code <= Table.MaxCode[Length])
@@ -529,7 +529,7 @@ public:
             A <<= 1;
         }
 
-        const FQeState& Estimate = QeStates[State & 0x7F];
+        const FQeState& Estimate = QE_STATES[State & 0x7F];
         const int64     Qe       = Estimate.Qe;
         const uint8     AfterLPS = static_cast<uint8>((Estimate.bSwitchMPS << 7) | Estimate.NextLPS);
         int32           Symbol   = State >> 7;
@@ -578,20 +578,20 @@ private:
 
 // The IDCT's rounding shift: Section A.3.3's inverse DCT as libjpeg-turbo's jidctint computes it in integers, the Loeffler, Ligtenberg
 // and Moschytz factorisation with 13-bit constants, which its SIMD versions match
-static constexpr int32 IDCTConstBits = 13;
+static constexpr int32 IDCT_CONST_BITS = 13;
 
-static constexpr int32 Fix0_298631336 = 2446;
-static constexpr int32 Fix0_390180644 = 3196;
-static constexpr int32 Fix0_541196100 = 4433;
-static constexpr int32 Fix0_765366865 = 6270;
-static constexpr int32 Fix0_899976223 = 7373;
-static constexpr int32 Fix1_175875602 = 9633;
-static constexpr int32 Fix1_501321110 = 12299;
-static constexpr int32 Fix1_847759065 = 15137;
-static constexpr int32 Fix1_961570560 = 16069;
-static constexpr int32 Fix2_053119869 = 16819;
-static constexpr int32 Fix2_562915447 = 20995;
-static constexpr int32 Fix3_072711026 = 25172;
+static constexpr int32 FIX0_298631336 = 2446;
+static constexpr int32 FIX0_390180644 = 3196;
+static constexpr int32 FIX0_541196100 = 4433;
+static constexpr int32 FIX0_765366865 = 6270;
+static constexpr int32 FIX0_899976223 = 7373;
+static constexpr int32 FIX1_175875602 = 9633;
+static constexpr int32 FIX1_501321110 = 12299;
+static constexpr int32 FIX1_847759065 = 15137;
+static constexpr int32 FIX1_961570560 = 16069;
+static constexpr int32 FIX2_053119869 = 16819;
+static constexpr int32 FIX2_562915447 = 20995;
+static constexpr int32 FIX3_072711026 = 25172;
 
 static FORCEINLINE int32 Descale(int32 Value, int32 Shift)
 {
@@ -601,11 +601,11 @@ static FORCEINLINE int32 Descale(int32 Value, int32 Shift)
 // One 8-point inverse DCT, even and odd halves, over In's samples Stride apart; Out gets the eight sums before their final shift
 static FORCEINLINE void InverseDCT8(int32 In0, int32 In1, int32 In2, int32 In3, int32 In4, int32 In5, int32 In6, int32 In7, int32* Out)
 {
-    int32 Z1   = (In2 + In6) * Fix0_541196100;
-    int32 Tmp2 = Z1 + In6 * -Fix1_847759065;
-    int32 Tmp3 = Z1 + In2 * Fix0_765366865;
-    int32 Tmp0 = (In0 + In4) * (1 << IDCTConstBits);
-    int32 Tmp1 = (In0 - In4) * (1 << IDCTConstBits);
+    int32 Z1   = (In2 + In6) * FIX0_541196100;
+    int32 Tmp2 = Z1 + In6 * -FIX1_847759065;
+    int32 Tmp3 = Z1 + In2 * FIX0_765366865;
+    int32 Tmp0 = (In0 + In4) * (1 << IDCT_CONST_BITS);
+    int32 Tmp1 = (In0 - In4) * (1 << IDCT_CONST_BITS);
 
     const int32 Tmp10 = Tmp0 + Tmp3;
     const int32 Tmp13 = Tmp0 - Tmp3;
@@ -620,16 +620,16 @@ static FORCEINLINE void InverseDCT8(int32 In0, int32 In1, int32 In2, int32 In3, 
     int32 Z2   = Tmp1 + Tmp2;
     int32 Z3   = Tmp0 + Tmp2;
     int32 Z4   = Tmp1 + Tmp3;
-    const int32 Z5 = (Z3 + Z4) * Fix1_175875602;
+    const int32 Z5 = (Z3 + Z4) * FIX1_175875602;
 
-    Tmp0 = Tmp0 * Fix0_298631336;
-    Tmp1 = Tmp1 * Fix2_053119869;
-    Tmp2 = Tmp2 * Fix3_072711026;
-    Tmp3 = Tmp3 * Fix1_501321110;
-    Z1   = Z1 * -Fix0_899976223;
-    Z2   = Z2 * -Fix2_562915447;
-    Z3   = Z3 * -Fix1_961570560 + Z5;
-    Z4   = Z4 * -Fix0_390180644 + Z5;
+    Tmp0 = Tmp0 * FIX0_298631336;
+    Tmp1 = Tmp1 * FIX2_053119869;
+    Tmp2 = Tmp2 * FIX3_072711026;
+    Tmp3 = Tmp3 * FIX1_501321110;
+    Z1   = Z1 * -FIX0_899976223;
+    Z2   = Z2 * -FIX2_562915447;
+    Z3   = Z3 * -FIX1_961570560 + Z5;
+    Z4   = Z4 * -FIX0_390180644 + Z5;
 
     Tmp0 += Z1 + Z3;
     Tmp1 += Z2 + Z4;
@@ -656,18 +656,18 @@ static void InverseDCTScalar(const int16* Coefficients, const uint16* Quant, int
     const int32 Center    = 1 << (Precision - 1);
     const int32 MaxSample = (1 << Precision) - 1;
 
-    int32 Workspace[BlockArea];
+    int32 Workspace[BLOCK_AREA];
     int32 Sums[8];
-    for (int32 Column = 0; Column < BlockSide; ++Column)
+    for (int32 Column = 0; Column < BLOCK_SIDE; ++Column)
     {
         const int16*  In = Coefficients + Column;
         const uint16* Q  = Quant + Column;
         if (In[8] == 0 && In[16] == 0 && In[24] == 0 && In[32] == 0 && In[40] == 0 && In[48] == 0 && In[56] == 0)
         {
             const int32 DC = (int32(In[0]) * int32(Q[0])) * (1 << PassBits);
-            for (int32 Row = 0; Row < BlockSide; ++Row)
+            for (int32 Row = 0; Row < BLOCK_SIDE; ++Row)
             {
-                Workspace[Row * BlockSide + Column] = DC;
+                Workspace[Row * BLOCK_SIDE + Column] = DC;
             }
 
             continue;
@@ -675,20 +675,20 @@ static void InverseDCTScalar(const int16* Coefficients, const uint16* Quant, int
 
         InverseDCT8(In[0] * int32(Q[0]), In[8] * int32(Q[8]), In[16] * int32(Q[16]), In[24] * int32(Q[24]), In[32] * int32(Q[32]),
             In[40] * int32(Q[40]), In[48] * int32(Q[48]), In[56] * int32(Q[56]), Sums);
-        for (int32 Row = 0; Row < BlockSide; ++Row)
+        for (int32 Row = 0; Row < BLOCK_SIDE; ++Row)
         {
-            Workspace[Row * BlockSide + Column] = Descale(Sums[Row], IDCTConstBits - PassBits);
+            Workspace[Row * BLOCK_SIDE + Column] = Descale(Sums[Row], IDCT_CONST_BITS - PassBits);
         }
     }
 
-    for (int32 Row = 0; Row < BlockSide; ++Row)
+    for (int32 Row = 0; Row < BLOCK_SIDE; ++Row)
     {
-        const int32* In     = Workspace + Row * BlockSide;
+        const int32* In     = Workspace + Row * BLOCK_SIDE;
         SampleType*  OutRow = Out + Row * Stride;
         if (In[1] == 0 && In[2] == 0 && In[3] == 0 && In[4] == 0 && In[5] == 0 && In[6] == 0 && In[7] == 0)
         {
             const SampleType Value = static_cast<SampleType>(Math::Clamp(Descale(In[0], PassBits + 3) + Center, 0, MaxSample));
-            for (int32 Column = 0; Column < BlockSide; ++Column)
+            for (int32 Column = 0; Column < BLOCK_SIDE; ++Column)
             {
                 OutRow[Column] = Value;
             }
@@ -697,9 +697,9 @@ static void InverseDCTScalar(const int16* Coefficients, const uint16* Quant, int
         }
 
         InverseDCT8(In[0], In[1], In[2], In[3], In[4], In[5], In[6], In[7], Sums);
-        for (int32 Column = 0; Column < BlockSide; ++Column)
+        for (int32 Column = 0; Column < BLOCK_SIDE; ++Column)
         {
-            OutRow[Column] = static_cast<SampleType>(Math::Clamp(Descale(Sums[Column], IDCTConstBits + PassBits + 3) + Center, 0, MaxSample));
+            OutRow[Column] = static_cast<SampleType>(Math::Clamp(Descale(Sums[Column], IDCT_CONST_BITS + PassBits + 3) + Center, 0, MaxSample));
         }
     }
 }
@@ -719,11 +719,11 @@ static FORCEINLINE __m256i DescaleVector(__m256i Value, int32 Shift)
 // InverseDCT8 on eight lanes at once, in the same 32-bit integers, so every lane gets the scalar transform's sums
 static FORCEINLINE void InverseDCT8Vector(const __m256i* In, __m256i* Out)
 {
-    __m256i Z1   = MultiplyConstant(_mm256_add_epi32(In[2], In[6]), Fix0_541196100);
-    __m256i Tmp2 = _mm256_add_epi32(Z1, MultiplyConstant(In[6], -Fix1_847759065));
-    __m256i Tmp3 = _mm256_add_epi32(Z1, MultiplyConstant(In[2], Fix0_765366865));
-    __m256i Tmp0 = _mm256_slli_epi32(_mm256_add_epi32(In[0], In[4]), IDCTConstBits);
-    __m256i Tmp1 = _mm256_slli_epi32(_mm256_sub_epi32(In[0], In[4]), IDCTConstBits);
+    __m256i Z1   = MultiplyConstant(_mm256_add_epi32(In[2], In[6]), FIX0_541196100);
+    __m256i Tmp2 = _mm256_add_epi32(Z1, MultiplyConstant(In[6], -FIX1_847759065));
+    __m256i Tmp3 = _mm256_add_epi32(Z1, MultiplyConstant(In[2], FIX0_765366865));
+    __m256i Tmp0 = _mm256_slli_epi32(_mm256_add_epi32(In[0], In[4]), IDCT_CONST_BITS);
+    __m256i Tmp1 = _mm256_slli_epi32(_mm256_sub_epi32(In[0], In[4]), IDCT_CONST_BITS);
 
     const __m256i Tmp10 = _mm256_add_epi32(Tmp0, Tmp3);
     const __m256i Tmp13 = _mm256_sub_epi32(Tmp0, Tmp3);
@@ -738,16 +738,16 @@ static FORCEINLINE void InverseDCT8Vector(const __m256i* In, __m256i* Out)
     __m256i Z2 = _mm256_add_epi32(Tmp1, Tmp2);
     __m256i Z3 = _mm256_add_epi32(Tmp0, Tmp2);
     __m256i Z4 = _mm256_add_epi32(Tmp1, Tmp3);
-    const __m256i Z5 = MultiplyConstant(_mm256_add_epi32(Z3, Z4), Fix1_175875602);
+    const __m256i Z5 = MultiplyConstant(_mm256_add_epi32(Z3, Z4), FIX1_175875602);
 
-    Tmp0 = MultiplyConstant(Tmp0, Fix0_298631336);
-    Tmp1 = MultiplyConstant(Tmp1, Fix2_053119869);
-    Tmp2 = MultiplyConstant(Tmp2, Fix3_072711026);
-    Tmp3 = MultiplyConstant(Tmp3, Fix1_501321110);
-    Z1   = MultiplyConstant(Z1, -Fix0_899976223);
-    Z2   = MultiplyConstant(Z2, -Fix2_562915447);
-    Z3   = _mm256_add_epi32(MultiplyConstant(Z3, -Fix1_961570560), Z5);
-    Z4   = _mm256_add_epi32(MultiplyConstant(Z4, -Fix0_390180644), Z5);
+    Tmp0 = MultiplyConstant(Tmp0, FIX0_298631336);
+    Tmp1 = MultiplyConstant(Tmp1, FIX2_053119869);
+    Tmp2 = MultiplyConstant(Tmp2, FIX3_072711026);
+    Tmp3 = MultiplyConstant(Tmp3, FIX1_501321110);
+    Z1   = MultiplyConstant(Z1, -FIX0_899976223);
+    Z2   = MultiplyConstant(Z2, -FIX2_562915447);
+    Z3   = _mm256_add_epi32(MultiplyConstant(Z3, -FIX1_961570560), Z5);
+    Z4   = _mm256_add_epi32(MultiplyConstant(Z4, -FIX0_390180644), Z5);
 
     Tmp0 = _mm256_add_epi32(Tmp0, _mm256_add_epi32(Z1, Z3));
     Tmp1 = _mm256_add_epi32(Tmp1, _mm256_add_epi32(Z2, Z4));
@@ -800,30 +800,30 @@ static void InverseDCTVector(const int16* Coefficients, const uint16* Quant, int
 
     __m256i Rows[8];
     __m256i Sums[8];
-    for (int32 Row = 0; Row < BlockSide; ++Row)
+    for (int32 Row = 0; Row < BLOCK_SIDE; ++Row)
     {
-        const __m256i Coefficient = _mm256_cvtepi16_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(Coefficients + Row * BlockSide)));
-        const __m256i Step        = _mm256_cvtepu16_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(Quant + Row * BlockSide)));
+        const __m256i Coefficient = _mm256_cvtepi16_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(Coefficients + Row * BLOCK_SIDE)));
+        const __m256i Step        = _mm256_cvtepu16_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(Quant + Row * BLOCK_SIDE)));
         Rows[Row] = _mm256_mullo_epi32(Coefficient, Step);
     }
 
     InverseDCT8Vector(Rows, Sums);
-    for (int32 Row = 0; Row < BlockSide; ++Row)
+    for (int32 Row = 0; Row < BLOCK_SIDE; ++Row)
     {
-        Rows[Row] = DescaleVector(Sums[Row], IDCTConstBits - PassBits);
+        Rows[Row] = DescaleVector(Sums[Row], IDCT_CONST_BITS - PassBits);
     }
 
     Transpose8x8(Rows);
     InverseDCT8Vector(Rows, Sums);
 
     const __m256i Center = _mm256_set1_epi32(1 << (Precision - 1));
-    for (int32 Column = 0; Column < BlockSide; ++Column)
+    for (int32 Column = 0; Column < BLOCK_SIDE; ++Column)
     {
-        Sums[Column] = _mm256_add_epi32(DescaleVector(Sums[Column], IDCTConstBits + PassBits + 3), Center);
+        Sums[Column] = _mm256_add_epi32(DescaleVector(Sums[Column], IDCT_CONST_BITS + PassBits + 3), Center);
     }
 
     Transpose8x8(Sums);
-    for (int32 Row = 0; Row < BlockSide; ++Row)
+    for (int32 Row = 0; Row < BLOCK_SIDE; ++Row)
     {
         if constexpr (sizeof(SampleType) == 1)
         {
@@ -884,7 +884,7 @@ struct FFrameComponent
     TArray64<int16> Coefficients;
 
     // The quantization table as it was at the component's first scan, as libjpeg latches it
-    uint16 Quant[BlockArea];
+    uint16 Quant[BLOCK_AREA];
     bool   bQuantLatched = false;
 
     // The scan in progress
@@ -897,7 +897,7 @@ struct FFrameComponent
 struct FScanHeader
 {
     int32 NumComponents = 0;
-    int32 Components[MaxComponents];
+    int32 Components[MAX_IMAGE_COMPONENTS];
     int32 Ss = 0;
     int32 Se = 0;
     int32 Ah = 0;
@@ -920,7 +920,7 @@ public:
         , Image(InImage)
         , Error(InError)
     {
-        for (int32 Index = 0; Index < NumTables; ++Index)
+        for (int32 Index = 0; Index < NUM_TABLES; ++Index)
         {
             ArithmeticDCL[Index] = 0;
             ArithmeticDCU[Index] = 1;
@@ -979,16 +979,16 @@ private:
     FJPEGImage&  Image;
     FString&     Error;
 
-    FHuffmanTable DCTables[NumTables];
-    FHuffmanTable ACTables[NumTables];
-    uint16        QuantTables[NumTables][BlockArea];
-    bool          bQuantDefined[NumTables] = { false, false, false, false };
-    uint8         ArithmeticDCL[NumTables];
-    uint8         ArithmeticDCU[NumTables];
-    uint8         ArithmeticACK[NumTables];
-    uint8         DCStatistics[NumTables][NumDCStatistics];
-    uint8         ACStatistics[NumTables][NumACStatistics];
-    uint8         FixedBin = FixedStatistic;
+    FHuffmanTable DCTables[NUM_TABLES];
+    FHuffmanTable ACTables[NUM_TABLES];
+    uint16        QuantTables[NUM_TABLES][BLOCK_AREA];
+    bool          bQuantDefined[NUM_TABLES] = { false, false, false, false };
+    uint8         ArithmeticDCL[NUM_TABLES];
+    uint8         ArithmeticDCU[NUM_TABLES];
+    uint8         ArithmeticACK[NUM_TABLES];
+    uint8         DCStatistics[NUM_TABLES][NUM_DC_STATISTICS];
+    uint8         ACStatistics[NUM_TABLES][NUM_AC_STATISTICS];
+    uint8         FixedBin = FIXED_STATISTIC;
     int32         RestartInterval = 0;
 
     bool            bFrame       = false;
@@ -996,12 +996,12 @@ private:
     bool            bArithmetic  = false;
     bool            bLossless    = false;
     int32           NumComponents = 0;
-    FFrameComponent Components[MaxComponents];
+    FFrameComponent Components[MAX_IMAGE_COMPONENTS];
     int32           MaxH      = 1;
     int32           MaxV      = 1;
     int32           MCUsWide  = 0;
     int32           MCUsHigh  = 0;
-    int32           BlockSize = BlockSide;
+    int32           BlockSize = BLOCK_SIDE;
     int32           NumScans  = 0;
 
     TArray<FICCChunk> ICCChunks;
@@ -1014,17 +1014,17 @@ bool FJPEGDecoder::ReadQuantTables(const uint8* Segment, int32 Length)
     {
         const int32 Precision = Segment[Offset] >> 4;
         const int32 Index     = Segment[Offset] & 15;
-        const int32 Bytes     = Precision == 0 ? BlockArea : BlockArea * 2;
-        if (Index >= NumTables || Precision > 1 || Offset + 1 + Bytes > Length)
+        const int32 Bytes     = Precision == 0 ? BLOCK_AREA : BLOCK_AREA * 2;
+        if (Index >= NUM_TABLES || Precision > 1 || Offset + 1 + Bytes > Length)
         {
             Error = FString::Printf(TEXT("its quantization table %d (precision %d) is damaged"), Index, Precision);
             return false;
         }
 
-        for (int32 Entry = 0; Entry < BlockArea; ++Entry)
+        for (int32 Entry = 0; Entry < BLOCK_AREA; ++Entry)
         {
             const uint8* Value = Segment + Offset + 1 + (Precision == 0 ? Entry : Entry * 2);
-            QuantTables[Index][ZigZagToNatural[Entry]] = Precision == 0 ? uint16(Value[0]) : ByteOrder::ReadBigEndian<uint16>(Value);
+            QuantTables[Index][ZIG_ZAG_TO_NATURAL[Entry]] = Precision == 0 ? uint16(Value[0]) : ByteOrder::ReadBigEndian<uint16>(Value);
         }
 
         bQuantDefined[Index] = true;
@@ -1054,7 +1054,7 @@ bool FJPEGDecoder::ReadHuffmanTables(const uint8* Segment, int32 Length)
             NumSymbols += Counts[Length16];
         }
 
-        if (Class > 1 || Index >= NumTables || NumSymbols > 256 || Offset + 17 + NumSymbols > Length)
+        if (Class > 1 || Index >= NUM_TABLES || NumSymbols > 256 || Offset + 17 + NumSymbols > Length)
         {
             Error = FString::Printf(TEXT("its Huffman table %s %d is damaged"), Class == 0 ? TEXT("DC") : TEXT("AC"), Index);
             return false;
@@ -1080,7 +1080,7 @@ bool FJPEGDecoder::ReadArithmeticConditioning(const uint8* Segment, int32 Length
         const int32 Class = Segment[Offset] >> 4;
         const int32 Index = Segment[Offset] & 15;
         const uint8 Value = Segment[Offset + 1];
-        if (Index >= NumTables || Class > 1)
+        if (Index >= NUM_TABLES || Class > 1)
         {
             Error = FString::Printf(TEXT("its arithmetic conditioning table %d is damaged"), Index);
             return false;
@@ -1113,23 +1113,23 @@ bool FJPEGDecoder::ReadArithmeticConditioning(const uint8* Segment, int32 Length
 
 void FJPEGDecoder::ReadApplication(uint8 Marker, const uint8* Segment, int32 Length)
 {
-    if (Marker == MarkerAPP0 && Length >= 14 && Memory::Memcmp(Segment, "JFIF\0", 5) == 0)
+    if (Marker == MARKER_APP0 && Length >= 14 && Memory::Memcmp(Segment, "JFIF\0", 5) == 0)
     {
         Image.bJFIF = true;
     }
-    else if (Marker == MarkerAPP1 && Length >= 6 && Memory::Memcmp(Segment, "Exif\0", 5) == 0 && Image.Exif.IsEmpty())
+    else if (Marker == MARKER_APP1 && Length >= 6 && Memory::Memcmp(Segment, "Exif\0", 5) == 0 && Image.Exif.IsEmpty())
     {
         Image.Exif.Reset(Segment + 6, Length - 6);
         Image.Orientation = Exif::ReadOrientation(Image.Exif.Data(), static_cast<uint64>(Image.Exif.Size()));
     }
-    else if (Marker == MarkerAPP2 && Length >= 14 && Memory::Memcmp(Segment, "ICC_PROFILE\0", 12) == 0)
+    else if (Marker == MARKER_APP2 && Length >= 14 && Memory::Memcmp(Segment, "ICC_PROFILE\0", 12) == 0)
     {
         FICCChunk& Chunk = ICCChunks.Emplace();
         Chunk.Sequence = Segment[12];
         Chunk.Count    = Segment[13];
         Chunk.Data.Reset(Segment + 14, Length - 14);
     }
-    else if (Marker == MarkerAPP14 && Length >= 12 && Memory::Memcmp(Segment, "Adobe", 5) == 0)
+    else if (Marker == MARKER_APP14 && Length >= 12 && Memory::Memcmp(Segment, "Adobe", 5) == 0)
     {
         Image.bAdobe         = true;
         Image.AdobeTransform = Segment[11];
@@ -1140,21 +1140,21 @@ bool FJPEGDecoder::ReadFrame(uint8 Marker, const uint8* Segment, int32 Length)
 {
     switch (Marker)
     {
-        case MarkerSOF0:  Image.Process = EJPEGProcess::Baseline;              break;
-        case MarkerSOF1:  Image.Process = EJPEGProcess::ExtendedHuffman;       break;
-        case MarkerSOF2:  Image.Process = EJPEGProcess::ProgressiveHuffman;    break;
-        case MarkerSOF3:  Image.Process = EJPEGProcess::LosslessHuffman;       break;
-        case MarkerSOF9:  Image.Process = EJPEGProcess::ExtendedArithmetic;    break;
-        case MarkerSOF10: Image.Process = EJPEGProcess::ProgressiveArithmetic; break;
+        case MARKER_SOF0:  Image.Process = EJPEGProcess::Baseline;              break;
+        case MARKER_SOF1:  Image.Process = EJPEGProcess::ExtendedHuffman;       break;
+        case MARKER_SOF2:  Image.Process = EJPEGProcess::ProgressiveHuffman;    break;
+        case MARKER_SOF3:  Image.Process = EJPEGProcess::LosslessHuffman;       break;
+        case MARKER_SOF9:  Image.Process = EJPEGProcess::ExtendedArithmetic;    break;
+        case MARKER_SOF10: Image.Process = EJPEGProcess::ProgressiveArithmetic; break;
         default:
-            Error = FString::Printf(TEXT("its frame is coded as SOF%d, which isn't a process this reader reads"), Marker - MarkerSOF0);
+            Error = FString::Printf(TEXT("its frame is coded as SOF%d, which isn't a process this reader reads"), Marker - MARKER_SOF0);
             return false;
     }
 
-    bProgressive = Marker == MarkerSOF2 || Marker == MarkerSOF10;
-    bArithmetic  = Marker == MarkerSOF9 || Marker == MarkerSOF10;
-    bLossless    = Marker == MarkerSOF3;
-    BlockSize    = bLossless ? 1 : BlockSide;
+    bProgressive = Marker == MARKER_SOF2 || Marker == MARKER_SOF10;
+    bArithmetic  = Marker == MARKER_SOF9 || Marker == MARKER_SOF10;
+    bLossless    = Marker == MARKER_SOF3;
+    BlockSize    = bLossless ? 1 : BLOCK_SIDE;
 
     if (Length < 6)
     {
@@ -1205,7 +1205,7 @@ bool FJPEGDecoder::ReadFrame(uint8 Marker, const uint8* Segment, int32 Length)
         Component.H          = Field[1] >> 4;
         Component.V          = Field[1] & 15;
         Component.QuantIndex = Field[2];
-        if (Component.H < 1 || Component.H > MaxSamplingFactor || Component.V < 1 || Component.V > MaxSamplingFactor || Component.QuantIndex >= NumTables)
+        if (Component.H < 1 || Component.H > MAX_SAMPLING_FACTOR || Component.V < 1 || Component.V > MAX_SAMPLING_FACTOR || Component.QuantIndex >= NUM_TABLES)
         {
             Error = FString::Printf(TEXT("its component %u has sampling %d x %d and quantization table %d"), Component.Id, Component.H, Component.V, Component.QuantIndex);
             return false;
@@ -1366,7 +1366,7 @@ bool FJPEGDecoder::ReadScanHeader(const uint8* Segment, int32 Length, FScanHeade
         OutScan.Components[Index]        = Found;
         Components[Found].DCTable = Segment[2 + Index * 2] >> 4;
         Components[Found].ACTable = Segment[2 + Index * 2] & 15;
-        if (Components[Found].DCTable >= NumTables || Components[Found].ACTable >= NumTables)
+        if (Components[Found].DCTable >= NUM_TABLES || Components[Found].ACTable >= NUM_TABLES)
         {
             Error = FString::Printf(TEXT("a scan gives component %u table %d and %d"), Id, Components[Found].DCTable, Components[Found].ACTable);
             return false;
@@ -1409,7 +1409,7 @@ bool FJPEGDecoder::PrepareScan(const FScanHeader& Scan)
         NumBlocks += Scan.NumComponents > 1 ? Component.H * Component.V : 1;
     }
 
-    if (NumBlocks > MaxBlocksInMCU && !bLossless)
+    if (NumBlocks > MAX_BLOCKS_IN_MCU && !bLossless)
     {
         Error = FString::Printf(TEXT("an interleaved scan's MCU holds %d blocks, more than the 10 the standard allows"), NumBlocks);
         return false;
@@ -1440,13 +1440,14 @@ bool FJPEGDecoder::PrepareScan(const FScanHeader& Scan)
         const bool bNeedsAC = !bLossless && (!bProgressive || Scan.Ss != 0);
         if (bNeedsDC && !DCTables[Component.DCTable].bDefined && Component.DCTable < 2)
         {
-            BuildHuffmanTable(Component.DCTable == 0 ? StandardDCLuminanceCounts : StandardDCChrominanceCounts, StandardDCSymbols, 12, DCTables[Component.DCTable]);
+            const uint8* Counts = Component.DCTable == 0 ? STANDARD_DC_LUMINANCE_COUNTS : STANDARD_DC_CHROMINANCE_COUNTS;
+            BuildHuffmanTable(Counts, STANDARD_DC_SYMBOLS, 12, DCTables[Component.DCTable]);
         }
 
         if (bNeedsAC && !ACTables[Component.ACTable].bDefined && Component.ACTable < 2)
         {
-            BuildHuffmanTable(Component.ACTable == 0 ? StandardACLuminanceCounts : StandardACChrominanceCounts,
-                Component.ACTable == 0 ? StandardACLuminanceSymbols : StandardACChrominanceSymbols, 162, ACTables[Component.ACTable]);
+            BuildHuffmanTable(Component.ACTable == 0 ? STANDARD_AC_LUMINANCE_COUNTS : STANDARD_AC_CHROMINANCE_COUNTS,
+                Component.ACTable == 0 ? STANDARD_AC_LUMINANCE_SYMBOLS : STANDARD_AC_CHROMINANCE_SYMBOLS, 162, ACTables[Component.ACTable]);
         }
 
         if ((bNeedsDC && !DCTables[Component.DCTable].bDefined) || (bNeedsAC && !ACTables[Component.ACTable].bDefined))
@@ -1483,12 +1484,12 @@ void FJPEGDecoder::ResetScanState(const FScanHeader& Scan)
         {
             if (!bProgressive || (Scan.Ss == 0 && Scan.Ah == 0))
             {
-                Memory::Memzero(DCStatistics[Component.DCTable], NumDCStatistics);
+                Memory::Memzero(DCStatistics[Component.DCTable], NUM_DC_STATISTICS);
             }
 
             if (!bProgressive || Scan.Ss != 0)
             {
-                Memory::Memzero(ACStatistics[Component.ACTable], NumACStatistics);
+                Memory::Memzero(ACStatistics[Component.ACTable], NUM_AC_STATISTICS);
             }
         }
     }
@@ -1570,7 +1571,7 @@ void FJPEGDecoder::StoreBlock(FFrameComponent& Component, int32 BlockX, int32 Bl
         Plane = Component.Plane16.Data();
     }
 
-    SampleType* Out = Plane + int64(BlockY) * BlockSide * Component.PlaneWidth + int64(BlockX) * BlockSide;
+    SampleType* Out = Plane + int64(BlockY) * BLOCK_SIDE * Component.PlaneWidth + int64(BlockX) * BLOCK_SIDE;
     InverseDCT<SampleType>(Block, Component.Quant, Image.Precision, Out, Component.PlaneWidth);
 }
 
@@ -1579,7 +1580,7 @@ void FJPEGDecoder::DecodeSequentialHuffman(const FScanHeader& Scan, FBitReader& 
     const bool bDeep = Image.Precision > 8;
     ForEachBlock(Scan, Reader, [&](FFrameComponent& Component, int32 BlockX, int32 BlockY)
     {
-        int16 Block[BlockArea] = {};
+        int16 Block[BLOCK_AREA] = {};
         const FHuffmanTable& DCTable = DCTables[Component.DCTable];
         const FHuffmanTable& ACTable = ACTables[Component.ACTable];
 
@@ -1589,13 +1590,13 @@ void FJPEGDecoder::DecodeSequentialHuffman(const FScanHeader& Scan, FBitReader& 
         }
 
         Block[0] = static_cast<int16>(Component.DCPredictor);
-        for (int32 K = 1; K < BlockArea; ++K)
+        for (int32 K = 1; K < BLOCK_AREA; ++K)
         {
-            if (const int32 Fast = ACTable.FastAC[Reader.Peek16() >> (16 - HuffmanLookupBits)])
+            if (const int32 Fast = ACTable.FastAC[Reader.Peek16() >> (16 - HUFFMAN_LOOKUP_BITS)])
             {
                 Reader.Skip(Fast & 0xFF);
                 K += (Fast >> 8) & 15;
-                Block[ZigZagToNatural[K]] = static_cast<int16>(Fast >> 16);
+                Block[ZIG_ZAG_TO_NATURAL[K]] = static_cast<int16>(Fast >> 16);
                 continue;
             }
 
@@ -1605,7 +1606,7 @@ void FJPEGDecoder::DecodeSequentialHuffman(const FScanHeader& Scan, FBitReader& 
             if (Category != 0)
             {
                 K += Run;
-                Block[ZigZagToNatural[K]] = static_cast<int16>(Extend(Reader.GetBits(Category), Category));
+                Block[ZIG_ZAG_TO_NATURAL[K]] = static_cast<int16>(Extend(Reader.GetBits(Category), Category));
             }
             else if (Run == 15)
             {
@@ -1658,7 +1659,7 @@ void FJPEGDecoder::DecodeProgressiveHuffman(const FScanHeader& Scan, FBitReader&
     FRestartingReader Entropy = { Reader, EOBRun };
     ForEachBlock(Scan, Entropy, [&](FFrameComponent& Component, int32 BlockX, int32 BlockY)
     {
-        int16* Block = Component.Coefficients.Data() + (int64(BlockY) * Component.BlocksWide + BlockX) * BlockArea;
+        int16* Block = Component.Coefficients.Data() + (int64(BlockY) * Component.BlocksWide + BlockX) * BLOCK_AREA;
 
         if (Ss == 0)
         {
@@ -1696,7 +1697,7 @@ void FJPEGDecoder::DecodeProgressiveHuffman(const FScanHeader& Scan, FBitReader&
                 if (Category != 0)
                 {
                     K += Run;
-                    Block[ZigZagToNatural[K]] = static_cast<int16>(Extend(Reader.GetBits(Category), Category) * (1 << Al));
+                    Block[ZIG_ZAG_TO_NATURAL[K]] = static_cast<int16>(Extend(Reader.GetBits(Category), Category) * (1 << Al));
                 }
                 else if (Run == 15)
                 {
@@ -1751,7 +1752,7 @@ void FJPEGDecoder::DecodeProgressiveHuffman(const FScanHeader& Scan, FBitReader&
 
                 do
                 {
-                    int16& Coefficient = Block[ZigZagToNatural[K]];
+                    int16& Coefficient = Block[ZIG_ZAG_TO_NATURAL[K]];
                     if (Coefficient != 0)
                     {
                         Refine(Coefficient);
@@ -1766,7 +1767,7 @@ void FJPEGDecoder::DecodeProgressiveHuffman(const FScanHeader& Scan, FBitReader&
 
                 if (Value != 0)
                 {
-                    Block[ZigZagToNatural[K]] = static_cast<int16>(Value);
+                    Block[ZIG_ZAG_TO_NATURAL[K]] = static_cast<int16>(Value);
                 }
             }
         }
@@ -1775,7 +1776,7 @@ void FJPEGDecoder::DecodeProgressiveHuffman(const FScanHeader& Scan, FBitReader&
         {
             for (; K <= Se; ++K)
             {
-                int16& Coefficient = Block[ZigZagToNatural[K]];
+                int16& Coefficient = Block[ZIG_ZAG_TO_NATURAL[K]];
                 if (Coefficient != 0)
                 {
                     Refine(Coefficient);
@@ -1895,7 +1896,7 @@ void FJPEGDecoder::DecodeArithmeticAC(FArithmeticDecoder& Decoder, const FFrameC
         }
 
         Value += 1;
-        Block[ZigZagToNatural[K]] = static_cast<int16>((Sign ? -Value : Value) * (1 << Al));
+        Block[ZIG_ZAG_TO_NATURAL[K]] = static_cast<int16>((Sign ? -Value : Value) * (1 << Al));
     }
 }
 
@@ -1904,7 +1905,7 @@ void FJPEGDecoder::DecodeSequentialArithmetic(const FScanHeader& Scan, FArithmet
     const bool bDeep = Image.Precision > 8;
     ForEachBlock(Scan, Decoder, [&](FFrameComponent& Component, int32 BlockX, int32 BlockY)
     {
-        int16 Block[BlockArea] = {};
+        int16 Block[BLOCK_AREA] = {};
         const int32 Difference = DecodeArithmeticDC(Decoder, Component);
         if (Decoder.IsExhausted())
         {
@@ -1913,7 +1914,7 @@ void FJPEGDecoder::DecodeSequentialArithmetic(const FScanHeader& Scan, FArithmet
 
         Component.DCPredictor = (Component.DCPredictor + Difference) & 0xFFFF;
         Block[0] = static_cast<int16>(Component.DCPredictor);
-        DecodeArithmeticAC(Decoder, Component, 1, BlockArea - 1, 0, Block);
+        DecodeArithmeticAC(Decoder, Component, 1, BLOCK_AREA - 1, 0, Block);
         if (Decoder.IsExhausted())
         {
             return;
@@ -1940,7 +1941,7 @@ void FJPEGDecoder::DecodeProgressiveArithmetic(const FScanHeader& Scan, FArithme
 
     ForEachBlock(Scan, Decoder, [&](FFrameComponent& Component, int32 BlockX, int32 BlockY)
     {
-        int16* Block = Component.Coefficients.Data() + (int64(BlockY) * Component.BlocksWide + BlockX) * BlockArea;
+        int16* Block = Component.Coefficients.Data() + (int64(BlockY) * Component.BlocksWide + BlockX) * BLOCK_AREA;
         if (Ss == 0)
         {
             if (Scan.Ah == 0)
@@ -1969,7 +1970,7 @@ void FJPEGDecoder::DecodeProgressiveArithmetic(const FScanHeader& Scan, FArithme
         // Refinement: where the band's last non-zero coefficient is decides where an end of band can be coded
         uint8* Statistics = ACStatistics[Component.ACTable];
         int32  Last       = Se;
-        while (Last > 0 && Block[ZigZagToNatural[Last]] == 0)
+        while (Last > 0 && Block[ZIG_ZAG_TO_NATURAL[Last]] == 0)
         {
             --Last;
         }
@@ -1984,7 +1985,7 @@ void FJPEGDecoder::DecodeProgressiveArithmetic(const FScanHeader& Scan, FArithme
 
             for (;;)
             {
-                int16& Coefficient = Block[ZigZagToNatural[K]];
+                int16& Coefficient = Block[ZIG_ZAG_TO_NATURAL[K]];
                 if (Coefficient != 0)
                 {
                     if (Decoder.Decode(State[2]))
@@ -2031,7 +2032,7 @@ void FJPEGDecoder::DecodeLossless(const FScanHeader& Scan, FBitReader& Reader)
     const int32 RowsPerRestart = RestartInterval > 0 ? Math::Max(RestartInterval / Columns, 1) : 0;
 
     // Each component's differences for an MCU row: V rows of its plane's width
-    TArray64<int32> Differences[MaxComponents];
+    TArray64<int32> Differences[MAX_IMAGE_COMPONENTS];
     for (int32 Index = 0; Index < Scan.NumComponents; ++Index)
     {
         const FFrameComponent& Component = Components[Scan.Components[Index]];
@@ -2210,7 +2211,7 @@ void FJPEGDecoder::FinishProgressive()
         {
             for (int32 BlockX = 0; BlockX < Component.BlocksWide; ++BlockX)
             {
-                const int16* Block = Component.Coefficients.Data() + (int64(BlockY) * Component.BlocksWide + BlockX) * BlockArea;
+                const int16* Block = Component.Coefficients.Data() + (int64(BlockY) * Component.BlocksWide + BlockX) * BLOCK_AREA;
                 if (bDeep)
                 {
                     StoreBlock<uint16>(Component, BlockX, BlockY, Block);
@@ -2362,12 +2363,12 @@ static const SampleType* UpsampleRow(const FFrameComponent& Component, const Sam
 }
 
 // The YCbCr conversion's factors in libjpeg's 16-bit fixed point
-static constexpr int32 YCbCrScaleBits = 16;
-static constexpr int64 YCbCrOneHalf   = int64(1) << (YCbCrScaleBits - 1);
-static constexpr int64 FixCrToR       = static_cast<int64>(1.40200 * 65536.0 + 0.5);
-static constexpr int64 FixCbToB       = static_cast<int64>(1.77200 * 65536.0 + 0.5);
-static constexpr int64 FixCrToG       = static_cast<int64>(0.71414 * 65536.0 + 0.5);
-static constexpr int64 FixCbToG       = static_cast<int64>(0.34414 * 65536.0 + 0.5);
+static constexpr int32 YCBCR_SCALE_BITS = 16;
+static constexpr int64 YCBCR_ONE_HALF   = int64(1) << (YCBCR_SCALE_BITS - 1);
+static constexpr int64 FIX_CR_TO_R      = static_cast<int64>(1.40200 * 65536.0 + 0.5);
+static constexpr int64 FIX_CB_TO_B      = static_cast<int64>(1.77200 * 65536.0 + 0.5);
+static constexpr int64 FIX_CR_TO_G      = static_cast<int64>(0.71414 * 65536.0 + 0.5);
+static constexpr int64 FIX_CB_TO_G      = static_cast<int64>(0.34414 * 65536.0 + 0.5);
 
 // JFIF's YCbCr conversion as libjpeg's tables compute it, for samples of Precision bits
 class FYCbCrTables
@@ -2384,10 +2385,10 @@ public:
         for (int32 Index = 0; Index < Count; ++Index)
         {
             const int64 X = Index - Center;
-            CrToR[Index] = static_cast<int32>((FixCrToR * X + YCbCrOneHalf) >> YCbCrScaleBits);
-            CbToB[Index] = static_cast<int32>((FixCbToB * X + YCbCrOneHalf) >> YCbCrScaleBits);
-            CrToG[Index] = -FixCrToG * X;
-            CbToG[Index] = -FixCbToG * X + YCbCrOneHalf;
+            CrToR[Index] = static_cast<int32>((FIX_CR_TO_R * X + YCBCR_ONE_HALF) >> YCBCR_SCALE_BITS);
+            CbToB[Index] = static_cast<int32>((FIX_CB_TO_B * X + YCBCR_ONE_HALF) >> YCBCR_SCALE_BITS);
+            CrToG[Index] = -FIX_CR_TO_G * X;
+            CbToG[Index] = -FIX_CB_TO_G * X + YCBCR_ONE_HALF;
         }
     }
 
@@ -2412,15 +2413,15 @@ private:
 static FORCEINLINE void ConvertYCbCrVector(const uint8* Y, const uint8* Cb, const uint8* Cr, uint8* Out)
 {
     const __m256i Center  = _mm256_set1_epi32(128);
-    const __m256i OneHalf = _mm256_set1_epi32(static_cast<int32>(YCbCrOneHalf));
+    const __m256i OneHalf = _mm256_set1_epi32(static_cast<int32>(YCBCR_ONE_HALF));
     const __m256i Luma    = _mm256_cvtepu8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(Y)));
     const __m256i Blue    = _mm256_sub_epi32(_mm256_cvtepu8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(Cb))), Center);
     const __m256i Red     = _mm256_sub_epi32(_mm256_cvtepu8_epi32(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(Cr))), Center);
 
-    const __m256i R = _mm256_add_epi32(Luma, _mm256_srai_epi32(_mm256_add_epi32(MultiplyConstant(Red, static_cast<int32>(FixCrToR)), OneHalf), YCbCrScaleBits));
-    const __m256i B = _mm256_add_epi32(Luma, _mm256_srai_epi32(_mm256_add_epi32(MultiplyConstant(Blue, static_cast<int32>(FixCbToB)), OneHalf), YCbCrScaleBits));
-    const __m256i GreenSum = _mm256_add_epi32(_mm256_add_epi32(MultiplyConstant(Blue, -static_cast<int32>(FixCbToG)), OneHalf), MultiplyConstant(Red, -static_cast<int32>(FixCrToG)));
-    const __m256i G = _mm256_add_epi32(Luma, _mm256_srai_epi32(GreenSum, YCbCrScaleBits));
+    const __m256i R = _mm256_add_epi32(Luma, _mm256_srai_epi32(_mm256_add_epi32(MultiplyConstant(Red, static_cast<int32>(FIX_CR_TO_R)), OneHalf), YCBCR_SCALE_BITS));
+    const __m256i B = _mm256_add_epi32(Luma, _mm256_srai_epi32(_mm256_add_epi32(MultiplyConstant(Blue, static_cast<int32>(FIX_CB_TO_B)), OneHalf), YCBCR_SCALE_BITS));
+    const __m256i GreenSum = _mm256_add_epi32(_mm256_add_epi32(MultiplyConstant(Blue, -static_cast<int32>(FIX_CB_TO_G)), OneHalf), MultiplyConstant(Red, -static_cast<int32>(FIX_CR_TO_G)));
+    const __m256i G = _mm256_add_epi32(Luma, _mm256_srai_epi32(GreenSum, YCBCR_SCALE_BITS));
 
     // Saturating packs clamp to 0 to 255; each 128-bit half then holds four pixels' R, G, B and A in turn, shuffled into pixels
     const __m256i RedGreen  = _mm256_packs_epi32(R, G);
@@ -2464,8 +2465,8 @@ bool FJPEGDecoder::ConvertRows(TArray64<SampleType>& OutRGBA)
     }
 
     // Room for a row upsampled, with a sample to spare for the last pair of a 2 x 1 row
-    TArray<SampleType> Scratch[MaxComponents];
-    const SampleType*  Planes[MaxComponents];
+    TArray<SampleType> Scratch[MAX_IMAGE_COMPONENTS];
+    const SampleType*  Planes[MAX_IMAGE_COMPONENTS];
     for (int32 Index = 0; Index < NumComponents; ++Index)
     {
         Scratch[Index].Resize(Math::Max<int32>(Width, Components[Index].SampledWidth * 2) + 1);
@@ -2479,7 +2480,7 @@ bool FJPEGDecoder::ConvertRows(TArray64<SampleType>& OutRGBA)
         }
     }
 
-    const SampleType* Rows[MaxComponents] = {};
+    const SampleType* Rows[MAX_IMAGE_COMPONENTS] = {};
     for (int32 Y = 0; Y < Image.Height; ++Y)
     {
         for (int32 Index = 0; Index < NumComponents; ++Index)
@@ -2641,10 +2642,10 @@ bool FJPEGDecoder::ReadSegment(const uint8* Stream, uint64 StreamSize, uint8 Mar
     OutNext = Position + 2 + uint64(Length);
     switch (Marker)
     {
-        case MarkerDQT: return ReadQuantTables(Segment, Bytes);
-        case MarkerDHT: return ReadHuffmanTables(Segment, Bytes);
-        case MarkerDAC: return ReadArithmeticConditioning(Segment, Bytes);
-        case MarkerDRI:
+        case MARKER_DQT: return ReadQuantTables(Segment, Bytes);
+        case MARKER_DHT: return ReadHuffmanTables(Segment, Bytes);
+        case MARKER_DAC: return ReadArithmeticConditioning(Segment, Bytes);
+        case MARKER_DRI:
         {
             if (Bytes < 2)
             {
@@ -2658,7 +2659,7 @@ bool FJPEGDecoder::ReadSegment(const uint8* Stream, uint64 StreamSize, uint8 Mar
 
         default:
         {
-            if (Marker >= MarkerAPP0 && Marker <= MarkerAPP0 + 15)
+            if (Marker >= MARKER_APP0 && Marker <= MARKER_APP0 + 15)
             {
                 ReadApplication(Marker, Segment, Bytes);
             }
@@ -2686,13 +2687,13 @@ bool FJPEGDecoder::ReadTableStream(const uint8* Stream, uint64 StreamSize)
             continue;
         }
 
-        if (Marker == MarkerSOI || Marker == MarkerTEM || (Marker >= MarkerRST0 && Marker <= MarkerRST7))
+        if (Marker == MARKER_SOI || Marker == MARKER_TEM || (Marker >= MARKER_RST0 && Marker <= MARKER_RST7))
         {
             Position += 2;
             continue;
         }
 
-        if (Marker == MarkerEOI)
+        if (Marker == MARKER_EOI)
         {
             break;
         }
@@ -2746,12 +2747,12 @@ bool FJPEGDecoder::ReadNextSegment(bool bDecode, const FJPEGDecodeOptions& Optio
     const uint8 Marker = Data[InOutPosition + 1];
     switch (Marker)
     {
-        case MarkerSOF0:
-        case MarkerSOF1:
-        case MarkerSOF2:
-        case MarkerSOF3:
-        case MarkerSOF9:
-        case MarkerSOF10:
+        case MARKER_SOF0:
+        case MARKER_SOF1:
+        case MARKER_SOF2:
+        case MARKER_SOF3:
+        case MARKER_SOF9:
+        case MARKER_SOF10:
         {
             if (bFrame)
             {
@@ -2796,7 +2797,7 @@ bool FJPEGDecoder::ReadNextSegment(bool bDecode, const FJPEGDecodeOptions& Optio
             break;
         }
 
-        case MarkerSOF11:
+        case MARKER_SOF11:
         {
             Error = FString(TEXT("its frame is lossless and arithmetic coded (SOF11), which libjpeg doesn't read either"));
             return false;
@@ -2808,8 +2809,8 @@ bool FJPEGDecoder::ReadNextSegment(bool bDecode, const FJPEGDecodeOptions& Optio
         case 0xCD:
         case 0xCE:
         case 0xCF:
-        case MarkerDHP:
-        case MarkerEXP:
+        case MARKER_DHP:
+        case MARKER_EXP:
         {
             Error = FString::Printf(TEXT("it's hierarchical (marker 0x%02X), which libjpeg doesn't read either"), Marker);
             return false;
@@ -2821,7 +2822,7 @@ bool FJPEGDecoder::ReadNextSegment(bool bDecode, const FJPEGDecodeOptions& Optio
             return false;
         }
 
-        case MarkerSOS:
+        case MARKER_SOS:
         {
             if (!bFrame)
             {
@@ -2853,7 +2854,7 @@ bool FJPEGDecoder::ReadNextSegment(bool bDecode, const FJPEGDecodeOptions& Optio
             break;
         }
 
-        case MarkerEOI:
+        case MARKER_EOI:
         {
             if (NumScans == 0)
             {
@@ -2865,14 +2866,14 @@ bool FJPEGDecoder::ReadNextSegment(bool bDecode, const FJPEGDecodeOptions& Optio
             break;
         }
 
-        case MarkerSOI:
-        case MarkerTEM:
+        case MARKER_SOI:
+        case MARKER_TEM:
         {
             InOutPosition += 2;
             break;
         }
 
-        case MarkerDNL:
+        case MARKER_DNL:
         {
             InOutPosition += InOutPosition + 4 <= Size ? 2 + uint64(ByteOrder::ReadBigEndian<uint16>(Data + InOutPosition + 2)) : 2;
             break;
@@ -2880,7 +2881,7 @@ bool FJPEGDecoder::ReadNextSegment(bool bDecode, const FJPEGDecodeOptions& Optio
 
         default:
         {
-            if (Marker >= MarkerRST0 && Marker <= MarkerRST7)
+            if (Marker >= MARKER_RST0 && Marker <= MARKER_RST7)
             {
                 InOutPosition += 2;
                 break;
@@ -2902,7 +2903,7 @@ bool FJPEGDecoder::ReadNextSegment(bool bDecode, const FJPEGDecodeOptions& Optio
 
 bool FJPEGDecoder::Read(bool bDecode, const FJPEGDecodeOptions& Options)
 {
-    if (Size < 4 || Data[0] != 0xFF || Data[1] != MarkerSOI)
+    if (Size < 4 || Data[0] != 0xFF || Data[1] != MARKER_SOI)
     {
         Error = FString(TEXT("it doesn't start with a JPEG SOI marker"));
         return false;
@@ -2974,7 +2975,7 @@ bool FJPEGDecoder::Read(bool bDecode, const FJPEGDecodeOptions& Options)
 
 bool JPEG::IsJPEG(const uint8* Data, uint64 Size)
 {
-    return Size >= 3 && Data[0] == 0xFF && Data[1] == MarkerSOI && Data[2] == 0xFF;
+    return Size >= 3 && Data[0] == 0xFF && Data[1] == MARKER_SOI && Data[2] == 0xFF;
 }
 
 bool JPEG::Read(const uint8* Data, uint64 Size, bool bDecode, FJPEGImage& OutImage, FString& OutError, const FJPEGDecodeOptions& Options)

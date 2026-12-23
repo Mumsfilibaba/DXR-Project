@@ -4,7 +4,7 @@
 // Written by Tests/Formats/Formats-Tests/Fixtures/USD/write_usd_schema_tables.py from OpenUSD 26.03's schema registry, with the
 // schema libraries Blender 5.2 ships (Apache 2.0 modified, Copyright Pixar, see LICENSE-OpenUSD.md)
 
-static constexpr FUSDTypedSchema TypedSchemas[] =
+static constexpr FUSDTypedSchema TYPED_SCHEMAS[] =
 {
     { TEXT("Typed"), false, TEXT(""), TEXT("") },
     { TEXT("Backdrop"), true, TEXT("Typed"), TEXT("") },
@@ -82,7 +82,7 @@ static constexpr FUSDTypedSchema TypedSchemas[] =
     { TEXT("Xformable"), false, TEXT("Imageable Typed"), TEXT("") },
 };
 
-static constexpr FUSDAPISchema APISchemas[] =
+static constexpr FUSDAPISchema API_SCHEMAS[] =
 {
     { TEXT("AccessibilityAPI"), EUSDAPISchemaKind::MultipleApply, TEXT("") },
     { TEXT("AssetPreviewsAPI"), EUSDAPISchemaKind::SingleApply, TEXT("") },
@@ -138,7 +138,7 @@ static constexpr FUSDAPISchema APISchemas[] =
     { TEXT("XformCommonAPI"), EUSDAPISchemaKind::NonApplied, TEXT("") },
 };
 
-static constexpr FUSDSchemaProperty SchemaProperties[] =
+static constexpr FUSDSchemaProperty SCHEMA_PROPERTIES[] =
 {
     { TEXT("Backdrop"), TEXT("ui:description"), TEXT("token"), true, false },
     { TEXT("BasisCurves"), TEXT("accelerations"), TEXT("vector3f[]"), false, false },

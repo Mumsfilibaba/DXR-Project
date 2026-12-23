@@ -11,7 +11,7 @@
 
 #include "TestCommon/TestMacros.h"
 
-static constexpr EXmlParseFlags GReadWhole = EXmlParseFlags::KeepNodes | EXmlParseFlags::Namespaces;
+static constexpr EXmlParseFlags READ_WHOLE = EXmlParseFlags::KeepNodes | EXmlParseFlags::Namespaces;
 
 static bool IsSameNamespace(const FXmlDocument& A, int32 NamespaceA, const FXmlDocument& B, int32 NamespaceB)
 {
@@ -75,7 +75,7 @@ static bool IsSameDocument(const FXmlDocument& A, const FXmlDocument& B)
     return true;
 }
 
-static bool ParseString(const FString& Text, FXmlDocument& OutDocument, EXmlParseFlags Flags = GReadWhole)
+static bool ParseString(const FString& Text, FXmlDocument& OutDocument, EXmlParseFlags Flags = READ_WHOLE)
 {
     const FAnsiString Bytes = StringCast<ANSICHAR>(*Text, Text.Length()).ToString();
 
@@ -101,7 +101,7 @@ static FString WriteString(const FXmlDocument& Document, EXmlWriteFlags Flags)
     return Text;
 }
 
-static bool ReadsBack(const FXmlDocument& Document, EXmlParseFlags Flags = GReadWhole)
+static bool ReadsBack(const FXmlDocument& Document, EXmlParseFlags Flags = READ_WHOLE)
 {
     FXmlDocument ReadBack;
     return ParseString(WriteString(Document, EXmlWriteFlags::Compact), ReadBack, Flags) && IsSameDocument(Document, ReadBack);
@@ -124,7 +124,7 @@ bool XmlWriter_Test()
         {
             const FString Path = Paths::GetEngineDir() + TEXT("/Tests/Core/Core-Tests/Fixtures/XML/") + Name;
             FXmlDocument  Document;
-            TEST_EXPECT(Xml::LoadFromFile(Path, Document, nullptr, GReadWhole) && ReadsBack(Document));
+            TEST_EXPECT(Xml::LoadFromFile(Path, Document, nullptr, READ_WHOLE) && ReadsBack(Document));
 
             const FString LaidOut = WriteString(Document, EXmlWriteFlags::Pretty);
             FXmlDocument  Again;
@@ -376,12 +376,12 @@ bool XmlWriter_Test()
         FXmlDocument  Saved;
         FString       Error;
         TEST_EXPECT(ParseString(TEXT("<a b='&#x20AC;'>&#x1F600;</a>"), Document) && Xml::SaveToFile(Path, Document, &Error));
-        TEST_EXPECT(Xml::LoadFromFile(Path, Saved, nullptr, GReadWhole) && IsSameDocument(Document, Saved));
+        TEST_EXPECT(Xml::LoadFromFile(Path, Saved, nullptr, READ_WHOLE) && IsSameDocument(Document, Saved));
 
         FXmlDocument Refused;
         Refused.CreateRoot(TEXT("1"));
         TEST_EXPECT(!Xml::SaveToFile(Path, Refused, &Error) && Error.Contains(TEXT("'1' isn't a name")));
-        TEST_EXPECT(Xml::LoadFromFile(Path, Saved, nullptr, GReadWhole) && IsSameDocument(Document, Saved));
+        TEST_EXPECT(Xml::LoadFromFile(Path, Saved, nullptr, READ_WHOLE) && IsSameDocument(Document, Saved));
         File::DeleteDirectoryTree(TEXT("XmlWriterTests.Scratch"));
     }
 

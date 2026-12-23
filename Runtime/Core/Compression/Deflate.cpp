@@ -6,9 +6,9 @@
 
 // The compressor's search: how far back it goes, positions by a hash of the three bytes at them, and how many earlier ones a match is looked
 // for at
-static constexpr uint64 DeflateWindowSize     = 32768;
-static constexpr int32  DeflateHashBits       = 15;
-static constexpr int32  DeflateMaxChainLength = 32;
+static constexpr uint64 DEFLATE_WINDOW_SIZE      = 32768;
+static constexpr int32  DEFLATE_HASH_BITS        = 15;
+static constexpr int32  DEFLATE_MAX_CHAIN_LENGTH = 32;
 
 // DEFLATE's bits, the first in each byte's lowest
 class FDeflateBits
@@ -52,13 +52,13 @@ public:
         {
             WriteCode(0x30u + Symbol, 8);
         }
-        else if (Symbol < DeflateEndOfBlock)
+        else if (Symbol < DEFLATE_END_OF_BLOCK)
         {
             WriteCode(0x190u + (Symbol - 144), 9);
         }
         else if (Symbol < 280)
         {
-            WriteCode(static_cast<uint32>(Symbol - DeflateEndOfBlock), 7);
+            WriteCode(static_cast<uint32>(Symbol - DEFLATE_END_OF_BLOCK), 7);
         }
         else
         {
@@ -68,22 +68,22 @@ public:
 
     void WriteFixedMatch(int32 Length, int32 Distance)
     {
-        int32 LengthCode = DeflateLengthCodes - 1;
-        while (DeflateLengthBase[LengthCode] > Length)
+        int32 LengthCode = DEFLATE_LENGTH_CODES - 1;
+        while (DEFLATE_LENGTH_BASE[LengthCode] > Length)
         {
             --LengthCode;
         }
 
-        int32 DistanceCode = DeflateDistanceCodes - 1;
-        while (DeflateDistanceBase[DistanceCode] > Distance)
+        int32 DistanceCode = DEFLATE_DISTANCE_CODES - 1;
+        while (DEFLATE_DISTANCE_BASE[DistanceCode] > Distance)
         {
             --DistanceCode;
         }
 
-        WriteFixedSymbol(DeflateFirstLength + LengthCode);
-        Write(static_cast<uint32>(Length - DeflateLengthBase[LengthCode]), DeflateLengthExtraBits[LengthCode]);
+        WriteFixedSymbol(DEFLATE_FIRST_LENGTH + LengthCode);
+        Write(static_cast<uint32>(Length - DEFLATE_LENGTH_BASE[LengthCode]), DEFLATE_LENGTH_EXTRA_BITS[LengthCode]);
         WriteCode(static_cast<uint32>(DistanceCode), 5);
-        Write(static_cast<uint32>(Distance - DeflateDistanceBase[DistanceCode]), DeflateDistanceExtraBits[DistanceCode]);
+        Write(static_cast<uint32>(Distance - DEFLATE_DISTANCE_BASE[DistanceCode]), DEFLATE_DISTANCE_EXTRA_BITS[DistanceCode]);
     }
 
     void Flush()
@@ -108,16 +108,16 @@ public:
         : Input(InInput)
         , Size(InSize)
     {
-        Heads.Reset(1 << DeflateHashBits, NoPosition);
-        Previous.Reset(static_cast<int32>(DeflateWindowSize), NoPosition);
+        Heads.Reset(1 << DEFLATE_HASH_BITS, NoPosition);
+        Previous.Reset(static_cast<int32>(DEFLATE_WINDOW_SIZE), NoPosition);
     }
 
     void Insert(uint64 Position)
     {
-        if (Position + DeflateMinMatch <= Size)
+        if (Position + DEFLATE_MIN_MATCH <= Size)
         {
             uint64& Head = Heads[GetHash(Position)];
-            Previous[static_cast<int32>(Position % DeflateWindowSize)] = Head;
+            Previous[static_cast<int32>(Position % DEFLATE_WINDOW_SIZE)] = Head;
             Head = Position;
         }
     }
@@ -125,15 +125,15 @@ public:
     // The longest match for the bytes at Position, not inserted yet, the nearest of equally long ones; 0 without one
     int32 Find(uint64 Position, int32& OutDistance) const
     {
-        if (Position + DeflateMinMatch > Size)
+        if (Position + DEFLATE_MIN_MATCH > Size)
         {
             return 0;
         }
 
-        const int32 Limit     = static_cast<int32>(Math::Min<uint64>(DeflateMaxMatch, Size - Position));
+        const int32 Limit     = static_cast<int32>(Math::Min<uint64>(DEFLATE_MAX_MATCH, Size - Position));
         uint64      Candidate = Heads[GetHash(Position)];
         int32       Longest   = 0;
-        for (int32 Step = 0; Step < DeflateMaxChainLength && Candidate != NoPosition && Position - Candidate <= DeflateWindowSize; ++Step)
+        for (int32 Step = 0; Step < DEFLATE_MAX_CHAIN_LENGTH && Candidate != NoPosition && Position - Candidate <= DEFLATE_WINDOW_SIZE; ++Step)
         {
             // Only one that also matches where the longest ended can be longer
             if (Input[Candidate + Longest] == Input[Position + Longest])
@@ -155,10 +155,10 @@ public:
                 }
             }
 
-            Candidate = Previous[static_cast<int32>(Candidate % DeflateWindowSize)];
+            Candidate = Previous[static_cast<int32>(Candidate % DEFLATE_WINDOW_SIZE)];
         }
 
-        return Longest >= DeflateMinMatch ? Longest : 0;
+        return Longest >= DEFLATE_MIN_MATCH ? Longest : 0;
     }
 
 private:
@@ -167,7 +167,7 @@ private:
     int32 GetHash(uint64 Position) const
     {
         const uint32 Bytes = (uint32(Input[Position]) << 16) | (uint32(Input[Position + 1]) << 8) | uint32(Input[Position + 2]);
-        return static_cast<int32>((Bytes * 2654435761u) >> (32 - DeflateHashBits));
+        return static_cast<int32>((Bytes * 2654435761u) >> (32 - DEFLATE_HASH_BITS));
     }
 
     const uint8*   Input;
@@ -209,7 +209,7 @@ void Deflate::CompressZlib(const uint8* Input, uint64 InputSize, TArray64<uint8>
         }
     }
 
-    Bits.WriteFixedSymbol(DeflateEndOfBlock);
+    Bits.WriteFixedSymbol(DEFLATE_END_OF_BLOCK);
     Bits.Flush();
 
     const uint32 Checksum = Inflate::Adler32(Input, InputSize);

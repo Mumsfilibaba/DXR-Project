@@ -118,7 +118,7 @@ static void AppendFiltered(TArray<uint8>& Rows, uint8 Filter, const uint8* Row, 
 }
 
 // Adam7's seven passes as the PNG specification lays them out: where each starts in a block of 8 by 8, and how far apart its pixels are
-static constexpr int32 InterlacePasses[7][4] =
+static constexpr int32 INTERLACE_PASSES[7][4] =
 {
     // StartX, StartY, StepX, StepY
     { 0, 0, 8, 8 },
@@ -134,7 +134,7 @@ static constexpr int32 InterlacePasses[7][4] =
 static TArray<uint8> MakeInterlacedRows(const TArray<uint8>& Pixels, int32 Width, int32 Height)
 {
     TArray<uint8> Rows;
-    for (const int32* Pass : InterlacePasses)
+    for (const int32* Pass : INTERLACE_PASSES)
     {
         if (Pass[0] >= Width || Pass[1] >= Height)
         {

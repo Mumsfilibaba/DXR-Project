@@ -17,7 +17,7 @@ static constexpr uint64 FnvPrime       = 0x100000001b3ull;
 static constexpr uint32 HashBlockSize  = 1024 * 1024;
 
 // How much of the payloads of assets written ahead may wait for the writer at once
-static constexpr int64 PendingWriteBudget = int64(1) << 30;
+static constexpr int64 PENDING_WRITE_BUDGET = int64(1) << 30;
 
 // An asset written ahead on a worker: everything its file is made from, where it goes, and why it couldn't be written
 struct FStagedWrite
@@ -82,7 +82,7 @@ public:
 
     void Add(const TSharedPtr<FStagedWrite>& Write, int64 Bytes)
     {
-        while (!Pendings.IsEmpty() && PendingBytes + Bytes > PendingWriteBudget)
+        while (!Pendings.IsEmpty() && PendingBytes + Bytes > PENDING_WRITE_BUDGET)
         {
             FinishOldest();
         }

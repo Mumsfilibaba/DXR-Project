@@ -17,7 +17,7 @@
 
 // Made with Python's zlib 1.2.11 from 20 copies of "The quick brown fox jumps over the lazy dog. ": zlib.compress at level 9, the first 100
 // bytes at level 0 (a stored block), and a raw DEFLATE stream (wbits -15) at level 9
-static constexpr uint8 ZlibCompressed[] =
+static constexpr uint8 ZLIB_COMPRESSED[] =
 {
     0x78, 0xDA, 0x0B, 0xC9, 0x48, 0x55, 0x28, 0x2C, 0xCD, 0x4C, 0xCE, 0x56, 0x48, 0x2A, 0xCA, 0x2F,
     0xCF, 0x53, 0x48, 0xCB, 0xAF, 0x50, 0xC8, 0x2A, 0xCD, 0x2D, 0x28, 0x56, 0xC8, 0x2F, 0x4B, 0x2D,
@@ -25,7 +25,7 @@ static constexpr uint8 ZlibCompressed[] =
     0x2A, 0x1E, 0x55, 0x3C, 0xAA, 0x98, 0xDA, 0x8A, 0x01, 0x47, 0xA5, 0x43, 0x1C,
 };
 
-static constexpr uint8 ZlibStored[] =
+static constexpr uint8 ZLIB_STORED[] =
 {
     0x78, 0x01, 0x01, 0x64, 0x00, 0x9B, 0xFF, 0x54, 0x68, 0x65, 0x20, 0x71, 0x75, 0x69, 0x63, 0x6B,
     0x20, 0x62, 0x72, 0x6F, 0x77, 0x6E, 0x20, 0x66, 0x6F, 0x78, 0x20, 0x6A, 0x75, 0x6D, 0x70, 0x73,
@@ -36,7 +36,7 @@ static constexpr uint8 ZlibStored[] =
     0x20, 0x54, 0x68, 0x65, 0x20, 0x71, 0x75, 0x69, 0x63, 0x6B, 0x20, 0x25, 0xFE, 0x23, 0xCD,
 };
 
-static constexpr uint8 RawDeflate[] =
+static constexpr uint8 RAW_DEFLATE[] =
 {
     0x0B, 0xC9, 0x48, 0x55, 0x28, 0x2C, 0xCD, 0x4C, 0xCE, 0x56, 0x48, 0x2A, 0xCA, 0x2F, 0xCF, 0x53,
     0x48, 0xCB, 0xAF, 0x50, 0xC8, 0x2A, 0xCD, 0x2D, 0x28, 0x56, 0xC8, 0x2F, 0x4B, 0x2D, 0x52, 0x28,
@@ -267,13 +267,13 @@ static FString DecodeZstdText(const TArray<uint8>& Header, const TArray<FZstdBlo
     return DecodeStream(EStreamKind::Zstd, Frame.Data(), static_cast<uint64>(Frame.Size()), Room, Bytes, Written, OutError) ? FBinaryReader(Bytes.Data(), Written).ReadString(Written) : FString(TEXT("refused"));
 }
 
-static constexpr const ANSICHAR* Sentence = "The quick brown fox jumps over the lazy dog. ";
+static constexpr const ANSICHAR* SENTENCE = "The quick brown fox jumps over the lazy dog. ";
 
 static bool IsSentences(const uint8* Bytes, uint64 Count)
 {
     for (uint64 Index = 0; Index < Count; ++Index)
     {
-        if (Bytes[Index] != static_cast<uint8>(Sentence[Index % 45]))
+        if (Bytes[Index] != static_cast<uint8>(SENTENCE[Index % 45]))
         {
             return false;
         }
@@ -289,32 +289,32 @@ bool Compression_Test()
     TEST_SECTION(TEXT("zlib streams and raw DEFLATE inflate to what was compressed, with the Adler-32 checked"));
     {
         uint8 Output[900] = {};
-        TEST_EXPECT(Inflate::DecompressZlib(ZlibCompressed, sizeof(ZlibCompressed), Output, sizeof(Output)) && IsSentences(Output, 900));
+        TEST_EXPECT(Inflate::DecompressZlib(ZLIB_COMPRESSED, sizeof(ZLIB_COMPRESSED), Output, sizeof(Output)) && IsSentences(Output, 900));
         TEST_EXPECT(Inflate::Adler32(Output, sizeof(Output)) == 0x47A5431Cu);
 
         Memory::Memzero(Output, sizeof(Output));
-        TEST_EXPECT(Inflate::DecompressRaw(RawDeflate, sizeof(RawDeflate), Output, sizeof(Output)) && IsSentences(Output, 900));
+        TEST_EXPECT(Inflate::DecompressRaw(RAW_DEFLATE, sizeof(RAW_DEFLATE), Output, sizeof(Output)) && IsSentences(Output, 900));
 
         uint8  Stored[128] = {};
         uint64 Written     = 0;
-        TEST_EXPECT(Inflate::DecompressZlib(ZlibStored, sizeof(ZlibStored), Stored, sizeof(Stored), &Written) && Written == 100 && IsSentences(Stored, 100));
+        TEST_EXPECT(Inflate::DecompressZlib(ZLIB_STORED, sizeof(ZLIB_STORED), Stored, sizeof(Stored), &Written) && Written == 100 && IsSentences(Stored, 100));
     }
 
     TEST_SECTION(TEXT("Damaged streams, a wrong size and a checksum that doesn't match are refused"));
     {
         uint8 Output[900] = {};
-        TEST_EXPECT(!Inflate::DecompressZlib(ZlibCompressed, sizeof(ZlibCompressed) - 1, Output, sizeof(Output)));
-        TEST_EXPECT(!Inflate::DecompressZlib(ZlibCompressed, sizeof(ZlibCompressed), Output, sizeof(Output) - 1));
-        TEST_EXPECT(!Inflate::DecompressRaw(RawDeflate, sizeof(RawDeflate), Output, 899));
-        TEST_EXPECT(!Inflate::DecompressRaw(RawDeflate, 20, Output, sizeof(Output)));
+        TEST_EXPECT(!Inflate::DecompressZlib(ZLIB_COMPRESSED, sizeof(ZLIB_COMPRESSED) - 1, Output, sizeof(Output)));
+        TEST_EXPECT(!Inflate::DecompressZlib(ZLIB_COMPRESSED, sizeof(ZLIB_COMPRESSED), Output, sizeof(Output) - 1));
+        TEST_EXPECT(!Inflate::DecompressRaw(RAW_DEFLATE, sizeof(RAW_DEFLATE), Output, 899));
+        TEST_EXPECT(!Inflate::DecompressRaw(RAW_DEFLATE, 20, Output, sizeof(Output)));
 
-        uint8 BadChecksum[sizeof(ZlibCompressed)];
-        Memory::Memcpy(BadChecksum, ZlibCompressed, sizeof(BadChecksum));
+        uint8 BadChecksum[sizeof(ZLIB_COMPRESSED)];
+        Memory::Memcpy(BadChecksum, ZLIB_COMPRESSED, sizeof(BadChecksum));
         BadChecksum[sizeof(BadChecksum) - 1] ^= 0x01;
         TEST_EXPECT(!Inflate::DecompressZlib(BadChecksum, sizeof(BadChecksum), Output, sizeof(Output)));
 
-        uint8 BadHeader[sizeof(ZlibCompressed)];
-        Memory::Memcpy(BadHeader, ZlibCompressed, sizeof(BadHeader));
+        uint8 BadHeader[sizeof(ZLIB_COMPRESSED)];
+        Memory::Memcpy(BadHeader, ZLIB_COMPRESSED, sizeof(BadHeader));
         BadHeader[1] ^= 0x01;
         TEST_EXPECT(!Inflate::DecompressZlib(BadHeader, sizeof(BadHeader), Output, sizeof(Output)));
 
@@ -793,7 +793,7 @@ bool Compression_Test()
         for (int32 Index = 0; Index < 200; ++Index)
         {
             Sentences.Append(Noise.Data() + Index, 1);
-            Sentences.Append(ZlibStored, static_cast<int32>(sizeof(ZlibStored)));
+            Sentences.Append(ZLIB_STORED, static_cast<int32>(sizeof(ZLIB_STORED)));
             Sentences.Append(Noise.Data(), 900);
         }
 

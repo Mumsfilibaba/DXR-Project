@@ -18,10 +18,10 @@
 // textFileFormatParser.cpp make (Apache 2.0 modified, Copyright Pixar, see LICENSE-OpenUSD.md). Newlines separate statements there; every
 // construct is also told apart by its keywords and brackets, so here they're read as any other space
 
-static constexpr int32 MaxDepth = 256;
+static constexpr int32 MAX_DEPTH = 256;
 
 // The most bytes of a value that are read, which leaves an array of them room to grow by one more element
-static constexpr int32 MaxValueBytes = std::numeric_limits<int32>::max() - 128;
+static constexpr int32 MAX_VALUE_BYTES = std::numeric_limits<int32>::max() - 128;
 
 // What a path is read for, which decides what it may be: kept as it's written, a relationship's or connection's target, a prim an arc goes to, a
 // reference's prim, or the two ends of a relocation
@@ -61,7 +61,7 @@ struct FUSDNamedType
 
 // The attribute type names, their roles (point, normal, color, texCoord and the rest) read as the type they're stored as, and the names files
 // had for them before OpenUSD was released, which it still reads. Opaque and group attributes have no value
-static constexpr FUSDNamedType TypeNames[] =
+static constexpr FUSDNamedType TYPE_NAMES[] =
 {
     { "bool", EUSDValueType::Bool }, { "uchar", EUSDValueType::UChar }, { "int", EUSDValueType::Int }, { "uint", EUSDValueType::UInt },
     { "int64", EUSDValueType::Int64 }, { "uint64", EUSDValueType::UInt64 }, { "half", EUSDValueType::Half }, { "float", EUSDValueType::Float },
@@ -92,15 +92,15 @@ static constexpr FUSDNamedType TypeNames[] =
 };
 
 // Fields that statements of their own write, which metadata can't set by their names
-static constexpr const char* StatementFields[] =
+static constexpr const char* STATEMENT_FIELDS[] =
 {
     "timeSamples", "spline", "default", "specifier", "inheritPaths", "variantSetNames", "variantSelection", "variantSetChildren", "primChildren",
     "properties", "primOrder", "propertyOrder", "connectionPaths", "targetPaths", "layerRelocates", "variability",
 };
 
 // Metadata only a prim or a variant has, and metadata a list op's keyword can't come before beside the registered fields that aren't lists
-static constexpr const char* PrimFields[]   = { "references", "payload", "inherits", "specializes", "variantSets", "variants", "typeName", "kind" };
-static constexpr const char* SingleFields[] = { "doc", "permission", "symmetryFunction", "displayUnit", "relocates", "variants", "typeName" };
+static constexpr const char* PRIM_FIELDS[]   = { "references", "payload", "inherits", "specializes", "variantSets", "variants", "typeName", "kind" };
+static constexpr const char* SINGLE_FIELDS[] = { "doc", "permission", "symmetryFunction", "displayUnit", "relocates", "variants", "typeName" };
 
 template<int32 NumNames>
 static bool IsOneOf(std::string_view Name, const char* const (&Names)[NumNames])
@@ -835,7 +835,7 @@ private:
     // One element of a typed value: a number, a tuple of them, rows of a matrix, a quaternion written real first, or text
     bool ParseElement(EUSDValueType Type, FUSDValue& InOutValue, int32 Depth)
     {
-        if (Depth > MaxDepth)
+        if (Depth > MAX_DEPTH)
         {
             return Fail("values nest too deeply");
         }
@@ -1029,7 +1029,7 @@ private:
                 return Fail("a list isn't closed");
             }
 
-            if (OutValue.Data.Size() > MaxValueBytes)
+            if (OutValue.Data.Size() > MAX_VALUE_BYTES)
             {
                 return Fail("a list holds more than the 2 GB a value can");
             }
@@ -1080,7 +1080,7 @@ private:
             {
                 Instruction.Strings[0] = FString(TEXT("insert"));
                 bRead = ParseEditOperand(TypeName, Operands, Depth);
-                Operands.Add(MakeIndex(Operation == "prepend" ? 0 : ArrayEditEndIndex));
+                Operands.Add(MakeIndex(Operation == "prepend" ? 0 : ARRAY_EDIT_END_INDEX));
             }
             else if (Operation == "write" || Operation == "insert")
             {
@@ -1148,7 +1148,7 @@ private:
     // and tuples and lists of them
     bool ParseUntypedValue(FUSDValue& OutValue, int32 Depth)
     {
-        if (Depth > MaxDepth)
+        if (Depth > MAX_DEPTH)
         {
             return Fail("values nest too deeply");
         }
@@ -1216,7 +1216,7 @@ private:
         OutText      = ReadIdentifier(false);
         OutType.Type = EUSDValueType::UnregisteredValue;
         bool bFound = false;
-        for (const FUSDNamedType& Named : TypeNames)
+        for (const FUSDNamedType& Named : TYPE_NAMES)
         {
             if (OutText == Named.Name)
             {
@@ -1253,7 +1253,7 @@ private:
     // A dictionary: entries of a type name, a key and a value, or dictionary, a key and a nested dictionary
     bool ParseDictionary(FUSDValue& OutValue, int32 Depth)
     {
-        if (Depth > MaxDepth)
+        if (Depth > MAX_DEPTH)
         {
             return Fail("dictionaries nest too deeply");
         }
@@ -1834,7 +1834,7 @@ private:
                 return false;
             }
 
-            if (InOutItems.Data.Size() > MaxValueBytes)
+            if (InOutItems.Data.Size() > MAX_VALUE_BYTES)
             {
                 return Fail("a list holds more than the 2 GB a value can");
             }
@@ -2084,8 +2084,8 @@ private:
         const bool          bLayer     = Owner == EUSDSpecType::PseudoRoot;
         const EUSDValueType Registered = GetMetadataType(ToString(Name));
         const bool          bListField = GetListOpItemType(Registered) != EUSDValueType::Invalid;
-        if (IsOneOf(Name, StatementFields) || (Name == "subLayerOffsets" && bLayer) || (Name == "subLayers" && !bLayer) || (!bPrim && IsOneOf(Name, PrimFields)) ||
-            (Name == "relocates" && Owner != EUSDSpecType::Prim && !bLayer) || (bEdit && ((Registered != EUSDValueType::Invalid && !bListField) || IsOneOf(Name, SingleFields))))
+        if (IsOneOf(Name, STATEMENT_FIELDS) || (Name == "subLayerOffsets" && bLayer) || (Name == "subLayers" && !bLayer) || (!bPrim && IsOneOf(Name, PRIM_FIELDS)) ||
+            (Name == "relocates" && Owner != EUSDSpecType::Prim && !bLayer) || (bEdit && ((Registered != EUSDValueType::Invalid && !bListField) || IsOneOf(Name, SINGLE_FIELDS))))
         {
             return Fail(ToString(Name) + TEXT(" can't be set by this metadata"));
         }
@@ -2707,7 +2707,7 @@ private:
     // A prim's statements up to its closing brace: properties, order statements, child prims and variant sets
     bool ParsePrimContents(int32 PrimIndex, const FString& PrimPath, int32 Depth)
     {
-        if (Depth > MaxDepth)
+        if (Depth > MAX_DEPTH)
         {
             return Fail("prims nest too deeply");
         }

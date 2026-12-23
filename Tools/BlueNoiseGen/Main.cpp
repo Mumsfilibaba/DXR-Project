@@ -20,10 +20,10 @@
 IMPLEMENT_NEW_AND_DELETE_OPERATORS();
 
 // The DXGI formats of 8 and 16-bit noise in one and two channels
-static constexpr uint32 FormatR16G16UNorm = 35;
-static constexpr uint32 FormatR8G8UNorm   = 49;
-static constexpr uint32 FormatR16UNorm    = 56;
-static constexpr uint32 FormatR8UNorm     = 61;
+static constexpr uint32 FORMAT_R16G16_UNORM = 35;
+static constexpr uint32 FORMAT_R8G8_UNORM   = 49;
+static constexpr uint32 FORMAT_R16_UNORM    = 56;
+static constexpr uint32 FORMAT_R8_UNORM     = 61;
 
 static void PrintUsage()
 {
@@ -76,10 +76,10 @@ static uint32 ResolveFormat(int32 Channels, int32 Bits)
 {
     if (Bits == 8)
     {
-        return (Channels >= 2) ? FormatR8G8UNorm : FormatR8UNorm;
+        return (Channels >= 2) ? FORMAT_R8G8_UNORM : FORMAT_R8_UNORM;
     }
 
-    return (Channels >= 2) ? FormatR16G16UNorm : FormatR16UNorm;
+    return (Channels >= 2) ? FORMAT_R16G16_UNORM : FORMAT_R16_UNORM;
 }
 
 static void PackChannels(const TArray<float>& Values, int64 NumPixels, int32 SourceChannels, int32 DestChannels, int32 Bits, TArray64<uint8>& OutPacked)

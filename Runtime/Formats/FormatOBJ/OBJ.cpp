@@ -14,19 +14,19 @@
 // After Wavefront's OBJ and MTL documentation, as Advanced Visualizer 4.2 gives them, and the PBR extension Exocortex and Clara.io added
 
 // Free-form geometry's statements, read and counted but not made into geometry
-static constexpr const ANSICHAR* FreeFormStatements[] =
+static constexpr const ANSICHAR* FREE_FORM_STATEMENTS[] =
 {
     "cstype", "deg", "bmat", "step", "curv", "curv2", "surf", "parm", "trim", "hole", "scrv", "sp", "end", "con",
 };
 
 // Statements that say how to render or merge what's read, which the import has no use for and leaves out without a warning
-static constexpr const ANSICHAR* IgnoredStatements[] =
+static constexpr const ANSICHAR* IGNORED_STATEMENTS[] =
 {
     "mg", "usemap", "maplib", "lod", "shadow_obj", "trace_obj", "ctech", "stech", "bevel", "c_interp", "d_interp",
 };
 
 // The options a map statement's file comes after, so a file whose name starts with one reads as it
-static constexpr const ANSICHAR* MapOptions[] =
+static constexpr const ANSICHAR* MAP_OPTIONS[] =
 {
     "-blendu", "-blendv", "-cc", "-clamp", "-bm", "-boost", "-mm", "-o", "-s", "-t", "-texres", "-imfchan", "-type", "-colorspace",
 };
@@ -38,7 +38,7 @@ struct FMapKeyword
     const ANSICHAR* Keyword;
 };
 
-static constexpr FMapKeyword MapKeywords[] =
+static constexpr FMapKeyword MAP_KEYWORDS[] =
 {
     { TEXT("map_ka"), "map_Ka" }, { TEXT("map_kd"), "map_Kd" }, { TEXT("map_ks"), "map_Ks" }, { TEXT("map_ke"), "map_Ke" }, { TEXT("map_ns"), "map_Ns" },
     { TEXT("map_pr"), "map_Pr" }, { TEXT("map_pm"), "map_Pm" }, { TEXT("map_ps"), "map_Ps" }, { TEXT("map_pc"), "map_Pc" }, { TEXT("map_pcr"), "map_Pcr" },
@@ -46,13 +46,13 @@ static constexpr FMapKeyword MapKeywords[] =
 };
 
 // How much text WriteFile gathers before it writes it
-static constexpr int64 WrittenBlockSize = 1024 * 1024;
+static constexpr int64 WRITTEN_BLOCK_SIZE = 1024 * 1024;
 
 // How many unknown statements, and how many an MTL file has wrong, are named in warnings before the rest are counted
-static constexpr int32 MaxNamedStatements = 16;
+static constexpr int32 MAX_NAMED_STATEMENTS = 16;
 
 // CIE XYZ to linear sRGB, D65, for a colour MTL gives as Kd xyz
-static constexpr double XYZToRGB[3][3] =
+static constexpr double XYZ_TO_RGB[3][3] =
 {
     {  3.2404542, -1.5371385, -0.4985314 },
     { -0.9692660,  1.8760108,  0.0415560 },
@@ -81,7 +81,7 @@ public:
             return;
         }
 
-        if (Names.Size() < MaxNamedStatements)
+        if (Names.Size() < MAX_NAMED_STATEMENTS)
         {
             Names.Add(Name);
         }
@@ -575,7 +575,7 @@ private:
             return true;
         }
 
-        for (const ANSICHAR* FreeForm : FreeFormStatements)
+        for (const ANSICHAR* FreeForm : FREE_FORM_STATEMENTS)
         {
             if (Is(FreeForm))
             {
@@ -584,7 +584,7 @@ private:
             }
         }
 
-        for (const ANSICHAR* Ignored : IgnoredStatements)
+        for (const ANSICHAR* Ignored : IGNORED_STATEMENTS)
         {
             if (Is(Ignored))
             {
@@ -773,7 +773,7 @@ public:
             }
 
             FString Error;
-            if (!ReadStatement(Materials.Last(), Statement, Keyword, KeywordEnd, Error) && ++NumUnread <= MaxNamedStatements)
+            if (!ReadStatement(Materials.Last(), Statement, Keyword, KeywordEnd, Error) && ++NumUnread <= MAX_NAMED_STATEMENTS)
             {
                 Warnings.Add(FString::Printf(TEXT("line %d: %s, so it's left out"), Lines.GetLineNumber(), *Error));
             }
@@ -785,9 +785,9 @@ public:
             return false;
         }
 
-        if (NumUnread > MaxNamedStatements)
+        if (NumUnread > MAX_NAMED_STATEMENTS)
         {
-            Warnings.Add(FString::Printf(TEXT("%d more statements can't be read, so they're left out"), NumUnread - MaxNamedStatements));
+            Warnings.Add(FString::Printf(TEXT("%d more statements can't be read, so they're left out"), NumUnread - MAX_NAMED_STATEMENTS));
         }
 
         if (NumBeforeFirst > 0)
@@ -868,9 +868,9 @@ private:
 
             const double XYZ[3] = { Values[0], bY ? Values[1] : Values[0], bZ ? Values[2] : Values[0] };
             FOBJColor    Color;
-            Color.Red   = XYZToRGB[0][0] * XYZ[0] + XYZToRGB[0][1] * XYZ[1] + XYZToRGB[0][2] * XYZ[2];
-            Color.Green = XYZToRGB[1][0] * XYZ[0] + XYZToRGB[1][1] * XYZ[1] + XYZToRGB[1][2] * XYZ[2];
-            Color.Blue  = XYZToRGB[2][0] * XYZ[0] + XYZToRGB[2][1] * XYZ[1] + XYZToRGB[2][2] * XYZ[2];
+            Color.Red   = XYZ_TO_RGB[0][0] * XYZ[0] + XYZ_TO_RGB[0][1] * XYZ[1] + XYZ_TO_RGB[0][2] * XYZ[2];
+            Color.Green = XYZ_TO_RGB[1][0] * XYZ[0] + XYZ_TO_RGB[1][1] * XYZ[1] + XYZ_TO_RGB[1][2] * XYZ[2];
+            Color.Blue  = XYZ_TO_RGB[2][0] * XYZ[0] + XYZ_TO_RGB[2][1] * XYZ[1] + XYZ_TO_RGB[2][2] * XYZ[2];
             OutColor.Emplace(Color);
             return true;
         }
@@ -1315,7 +1315,7 @@ public:
     void EndLine()
     {
         Text.Add('\n');
-        if (File && Text.Size() >= WrittenBlockSize)
+        if (File && Text.Size() >= WRITTEN_BLOCK_SIZE)
         {
             Flush();
         }
@@ -1664,7 +1664,7 @@ static bool CheckMap(const FOBJMaterialMap& Map, FString& OutError)
     }
 
     bool bOption = false;
-    for (const ANSICHAR* Option : MapOptions)
+    for (const ANSICHAR* Option : MAP_OPTIONS)
     {
         bOption = bOption || EqualsLowerCase(Begin, End, Option);
     }
@@ -1681,7 +1681,7 @@ static bool CheckMap(const FOBJMaterialMap& Map, FString& OutError)
 static void WriteMap(const FOBJMaterialMap& Map, FOBJTextWriter& Output)
 {
     const FMapKeyword* Known = nullptr;
-    for (const FMapKeyword& Keyword : MapKeywords)
+    for (const FMapKeyword& Keyword : MAP_KEYWORDS)
     {
         Known = Map.Statement == Keyword.Statement ? &Keyword : Known;
     }

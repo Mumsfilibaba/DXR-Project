@@ -8,13 +8,13 @@ struct FCharacterRange
 };
 
 // The characters past ASCII a name can start with, and the ones that can only follow
-static constexpr FCharacterRange GNameStartRanges[] =
+static constexpr FCharacterRange NAME_START_RANGES[] =
 {
     { 0xC0, 0xD6 }, { 0xD8, 0xF6 }, { 0xF8, 0x2FF }, { 0x370, 0x37D }, { 0x37F, 0x1FFF }, { 0x200C, 0x200D }, { 0x2070, 0x218F },
     { 0x2C00, 0x2FEF }, { 0x3001, 0xD7FF }, { 0xF900, 0xFDCF }, { 0xFDF0, 0xFFFD }, { 0x10000, 0xEFFFF },
 };
 
-static constexpr FCharacterRange GNameRanges[] = { { 0xB7, 0xB7 }, { 0x300, 0x36F }, { 0x203F, 0x2040 } };
+static constexpr FCharacterRange NAME_RANGES[] = { { 0xB7, 0xB7 }, { 0x300, 0x36F }, { 0x203F, 0x2040 } };
 
 template<uint32 NUM_RANGES>
 static bool IsInRanges(uint32 CodePoint, const FCharacterRange (&Ranges)[NUM_RANGES])
@@ -75,10 +75,10 @@ bool FXmlCharacters::IsName(const FString& Text)
 
 bool FXmlCharacters::IsNameStartPastAscii(uint32 CodePoint)
 {
-    return IsInRanges(CodePoint, GNameStartRanges);
+    return IsInRanges(CodePoint, NAME_START_RANGES);
 }
 
 bool FXmlCharacters::IsNameCharacterPastAscii(uint32 CodePoint)
 {
-    return IsInRanges(CodePoint, GNameRanges);
+    return IsInRanges(CodePoint, NAME_RANGES);
 }

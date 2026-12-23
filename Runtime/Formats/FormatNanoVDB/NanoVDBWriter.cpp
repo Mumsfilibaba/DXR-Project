@@ -14,19 +14,19 @@
 // and its tiles, then the upper (32x32x32), lower (16x16x16) and leaf (8x8x8) nodes breadth first. Every node starts on 32 bytes; children
 // are found by byte offsets from their parent, the root's tiles by a key of their origin's top bits
 
-static constexpr uint64 MagicNumber      = 0x304244566f6e614eull;
-static constexpr uint64 GridHeaderSize   = 672;
-static constexpr uint64 TreeHeaderSize   = 64;
-static constexpr int32  MaxGridName      = 255;
-static constexpr int32  UpperValues      = 32768;
-static constexpr int32  LowerValues      = 4096;
-static constexpr int32  UpperLog2        = 12;
-static constexpr int32  LeafValues       = 512;
-static constexpr uint32 FlagHasBBox      = 1u << 1;
-static constexpr uint32 FlagHasMinMax    = 1u << 2;
-static constexpr uint32 FlagHasAverage   = 1u << 3;
-static constexpr uint32 FlagHasDeviation = 1u << 4;
-static constexpr uint32 FlagBreadthFirst = 1u << 5;
+static constexpr uint64 MAGIC_NUMBER       = 0x304244566f6e614eull;
+static constexpr uint64 GRID_HEADER_SIZE   = 672;
+static constexpr uint64 TREE_HEADER_SIZE   = 64;
+static constexpr int32  MAX_GRID_NAME      = 255;
+static constexpr int32  UPPER_VALUES       = 32768;
+static constexpr int32  LOWER_VALUES       = 4096;
+static constexpr int32  UPPER_LOG2         = 12;
+static constexpr int32  LEAF_VALUES        = 512;
+static constexpr uint32 FLAG_HAS_BBOX      = 1u << 1;
+static constexpr uint32 FLAG_HAS_MIN_MAX   = 1u << 2;
+static constexpr uint32 FLAG_HAS_AVERAGE   = 1u << 3;
+static constexpr uint32 FLAG_HAS_DEVIATION = 1u << 4;
+static constexpr uint32 FLAG_BREADTH_FIRST = 1u << 5;
 
 // Where each part of each node lies for a grid type, as PNanoVDB's table gives them (Apache 2.0, Copyright Contributors to the OpenVDB
 // Project, see LICENSE-NanoVDB.md)
@@ -40,28 +40,28 @@ struct FNanoVDBLayout
 };
 
 // A bool leaf keeps its values after its value mask at 80, as NanoVDB.h's LeafData<bool> lays it out; PNanoVDB's table puts them at 96
-static constexpr FNanoVDBLayout FloatLayout   = { 28, 32, 36, 40, 44, 64, 32, 8, 20, 32, 8224, 8228, 8232, 8236, 8256, 270400, 1056, 1060, 1064, 1068, 1088, 33856, 80, 84, 88, 92, 96, 2144 };
-static constexpr FNanoVDBLayout Int64Layout   = { 32, 40, 48, 56, 64, 96, 64, 8, 24, 32, 8224, 8232, 8240, 8248, 8256, 270400, 1056, 1064, 1072, 1080, 1088, 33856, 80, 88, 96, 104, 128, 4224 };
-static constexpr FNanoVDBLayout Vec3fLayout   = { 28, 40, 52, 64, 68, 96, 96, 16, 20, 32, 8224, 8236, 8248, 8252, 8256, 532544, 1056, 1068, 1080, 1084, 1088, 66624, 80, 92, 104, 108, 128, 6272 };
-static constexpr FNanoVDBLayout MaskLayout    = { 28, 29, 30, 31, 32, 64, 0, 8, 20, 32, 8224, 8225, 8226, 8227, 8256, 270400, 1056, 1057, 1058, 1059, 1088, 33856, 80, 80, 80, 80, 96, 96 };
-static constexpr FNanoVDBLayout HalfLayout    = { 28, 30, 32, 36, 40, 64, 16, 8, 20, 32, 8224, 8226, 8228, 8232, 8256, 270400, 1056, 1058, 1060, 1064, 1088, 33856, 80, 82, 84, 88, 96, 1120 };
-static constexpr FNanoVDBLayout BooleanLayout = { 28, 29, 30, 31, 32, 64, 1, 8, 20, 32, 8224, 8225, 8226, 8227, 8256, 270400, 1056, 1057, 1058, 1059, 1088, 33856, 80, 80, 80, 80, 80, 160 };
-static constexpr FNanoVDBLayout FpLayout      = { 28, 32, 36, 40, 44, 64, 0, 8, 20, 32, 8224, 8228, 8232, 8236, 8256, 270400, 1056, 1060, 1064, 1068, 1088, 33856, 88, 90, 92, 94, 96, 0 };
+static constexpr FNanoVDBLayout FLOAT_LAYOUT   = { 28, 32, 36, 40, 44, 64, 32, 8, 20, 32, 8224, 8228, 8232, 8236, 8256, 270400, 1056, 1060, 1064, 1068, 1088, 33856, 80, 84, 88, 92, 96, 2144 };
+static constexpr FNanoVDBLayout INT64_LAYOUT   = { 32, 40, 48, 56, 64, 96, 64, 8, 24, 32, 8224, 8232, 8240, 8248, 8256, 270400, 1056, 1064, 1072, 1080, 1088, 33856, 80, 88, 96, 104, 128, 4224 };
+static constexpr FNanoVDBLayout VEC3F_LAYOUT   = { 28, 40, 52, 64, 68, 96, 96, 16, 20, 32, 8224, 8236, 8248, 8252, 8256, 532544, 1056, 1068, 1080, 1084, 1088, 66624, 80, 92, 104, 108, 128, 6272 };
+static constexpr FNanoVDBLayout MASK_LAYOUT    = { 28, 29, 30, 31, 32, 64, 0, 8, 20, 32, 8224, 8225, 8226, 8227, 8256, 270400, 1056, 1057, 1058, 1059, 1088, 33856, 80, 80, 80, 80, 96, 96 };
+static constexpr FNanoVDBLayout HALF_LAYOUT    = { 28, 30, 32, 36, 40, 64, 16, 8, 20, 32, 8224, 8226, 8228, 8232, 8256, 270400, 1056, 1058, 1060, 1064, 1088, 33856, 80, 82, 84, 88, 96, 1120 };
+static constexpr FNanoVDBLayout BOOLEAN_LAYOUT = { 28, 29, 30, 31, 32, 64, 1, 8, 20, 32, 8224, 8225, 8226, 8227, 8256, 270400, 1056, 1057, 1058, 1059, 1088, 33856, 80, 80, 80, 80, 80, 160 };
+static constexpr FNanoVDBLayout FP_LAYOUT      = { 28, 32, 36, 40, 44, 64, 0, 8, 20, 32, 8224, 8228, 8232, 8236, 8256, 270400, 1056, 1060, 1064, 1068, 1088, 33856, 88, 90, 92, 94, 96, 0 };
 
 static const FNanoVDBLayout& GetLayout(uint32 GridType)
 {
     switch (GridType)
     {
-    case NanoVDB::TypeInt64:   return Int64Layout;
-    case NanoVDB::TypeVec3f:   return Vec3fLayout;
-    case NanoVDB::TypeMask:    return MaskLayout;
-    case NanoVDB::TypeHalf:    return HalfLayout;
-    case NanoVDB::TypeBoolean: return BooleanLayout;
+    case NanoVDB::TypeInt64:   return INT64_LAYOUT;
+    case NanoVDB::TypeVec3f:   return VEC3F_LAYOUT;
+    case NanoVDB::TypeMask:    return MASK_LAYOUT;
+    case NanoVDB::TypeHalf:    return HALF_LAYOUT;
+    case NanoVDB::TypeBoolean: return BOOLEAN_LAYOUT;
     case NanoVDB::TypeFp4:
     case NanoVDB::TypeFp8:
     case NanoVDB::TypeFp16:
-    case NanoVDB::TypeFpN:     return FpLayout;
-    default:                   return FloatLayout;
+    case NanoVDB::TypeFpN:     return FP_LAYOUT;
+    default:                   return FLOAT_LAYOUT;
     }
 }
 
@@ -453,11 +453,11 @@ static int32 GetLeafFloats(const FOpenVDBTree& Tree, const FSourceValueLayout& S
 {
     static constexpr float Largest = std::numeric_limits<float>::max() * 0.5f;
     const auto IsKept = [](float Value) { return std::isfinite(Value) && std::fabs(Value) <= Largest; };
-    OutValues.Resize(LeafValues);
+    OutValues.Resize(LEAF_VALUES);
     OutMinimum = Largest;
     OutMaximum = -Largest;
     int32 NumKept = 0;
-    for (int32 Index = 0; Index < LeafValues; ++Index)
+    for (int32 Index = 0; Index < LEAF_VALUES; ++Index)
     {
         double Components[3] = {};
         GetComponents(SourceLayout, Leaf.Values.Data() + Index * Tree.ValueSize, Components);
@@ -476,7 +476,7 @@ static int32 GetLeafFloats(const FOpenVDBTree& Tree, const FSourceValueLayout& S
         OutMaximum = 0.0f;
     }
 
-    for (int32 Index = 0; NumKept < LeafValues && Index < LeafValues; ++Index)
+    for (int32 Index = 0; NumKept < LEAF_VALUES && Index < LEAF_VALUES; ++Index)
     {
         if (!IsKept(OutValues[Index]))
         {
@@ -484,7 +484,7 @@ static int32 GetLeafFloats(const FOpenVDBTree& Tree, const FSourceValueLayout& S
         }
     }
 
-    return LeafValues - NumKept;
+    return LEAF_VALUES - NumKept;
 }
 
 static uint64 GetRootKey(const int32 (&Origin)[3])
@@ -613,7 +613,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
     }
 
     // Offsets: the grid header, the tree header, the root and its tiles, then the nodes
-    const uint64 RootOffset  = GridHeaderSize + TreeHeaderSize;
+    const uint64 RootOffset  = GRID_HEADER_SIZE + TREE_HEADER_SIZE;
     const uint64 UpperOffset = RootOffset + Layout.RootSize + static_cast<uint64>(Entries.Size()) * Layout.RootTileSize;
     const uint64 LowerOffset = UpperOffset + static_cast<uint64>(Uppers.Size()) * Layout.UpperSize;
     const uint64 LeafOffset  = LowerOffset + static_cast<uint64>(Lowers.Size()) * Layout.LowerSize;
@@ -638,7 +638,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
                 const float  Encode = static_cast<float>(Mask) / Range;
                 const float  Decode = Range / static_cast<float>(Mask);
                 bool bWithin = true;
-                for (int32 Index = 0; Index < LeafValues && bWithin; ++Index)
+                for (int32 Index = 0; Index < LEAF_VALUES && bWithin; ++Index)
                 {
                     const uint32 Code = static_cast<uint32>(Encode * (Values[Index] - Minimum) + 0.5f);
                     bWithin = std::fabs(static_cast<float>(Code) * Decode + Minimum - Values[Index]) <= Tolerance;
@@ -697,7 +697,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
             // Codes round to the nearest step, as NanoVDB's encoders do without dithering: 16 bits in doubles, fewer in floats
             const double Encode16 = Quantum > 0.0f ? static_cast<double>(Mask) / (static_cast<double>(LeafMaximum[Index]) - LeafMinimum[Index]) : 0.0;
             const float  Encode   = Quantum > 0.0f ? static_cast<float>(Mask) / (LeafMaximum[Index] - LeafMinimum[Index]) : 0.0f;
-            for (int32 Value = 0; Value < LeafValues; ++Value)
+            for (int32 Value = 0; Value < LEAF_VALUES; ++Value)
             {
                 const float  Exact = Values[Value];
                 const uint32 Code  = Bits == 16 ? static_cast<uint32>(Encode16 * (Exact - LeafMinimum[Index]) + 0.5) : static_cast<uint32>(Encode * (Exact - LeafMinimum[Index]) + 0.5f);
@@ -710,7 +710,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
             }
         }
 
-        for (int32 Value = 0; Value < LeafValues; ++Value)
+        for (int32 Value = 0; Value < LEAF_VALUES; ++Value)
         {
             const uint8* Source = Node.Values.Data() + Value * Tree.ValueSize;
             if (GridType == TypeBoolean || GridType == TypeMask)
@@ -835,7 +835,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
     for (int32 Index = 0; Index < Lowers.Size(); ++Index)
     {
         const FOpenVDBNode& Node = Tree.Nodes[Lowers[Index]];
-        WriteInternal(Node, LowerOffsets[Index], LowerValues, 4, 3, Layout.LowerMin, Layout.LowerTable, LeafOffsets, LeafStats, LeafBoxes, FirstLeaf,
+        WriteInternal(Node, LowerOffsets[Index], LOWER_VALUES, 4, 3, Layout.LowerMin, Layout.LowerTable, LeafOffsets, LeafStats, LeafBoxes, FirstLeaf,
                       LowerStats.Emplace(), LowerBoxes.Emplace());
         FirstLeaf += Node.Children.Size();
     }
@@ -844,7 +844,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
     for (int32 Index = 0; Index < Uppers.Size(); ++Index)
     {
         const FOpenVDBNode& Node = Tree.Nodes[Uppers[Index]];
-        WriteInternal(Node, UpperOffset + static_cast<uint64>(Index) * Layout.UpperSize, UpperValues, 5, 7, Layout.UpperMin, Layout.UpperTable, LowerOffsets, LowerStats,
+        WriteInternal(Node, UpperOffset + static_cast<uint64>(Index) * Layout.UpperSize, UPPER_VALUES, 5, 7, Layout.UpperMin, Layout.UpperTable, LowerOffsets, LowerStats,
                       LowerBoxes, FirstLower, UpperStats.Emplace(), UpperBoxes.Emplace());
         FirstLower += Node.Children.Size();
     }
@@ -875,10 +875,10 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
         if (Source.bActive)
         {
             ++ActiveRootTiles;
-            RootBox.Add(Source.Origin, 1 << UpperLog2);
+            RootBox.Add(Source.Origin, 1 << UPPER_LOG2);
             if (HasStats(GridType))
             {
-                RootStats.Add(GridType, Converted.Data(), ValueBytes, 1ull << (3 * UpperLog2));
+                RootStats.Add(GridType, Converted.Data(), ValueBytes, 1ull << (3 * UPPER_LOG2));
             }
         }
     }
@@ -901,8 +901,8 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
 
     // The tree: offsets from it to the first node of each level, a level without nodes taking the offset of the level above, the node and
     // active tile counts, and every active voxel, a tile counting all it covers
-    int64 Offsets[4] = { static_cast<int64>(LeafOffset - GridHeaderSize), static_cast<int64>(LowerOffset - GridHeaderSize), static_cast<int64>(UpperOffset - GridHeaderSize),
-                         static_cast<int64>(RootOffset - GridHeaderSize) };
+    int64 Offsets[4] = { static_cast<int64>(LeafOffset - GRID_HEADER_SIZE), static_cast<int64>(LowerOffset - GRID_HEADER_SIZE), static_cast<int64>(UpperOffset - GRID_HEADER_SIZE),
+                         static_cast<int64>(RootOffset - GRID_HEADER_SIZE) };
     const uint32 NodeCounts[3] = { static_cast<uint32>(Leaves.Size()), static_cast<uint32>(Lowers.Size()), static_cast<uint32>(Uppers.Size()) };
     for (int32 Level = 2; Level >= 0; --Level)
     {
@@ -923,7 +923,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
     {
         for (int32 Node : (Level == 0 ? Lowers : Uppers))
         {
-            for (int32 Bit = 0; Bit < (Level == 0 ? LowerValues : UpperValues); ++Bit)
+            for (int32 Bit = 0; Bit < (Level == 0 ? LOWER_VALUES : UPPER_VALUES); ++Bit)
             {
                 TileCounts[Level] += OpenVDB::IsBitOn(Tree.Nodes[Node].ValueMask, Bit) && !OpenVDB::IsBitOn(Tree.Nodes[Node].ChildMask, Bit) ? 1 : 0;
             }
@@ -931,12 +931,12 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
     }
 
     VoxelCount += (static_cast<uint64>(TileCounts[0]) << 9) + (static_cast<uint64>(TileCounts[1]) << 21);
-    Memory::Memcpy(OutBuffer.Data() + GridHeaderSize, Offsets, sizeof(Offsets));
-    Memory::Memcpy(OutBuffer.Data() + GridHeaderSize + 32, NodeCounts, sizeof(NodeCounts));
-    Put(OutBuffer, GridHeaderSize + 44, TileCounts[0]);
-    Put(OutBuffer, GridHeaderSize + 48, TileCounts[1]);
-    Put(OutBuffer, GridHeaderSize + 52, ActiveRootTiles);
-    Put(OutBuffer, GridHeaderSize + 56, VoxelCount);
+    Memory::Memcpy(OutBuffer.Data() + GRID_HEADER_SIZE, Offsets, sizeof(Offsets));
+    Memory::Memcpy(OutBuffer.Data() + GRID_HEADER_SIZE + 32, NodeCounts, sizeof(NodeCounts));
+    Put(OutBuffer, GRID_HEADER_SIZE + 44, TileCounts[0]);
+    Put(OutBuffer, GRID_HEADER_SIZE + 48, TileCounts[1]);
+    Put(OutBuffer, GRID_HEADER_SIZE + 52, ActiveRootTiles);
+    Put(OutBuffer, GRID_HEADER_SIZE + 56, VoxelCount);
 
     // The grid: magic, a disabled checksum, version, flags, its index and count, its size, its name, its map in floats and doubles (the
     // OpenVDB matrix transposed for column vectors, and its inverse), its world box, voxel size, class and type, and no blind data
@@ -995,8 +995,9 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
         }
     }
 
-    uint32 GridFlags = FlagBreadthFirst | (RootBox.IsEmpty() ? 0u : FlagHasBBox) | (HasStats(GridType) ? FlagHasMinMax | FlagHasAverage | FlagHasDeviation : 0u);
-    Put(OutBuffer, 0, MagicNumber);
+    const uint32 StatsFlags = HasStats(GridType) ? FLAG_HAS_MIN_MAX | FLAG_HAS_AVERAGE | FLAG_HAS_DEVIATION : 0u;
+    uint32       GridFlags  = FLAG_BREADTH_FIRST | (RootBox.IsEmpty() ? 0u : FLAG_HAS_BBOX) | StatsFlags;
+    Put(OutBuffer, 0, MAGIC_NUMBER);
     Put(OutBuffer, 8, ~0ull);
     Put(OutBuffer, 16, PackedVersion);
     Put(OutBuffer, 20, GridFlags);
@@ -1006,7 +1007,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
 
     // A name too long for its place is cut where a character ends
     const TStringConversion<ANSICHAR, CHAR_T> Utf8 = StringCast<ANSICHAR>(Name);
-    int32 NameLength = Math::Min(Utf8.Length(), MaxGridName);
+    int32 NameLength = Math::Min(Utf8.Length(), MAX_GRID_NAME);
     while (NameLength < Utf8.Length() && NameLength > 0 && (static_cast<uint8>(Utf8.Get()[NameLength]) & 0xC0) == 0x80)
     {
         --NameLength;
@@ -1014,7 +1015,7 @@ bool NanoVDB::WriteGrid(const FString& Name, const FString& GridClass, const FOp
 
     if (NameLength < Utf8.Length() && OutWarnings)
     {
-        OutWarnings->Add(FString::Printf(TEXT("'%s''s name is cut to its first %d bytes, as NanoVDB holds %d"), *Name, NameLength, MaxGridName));
+        OutWarnings->Add(FString::Printf(TEXT("'%s''s name is cut to its first %d bytes, as NanoVDB holds %d"), *Name, NameLength, MAX_GRID_NAME));
     }
 
     Memory::Memcpy(OutBuffer.Data() + 40, Utf8.Get(), static_cast<uint64>(NameLength));

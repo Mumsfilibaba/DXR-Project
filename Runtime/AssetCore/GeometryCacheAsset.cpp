@@ -88,19 +88,19 @@ static FGeometryCacheFrameEntry GetEntry(const TArray<uint8>& FrameTable, int32 
     return Entry;
 }
 
-static constexpr uint32 PayloadMagic   = MakeAssetChunkId("DXGC");
-static constexpr uint32 PayloadVersion = 1;
-static constexpr uint32 AllFlags       = GeometryCacheAssets::ConstantTopologyFlag | GeometryCacheAssets::QuantizedPositionsFlag | GeometryCacheAssets::NormalsFlag |
+static constexpr uint32 PAYLOAD_MAGIC   = MakeAssetChunkId("DXGC");
+static constexpr uint32 PAYLOAD_VERSION = 1;
+static constexpr uint32 ALL_FLAGS       = GeometryCacheAssets::ConstantTopologyFlag | GeometryCacheAssets::QuantizedPositionsFlag | GeometryCacheAssets::NormalsFlag |
                                          GeometryCacheAssets::UVsFlag | GeometryCacheAssets::VelocitiesFlag;
-static constexpr uint64 SectionAlignment = 16;
-static constexpr int32  MaxFrameCorners  = 1 << 29;
-static constexpr uint64 MaxSectionSize   = static_cast<uint64>(std::numeric_limits<int32>::max());
-static constexpr float  QuantizedMax     = 65535.0f;
-static constexpr float  SnormMax         = 32767.0f;
+static constexpr uint64 SECTION_ALIGNMENT = 16;
+static constexpr int32  MAX_FRAME_CORNERS = 1 << 29;
+static constexpr uint64 MAX_SECTION_SIZE  = static_cast<uint64>(std::numeric_limits<int32>::max());
+static constexpr float  QUANTIZED_MAX     = 65535.0f;
+static constexpr float  SNORM_MAX         = 32767.0f;
 
 static uint64 Align16(uint64 Value)
 {
-    return (Value + SectionAlignment - 1) & ~(SectionAlignment - 1);
+    return (Value + SECTION_ALIGNMENT - 1) & ~(SECTION_ALIGNMENT - 1);
 }
 
 // The bytes of a frame's block for its counts and the cache's flags
@@ -154,7 +154,7 @@ bool FGeometryCacheWriter::Begin(const FString& Filename, const FGeometryCacheDe
     }
 
     SlotsOffset = Payload.GetPosition();
-    if (!Payload.Write(SlotBytes.Data(), static_cast<uint64>(SlotBytes.Size())) || !Payload.PadTo(SectionAlignment))
+    if (!Payload.Write(SlotBytes.Data(), static_cast<uint64>(SlotBytes.Size())) || !Payload.PadTo(SECTION_ALIGNMENT))
     {
         OutError = FString::Printf(TEXT("Could not write '%s'"), *Filename);
         return false;
@@ -179,7 +179,7 @@ bool FGeometryCacheWriter::BuildTopology(const FGeometryCacheSourceFrame& Frame,
     }
 
     // Before anything is sized by them: the table below takes two entries a corner, and a frame is one array
-    if (Corners > MaxFrameCorners || static_cast<uint64>(Triangles) * 3 * sizeof(uint32) > MaxSectionSize)
+    if (Corners > MAX_FRAME_CORNERS || static_cast<uint64>(Triangles) * 3 * sizeof(uint32) > MAX_SECTION_SIZE)
     {
         OutError = FString::Printf(TEXT("a frame's %lld corners and %lld triangles are more than a frame holds"), Corners, Triangles);
         return false;
@@ -375,7 +375,7 @@ bool FGeometryCacheWriter::AddFrame(const FGeometryCacheSourceFrame& Frame, FStr
     {
         // The first frame's topology, written once ahead of the frames
         TopologySize = GetFrameSize(Flags & ~GeometryCacheAssets::ConstantTopologyFlag, 0, static_cast<uint32>(Built.Indices.Size()), static_cast<uint32>(Built.SubMeshes.Size()));
-        if (TopologySize > MaxSectionSize)
+        if (TopologySize > MAX_SECTION_SIZE)
         {
             OutError = FString::Printf(TEXT("the topology's %llu bytes are more than a cache holds"), TopologySize);
             return false;
@@ -406,7 +406,7 @@ bool FGeometryCacheWriter::AddFrame(const FGeometryCacheSourceFrame& Frame, FStr
     Entry.NumIndices   = static_cast<uint32>(Topology.Indices.Size());
     Entry.NumSubMeshes = static_cast<uint32>(Topology.SubMeshes.Size());
     const uint64 FrameSize = GetFrameSize(Flags, Entry.NumVertices, Entry.NumIndices, Entry.NumSubMeshes);
-    if (FrameSize > MaxSectionSize)
+    if (FrameSize > MAX_SECTION_SIZE)
     {
         OutError = FString::Printf(TEXT("frame %d's %llu bytes are more than a frame holds"), NumFrames, FrameSize);
         return false;
@@ -452,7 +452,7 @@ bool FGeometryCacheWriter::AddFrame(const FGeometryCacheSourceFrame& Frame, FStr
             for (int32 Axis = 0; Axis < 3; ++Axis)
             {
                 const float Extent = Entry.BoundsMax[Axis] - Entry.BoundsMin[Axis];
-                Quantized[Axis]    = Extent > 0.0f ? static_cast<uint16>(std::lround(Math::Clamp((Point[Axis] - Entry.BoundsMin[Axis]) / Extent, 0.0f, 1.0f) * QuantizedMax)) : 0;
+                Quantized[Axis]    = Extent > 0.0f ? static_cast<uint16>(std::lround(Math::Clamp((Point[Axis] - Entry.BoundsMin[Axis]) / Extent, 0.0f, 1.0f) * QUANTIZED_MAX)) : 0;
             }
 
             AppendValue(Quantized, sizeof(Quantized));
@@ -471,7 +471,7 @@ bool FGeometryCacheWriter::AddFrame(const FGeometryCacheSourceFrame& Frame, FStr
         int16        Encoded[4] = { 0, 0, 0, 0 };
         for (int32 Axis = 0; Axis < 3 && Length > 0.0f; ++Axis)
         {
-            Encoded[Axis] = static_cast<int16>(std::lround(Math::Clamp(Normal[Axis] / Length, -1.0f, 1.0f) * SnormMax));
+            Encoded[Axis] = static_cast<int16>(std::lround(Math::Clamp(Normal[Axis] / Length, -1.0f, 1.0f) * SNORM_MAX));
         }
 
         AppendValue(Encoded, sizeof(Encoded));
@@ -513,8 +513,8 @@ bool FGeometryCacheWriter::End(FString& OutError)
     }
 
     FGeometryCachePayloadHeader Header = {};
-    Header.Magic                = PayloadMagic;
-    Header.Version              = PayloadVersion;
+    Header.Magic                = PAYLOAD_MAGIC;
+    Header.Version              = PAYLOAD_VERSION;
     Header.Flags                = GetFlags(Desc);
     Header.NumFrames            = Desc.NumFrames;
     Header.NumSlots             = static_cast<uint32>(Desc.SlotNames.Size());
@@ -592,7 +592,7 @@ FGeometryCacheReader::~FGeometryCacheReader() = default;
 // A payload section of Size bytes at Offset, which must lie inside the payload and start on 16 bytes
 static bool IsSection(uint64 Offset, uint64 Size, uint64 PayloadSize)
 {
-    return Offset % SectionAlignment == 0 && Offset <= PayloadSize && Size <= PayloadSize - Offset;
+    return Offset % SECTION_ALIGNMENT == 0 && Offset <= PayloadSize && Size <= PayloadSize - Offset;
 }
 
 static bool CheckSubMeshes(const TArray<FGeometryCacheSubMesh>& SubMeshes, uint32 NumIndices, uint32 NumSlots)
@@ -658,16 +658,16 @@ bool FGeometryCacheReader::OpenAsset(const FString& Filename, FString& OutError)
         return false;
     }
 
-    if (Header.Magic != PayloadMagic || Header.Version != PayloadVersion || (Header.Flags & ~AllFlags) != 0)
+    if (Header.Magic != PAYLOAD_MAGIC || Header.Version != PAYLOAD_VERSION || (Header.Flags & ~ALL_FLAGS) != 0)
     {
-        OutError = FString::Printf(TEXT("the payload isn't a version %u DXGC geometry cache"), PayloadVersion);
+        OutError = FString::Printf(TEXT("the payload isn't a version %u DXGC geometry cache"), PAYLOAD_VERSION);
         return false;
     }
 
     // The header, slots and frame table, checked against the table's CRC before anything in them is trusted
     const uint64 TableSize = static_cast<uint64>(Header.NumFrames) * sizeof(FGeometryCacheFrameEntry);
-    if (Header.NumFrames > MaxSectionSize / sizeof(FGeometryCacheFrameEntry) || !IsSection(Header.SlotsOffset, Header.SlotsSize, PayloadSize) ||
-        Header.SlotsSize > MaxSectionSize || !IsSection(Header.FrameTableOffset, TableSize, PayloadSize))
+    if (Header.NumFrames > MAX_SECTION_SIZE / sizeof(FGeometryCacheFrameEntry) || !IsSection(Header.SlotsOffset, Header.SlotsSize, PayloadSize) ||
+        Header.SlotsSize > MAX_SECTION_SIZE || !IsSection(Header.FrameTableOffset, TableSize, PayloadSize))
     {
         OutError = FString::Printf(TEXT("the geometry cache's slots or frame table of %u frames lie past its %llu bytes"), Header.NumFrames, PayloadSize);
         return false;
@@ -729,7 +729,7 @@ bool FGeometryCacheReader::OpenAsset(const FString& Filename, FString& OutError)
     {
         const uint64 Expected = Align16(static_cast<uint64>(Header.NumTopologyIndices) * sizeof(uint32)) + Align16(static_cast<uint64>(Header.NumTopologySubMeshes) * sizeof(FGeometryCachePayloadSubMesh));
         TArray<uint8> Topology;
-        if (Header.TopologySize != Expected || !IsSection(Header.TopologyOffset, Expected, PayloadSize) || Expected > MaxSectionSize)
+        if (Header.TopologySize != Expected || !IsSection(Header.TopologyOffset, Expected, PayloadSize) || Expected > MAX_SECTION_SIZE)
         {
             OutError = FString(TEXT("the geometry cache's topology doesn't fit its counts or the payload"));
             return false;
@@ -793,7 +793,7 @@ bool FGeometryCacheReader::ReadFrame(int32 Index, FGeometryCacheFrame& OutFrame,
     }
 
     const FGeometryCacheFrameEntry Entry = GetEntry(FrameTable, Index);
-    if (Entry.Size > MaxSectionSize)
+    if (Entry.Size > MAX_SECTION_SIZE)
     {
         OutError = FString::Printf(TEXT("the geometry cache's frame %d is %llu bytes, more than can be read at once"), Index, Entry.Size);
         return false;
@@ -852,7 +852,7 @@ bool FGeometryCacheReader::ReadFrame(int32 Index, FGeometryCacheFrame& OutFrame,
             {
                 uint16 Quantized;
                 Memory::Memcpy(&Quantized, Cursor + (Vertex * 3 + Axis) * 2, 2);
-                OutFrame.Positions[Vertex * 3 + Axis] = Entry.BoundsMin[Axis] + (static_cast<float>(Quantized) / QuantizedMax) * (Entry.BoundsMax[Axis] - Entry.BoundsMin[Axis]);
+                OutFrame.Positions[Vertex * 3 + Axis] = Entry.BoundsMin[Axis] + (static_cast<float>(Quantized) / QUANTIZED_MAX) * (Entry.BoundsMax[Axis] - Entry.BoundsMin[Axis]);
             }
             else
             {
@@ -871,7 +871,7 @@ bool FGeometryCacheReader::ReadFrame(int32 Index, FGeometryCacheFrame& OutFrame,
             Memory::Memcpy(Encoded, Cursor + Vertex * 8, 8);
             for (int32 Axis = 0; Axis < 3; ++Axis)
             {
-                OutFrame.Normals[Vertex * 3 + Axis] = Math::Max(static_cast<float>(Encoded[Axis]) / SnormMax, -1.0f);
+                OutFrame.Normals[Vertex * 3 + Axis] = Math::Max(static_cast<float>(Encoded[Axis]) / SNORM_MAX, -1.0f);
             }
         }
 

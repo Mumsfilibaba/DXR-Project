@@ -9,18 +9,18 @@
 // Written from RFC 8878. A frame is blocks of up to 128 KiB, and a compressed one its literals, Huffman-coded as a rule, then sequences: how
 // many literals to take, and a match of what came before. A sequence's three numbers are codes with extra bits, the codes coded by FSE,
 // whose states each give a symbol and the bits that lead to the next
-static constexpr uint32 FrameMagic           = 0xFD2FB528;
-static constexpr uint32 SkippableMagic       = 0x184D2A50;
-static constexpr uint32 SkippableMagicMask   = 0xFFFFFFF0;
-static constexpr uint64 MaxBlockSize         = 128 * 1024;
-static constexpr uint64 MinFourStreamsSize   = 6;
-static constexpr uint64 CopySlack            = 32;
+static constexpr uint32 FRAME_MAGIC           = 0xFD2FB528;
+static constexpr uint32 SKIPPABLE_MAGIC       = 0x184D2A50;
+static constexpr uint32 SKIPPABLE_MAGIC_MASK  = 0xFFFFFFF0;
+static constexpr uint64 MAX_BLOCK_SIZE        = 128 * 1024;
+static constexpr uint64 MIN_FOUR_STREAMS_SIZE = 6;
+static constexpr uint64 COPY_SLACK            = 32;
 
-static constexpr int32  MaxHuffmanBits       = 11;
-static constexpr int32  MaxHuffmanWeights    = 255;
-static constexpr int32  MaxWeightLog         = 6;
-static constexpr int32  MaxStateLog          = 9;
-static constexpr int32  MaxSequenceSymbols   = 53;
+static constexpr int32  MAX_HUFFMAN_BITS     = 11;
+static constexpr int32  MAX_HUFFMAN_WEIGHTS  = 255;
+static constexpr int32  MAX_WEIGHT_LOG       = 6;
+static constexpr int32  MAX_STATE_LOG        = 9;
+static constexpr int32  MAX_SEQUENCE_SYMBOLS = 53;
 
 enum class EZstdBlock : uint32
 {
@@ -49,48 +49,48 @@ enum class EZstdTable : uint32
 };
 
 // Lengths' codes past the first ones, which are the lengths themselves, have extra bits that are added to a base
-static constexpr uint32 LiteralLengthBase[36] =
+static constexpr uint32 LITERAL_LENGTH_BASE[36] =
 {
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 40, 48, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536
 };
 
-static constexpr uint8 LiteralLengthBits[36] =
+static constexpr uint8 LITERAL_LENGTH_BITS[36] =
 {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
 };
 
-static constexpr uint32 MatchLengthBase[53] =
+static constexpr uint32 MATCH_LENGTH_BASE[53] =
 {
     3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 37, 39, 41, 43, 47, 51, 59, 67, 83, 99,
     131, 259, 515, 1027, 2051, 4099, 8195, 16387, 32771, 65539
 };
 
-static constexpr uint8 MatchLengthBits[53] =
+static constexpr uint8 MATCH_LENGTH_BITS[53] =
 {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
 };
 
 // An offset's code is how many bits follow the highest one it has
-static constexpr uint32 OffsetBase[32] =
+static constexpr uint32 OFFSET_BASE[32] =
 {
     1u << 0,  1u << 1,  1u << 2,  1u << 3,  1u << 4,  1u << 5,  1u << 6,  1u << 7,  1u << 8,  1u << 9,  1u << 10, 1u << 11, 1u << 12, 1u << 13, 1u << 14, 1u << 15,
     1u << 16, 1u << 17, 1u << 18, 1u << 19, 1u << 20, 1u << 21, 1u << 22, 1u << 23, 1u << 24, 1u << 25, 1u << 26, 1u << 27, 1u << 28, 1u << 29, 1u << 30, 1u << 31
 };
 
-static constexpr uint8 OffsetBits[32] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31 };
+static constexpr uint8 OFFSET_BITS[32] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31 };
 
 // The states each symbol has in the predefined tables, -1 being one it gets only when all others have theirs
-static constexpr int16 PredefinedLiteralLengths[36] =
+static constexpr int16 PREDEFINED_LITERAL_LENGTHS[36] =
 {
     4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1, -1
 };
 
-static constexpr int16 PredefinedMatchLengths[53] =
+static constexpr int16 PREDEFINED_MATCH_LENGTHS[53] =
 {
     1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1
 };
 
-static constexpr int16 PredefinedOffsets[29] = { 1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1 };
+static constexpr int16 PREDEFINED_OFFSETS[29] = { 1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1 };
 
 // What one of a sequence's three numbers is coded with
 struct FZstdAlphabet
@@ -104,9 +104,9 @@ struct FZstdAlphabet
     int32         PredefinedLog;
 };
 
-static constexpr FZstdAlphabet LiteralLengthAlphabet = { LiteralLengthBase, LiteralLengthBits, 36, 9, PredefinedLiteralLengths, 36, 6 };
-static constexpr FZstdAlphabet OffsetAlphabet        = { OffsetBase,        OffsetBits,        32, 8, PredefinedOffsets,        29, 5 };
-static constexpr FZstdAlphabet MatchLengthAlphabet   = { MatchLengthBase,   MatchLengthBits,   53, 9, PredefinedMatchLengths,   53, 6 };
+static constexpr FZstdAlphabet LITERAL_LENGTH_ALPHABET = { LITERAL_LENGTH_BASE, LITERAL_LENGTH_BITS, 36, 9, PREDEFINED_LITERAL_LENGTHS, 36, 6 };
+static constexpr FZstdAlphabet OFFSET_ALPHABET         = { OFFSET_BASE,        OFFSET_BITS,        32, 8, PREDEFINED_OFFSETS,        29, 5 };
+static constexpr FZstdAlphabet MATCH_LENGTH_ALPHABET   = { MATCH_LENGTH_BASE,   MATCH_LENGTH_BITS,   53, 9, PREDEFINED_MATCH_LENGTHS,   53, 6 };
 
 // A state: its symbol's base and extra bits, and the bits added to Next for the state after it
 struct FZstdState
@@ -119,7 +119,7 @@ struct FZstdState
 
 struct FZstdStates
 {
-    FZstdState States[1 << MaxStateLog];
+    FZstdState States[1 << MAX_STATE_LOG];
 
     // -1 until a block has made it, which one that repeats it needs
     int32      Log = -1;
@@ -134,7 +134,7 @@ struct FZstdHuffmanEntry
 // What a frame's blocks leave for those after them
 struct FZstdFrame
 {
-    FZstdHuffmanEntry Huffman[1 << MaxHuffmanBits];
+    FZstdHuffmanEntry Huffman[1 << MAX_HUFFMAN_BITS];
     int32             HuffmanLog = 0;
     FZstdStates       LiteralLengths;
     FZstdStates       Offsets;
@@ -144,7 +144,7 @@ struct FZstdFrame
 
 struct FZstdLiterals
 {
-    // Can be read CopySlack past Size
+    // Can be read COPY_SLACK past Size
     const uint8* Bytes = nullptr;
     uint64       Size  = 0;
 };
@@ -403,8 +403,8 @@ static bool ReadStateCounts(const uint8* Input, uint64 InputSize, int32 MaxLog, 
 static void MakeStates(const int16* Counts, int32 NumSymbols, int32 Log, const uint32* Bases, const uint8* ExtraBits, FZstdState* OutStates)
 {
     const int32 NumStates = 1 << Log;
-    uint8       Symbols[1 << MaxStateLog];
-    uint16      Nexts[MaxSequenceSymbols];
+    uint8       Symbols[1 << MAX_STATE_LOG];
+    uint16      Nexts[MAX_SEQUENCE_SYMBOLS];
     int32       Last = NumStates - 1;
     for (int32 Symbol = 0; Symbol < NumSymbols; ++Symbol)
     {
@@ -449,16 +449,16 @@ static void MakeStates(const int16* Counts, int32 NumSymbols, int32 Log, const u
 // The weights of a Huffman code's symbols, coded with FSE: two states take turns until the bits run out, and the other's symbol is the last
 static bool ReadWeights(const uint8* Input, uint64 InputSize, uint8* OutWeights, int32& OutNumWeights)
 {
-    int16  Counts[MaxHuffmanBits + 1];
+    int16  Counts[MAX_HUFFMAN_BITS + 1];
     int32  NumSymbols = 0;
     int32  Log        = 0;
     uint64 Size       = 0;
-    if (!ReadStateCounts(Input, InputSize, MaxWeightLog, MaxHuffmanBits + 1, Counts, NumSymbols, Log, Size))
+    if (!ReadStateCounts(Input, InputSize, MAX_WEIGHT_LOG, MAX_HUFFMAN_BITS + 1, Counts, NumSymbols, Log, Size))
     {
         return false;
     }
 
-    FZstdState States[1 << MaxWeightLog];
+    FZstdState States[1 << MAX_WEIGHT_LOG];
     MakeStates(Counts, NumSymbols, Log, nullptr, nullptr, States);
 
     FZstdBackwardBits Bits;
@@ -474,7 +474,7 @@ static bool ReadWeights(const uint8* Input, uint64 InputSize, uint8* OutWeights,
     int32 NumWeights = 0;
     while (!Bits.IsOverrun())
     {
-        if (NumWeights + 2 > MaxHuffmanWeights)
+        if (NumWeights + 2 > MAX_HUFFMAN_WEIGHTS)
         {
             return false;
         }
@@ -508,7 +508,7 @@ static bool ReadHuffmanTable(const uint8* Input, uint64 InputSize, FZstdFrame& F
     }
 
     // A byte below 128 is the size the weights take, and one from there on 127 more than how many there are, four bits each
-    uint8       Weights[MaxHuffmanWeights + 1];
+    uint8       Weights[MAX_HUFFMAN_WEIGHTS + 1];
     int32       NumWeights = 0;
     const int32 Header     = Input[0];
     if (Header < 128)
@@ -535,11 +535,11 @@ static bool ReadHuffmanTable(const uint8* Input, uint64 InputSize, FZstdFrame& F
         }
     }
 
-    int32 WeightCounts[MaxHuffmanBits + 1] = {};
-    int32 Sum                              = 0;
+    int32 WeightCounts[MAX_HUFFMAN_BITS + 1] = {};
+    int32 Sum                                = 0;
     for (int32 Index = 0; Index < NumWeights; ++Index)
     {
-        if (Weights[Index] > MaxHuffmanBits)
+        if (Weights[Index] > MAX_HUFFMAN_BITS)
         {
             return false;
         }
@@ -550,7 +550,7 @@ static bool ReadHuffmanTable(const uint8* Input, uint64 InputSize, FZstdFrame& F
 
     const int32 Log  = std::bit_width(static_cast<uint32>(Sum));
     const int32 Rest = (1 << Log) - Sum;
-    if (Log > MaxHuffmanBits || !std::has_single_bit(static_cast<uint32>(Rest)))
+    if (Log > MAX_HUFFMAN_BITS || !std::has_single_bit(static_cast<uint32>(Rest)))
     {
         return false;
     }
@@ -565,7 +565,7 @@ static bool ReadHuffmanTable(const uint8* Input, uint64 InputSize, FZstdFrame& F
         return false;
     }
 
-    int32 Starts[MaxHuffmanBits + 1];
+    int32 Starts[MAX_HUFFMAN_BITS + 1];
     int32 Start = 0;
     for (int32 Weight = 1; Weight <= Log; ++Weight)
     {
@@ -635,7 +635,7 @@ static bool DecodeOneStream(const FZstdFrame& Frame, const uint8* Input, uint64 
 // Four streams of a quarter of the literals each, the last what's left, after the sizes of the first three
 static bool DecodeFourStreams(const FZstdFrame& Frame, const uint8* Input, uint64 InputSize, uint8* Output, uint64 OutputSize)
 {
-    if (InputSize < 6 || OutputSize < MinFourStreamsSize)
+    if (InputSize < 6 || OutputSize < MIN_FOUR_STREAMS_SIZE)
     {
         return false;
     }
@@ -719,7 +719,7 @@ static bool ReadLiterals(FZstdFrame& Frame, const uint8* Input, uint64 InputSize
             Memory::Memset(Buffer, *Bytes, Size);
             Bytes = Buffer;
         }
-        else if (static_cast<uint64>(ReadableEnd - Bytes) < Size + CopySlack)
+        else if (static_cast<uint64>(ReadableEnd - Bytes) < Size + COPY_SLACK)
         {
             Memory::Memcpy(Buffer, Bytes, Size);
             Bytes = Buffer;
@@ -796,7 +796,7 @@ static bool ReadSequenceStates(EZstdTable Type, const FZstdAlphabet& Alphabet, c
         return true;
     }
 
-    int16  Counts[MaxSequenceSymbols];
+    int16  Counts[MAX_SEQUENCE_SYMBOLS];
     int32  NumSymbols = 0;
     int32  Log        = 0;
     uint64 Size       = 0;
@@ -848,9 +848,9 @@ static bool DecodeSequences(FZstdFrame& Frame, const uint8* Input, uint64 InputS
 
         const uint8 Types = Input[Position++];
         if ((Types & 3) != 0 ||
-            !ReadSequenceStates(static_cast<EZstdTable>(Types >> 6), LiteralLengthAlphabet, Input, InputSize, Position, Frame.LiteralLengths) ||
-            !ReadSequenceStates(static_cast<EZstdTable>((Types >> 4) & 3), OffsetAlphabet, Input, InputSize, Position, Frame.Offsets) ||
-            !ReadSequenceStates(static_cast<EZstdTable>((Types >> 2) & 3), MatchLengthAlphabet, Input, InputSize, Position, Frame.MatchLengths))
+            !ReadSequenceStates(static_cast<EZstdTable>(Types >> 6), LITERAL_LENGTH_ALPHABET, Input, InputSize, Position, Frame.LiteralLengths) ||
+            !ReadSequenceStates(static_cast<EZstdTable>((Types >> 4) & 3), OFFSET_ALPHABET, Input, InputSize, Position, Frame.Offsets) ||
+            !ReadSequenceStates(static_cast<EZstdTable>((Types >> 2) & 3), MATCH_LENGTH_ALPHABET, Input, InputSize, Position, Frame.MatchLengths))
         {
             return false;
         }
@@ -910,7 +910,7 @@ static bool DecodeSequences(FZstdFrame& Frame, const uint8* Input, uint64 InputS
                 return false;
             }
 
-            if (static_cast<uint64>(OutputEnd - Output) >= LiteralLength + MatchLength + CopySlack)
+            if (static_cast<uint64>(OutputEnd - Output) >= LiteralLength + MatchLength + COPY_SLACK)
             {
                 CopyBytesFast(Output, Literal, LiteralLength);
                 Output += LiteralLength;
@@ -1021,7 +1021,7 @@ static bool DecodeFrame(FZstdFrame& Frame, const uint8* Input, uint64 InputSize,
         return false;
     }
 
-    const uint64       BlockSizeLimit = Math::Min(WindowSize, MaxBlockSize);
+    const uint64       BlockSizeLimit = Math::Min(WindowSize, MAX_BLOCK_SIZE);
     uint8* const       FrameStart     = Output + InOutWritten;
     const uint8* const OutputEnd      = Output + OutputCapacity;
     uint8*             Next           = FrameStart;
@@ -1111,7 +1111,7 @@ bool Zstd::Decompress(const uint8* Input, uint64 InputSize, uint8* Output, uint6
     {
         const uint64 Left  = InputSize - Position;
         const uint32 Magic = Left < 4 ? 0 : static_cast<uint32>(ReadLittleEndian(Input + Position, 4));
-        if ((Magic & SkippableMagicMask) == SkippableMagic)
+        if ((Magic & SKIPPABLE_MAGIC_MASK) == SKIPPABLE_MAGIC)
         {
             const uint64 Size = Left < 8 ? Left : ReadLittleEndian(Input + Position + 4, 4);
             if (Size > Left - Math::Min<uint64>(Left, 8))
@@ -1124,7 +1124,7 @@ bool Zstd::Decompress(const uint8* Input, uint64 InputSize, uint8* Output, uint6
             continue;
         }
 
-        if (Magic != FrameMagic)
+        if (Magic != FRAME_MAGIC)
         {
             OutError = TEXT("the data isn't a Zstandard frame");
             return false;
@@ -1132,7 +1132,7 @@ bool Zstd::Decompress(const uint8* Input, uint64 InputSize, uint8* Output, uint6
 
         if (LiteralsBuffer.IsEmpty())
         {
-            LiteralsBuffer.Resize(static_cast<int64>(Math::Min(OutputCapacity, MaxBlockSize) + CopySlack));
+            LiteralsBuffer.Resize(static_cast<int64>(Math::Min(OutputCapacity, MAX_BLOCK_SIZE) + COPY_SLACK));
         }
 
         FZstdFrame Frame;

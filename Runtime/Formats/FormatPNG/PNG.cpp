@@ -12,35 +12,35 @@
 #include "Core/Templates/NumericLimits.h"
 #include "FormatPNG/PNG.h"
 
-static constexpr uint8 Signature[8] = { 137, 80, 78, 71, 13, 10, 26, 10 };
+static constexpr uint8 SIGNATURE[8] = { 137, 80, 78, 71, 13, 10, 26, 10 };
 
 static constexpr uint32 MakeChunkType(char A, char B, char C, char D)
 {
     return (uint32(uint8(A)) << 24) | (uint32(uint8(B)) << 16) | (uint32(uint8(C)) << 8) | uint32(uint8(D));
 }
 
-static constexpr uint32 ChunkIHDR = MakeChunkType('I', 'H', 'D', 'R');
-static constexpr uint32 ChunkPLTE = MakeChunkType('P', 'L', 'T', 'E');
-static constexpr uint32 ChunkIDAT = MakeChunkType('I', 'D', 'A', 'T');
-static constexpr uint32 ChunkIEND = MakeChunkType('I', 'E', 'N', 'D');
-static constexpr uint32 ChunkTRNS = MakeChunkType('t', 'R', 'N', 'S');
-static constexpr uint32 ChunkGAMA = MakeChunkType('g', 'A', 'M', 'A');
-static constexpr uint32 ChunkCHRM = MakeChunkType('c', 'H', 'R', 'M');
-static constexpr uint32 ChunkSRGB = MakeChunkType('s', 'R', 'G', 'B');
-static constexpr uint32 ChunkICCP = MakeChunkType('i', 'C', 'C', 'P');
-static constexpr uint32 ChunkEXIF = MakeChunkType('e', 'X', 'I', 'f');
-static constexpr uint32 ChunkCICP = MakeChunkType('c', 'I', 'C', 'P');
-static constexpr uint32 ChunkACTL = MakeChunkType('a', 'c', 'T', 'L');
-static constexpr uint32 ChunkCGBI = MakeChunkType('C', 'g', 'B', 'I');
+static constexpr uint32 CHUNK_IHDR = MakeChunkType('I', 'H', 'D', 'R');
+static constexpr uint32 CHUNK_PLTE = MakeChunkType('P', 'L', 'T', 'E');
+static constexpr uint32 CHUNK_IDAT = MakeChunkType('I', 'D', 'A', 'T');
+static constexpr uint32 CHUNK_IEND = MakeChunkType('I', 'E', 'N', 'D');
+static constexpr uint32 CHUNK_TRNS = MakeChunkType('t', 'R', 'N', 'S');
+static constexpr uint32 CHUNK_GAMA = MakeChunkType('g', 'A', 'M', 'A');
+static constexpr uint32 CHUNK_CHRM = MakeChunkType('c', 'H', 'R', 'M');
+static constexpr uint32 CHUNK_SRGB = MakeChunkType('s', 'R', 'G', 'B');
+static constexpr uint32 CHUNK_ICCP = MakeChunkType('i', 'C', 'C', 'P');
+static constexpr uint32 CHUNK_EXIF = MakeChunkType('e', 'X', 'I', 'f');
+static constexpr uint32 CHUNK_CICP = MakeChunkType('c', 'I', 'C', 'P');
+static constexpr uint32 CHUNK_ACTL = MakeChunkType('a', 'c', 'T', 'L');
+static constexpr uint32 CHUNK_CGBI = MakeChunkType('C', 'g', 'B', 'I');
 
 // The most an iCCP profile is inflated to; a larger one is left out rather than read
-static constexpr uint64 MaxProfileSize = uint64(64) << 20;
+static constexpr uint64 MAX_PROFILE_SIZE = uint64(64) << 20;
 
 // Room past the image data's size for a stream that holds a little more, which libpng only warns of
-static constexpr uint64 ExtraDataRoom = uint64(64) << 10;
+static constexpr uint64 EXTRA_DATA_ROOM = uint64(64) << 10;
 
 // The most of the image data one IDAT chunk takes when writing; a chunk's length can't pass 2^31 - 1
-static constexpr int64 MaxWrittenChunk = int64(1) << 30;
+static constexpr int64 MAX_WRITTEN_CHUNK = int64(1) << 30;
 
 // Where each of Adam7's passes starts and how far apart its pixels are
 struct FAdam7Pass
@@ -51,7 +51,7 @@ struct FAdam7Pass
     int32 StepY;
 };
 
-static constexpr FAdam7Pass Adam7Passes[7] = { { 0, 0, 8, 8 }, { 4, 0, 8, 8 }, { 0, 4, 4, 8 }, { 2, 0, 4, 4 }, { 0, 2, 2, 4 }, { 1, 0, 2, 2 }, { 0, 1, 1, 2 } };
+static constexpr FAdam7Pass ADAM7_PASSES[7] = { { 0, 0, 8, 8 }, { 4, 0, 8, 8 }, { 0, 4, 4, 8 }, { 2, 0, 4, 4 }, { 0, 2, 2, 4 }, { 1, 0, 2, 2 }, { 0, 1, 1, 2 } };
 
 // What the chunks before the image data say about how to read it
 struct FPNGHeader
@@ -315,10 +315,10 @@ static int64 GetRowBytes(const FPNGHeader& Header, int64 Width)
     return (Width * GetStoredChannels(Header.ColorType) * Header.BitDepth + 7) / 8;
 }
 
-// An iCCP profile inflated, its size unknown until it is, in buffers that grow until it fits or passes MaxProfileSize
+// An iCCP profile inflated, its size unknown until it is, in buffers that grow until it fits or passes MAX_PROFILE_SIZE
 static bool InflateProfile(const uint8* Data, uint64 Size, TArray<uint8>& OutProfile)
 {
-    for (uint64 Capacity = uint64(64) << 10; Capacity <= MaxProfileSize; Capacity *= 4)
+    for (uint64 Capacity = uint64(64) << 10; Capacity <= MAX_PROFILE_SIZE; Capacity *= 4)
     {
         OutProfile.ResizeUninitialized(static_cast<int32>(Capacity));
         uint64 Written = 0;
@@ -348,7 +348,7 @@ static bool DecodeImage(const FPNGHeader& Header, const TArray64<uint8>& Compres
     uint64 RawSize = 0;
     for (int32 Pass = 0; Pass < NumPasses; ++Pass)
     {
-        const FAdam7Pass& Layout = Header.bInterlaced ? Adam7Passes[Pass] : FAdam7Pass{ 0, 0, 1, 1 };
+        const FAdam7Pass& Layout = Header.bInterlaced ? ADAM7_PASSES[Pass] : FAdam7Pass{ 0, 0, 1, 1 };
         const int64       Width  = (int64(Header.Width) - Layout.X + Layout.StepX - 1) / Layout.StepX;
         const int64       Height = (int64(Header.Height) - Layout.Y + Layout.StepY - 1) / Layout.StepY;
         if (Width > 0 && Height > 0)
@@ -365,7 +365,7 @@ static bool DecodeImage(const FPNGHeader& Header, const TArray64<uint8>& Compres
         return false;
     }
 
-    if (!Raw.TryResizeUninitialized(static_cast<int64>(RawSize + ExtraDataRoom)))
+    if (!Raw.TryResizeUninitialized(static_cast<int64>(RawSize + EXTRA_DATA_ROOM)))
     {
         OutError = FString::Printf(TEXT("there isn't memory for its %llu bytes of image data"), RawSize);
         return false;
@@ -391,7 +391,7 @@ static bool DecodeImage(const FPNGHeader& Header, const TArray64<uint8>& Compres
     uint8*          Cursor = Raw.Data();
     for (int32 Pass = 0; Pass < NumPasses; ++Pass)
     {
-        const FAdam7Pass& Layout   = Header.bInterlaced ? Adam7Passes[Pass] : FAdam7Pass{ 0, 0, 1, 1 };
+        const FAdam7Pass& Layout   = Header.bInterlaced ? ADAM7_PASSES[Pass] : FAdam7Pass{ 0, 0, 1, 1 };
         const int64       Width    = (int64(Header.Width) - Layout.X + Layout.StepX - 1) / Layout.StepX;
         const int64       Height   = (int64(Header.Height) - Layout.Y + Layout.StepY - 1) / Layout.StepY;
         const int64       RowBytes = GetRowBytes(Header, Width);
@@ -444,7 +444,7 @@ static bool DecodeImage(const FPNGHeader& Header, const TArray64<uint8>& Compres
 
 bool PNG::IsPNG(const uint8* Data, uint64 Size)
 {
-    return Size >= sizeof(Signature) && Memory::Memcmp(Data, Signature, sizeof(Signature)) == 0;
+    return Size >= sizeof(SIGNATURE) && Memory::Memcmp(Data, SIGNATURE, sizeof(SIGNATURE)) == 0;
 }
 
 bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage, FString& OutError)
@@ -463,7 +463,7 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
     bool            bImage    = false;
     bool            bImageEnd = false;
     bool            bEnd      = false;
-    uint64          Offset    = sizeof(Signature);
+    uint64          Offset    = sizeof(SIGNATURE);
     while (!bEnd && Offset < Size)
     {
         if (Size - Offset < 12)
@@ -488,27 +488,27 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
         }
 
         Offset += uint64(Length) + 12;
-        if (Type == ChunkCGBI)
+        if (Type == CHUNK_CGBI)
         {
             OutError = FString(TEXT("it's an Apple CgBI image, made for iOS apps rather than as a PNG others read"));
             return false;
         }
 
-        if (!bHeader && Type != ChunkIHDR)
+        if (!bHeader && Type != CHUNK_IHDR)
         {
             OutError = FString::Printf(TEXT("its first chunk is %s rather than IHDR"), *GetChunkName(Type));
             return false;
         }
 
         // Image data comes in consecutive chunks, after which the image is whole
-        if (bImage && Type != ChunkIDAT)
+        if (bImage && Type != CHUNK_IDAT)
         {
             bImageEnd = true;
         }
 
         switch (Type)
         {
-            case ChunkIHDR:
+            case CHUNK_IHDR:
             {
                 if (bHeader || Length != 13)
                 {
@@ -546,7 +546,7 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
                 break;
             }
 
-            case ChunkPLTE:
+            case CHUNK_PLTE:
             {
                 // A grey image can't have one, and an RGB image's only suggests colours: both are left as they are
                 if (Header.ColorType != EPNGColorType::Palette)
@@ -572,7 +572,7 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
                 break;
             }
 
-            case ChunkTRNS:
+            case CHUNK_TRNS:
             {
                 // An alpha for each palette entry up to its length, or the one grey or RGB colour that's transparent, in the low bits of 16;
                 // the colour types with alpha can't have one, which libpng ignores
@@ -602,7 +602,7 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
                 break;
             }
 
-            case ChunkIDAT:
+            case CHUNK_IDAT:
             {
                 if (bImageEnd)
                 {
@@ -627,13 +627,13 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
                 break;
             }
 
-            case ChunkIEND:
+            case CHUNK_IEND:
             {
                 bEnd = true;
                 break;
             }
 
-            case ChunkGAMA:
+            case CHUNK_GAMA:
             {
                 if (Length == 4 && ByteOrder::ReadBigEndian<uint32>(Chunk) > 0)
                 {
@@ -643,7 +643,7 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
                 break;
             }
 
-            case ChunkCHRM:
+            case CHUNK_CHRM:
             {
                 if (Length == 32)
                 {
@@ -664,7 +664,7 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
                 break;
             }
 
-            case ChunkSRGB:
+            case CHUNK_SRGB:
             {
                 if (Length == 1)
                 {
@@ -674,7 +674,7 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
                 break;
             }
 
-            case ChunkICCP:
+            case CHUNK_ICCP:
             {
                 // Its name, a zero, the compression method 0, then the profile deflated
                 uint32 NameLength = 0;
@@ -695,7 +695,7 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
                 break;
             }
 
-            case ChunkCICP:
+            case CHUNK_CICP:
             {
                 if (Length == 4)
                 {
@@ -705,14 +705,14 @@ bool PNG::Read(const uint8* Data, uint64 Size, bool bDecode, FPNGImage& OutImage
                 break;
             }
 
-            case ChunkEXIF:
+            case CHUNK_EXIF:
             {
                 OutImage.Exif.Reset(Chunk, static_cast<int32>(Length));
                 OutImage.Orientation = Exif::ReadOrientation(Chunk, Length);
                 break;
             }
 
-            case ChunkACTL:
+            case CHUNK_ACTL:
             {
                 OutImage.bAnimated = true;
                 break;
@@ -899,18 +899,18 @@ bool PNG::Write(const FImageView& Image, TArray64<uint8>& OutBytes, FString& Out
     Header.Add(0);
     Header.Add(0);
 
-    OutBytes.Append(Signature, sizeof(Signature));
-    AppendChunk(OutBytes, ChunkIHDR, Header.Data(), Header.Size());
+    OutBytes.Append(SIGNATURE, sizeof(SIGNATURE));
+    AppendChunk(OutBytes, CHUNK_IHDR, Header.Data(), Header.Size());
     if (Options.Gamma)
     {
         TArray64<uint8> Gamma;
         AppendBigEndian32(Gamma, static_cast<uint32>(*Options.Gamma * 100000.0f + 0.5f));
-        AppendChunk(OutBytes, ChunkGAMA, Gamma.Data(), Gamma.Size());
+        AppendChunk(OutBytes, CHUNK_GAMA, Gamma.Data(), Gamma.Size());
     }
 
     if (Options.SRGBIntent)
     {
-        AppendChunk(OutBytes, ChunkSRGB, &*Options.SRGBIntent, 1);
+        AppendChunk(OutBytes, CHUNK_SRGB, &*Options.SRGBIntent, 1);
     }
 
     if (!Options.ICCProfile.IsEmpty())
@@ -925,7 +925,7 @@ bool PNG::Write(const FImageView& Image, TArray64<uint8>& OutBytes, FString& Out
         Profile.Add(0);
         Profile.Add(0);
         Deflate::CompressZlib(Options.ICCProfile.Data(), static_cast<uint64>(Options.ICCProfile.Size()), Profile);
-        AppendChunk(OutBytes, ChunkICCP, Profile.Data(), Profile.Size());
+        AppendChunk(OutBytes, CHUNK_ICCP, Profile.Data(), Profile.Size());
     }
 
     TArray64<uint8> Compressed;
@@ -935,12 +935,12 @@ bool PNG::Write(const FImageView& Image, TArray64<uint8>& OutBytes, FString& Out
         Deflate::CompressZlib(Filtered.Data(), static_cast<uint64>(Filtered.Size()), Compressed);
     }
 
-    for (int64 Offset = 0; Offset < Compressed.Size(); Offset += MaxWrittenChunk)
+    for (int64 Offset = 0; Offset < Compressed.Size(); Offset += MAX_WRITTEN_CHUNK)
     {
-        AppendChunk(OutBytes, ChunkIDAT, Compressed.Data() + Offset, Math::Min(MaxWrittenChunk, Compressed.Size() - Offset));
+        AppendChunk(OutBytes, CHUNK_IDAT, Compressed.Data() + Offset, Math::Min(MAX_WRITTEN_CHUNK, Compressed.Size() - Offset));
     }
 
-    AppendChunk(OutBytes, ChunkIEND, nullptr, 0);
+    AppendChunk(OutBytes, CHUNK_IEND, nullptr, 0);
     return true;
 }
 

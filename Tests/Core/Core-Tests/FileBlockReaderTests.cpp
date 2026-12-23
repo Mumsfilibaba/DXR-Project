@@ -11,7 +11,7 @@
 
 #include "TestCommon/TestMacros.h"
 
-static constexpr uint64 GigaByte = 1024ull * 1024ull * 1024ull;
+static constexpr uint64 GIGA_BYTE = 1024ull * 1024ull * 1024ull;
 
 static uint8 GetPatternByte(uint64 Offset)
 {
@@ -22,7 +22,7 @@ static uint8 GetPatternByte(uint64 Offset)
 class FPatternFile final : public IPlatformFile
 {
 public:
-    static constexpr int64  FileSize  = int64(6 * GigaByte);
+    static constexpr int64  FileSize  = int64(6 * GIGA_BYTE);
     static constexpr uint32 ReadLimit = 4096;
 
     virtual bool SeekFromStart(int64 NewPosition) override final
@@ -148,14 +148,14 @@ bool FileBlockReader_Test()
     TEST_SECTION(TEXT("Blocks anywhere in a file over 4 GB are read whole, across the 4 GB boundary and in many platform reads"));
     {
         FFileBlockReader Reader(new FPatternFile());
-        TEST_EXPECT(Reader.IsOpen() && Reader.GetSize() == 6 * GigaByte);
+        TEST_EXPECT(Reader.IsOpen() && Reader.GetSize() == 6 * GIGA_BYTE);
 
         TArray64<uint8> Bytes;
         TEST_EXPECT(Reader.Read(0, 100, Bytes) && MatchesPattern(Bytes, 0, 100));
-        TEST_EXPECT(Reader.Read(4 * GigaByte - 5000, 10000, Bytes) && MatchesPattern(Bytes, 4 * GigaByte - 5000, 10000));
-        TEST_EXPECT(Reader.Read(5 * GigaByte + 12345, 20000, Bytes) && MatchesPattern(Bytes, 5 * GigaByte + 12345, 20000));
-        TEST_EXPECT(Reader.Read(6 * GigaByte - 16, 16, Bytes) && MatchesPattern(Bytes, 6 * GigaByte - 16, 16));
-        TEST_EXPECT(Reader.Read(6 * GigaByte, 0, Bytes) && Bytes.IsEmpty());
+        TEST_EXPECT(Reader.Read(4 * GIGA_BYTE - 5000, 10000, Bytes) && MatchesPattern(Bytes, 4 * GIGA_BYTE - 5000, 10000));
+        TEST_EXPECT(Reader.Read(5 * GIGA_BYTE + 12345, 20000, Bytes) && MatchesPattern(Bytes, 5 * GIGA_BYTE + 12345, 20000));
+        TEST_EXPECT(Reader.Read(6 * GIGA_BYTE - 16, 16, Bytes) && MatchesPattern(Bytes, 6 * GIGA_BYTE - 16, 16));
+        TEST_EXPECT(Reader.Read(6 * GIGA_BYTE, 0, Bytes) && Bytes.IsEmpty());
     }
 
     TEST_SECTION(TEXT("A block past the end of the file isn't read"));
@@ -163,13 +163,13 @@ bool FileBlockReader_Test()
         FFileBlockReader Reader(new FPatternFile());
 
         TArray64<uint8> Bytes;
-        TEST_EXPECT(!Reader.Read(6 * GigaByte - 16, 17, Bytes) && Bytes.IsEmpty());
-        TEST_EXPECT(!Reader.Read(6 * GigaByte + 1, 0, Bytes));
+        TEST_EXPECT(!Reader.Read(6 * GIGA_BYTE - 16, 17, Bytes) && Bytes.IsEmpty());
+        TEST_EXPECT(!Reader.Read(6 * GIGA_BYTE + 1, 0, Bytes));
         TEST_EXPECT(!Reader.Read(~0ull, 2, Bytes));
 
         // Refused before there's room made for it
         TArray64<uint8> Empty;
-        TEST_EXPECT(!Reader.Read(5 * GigaByte, 2 * GigaByte - 1, Empty) && Empty.Capacity() == 0);
+        TEST_EXPECT(!Reader.Read(5 * GIGA_BYTE, 2 * GIGA_BYTE - 1, Empty) && Empty.Capacity() == 0);
 
         FFileBlockReader Closed;
         TEST_EXPECT(!Closed.IsOpen() && !Closed.Read(0, 1, Bytes) && !Closed.Open(TEXT("FileBlockReaderTests.Missing/none.bin")));
@@ -179,7 +179,7 @@ bool FileBlockReader_Test()
     {
         FPatternFile    Pattern;
         TArray64<uint8> Bytes;
-        TEST_EXPECT(Pattern.SeekFromStart(int64(6 * GigaByte) - 10000) && File::ReadFile(&Pattern, Bytes) && MatchesPattern(Bytes, 6 * GigaByte - 10000, 10000));
+        TEST_EXPECT(Pattern.SeekFromStart(int64(6 * GIGA_BYTE) - 10000) && File::ReadFile(&Pattern, Bytes) && MatchesPattern(Bytes, 6 * GIGA_BYTE - 10000, 10000));
 
         Bytes.Resize(9000);
         TEST_EXPECT(Pattern.SeekFromStart(77) && File::ReadBytes(&Pattern, Bytes.Data(), 9000) && MatchesPattern(Bytes, 77, 9000) && Pattern.Tell() == 9077);
@@ -191,12 +191,12 @@ bool FileBlockReader_Test()
     {
         const FString Filename = File::MakeAbsolute(TEXT("FileBlockReaderTests.sparse"));
         const uint8   Marker[8] = { 'D', 'X', 'R', 'B', 'L', 'O', 'C', 'K' };
-        const TArray<uint64> Offsets = { 16, 4 * GigaByte + 7, 5 * GigaByte - 8 };
+        const TArray<uint64> Offsets = { 16, 4 * GIGA_BYTE + 7, 5 * GIGA_BYTE - 8 };
 
-        TEST_EXPECT(WriteSparseFile(Filename, 5 * GigaByte, Offsets, Marker));
+        TEST_EXPECT(WriteSparseFile(Filename, 5 * GIGA_BYTE, Offsets, Marker));
 
         FFileBlockReader Reader;
-        TEST_EXPECT(Reader.Open(Filename) && Reader.GetSize() == 5 * GigaByte);
+        TEST_EXPECT(Reader.Open(Filename) && Reader.GetSize() == 5 * GIGA_BYTE);
 
         for (uint64 Offset : Offsets)
         {
@@ -205,7 +205,7 @@ bool FileBlockReader_Test()
         }
 
         uint8 Hole[4] = { 1, 1, 1, 1 };
-        TEST_EXPECT(Reader.Read(4 * GigaByte + 2, Hole, sizeof(Hole)) && Hole[0] == 0 && Hole[3] == 0);
+        TEST_EXPECT(Reader.Read(4 * GIGA_BYTE + 2, Hole, sizeof(Hole)) && Hole[0] == 0 && Hole[3] == 0);
 
         Reader.Close();
         FPlatformFile::DeleteFile(*Filename);

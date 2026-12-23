@@ -16,7 +16,7 @@ static FAutoConsoleVariableRef CVarRayTracingASCacheMaxSizeMB(
     GRayTracingASCacheMaxSizeMB);
 
 // Bump when the renderer builds structures or micromaps differently from the same data, so earlier entries miss
-static constexpr uint32 CacheKeyVersion = 5;
+static constexpr uint32 CACHE_KEY_VERSION = 5;
 
 static constexpr const CHAR_T* CacheFolderName = TEXT("/RayTracing");
 static constexpr const CHAR_T* SharedKeyPrefix = TEXT("Shared-");
@@ -144,7 +144,7 @@ FString FRayTracingStructureCache::CreateKey(const FMesh& Mesh) const
     const FRHIGeometryAccelerationStructureDesc GeometryDesc = Mesh.GetRayTracingGeometryDesc();
 
     uint64 Hash = 0xcbf29ce484222325ull;
-    Hash = HashValue(Hash, CacheKeyVersion);
+    Hash = HashValue(Hash, CACHE_KEY_VERSION);
     Hash = HashValue(Hash, AdapterDesc.DriverVersion);
     Hash = HashValue(Hash, Mesh.GetContentHash());
     Hash = HashValue(Hash, GeometryDesc.NumVertices);
@@ -580,7 +580,7 @@ FString FRayTracingStructureCache::GetSharedKeyPrefix(const CHAR_T* Name) const
 FString FRayTracingStructureCache::CreateSharedKey(const CHAR_T* Name) const
 {
     uint64 Hash = 0xcbf29ce484222325ull;
-    Hash = HashValue(Hash, CacheKeyVersion);
+    Hash = HashValue(Hash, CACHE_KEY_VERSION);
     Hash = HashValue(Hash, AdapterDesc.DriverVersion);
 
     return GetSharedKeyPrefix(Name) + FString::Printf(TEXT("%016llx"), static_cast<unsigned long long>(Hash));
@@ -594,7 +594,7 @@ FString FRayTracingStructureCache::GetOpacityMicromapKeyPrefix(const FMesh& Mesh
 FString FRayTracingStructureCache::CreateOpacityMicromapKey(const FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash) const
 {
     uint64 Hash = 0xcbf29ce484222325ull;
-    Hash = HashValue(Hash, CacheKeyVersion);
+    Hash = HashValue(Hash, CACHE_KEY_VERSION);
     Hash = HashValue(Hash, AdapterDesc.DriverVersion);
     Hash = HashValue(Hash, InputsHash);
 

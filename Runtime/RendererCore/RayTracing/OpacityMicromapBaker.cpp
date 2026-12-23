@@ -84,24 +84,24 @@ struct FOpacityMicromapBakeConstants
     float  Margin;
 };
 
-static constexpr float  AlphaCutoff                = FOpacityMicromapBaker::Cutoff;
-static constexpr uint32 MaxSubdivisionLevel        = FOpacityMicromapBaker::MaxSubdivisionLevel;
-static constexpr uint32 MaxThreadGroupsPerDispatch = 65535;
-static constexpr uint32 MaxSixteenBitEntries       = 0xFFFC;
+static constexpr float  ALPHA_CUTOFF                   = FOpacityMicromapBaker::Cutoff;
+static constexpr uint32 MAX_SUBDIVISION_LEVEL          = FOpacityMicromapBaker::MaxSubdivisionLevel;
+static constexpr uint32 MAX_THREAD_GROUPS_PER_DISPATCH = 65535;
+static constexpr uint32 MAX_SIXTEEN_BIT_ENTRIES        = 0xFFFC;
 
 // OPACITY_READ_MASK_GROUP_SIZE
-static constexpr uint32 ReadMaskGroupSize = 8;
+static constexpr uint32 READ_MASK_GROUP_SIZE = 8;
 
 // The raster bake's viewport, in texel cells, and the period micro-triangles are wrapped by to keep their place on the texel grid inside it
-static constexpr uint32 RasterViewportSize = 16384;
-static constexpr uint32 RasterWrapPeriod   = 8192;
+static constexpr uint32 RASTER_VIEWPORT_SIZE = 16384;
+static constexpr uint32 RASTER_WRAP_PERIOD   = 8192;
 
 static_assert(sizeof(FRHIDrawIndirectParameters) == 16 && OFFSETOF(FRHIDrawIndirectParameters, InstanceCount) == 4,
     "OpacityMicromapBakeRaster.hlsl's RASTER_DRAW_ARGUMENTS_* defines use this layout");
 
 // A result's data stays well within what its arrays can hold, and a bake's output within the 2 GB D3D12 allows a buffer
-static constexpr uint64 MaxResultDataSize   = 1ull << 30;
-static constexpr uint64 MaxOutputBufferSize = 1ull << 31;
+static constexpr uint64 MAX_RESULT_DATA_SIZE   = 1ull << 30;
+static constexpr uint64 MAX_OUTPUT_BUFFER_SIZE = 1ull << 31;
 
 // How WriteResult lays out a result, which the caches keep across runs
 struct FBakeResultHeader
@@ -123,9 +123,9 @@ struct FBakeResultHeader
 static_assert(sizeof(FBakeResultHeader) == 48, "FBakeResultHeader is stored in caches and must keep its layout");
 
 // "OMMB"
-static constexpr uint32 BakeResultMagic         = 0x424D4D4F;
-static constexpr uint32 BakeResultLayoutVersion = 2;
-static constexpr uint64 HashedOffset            = OFFSETOF(FBakeResultHeader, ContentHash) + sizeof(uint64);
+static constexpr uint32 BAKE_RESULT_MAGIC          = 0x424D4D4F;
+static constexpr uint32 BAKE_RESULT_LAYOUT_VERSION = 2;
+static constexpr uint64 HASHED_OFFSET              = OFFSETOF(FBakeResultHeader, ContentHash) + sizeof(uint64);
 
 template<typename ShaderType>
 static bool CreateComputePipeline(FRHIComputeShaderRef& OutShader, FRHIComputePipelineStateRef& OutPipeline)
@@ -188,11 +188,11 @@ static bool IsFilterModelled(ESamplerFilter SamplerFilter)
 
 static void DispatchPerTriangle(FRHICommandList& CommandList, FRHIComputeShader* Shader, FOpacityMicromapBakeConstants Constants)
 {
-    for (uint32 TriangleOffset = 0; TriangleOffset < Constants.NumTriangles; TriangleOffset += MaxThreadGroupsPerDispatch)
+    for (uint32 TriangleOffset = 0; TriangleOffset < Constants.NumTriangles; TriangleOffset += MAX_THREAD_GROUPS_PER_DISPATCH)
     {
         Constants.TriangleOffset = TriangleOffset;
         CommandList.SetShaderConstants(Shader, &Constants, sizeof(Constants) / sizeof(uint32));
-        CommandList.Dispatch(Math::Min(Constants.NumTriangles - TriangleOffset, MaxThreadGroupsPerDispatch), 1, 1);
+        CommandList.Dispatch(Math::Min(Constants.NumTriangles - TriangleOffset, MAX_THREAD_GROUPS_PER_DISPATCH), 1, 1);
     }
 }
 
@@ -408,7 +408,7 @@ float FOpacityMicromapBaker::GetMargin(EFormat TextureFormat, float OpacityFacto
 
 uint32 FOpacityMicromapBaker::GetWordsPerTriangle(uint32 FinestLevel)
 {
-    return Math::Max<uint32>(GetNumMicroTriangles(Math::Min(FinestLevel, MaxSubdivisionLevel)) / OpacityMicromapStates::MicroTrianglesPerWord, 1);
+    return Math::Max<uint32>(GetNumMicroTriangles(Math::Min(FinestLevel, MAX_SUBDIVISION_LEVEL)) / OpacityMicromapStates::MicroTrianglesPerWord, 1);
 }
 
 // Turns the classified micro-triangles of a sub-mesh into its entries, data and per-triangle indices
@@ -454,7 +454,7 @@ void FOpacityMicromapBaker::PackResult(const uint8* Data, const uint32* GPUState
     }
 
     TBitArray<uint32> Uniform(static_cast<int32>(NumTriangles), false);
-    uint32            NumNonUniform[MaxSubdivisionLevel + 1] = {};
+    uint32            NumNonUniform[MAX_SUBDIVISION_LEVEL + 1] = {};
 
     for (uint32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
     {
@@ -469,13 +469,13 @@ void FOpacityMicromapBaker::PackResult(const uint8* Data, const uint32* GPUState
     }
 
     // Over the size limit, or what a result can hold, the finest triangles step down a level until it fits
-    const uint64 MaxDataSize = Settings.MaxDataSizeInBytes > 0 ? Math::Min(Settings.MaxDataSizeInBytes, MaxResultDataSize) : MaxResultDataSize;
+    const uint64 MaxDataSize = Settings.MaxDataSizeInBytes > 0 ? Math::Min(Settings.MaxDataSizeInBytes, MAX_RESULT_DATA_SIZE) : MAX_RESULT_DATA_SIZE;
     while (true)
     {
         uint64 DataSize = 0;
         uint32 MaxLevel = 0;
 
-        for (uint32 Level = 0; Level <= MaxSubdivisionLevel; ++Level)
+        for (uint32 Level = 0; Level <= MAX_SUBDIVISION_LEVEL; ++Level)
         {
             if (NumNonUniform[Level] > 0)
             {
@@ -584,7 +584,7 @@ void FOpacityMicromapBaker::PackResult(const uint8* Data, const uint32* GPUState
 
     // Entries go from the finest level down, so each one's data starts aligned to its own size
     TArray<int32> Remap(UniqueEntries.Size(), 0);
-    for (uint32 Level = MaxSubdivisionLevel + 1; Level-- > 0;)
+    for (uint32 Level = MAX_SUBDIVISION_LEVEL + 1; Level-- > 0;)
     {
         const uint32 BytesPerEntry = GetBytesPerEntry(Settings.Format, Level);
         for (int32 Entry = 0; Entry < UniqueEntries.Size(); ++Entry)
@@ -611,7 +611,7 @@ void FOpacityMicromapBaker::PackIndices(const FOpacityMicromapBakeResult& Result
     OutBytes.Clear();
 
     // Special indices are the last values of either width, so 16-bit indices hold all but the last four of their range
-    if (static_cast<uint32>(Result.Entries.Size()) <= MaxSixteenBitEntries)
+    if (static_cast<uint32>(Result.Entries.Size()) <= MAX_SIXTEEN_BIT_ENTRIES)
     {
         TArray<uint16> Indices;
         Indices.Reserve(Result.Indices.Size() + 1);
@@ -653,8 +653,8 @@ FRHIBufferRef FOpacityMicromapBaker::CreateIndexBuffer(const TArray<uint8>& Byte
 void FOpacityMicromapBaker::WriteResult(const FOpacityMicromapBakeResult& Result, TArray<uint8>& OutBytes)
 {
     FBakeResultHeader Header;
-    Header.Magic                    = BakeResultMagic;
-    Header.LayoutVersion            = BakeResultLayoutVersion;
+    Header.Magic                    = BAKE_RESULT_MAGIC;
+    Header.LayoutVersion            = BAKE_RESULT_LAYOUT_VERSION;
     Header.ContentHash              = 0;
     Header.Format                   = static_cast<uint32>(Result.Format);
     Header.NumEntries               = static_cast<uint32>(Result.Entries.Size());
@@ -669,7 +669,7 @@ void FOpacityMicromapBaker::WriteResult(const FOpacityMicromapBakeResult& Result
     OutBytes.Append(Result.Data.Data(), Result.Data.Size());
     OutBytes.Append(reinterpret_cast<const uint8*>(Result.Indices.Data()), Result.Indices.Size() * static_cast<int32>(sizeof(int32)));
 
-    Header.ContentHash = HashBytes(OutBytes.Data() + HashedOffset, static_cast<uint64>(OutBytes.Size()) - HashedOffset);
+    Header.ContentHash = HashBytes(OutBytes.Data() + HASHED_OFFSET, static_cast<uint64>(OutBytes.Size()) - HASHED_OFFSET);
     Memory::Memcpy(OutBytes.Data(), &Header, sizeof(Header));
 }
 
@@ -685,8 +685,8 @@ bool FOpacityMicromapBaker::ReadResult(const uint8* Bytes, uint64 SizeInBytes, F
 
     const uint64 EntriesSize = uint64(Header.NumEntries) * sizeof(FRHIOpacityMicromapTriangleDesc);
     const uint64 IndicesSize = uint64(Header.NumIndices) * sizeof(int32);
-    if (Header.Magic != BakeResultMagic || Header.LayoutVersion != BakeResultLayoutVersion || SizeInBytes != sizeof(FBakeResultHeader) + EntriesSize + Header.DataSize + IndicesSize ||
-        Header.ContentHash != HashBytes(Bytes + HashedOffset, SizeInBytes - HashedOffset))
+    if (Header.Magic != BAKE_RESULT_MAGIC || Header.LayoutVersion != BAKE_RESULT_LAYOUT_VERSION || SizeInBytes != sizeof(FBakeResultHeader) + EntriesSize + Header.DataSize + IndicesSize ||
+        Header.ContentHash != HashBytes(Bytes + HASHED_OFFSET, SizeInBytes - HASHED_OFFSET))
     {
         return false;
     }
@@ -912,7 +912,7 @@ bool FOpacityMicromapBaker::Bake(
         FRHIShaderResourceView*         TextureView  = Mask.Texture ? Mask.Texture->GetShaderResourceView() : nullptr;
         const uint32                    NumTriangles = Request.NumTriangles;
 
-        const uint32 MaxLevel               = Math::Min(Request.MaxSubdivisionLevel.GetValueOrDefault(Settings.MaxSubdivisionLevel), MaxSubdivisionLevel);
+        const uint32 MaxLevel               = Math::Min(Request.MaxSubdivisionLevel.GetValueOrDefault(Settings.MaxSubdivisionLevel), MAX_SUBDIVISION_LEVEL);
         const float  TexelsPerMicroTriangle = Request.TexelsPerMicroTriangle.GetValueOrDefault(Settings.TexelsPerMicroTriangle);
 
         if (!TextureView || NumTriangles == 0 || !CanBake(Mask.AddressU, Mask.AddressV, Mask.Filter))
@@ -922,7 +922,7 @@ bool FOpacityMicromapBaker::Bake(
 
         const uint64 DataSize   = uint64(NumTriangles) * WordsPerTriangle * sizeof(uint32);
         const uint64 StatesSize = uint64(NumTriangles) * sizeof(uint32);
-        if (DataSize > MaxOutputBufferSize)
+        if (DataSize > MAX_OUTPUT_BUFFER_SIZE)
         {
             LOG_WARNING("[FOpacityMicromapBaker]: %u triangles at up to level %u take more than a buffer holds, so they aren't baked", NumTriangles, FinestLevel);
             continue;
@@ -949,14 +949,14 @@ bool FOpacityMicromapBaker::Bake(
         Constants.TextureSize[1]         = static_cast<uint32>(Mask.Texture->GetDesc().Extent.Y);
         Constants.WordsPerTriangle       = WordsPerTriangle;
         Constants.OpacityFactor          = Mask.OpacityFactor;
-        Constants.Cutoff                 = AlphaCutoff;
+        Constants.Cutoff                 = ALPHA_CUTOFF;
         Constants.TexelsPerMicroTriangle = TexelsPerMicroTriangle;
         Constants.Channel                = Mask.Channel;
         Constants.bInvert                = Mask.bInvert ? 1 : 0;
         Constants.AddressModeU           = static_cast<uint32>(Mask.AddressU);
         Constants.AddressModeV           = static_cast<uint32>(Mask.AddressV);
-        Constants.ViewportSize           = float(RasterViewportSize);
-        Constants.RasterWrapPeriod       = float(RasterWrapPeriod);
+        Constants.ViewportSize           = float(RASTER_VIEWPORT_SIZE);
+        Constants.RasterWrapPeriod       = float(RASTER_WRAP_PERIOD);
         Constants.Margin                 = GetMargin(Mask.Texture->GetDesc().Format, Mask.OpacityFactor);
 
         if (bRaster)
@@ -1076,7 +1076,7 @@ bool FOpacityMicromapBaker::ReadMask(FRHITexture* Texture, uint32 Channel, TArra
     CommandList.SetShaderResourceView(ReadMaskShader.Get(), TextureView, 2);
     CommandList.SetUnorderedAccessView(ReadMaskShader.Get(), ValuesView.Get(), 0);
     CommandList.SetShaderConstants(ReadMaskShader.Get(), &Constants, sizeof(Constants) / sizeof(uint32));
-    CommandList.Dispatch((Width + ReadMaskGroupSize - 1) / ReadMaskGroupSize, (Height + ReadMaskGroupSize - 1) / ReadMaskGroupSize, 1);
+    CommandList.Dispatch((Width + READ_MASK_GROUP_SIZE - 1) / READ_MASK_GROUP_SIZE, (Height + READ_MASK_GROUP_SIZE - 1) / READ_MASK_GROUP_SIZE, 1);
 
     const FRHITransitionBarrierDesc ToCopySource[] =
     {
@@ -1168,8 +1168,8 @@ bool FOpacityMicromapBaker::RecordRasterBake(
     const uint32 NumLevelEntries = (Constants.MaxSubdivisionLevel + 1) * Constants.NumTriangles;
     const uint32 NumFlagWords    = Constants.NumTriangles * Constants.WordsPerTriangle;
 
-    FRHIDrawIndirectParameters Arguments[MaxSubdivisionLevel + 1];
-    for (uint32 Level = 0; Level <= MaxSubdivisionLevel; ++Level)
+    FRHIDrawIndirectParameters Arguments[MAX_SUBDIVISION_LEVEL + 1];
+    for (uint32 Level = 0; Level <= MAX_SUBDIVISION_LEVEL; ++Level)
     {
         Arguments[Level].VertexCountPerInstance = 3 * GetNumMicroTriangles(Level);
     }
@@ -1221,12 +1221,12 @@ bool FOpacityMicromapBaker::RecordRasterBake(
     CommandList.UnorderedAccessBarrier(StatesBuffer);
 
     FRHIBeginRenderPassDesc RenderPassDesc;
-    RenderPassDesc.RenderAreaWidth  = RasterViewportSize;
-    RenderPassDesc.RenderAreaHeight = RasterViewportSize;
+    RenderPassDesc.RenderAreaWidth  = RASTER_VIEWPORT_SIZE;
+    RenderPassDesc.RenderAreaHeight = RASTER_VIEWPORT_SIZE;
 
     CommandList.BeginRenderPass(RenderPassDesc);
-    CommandList.SetViewport(FViewportRegion(float(RasterViewportSize), float(RasterViewportSize), 0.0f, 0.0f, 0.0f, 1.0f));
-    CommandList.SetScissorRect(FScissorRegion(float(RasterViewportSize), float(RasterViewportSize), 0.0f, 0.0f));
+    CommandList.SetViewport(FViewportRegion(float(RASTER_VIEWPORT_SIZE), float(RASTER_VIEWPORT_SIZE), 0.0f, 0.0f, 0.0f, 1.0f));
+    CommandList.SetScissorRect(FScissorRegion(float(RASTER_VIEWPORT_SIZE), float(RASTER_VIEWPORT_SIZE), 0.0f, 0.0f));
     CommandList.SetGraphicsPipelineState(RasterPipeline.Get());
     CommandList.SetShaderResourceView(RasterVertexShader.Get(), AttributesView, 0);
     CommandList.SetShaderResourceView(RasterVertexShader.Get(), IndicesView, 1);

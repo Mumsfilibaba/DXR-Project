@@ -8,7 +8,7 @@
 // Builds Ogawa files and the Alembic archives in them as Alembic's own back end lays them out, damaged ones among them, for the tests of the
 // reader and of the importer
 
-static constexpr uint64 DataFlag = 0x8000000000000000ull;
+static constexpr uint64 DATA_FLAG = 0x8000000000000000ull;
 
 inline void AppendUInt64(TArray<uint8>& Bytes, uint64 Value)
 {
@@ -37,7 +37,7 @@ inline uint64 AppendData(TArray<uint8>& Bytes, const TArray<uint8>& Data)
     const uint64 Offset = static_cast<uint64>(Bytes.Size());
     AppendUInt64(Bytes, static_cast<uint64>(Data.Size()));
     Bytes.Append(Data);
-    return Offset | DataFlag;
+    return Offset | DATA_FLAG;
 }
 
 inline uint64 AppendGroup(TArray<uint8>& Bytes, const TArray<uint64>& Entries)

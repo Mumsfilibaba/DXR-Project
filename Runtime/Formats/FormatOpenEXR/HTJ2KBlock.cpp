@@ -57,8 +57,8 @@ private:
 
     FHTJ2KDecodingTables()
     {
-        BuildVLC(HTJ2KFirstRowCodes, sizeof(HTJ2KFirstRowCodes) / sizeof(FHTJ2KCode), FirstRowVLC);
-        BuildVLC(HTJ2KOtherRowCodes, sizeof(HTJ2KOtherRowCodes) / sizeof(FHTJ2KCode), OtherRowVLC);
+        BuildVLC(HTJ2K_FIRST_ROW_CODES, sizeof(HTJ2K_FIRST_ROW_CODES) / sizeof(FHTJ2KCode), FirstRowVLC);
+        BuildVLC(HTJ2K_OTHER_ROW_CODES, sizeof(HTJ2K_OTHER_ROW_CODES) / sizeof(FHTJ2KCode), OtherRowVLC);
         BuildUVLC();
     }
 

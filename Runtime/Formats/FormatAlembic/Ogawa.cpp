@@ -10,12 +10,12 @@
 // data block and clear for a group, the rest its offset, 0 for an empty one; a data block is its 64-bit size and then its bytes. All but
 // the version little-endian
 
-static constexpr uint8  OgawaMagic[5]  = { 'O', 'g', 'a', 'w', 'a' };
-static constexpr uint8  HDF5Magic[8]   = { 0x89, 'H', 'D', 'F', '\r', '\n', 0x1A, '\n' };
-static constexpr uint64 HeaderSize     = 16;
-static constexpr uint64 DataFlag       = 0x8000000000000000ull;
-static constexpr uint8  FrozenMark     = 0xFF;
-static constexpr uint16 OgawaVersion   = 1;
+static constexpr uint8  OGAWA_MAGIC[5] = { 'O', 'g', 'a', 'w', 'a' };
+static constexpr uint8  HDF5_MAGIC[8]  = { 0x89, 'H', 'D', 'F', '\r', '\n', 0x1A, '\n' };
+static constexpr uint64 HEADER_SIZE    = 16;
+static constexpr uint64 DATA_FLAG      = 0x8000000000000000ull;
+static constexpr uint8  FROZEN_MARK    = 0xFF;
+static constexpr uint16 OGAWA_VERSION  = 1;
 
 // Whether Count bytes from Offset lie in a file of Size bytes, for any offset, so a damaged one can't wrap around
 static bool IsInside(uint64 Offset, uint64 Count, uint64 Size)
@@ -25,12 +25,12 @@ static bool IsInside(uint64 Offset, uint64 Count, uint64 Size)
 
 bool FOgawaArchive::IsOgawa(const uint8* Data, uint64 Size)
 {
-    return Size >= HeaderSize && Memory::Memcmp(Data, OgawaMagic, sizeof(OgawaMagic)) == 0;
+    return Size >= HEADER_SIZE && Memory::Memcmp(Data, OGAWA_MAGIC, sizeof(OGAWA_MAGIC)) == 0;
 }
 
 bool FOgawaArchive::IsHDF5(const uint8* Data, uint64 Size)
 {
-    return Size >= sizeof(HDF5Magic) && Memory::Memcmp(Data, HDF5Magic, sizeof(HDF5Magic)) == 0;
+    return Size >= sizeof(HDF5_MAGIC) && Memory::Memcmp(Data, HDF5_MAGIC, sizeof(HDF5_MAGIC)) == 0;
 }
 
 FOgawaArchive::FOgawaArchive() = default;
@@ -45,8 +45,8 @@ bool FOgawaArchive::Open(const FString& Filename, FString& OutError)
         return false;
     }
 
-    const uint64 HeaderBytes = Math::Min<uint64>(HeaderSize, Reader.GetSize());
-    uint8 Header[HeaderSize] = {};
+    const uint64 HeaderBytes = Math::Min<uint64>(HEADER_SIZE, Reader.GetSize());
+    uint8 Header[HEADER_SIZE] = {};
     if (!Reader.Read(0, Header, HeaderBytes))
     {
         OutError = FString::Printf(TEXT("'%s' can't be read"), *Filename);
@@ -61,15 +61,15 @@ bool FOgawaArchive::Open(const FString& Filename, FString& OutError)
 
     if (!IsOgawa(Header, HeaderBytes))
     {
-        OutError = HeaderBytes < HeaderSize ? FString(TEXT("it's too short for an Ogawa header")) : FString(TEXT("it isn't an Ogawa archive"));
+        OutError = HeaderBytes < HEADER_SIZE ? FString(TEXT("it's too short for an Ogawa header")) : FString(TEXT("it isn't an Ogawa archive"));
         return false;
     }
 
-    bFrozen = Header[5] == FrozenMark;
+    bFrozen = Header[5] == FROZEN_MARK;
     Version = static_cast<uint16>((Header[6] << 8) | Header[7]);
-    if (Version != OgawaVersion)
+    if (Version != OGAWA_VERSION)
     {
-        OutError = FString::Printf(TEXT("it's Ogawa version %u, where only version %u exists"), static_cast<uint32>(Version), static_cast<uint32>(OgawaVersion));
+        OutError = FString::Printf(TEXT("it's Ogawa version %u, where only version %u exists"), static_cast<uint32>(Version), static_cast<uint32>(OGAWA_VERSION));
         return false;
     }
 
@@ -77,7 +77,7 @@ bool FOgawaArchive::Open(const FString& Filename, FString& OutError)
     Memory::Memcpy(&RootOffset, Header + 8, sizeof(RootOffset));
     Root.Offset = RootOffset;
     Root.bData  = false;
-    if (RootOffset < HeaderSize || !IsInside(RootOffset, sizeof(uint64), Reader.GetSize()))
+    if (RootOffset < HEADER_SIZE || !IsInside(RootOffset, sizeof(uint64), Reader.GetSize()))
     {
         OutError = FString::Printf(TEXT("its root group lies at offset %llu, outside its %llu bytes"), RootOffset, Reader.GetSize());
         return false;
@@ -124,9 +124,9 @@ bool FOgawaArchive::ReadGroup(const FOgawaChild& Group, TArray<FOgawaChild>& Out
     for (uint64 Entry : Entries)
     {
         FOgawaChild& Child = OutChildren.Emplace();
-        Child.bData  = (Entry & DataFlag) != 0;
-        Child.Offset = Entry & ~DataFlag;
-        if (Child.Offset != 0 && (Child.Offset < HeaderSize || !IsInside(Child.Offset, sizeof(uint64), Reader.GetSize())))
+        Child.bData  = (Entry & DATA_FLAG) != 0;
+        Child.Offset = Entry & ~DATA_FLAG;
+        if (Child.Offset != 0 && (Child.Offset < HEADER_SIZE || !IsInside(Child.Offset, sizeof(uint64), Reader.GetSize())))
         {
             OutError = FString::Printf(TEXT("the group at offset %llu has a child at offset %llu, outside the archive's %llu bytes"), Group.Offset, Child.Offset, Reader.GetSize());
             return false;

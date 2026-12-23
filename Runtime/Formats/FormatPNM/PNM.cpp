@@ -10,8 +10,8 @@
 
 // After Netpbm's PBM, PGM, PPM and PAM specifications, and Paul Debevec's PFM
 
-static constexpr int64  MaxSide        = 1 << 20;
-static constexpr uint32 MaxSampleValue = 65535;
+static constexpr int64  MAX_SIDE         = 1 << 20;
+static constexpr uint32 MAX_SAMPLE_VALUE = 65535;
 
 static bool IsSpace(uint8 Byte)
 {
@@ -279,13 +279,13 @@ bool PNM::Read(const uint8* Data, uint64 Size, bool bDecode, FPNMImage& OutImage
         }
     }
 
-    if (Width < 1 || Height < 1 || Width > uint64(MaxSide) || Height > uint64(MaxSide))
+    if (Width < 1 || Height < 1 || Width > uint64(MAX_SIDE) || Height > uint64(MAX_SIDE))
     {
-        OutError = FString::Printf(TEXT("it's %llu x %llu, outside 1 to %lld"), Width, Height, MaxSide);
+        OutError = FString::Printf(TEXT("it's %llu x %llu, outside 1 to %lld"), Width, Height, MAX_SIDE);
         return false;
     }
 
-    if (OutImage.Kind != EPNMKind::FloatGrey && OutImage.Kind != EPNMKind::FloatColor && (MaxValue < 1 || MaxValue > MaxSampleValue))
+    if (OutImage.Kind != EPNMKind::FloatGrey && OutImage.Kind != EPNMKind::FloatColor && (MaxValue < 1 || MaxValue > MAX_SAMPLE_VALUE))
     {
         OutError = FString::Printf(TEXT("its largest value is %llu, outside 1 to 65535"), MaxValue);
         return false;

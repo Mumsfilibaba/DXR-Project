@@ -1126,7 +1126,7 @@ private:
 };
 
 // Groups in groups deeper than this are refused
-static constexpr int32 MaxGroupDepth = 128;
+static constexpr int32 MAX_GROUP_DEPTH = 128;
 
 // A recursive descent over SdfPathExpression's PEG grammar, its ordered choices and lookaheads kept: a lookahead runs with its actions off,
 // and a failure after a committing point, where the grammar says must, stops the parse with its message. Inside a lookahead what's looked for
@@ -1360,7 +1360,7 @@ private:
         }
 
         ++Position;
-        if (++GroupDepth > MaxGroupDepth)
+        if (++GroupDepth > MAX_GROUP_DEPTH)
         {
             return Fail(TEXT("groups nested too deep"));
         }
@@ -1948,7 +1948,7 @@ private:
         }
 
         ++Position;
-        if (++GroupDepth > MaxGroupDepth)
+        if (++GroupDepth > MAX_GROUP_DEPTH)
         {
             return Fail(TEXT("groups nested too deep"));
         }
@@ -2706,9 +2706,9 @@ static bool MatchGlob(const FString& Glob, const FString& Name)
     return GlobIndex == Glob.Length();
 }
 
-static constexpr uint8 MatchPrimOrProperty = 0;
-static constexpr uint8 MatchPrimOnly       = 1;
-static constexpr uint8 MatchPropertyOnly   = 2;
+static constexpr uint8 MATCH_PRIM_OR_PROPERTY = 0;
+static constexpr uint8 MATCH_PRIM_ONLY        = 1;
+static constexpr uint8 MATCH_PROPERTY_ONLY    = 2;
 
 FUSDPathExpressionEvaluator::FUSDPathExpressionEvaluator(const FUSDPathExpression& Expression, TFunctionRef<FUSDPredicateFunction(const FUSDPredicateCall&)> Bind)
 {
@@ -2823,7 +2823,7 @@ FUSDPathExpressionEvaluator::FUSDPathExpressionEvaluator(const FUSDPathExpressio
         }
 
         const bool bLastBare = !Pattern.Components.IsEmpty() && !Pattern.Components.Last().bGlob && Pattern.Components.Last().Text.IsEmpty();
-        Pattern.MatchType = Source.IsProperty() ? MatchPropertyOnly : Pattern.bStretchEnd || bLastBare ? MatchPrimOrProperty : MatchPrimOnly;
+        Pattern.MatchType = Source.IsProperty() ? MATCH_PROPERTY_ONLY : Pattern.bStretchEnd || bLastBare ? MATCH_PRIM_OR_PROPERTY : MATCH_PRIM_ONLY;
     });
 
     if (!bValid)
@@ -2931,7 +2931,7 @@ bool FUSDPathExpressionEvaluator::MatchPattern(FPattern& Pattern, const FString&
     }
 
     const bool bProperty = IsPropertyPath(Path);
-    if ((Pattern.MatchType == MatchPropertyOnly && !bProperty) || (Pattern.MatchType == MatchPrimOnly && bProperty))
+    if ((Pattern.MatchType == MATCH_PROPERTY_ONLY && !bProperty) || (Pattern.MatchType == MATCH_PRIM_ONLY && bProperty))
     {
         return false;
     }

@@ -12,40 +12,40 @@
 // crease decays, and how face-varying values split along seams under each linear interpolation option. Every level keeps the faces and
 // edges around each manifold vertex in order, each edge leaving the vertex in the face after it, which the face-varying rules rely on
 
-static constexpr float SharpnessSmooth   = 0.0f;
-static constexpr float SharpnessInfinite = 10.0f;
+static constexpr float SHARPNESS_SMOOTH   = 0.0f;
+static constexpr float SHARPNESS_INFINITE = 10.0f;
 
-static constexpr uint8 EdgeNonManifold = 1 << 0;
-static constexpr uint8 EdgeBoundary    = 1 << 1;
-static constexpr uint8 EdgeInfSharp    = 1 << 2;
-static constexpr uint8 EdgeSemiSharp   = 1 << 3;
+static constexpr uint8 EDGE_NON_MANIFOLD = 1 << 0;
+static constexpr uint8 EDGE_BOUNDARY     = 1 << 1;
+static constexpr uint8 EDGE_INF_SHARP    = 1 << 2;
+static constexpr uint8 EDGE_SEMI_SHARP   = 1 << 3;
 
-static constexpr uint8 VertexNonManifold    = 1 << 0;
-static constexpr uint8 VertexBoundary       = 1 << 1;
-static constexpr uint8 VertexInfSharp       = 1 << 2;
-static constexpr uint8 VertexSemiSharp      = 1 << 3;
-static constexpr uint8 VertexSemiSharpEdges = 1 << 4;
+static constexpr uint8 VERTEX_NON_MANIFOLD     = 1 << 0;
+static constexpr uint8 VERTEX_BOUNDARY         = 1 << 1;
+static constexpr uint8 VERTEX_INF_SHARP        = 1 << 2;
+static constexpr uint8 VERTEX_SEMI_SHARP       = 1 << 3;
+static constexpr uint8 VERTEX_SEMI_SHARP_EDGES = 1 << 4;
 
-static constexpr uint8 RuleSmooth = 1 << 0;
-static constexpr uint8 RuleDart   = 1 << 1;
-static constexpr uint8 RuleCrease = 1 << 2;
-static constexpr uint8 RuleCorner = 1 << 3;
+static constexpr uint8 RULE_SMOOTH = 1 << 0;
+static constexpr uint8 RULE_DART   = 1 << 1;
+static constexpr uint8 RULE_CREASE = 1 << 2;
+static constexpr uint8 RULE_CORNER = 1 << 3;
 
-static constexpr uint8 FaceVaryingEdgeMismatch = 1 << 0;
-static constexpr uint8 FaceVaryingEdgeLinear   = 1 << 1;
+static constexpr uint8 FACE_VARYING_EDGE_MISMATCH = 1 << 0;
+static constexpr uint8 FACE_VARYING_EDGE_LINEAR   = 1 << 1;
 
-static constexpr uint8 ValueMismatch  = 1 << 0;
-static constexpr uint8 ValueCrease    = 1 << 1;
-static constexpr uint8 ValueSemiSharp = 1 << 2;
-static constexpr uint8 ValueDepSharp  = 1 << 3;
+static constexpr uint8 VALUE_MISMATCH   = 1 << 0;
+static constexpr uint8 VALUE_CREASE     = 1 << 1;
+static constexpr uint8 VALUE_SEMI_SHARP = 1 << 2;
+static constexpr uint8 VALUE_DEP_SHARP  = 1 << 3;
 
-static constexpr float CatmullClarkSmoothTriangleWeight = 0.470f;
+static constexpr float CATMULL_CLARK_SMOOTH_TRIANGLE_WEIGHT = 0.470f;
 
 // What's counted around a vertex, an edge or a face is kept in 16 bits, as OpenSubdiv keeps it
-static constexpr int32 ValenceLimit = TNumericLimits<uint16>::Max();
+static constexpr int32 VALENCE_LIMIT = TNumericLimits<uint16>::Max();
 
 // The most vertices and face corners a level has between them, so that four floats for each are counted in 32 bits
-static constexpr int64 MaxLevelElements = TNumericLimits<int32>::Max() / 4;
+static constexpr int64 MAX_LEVEL_ELEMENTS = TNumericLimits<int32>::Max() / 4;
 
 struct FSubdivisionFaceVarying
 {
@@ -132,47 +132,47 @@ struct FSubdivisionValueSpan
 
 static bool IsSmooth(float Sharpness)
 {
-    return Sharpness <= SharpnessSmooth;
+    return Sharpness <= SHARPNESS_SMOOTH;
 }
 
 static bool IsSharp(float Sharpness)
 {
-    return Sharpness > SharpnessSmooth;
+    return Sharpness > SHARPNESS_SMOOTH;
 }
 
 static bool IsInfinite(float Sharpness)
 {
-    return Sharpness >= SharpnessInfinite;
+    return Sharpness >= SHARPNESS_INFINITE;
 }
 
 static bool IsSemiSharp(float Sharpness)
 {
-    return Sharpness > SharpnessSmooth && Sharpness < SharpnessInfinite;
+    return Sharpness > SHARPNESS_SMOOTH && Sharpness < SHARPNESS_INFINITE;
 }
 
 static float DecrementSharpness(float Sharpness)
 {
     if (IsSmooth(Sharpness))
     {
-        return SharpnessSmooth;
+        return SHARPNESS_SMOOTH;
     }
 
     if (IsInfinite(Sharpness))
     {
-        return SharpnessInfinite;
+        return SHARPNESS_INFINITE;
     }
 
-    return Sharpness > 1.0f ? Sharpness - 1.0f : SharpnessSmooth;
+    return Sharpness > 1.0f ? Sharpness - 1.0f : SHARPNESS_SMOOTH;
 }
 
 static uint8 GetVertexRule(float VertexSharpness, int32 SharpEdgeCount)
 {
     if (IsSharp(VertexSharpness))
     {
-        return RuleCorner;
+        return RULE_CORNER;
     }
 
-    return SharpEdgeCount > 2 ? RuleCorner : static_cast<uint8>(1 << SharpEdgeCount);
+    return SharpEdgeCount > 2 ? RULE_CORNER : static_cast<uint8>(1 << SharpEdgeCount);
 }
 
 static void AverageSemiSharpness(int32 Count, const float* Sharpnesses, float& OutSum, int32& OutCount)
@@ -199,12 +199,12 @@ static float SubdivideEdgeSharpnessAtVertex(ESubdivisionCreaseMethod Method, flo
 
     if (IsSmooth(EdgeSharpness))
     {
-        return SharpnessSmooth;
+        return SHARPNESS_SMOOTH;
     }
 
     if (IsInfinite(EdgeSharpness))
     {
-        return SharpnessInfinite;
+        return SHARPNESS_INFINITE;
     }
 
     float Sum        = 0.0f;
@@ -217,7 +217,7 @@ static float SubdivideEdgeSharpnessAtVertex(ESubdivisionCreaseMethod Method, flo
     }
 
     EdgeSharpness -= 1.0f;
-    return IsSharp(EdgeSharpness) ? EdgeSharpness : SharpnessSmooth;
+    return IsSharp(EdgeSharpness) ? EdgeSharpness : SHARPNESS_SMOOTH;
 }
 
 static void SubdivideEdgeSharpnessesAroundVertex(ESubdivisionCreaseMethod Method, int32 Count, const float* Parent, float* OutChild)
@@ -244,11 +244,11 @@ static void SubdivideEdgeSharpnessesAroundVertex(ESubdivisionCreaseMethod Method
         }
         else if (IsSmooth(Sharpness))
         {
-            OutChild[Index] = SharpnessSmooth;
+            OutChild[Index] = SHARPNESS_SMOOTH;
         }
         else if (IsInfinite(Sharpness))
         {
-            OutChild[Index] = SharpnessInfinite;
+            OutChild[Index] = SHARPNESS_INFINITE;
         }
         else if (SharpCount == 1)
         {
@@ -258,7 +258,7 @@ static void SubdivideEdgeSharpnessesAroundVertex(ESubdivisionCreaseMethod Method
         {
             const float OtherAverage = (Sum - Sharpness) / static_cast<float>(SharpCount - 1);
             const float Child        = ((0.75f * Sharpness) + (0.25f * OtherAverage)) - 1.0f;
-            OutChild[Index] = IsSmooth(Child) ? SharpnessSmooth : Child;
+            OutChild[Index] = IsSmooth(Child) ? SHARPNESS_SMOOTH : Child;
         }
     }
 }
@@ -377,8 +377,8 @@ static void AssignSmoothEdgeMask(const FSubdivisionOptions& Options, const FSubd
         return;
     }
 
-    const float Face0Weight = bFace0Triangle ? CatmullClarkSmoothTriangleWeight : 0.25f;
-    const float Face1Weight = bFace1Triangle ? CatmullClarkSmoothTriangleWeight : 0.25f;
+    const float Face0Weight = bFace0Triangle ? CATMULL_CLARK_SMOOTH_TRIANGLE_WEIGHT : 0.25f;
+    const float Face1Weight = bFace1Triangle ? CATMULL_CLARK_SMOOTH_TRIANGLE_WEIGHT : 0.25f;
     const float FaceWeight  = 0.5f * (Face0Weight + Face1Weight);
     const float VertexWeight = 0.5f * (1.0f - 2.0f * FaceWeight);
     Mask.VertexWeights[0] = VertexWeight;
@@ -403,7 +403,7 @@ static void ComputeEdgeMask(const FSubdivisionOptions& Options, const FSubdivisi
         return;
     }
 
-    if (ChildRule == RuleCrease)
+    if (ChildRule == RULE_CREASE)
     {
         AssignCreaseEdgeMask(Mask);
         return;
@@ -498,11 +498,11 @@ static void AssignCornerVertexMask(FSubdivisionMask& Mask)
 
 static void AssignVertexMaskForRule(const FSubdivisionOptions& Options, uint8 Rule, int32 NumFaces, const float* EdgeSharpness, int32 NumEdges, FSubdivisionMask& Mask)
 {
-    if (Rule == RuleSmooth || Rule == RuleDart)
+    if (Rule == RULE_SMOOTH || Rule == RULE_DART)
     {
         AssignSmoothVertexMask(Options, NumFaces, Mask);
     }
-    else if (Rule == RuleCrease)
+    else if (Rule == RULE_CREASE)
     {
         AssignCreaseVertexMask(EdgeSharpness, NumEdges, Mask);
     }
@@ -551,7 +551,7 @@ static void ComputeVertexMask(const FSubdivisionOptions& Options, const FSubdivi
     const uint8 ParentRule = Parent.VertexRules[Vertex];
     const uint8 ChildRule  = Child.VertexRules[Vertex];
     const int32 NumFaces   = GetNumVertexFaces(Parent, Vertex);
-    if (ParentRule == RuleSmooth || ParentRule == RuleDart)
+    if (ParentRule == RULE_SMOOTH || ParentRule == RULE_DART)
     {
         AssignSmoothVertexMask(Options, NumFaces, Mask);
         return;
@@ -723,7 +723,7 @@ static bool IsNonManifoldCrease(const FSubdivisionLevel& Level, int32 Vertex)
     for (int32 Slot = Level.VertexEdgeOffsets[Vertex]; Slot < Level.VertexEdgeOffsets[Vertex + 1]; ++Slot)
     {
         const int32 Edge = Level.VertexEdges[Slot];
-        if (Level.EdgeFlags[Edge] & EdgeNonManifold)
+        if (Level.EdgeFlags[Edge] & EDGE_NON_MANIFOLD)
         {
             if (NonManifoldEdges[1] >= 0)
             {
@@ -964,15 +964,15 @@ static void BuildBaseTopology(const FSubdivisionCage& Cage, FSubdivisionLevel& L
     }
 
     Level.EdgeFlags.Reset(Level.NumEdges, 0);
-    Level.EdgeSharpness.Reset(Level.NumEdges, SharpnessSmooth);
+    Level.EdgeSharpness.Reset(Level.NumEdges, SHARPNESS_SMOOTH);
     Level.VertexFlags.Reset(Level.NumVertices, 0);
-    Level.VertexRules.Reset(Level.NumVertices, RuleSmooth);
-    Level.VertexSharpness.Reset(Level.NumVertices, SharpnessSmooth);
+    Level.VertexRules.Reset(Level.NumVertices, RULE_SMOOTH);
+    Level.VertexSharpness.Reset(Level.NumVertices, SHARPNESS_SMOOTH);
     for (int32 Edge : NonManifoldEdges)
     {
-        Level.EdgeFlags[Edge] |= EdgeNonManifold;
-        Level.VertexFlags[Level.EdgeVertices[Edge * 2]]     |= VertexNonManifold;
-        Level.VertexFlags[Level.EdgeVertices[Edge * 2 + 1]] |= VertexNonManifold;
+        Level.EdgeFlags[Edge] |= EDGE_NON_MANIFOLD;
+        Level.VertexFlags[Level.EdgeVertices[Edge * 2]]     |= VERTEX_NON_MANIFOLD;
+        Level.VertexFlags[Level.EdgeVertices[Edge * 2 + 1]] |= VERTEX_NON_MANIFOLD;
     }
 
     // Edge faces are needed in place to order the vertices, so their local indices come after
@@ -980,9 +980,9 @@ static void BuildBaseTopology(const FSubdivisionCage& Cage, FSubdivisionLevel& L
     TArray<int32> OrderedEdges;
     for (int32 Vertex = 0; Vertex < Level.NumVertices; ++Vertex)
     {
-        if (!(Level.VertexFlags[Vertex] & VertexNonManifold) && !OrderVertexFacesAndEdges(Level, Vertex, OrderedFaces, OrderedEdges))
+        if (!(Level.VertexFlags[Vertex] & VERTEX_NON_MANIFOLD) && !OrderVertexFacesAndEdges(Level, Vertex, OrderedFaces, OrderedEdges))
         {
-            Level.VertexFlags[Vertex] |= VertexNonManifold;
+            Level.VertexFlags[Vertex] |= VERTEX_NON_MANIFOLD;
         }
     }
 
@@ -998,7 +998,7 @@ static void TagBaseLevel(const FSubdivisionOptions& Options, FSubdivisionLevel& 
     {
         for (int32 Vertex = 0; Vertex < Level.NumVertices; ++Vertex)
         {
-            if (GetNumVertexEdges(Level, Vertex) == GetNumVertexFaces(Level, Vertex) && !(Level.VertexFlags[Vertex] & VertexNonManifold))
+            if (GetNumVertexEdges(Level, Vertex) == GetNumVertexFaces(Level, Vertex) && !(Level.VertexFlags[Vertex] & VERTEX_NON_MANIFOLD))
             {
                 continue;
             }
@@ -1022,16 +1022,16 @@ static void TagBaseLevel(const FSubdivisionOptions& Options, FSubdivisionLevel& 
         uint8& Flags = Level.EdgeFlags[Edge];
         if (GetNumEdgeFaces(Level, Edge) < 2)
         {
-            Flags |= EdgeBoundary;
+            Flags |= EDGE_BOUNDARY;
         }
 
-        if (Flags & (EdgeBoundary | EdgeNonManifold))
+        if (Flags & (EDGE_BOUNDARY | EDGE_NON_MANIFOLD))
         {
-            Level.EdgeSharpness[Edge] = SharpnessInfinite;
+            Level.EdgeSharpness[Edge] = SHARPNESS_INFINITE;
         }
 
         const float Sharpness = Level.EdgeSharpness[Edge];
-        Flags = static_cast<uint8>((Flags & ~(EdgeInfSharp | EdgeSemiSharp)) | (IsInfinite(Sharpness) ? EdgeInfSharp : 0) | (IsSharp(Sharpness) && !IsInfinite(Sharpness) ? EdgeSemiSharp : 0));
+        Flags = static_cast<uint8>((Flags & ~(EDGE_INF_SHARP | EDGE_SEMI_SHARP)) | (IsInfinite(Sharpness) ? EDGE_INF_SHARP : 0) | (IsSharp(Sharpness) && !IsInfinite(Sharpness) ? EDGE_SEMI_SHARP : 0));
     }
 
     for (int32 Vertex = 0; Vertex < Level.NumVertices; ++Vertex)
@@ -1043,10 +1043,10 @@ static void TagBaseLevel(const FSubdivisionOptions& Options, FSubdivisionLevel& 
         for (int32 Slot = Level.VertexEdgeOffsets[Vertex]; Slot < Level.VertexEdgeOffsets[Vertex + 1]; ++Slot)
         {
             const uint8 EdgeFlags = Level.EdgeFlags[Level.VertexEdges[Slot]];
-            BoundaryEdgeCount    += (EdgeFlags & EdgeBoundary) ? 1 : 0;
-            InfSharpEdgeCount    += (EdgeFlags & EdgeInfSharp) ? 1 : 0;
-            SemiSharpEdgeCount   += (EdgeFlags & EdgeSemiSharp) ? 1 : 0;
-            NonManifoldEdgeCount += (EdgeFlags & EdgeNonManifold) ? 1 : 0;
+            BoundaryEdgeCount    += (EdgeFlags & EDGE_BOUNDARY) ? 1 : 0;
+            InfSharpEdgeCount    += (EdgeFlags & EDGE_INF_SHARP) ? 1 : 0;
+            SemiSharpEdgeCount   += (EdgeFlags & EDGE_SEMI_SHARP) ? 1 : 0;
+            NonManifoldEdgeCount += (EdgeFlags & EDGE_NON_MANIFOLD) ? 1 : 0;
         }
 
         const int32 NumFaces = GetNumVertexFaces(Level, Vertex);
@@ -1055,22 +1055,22 @@ static void TagBaseLevel(const FSubdivisionOptions& Options, FSubdivisionLevel& 
         uint8&      Flags     = Level.VertexFlags[Vertex];
         if (NumFaces == 1 && NumEdges == 2 && Options.Boundary == ESubdivisionBoundary::EdgeAndCorner)
         {
-            Sharpness = SharpnessInfinite;
+            Sharpness = SHARPNESS_INFINITE;
         }
-        else if ((Flags & VertexNonManifold) && !IsInfinite(Sharpness))
+        else if ((Flags & VERTEX_NON_MANIFOLD) && !IsInfinite(Sharpness))
         {
             const bool bCrease = NonManifoldEdgeCount == 2 && BoundaryEdgeCount == 0 && NumFaces > NumEdges && IsNonManifoldCrease(Level, Vertex);
             if (!bCrease)
             {
-                Sharpness = SharpnessInfinite;
+                Sharpness = SHARPNESS_INFINITE;
             }
         }
 
-        Flags = static_cast<uint8>(Flags & VertexNonManifold);
-        Flags |= IsInfinite(Sharpness) ? VertexInfSharp : 0;
-        Flags |= IsSemiSharp(Sharpness) ? VertexSemiSharp : 0;
-        Flags |= SemiSharpEdgeCount > 0 ? VertexSemiSharpEdges : 0;
-        Flags |= BoundaryEdgeCount > 0 ? VertexBoundary : 0;
+        Flags = static_cast<uint8>(Flags & VERTEX_NON_MANIFOLD);
+        Flags |= IsInfinite(Sharpness) ? VERTEX_INF_SHARP : 0;
+        Flags |= IsSemiSharp(Sharpness) ? VERTEX_SEMI_SHARP : 0;
+        Flags |= SemiSharpEdgeCount > 0 ? VERTEX_SEMI_SHARP_EDGES : 0;
+        Flags |= BoundaryEdgeCount > 0 ? VERTEX_BOUNDARY : 0;
         Level.VertexRules[Vertex] = GetVertexRule(Sharpness, InfSharpEdgeCount + SemiSharpEdgeCount);
     }
 }
@@ -1080,7 +1080,7 @@ static bool CanSubdivide(const FSubdivisionLevel& Parent, bool bQuads, FString& 
 {
     if (!FSubdivisionRefiner::FitsNextLevel(Parent.NumVertices, Parent.NumEdges, Parent.NumFaces, Parent.FaceVertices.Size(), bQuads))
     {
-        OutError = FString::Printf(TEXT("The level after one of %d faces has more vertices and face corners than the %lld a level holds"), Parent.NumFaces, MaxLevelElements);
+        OutError = FString::Printf(TEXT("The level after one of %d faces has more vertices and face corners than the %lld a level holds"), Parent.NumFaces, MAX_LEVEL_ELEMENTS);
         return false;
     }
 
@@ -1088,9 +1088,9 @@ static bool CanSubdivide(const FSubdivisionLevel& Parent, bool bQuads, FString& 
     for (int32 Edge = 0; Edge < Parent.NumEdges; ++Edge)
     {
         const int32 NumFaces = GetNumEdgeFaces(Parent, Edge);
-        if (NumFaces > ValenceLimit / (bQuads ? 2 : 3))
+        if (NumFaces > VALENCE_LIMIT / (bQuads ? 2 : 3))
         {
-            OutError = FString::Printf(TEXT("An edge has %d faces along it, more than the %d the vertex splitting it can have"), NumFaces, ValenceLimit / (bQuads ? 2 : 3));
+            OutError = FString::Printf(TEXT("An edge has %d faces along it, more than the %d the vertex splitting it can have"), NumFaces, VALENCE_LIMIT / (bQuads ? 2 : 3));
             return false;
         }
     }
@@ -1431,7 +1431,7 @@ static void SubdivideTopology(const FSubdivisionLevel& Parent, bool bQuads, FSub
 static void SubdivideSharpness(const FSubdivisionOptions& Options, const FSubdivisionLevel& Parent, FSubdivisionLevel& Child)
 {
     Child.EdgeFlags.Reset(Child.NumEdges, 0);
-    Child.EdgeSharpness.Reset(Child.NumEdges, SharpnessSmooth);
+    Child.EdgeSharpness.Reset(Child.NumEdges, SHARPNESS_SMOOTH);
     TArray<float> Sharpnesses;
     Sharpnesses.Resize(Math::Max(Parent.MaxValence, 1));
     for (int32 Edge = 0; Edge < Parent.NumEdges; ++Edge)
@@ -1441,11 +1441,11 @@ static void SubdivideSharpness(const FSubdivisionOptions& Options, const FSubdiv
             const int32 ChildEdge = Child.FirstEdgeFromEdges + Edge * 2 + End;
             uint8& Flags = Child.EdgeFlags[ChildEdge];
             Flags = Parent.EdgeFlags[Edge];
-            if (Flags & EdgeInfSharp)
+            if (Flags & EDGE_INF_SHARP)
             {
-                Child.EdgeSharpness[ChildEdge] = SharpnessInfinite;
+                Child.EdgeSharpness[ChildEdge] = SHARPNESS_INFINITE;
             }
-            else if (Flags & EdgeSemiSharp)
+            else if (Flags & EDGE_SEMI_SHARP)
             {
                 const int32 Vertex   = Parent.EdgeVertices[Edge * 2 + End];
                 const int32 NumEdges = GetNumVertexEdges(Parent, Vertex);
@@ -1458,30 +1458,30 @@ static void SubdivideSharpness(const FSubdivisionOptions& Options, const FSubdiv
                 Child.EdgeSharpness[ChildEdge] = Sharpness;
                 if (!IsSharp(Sharpness))
                 {
-                    Flags &= ~EdgeSemiSharp;
+                    Flags &= ~EDGE_SEMI_SHARP;
                 }
             }
         }
     }
 
     Child.VertexFlags.Reset(Child.NumVertices, 0);
-    Child.VertexRules.Reset(Child.NumVertices, RuleSmooth);
-    Child.VertexSharpness.Reset(Child.NumVertices, SharpnessSmooth);
+    Child.VertexRules.Reset(Child.NumVertices, RULE_SMOOTH);
+    Child.VertexSharpness.Reset(Child.NumVertices, SHARPNESS_SMOOTH);
     for (int32 Vertex = 0; Vertex < Parent.NumVertices; ++Vertex)
     {
         uint8& Flags = Child.VertexFlags[Vertex];
         Flags = Parent.VertexFlags[Vertex];
         Child.VertexRules[Vertex] = Parent.VertexRules[Vertex];
-        if (Flags & VertexInfSharp)
+        if (Flags & VERTEX_INF_SHARP)
         {
-            Child.VertexSharpness[Vertex] = SharpnessInfinite;
+            Child.VertexSharpness[Vertex] = SHARPNESS_INFINITE;
         }
-        else if (Flags & VertexSemiSharp)
+        else if (Flags & VERTEX_SEMI_SHARP)
         {
             Child.VertexSharpness[Vertex] = DecrementSharpness(Parent.VertexSharpness[Vertex]);
             if (!IsSharp(Child.VertexSharpness[Vertex]))
             {
-                Flags &= ~VertexSemiSharp;
+                Flags &= ~VERTEX_SEMI_SHARP;
             }
         }
     }
@@ -1491,16 +1491,16 @@ static void SubdivideSharpness(const FSubdivisionOptions& Options, const FSubdiv
         const int32 Vertex     = Child.FirstVertexFromEdges + Edge;
         const uint8 EdgeFlags  = Parent.EdgeFlags[Edge];
         uint8       Flags      = 0;
-        Flags |= (EdgeFlags & EdgeNonManifold) ? VertexNonManifold : 0;
-        Flags |= (EdgeFlags & EdgeBoundary) ? VertexBoundary : 0;
-        Flags |= (EdgeFlags & EdgeSemiSharp) ? VertexSemiSharpEdges : 0;
+        Flags |= (EdgeFlags & EDGE_NON_MANIFOLD) ? VERTEX_NON_MANIFOLD : 0;
+        Flags |= (EdgeFlags & EDGE_BOUNDARY) ? VERTEX_BOUNDARY : 0;
+        Flags |= (EdgeFlags & EDGE_SEMI_SHARP) ? VERTEX_SEMI_SHARP_EDGES : 0;
         Child.VertexFlags[Vertex] = Flags;
-        Child.VertexRules[Vertex] = (EdgeFlags & (EdgeSemiSharp | EdgeInfSharp)) ? RuleCrease : RuleSmooth;
-        if (Flags & VertexSemiSharpEdges)
+        Child.VertexRules[Vertex] = (EdgeFlags & (EDGE_SEMI_SHARP | EDGE_INF_SHARP)) ? RULE_CREASE : RULE_SMOOTH;
+        if (Flags & VERTEX_SEMI_SHARP_EDGES)
         {
-            const int32 SharpEdgeCount = ((Child.EdgeFlags[Child.FirstEdgeFromEdges + Edge * 2] & EdgeSemiSharp) ? 1 : 0) + ((Child.EdgeFlags[Child.FirstEdgeFromEdges + Edge * 2 + 1] & EdgeSemiSharp) ? 1 : 0);
-            Child.VertexFlags[Vertex] = static_cast<uint8>(SharpEdgeCount > 0 ? Flags : Flags & ~VertexSemiSharpEdges);
-            Child.VertexRules[Vertex] = GetVertexRule(SharpnessSmooth, SharpEdgeCount);
+            const int32 SharpEdgeCount = ((Child.EdgeFlags[Child.FirstEdgeFromEdges + Edge * 2] & EDGE_SEMI_SHARP) ? 1 : 0) + ((Child.EdgeFlags[Child.FirstEdgeFromEdges + Edge * 2 + 1] & EDGE_SEMI_SHARP) ? 1 : 0);
+            Child.VertexFlags[Vertex] = static_cast<uint8>(SharpEdgeCount > 0 ? Flags : Flags & ~VERTEX_SEMI_SHARP_EDGES);
+            Child.VertexRules[Vertex] = GetVertexRule(SHARPNESS_SMOOTH, SharpEdgeCount);
         }
     }
 
@@ -1508,8 +1508,8 @@ static void SubdivideSharpness(const FSubdivisionOptions& Options, const FSubdiv
     {
         const uint8 ParentFlags = Parent.VertexFlags[Vertex];
         uint8&      Flags       = Child.VertexFlags[Vertex];
-        const bool  bDecayed    = (ParentFlags & VertexSemiSharp) && !(Flags & VertexSemiSharp);
-        if (!(ParentFlags & VertexSemiSharpEdges) && !bDecayed)
+        const bool  bDecayed    = (ParentFlags & VERTEX_SEMI_SHARP) && !(Flags & VERTEX_SEMI_SHARP);
+        if (!(ParentFlags & VERTEX_SEMI_SHARP_EDGES) && !bDecayed)
         {
             continue;
         }
@@ -1519,14 +1519,14 @@ static void SubdivideSharpness(const FSubdivisionOptions& Options, const FSubdiv
         for (int32 Slot = Child.VertexEdgeOffsets[Vertex]; Slot < Child.VertexEdgeOffsets[Vertex + 1]; ++Slot)
         {
             const uint8 EdgeFlags = Child.EdgeFlags[Child.VertexEdges[Slot]];
-            InfSharpEdgeCount  += (EdgeFlags & EdgeInfSharp) ? 1 : 0;
-            SemiSharpEdgeCount += (EdgeFlags & EdgeSemiSharp) ? 1 : 0;
+            InfSharpEdgeCount  += (EdgeFlags & EDGE_INF_SHARP) ? 1 : 0;
+            SemiSharpEdgeCount += (EdgeFlags & EDGE_SEMI_SHARP) ? 1 : 0;
         }
 
-        Flags = static_cast<uint8>(SemiSharpEdgeCount > 0 ? Flags | VertexSemiSharpEdges : Flags & ~VertexSemiSharpEdges);
-        if (!(Flags & (VertexSemiSharp | VertexInfSharp)))
+        Flags = static_cast<uint8>(SemiSharpEdgeCount > 0 ? Flags | VERTEX_SEMI_SHARP_EDGES : Flags & ~VERTEX_SEMI_SHARP_EDGES);
+        if (!(Flags & (VERTEX_SEMI_SHARP | VERTEX_INF_SHARP)))
         {
-            Child.VertexRules[Vertex] = GetVertexRule(SharpnessSmooth, InfSharpEdgeCount + SemiSharpEdgeCount);
+            Child.VertexRules[Vertex] = GetVertexRule(SHARPNESS_SMOOTH, InfSharpEdgeCount + SemiSharpEdgeCount);
         }
     }
 }
@@ -1542,21 +1542,21 @@ static void GatherValueSpans(const FSubdivisionLevel& Level, const FSubdivisionF
     const int32   NumValues  = Channel.SiblingCounts[Vertex];
     const auto CountEdge = [&](FSubdivisionValueSpan& Span, int32 Edge)
     {
-        if (Channel.EdgeFlags[Edge] & FaceVaryingEdgeMismatch)
+        if (Channel.EdgeFlags[Edge] & FACE_VARYING_EDGE_MISMATCH)
         {
             ++Span.DisctsEdgeCount;
         }
-        else if (Level.EdgeFlags[Edge] & EdgeInfSharp)
+        else if (Level.EdgeFlags[Edge] & EDGE_INF_SHARP)
         {
             ++Span.InfSharpEdgeCount;
         }
-        else if (Level.EdgeFlags[Edge] & EdgeSemiSharp)
+        else if (Level.EdgeFlags[Edge] & EDGE_SEMI_SHARP)
         {
             ++Span.SemiSharpEdgeCount;
         }
     };
 
-    if (Level.VertexFlags[Vertex] & VertexNonManifold)
+    if (Level.VertexFlags[Vertex] & VERTEX_NON_MANIFOLD)
     {
         for (int32 Index = 0; Index < NumValues; ++Index)
         {
@@ -1570,7 +1570,7 @@ static void GatherValueSpans(const FSubdivisionLevel& Level, const FSubdivisionF
         Spans[0].Start = 0;
         for (int32 Index = 0; Index < NumEdges; ++Index)
         {
-            if (Channel.EdgeFlags[Edges[Index]] & FaceVaryingEdgeMismatch)
+            if (Channel.EdgeFlags[Edges[Index]] & FACE_VARYING_EDGE_MISMATCH)
             {
                 if (Spans[0].Size > 0)
                 {
@@ -1581,11 +1581,11 @@ static void GatherValueSpans(const FSubdivisionLevel& Level, const FSubdivisionF
                 Spans[0].Size  = static_cast<uint16>(NumFaces);
                 Spans[0].Start = static_cast<uint16>(Index);
             }
-            else if (Level.EdgeFlags[Edges[Index]] & EdgeInfSharp)
+            else if (Level.EdgeFlags[Edges[Index]] & EDGE_INF_SHARP)
             {
                 ++Spans[0].InfSharpEdgeCount;
             }
-            else if (Level.EdgeFlags[Edges[Index]] & EdgeSemiSharp)
+            else if (Level.EdgeFlags[Edges[Index]] & EDGE_SEMI_SHARP)
             {
                 ++Spans[0].SemiSharpEdgeCount;
             }
@@ -1665,13 +1665,13 @@ static void CompleteFaceVarying(const FSubdivisionOptions& Options, const FSubdi
             FaceValues[Index] = Channel.FaceValues[Level.FaceOffsets[Level.VertexFaces[FaceSlot + Index]] + Level.VertexFaceLocals[FaceSlot + Index]];
         }
 
-        const bool bManifold = !(Level.VertexFlags[Vertex] & VertexNonManifold);
-        const bool bBoundary = (Level.VertexFlags[Vertex] & VertexBoundary) != 0;
+        const bool bManifold = !(Level.VertexFlags[Vertex] & VERTEX_NON_MANIFOLD);
+        const bool bBoundary = (Level.VertexFlags[Vertex] & VERTEX_BOUNDARY) != 0;
         const auto MarkEdge = [&](int32 Edge)
         {
             Mismatched[Level.EdgeVertices[Edge * 2]]     = 1;
             Mismatched[Level.EdgeVertices[Edge * 2 + 1]] = 1;
-            Channel.EdgeFlags[Edge] = static_cast<uint8>(FaceVaryingEdgeMismatch | (Channel.bLinearBoundaries ? FaceVaryingEdgeLinear : 0));
+            Channel.EdgeFlags[Edge] = static_cast<uint8>(FACE_VARYING_EDGE_MISMATCH | (Channel.bLinearBoundaries ? FACE_VARYING_EDGE_LINEAR : 0));
         };
 
         if (bManifold)
@@ -1736,16 +1736,16 @@ static void CompleteFaceVarying(const FSubdivisionOptions& Options, const FSubdi
                 Mismatched[Vertex] = 1;
                 if (bManifold)
                 {
-                    Channel.EdgeFlags[Edges[0]] |= FaceVaryingEdgeLinear;
-                    Channel.EdgeFlags[Edges[GetNumVertexEdges(Level, Vertex) - 1]] |= FaceVaryingEdgeLinear;
+                    Channel.EdgeFlags[Edges[0]] |= FACE_VARYING_EDGE_LINEAR;
+                    Channel.EdgeFlags[Edges[GetNumVertexEdges(Level, Vertex) - 1]] |= FACE_VARYING_EDGE_LINEAR;
                 }
                 else
                 {
                     for (int32 Slot = Level.VertexEdgeOffsets[Vertex]; Slot < Level.VertexEdgeOffsets[Vertex + 1]; ++Slot)
                     {
-                        if (Level.EdgeFlags[Level.VertexEdges[Slot]] & EdgeBoundary)
+                        if (Level.EdgeFlags[Level.VertexEdges[Slot]] & EDGE_BOUNDARY)
                         {
-                            Channel.EdgeFlags[Level.VertexEdges[Slot]] |= FaceVaryingEdgeLinear;
+                            Channel.EdgeFlags[Level.VertexEdges[Slot]] |= FACE_VARYING_EDGE_LINEAR;
                         }
                     }
                 }
@@ -1833,7 +1833,7 @@ static void CompleteFaceVarying(const FSubdivisionOptions& Options, const FSubdi
         }
 
         const uint8 VertexFlags = Level.VertexFlags[Vertex];
-        bool bAllCornersSharp = Channel.bLinearBoundaries || (VertexFlags & (VertexInfSharp | VertexNonManifold)) || (Channel.bDependentSharpness && NumValues > 2) || (bSharpenDarts && NumValues == 1 && !(VertexFlags & VertexBoundary));
+        bool bAllCornersSharp = Channel.bLinearBoundaries || (VertexFlags & (VERTEX_INF_SHARP | VERTEX_NON_MANIFOLD)) || (Channel.bDependentSharpness && NumValues > 2) || (bSharpenDarts && NumValues == 1 && !(VertexFlags & VERTEX_BOUNDARY));
 
         Spans.Reset(NumValues, FSubdivisionValueSpan());
         GatherValueSpans(Level, Channel, Vertex, Spans.Data());
@@ -1853,7 +1853,7 @@ static void CompleteFaceVarying(const FSubdivisionOptions& Options, const FSubdi
         for (int32 Index = 0; Index < NumValues; ++Index)
         {
             uint8& Flags = Channel.ValueFlags[Offset + Index];
-            Flags = ValueMismatch;
+            Flags = VALUE_MISMATCH;
             const FSubdivisionValueSpan& Span = Spans[Index];
             if (Span.DisctsEdgeCount)
             {
@@ -1866,17 +1866,17 @@ static void CompleteFaceVarying(const FSubdivisionOptions& Options, const FSubdi
                 continue;
             }
 
-            if (Span.SemiSharpEdgeCount || (VertexFlags & VertexSemiSharp))
+            if (Span.SemiSharpEdgeCount || (VertexFlags & VERTEX_SEMI_SHARP))
             {
-                Flags |= ValueSemiSharp;
+                Flags |= VALUE_SEMI_SHARP;
             }
             else if (bDependentValuesToSharpen)
             {
-                Flags |= ValueSemiSharp | ValueDepSharp;
+                Flags |= VALUE_SEMI_SHARP | VALUE_DEP_SHARP;
             }
             else
             {
-                Flags |= ValueCrease;
+                Flags |= VALUE_CREASE;
             }
 
             if (!Channel.bLinearBoundaries)
@@ -1890,12 +1890,12 @@ static void CompleteFaceVarying(const FSubdivisionOptions& Options, const FSubdi
 
 static bool IsValueMismatched(const FSubdivisionFaceVarying& Channel, int32 Vertex)
 {
-    return (Channel.ValueFlags[Channel.SiblingOffsets[Vertex]] & ValueMismatch) != 0;
+    return (Channel.ValueFlags[Channel.SiblingOffsets[Vertex]] & VALUE_MISMATCH) != 0;
 }
 
 static bool IsValueInfSharp(uint8 Flags)
 {
-    return !(Flags & (ValueSemiSharp | ValueCrease));
+    return !(Flags & (VALUE_SEMI_SHARP | VALUE_CREASE));
 }
 
 // The next level's face-varying topology: a new vertex inside a face has one value, one on a seam a value for each face along it, and one
@@ -1941,7 +1941,7 @@ static void SubdivideFaceVarying(const FSubdivisionOptions& Options, const FSubd
         const int32 Vertex   = Child.FirstVertexFromEdges + Edge;
         const int32 NumFaces = GetNumEdgeFaces(Parent, Edge);
         Channel.SiblingOffsets[Vertex] = NumValues;
-        if (!(ParentChannel.EdgeFlags[Edge] & FaceVaryingEdgeMismatch) || NumFaces == 1)
+        if (!(ParentChannel.EdgeFlags[Edge] & FACE_VARYING_EDGE_MISMATCH) || NumFaces == 1)
         {
             ++NumValues;
             continue;
@@ -1987,13 +1987,13 @@ static void SubdivideFaceVarying(const FSubdivisionOptions& Options, const FSubd
     Channel.ValueFlags.Reset(NumValues, 0);
     Channel.CreaseStarts.Reset(NumValues, 0);
     Channel.CreaseEnds.Reset(NumValues, 0);
-    const uint8 SplitEdgeFlags = static_cast<uint8>(ValueMismatch | (ParentChannel.bLinearBoundaries ? 0 : ValueCrease));
+    const uint8 SplitEdgeFlags = static_cast<uint8>(VALUE_MISMATCH | (ParentChannel.bLinearBoundaries ? 0 : VALUE_CREASE));
     const int32 FacesPerEdge   = bQuads ? 2 : 3;
     for (int32 Edge = 0; Edge < Parent.NumEdges; ++Edge)
     {
         const int32 Vertex = Child.FirstVertexFromEdges + Edge;
         const int32 Offset = Channel.SiblingOffsets[Vertex];
-        if (!(ParentChannel.EdgeFlags[Edge] & (FaceVaryingEdgeMismatch | FaceVaryingEdgeLinear)))
+        if (!(ParentChannel.EdgeFlags[Edge] & (FACE_VARYING_EDGE_MISMATCH | FACE_VARYING_EDGE_LINEAR)))
         {
             continue;
         }
@@ -2016,7 +2016,7 @@ static void SubdivideFaceVarying(const FSubdivisionOptions& Options, const FSubd
         for (int32 Index = 0; Index < Channel.SiblingCounts[Vertex]; ++Index)
         {
             Channel.ValueFlags[Offset + Index] = ParentChannel.ValueFlags[ParentOffset + Index];
-            if (!Channel.bLinearBoundaries && (Channel.ValueFlags[Offset] & ValueMismatch) && !IsValueInfSharp(Channel.ValueFlags[Offset + Index]))
+            if (!Channel.bLinearBoundaries && (Channel.ValueFlags[Offset] & VALUE_MISMATCH) && !IsValueInfSharp(Channel.ValueFlags[Offset + Index]))
             {
                 Channel.CreaseStarts[Offset + Index] = ParentChannel.CreaseStarts[ParentOffset + Index];
                 Channel.CreaseEnds[Offset + Index]   = ParentChannel.CreaseEnds[ParentOffset + Index];
@@ -2028,28 +2028,28 @@ static void SubdivideFaceVarying(const FSubdivisionOptions& Options, const FSubd
     {
         const int32 Offset = Channel.SiblingOffsets[Vertex];
         const int32 Count  = Channel.SiblingCounts[Vertex];
-        if (!(Channel.ValueFlags[Offset] & ValueMismatch))
+        if (!(Channel.ValueFlags[Offset] & VALUE_MISMATCH))
         {
             continue;
         }
 
         const uint8 ParentFlags = Parent.VertexFlags[Vertex];
         const uint8 ChildFlags  = Child.VertexFlags[Vertex];
-        if (!(ParentFlags & (VertexSemiSharp | VertexSemiSharpEdges)) || (ChildFlags & (VertexSemiSharp | VertexInfSharp)))
+        if (!(ParentFlags & (VERTEX_SEMI_SHARP | VERTEX_SEMI_SHARP_EDGES)) || (ChildFlags & (VERTEX_SEMI_SHARP | VERTEX_INF_SHARP)))
         {
             continue;
         }
 
         const auto MakeCrease = [&](int32 Index)
         {
-            Channel.ValueFlags[Offset + Index] = static_cast<uint8>((Channel.ValueFlags[Offset + Index] & ~(ValueSemiSharp | ValueDepSharp)) | ValueCrease);
+            Channel.ValueFlags[Offset + Index] = static_cast<uint8>((Channel.ValueFlags[Offset + Index] & ~(VALUE_SEMI_SHARP | VALUE_DEP_SHARP)) | VALUE_CREASE);
         };
 
-        if (!(ChildFlags & VertexSemiSharpEdges))
+        if (!(ChildFlags & VERTEX_SEMI_SHARP_EDGES))
         {
             for (int32 Index = 0; Index < Count; ++Index)
             {
-                if (Channel.ValueFlags[Offset + Index] & ValueSemiSharp)
+                if (Channel.ValueFlags[Offset + Index] & VALUE_SEMI_SHARP)
                 {
                     MakeCrease(Index);
                 }
@@ -2063,7 +2063,7 @@ static void SubdivideFaceVarying(const FSubdivisionOptions& Options, const FSubd
         for (int32 Index = 0; Index < Count; ++Index)
         {
             const uint8 Flags = Channel.ValueFlags[Offset + Index];
-            if (!(Flags & ValueSemiSharp) || (Flags & ValueDepSharp))
+            if (!(Flags & VALUE_SEMI_SHARP) || (Flags & VALUE_DEP_SHARP))
             {
                 continue;
             }
@@ -2076,19 +2076,19 @@ static void SubdivideFaceVarying(const FSubdivisionOptions& Options, const FSubd
             {
                 for (int32 Edge = Start + 1; !bStillSemiSharp && Edge <= End; ++Edge)
                 {
-                    bStillSemiSharp = (Child.EdgeFlags[Edges[Edge]] & EdgeSemiSharp) != 0;
+                    bStillSemiSharp = (Child.EdgeFlags[Edges[Edge]] & EDGE_SEMI_SHARP) != 0;
                 }
             }
             else if (Start > End)
             {
                 for (int32 Edge = Start + 1; !bStillSemiSharp && Edge < NumEdges; ++Edge)
                 {
-                    bStillSemiSharp = (Child.EdgeFlags[Edges[Edge]] & EdgeSemiSharp) != 0;
+                    bStillSemiSharp = (Child.EdgeFlags[Edges[Edge]] & EDGE_SEMI_SHARP) != 0;
                 }
 
                 for (int32 Edge = 0; !bStillSemiSharp && Edge <= End; ++Edge)
                 {
-                    bStillSemiSharp = (Child.EdgeFlags[Edges[Edge]] & EdgeSemiSharp) != 0;
+                    bStillSemiSharp = (Child.EdgeFlags[Edges[Edge]] & EDGE_SEMI_SHARP) != 0;
                 }
             }
 
@@ -2102,13 +2102,13 @@ static void SubdivideFaceVarying(const FSubdivisionOptions& Options, const FSubd
         {
             uint8& First  = Channel.ValueFlags[Offset];
             uint8& Second = Channel.ValueFlags[Offset + 1];
-            if ((First & ValueDepSharp) && !(Second & ValueSemiSharp))
+            if ((First & VALUE_DEP_SHARP) && !(Second & VALUE_SEMI_SHARP))
             {
-                First &= ~ValueDepSharp;
+                First &= ~VALUE_DEP_SHARP;
             }
-            else if ((Second & ValueDepSharp) && !(First & ValueSemiSharp))
+            else if ((Second & VALUE_DEP_SHARP) && !(First & VALUE_SEMI_SHARP))
             {
-                Second &= ~ValueDepSharp;
+                Second &= ~VALUE_DEP_SHARP;
             }
         }
     }
@@ -2164,8 +2164,8 @@ static void GetVertexEdgeValues(const FSubdivisionLevel& Level, const FSubdivisi
     const int32  EdgeSlot  = Level.VertexEdgeOffsets[Vertex];
     const int32  FaceSlot  = Level.VertexFaceOffsets[Vertex];
     const int32  NumEdges  = GetNumVertexEdges(Level, Vertex);
-    const bool   bBoundary = (Level.VertexFlags[Vertex] & VertexBoundary) != 0;
-    const bool   bManifold = !(Level.VertexFlags[Vertex] & VertexNonManifold);
+    const bool   bBoundary = (Level.VertexFlags[Vertex] & VERTEX_BOUNDARY) != 0;
+    const bool   bManifold = !(Level.VertexFlags[Vertex] & VERTEX_NON_MANIFOLD);
     for (int32 Index = 0; Index < NumEdges; ++Index)
     {
         const int32 Edge  = Level.VertexEdges[EdgeSlot + Index];
@@ -2390,7 +2390,7 @@ static void InterpolateFaceVaryingLevel(const FSubdivisionOptions& Options, cons
     {
         const int32 Vertex = Child.FirstVertexFromEdges + Edge;
         const int32 Offset = Channel.SiblingOffsets[Vertex];
-        if (Channel.ValueFlags[Offset] & ValueMismatch)
+        if (Channel.ValueFlags[Offset] & VALUE_MISMATCH)
         {
             // Split along a seam: each side is the middle of its own two values
             for (int32 Index = 0; Index < Channel.SiblingCounts[Vertex]; ++Index)
@@ -2443,7 +2443,7 @@ static void InterpolateFaceVaryingLevel(const FSubdivisionOptions& Options, cons
     {
         const int32 ParentOffset = ParentChannel.SiblingOffsets[Vertex];
         const int32 Offset       = Channel.SiblingOffsets[Vertex];
-        const bool  bMatches     = !(Channel.ValueFlags[Offset] & ValueMismatch);
+        const bool  bMatches     = !(Channel.ValueFlags[Offset] & VALUE_MISMATCH);
         if (bLinear && bMatches)
         {
             float* Value = Destination + Offset * NumComponents;
@@ -2483,7 +2483,7 @@ static void InterpolateFaceVaryingLevel(const FSubdivisionOptions& Options, cons
             float*      Value       = Destination + (Offset + Sibling) * NumComponents;
             const float* Center     = Source + ParentChannel.Values[ParentOffset + Sibling] * NumComponents;
             Clear(Value, NumComponents);
-            if (bLinear || !(Channel.ValueFlags[Offset + Sibling] & ValueCrease))
+            if (bLinear || !(Channel.ValueFlags[Offset + Sibling] & VALUE_CREASE))
             {
                 AddWithWeight(Value, Center, 1.0f, NumComponents);
                 continue;
@@ -2493,9 +2493,9 @@ static void InterpolateFaceVaryingLevel(const FSubdivisionOptions& Options, cons
             GetCreaseEndValues(Parent, ParentChannel, Vertex, Sibling, Ends);
             float VertexWeight = 0.75f;
             float EdgeWeight   = 0.125f;
-            if (ParentFlags & ValueSemiSharp)
+            if (ParentFlags & VALUE_SEMI_SHARP)
             {
-                const int32 WeightSibling = (ParentFlags & ValueDepSharp) ? (Sibling ? 0 : 1) : Sibling;
+                const int32 WeightSibling = (ParentFlags & VALUE_DEP_SHARP) ? (Sibling ? 0 : 1) : Sibling;
                 const float CornerWeight  = GetFaceVaryingFractionalWeight(Options, Parent, Child, ParentChannel, Vertex, WeightSibling, FractionalScratch);
                 const float CreaseWeight  = 1.0f - CornerWeight;
                 VertexWeight = CreaseWeight * 0.75f + CornerWeight;
@@ -2519,7 +2519,7 @@ bool FSubdivisionRefiner::FitsNextLevel(int64 NumVertices, int64 NumEdges, int64
 {
     const int64 NumNextVertices     = NumVertices + NumEdges + (bQuads ? NumFaces : 0);
     const int64 NumNextFaceVertices = bQuads ? NumFaceVertices * 4 : NumFaces * 12;
-    return NumNextVertices + NumNextFaceVertices <= MaxLevelElements;
+    return NumNextVertices + NumNextFaceVertices <= MAX_LEVEL_ELEMENTS;
 }
 
 bool FSubdivisionRefiner::Create(const FSubdivisionCage& Cage, const FSubdivisionOptions& InOptions, FString& OutError)
@@ -2546,9 +2546,9 @@ bool FSubdivisionRefiner::Create(const FSubdivisionCage& Cage, const FSubdivisio
             return false;
         }
 
-        if (Count > ValenceLimit)
+        if (Count > VALENCE_LIMIT)
         {
-            OutError = FString::Printf(TEXT("Face %d has %d vertices, more than the %d one refined can have"), Face, Count, ValenceLimit);
+            OutError = FString::Printf(TEXT("Face %d has %d vertices, more than the %d one refined can have"), Face, Count, VALENCE_LIMIT);
             return false;
         }
 
@@ -2578,9 +2578,9 @@ bool FSubdivisionRefiner::Create(const FSubdivisionCage& Cage, const FSubdivisio
 
     TUniquePtr<FSubdivisionLevel> Base = MakeUniquePtr<FSubdivisionLevel>();
     BuildBaseTopology(Cage, *Base);
-    if (Base->MaxValence > ValenceLimit)
+    if (Base->MaxValence > VALENCE_LIMIT)
     {
-        OutError = FString::Printf(TEXT("A vertex has %d faces or edges around it, or an edge as many faces, more than the %d a surface refined can have"), Base->MaxValence, ValenceLimit);
+        OutError = FString::Printf(TEXT("A vertex has %d faces or edges around it, or an edge as many faces, more than the %d a surface refined can have"), Base->MaxValence, VALENCE_LIMIT);
         return false;
     }
 

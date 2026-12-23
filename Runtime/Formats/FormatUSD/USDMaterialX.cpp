@@ -12,7 +12,7 @@
 // composes as OpenUSD's
 
 // Material definitions made of material nodes nested deeper than this give no shaders
-static constexpr int32 MaxMaterialDepth = 64;
+static constexpr int32 MAX_MATERIAL_DEPTH = 64;
 
 // A layer authored as UsdStage authors one: prims defined with their ancestors, properties created once, connections and references added. A
 // name no prim or property can have is warned of and gives an empty path, and nothing is authored at an empty path or for one
@@ -320,7 +320,7 @@ public:
 
         if (const FUSDValue* Existing = FindField(RelationshipPath, TEXT("targetPaths")))
         {
-            for (int32 Part = 0; Part < NumListOpParts; ++Part)
+            for (int32 Part = 0; Part < NUM_LIST_OP_PARTS; ++Part)
             {
                 for (const FString& Old : (*Existing->Children)[Part].Strings)
                 {
@@ -510,7 +510,7 @@ struct FUSDMaterialXType
     bool          bArray;
 };
 
-static const FUSDMaterialXType MaterialXTypes[] =
+static const FUSDMaterialXType MATERIALX_TYPES[] =
 {
     { TEXT("boolean"),       TEXT("bool"),      EUSDValueType::Bool,        false },
     { TEXT("color3array"),   TEXT("color3f[]"), EUSDValueType::Vec3f,       true },
@@ -539,7 +539,7 @@ static const FUSDMaterialXType MaterialXTypes[] =
 
 static const FUSDMaterialXType* FindMaterialXType(const FString& Type)
 {
-    for (const FUSDMaterialXType& Entry : MaterialXTypes)
+    for (const FUSDMaterialXType& Entry : MATERIALX_TYPES)
     {
         if (Type == Entry.MaterialX)
         {
@@ -2040,9 +2040,9 @@ TArray<const FMaterialXElement*> FUSDMaterialXReader::GetShaderNodes(const FMate
         return *Found;
     }
 
-    if (Depth > MaxMaterialDepth)
+    if (Depth > MAX_MATERIAL_DEPTH)
     {
-        Warn(FString::Printf(TEXT("'%s' is made of material nodes nested deeper than %d, whose shaders are left out"), *NodeDef->GetName(), MaxMaterialDepth));
+        Warn(FString::Printf(TEXT("'%s' is made of material nodes nested deeper than %d, whose shaders are left out"), *NodeDef->GetName(), MAX_MATERIAL_DEPTH));
         return Shaders;
     }
 

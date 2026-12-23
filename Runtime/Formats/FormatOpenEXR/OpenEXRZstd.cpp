@@ -10,14 +10,14 @@
 // channel's and then every 4-byte channel's, line by line, each group as a 64-bit size and its bytes shuffled into planes, every value's
 // first byte first. Format 2 with its delta flag stores each row's values as differences from the one before
 
-static constexpr uint64 ZstdMagic      = 8248453963162350458ull;
-static constexpr uint64 ZstdHeaderSize = 24;
-static constexpr uint32 ZstdSorted     = 1;
-static constexpr uint32 ZstdDelta      = 2;
-static constexpr uint32 ZstdDeltaFlag  = 1;
+static constexpr uint64 ZSTD_MAGIC       = 8248453963162350458ull;
+static constexpr uint64 ZSTD_HEADER_SIZE = 24;
+static constexpr uint32 ZSTD_SORTED      = 1;
+static constexpr uint32 ZSTD_DELTA       = 2;
+static constexpr uint32 ZSTD_DELTA_FLAG  = 1;
 
 // The frame holds the chunk's bytes and at most two 64-bit group sizes
-static constexpr uint64 ZstdGroupSizes = 16;
+static constexpr uint64 ZSTD_GROUP_SIZES = 16;
 
 static void Unshuffle(const uint8* Planes, uint64 Size, uint64 ElementSize, uint8* Output)
 {
@@ -52,18 +52,18 @@ bool EXRCodecs::DecompressZSTD(const FEXRChunkLines& Lines, const uint8* Packed,
     const uint32 Format    = Header.ReadUInt32();
     const uint32 Flags     = Header.ReadUInt32();
     const uint64 FrameSize = Header.ReadUInt64();
-    if (Header.HasError() || Magic != ZstdMagic || FrameSize != PackedSize - ZstdHeaderSize ||
-        !((Format == ZstdSorted && Flags == 0) || (Format == ZstdDelta && (Flags & ~ZstdDeltaFlag) == 0)))
+    if (Header.HasError() || Magic != ZSTD_MAGIC || FrameSize != PackedSize - ZSTD_HEADER_SIZE ||
+        !((Format == ZSTD_SORTED && Flags == 0) || (Format == ZSTD_DELTA && (Flags & ~ZSTD_DELTA_FLAG) == 0)))
     {
         return false;
     }
 
-    const uint64 Capacity = OutputSize + ZstdGroupSizes;
+    const uint64 Capacity = OutputSize + ZSTD_GROUP_SIZES;
 
     TArray64<uint8> Groups;
     uint64          GroupsSize = 0;
     FString         Reason;
-    if (!Groups.TryResizeUninitialized(static_cast<int64>(Capacity)) || !Zstd::Decompress(Packed + ZstdHeaderSize, FrameSize, Groups.Data(), Capacity, GroupsSize, Reason))
+    if (!Groups.TryResizeUninitialized(static_cast<int64>(Capacity)) || !Zstd::Decompress(Packed + ZSTD_HEADER_SIZE, FrameSize, Groups.Data(), Capacity, GroupsSize, Reason))
     {
         return false;
     }
@@ -131,7 +131,7 @@ bool EXRCodecs::DecompressZSTD(const FEXRChunkLines& Lines, const uint8* Packed,
     }
 
     // Sorted, the 2-byte channels' rows come first, line by line, then the 4-byte channels' the same way
-    const bool bDelta  = Format == ZstdDelta && (Flags & ZstdDeltaFlag) != 0;
+    const bool bDelta  = Format == ZSTD_DELTA && (Flags & ZSTD_DELTA_FLAG) != 0;
     uint64     Narrow  = 0;
     uint64     Wide    = NarrowSize;
     uint64     Written = 0;

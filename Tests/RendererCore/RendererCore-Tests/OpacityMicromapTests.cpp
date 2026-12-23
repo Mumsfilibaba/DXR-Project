@@ -13,10 +13,10 @@
 #include <cmath>
 #include <limits>
 
-static constexpr double CutoffValue = FOpacityMicromapBaker::Cutoff;
-static constexpr int32  Transparent = static_cast<int32>(EOpacityMicromapSpecialIndex::FullyTransparent);
-static constexpr int32  Opaque      = static_cast<int32>(EOpacityMicromapSpecialIndex::FullyOpaque);
-static constexpr int32  Unknown     = static_cast<int32>(EOpacityMicromapSpecialIndex::FullyUnknownOpaque);
+static constexpr double CUTOFF_VALUE      = FOpacityMicromapBaker::Cutoff;
+static constexpr int32  INDEX_TRANSPARENT = static_cast<int32>(EOpacityMicromapSpecialIndex::FullyTransparent);
+static constexpr int32  INDEX_OPAQUE      = static_cast<int32>(EOpacityMicromapSpecialIndex::FullyOpaque);
+static constexpr int32  INDEX_UNKNOWN     = static_cast<int32>(EOpacityMicromapSpecialIndex::FullyUnknownOpaque);
 
 struct FTestMask
 {
@@ -241,18 +241,18 @@ static void CheckTriangle(const FOpacityMicromapBakeResult& Result, int32 Triang
         if (State == OpacityMicromapStates::Opaque)
         {
             ++Check.NumOpaque;
-            Check.NumWrong += Low < CutoffValue ? 1 : 0;
+            Check.NumWrong += Low < CUTOFF_VALUE ? 1 : 0;
         }
         else if (State == OpacityMicromapStates::Transparent)
         {
             ++Check.NumClear;
-            Check.NumWrong += High >= CutoffValue ? 1 : 0;
+            Check.NumWrong += High >= CUTOFF_VALUE ? 1 : 0;
         }
         else
         {
             ++Check.NumUnknown;
             Check.NumTight += Slack < 0.05 ? 1 : 0;
-            Check.NumLoose += Low > CutoffValue + Band + Slack || High < CutoffValue - Band - Slack ? 1 : 0;
+            Check.NumLoose += Low > CUTOFF_VALUE + Band + Slack || High < CUTOFF_VALUE - Band - Slack ? 1 : 0;
         }
     }
 }
@@ -380,7 +380,7 @@ bool OpacityMicromapCPUBake_Test()
             {
                 FOpacityMicromapBakeResult Result;
                 TEST_EXPECT(BakeTriangles(Case, MakeRequest(Solid, 1, Address, Address), Settings, Result));
-                TEST_EXPECT(Result.Indices.Size() == 1 && Result.Indices[0] == Unknown && Result.NumUnknownMicroTriangles == Result.NumMicroTriangles);
+                TEST_EXPECT(Result.Indices.Size() == 1 && Result.Indices[0] == INDEX_UNKNOWN && Result.NumUnknownMicroTriangles == Result.NumMicroTriangles);
             }
         }
 
@@ -395,8 +395,8 @@ bool OpacityMicromapCPUBake_Test()
         Request.MaxSubdivisionLevel = 0u;
 
         FOpacityMicromapBakeResult Result;
-        TEST_EXPECT(BakeTriangles(Widest, Request, Settings, Result) && Result.Indices[0] == Opaque && Result.NumUnknownMicroTriangles == 0);
-        TEST_EXPECT(BakeTriangles(Wider, Request, Settings, Result) && Result.Indices[0] == Unknown);
+        TEST_EXPECT(BakeTriangles(Widest, Request, Settings, Result) && Result.Indices[0] == INDEX_OPAQUE && Result.NumUnknownMicroTriangles == 0);
+        TEST_EXPECT(BakeTriangles(Wider, Request, Settings, Result) && Result.Indices[0] == INDEX_UNKNOWN);
     }
 
     TEST_SECTION(TEXT("A triangle's level is the first at which a micro-triangle covers about the texels asked for, up to the finest allowed"));
@@ -467,13 +467,13 @@ bool OpacityMicromapCPUBake_Test()
         Request.Mask.OpacityFactor = 5.0f;
 
         FOpacityMicromapBakeResult Result;
-        TEST_EXPECT(BakeTriangles(TexCoords, Request, Settings, Result) && Result.Indices[0] == Unknown);
+        TEST_EXPECT(BakeTriangles(TexCoords, Request, Settings, Result) && Result.Indices[0] == INDEX_UNKNOWN);
 
         Mask.Values[0] = 0.13f;
-        TEST_EXPECT(BakeTriangles(TexCoords, Request, Settings, Result) && Result.Indices[0] == Opaque);
+        TEST_EXPECT(BakeTriangles(TexCoords, Request, Settings, Result) && Result.Indices[0] == INDEX_OPAQUE);
 
         Mask.Values[0] = 0.07f;
-        TEST_EXPECT(BakeTriangles(TexCoords, Request, Settings, Result) && Result.Indices[0] == Transparent);
+        TEST_EXPECT(BakeTriangles(TexCoords, Request, Settings, Result) && Result.Indices[0] == INDEX_TRANSPARENT);
     }
 
     TEST_SECTION(TEXT("Requests that can't be baked are left out while the others are, and an index past the vertices fails the bake"));
@@ -655,7 +655,7 @@ bool OpacityMicromapPacking_Test()
         TEST_EXPECT(Result.Entries.Size() == 1 && Result.Data.Size() == 1024);
         if (Result.Data.Size() == 1024)
         {
-            TEST_EXPECT(Result.Indices[0] == Opaque && Result.Indices[NumTriangles - 2] == Opaque && Result.Indices[NumTriangles - 1] == 0);
+            TEST_EXPECT(Result.Indices[0] == INDEX_OPAQUE && Result.Indices[NumTriangles - 2] == INDEX_OPAQUE && Result.Indices[NumTriangles - 1] == 0);
             TEST_EXPECT(Memory::Memcmp(Result.Data.Data(), Data.Data() + Last, 1024) == 0);
         }
     }

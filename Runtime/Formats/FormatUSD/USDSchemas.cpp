@@ -2,17 +2,17 @@
 #include "Core/Templates/CString.h"
 #include "FormatUSD/USDSchemaTables.h"
 
-static constexpr const CHAR_T* InstanceToken = TEXT("__INSTANCE_NAME__");
+static constexpr const CHAR_T* INSTANCE_TOKEN = TEXT("__INSTANCE_NAME__");
 
-// The rows of SchemaProperties for each schema, built the first time a property is looked up
+// The rows of SCHEMA_PROPERTIES for each schema, built the first time a property is looked up
 static const TMap<FString, TArray<int32>>& GetPropertiesBySchema()
 {
     static const TMap<FString, TArray<int32>> PropertiesBySchema = []()
     {
         TMap<FString, TArray<int32>> Result;
-        for (int32 Row = 0; Row < static_cast<int32>(sizeof(SchemaProperties) / sizeof(SchemaProperties[0])); ++Row)
+        for (int32 Row = 0; Row < static_cast<int32>(sizeof(SCHEMA_PROPERTIES) / sizeof(SCHEMA_PROPERTIES[0])); ++Row)
         {
-            const FString Schema = SchemaProperties[Row].Schema;
+            const FString Schema = SCHEMA_PROPERTIES[Row].Schema;
             if (TArray<int32>* Rows = Result.Find(Schema))
             {
                 Rows->Add(Row);
@@ -31,7 +31,7 @@ static const TMap<FString, TArray<int32>>& GetPropertiesBySchema()
 
 const FUSDTypedSchema* USDSchemas::FindTypedSchema(const FString& Name)
 {
-    for (const FUSDTypedSchema& Schema : TypedSchemas)
+    for (const FUSDTypedSchema& Schema : TYPED_SCHEMAS)
     {
         if (Name == Schema.Name)
         {
@@ -44,7 +44,7 @@ const FUSDTypedSchema* USDSchemas::FindTypedSchema(const FString& Name)
 
 const FUSDAPISchema* USDSchemas::FindAPISchema(const FString& Name)
 {
-    for (const FUSDAPISchema& Schema : APISchemas)
+    for (const FUSDAPISchema& Schema : API_SCHEMAS)
     {
         if (Name == Schema.Name)
         {
@@ -93,9 +93,9 @@ const FUSDSchemaProperty* USDSchemas::FindProperty(const FString& TypeName, cons
         {
             for (int32 Row : *Rows)
             {
-                if (Name == SchemaProperties[Row].Name)
+                if (Name == SCHEMA_PROPERTIES[Row].Name)
                 {
-                    return &SchemaProperties[Row];
+                    return &SCHEMA_PROPERTIES[Row];
                 }
             }
         }
@@ -114,9 +114,9 @@ const FUSDSchemaProperty* USDSchemas::FindProperty(const FString& TypeName, cons
         const TArray<int32>* Rows = PropertiesBySchema.Find(Base);
         for (int32 Index = 0; Rows && Index < Rows->Size(); ++Index)
         {
-            const FUSDSchemaProperty& Property = SchemaProperties[(*Rows)[Index]];
+            const FUSDSchemaProperty& Property = SCHEMA_PROPERTIES[(*Rows)[Index]];
             FString Defined = Property.Name;
-            const int32 Token = Defined.Find(InstanceToken);
+            const int32 Token = Defined.Find(INSTANCE_TOKEN);
             if (Token >= 0 && !Instance.IsEmpty())
             {
                 Defined = Defined.SubString(0, Token) + Instance + Defined.SubString(Token + 17, Defined.Length() - Token - 17);

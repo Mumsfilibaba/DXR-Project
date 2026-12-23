@@ -8,10 +8,10 @@
 // B-spline evaluation as Piegl and Tiller's The NURBS Book writes it: the knot span by search, the basis functions and their first
 // derivatives by the Cox-de Boor recurrence, and rational points as weighted sums divided by the summed weights
 
-static constexpr int32 MaxOrder = 32;
+static constexpr int32 MAX_ORDER = 32;
 
 // The trim curves' polylines take this many steps across each knot span of a curve that isn't linear
-static constexpr int32 TrimSegmentsPerSpan = 16;
+static constexpr int32 TRIM_SEGMENTS_PER_SPAN = 16;
 
 struct FParameterKey
 {
@@ -81,9 +81,9 @@ static int32 FindKnotIndex(const TArray<double>& Knots, int32 Count, int32 Order
 static void ComputeBasis(const TArray<double>& Knots, int32 Index, int32 Order, double Parameter, double* OutBasis, double* OutDerivatives)
 {
     const int32 Degree = Order - 1;
-    double Table[MaxOrder][MaxOrder] = {};
-    double Left[MaxOrder]  = {};
-    double Right[MaxOrder] = {};
+    double Table[MAX_ORDER][MAX_ORDER] = {};
+    double Left[MAX_ORDER]  = {};
+    double Right[MAX_ORDER] = {};
     Table[0][0] = 1.0;
     for (int32 Level = 1; Level <= Degree; ++Level)
     {
@@ -131,7 +131,7 @@ static void ComputeBasis(const TArray<double>& Knots, int32 Index, int32 Order, 
 
 static bool AreKnotsValid(const TArray<double>& Knots, int32 Count, int32 Order)
 {
-    if (Order < 1 || Order > MaxOrder || Count < Order || Knots.Size() != Count + Order)
+    if (Order < 1 || Order > MAX_ORDER || Count < Order || Knots.Size() != Count + Order)
     {
         return false;
     }
@@ -151,7 +151,7 @@ static bool AreKnotsValid(const TArray<double>& Knots, int32 Count, int32 Order)
 static void SumSurface(const FNURBSSurface& Surface, const double* Data, int32 Dimension, double U, double V, double* OutValues, double& OutWeight,
                        double* OutDerivativeU, double& OutWeightU, double* OutDerivativeV, double& OutWeightV)
 {
-    double BasisU[MaxOrder], DerivativeU[MaxOrder], BasisV[MaxOrder], DerivativeV[MaxOrder];
+    double BasisU[MAX_ORDER], DerivativeU[MAX_ORDER], BasisV[MAX_ORDER], DerivativeV[MAX_ORDER];
     const int32 SpanU = FindKnotIndex(Surface.UKnots, Surface.UCount, Surface.UOrder, U);
     const int32 SpanV = FindKnotIndex(Surface.VKnots, Surface.VCount, Surface.VOrder, V);
     ComputeBasis(Surface.UKnots, SpanU, Surface.UOrder, U, BasisU, OutDerivativeU ? DerivativeU : nullptr);
@@ -312,9 +312,9 @@ static bool AppendTrimCurve(const FNURBSTrimCurve& Curve, TArray<double>& InOutP
     double Min, Max;
     NURBS::GetRange(Curve.Knots, Count, Curve.Order, Curve.Range, Min, Max);
     TArray<double> Steps;
-    BuildSteps(Curve.Knots, Count, Curve.Order, Min, Max, TrimSegmentsPerSpan, Steps);
+    BuildSteps(Curve.Knots, Count, Curve.Order, Min, Max, TRIM_SEGMENTS_PER_SPAN, Steps);
 
-    double Basis[MaxOrder];
+    double Basis[MAX_ORDER];
     for (double Parameter : Steps)
     {
         const int32 Span = FindKnotIndex(Curve.Knots, Count, Curve.Order, Parameter);

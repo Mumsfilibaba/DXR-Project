@@ -9,7 +9,7 @@ static constexpr int32 GMaxErrorMessageLength = 256;
 
 // No JSON number needs more room than this, and anything longer is malformed anyway
 static constexpr int32  GMaxNumberLength    = 64;
-static constexpr uint32 GByteOrderMark      = 0xFEFF;
+static constexpr uint32 BYTE_ORDER_MARK     = 0xFEFF;
 static constexpr uint32 GHighSurrogateFirst = 0xD800;
 static constexpr uint32 GHighSurrogateLast  = 0xDBFF;
 static constexpr uint32 GLowSurrogateFirst  = 0xDC00;
@@ -210,7 +210,7 @@ bool FJsonReader::Parse(const FStringView& Text, FJsonValue& OutValue, FJsonErro
 
     // A BOM is not part of the document, but editors add one and it must not reach the parser
     int32 NumUnits = 0;
-    if (!IsAtEnd() && (FStringConversion::DecodeCodePoint(Current, Text.Length(), NumUnits) == GByteOrderMark))
+    if (!IsAtEnd() && (FStringConversion::DecodeCodePoint(Current, Text.Length(), NumUnits) == BYTE_ORDER_MARK))
     {
         Current += NumUnits;
         LineStartOffset = NumUnits;

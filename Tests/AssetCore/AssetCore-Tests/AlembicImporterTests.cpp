@@ -197,7 +197,7 @@ static FTestProperty MakeAnimated(const FString& Name, EAlembicDataType DataType
 }
 
 // Two unit squares side by side along X in the XY plane, sharing an edge, clockwise as Alembic winds them, whose points move up a unit a frame
-static const TArray<int32> TwoQuadIndices = { 0, 3, 4, 1, 1, 4, 5, 2 };
+static const TArray<int32> TWO_QUAD_INDICES = { 0, 3, 4, 1, 1, 4, 5, 2 };
 
 static TArray<float> MakeTwoQuadPoints(float Height)
 {
@@ -206,7 +206,7 @@ static TArray<float> MakeTwoQuadPoints(float Height)
 
 static FTestObject MakeMovingQuads(int32 NumFrames)
 {
-    FTestObject           Mesh = MakeMesh(TEXT("Mesh"), {}, TwoQuadIndices, { 4, 4 });
+    FTestObject           Mesh = MakeMesh(TEXT("Mesh"), {}, TWO_QUAD_INDICES, { 4, 4 });
     TArray<TArray<float>> Points;
     for (int32 Frame = 0; Frame < NumFrames; ++Frame)
     {
@@ -810,7 +810,7 @@ bool AlembicImporter_Test()
         const TArray<int32> None;
         FTestObject         Filling = MakeMovingQuads(4);
         Filling.Properties[0].Children[0] = MakeAnimated<float>(TEXT("P"), EAlembicDataType::Float32, 3, { {}, MakeTwoQuadPoints(1.0f), {}, MakeTwoQuadPoints(3.0f) });
-        Filling.Properties[0].Children[1] = MakeAnimated<int32>(TEXT(".faceIndices"), EAlembicDataType::Int32, 1, { None, TwoQuadIndices, None, { 0, 3, 4, 1 } });
+        Filling.Properties[0].Children[1] = MakeAnimated<int32>(TEXT(".faceIndices"), EAlembicDataType::Int32, 1, { None, TWO_QUAD_INDICES, None, { 0, 3, 4, 1 } });
         Filling.Properties[0].Children[2] = MakeAnimated<int32>(TEXT(".faceCounts"), EAlembicDataType::Int32, 1, { None, { 4, 4 }, None, { 4 } });
         TEST_EXPECT(ImportFrames(AssetImporter, Root, TEXT("Filling"), Filling, 4, Frames, Result) && Frames.Size() == 4);
         TEST_EXPECT(Frames.Size() == 4 && Frames[0].Indices.IsEmpty() && Frames[1].Indices.Size() == 12 && Frames[2].Indices.IsEmpty() && Frames[3].Indices.Size() == 6);

@@ -10,18 +10,18 @@
 // FbxAnimCurveDef flags and data four numbers at a time: right and next left slopes, and two weights packed as 16-bit fractions of 9999.
 // Version 6's takes become the same objects
 
-static constexpr uint32 InterpolationConstant = 0x00000002;
-static constexpr uint32 InterpolationLinear   = 0x00000004;
-static constexpr uint32 InterpolationCubic    = 0x00000008;
-static constexpr uint32 ConstantNext          = 0x00000100;
-static constexpr uint32 WeightedRight         = 0x01000000;
-static constexpr uint32 WeightedNextLeft      = 0x02000000;
-static constexpr double DefaultWeight         = 1.0 / 3.0;
-static constexpr double WeightScale           = 9999.0;
-static constexpr int32  BezierIterations      = 64;
+static constexpr uint32 INTERPOLATION_CONSTANT = 0x00000002;
+static constexpr uint32 INTERPOLATION_LINEAR   = 0x00000004;
+static constexpr uint32 INTERPOLATION_CUBIC    = 0x00000008;
+static constexpr uint32 CONSTANT_NEXT          = 0x00000100;
+static constexpr uint32 WEIGHTED_RIGHT         = 0x01000000;
+static constexpr uint32 WEIGHTED_NEXT_LEFT     = 0x02000000;
+static constexpr double DEFAULT_TANGENT_WEIGHT = 1.0 / 3.0;
+static constexpr double WEIGHT_SCALE           = 9999.0;
+static constexpr int32  BEZIER_ITERATIONS      = 64;
 
 // Version 6's channel names and the properties they animate
-static constexpr const CHAR_T* TakeChannels[][2] = { { TEXT("T"), TEXT("Lcl Translation") }, { TEXT("R"), TEXT("Lcl Rotation") }, { TEXT("S"), TEXT("Lcl Scaling") } };
+static constexpr const CHAR_T* TAKE_CHANNELS[][2] = { { TEXT("T"), TEXT("Lcl Translation") }, { TEXT("R"), TEXT("Lcl Rotation") }, { TEXT("S"), TEXT("Lcl Scaling") } };
 
 // Where a version 6 key's cubic segment gives its slopes: the letter after its U, and how many numbers follow it, of which only s and b
 // have the two slopes; the others are the FBX SDK's automatic, TCB and unexplained modes, whose slopes come from the keys around
@@ -32,7 +32,7 @@ struct FFBXTangentMode
     bool   bSlopes;
 };
 
-static constexpr FFBXTangentMode TangentModes[] =
+static constexpr FFBXTangentMode TANGENT_MODES[] =
 {
     { 's', 2, true }, { 'b', 2, true }, { 'a', 0, false }, { 'p', 2, false }, { 'q', 2, false }, { 't', 3, false }, { 'd', 1, false },
 };
@@ -46,33 +46,33 @@ static double EvaluateBezier(double P0, double P1, double P2, double P3, double 
 // The value of one segment from a key to the next at Time
 static double EvaluateSegment(const FFBXCurveKey& Key, const FFBXCurveKey& Next, int64 Time, int64 TimeUnitsPerSecond)
 {
-    const uint32 Interpolation = Key.Flags & (InterpolationConstant | InterpolationLinear | InterpolationCubic);
+    const uint32 Interpolation = Key.Flags & (INTERPOLATION_CONSTANT | INTERPOLATION_LINEAR | INTERPOLATION_CUBIC);
     const double Span          = static_cast<double>(Next.Time - Key.Time);
     const double Fraction      = Span > 0.0 ? static_cast<double>(Time - Key.Time) / Span : 0.0;
-    if (Interpolation == InterpolationConstant)
+    if (Interpolation == INTERPOLATION_CONSTANT)
     {
-        return (Key.Flags & ConstantNext) != 0 ? Next.Value : Key.Value;
+        return (Key.Flags & CONSTANT_NEXT) != 0 ? Next.Value : Key.Value;
     }
 
-    if (Interpolation == InterpolationLinear)
+    if (Interpolation == INTERPOLATION_LINEAR)
     {
         return Key.Value + (Next.Value - Key.Value) * Fraction;
     }
 
     // A Bezier whose handles reach a weight's share of the segment along the slopes, slopes being per second
     const double Seconds     = Span / static_cast<double>(TimeUnitsPerSecond);
-    const double RightWeight = (Key.Flags & WeightedRight) != 0 ? Key.RightWeight : DefaultWeight;
-    const double LeftWeight  = (Key.Flags & WeightedNextLeft) != 0 ? Key.NextLeftWeight : DefaultWeight;
+    const double RightWeight = (Key.Flags & WEIGHTED_RIGHT) != 0 ? Key.RightWeight : DEFAULT_TANGENT_WEIGHT;
+    const double LeftWeight  = (Key.Flags & WEIGHTED_NEXT_LEFT) != 0 ? Key.NextLeftWeight : DEFAULT_TANGENT_WEIGHT;
     const double Y1 = Key.Value + Key.RightSlope * RightWeight * Seconds;
     const double Y2 = Next.Value - Key.NextLeftSlope * LeftWeight * Seconds;
 
     // With both weights a third the curve's time runs evenly; otherwise its parameter is found by bisection
     double U = Fraction;
-    if (std::fabs(RightWeight - DefaultWeight) > 1.0e-9 || std::fabs(LeftWeight - DefaultWeight) > 1.0e-9)
+    if (std::fabs(RightWeight - DEFAULT_TANGENT_WEIGHT) > 1.0e-9 || std::fabs(LeftWeight - DEFAULT_TANGENT_WEIGHT) > 1.0e-9)
     {
         double Low  = 0.0;
         double High = 1.0;
-        for (int32 Iteration = 0; Iteration < BezierIterations; ++Iteration)
+        for (int32 Iteration = 0; Iteration < BEZIER_ITERATIONS; ++Iteration)
         {
             U = 0.5 * (Low + High);
             if (EvaluateBezier(0.0, RightWeight, 1.0 - LeftWeight, 1.0, U) < Fraction)
@@ -100,13 +100,13 @@ static double GetEndSlope(const FFBXCurve& Curve, bool bEnd, int64 TimeUnitsPerS
 
     const FFBXCurveKey& Key  = Curve.Keys[bEnd ? Count - 2 : 0];
     const FFBXCurveKey& Next = Curve.Keys[bEnd ? Count - 1 : 1];
-    const uint32 Interpolation = Key.Flags & (InterpolationConstant | InterpolationLinear | InterpolationCubic);
-    if (Interpolation == InterpolationConstant)
+    const uint32 Interpolation = Key.Flags & (INTERPOLATION_CONSTANT | INTERPOLATION_LINEAR | INTERPOLATION_CUBIC);
+    if (Interpolation == INTERPOLATION_CONSTANT)
     {
         return 0.0;
     }
 
-    if (Interpolation == InterpolationLinear)
+    if (Interpolation == INTERPOLATION_LINEAR)
     {
         return Next.Time > Key.Time ? (Next.Value - Key.Value) * static_cast<double>(TimeUnitsPerSecond) / static_cast<double>(Next.Time - Key.Time) : 0.0;
     }
@@ -131,7 +131,7 @@ static double GetAutomaticSlope(const TArray<FFBXCurveKey>& Keys, int32 Index, i
     }
 
     const double Along = (Keys[Index + 1].Value - Keys[Index - 1].Value) / (static_cast<double>(Keys[Index + 1].Time - Keys[Index - 1].Time) / static_cast<double>(TimeUnitsPerSecond));
-    const double Limit = Math::Min(std::fabs(Before), std::fabs(After)) / DefaultWeight;
+    const double Limit = Math::Min(std::fabs(Before), std::fabs(After)) / DEFAULT_TANGENT_WEIGHT;
     return Math::Clamp(Along, -Limit, Limit);
 }
 
@@ -525,19 +525,19 @@ bool FFBXScene::ReadCurve(int32 Curve, FFBXCurve& OutCurve, FString& OutError) c
             Cursor += 3;
             if (Mode == 'C')
             {
-                Key.Flags = InterpolationConstant | (Letter(Cursor) == 'n' ? ConstantNext : 0);
+                Key.Flags = INTERPOLATION_CONSTANT | (Letter(Cursor) == 'n' ? CONSTANT_NEXT : 0);
                 Cursor   += Letter(Cursor) ? 1 : 0;
                 continue;
             }
 
             if (Mode == 'L')
             {
-                Key.Flags = InterpolationLinear;
+                Key.Flags = INTERPOLATION_LINEAR;
                 continue;
             }
 
             const FFBXTangentMode* Tangent = nullptr;
-            for (const FFBXTangentMode& Candidate : TangentModes)
+            for (const FFBXTangentMode& Candidate : TANGENT_MODES)
             {
                 Tangent = Mode == 'U' && Letter(Cursor) == Candidate.Letter ? &Candidate : Tangent;
             }
@@ -553,7 +553,7 @@ bool FFBXScene::ReadCurve(int32 Curve, FFBXCurve& OutCurve, FString& OutError) c
                 break;
             }
 
-            Key.Flags = InterpolationCubic;
+            Key.Flags = INTERPOLATION_CUBIC;
             if (Tangent->bSlopes)
             {
                 Key.RightSlope    = Number(Cursor + 1);
@@ -571,7 +571,7 @@ bool FFBXScene::ReadCurve(int32 Curve, FFBXCurve& OutCurve, FString& OutError) c
                 bKnown = (NumWeights > 0 || Weights == 'n' || Weights == 'c') && (NumWeights < 1 || IsNumber(Cursor + 1)) && (NumWeights < 2 || IsNumber(Cursor + 2));
                 if (bKnown && NumWeights > 0)
                 {
-                    Key.Flags         |= Weights == 'a' ? WeightedRight | WeightedNextLeft : Weights == 'r' ? WeightedRight : WeightedNextLeft;
+                    Key.Flags         |= Weights == 'a' ? WEIGHTED_RIGHT | WEIGHTED_NEXT_LEFT : Weights == 'r' ? WEIGHTED_RIGHT : WEIGHTED_NEXT_LEFT;
                     Key.RightWeight    = Weights != 'l' ? Number(Cursor + 1) : Key.RightWeight;
                     Key.NextLeftWeight = Weights != 'r' ? Number(Cursor + NumWeights) : Key.NextLeftWeight;
                 }
@@ -659,16 +659,16 @@ bool FFBXScene::ReadCurve(int32 Curve, FFBXCurve& OutCurve, FString& OutError) c
         FFBXCurveKey& Key = OutCurve.Keys.Emplace();
         Key.Time  = Times[Index];
         Key.Value = Values[Index];
-        Key.Flags = Attribute < Flags.Size() ? static_cast<uint32>(Flags[Attribute]) : InterpolationCubic;
+        Key.Flags = Attribute < Flags.Size() ? static_cast<uint32>(Flags[Attribute]) : INTERPOLATION_CUBIC;
         if (Data && (Attribute + 1) * 4 <= DataValues.Size())
         {
             Key.RightSlope    = DataValues[Attribute * 4];
             Key.NextLeftSlope = DataValues[Attribute * 4 + 1];
             const uint32 Packed = GetBits(Attribute * 4 + 2);
-            if ((Key.Flags & (WeightedRight | WeightedNextLeft)) != 0)
+            if ((Key.Flags & (WEIGHTED_RIGHT | WEIGHTED_NEXT_LEFT)) != 0)
             {
-                Key.RightWeight    = static_cast<double>(Packed & 0xFFFF) / WeightScale;
-                Key.NextLeftWeight = static_cast<double>(Packed >> 16) / WeightScale;
+                Key.RightWeight    = static_cast<double>(Packed & 0xFFFF) / WEIGHT_SCALE;
+                Key.NextLeftWeight = static_cast<double>(Packed >> 16) / WEIGHT_SCALE;
             }
         }
 
@@ -801,7 +801,7 @@ void FFBXScene::ReadTakes()
                     const CHAR_T*   Property  = nullptr;
                     for (int32 Pair = 0; Pair < 3; ++Pair)
                     {
-                        Property = GroupName == TakeChannels[Pair][0] ? TakeChannels[Pair][1] : Property;
+                        Property = GroupName == TAKE_CHANNELS[Pair][0] ? TAKE_CHANNELS[Pair][1] : Property;
                     }
 
                     if (Property)

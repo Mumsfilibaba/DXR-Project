@@ -8,61 +8,61 @@
 #include <initializer_list>
 
 // The largest prime below 2^16, and the most bytes Adler-32 sums before its 32-bit sums could overflow
-static constexpr uint32 AdlerModulus   = 65521;
-static constexpr uint64 AdlerBlockSize = 5552;
+static constexpr uint32 ADLER_MODULUS    = 65521;
+static constexpr uint64 ADLER_BLOCK_SIZE = 5552;
 
 // A zlib header names DEFLATE with method 8, and its two bytes as a big-endian number are a multiple of 31
-static constexpr uint8 ZlibMethodDeflate       = 8;
-static constexpr uint8 ZlibPresetDictionaryBit = 0x20;
+static constexpr uint8 ZLIB_METHOD_DEFLATE        = 8;
+static constexpr uint8 ZLIB_PRESET_DICTIONARY_BIT = 0x20;
 
 // A gzip member's header: its magic, method and flags, whose extra field, name, comment and checksum follow the fixed part when they're set
-static constexpr uint64 GzipHeaderSize   = 10;
-static constexpr uint64 GzipTrailerSize  = 8;
-static constexpr uint8  GzipFlagChecksum = 0x02;
-static constexpr uint8  GzipFlagExtra    = 0x04;
-static constexpr uint8  GzipFlagName     = 0x08;
-static constexpr uint8  GzipFlagComment  = 0x10;
-static constexpr uint8  GzipFlagReserved = 0xE0;
+static constexpr uint64 GZIP_HEADER_SIZE   = 10;
+static constexpr uint64 GZIP_TRAILER_SIZE  = 8;
+static constexpr uint8  GZIP_FLAG_CHECKSUM = 0x02;
+static constexpr uint8  GZIP_FLAG_EXTRA    = 0x04;
+static constexpr uint8  GZIP_FLAG_NAME     = 0x08;
+static constexpr uint8  GZIP_FLAG_COMMENT  = 0x10;
+static constexpr uint8  GZIP_FLAG_RESERVED = 0xE0;
 
 // DEFLATE's alphabets: literals, the end of a block and match lengths in one, distances, and the code lengths both are sent as
-static constexpr int32 MaxCodeLength       = 15;
-static constexpr int32 NumLiteralSymbols   = 288;
-static constexpr int32 NumDistanceSymbols  = 32;
-static constexpr int32 NumLengthSymbols    = 19;
-static constexpr int32 MaxLiteralsSent     = DeflateFirstLength + DeflateLengthCodes;
-static constexpr int32 RepeatPrevious      = 16;
-static constexpr int32 RepeatZero          = 17;
+static constexpr int32 MAX_CODE_LENGTH      = 15;
+static constexpr int32 NUM_LITERAL_SYMBOLS  = 288;
+static constexpr int32 NUM_DISTANCE_SYMBOLS = 32;
+static constexpr int32 NUM_LENGTH_SYMBOLS   = 19;
+static constexpr int32 MAX_LITERALS_SENT    = DEFLATE_FIRST_LENGTH + DEFLATE_LENGTH_CODES;
+static constexpr int32 REPEAT_PREVIOUS      = 16;
+static constexpr int32 REPEAT_ZERO          = 17;
 
 // The code is our own, but how large the tables are, what an entry holds and how the fast loop fills its buffer follow libdeflate's design (Eric
 // Biggers, MIT). A code is looked up by its first bits, and a longer one by the rest in a table of its own, which its entry there leads to. Each of those
 // tables is full, so one of 2^n entries takes n + 1 codes at the least, which bounds what all of them take
-static constexpr int32 LiteralTableBits    = 11;
-static constexpr int32 DistanceTableBits   = 8;
-static constexpr int32 LengthTableBits     = 7;
-static constexpr int32 LiteralTableSize    = (1 << LiteralTableBits) + 1024;
-static constexpr int32 DistanceTableSize   = (1 << DistanceTableBits) + 512;
-static constexpr int32 LengthTableSize     = 1 << LengthTableBits;
+static constexpr int32 LITERAL_TABLE_BITS  = 11;
+static constexpr int32 DISTANCE_TABLE_BITS = 8;
+static constexpr int32 LENGTH_TABLE_BITS   = 7;
+static constexpr int32 LITERAL_TABLE_SIZE  = (1 << LITERAL_TABLE_BITS) + 1024;
+static constexpr int32 DISTANCE_TABLE_SIZE = (1 << DISTANCE_TABLE_BITS) + 512;
+static constexpr int32 LENGTH_TABLE_SIZE   = 1 << LENGTH_TABLE_BITS;
 
 // A table's entry: the bits its code takes with the extra bits after it, the bits of the code alone, what it is, and its value: the
 // literal, the base its extra bits are added to, or where the longer codes' table starts, whose index bits are then where the code's are
-static constexpr uint32 EntryTotalMask  = 0x3F;
-static constexpr uint32 EntryCodeShift  = 8;
-static constexpr uint32 EntryCodeMask   = 0x1F;
-static constexpr uint32 EntrySpecial    = 1u << 13;
-static constexpr uint32 EntryLiteral    = 1u << 14;
-static constexpr uint32 EntryStop       = 1u << 15;
-static constexpr uint32 EntryValueShift = 16;
+static constexpr uint32 ENTRY_TOTAL_MASK  = 0x3F;
+static constexpr uint32 ENTRY_CODE_SHIFT  = 8;
+static constexpr uint32 ENTRY_CODE_MASK   = 0x1F;
+static constexpr uint32 ENTRY_SPECIAL     = 1u << 13;
+static constexpr uint32 ENTRY_LITERAL     = 1u << 14;
+static constexpr uint32 ENTRY_STOP        = 1u << 15;
+static constexpr uint32 ENTRY_VALUE_SHIFT = 16;
 
 // A code nothing has, which only a corrupt stream uses: unlike an end of a block it has no value
-static constexpr uint32 InvalidEntry    = EntrySpecial | EntryStop;
+static constexpr uint32 INVALID_ENTRY = ENTRY_SPECIAL | ENTRY_STOP;
 
 // The order a dynamic block sends the lengths of the code lengths' own code in
-static constexpr uint8 LengthOrder[NumLengthSymbols] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
+static constexpr uint8 LENGTH_ORDER[NUM_LENGTH_SYMBOLS] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
 
 // While this much input and output is left, a literal run or a match is decoded without looking whether it is: two refills read a word
 // from up to a word on, and three literals and the longest match write as much, with a copy's last word past its end
-static constexpr int64 FastInputSize  = 16;
-static constexpr int64 FastOutputSize = 3 + DeflateMaxMatch + 32;
+static constexpr int64 FAST_INPUT_SIZE  = 16;
+static constexpr int64 FAST_OUTPUT_SIZE = 3 + DEFLATE_MAX_MATCH + 32;
 
 // The stream's bits, the first in each byte's lowest. Bits past Count in the buffer are either zero or already the ones that come next
 class FInflateBits
@@ -158,8 +158,8 @@ private:
 
 struct FInflateTables
 {
-    uint32 Literals[LiteralTableSize];
-    uint32 Distances[DistanceTableSize];
+    uint32 Literals[LITERAL_TABLE_SIZE];
+    uint32 Distances[DISTANCE_TABLE_SIZE];
 };
 
 // The next code of a length in the order codes are assigned, one added from the last bit up, as codes are read from their first bit
@@ -181,16 +181,16 @@ static FORCEINLINE uint32 NextCode(uint32 Code, int32 Length)
  */
 static bool MakeTable(const uint8* Lengths, int32 NumSymbols, const uint32* Symbols, int32 TableBits, uint32* Table, bool bMayBeEmpty)
 {
-    int32 LengthCounts[MaxCodeLength + 1] = {};
+    int32 LengthCounts[MAX_CODE_LENGTH + 1] = {};
     for (int32 Symbol = 0; Symbol < NumSymbols; ++Symbol)
     {
         LengthCounts[Lengths[Symbol]]++;
     }
 
-    int32 Offsets[MaxCodeLength + 2];
+    int32 Offsets[MAX_CODE_LENGTH + 2];
     int32 Left = 1;
     Offsets[1] = 0;
-    for (int32 Length = 1; Length <= MaxCodeLength; ++Length)
+    for (int32 Length = 1; Length <= MAX_CODE_LENGTH; ++Length)
     {
         Offsets[Length + 1] = Offsets[Length] + LengthCounts[Length];
         Left = Left * 2 - LengthCounts[Length];
@@ -200,7 +200,7 @@ static bool MakeTable(const uint8* Lengths, int32 NumSymbols, const uint32* Symb
         }
     }
 
-    const int32 NumUsed = Offsets[MaxCodeLength + 1];
+    const int32 NumUsed = Offsets[MAX_CODE_LENGTH + 1];
     if (Left > 0)
     {
         if (!bMayBeEmpty || NumUsed > 1 || LengthCounts[1] != NumUsed)
@@ -210,12 +210,12 @@ static bool MakeTable(const uint8* Lengths, int32 NumSymbols, const uint32* Symb
 
         for (int32 Index = 0; Index < (1 << TableBits); ++Index)
         {
-            Table[Index] = InvalidEntry;
+            Table[Index] = INVALID_ENTRY;
         }
     }
 
     // The symbols in the order their codes are assigned: by length, then as they're numbered
-    uint16 Sorted[NumLiteralSymbols];
+    uint16 Sorted[NUM_LITERAL_SYMBOLS];
     for (int32 Symbol = 0; Symbol < NumSymbols; ++Symbol)
     {
         if (Lengths[Symbol] != 0)
@@ -226,7 +226,7 @@ static bool MakeTable(const uint8* Lengths, int32 NumSymbols, const uint32* Symb
 
     const auto MakeEntry = [Symbols](int32 Symbol, int32 Length)
     {
-        return Symbols[Symbol] + (static_cast<uint32>(Length) | (static_cast<uint32>(Length) << EntryCodeShift));
+        return Symbols[Symbol] + (static_cast<uint32>(Length) | (static_cast<uint32>(Length) << ENTRY_CODE_SHIFT));
     };
 
     if (Left > 0)
@@ -263,7 +263,7 @@ static bool MakeTable(const uint8* Lengths, int32 NumSymbols, const uint32* Symb
     int32        Start      = 0;
     int32        Size       = 0;
     int32        End        = 1 << TableBits;
-    for (int32 Length = TableBits + 1; Length <= MaxCodeLength; ++Length)
+    for (int32 Length = TableBits + 1; Length <= MAX_CODE_LENGTH; ++Length)
     {
         for (int32 Count = LengthCounts[Length]; Count > 0; --Count)
         {
@@ -281,7 +281,7 @@ static bool MakeTable(const uint8* Lengths, int32 NumSymbols, const uint32* Symb
                 Start         = End;
                 Size          = 1 << Bits;
                 End          += Size;
-                Table[Prefix] = EntrySpecial | (static_cast<uint32>(Bits) << EntryCodeShift) | (static_cast<uint32>(Start) << EntryValueShift);
+                Table[Prefix] = ENTRY_SPECIAL | (static_cast<uint32>(Bits) << ENTRY_CODE_SHIFT) | (static_cast<uint32>(Start) << ENTRY_VALUE_SHIFT);
             }
 
             const uint32 Entry = MakeEntry(Sorted[Next++], Length);
@@ -300,47 +300,48 @@ static bool MakeTable(const uint8* Lengths, int32 NumSymbols, const uint32* Symb
 // The entries of the literal and length symbols and of the distances, without their codes' bits
 struct FInflateSymbols
 {
-    uint32 Literals[NumLiteralSymbols];
-    uint32 Distances[NumDistanceSymbols];
+    uint32 Literals[NUM_LITERAL_SYMBOLS];
+    uint32 Distances[NUM_DISTANCE_SYMBOLS];
 };
 
 static constexpr FInflateSymbols MakeInflateSymbols()
 {
     FInflateSymbols Symbols = {};
-    for (int32 Symbol = 0; Symbol < NumLiteralSymbols; ++Symbol)
+    for (int32 Symbol = 0; Symbol < NUM_LITERAL_SYMBOLS; ++Symbol)
     {
-        const int32 Length = Symbol - DeflateFirstLength;
-        Symbols.Literals[Symbol] = Symbol < DeflateEndOfBlock  ? EntryLiteral | (static_cast<uint32>(Symbol) << EntryValueShift)
-                                 : Symbol == DeflateEndOfBlock ? InvalidEntry | (1u << EntryValueShift)
-                                 : Symbol < MaxLiteralsSent    ? DeflateLengthExtraBits[Length] | (static_cast<uint32>(DeflateLengthBase[Length]) << EntryValueShift)
-                                                               : InvalidEntry;
+        const int32 Length = Symbol - DEFLATE_FIRST_LENGTH;
+        Symbols.Literals[Symbol] = Symbol < DEFLATE_END_OF_BLOCK  ? ENTRY_LITERAL | (static_cast<uint32>(Symbol) << ENTRY_VALUE_SHIFT)
+                                 : Symbol == DEFLATE_END_OF_BLOCK ? INVALID_ENTRY | (1u << ENTRY_VALUE_SHIFT)
+                                 : Symbol < MAX_LITERALS_SENT     ? DEFLATE_LENGTH_EXTRA_BITS[Length] |
+                                                                    (static_cast<uint32>(DEFLATE_LENGTH_BASE[Length]) << ENTRY_VALUE_SHIFT)
+                                                                  : INVALID_ENTRY;
     }
 
-    for (int32 Symbol = 0; Symbol < NumDistanceSymbols; ++Symbol)
+    for (int32 Symbol = 0; Symbol < NUM_DISTANCE_SYMBOLS; ++Symbol)
     {
-        Symbols.Distances[Symbol] = Symbol < DeflateDistanceCodes ? DeflateDistanceExtraBits[Symbol] | (static_cast<uint32>(DeflateDistanceBase[Symbol]) << EntryValueShift) : InvalidEntry;
+        Symbols.Distances[Symbol] = Symbol < DEFLATE_DISTANCE_CODES ? DEFLATE_DISTANCE_EXTRA_BITS[Symbol] | (static_cast<uint32>(DEFLATE_DISTANCE_BASE[Symbol]) << ENTRY_VALUE_SHIFT) : INVALID_ENTRY;
     }
 
     return Symbols;
 }
 
-static constexpr FInflateSymbols InflateSymbols = MakeInflateSymbols();
+static constexpr FInflateSymbols INFLATE_SYMBOLS = MakeInflateSymbols();
 
 // The codes of a block of type 1, which are always the same
 static FInflateTables MakeFixedTables()
 {
-    uint8 Lengths[NumLiteralSymbols];
-    for (int32 Symbol = 0; Symbol < NumLiteralSymbols; ++Symbol)
+    uint8 Lengths[NUM_LITERAL_SYMBOLS];
+    for (int32 Symbol = 0; Symbol < NUM_LITERAL_SYMBOLS; ++Symbol)
     {
         Lengths[Symbol] = Symbol < 144 ? uint8(8) : Symbol < 256 ? uint8(9) : Symbol < 280 ? uint8(7) : uint8(8);
     }
 
-    uint8 DistanceLengths[NumDistanceSymbols];
+    uint8 DistanceLengths[NUM_DISTANCE_SYMBOLS];
     Memory::Memset(DistanceLengths, 5, sizeof(DistanceLengths));
 
     FInflateTables Tables;
-    MakeTable(Lengths, NumLiteralSymbols, InflateSymbols.Literals, LiteralTableBits, Tables.Literals, false);
-    MakeTable(DistanceLengths, NumDistanceSymbols, InflateSymbols.Distances, DistanceTableBits, Tables.Distances, false);
+    MakeTable(Lengths, NUM_LITERAL_SYMBOLS, INFLATE_SYMBOLS.Literals, LITERAL_TABLE_BITS, Tables.Literals, false);
+    MakeTable(DistanceLengths, NUM_DISTANCE_SYMBOLS, INFLATE_SYMBOLS.Distances, DISTANCE_TABLE_BITS, Tables.Distances, false);
     return Tables;
 }
 
@@ -357,12 +358,12 @@ static bool ReadDynamicTables(FInflateBits& Bits, FInflateTables& OutTables)
     const int32 NumDistances = static_cast<int32>((Header >> 5) & 0x1F) + 1;
     const int32 NumLengths   = static_cast<int32>(Header >> 10) + 4;
     // RFC 1951 lets the lengths of distances 30 and 31 be sent, though no block may use them. zlib refuses that, and nothing writes it
-    if (NumLiterals > MaxLiteralsSent || NumDistances > DeflateDistanceCodes)
+    if (NumLiterals > MAX_LITERALS_SENT || NumDistances > DEFLATE_DISTANCE_CODES)
     {
         return false;
     }
 
-    uint8 LengthLengths[NumLengthSymbols] = {};
+    uint8 LengthLengths[NUM_LENGTH_SYMBOLS] = {};
     for (int32 Index = 0; Index < NumLengths; ++Index)
     {
         uint32 Length = 0;
@@ -371,29 +372,29 @@ static bool ReadDynamicTables(FInflateBits& Bits, FInflateTables& OutTables)
             return false;
         }
 
-        LengthLengths[LengthOrder[Index]] = static_cast<uint8>(Length);
+        LengthLengths[LENGTH_ORDER[Index]] = static_cast<uint8>(Length);
     }
 
-    uint32 LengthSymbols[NumLengthSymbols];
-    for (int32 Symbol = 0; Symbol < NumLengthSymbols; ++Symbol)
+    uint32 LengthSymbols[NUM_LENGTH_SYMBOLS];
+    for (int32 Symbol = 0; Symbol < NUM_LENGTH_SYMBOLS; ++Symbol)
     {
-        LengthSymbols[Symbol] = static_cast<uint32>(Symbol) << EntryValueShift;
+        LengthSymbols[Symbol] = static_cast<uint32>(Symbol) << ENTRY_VALUE_SHIFT;
     }
 
-    uint32 LengthTable[LengthTableSize];
-    if (!MakeTable(LengthLengths, NumLengthSymbols, LengthSymbols, LengthTableBits, LengthTable, false))
+    uint32 LengthTable[LENGTH_TABLE_SIZE];
+    if (!MakeTable(LengthLengths, NUM_LENGTH_SYMBOLS, LengthSymbols, LENGTH_TABLE_BITS, LengthTable, false))
     {
         return false;
     }
 
     // Both alphabets' lengths are one list, whose runs may cross from the first into the second
-    uint8       Lengths[MaxLiteralsSent + DeflateDistanceCodes];
+    uint8       Lengths[MAX_LITERALS_SENT + DEFLATE_DISTANCE_CODES];
     const int32 NumSent = NumLiterals + NumDistances;
     for (int32 Index = 0; Index < NumSent;)
     {
         Bits.Refill();
-        const uint32 Entry = LengthTable[Bits.GetBuffer() & (LengthTableSize - 1)];
-        const uint32 Used  = Entry & EntryTotalMask;
+        const uint32 Entry = LengthTable[Bits.GetBuffer() & (LENGTH_TABLE_SIZE - 1)];
+        const uint32 Used  = Entry & ENTRY_TOTAL_MASK;
         if (Used > Bits.GetCount())
         {
             return false;
@@ -401,43 +402,43 @@ static bool ReadDynamicTables(FInflateBits& Bits, FInflateTables& OutTables)
 
         Bits.Drop(Used);
 
-        const int32 Symbol = static_cast<int32>(Entry >> EntryValueShift);
-        if (Symbol < RepeatPrevious)
+        const int32 Symbol = static_cast<int32>(Entry >> ENTRY_VALUE_SHIFT);
+        if (Symbol < REPEAT_PREVIOUS)
         {
             Lengths[Index++] = static_cast<uint8>(Symbol);
             continue;
         }
 
         uint32 Extra = 0;
-        if ((Symbol == RepeatPrevious && Index == 0) || !Bits.Read(Symbol == RepeatPrevious ? 2 : Symbol == RepeatZero ? 3 : 7, Extra))
+        if ((Symbol == REPEAT_PREVIOUS && Index == 0) || !Bits.Read(Symbol == REPEAT_PREVIOUS ? 2 : Symbol == REPEAT_ZERO ? 3 : 7, Extra))
         {
             return false;
         }
 
-        const int32 Count = static_cast<int32>(Extra) + (Symbol <= RepeatZero ? 3 : 11);
+        const int32 Count = static_cast<int32>(Extra) + (Symbol <= REPEAT_ZERO ? 3 : 11);
         if (Count > NumSent - Index)
         {
             return false;
         }
 
-        Memory::Memset(Lengths + Index, Symbol == RepeatPrevious ? Lengths[Index - 1] : 0, static_cast<uint64>(Count));
+        Memory::Memset(Lengths + Index, Symbol == REPEAT_PREVIOUS ? Lengths[Index - 1] : 0, static_cast<uint64>(Count));
         Index += Count;
     }
 
-    return MakeTable(Lengths, NumLiterals, InflateSymbols.Literals, LiteralTableBits, OutTables.Literals, true) &&
-           MakeTable(Lengths + NumLiterals, NumDistances, InflateSymbols.Distances, DistanceTableBits, OutTables.Distances, true);
+    return MakeTable(Lengths, NumLiterals, INFLATE_SYMBOLS.Literals, LITERAL_TABLE_BITS, OutTables.Literals, true) &&
+           MakeTable(Lengths + NumLiterals, NumDistances, INFLATE_SYMBOLS.Distances, DISTANCE_TABLE_BITS, OutTables.Distances, true);
 }
 
 // Decodes a block's literals and matches to its end, each match from what Output holds from OutputStart on
 static bool InflateBlock(FInflateBits& Bits, const FInflateTables& Tables, const uint8* OutputStart, uint8*& InOutOutput, uint8* OutputEnd)
 {
     uint8* Output = InOutOutput;
-    if (Bits.GetNumBytesLeft() >= FastInputSize && OutputEnd - Output >= FastOutputSize)
+    if (Bits.GetNumBytesLeft() >= FAST_INPUT_SIZE && OutputEnd - Output >= FAST_OUTPUT_SIZE)
     {
         const uint32* const Literals   = Tables.Literals;
         const uint32* const Distances  = Tables.Distances;
-        const uint8* const  InputLast  = Bits.GetNext() + Bits.GetNumBytesLeft() - FastInputSize;
-        const uint8* const  OutputLast = OutputEnd - FastOutputSize;
+        const uint8* const  InputLast  = Bits.GetNext() + Bits.GetNumBytesLeft() - FAST_INPUT_SIZE;
+        const uint8* const  OutputLast = OutputEnd - FAST_OUTPUT_SIZE;
         const uint8*        Input      = Bits.GetNext();
         uint64              Buffer     = Bits.GetBuffer();
         uint32              Count      = Bits.GetCount();
@@ -453,51 +454,51 @@ static bool InflateBlock(FInflateBits& Bits, const FInflateTables& Tables, const
 
         const auto Drop = [&](uint32 Entry)
         {
-            Buffer >>= Entry & EntryTotalMask;
-            Count   -= Entry & EntryTotalMask;
+            Buffer >>= Entry & ENTRY_TOTAL_MASK;
+            Count   -= Entry & ENTRY_TOTAL_MASK;
         };
 
         do
         {
             Refill();
-            uint32 Entry = Literals[Buffer & ((1u << LiteralTableBits) - 1)];
-            if (Entry & EntryLiteral)
+            uint32 Entry = Literals[Buffer & ((1u << LITERAL_TABLE_BITS) - 1)];
+            if (Entry & ENTRY_LITERAL)
             {
                 // Three literals of the first table take 33 bits at most, and two and a match's length 42
                 Drop(Entry);
-                *Output++ = static_cast<uint8>(Entry >> EntryValueShift);
-                Entry     = Literals[Buffer & ((1u << LiteralTableBits) - 1)];
-                if (Entry & EntryLiteral)
+                *Output++ = static_cast<uint8>(Entry >> ENTRY_VALUE_SHIFT);
+                Entry     = Literals[Buffer & ((1u << LITERAL_TABLE_BITS) - 1)];
+                if (Entry & ENTRY_LITERAL)
                 {
                     Drop(Entry);
-                    *Output++ = static_cast<uint8>(Entry >> EntryValueShift);
-                    Entry     = Literals[Buffer & ((1u << LiteralTableBits) - 1)];
-                    if (Entry & EntryLiteral)
+                    *Output++ = static_cast<uint8>(Entry >> ENTRY_VALUE_SHIFT);
+                    Entry     = Literals[Buffer & ((1u << LITERAL_TABLE_BITS) - 1)];
+                    if (Entry & ENTRY_LITERAL)
                     {
                         Drop(Entry);
-                        *Output++ = static_cast<uint8>(Entry >> EntryValueShift);
+                        *Output++ = static_cast<uint8>(Entry >> ENTRY_VALUE_SHIFT);
                         continue;
                     }
                 }
             }
 
-            if (Entry & EntrySpecial)
+            if (Entry & ENTRY_SPECIAL)
             {
-                if (!(Entry & EntryStop))
+                if (!(Entry & ENTRY_STOP))
                 {
-                    const uint32 IndexBits = (Entry >> EntryCodeShift) & EntryCodeMask;
-                    Entry = Literals[(Entry >> EntryValueShift) + ((Buffer >> LiteralTableBits) & ((1u << IndexBits) - 1))];
-                    if (Entry & EntryLiteral)
+                    const uint32 IndexBits = (Entry >> ENTRY_CODE_SHIFT) & ENTRY_CODE_MASK;
+                    Entry = Literals[(Entry >> ENTRY_VALUE_SHIFT) + ((Buffer >> LITERAL_TABLE_BITS) & ((1u << IndexBits) - 1))];
+                    if (Entry & ENTRY_LITERAL)
                     {
                         Drop(Entry);
-                        *Output++ = static_cast<uint8>(Entry >> EntryValueShift);
+                        *Output++ = static_cast<uint8>(Entry >> ENTRY_VALUE_SHIFT);
                         continue;
                     }
                 }
 
-                if (Entry & EntryStop)
+                if (Entry & ENTRY_STOP)
                 {
-                    if ((Entry >> EntryValueShift) == 0)
+                    if ((Entry >> ENTRY_VALUE_SHIFT) == 0)
                     {
                         return false;
                     }
@@ -508,26 +509,26 @@ static bool InflateBlock(FInflateBits& Bits, const FInflateTables& Tables, const
                 }
             }
 
-            const uint32 Length = (Entry >> EntryValueShift) + static_cast<uint32>((Buffer & ((uint64(1) << (Entry & EntryTotalMask)) - 1)) >> ((Entry >> EntryCodeShift) & EntryCodeMask));
+            const uint32 Length = (Entry >> ENTRY_VALUE_SHIFT) + static_cast<uint32>((Buffer & ((uint64(1) << (Entry & ENTRY_TOTAL_MASK)) - 1)) >> ((Entry >> ENTRY_CODE_SHIFT) & ENTRY_CODE_MASK));
             Drop(Entry);
             Refill();
 
-            Entry = Distances[Buffer & ((1u << DistanceTableBits) - 1)];
-            if (Entry & EntrySpecial)
+            Entry = Distances[Buffer & ((1u << DISTANCE_TABLE_BITS) - 1)];
+            if (Entry & ENTRY_SPECIAL)
             {
-                if (!(Entry & EntryStop))
+                if (!(Entry & ENTRY_STOP))
                 {
-                    const uint32 IndexBits = (Entry >> EntryCodeShift) & EntryCodeMask;
-                    Entry = Distances[(Entry >> EntryValueShift) + ((Buffer >> DistanceTableBits) & ((1u << IndexBits) - 1))];
+                    const uint32 IndexBits = (Entry >> ENTRY_CODE_SHIFT) & ENTRY_CODE_MASK;
+                    Entry = Distances[(Entry >> ENTRY_VALUE_SHIFT) + ((Buffer >> DISTANCE_TABLE_BITS) & ((1u << IndexBits) - 1))];
                 }
 
-                if (Entry & EntryStop)
+                if (Entry & ENTRY_STOP)
                 {
                     return false;
                 }
             }
 
-            const uint64 Distance = (Entry >> EntryValueShift) + ((Buffer & ((uint64(1) << (Entry & EntryTotalMask)) - 1)) >> ((Entry >> EntryCodeShift) & EntryCodeMask));
+            const uint64 Distance = (Entry >> ENTRY_VALUE_SHIFT) + ((Buffer & ((uint64(1) << (Entry & ENTRY_TOTAL_MASK)) - 1)) >> ((Entry >> ENTRY_CODE_SHIFT) & ENTRY_CODE_MASK));
             Drop(Entry);
             if (Distance > static_cast<uint64>(Output - OutputStart))
             {
@@ -551,20 +552,20 @@ static bool InflateBlock(FInflateBits& Bits, const FInflateTables& Tables, const
     {
         Bits.Refill();
         uint32 Entry = Table[Bits.GetBuffer() & ((1u << TableBits) - 1)];
-        if ((Entry & (EntrySpecial | EntryStop)) == EntrySpecial)
+        if ((Entry & (ENTRY_SPECIAL | ENTRY_STOP)) == ENTRY_SPECIAL)
         {
-            const uint32 IndexBits = (Entry >> EntryCodeShift) & EntryCodeMask;
-            Entry = Table[(Entry >> EntryValueShift) + ((Bits.GetBuffer() >> TableBits) & ((1u << IndexBits) - 1))];
+            const uint32 IndexBits = (Entry >> ENTRY_CODE_SHIFT) & ENTRY_CODE_MASK;
+            Entry = Table[(Entry >> ENTRY_VALUE_SHIFT) + ((Bits.GetBuffer() >> TableBits) & ((1u << IndexBits) - 1))];
         }
 
-        const uint32 Total = Entry & EntryTotalMask;
-        if (Total > Bits.GetCount() || ((Entry & EntryStop) && (Entry >> EntryValueShift) == 0))
+        const uint32 Total = Entry & ENTRY_TOTAL_MASK;
+        if (Total > Bits.GetCount() || ((Entry & ENTRY_STOP) && (Entry >> ENTRY_VALUE_SHIFT) == 0))
         {
             return false;
         }
 
         OutEntry = Entry;
-        OutValue = (Entry >> EntryValueShift) + static_cast<uint32>((Bits.GetBuffer() & ((uint64(1) << Total) - 1)) >> ((Entry >> EntryCodeShift) & EntryCodeMask));
+        OutValue = (Entry >> ENTRY_VALUE_SHIFT) + static_cast<uint32>((Bits.GetBuffer() & ((uint64(1) << Total) - 1)) >> ((Entry >> ENTRY_CODE_SHIFT) & ENTRY_CODE_MASK));
         Bits.Drop(Total);
         return true;
     };
@@ -573,18 +574,18 @@ static bool InflateBlock(FInflateBits& Bits, const FInflateTables& Tables, const
     {
         uint32 Entry = 0;
         uint32 Value = 0;
-        if (!Decode(Tables.Literals, LiteralTableBits, Entry, Value))
+        if (!Decode(Tables.Literals, LITERAL_TABLE_BITS, Entry, Value))
         {
             return false;
         }
 
-        if (Entry & EntryStop)
+        if (Entry & ENTRY_STOP)
         {
             InOutOutput = Output;
             return true;
         }
 
-        if (Entry & EntryLiteral)
+        if (Entry & ENTRY_LITERAL)
         {
             if (Output == OutputEnd)
             {
@@ -596,7 +597,7 @@ static bool InflateBlock(FInflateBits& Bits, const FInflateTables& Tables, const
         }
 
         const uint32 Length = Value;
-        if (!Decode(Tables.Distances, DistanceTableBits, Entry, Value) || Value > static_cast<uint64>(Output - OutputStart) || Length > static_cast<uint64>(OutputEnd - Output))
+        if (!Decode(Tables.Distances, DISTANCE_TABLE_BITS, Entry, Value) || Value > static_cast<uint64>(Output - OutputStart) || Length > static_cast<uint64>(OutputEnd - Output))
         {
             return false;
         }
@@ -687,14 +688,14 @@ static bool InflateStream(const uint8* Input, uint64 InputSize, uint8* Output, u
 // A gzip member's header, whose size it gives, or false for one that isn't
 static bool ReadGzipHeader(const uint8* Input, uint64 InputSize, uint64& OutSize)
 {
-    if (InputSize < GzipHeaderSize || Input[0] != 0x1F || Input[1] != 0x8B || Input[2] != ZlibMethodDeflate || (Input[3] & GzipFlagReserved) != 0)
+    if (InputSize < GZIP_HEADER_SIZE || Input[0] != 0x1F || Input[1] != 0x8B || Input[2] != ZLIB_METHOD_DEFLATE || (Input[3] & GZIP_FLAG_RESERVED) != 0)
     {
         return false;
     }
 
     const uint8 Flags    = Input[3];
-    uint64      Position = GzipHeaderSize;
-    if (Flags & GzipFlagExtra)
+    uint64      Position = GZIP_HEADER_SIZE;
+    if (Flags & GZIP_FLAG_EXTRA)
     {
         if (InputSize - Position < 2)
         {
@@ -712,7 +713,7 @@ static bool ReadGzipHeader(const uint8* Input, uint64 InputSize, uint64& OutSize
     }
 
     // Each ends with a zero
-    for (const uint8 Flag : { GzipFlagName, GzipFlagComment })
+    for (const uint8 Flag : { GZIP_FLAG_NAME, GZIP_FLAG_COMMENT })
     {
         if (Flags & Flag)
         {
@@ -728,7 +729,7 @@ static bool ReadGzipHeader(const uint8* Input, uint64 InputSize, uint64& OutSize
         }
     }
 
-    if (Flags & GzipFlagChecksum)
+    if (Flags & GZIP_FLAG_CHECKSUM)
     {
         if (InputSize - Position < 2 || (CRC32::Generate(Input, Position) & 0xFFFFu) != ByteOrder::ReadLittleEndian<uint16>(Input + Position))
         {
@@ -757,7 +758,7 @@ bool Inflate::DecompressZlib(const uint8* Input, uint64 InputSize, uint8* Output
 
     const uint8 MethodAndInfo = Input[0];
     const uint8 Flags         = Input[1];
-    if ((MethodAndInfo & 0x0F) != ZlibMethodDeflate || (MethodAndInfo >> 4) > 7 || ((uint32(MethodAndInfo) << 8) | Flags) % 31 != 0 || (Flags & ZlibPresetDictionaryBit) != 0)
+    if ((MethodAndInfo & 0x0F) != ZLIB_METHOD_DEFLATE || (MethodAndInfo >> 4) > 7 || ((uint32(MethodAndInfo) << 8) | Flags) % 31 != 0 || (Flags & ZLIB_PRESET_DICTIONARY_BIT) != 0)
     {
         return false;
     }
@@ -805,13 +806,13 @@ bool Inflate::DecompressGzip(const uint8* Input, uint64 InputSize, uint8* Output
 
         // The checksum and the size of what the member held, the size without what's past 32 bits
         Position += HeaderSize + Consumed;
-        if (InputSize - Position < GzipTrailerSize || ByteOrder::ReadLittleEndian<uint32>(Input + Position) != CRC32::Generate(Output + Total, Written) ||
+        if (InputSize - Position < GZIP_TRAILER_SIZE || ByteOrder::ReadLittleEndian<uint32>(Input + Position) != CRC32::Generate(Output + Total, Written) ||
             ByteOrder::ReadLittleEndian<uint32>(Input + Position + 4) != static_cast<uint32>(Written))
         {
             return false;
         }
 
-        Position += GzipTrailerSize;
+        Position += GZIP_TRAILER_SIZE;
         Total    += Written;
 
         // Some writers fill their last block with zeros
@@ -835,15 +836,15 @@ uint32 Inflate::Adler32(const uint8* Bytes, uint64 Size)
     uint32 B = 0;
     while (Size > 0)
     {
-        const uint64 Block = Size < AdlerBlockSize ? Size : AdlerBlockSize;
+        const uint64 Block = Size < ADLER_BLOCK_SIZE ? Size : ADLER_BLOCK_SIZE;
         for (uint64 Index = 0; Index < Block; ++Index)
         {
             A += Bytes[Index];
             B += A;
         }
 
-        A     %= AdlerModulus;
-        B     %= AdlerModulus;
+        A     %= ADLER_MODULUS;
+        B     %= ADLER_MODULUS;
         Bytes += Block;
         Size  -= Block;
     }

@@ -7,16 +7,16 @@
 
 // After CompuServe's GIF89a specification (1990)
 
-static constexpr uint64 HeaderSize        = 13;
-static constexpr int32  MaxCodes          = 4096;
-static constexpr int32  MaxCodeWidth      = 12;
-static constexpr uint8  BlockExtension    = 0x21;
-static constexpr uint8  BlockImage        = 0x2C;
-static constexpr uint8  BlockTrailer      = 0x3B;
-static constexpr uint8  LabelControl      = 0xF9;
-static constexpr uint8  LabelPlainText    = 0x01;
-static constexpr int32  DisposeBackground = 2;
-static constexpr int32  DisposePrevious   = 3;
+static constexpr uint64 HEADER_SIZE        = 13;
+static constexpr int32  MAX_CODES          = 4096;
+static constexpr int32  MAX_CODE_WIDTH     = 12;
+static constexpr uint8  BLOCK_EXTENSION    = 0x21;
+static constexpr uint8  BLOCK_IMAGE        = 0x2C;
+static constexpr uint8  BLOCK_TRAILER      = 0x3B;
+static constexpr uint8  LABEL_CONTROL      = 0xF9;
+static constexpr uint8  LABEL_PLAIN_TEXT   = 0x01;
+static constexpr int32  DISPOSE_BACKGROUND = 2;
+static constexpr int32  DISPOSE_PREVIOUS   = 3;
 
 // The rows of an interlaced image in the order they're stored: every 8th from 0, every 8th from 4, every 4th from 2, every 2nd from 1
 struct FInterlacePass
@@ -25,7 +25,7 @@ struct FInterlacePass
     int32 Step;
 };
 
-static constexpr FInterlacePass InterlacePasses[4] = { { 0, 8 }, { 4, 8 }, { 2, 4 }, { 1, 2 } };
+static constexpr FInterlacePass INTERLACE_PASSES[4] = { { 0, 8 }, { 4, 8 }, { 2, 4 }, { 1, 2 } };
 
 // Past a run of data sub-blocks and their zero-length terminator, or to the end of the data
 static uint64 SkipSubBlocks(const uint8* Data, uint64 Size, uint64 Position)
@@ -110,10 +110,10 @@ static bool DecodeLZW(const uint8* Data, uint64 Size, uint64& InOutPosition, int
     const int32 Clear = 1 << MinCodeWidth;
     const int32 End   = Clear + 1;
 
-    int16  Prefix[MaxCodes];
-    uint8  Suffix[MaxCodes];
-    uint8  First[MaxCodes];
-    uint16 Length[MaxCodes];
+    int16  Prefix[MAX_CODES];
+    uint8  Suffix[MAX_CODES];
+    uint8  First[MAX_CODES];
+    uint16 Length[MAX_CODES];
     for (int32 Code = 0; Code < Clear; ++Code)
     {
         Prefix[Code] = -1;
@@ -185,21 +185,21 @@ static bool DecodeLZW(const uint8* Data, uint64 Size, uint64& InOutPosition, int
             continue;
         }
 
-        if (Code > Next || (Code == Next && Next >= MaxCodes))
+        if (Code > Next || (Code == Next && Next >= MAX_CODES))
         {
             bComplete = false;
             break;
         }
 
         // A full table stays as it is, its codes 12 bits wide, until a clear code
-        if (Next < MaxCodes)
+        if (Next < MAX_CODES)
         {
             Prefix[Next] = static_cast<int16>(Previous);
             Suffix[Next] = First[Code == Next ? Previous : Code];
             First[Next]  = First[Previous];
             Length[Next] = static_cast<uint16>(Length[Previous] + 1);
             ++Next;
-            if (Next == (1 << Width) && Width < MaxCodeWidth)
+            if (Next == (1 << Width) && Width < MAX_CODE_WIDTH)
             {
                 ++Width;
             }
@@ -229,7 +229,7 @@ bool GIF::Read(const uint8* Data, uint64 Size, bool bDecode, int32 Frame, FGIFIm
         return false;
     }
 
-    if (Size < HeaderSize)
+    if (Size < HEADER_SIZE)
     {
         OutError = FString(TEXT("its logical screen descriptor is cut short"));
         return false;
@@ -239,8 +239,8 @@ bool GIF::Read(const uint8* Data, uint64 Size, bool bDecode, int32 Frame, FGIFIm
     int32        Height      = ByteOrder::ReadLittleEndian<uint16>(Data + 8);
     const uint8  ScreenFlags = Data[10];
     const int32  GlobalSize  = (ScreenFlags & 0x80) ? 2 << (ScreenFlags & 7) : 0;
-    const uint8* Global      = Data + HeaderSize;
-    uint64       Position    = HeaderSize + uint64(GlobalSize) * 3;
+    const uint8* Global      = Data + HEADER_SIZE;
+    uint64       Position    = HEADER_SIZE + uint64(GlobalSize) * 3;
     if (Position > Size)
     {
         OutError = FString(TEXT("its global colour table runs past the end of the file"));
@@ -257,13 +257,13 @@ bool GIF::Read(const uint8* Data, uint64 Size, bool bDecode, int32 Frame, FGIFIm
 
     TArray<FFrameInfo> Frames;
     FFrameInfo         Control;
-    while (Position < Size && Data[Position] != BlockTrailer)
+    while (Position < Size && Data[Position] != BLOCK_TRAILER)
     {
         const uint8 Block = Data[Position];
-        if (Block == BlockExtension && Position + 1 < Size)
+        if (Block == BLOCK_EXTENSION && Position + 1 < Size)
         {
             const uint8 Label = Data[Position + 1];
-            if (Label == LabelControl && Position + 7 < Size && Data[Position + 2] >= 4)
+            if (Label == LABEL_CONTROL && Position + 7 < Size && Data[Position + 2] >= 4)
             {
                 const uint8 Packed  = Data[Position + 3];
                 Control.Disposal    = (Packed >> 2) & 7;
@@ -273,7 +273,7 @@ bool GIF::Read(const uint8* Data, uint64 Size, bool bDecode, int32 Frame, FGIFIm
             Position = SkipSubBlocks(Data, Size, Position + 2);
 
             // Plain text is drawn by the graphic control extension before it, which then no longer applies to an image
-            if (Label == LabelPlainText)
+            if (Label == LABEL_PLAIN_TEXT)
             {
                 Control = FFrameInfo();
             }
@@ -281,7 +281,7 @@ bool GIF::Read(const uint8* Data, uint64 Size, bool bDecode, int32 Frame, FGIFIm
             continue;
         }
 
-        if (Block != BlockImage)
+        if (Block != BLOCK_IMAGE)
         {
             if (Frames.IsEmpty())
             {
@@ -348,7 +348,7 @@ bool GIF::Read(const uint8* Data, uint64 Size, bool bDecode, int32 Frame, FGIFIm
                             ByteOrder::ReadLittleEndian<uint16>(First + 5) < Width || ByteOrder::ReadLittleEndian<uint16>(First + 7) < Height;
         for (int32 Index = 0; Index <= Frame; ++Index)
         {
-            bTransparent = bTransparent || Frames[Index].Transparent >= 0 || Frames[Index].Disposal >= DisposeBackground;
+            bTransparent = bTransparent || Frames[Index].Transparent >= 0 || Frames[Index].Disposal >= DISPOSE_BACKGROUND;
         }
 
         OutImage.NumChannels = bTransparent ? 4 : 3;
@@ -404,7 +404,7 @@ bool GIF::Read(const uint8* Data, uint64 Size, bool bDecode, int32 Frame, FGIFIm
             OutImage.Warnings.Add(FString::Printf(TEXT("Its frame %d's image data ends early or holds a code LZW can't have, so the rest of it is drawn with index 0"), Index));
         }
 
-        if (Info.Disposal == DisposePrevious && Index < Frame)
+        if (Info.Disposal == DISPOSE_PREVIOUS && Index < Frame)
         {
             Before = OutImage.Pixels;
         }
@@ -417,13 +417,13 @@ bool GIF::Read(const uint8* Data, uint64 Size, bool bDecode, int32 Frame, FGIFIm
             int32 Row = Stored;
             if (Flags & 0x40)
             {
-                while (Pass < 4 && InterlacePasses[Pass].Start + PassRow * InterlacePasses[Pass].Step >= FrameHeight)
+                while (Pass < 4 && INTERLACE_PASSES[Pass].Start + PassRow * INTERLACE_PASSES[Pass].Step >= FrameHeight)
                 {
                     ++Pass;
                     PassRow = 0;
                 }
 
-                Row = InterlacePasses[Pass].Start + PassRow * InterlacePasses[Pass].Step;
+                Row = INTERLACE_PASSES[Pass].Start + PassRow * INTERLACE_PASSES[Pass].Step;
                 ++PassRow;
             }
 
@@ -459,7 +459,7 @@ bool GIF::Read(const uint8* Data, uint64 Size, bool bDecode, int32 Frame, FGIFIm
         }
 
         // Before the next frame, this one's area is cleared or put back as its disposal asks
-        if (Index < Frame && Info.Disposal == DisposeBackground)
+        if (Index < Frame && Info.Disposal == DISPOSE_BACKGROUND)
         {
             for (int32 Y = Top; Y < Math::Min(Top + FrameHeight, Height); ++Y)
             {
@@ -470,7 +470,7 @@ bool GIF::Read(const uint8* Data, uint64 Size, bool bDecode, int32 Frame, FGIFIm
                 }
             }
         }
-        else if (Index < Frame && Info.Disposal == DisposePrevious)
+        else if (Index < Frame && Info.Disposal == DISPOSE_PREVIOUS)
         {
             OutImage.Pixels = ::Move(Before);
             Canvas          = OutImage.Pixels.Data();

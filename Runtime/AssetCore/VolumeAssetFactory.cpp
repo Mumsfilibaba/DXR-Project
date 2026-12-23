@@ -18,10 +18,10 @@
 
 // How much memory a sequence's frames in flight may take, each counted at four times its file's bytes: the trees it's read into and the
 // NanoVDB buffers written from them
-static constexpr int64 SequenceMemoryBudget  = int64(4) << 30;
-static constexpr int64 FrameBytesPerFileByte = 4;
+static constexpr int64 SEQUENCE_MEMORY_BUDGET    = int64(4) << 30;
+static constexpr int64 FRAME_BYTES_PER_FILE_BYTE = 4;
 
-static constexpr const CHAR_T* PrecisionNames[] = { TEXT("Float"), TEXT("Fp4"), TEXT("Fp8"), TEXT("Fp16"), TEXT("FpN") };
+static constexpr const CHAR_T* PRECISION_NAMES[] = { TEXT("Float"), TEXT("Fp4"), TEXT("Fp8"), TEXT("Fp16"), TEXT("FpN") };
 
 // The import's settings: how floats are stored, as floats or quantized, and FpN's tolerance, below 0 for NanoVDB's default by grid class
 static bool ReadSettings(const FJsonValue& Settings, FNanoVDBOptions& OutOptions, FString& OutError)
@@ -33,9 +33,9 @@ static bool ReadSettings(const FJsonValue& Settings, FNanoVDBOptions& OutOptions
     {
         const FString Name  = Precision->GetStringOr(TEXT(""));
         int32         Found = -1;
-        for (int32 Index = 0; Index < static_cast<int32>(sizeof(PrecisionNames) / sizeof(PrecisionNames[0])); ++Index)
+        for (int32 Index = 0; Index < static_cast<int32>(sizeof(PRECISION_NAMES) / sizeof(PRECISION_NAMES[0])); ++Index)
         {
-            Found = Name == PrecisionNames[Index] ? Index : Found;
+            Found = Name == PRECISION_NAMES[Index] ? Index : Found;
         }
 
         if (Found < 0)
@@ -884,7 +884,7 @@ bool FVolumeAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedA
     }
 
     OutSettings = FJsonValue::MakeObject();
-    OutSettings.AddMember(TEXT("Precision"), FJsonValue(FString(PrecisionNames[static_cast<int32>(Options.Precision)])));
+    OutSettings.AddMember(TEXT("Precision"), FJsonValue(FString(PRECISION_NAMES[static_cast<int32>(Options.Precision)])));
     OutSettings.AddMember(TEXT("Tolerance"), FJsonValue(static_cast<double>(Options.Tolerance)));
     OutSettings.AddMember(TEXT("Sequence"), FJsonValue(bSequence));
     OutSettings.AddMember(TEXT("FrameRate"), FJsonValue(FrameRate));
@@ -1032,7 +1032,7 @@ bool FVolumeAssetFactory::Import(FAssetImportContext& Context, TArray<FImportedA
     }
 
     const int32 NumThreads  = FTaskGraph::IsInitialized() ? FTaskGraph::Get().GetNumAnyThreadWorkers() + 1 : 1;
-    const int32 NumByMemory = static_cast<int32>(Math::Max<int64>(SequenceMemoryBudget / (LargestFile * FrameBytesPerFileByte), 1));
+    const int32 NumByMemory = static_cast<int32>(Math::Max<int64>(SEQUENCE_MEMORY_BUDGET / (LargestFile * FRAME_BYTES_PER_FILE_BYTE), 1));
     const int32 NumWorkers  = Math::Min(Math::Min(NumThreads, NumByMemory), Files.Size());
     TAtomicInt<int32> NextFrame(0);
     Tasks::ParallelFor(NumWorkers, [&](int32)

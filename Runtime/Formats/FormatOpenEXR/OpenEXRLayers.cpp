@@ -9,12 +9,12 @@
 
 // OpenEXR's chroma filter: the weights of the samples at odd distances from the one rebuilt, from 13 before it to 13 after, in the order
 // its sums take them
-static constexpr int32 ChromaTaps                = 14;
-static constexpr float ChromaFilter[ChromaTaps] = { 0.002128f, -0.007540f, 0.019597f, -0.043159f, 0.087929f, -0.186077f, 0.627123f,
+static constexpr int32 CHROMA_TAPS                = 14;
+static constexpr float CHROMA_FILTER[CHROMA_TAPS] = { 0.002128f, -0.007540f, 0.019597f, -0.043159f, 0.087929f, -0.186077f, 0.627123f,
     0.627123f, -0.186077f, 0.087929f, -0.043159f, 0.019597f, -0.007540f, 0.002128f };
 
 // The fewest pixels worth a task of their own
-static constexpr int32 PixelsPerJob = 65536;
+static constexpr int32 PIXELS_PER_JOB = 65536;
 
 // Each step rounds as OpenEXR's do, so the order of its float operations is kept
 DISABLE_FAST_FLOAT_MATH
@@ -93,7 +93,7 @@ static void SpreadChannel(const FEXRImage& Image, int32 LevelIndex, int32 Channe
                 *Out = Line[X / Channel.XSampling];
             }
         }
-    }, PixelsPerJob / Math::Max(Level.Width, 1));
+    }, PIXELS_PER_JOB / Math::Max(Level.Width, 1));
 }
 
 // A line's luminance, alpha and chroma: the chroma, sampled at every other pixel of every other line, rebuilt between its samples on the
@@ -135,9 +135,9 @@ static void ReadYcaLine(const TArray64<float> (&Planes)[4], int32 Width, int32 L
             if (X & 1)
             {
                 Value = 0.0f;
-                for (int32 Tap = 0; Tap < ChromaTaps; ++Tap)
+                for (int32 Tap = 0; Tap < CHROMA_TAPS; ++Tap)
                 {
-                    Value += Sample(Planes[Plane], X - 13 + Tap * 2) * ChromaFilter[Tap];
+                    Value += Sample(Planes[Plane], X - 13 + Tap * 2) * CHROMA_FILTER[Tap];
                 }
             }
 
@@ -260,11 +260,11 @@ static void ConvertSubsampledChroma(const FEXRImage& Image, const FEXRLayer& Lay
             {
                 RedChroma  = 0.0f;
                 BlueChroma = 0.0f;
-                for (int32 Tap = 0; Tap < ChromaTaps; ++Tap)
+                for (int32 Tap = 0; Tap < CHROMA_TAPS; ++Tap)
                 {
                     const FYcaLine& Source = GetLine(Line - 13 + Tap * 2);
-                    RedChroma  += Source.RedChroma[X] * ChromaFilter[Tap];
-                    BlueChroma += Source.BlueChroma[X] * ChromaFilter[Tap];
+                    RedChroma  += Source.RedChroma[X] * CHROMA_FILTER[Tap];
+                    BlueChroma += Source.BlueChroma[X] * CHROMA_FILTER[Tap];
                 }
 
                 RedChroma  = ToHalf(RedChroma);

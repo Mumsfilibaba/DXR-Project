@@ -27,7 +27,7 @@
 #include <limits>
 
 // How much of the frames meshes are made from may wait for workers at once
-static constexpr int64 PendingMeshBudget = int64(1) << 30;
+static constexpr int64 PENDING_MESH_BUDGET = int64(1) << 30;
 
 static int64 GetSourceFrameBytes(const FGeometryCacheSourceFrame& Frame)
 {
@@ -39,27 +39,27 @@ static int64 GetSourceFrameBytes(const FGeometryCacheSourceFrame& Frame)
 // The schemas as UsdGeom, UsdShade and UsdPreviewSurface define them (Apache 2.0 modified, Copyright Pixar): xform ops composed for row
 // vectors with the last op in xformOpOrder applied first, primvars by their interpolation, and the preview surface's inputs and fallbacks
 
-static constexpr double Pi               = 3.14159265358979323846;
-static constexpr double DegreesToRadians = Pi / 180.0;
+static constexpr double PI                 = 3.14159265358979323846;
+static constexpr double DEGREES_TO_RADIANS = PI / 180.0;
 
 // How deep collections may include or refer to one another, how often one membership query may come back to a collection it has expanded, and
 // how many patterns an expression may have once those it refers to are part of it
-static constexpr int32 MaxCollectionDepth    = 64;
-static constexpr int32 MaxCollectionRepeats  = 1000;
-static constexpr int64 MaxCollectionPatterns = 1 << 17;
+static constexpr int32 MAX_COLLECTION_DEPTH    = 64;
+static constexpr int32 MAX_COLLECTION_REPEATS  = 1000;
+static constexpr int64 MAX_COLLECTION_PATTERNS = 1 << 17;
 
 // How deep in the stage the instancers being converted may lie, added up, and how many prims those inside the prototypes of others may convert
-static constexpr int32 MaxInstancerDepth = 256;
-static constexpr int32 MaxNestedPrims    = 1 << 20;
+static constexpr int32 MAX_INSTANCER_DEPTH = 256;
+static constexpr int32 MAX_NESTED_PRIMS    = 1 << 20;
 
 // UsdPreviewSurface's normal map is read as twice the texture less one, and to this precision
-static constexpr double ScaleTolerance = 1.0e-3;
+static constexpr double SCALE_TOLERANCE = 1.0e-3;
 
 // UsdGeom's fallbacks for a stage that doesn't author its units or up axis
-static constexpr double DefaultMetersPerUnit = 0.01;
+static constexpr double DEFAULT_METERS_PER_UNIT = 0.01;
 
-static constexpr const CHAR_T* MapSuffixes[]     = { TEXT("_BaseColor"), TEXT("_Base_Color"), TEXT("_Albedo"), TEXT("_Diffuse"), TEXT("_Color"), TEXT("_Col") };
-static constexpr const CHAR_T* ImageExtensions[] = { TEXT(".tif"), TEXT(".tiff"), TEXT(".png"), TEXT(".jpg"), TEXT(".jpeg"), TEXT(".exr"), TEXT(".tga"), TEXT(".dds"), TEXT(".bmp"), TEXT(".psd") };
+static constexpr const CHAR_T* MAP_SUFFIXES[]     = { TEXT("_BaseColor"), TEXT("_Base_Color"), TEXT("_Albedo"), TEXT("_Diffuse"), TEXT("_Color"), TEXT("_Col") };
+static constexpr const CHAR_T* IMAGE_EXTENSIONS[] = { TEXT(".tif"), TEXT(".tiff"), TEXT(".png"), TEXT(".jpg"), TEXT(".jpeg"), TEXT(".exr"), TEXT(".tga"), TEXT(".dds"), TEXT(".bmp"), TEXT(".psd") };
 
 // A unit quaternion as a rotation for row vectors, from its real part and imaginary parts
 static FDoubleMatrix MakeQuaternionRotation(double Real, double I, double J, double K)
@@ -189,16 +189,16 @@ struct FUSDSkeletonEntry
 };
 
 // The steps a NURBS patch is tessellated with across each knot span where it isn't linear
-static constexpr int32 NurbsSegmentsPerSpan = 8;
+static constexpr int32 NURBS_SEGMENTS_PER_SPAN = 8;
 
 // How far short of a whole frame a mesh's samples may end and still reach it, and the most frames a geometry cache is made with
-static constexpr double FrameTolerance = 1e-6;
-static constexpr int32  MaxCacheFrames = 1 << 20;
+static constexpr double FRAME_TOLERANCE  = 1e-6;
+static constexpr int32  MAX_CACHE_FRAMES = 1 << 20;
 
 // The radial and axial resolutions HdsiImplicitSurfaceSceneIndex tessellates spheres, cones, cylinders and capsules with
-static constexpr int32 GprimRadialSegments  = 10;
-static constexpr int32 GprimAxialSegments   = 10;
-static constexpr int32 GprimCapAxialSegments = 4;
+static constexpr int32 GPRIM_RADIAL_SEGMENTS  = 10;
+static constexpr int32 GPRIM_AXIAL_SEGMENTS   = 10;
+static constexpr int32 GPRIM_CAP_AXIAL_SEGMENTS = 4;
 
 namespace GprimCap
 {
@@ -251,7 +251,7 @@ static void AppendRing(int32 NumRadial, double Scale, double Z, TArray<double>& 
 {
     for (int32 Radial = 0; Radial < NumRadial; ++Radial)
     {
-        const double Angle = 2.0 * Pi * double(Radial) / double(NumRadial);
+        const double Angle = 2.0 * PI * double(Radial) / double(NumRadial);
         OutValues.Append({ Scale * std::cos(Angle), Scale * std::sin(Angle), Z });
     }
 }
@@ -282,10 +282,10 @@ struct FUSDBindingsAtPrim
 };
 
 // The material purpose bindings are resolved for, as Hydra's Storm resolves them: preview, then the bindings for every purpose
-static constexpr const CHAR_T* BindingPurpose = TEXT("preview");
+static constexpr const CHAR_T* BINDING_PURPOSE = TEXT("preview");
 
 // The kinds KindRegistry holds without plugins, each with its base
-static constexpr const CHAR_T* Kinds[][2] =
+static constexpr const CHAR_T* KINDS[][2] =
 {
     { TEXT("model"), TEXT("") }, { TEXT("component"), TEXT("model") }, { TEXT("group"), TEXT("model") }, { TEXT("assembly"), TEXT("group") },
     { TEXT("subcomponent"), TEXT("") },
@@ -301,7 +301,7 @@ static bool HasWord(const CHAR_T* List, const FString& Word)
 
 static bool IsKnownKind(const FString& Kind)
 {
-    for (const CHAR_T* const (&Entry)[2] : Kinds)
+    for (const CHAR_T* const (&Entry)[2] : KINDS)
     {
         if (Kind == Entry[0])
         {
@@ -324,7 +324,7 @@ static bool IsKindA(const FString& Kind, const FString& Base)
         }
 
         FString Next;
-        for (const CHAR_T* const (&Entry)[2] : Kinds)
+        for (const CHAR_T* const (&Entry)[2] : KINDS)
         {
             if (Current == Entry[0])
             {
@@ -1710,7 +1710,7 @@ private:
 
         // As ComputeBinding finds a binding: the nearest, unless one further up is stronger than its descendants'
         bool bCollections = false;
-        for (const CHAR_T* Purpose : { BindingPurpose, TEXT("allPurpose") })
+        for (const CHAR_T* Purpose : { BINDING_PURPOSE, TEXT("allPurpose") })
         {
             FString Bound;
             bool    bStronger = false;
@@ -1941,7 +1941,7 @@ private:
             }
         }
 
-        if (Depth > MaxInstancerDepth || NumNestedPrims > MaxNestedPrims)
+        if (Depth > MAX_INSTANCER_DEPTH || NumNestedPrims > MAX_NESTED_PRIMS)
         {
             Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' is an instancer in too many others' prototypes, so its own are left out"), *Path));
             return false;
@@ -2593,9 +2593,9 @@ private:
         const double Luminance  = GetLightNumber(Path, TEXT("intensity"), TypeName == TEXT("DistantLight") ? 50000.0 : 1.0) * std::pow(2.0, GetLightNumber(Path, TEXT("exposure"), 0.0));
         if (TypeName == TEXT("DistantLight"))
         {
-            const double HalfAngle = Math::Clamp(GetLightNumber(Path, TEXT("angle"), 0.53) * DegreesToRadians * 0.5, 0.0, Pi);
+            const double HalfAngle = Math::Clamp(GetLightNumber(Path, TEXT("angle"), 0.53) * DEGREES_TO_RADIANS * 0.5, 0.0, PI);
             const double Sine      = std::sin(HalfAngle);
-            const double SolidSize = HalfAngle <= Pi * 0.5 ? Sine * Sine * Pi : (2.0 - Sine * Sine) * Pi;
+            const double SolidSize = HalfAngle <= PI * 0.5 ? Sine * Sine * PI : (2.0 - Sine * Sine) * PI;
 
             Light.Type      = EImportLightType::Directional;
             Light.Shape     = EImportLightShape::Distant;
@@ -2614,17 +2614,17 @@ private:
             Light.Type   = EImportLightType::Point;
             Light.Shape  = GetLightNumber(Path, TEXT("treatAsPoint"), 0.0) != 0.0 || Radius <= 0.0 ? EImportLightShape::Point : EImportLightShape::Sphere;
             Light.Radius = static_cast<float>(Radius);
-            Area         = 4.0 * Pi * Radius * Radius;
-            Silhouette   = Pi * Radius * Radius;
+            Area         = 4.0 * PI * Radius * Radius;
+            Silhouette   = PI * Radius * Radius;
         }
         else if (TypeName == TEXT("DiskLight"))
         {
             Light.Type           = EImportLightType::Spot;
             Light.Shape          = EImportLightShape::Disk;
             Light.Radius         = static_cast<float>(Radius);
-            Light.OuterConeAngle = static_cast<float>(0.5 * Pi);
+            Light.OuterConeAngle = static_cast<float>(0.5 * PI);
             Light.InnerConeAngle = Light.OuterConeAngle;
-            Area                 = Pi * Radius * Radius;
+            Area                 = PI * Radius * Radius;
             Silhouette           = Area;
         }
         else if (TypeName == TEXT("RectLight"))
@@ -2633,7 +2633,7 @@ private:
             Light.Shape          = EImportLightShape::Rect;
             Light.Width          = static_cast<float>(GetLightNumber(Path, TEXT("width"), 1.0) * MetersPerUnit);
             Light.Height         = static_cast<float>(GetLightNumber(Path, TEXT("height"), 1.0) * MetersPerUnit);
-            Light.OuterConeAngle = static_cast<float>(0.5 * Pi);
+            Light.OuterConeAngle = static_cast<float>(0.5 * PI);
             Light.InnerConeAngle = Light.OuterConeAngle;
             Area                 = double(Light.Width) * double(Light.Height);
             Silhouette           = Area;
@@ -2645,7 +2645,7 @@ private:
             Light.Shape  = EImportLightShape::Cylinder;
             Light.Radius = static_cast<float>(Radius);
             Light.Length = static_cast<float>(GetLightNumber(Path, TEXT("length"), 1.0) * MetersPerUnit);
-            Area         = 2.0 * Pi * Radius * double(Light.Length);
+            Area         = 2.0 * PI * Radius * double(Light.Length);
             Silhouette   = 2.0 * Radius * double(Light.Length);
         }
 
@@ -2653,10 +2653,10 @@ private:
 
         if (USD::FindSpec(Stage, Path + TEXT(".inputs:shaping:cone:angle")) || USD::FindSpec(Stage, Path + TEXT(".shaping:cone:angle")))
         {
-            const double Angle    = Math::Clamp(GetLightNumber(Path, TEXT("shaping:cone:angle"), 90.0), 0.0, 180.0) * DegreesToRadians;
+            const double Angle    = Math::Clamp(GetLightNumber(Path, TEXT("shaping:cone:angle"), 90.0), 0.0, 180.0) * DEGREES_TO_RADIANS;
             const double Softness = Math::Clamp(GetLightNumber(Path, TEXT("shaping:cone:softness"), 0.0), 0.0, 1.0);
             Light.Type           = EImportLightType::Spot;
-            Light.OuterConeAngle = static_cast<float>(Light.Shape == EImportLightShape::Disk || Light.Shape == EImportLightShape::Rect ? Math::Min(Angle, 0.5 * Pi) : Angle);
+            Light.OuterConeAngle = static_cast<float>(Light.Shape == EImportLightShape::Disk || Light.Shape == EImportLightShape::Rect ? Math::Min(Angle, 0.5 * PI) : Angle);
             Light.InnerConeAngle = static_cast<float>(double(Light.OuterConeAngle) * (1.0 - Softness));
         }
 
@@ -2844,14 +2844,14 @@ private:
             }
         }
 
-        const FString Purposed = FString(TEXT("material:binding:")) + BindingPurpose;
+        const FString Purposed = FString(TEXT("material:binding:")) + BINDING_PURPOSE;
         Bindings.bDirect = Names.Contains(Purposed) && MakeBinding(Path, Purposed, false, Bindings.Direct);
         if (!Bindings.bDirect && Names.Contains(FString(TEXT("material:binding"))))
         {
             Bindings.bDirect = MakeBinding(Path, FString(TEXT("material:binding")), false, Bindings.Direct);
         }
 
-        const FString PurposePrefix = FString(TEXT("material:binding:collection:")) + BindingPurpose + TEXT(":");
+        const FString PurposePrefix = FString(TEXT("material:binding:collection:")) + BINDING_PURPOSE + TEXT(":");
         const FString AllPrefix     = FString(TEXT("material:binding:collection:"));
         for (const FString& Name : Names)
         {
@@ -2882,7 +2882,7 @@ private:
     // binds nothing
     FString ComputeBinding(const FString& PrimPath) const
     {
-        for (const CHAR_T* Purpose : { BindingPurpose, TEXT("allPurpose") })
+        for (const CHAR_T* Purpose : { BINDING_PURPOSE, TEXT("allPurpose") })
         {
             FString Bound;
             FString Winner;
@@ -3004,10 +3004,10 @@ private:
         bool bExpanded = false;
         InOutWalk.Expanded.Add(CollectionPath, &bExpanded);
         InOutWalk.NumRepeats += bExpanded ? 1 : 0;
-        if (InOutWalk.Steps.Size() >= MaxCollectionDepth || InOutWalk.NumRepeats > MaxCollectionRepeats)
+        if (InOutWalk.Steps.Size() >= MAX_COLLECTION_DEPTH || InOutWalk.NumRepeats > MAX_COLLECTION_REPEATS)
         {
             Scene.Warnings.AddUnique(FString::Printf(TEXT("%s is made of collections more than %d deep, or that name one another in too many ways, so some of them are left out of it"),
-                *InOutWalk.Steps[0].Path, MaxCollectionDepth));
+                *InOutWalk.Steps[0].Path, MAX_COLLECTION_DEPTH));
             InOutWalk.Steps.Last().Outermost = 0;
             return false;
         }
@@ -3133,9 +3133,9 @@ private:
         },
         [](const FUSDPathPattern&) { });
 
-        if (!Resolved.IsEmpty() && NumPatterns > MaxCollectionPatterns)
+        if (!Resolved.IsEmpty() && NumPatterns > MAX_COLLECTION_PATTERNS)
         {
-            Scene.Warnings.AddUnique(FString::Printf(TEXT("%s has more than %lld patterns with those of the collections it refers to, so it matches nothing"), *CollectionPath, MaxCollectionPatterns));
+            Scene.Warnings.AddUnique(FString::Printf(TEXT("%s has more than %lld patterns with those of the collections it refers to, so it matches nothing"), *CollectionPath, MAX_COLLECTION_PATTERNS));
             Expression = FUSDPathExpression();
         }
 
@@ -3467,7 +3467,7 @@ private:
     void GenerateGprim(const FString& Path, const FString& TypeName, FUSDGeneratedMesh& Out) const
     {
         TArray<double> Normals;
-        const int32 Radial = GprimRadialSegments;
+        const int32 Radial = GPRIM_RADIAL_SEGMENTS;
         if (TypeName == TEXT("Cube"))
         {
             const double Half = 0.5 * GetNumber(Path + TEXT(".size"), 2.0);
@@ -3487,16 +3487,16 @@ private:
             const double Radius = GetNumber(Path + TEXT(".radius"), 1.0);
             AppendPoint(0.0, 0.0, -Radius, Out.Points);
             AppendPoint(0.0, 0.0, -1.0, Normals);
-            for (int32 Axial = 1; Axial < GprimAxialSegments; ++Axial)
+            for (int32 Axial = 1; Axial < GPRIM_AXIAL_SEGMENTS; ++Axial)
             {
-                const double Latitude = (double(Axial) / double(GprimAxialSegments) - 0.5) * Pi;
+                const double Latitude = (double(Axial) / double(GPRIM_AXIAL_SEGMENTS) - 0.5) * PI;
                 AppendRing(Radial, Radius * std::cos(Latitude), Radius * std::sin(Latitude), Out.Points);
                 AppendRing(Radial, std::cos(Latitude), std::sin(Latitude), Normals);
             }
 
             AppendPoint(0.0, 0.0, Radius, Out.Points);
             AppendPoint(0.0, 0.0, 1.0, Normals);
-            AppendCappedQuadTopology(Radial, GprimAxialSegments - 2, GprimCap::Shared, GprimCap::Shared, Out);
+            AppendCappedQuadTopology(Radial, GPRIM_AXIAL_SEGMENTS - 2, GprimCap::Shared, GprimCap::Shared, Out);
             Out.NormalsInterpolation = FString(TEXT("vertex"));
         }
         else if (TypeName == TEXT("Cylinder") || TypeName == TEXT("Cylinder_1") || TypeName == TEXT("Cone"))
@@ -3565,29 +3565,29 @@ private:
 
             Offset0 -= 0.5 * Height;
             Offset1 += 0.5 * Height;
-            const int32 Rounded     = int32(std::round(2.0 * GprimCapAxialSegments * (0.5 * Pi + Range) / Pi));
-            const int32 BottomAxial = Math::Min(Math::Max(Rounded, 1), 2 * GprimCapAxialSegments - 1);
-            const int32 TopAxial    = 2 * GprimCapAxialSegments - BottomAxial;
+            const int32 Rounded     = int32(std::round(2.0 * GPRIM_CAP_AXIAL_SEGMENTS * (0.5 * PI + Range) / PI));
+            const int32 BottomAxial = Math::Min(Math::Max(Rounded, 1), 2 * GPRIM_CAP_AXIAL_SEGMENTS - 1);
+            const int32 TopAxial    = 2 * GPRIM_CAP_AXIAL_SEGMENTS - BottomAxial;
 
             AppendPoint(0.0, 0.0, Offset0 - Radius0, Out.Points);
             AppendPoint(0.0, 0.0, -1.0, Normals);
             for (int32 Axial = 1; Axial < BottomAxial + 1; ++Axial)
             {
-                const double Latitude = -0.5 * Pi + (Range + 0.5 * Pi) * double(Axial) / double(BottomAxial);
+                const double Latitude = -0.5 * PI + (Range + 0.5 * PI) * double(Axial) / double(BottomAxial);
                 AppendRing(Radial, Radius0 * std::cos(Latitude), Offset0 + Radius0 * std::sin(Latitude), Out.Points);
                 AppendRing(Radial, std::cos(Latitude), std::sin(Latitude), Normals);
             }
 
             for (int32 Axial = 0; Axial < TopAxial; ++Axial)
             {
-                const double Latitude = Range + (0.5 * Pi - Range) * double(Axial) / double(TopAxial);
+                const double Latitude = Range + (0.5 * PI - Range) * double(Axial) / double(TopAxial);
                 AppendRing(Radial, Radius1 * std::cos(Latitude), Offset1 + Radius1 * std::sin(Latitude), Out.Points);
                 AppendRing(Radial, std::cos(Latitude), std::sin(Latitude), Normals);
             }
 
             AppendPoint(0.0, 0.0, Offset1 + Radius1, Out.Points);
             AppendPoint(0.0, 0.0, 1.0, Normals);
-            AppendCappedQuadTopology(Radial, 2 * (GprimCapAxialSegments - 1) + 1, GprimCap::Shared, GprimCap::Shared, Out);
+            AppendCappedQuadTopology(Radial, 2 * (GPRIM_CAP_AXIAL_SEGMENTS - 1) + 1, GprimCap::Shared, GprimCap::Shared, Out);
             Out.NormalsInterpolation = FString(TEXT("vertex"));
         }
         else
@@ -3728,11 +3728,11 @@ private:
 
         FNURBSTessellation Tessellation;
         FString            Error;
-        bool bTessellated = bTrimsFit && NURBS::Tessellate(Surface, NurbsSegmentsPerSpan, Tessellation, Error);
+        bool bTessellated = bTrimsFit && NURBS::Tessellate(Surface, NURBS_SEGMENTS_PER_SPAN, Tessellation, Error);
         if (!bTessellated && !Surface.TrimLoops.IsEmpty())
         {
             Surface.TrimLoops.Clear();
-            bTessellated = NURBS::Tessellate(Surface, NurbsSegmentsPerSpan, Tessellation, Error);
+            bTessellated = NURBS::Tessellate(Surface, NURBS_SEGMENTS_PER_SPAN, Tessellation, Error);
             if (bTessellated)
             {
                 Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' has trim curves that don't fit together, so it's imported untrimmed"), *Path));
@@ -5096,7 +5096,7 @@ private:
     {
         const int64 FrameBytes = GetSourceFrameBytes(Frame);
         const int32 MaxPending = FTaskGraph::IsInitialized() ? Math::Max(FTaskGraph::Get().GetNumAnyThreadWorkers(), 1) : 1;
-        while (!PendingMeshes.IsEmpty() && (PendingMeshes.Size() >= MaxPending || PendingBytes + FrameBytes > PendingMeshBudget))
+        while (!PendingMeshes.IsEmpty() && (PendingMeshes.Size() >= MaxPending || PendingBytes + FrameBytes > PENDING_MESH_BUDGET))
         {
             FinishOldestMesh();
         }
@@ -5366,11 +5366,11 @@ private:
     {
         const double First     = bHasStartTimeCode ? StartTimeCode : PointsStart;
         const double Last      = Math::Max(bHasEndTimeCode ? EndTimeCode : PointsEnd, First);
-        const double NumFrames = std::floor(Last - First + FrameTolerance) + 1.0;
-        if (!std::isfinite(NumFrames) || NumFrames > static_cast<double>(MaxCacheFrames))
+        const double NumFrames = std::floor(Last - First + FRAME_TOLERANCE) + 1.0;
+        if (!std::isfinite(NumFrames) || NumFrames > static_cast<double>(MAX_CACHE_FRAMES))
         {
             Scene.Warnings.AddUnique(FString::Printf(TEXT("'%s' changes over %.0f frames, more than the %d a geometry cache holds, so it's imported at the first frame"), *Path, NumFrames,
-                                                     MaxCacheFrames));
+                                                     MAX_CACHE_FRAMES));
             return;
         }
 
@@ -5553,8 +5553,8 @@ private:
             }
 
             // UsdTransform2d: scaled, then rotated counterclockwise, then translated
-            const double Cosine = std::cos(Degrees * DegreesToRadians);
-            const double Sine   = std::sin(Degrees * DegreesToRadians);
+            const double Cosine = std::cos(Degrees * DEGREES_TO_RADIANS);
+            const double Sine   = std::sin(Degrees * DEGREES_TO_RADIANS);
             const double Transform[6] = { Cosine * Scale[0], -Sine * Scale[1], Translation[0], Sine * Scale[0], Cosine * Scale[1], Translation[1] };
             for (int32 Element = 0; Element < 6; ++Element)
             {
@@ -6032,7 +6032,7 @@ private:
             Material.Textures[EMaterialTexture::Normal] = AddTextureInput(Material, EMaterialTexture::Normal, NormalTexture, true);
             const auto IsReadBy = [&NormalTexture](int32 Channel, double Scale, double Bias)
             {
-                return std::fabs(NormalTexture.Scale[Channel] - Scale) < ScaleTolerance && std::fabs(NormalTexture.Bias[Channel] - Bias) < ScaleTolerance;
+                return std::fabs(NormalTexture.Scale[Channel] - Scale) < SCALE_TOLERANCE && std::fabs(NormalTexture.Bias[Channel] - Bias) < SCALE_TOLERANCE;
             };
 
             // A map whose green points down has it read the other way around
@@ -6154,7 +6154,7 @@ private:
         const ETextureChannel Channel = GetChannel(Texture.Output);
         const double          Scale   = Texture.Scale[static_cast<int32>(Channel)];
         const double          Bias    = Texture.Bias[static_cast<int32>(Channel)];
-        if (std::fabs(Scale < 0.0 ? Bias + Scale : Bias) > ScaleTolerance)
+        if (std::fabs(Scale < 0.0 ? Bias + Scale : Bias) > SCALE_TOLERANCE)
         {
             GetTextureWarnings().AddUnique(FString::Printf(TEXT("'%s' biases its %s texture, which the import leaves out"), *MaterialName, What));
         }
@@ -6176,7 +6176,7 @@ private:
         const FString BaseColor = Scene.Textures[Diffuse].SourcePath;
         FString Stem = File::ExtractFilenameWithoutExtension(BaseColor);
         bool bFound = false;
-        for (const CHAR_T* Suffix : MapSuffixes)
+        for (const CHAR_T* Suffix : MAP_SUFFIXES)
         {
             if (Stem.EndsWith(Suffix, EStringCaseType::NoCase))
             {
@@ -6212,7 +6212,7 @@ private:
                 const FString CandidateStem = File::ExtractFilenameWithoutExtension(Candidate);
                 const FString Extension     = File::ExtractExtension(Candidate);
                 bool bImage = false;
-                for (const CHAR_T* ImageExtension : ImageExtensions)
+                for (const CHAR_T* ImageExtension : IMAGE_EXTENSIONS)
                 {
                     bImage = bImage || Extension.Equals(ImageExtension, EStringCaseType::NoCase);
                 }
@@ -6252,7 +6252,7 @@ private:
 
     FDoubleMatrix UpRotation    = DoubleMatrix::MakeIdentity();
     FDoubleMatrix UpInverse     = DoubleMatrix::MakeIdentity();
-    double     MetersPerUnit = DefaultMetersPerUnit;
+    double     MetersPerUnit = DEFAULT_METERS_PER_UNIT;
     bool       bUpright      = true;
 
     TMap<FString, FUSDMaterialEntry>        Materials;
@@ -6425,7 +6425,7 @@ void FUSDConverter::ReadStageSettings()
     };
 
     double Units  = 0.0;
-    MetersPerUnit = ReadNumber(TEXT("metersPerUnit"), Units) && Units > 0.0 ? Units : DefaultMetersPerUnit;
+    MetersPerUnit = ReadNumber(TEXT("metersPerUnit"), Units) && Units > 0.0 ? Units : DEFAULT_METERS_PER_UNIT;
 
     // The stage's frames: its start and end time codes and their rate, its frame rate standing in for an unauthored one
     double Rate        = 0.0;

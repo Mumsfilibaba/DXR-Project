@@ -14,10 +14,10 @@
 // a third of each segment, and Bezier segments shortened out of regression keeping their ratio), then inner loops and looping extrapolation
 // mapped back onto the authored knots, and each segment Bezier, Hermite, linear, held or blocked
 
-static constexpr double RegressionWritePadding = 1.0e-5;
-static constexpr double RegressionReadPadding  = 1.0e-6;
-static constexpr double SamplesCloseEpsilon    = 1.0e-6;
-static constexpr double Pi                     = 3.14159265358979323846;
+static constexpr double REGRESSION_WRITE_PADDING = 1.0e-5;
+static constexpr double REGRESSION_READ_PADDING  = 1.0e-6;
+static constexpr double SAMPLES_CLOSE_EPSILON    = 1.0e-6;
+static constexpr double PI                       = 3.14159265358979323846;
 
 enum class EUSDInterp : uint8
 {
@@ -127,28 +127,28 @@ static void ProcessRegressiveSegment(FUSDKnot& Start, FUSDKnot& End)
         return;
     }
 
-    const double PaddedStart = StartWidth + RegressionReadPadding;
-    const double PaddedEnd   = EndWidth + RegressionReadPadding;
+    const double PaddedStart = StartWidth + REGRESSION_READ_PADDING;
+    const double PaddedEnd   = EndWidth + REGRESSION_READ_PADDING;
     if (!((PaddedStart * PaddedStart) + (PaddedEnd * PaddedEnd) - 2 * (PaddedStart + PaddedEnd) + (PaddedStart * PaddedEnd) + 1 > 0.0))
     {
         return;
     }
 
-    if (StartWidth < RegressionReadPadding)
+    if (StartWidth < REGRESSION_READ_PADDING)
     {
-        End.PreTanWidth = (1.0 - RegressionWritePadding) * Span;
+        End.PreTanWidth = (1.0 - REGRESSION_WRITE_PADDING) * Span;
     }
-    else if (EndWidth < RegressionReadPadding)
+    else if (EndWidth < REGRESSION_READ_PADDING)
     {
-        Start.PostTanWidth = (1.0 - RegressionWritePadding) * Span;
+        Start.PostTanWidth = (1.0 - REGRESSION_WRITE_PADDING) * Span;
     }
     else
     {
         // Where the line of the widths' ratio meets the ellipse of single verticals, the longer solution
         const double Ratio            = StartWidth / EndWidth;
         const double AdjustedEndWidth = (std::sqrt(Ratio) + Ratio + 1) / (Ratio * Ratio + Ratio + 1);
-        Start.PostTanWidth = (Ratio * AdjustedEndWidth - RegressionWritePadding) * Span;
-        End.PreTanWidth    = (AdjustedEndWidth - RegressionWritePadding) * Span;
+        Start.PostTanWidth = (Ratio * AdjustedEndWidth - REGRESSION_WRITE_PADDING) * Span;
+        End.PreTanWidth    = (AdjustedEndWidth - REGRESSION_WRITE_PADDING) * Span;
     }
 }
 
@@ -318,7 +318,7 @@ static double FindMonotonicZero(double A, double B, double C, double D)
         const double T   = -Q / (2 * R);
         const double Phi = std::acos(Math::Clamp(T, -1.0, 1.0));
         const double T1  = 2 * std::cbrt(R);
-        return FilterZeros(T1 * std::cos(Phi / 3) - B3, T1 * std::cos((Phi + 2 * Pi) / 3) - B3, T1 * std::cos((Phi + 4 * Pi) / 3) - B3, 3);
+        return FilterZeros(T1 * std::cos(Phi / 3) - B3, T1 * std::cos((Phi + 2 * PI) / 3) - B3, T1 * std::cos((Phi + 4 * PI) / 3) - B3, 3);
     }
 
     if (Discriminant == 0)
@@ -978,7 +978,7 @@ bool USD::EvaluateTimeSamples(const FUSDValue& Samples, double Time, bool bHeld,
     const double UpperTime = GetNumber(Samples, Upper);
     const FUSDValue& UpperValue = Values[Upper];
     OutValue = LowerValue;
-    if (bHeld || std::abs(LowerTime - UpperTime) <= SamplesCloseEpsilon || LowerTime >= UpperTime || UpperValue.Type != LowerValue.Type || UpperValue.bArray != LowerValue.bArray)
+    if (bHeld || std::abs(LowerTime - UpperTime) <= SAMPLES_CLOSE_EPSILON || LowerTime >= UpperTime || UpperValue.Type != LowerValue.Type || UpperValue.bArray != LowerValue.bArray)
     {
         return true;
     }

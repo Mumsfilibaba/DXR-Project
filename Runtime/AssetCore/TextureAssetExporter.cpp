@@ -9,12 +9,12 @@
 #include <cmath>
 
 // The rows decoded at once, whole blocks' worth
-static constexpr int32 DecodedRows = 64;
-static_assert(DecodedRows % TextureAssets::BlockSize == 0, "Decode whole blocks at a time");
+static constexpr int32 DECODED_ROWS = 64;
+static_assert(DECODED_ROWS % TextureAssets::BlockSize == 0, "Decode whole blocks at a time");
 
-static constexpr const CHAR_T* CubeNames[] = { TEXT("Sky"), TEXT("Specular"), TEXT("Diffuse") };
-static constexpr const CHAR_T* FaceNames[] = { TEXT("PositiveX"), TEXT("NegativeX"), TEXT("PositiveY"), TEXT("NegativeY"), TEXT("PositiveZ"), TEXT("NegativeZ") };
-static_assert(ARRAY_COUNT(FaceNames) == EnvironmentAssets::NumCubeFaces, "Name every face of a cube");
+static constexpr const CHAR_T* CUBE_NAMES[] = { TEXT("Sky"), TEXT("Specular"), TEXT("Diffuse") };
+static constexpr const CHAR_T* FACE_NAMES[] = { TEXT("PositiveX"), TEXT("NegativeX"), TEXT("PositiveY"), TEXT("NegativeY"), TEXT("PositiveZ"), TEXT("NegativeZ") };
+static_assert(ARRAY_COUNT(FACE_NAMES) == EnvironmentAssets::NumCubeFaces, "Name every face of a cube");
 
 FPNGWriteOptions TextureExport::MakePNGOptions(bool bSRGB)
 {
@@ -69,10 +69,10 @@ bool TextureExport::DecodeRows(ETextureFormat Format, int32 Width, int32 Height,
 
     TArray64<float> Colors;
     bool            bDecoded = true;
-    for (int32 FirstRow = 0; bDecoded && FirstRow < Height; FirstRow += DecodedRows)
+    for (int32 FirstRow = 0; bDecoded && FirstRow < Height; FirstRow += DECODED_ROWS)
     {
         Surface.Offset = Offset + Surface.RowPitch * (TextureAssets::IsBlockCompressed(Format) ? FirstRow / TextureAssets::BlockSize : FirstRow);
-        Surface.Height = Math::Min(DecodedRows, Height - FirstRow);
+        Surface.Height = Math::Min(DECODED_ROWS, Height - FirstRow);
         bDecoded       = DDS::DecodeSurface(File, 0, Colors, OutError);
         for (int32 Row = 0; bDecoded && Row < Surface.Height; ++Row)
         {
@@ -263,8 +263,8 @@ bool FTextureAssetExporter::ExportEnvironment(FAssetExportContext& Context, bool
     TArray64<uint8>       Payload;
     FEnvironmentAssetData Environment;
     if (!Context.CheckSettings(TArrayView<const CHAR_T* const>(SettingNames, bPNG ? ARRAY_COUNT(SettingNames) : 1), OutError) ||
-        !Context.ReadSetting(TEXT("Cube"), TArrayView<const CHAR_T* const>(CubeNames, ARRAY_COUNT(CubeNames)), CubeIndex, OutError) ||
-        !Context.ReadSetting(TEXT("Face"), TArrayView<const CHAR_T* const>(FaceNames, ARRAY_COUNT(FaceNames)), Face, OutError) ||
+        !Context.ReadSetting(TEXT("Cube"), TArrayView<const CHAR_T* const>(CUBE_NAMES, ARRAY_COUNT(CUBE_NAMES)), CubeIndex, OutError) ||
+        !Context.ReadSetting(TEXT("Face"), TArrayView<const CHAR_T* const>(FACE_NAMES, ARRAY_COUNT(FACE_NAMES)), Face, OutError) ||
         !Context.ReadPayload(Context.GetAsset(), Payload, OutError) || !EnvironmentAssets::Read(Payload, Environment, OutError))
     {
         return false;
@@ -277,7 +277,7 @@ bool FTextureAssetExporter::ExportEnvironment(FAssetExportContext& Context, bool
     FString           StagedFile;
     if (Cube.Mips.IsEmpty())
     {
-        OutError = FString::Printf(TEXT("it has no %s cube map"), CubeNames[CubeIndex]);
+        OutError = FString::Printf(TEXT("it has no %s cube map"), CUBE_NAMES[CubeIndex]);
         return false;
     }
 

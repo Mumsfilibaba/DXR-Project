@@ -15,21 +15,21 @@
 // integer. LJ2K codes the RGB channels with the irreversible wavelet, through a lookup table nonlinearity back to those bits; its files from
 // OpenEXR 3.5.0 and 3.5.1, with HTJ2K's magic, hold the lossy samples in a transfer function of their own instead
 
-static constexpr uint16 HTJ2KMagic = ('H' << 8) | 'T';
-static constexpr uint16 LJ2KMagic  = ('H' << 8) | 'L';
+static constexpr uint16 HTJ2K_MAGIC = ('H' << 8) | 'T';
+static constexpr uint16 LJ2K_MAGIC  = ('H' << 8) | 'L';
 
 // OpenEXR's HT_NUM_DECOMPS: the most decomposition levels a padded codestream may have
-static constexpr int32 MaxPaddedLevels = 5;
+static constexpr int32 MAX_PADDED_LEVELS = 5;
 
 // The legacy transfer function's scales, OpenEXR's LEGACY_INT16_HALF_FACTOR and LEGACY_INT32_FLOAT_FACTOR
-static constexpr double LegacyHalfScale  = 5424.23808866629;
-static constexpr double LegacyFloatScale = 51961246.180338;
+static constexpr double LEGACY_HALF_SCALE  = 5424.23808866629;
+static constexpr double LEGACY_FLOAT_SCALE = 51961246.180338;
 
 // OpenEXR's ht_padded_length: the smallest length from Length up that's 1 modulo 2^NumLevels, where every fold of the wavelet's symmetric
 // extension falls on a low-pass sample; -1 for more levels than a padded codestream may have
 static int64 GetPaddedLength(int64 Length, int32 NumLevels)
 {
-    if (Length < 0 || NumLevels < 0 || NumLevels > MaxPaddedLevels)
+    if (Length < 0 || NumLevels < 0 || NumLevels > MAX_PADDED_LEVELS)
     {
         return -1;
     }
@@ -58,12 +58,12 @@ static uint32 LegacyToBits(int64 Sample, bool bHalf)
     const int32 Value = static_cast<int32>(Sample);
     if (bHalf)
     {
-        const float Linear = static_cast<float>(LegacyToLinear(double(Math::Clamp(Value, -32767, 32767)) / LegacyHalfScale));
+        const float Linear = static_cast<float>(LegacyToLinear(double(Math::Clamp(Value, -32767, 32767)) / LEGACY_HALF_SCALE));
         return FFloat16(Linear).Encoded;
     }
 
     const double Highest = double(TNumericLimits<float>::Max());
-    const float  Float   = static_cast<float>(Math::Clamp(LegacyToLinear(double(Value) / LegacyFloatScale), -Highest, Highest));
+    const float  Float   = static_cast<float>(Math::Clamp(LegacyToLinear(double(Value) / LEGACY_FLOAT_SCALE), -Highest, Highest));
     uint32       Bits    = 0;
     Memory::Memcpy(&Bits, &Float, sizeof(uint32));
     return Bits;
@@ -79,7 +79,7 @@ bool EXRCodecs::DecompressHTJ2K(const FEXRChunkLines& Lines, bool bLJ2K, const u
     const uint32  PayloadLength   = Header.ReadUInt32BE();
     const uint64  CodestreamStart = Header.Tell() + PayloadLength;
     const uint16  NumComponents   = Header.ReadUInt16BE();
-    if (Header.HasError() || (Magic != HTJ2KMagic && !(bLJ2K && Magic == LJ2KMagic)) || CodestreamStart >= PackedSize || NumComponents != Channels.Size())
+    if (Header.HasError() || (Magic != HTJ2K_MAGIC && !(bLJ2K && Magic == LJ2K_MAGIC)) || CodestreamStart >= PackedSize || NumComponents != Channels.Size())
     {
         return false;
     }
@@ -107,8 +107,8 @@ bool EXRCodecs::DecompressHTJ2K(const FEXRChunkLines& Lines, bool bLJ2K, const u
 
     FHTJ2KLimits Limits;
     Limits.NumComponents = NumComponents;
-    Limits.MaxWidth      = int64(ChunkWidth) + (1 << MaxPaddedLevels) - 1;
-    Limits.MaxHeight     = int64(ChunkHeight) + (1 << MaxPaddedLevels) - 1;
+    Limits.MaxWidth      = int64(ChunkWidth) + (1 << MAX_PADDED_LEVELS) - 1;
+    Limits.MaxHeight     = int64(ChunkHeight) + (1 << MAX_PADDED_LEVELS) - 1;
 
     FHTJ2KImage Image;
     FString     Error;
@@ -143,7 +143,7 @@ bool EXRCodecs::DecompressHTJ2K(const FEXRChunkLines& Lines, bool bLJ2K, const u
     }
 
     // Each line holds every channel sampled on it in turn, a padded component's first rows and columns being the chunk's
-    const bool    bLegacy = bLJ2K && Magic == HTJ2KMagic;
+    const bool    bLegacy = bLJ2K && Magic == HTJ2K_MAGIC;
     TArray<int32> NextRow;
     NextRow.Reset(NumComponents, 0);
 

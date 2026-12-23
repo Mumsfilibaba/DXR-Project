@@ -55,7 +55,7 @@
 // sequences, quantized size and read time
 
 // What an import's process leaves in its folder, beside the assets it wrote
-static constexpr const CHAR_T* RecordName = TEXT("/Record.json");
+static constexpr const CHAR_T* RECORD_NAME = TEXT("/Record.json");
 
 static FString GetSweepVariable(const CHAR_T* Name)
 {
@@ -703,7 +703,7 @@ bool SampleImport_Run()
         bSaved = WriteSweepTrace(FString(TracePath), Sampler);
     }
 
-    return Json::SaveToFile(FString(Folder) + RecordName, WriteSweepRecord(Record)) && bSaved;
+    return Json::SaveToFile(FString(Folder) + RECORD_NAME, WriteSweepRecord(Record)) && bSaved;
 }
 
 bool SampleSweep_Test()
@@ -792,7 +792,7 @@ bool SampleSweep_Test()
             FJsonValue    Entry;
             FString       Output;
             File::DeleteDirectoryTree(ImportFolder);
-            if (!RunSampleImport(Path, ImportFolder, Trace, Output) || !Json::LoadFromFile(ImportFolder + RecordName, Entry) || !ReadSweepRecord(Entry, Record))
+            if (!RunSampleImport(Path, ImportFolder, Trace, Output) || !Json::LoadFromFile(ImportFolder + RECORD_NAME, Entry) || !ReadSweepRecord(Entry, Record))
             {
                 Record.bFailed = true;
                 Record.Message = TEXT("its process crashed, or ended without a record");

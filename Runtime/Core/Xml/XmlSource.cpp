@@ -11,7 +11,7 @@ struct FXmlEncodingName
 };
 
 // What a declaration may call the encodings that are ASCII's superset, the only ones it can be read in before it's known
-static constexpr FXmlEncodingName GByteEncodingNames[] =
+static constexpr FXmlEncodingName BYTE_ENCODING_NAMES[] =
 {
     { "UTF-8",        EXmlEncoding::UTF8 },
     { "UTF8",         EXmlEncoding::UTF8 },
@@ -26,7 +26,7 @@ static constexpr FXmlEncodingName GByteEncodingNames[] =
 };
 
 // Windows-1252's characters from 0x80 to 0x9F, where Latin-1 has control characters, with 0 for the five bytes that are none
-static constexpr uint16 GWindows1252Characters[] =
+static constexpr uint16 WINDOWS1252_CHARACTERS[] =
 {
     0x20AC, 0x0000, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x0000, 0x017D, 0x0000,
     0x0000, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x0000, 0x017E, 0x0178,
@@ -204,7 +204,7 @@ bool FXmlSource::IsEncodingName(FAnsiStringView Name) const
         return IsUTF16Name(Name);
     }
 
-    for (const FXmlEncodingName& Known : GByteEncodingNames)
+    for (const FXmlEncodingName& Known : BYTE_ENCODING_NAMES)
     {
         if (Name.Equals(Known.Name, EStringCaseType::NoCase))
         {
@@ -276,7 +276,7 @@ bool FXmlSource::FindEncoding(FXmlError& OutError)
         return true;
     }
 
-    for (const FXmlEncodingName& Known : GByteEncodingNames)
+    for (const FXmlEncodingName& Known : BYTE_ENCODING_NAMES)
     {
         if (Name.Equals(Known.Name, EStringCaseType::NoCase))
         {
@@ -333,7 +333,7 @@ bool FXmlSource::DecodeCharacter(int32 Position, uint32& OutCodePoint, int32& Ou
 
     if (Encoding == EXmlEncoding::Windows1252)
     {
-        OutCodePoint = ((Source[0] >= 0x80) && (Source[0] < 0xA0)) ? GWindows1252Characters[Source[0] - 0x80] : Source[0];
+        OutCodePoint = ((Source[0] >= 0x80) && (Source[0] < 0xA0)) ? WINDOWS1252_CHARACTERS[Source[0] - 0x80] : Source[0];
         if ((OutCodePoint == 0) && (Source[0] != 0))
         {
             OutCodePoint = Source[0];

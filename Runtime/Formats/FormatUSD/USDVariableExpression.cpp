@@ -9,11 +9,11 @@
 // The grammar of variableExpressionParser.cpp and the rules of variableExpressionImpl.cpp in OpenUSD 26.03 (Apache 2.0 modified, Copyright
 // Pixar, see LICENSE-OpenUSD.md). A string is UTF-8 here, as its functions count and index bytes
 
-static constexpr int32 MaxExpressionDepth = 64;
+static constexpr int32 MAX_EXPRESSION_DEPTH = 64;
 
 // What evaluating one expression may come to, in steps and in bytes of text gone through, as variables that hold others twice over double it each time
-static constexpr int32 MaxExpressionSteps = 1 << 16;
-static constexpr int64 MaxExpressionText  = 1 << 24;
+static constexpr int32 MAX_EXPRESSION_STEPS = 1 << 16;
+static constexpr int64 MAX_EXPRESSION_TEXT  = 1 << 24;
 
 enum class EUSDExpressionType : uint8
 {
@@ -328,8 +328,8 @@ private:
     // Counts text gone through; false once it's too much
     bool TakeText(uint64 NumBytes)
     {
-        NumText = NumBytes > static_cast<uint64>(MaxExpressionText - NumText) ? MaxExpressionText : NumText + static_cast<int64>(NumBytes);
-        return NumText < MaxExpressionText;
+        NumText = NumBytes > static_cast<uint64>(MAX_EXPRESSION_TEXT - NumText) ? MAX_EXPRESSION_TEXT : NumText + static_cast<int64>(NumBytes);
+        return NumText < MAX_EXPRESSION_TEXT;
     }
 
     bool ReadString(FReader& Reader, char Quote, FUSDExpressionValue& OutValue)
@@ -436,7 +436,7 @@ private:
 
     bool ReadExpression(FReader& Reader, FUSDExpressionValue& OutValue, bool bLists)
     {
-        if (++NumSteps > MaxExpressionSteps || Depth >= MaxExpressionDepth)
+        if (++NumSteps > MAX_EXPRESSION_STEPS || Depth >= MAX_EXPRESSION_DEPTH)
         {
             return Fail(Reader, "it nests too deeply or takes too long");
         }

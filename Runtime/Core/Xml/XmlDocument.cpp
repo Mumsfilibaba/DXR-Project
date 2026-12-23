@@ -2,7 +2,7 @@
 #include "Core/Math/Math.h"
 #include "Core/Templates/CString.h"
 
-static constexpr const CHAR_T* GNamespaceAttribute = TEXT("xmlns");
+static constexpr const CHAR_T* NAMESPACE_ATTRIBUTE = TEXT("xmlns");
 
 FString FXmlError::ToString() const
 {
@@ -298,13 +298,13 @@ int32 FXmlDocument::FindNamespace(int32 Element, const FString& Name, bool bIsAt
     const FStringView LocalName    = GetLocalName(Name);
     const int32       PrefixLength = Math::Max(Name.Length() - LocalName.Length() - 1, 0);
     const FString     Prefix       = Name.SubString(0, PrefixLength);
-    if (!bResolvesNamespaces || (bIsAttribute && Prefix.IsEmpty() && (Name != GNamespaceAttribute)))
+    if (!bResolvesNamespaces || (bIsAttribute && Prefix.IsEmpty() && (Name != NAMESPACE_ATTRIBUTE)))
     {
         return -1;
     }
 
     FString Namespace;
-    if ((Prefix == GNamespaceAttribute) || (Name == GNamespaceAttribute))
+    if ((Prefix == NAMESPACE_ATTRIBUTE) || (Name == NAMESPACE_ATTRIBUTE))
     {
         Namespace = XmlnsNamespace;
     }
@@ -319,7 +319,7 @@ int32 FXmlDocument::FindNamespace(int32 Element, const FString& Name, bool bIsAt
     }
     else
     {
-        const FString Declaration = Prefix.IsEmpty() ? FString(GNamespaceAttribute) : (FString(GNamespaceAttribute) + TEXT(":") + Prefix);
+        const FString Declaration = Prefix.IsEmpty() ? FString(NAMESPACE_ATTRIBUTE) : (FString(NAMESPACE_ATTRIBUTE) + TEXT(":") + Prefix);
         const FString* Declared   = nullptr;
         for (int32 Around = Element; (Around >= 0) && !Declared; Around = Elements[Around].Parent)
         {
@@ -346,7 +346,7 @@ int32 FXmlDocument::FindNamespace(int32 Element, const FString& Name, bool bIsAt
 
 void FXmlDocument::UpdateNamespaces(int32 Element, const FString& ChangedAttribute)
 {
-    if (!bResolvesNamespaces || ((ChangedAttribute != GNamespaceAttribute) && !ChangedAttribute.StartsWith(TEXT("xmlns:"))))
+    if (!bResolvesNamespaces || ((ChangedAttribute != NAMESPACE_ATTRIBUTE) && !ChangedAttribute.StartsWith(TEXT("xmlns:"))))
     {
         return;
     }

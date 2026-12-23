@@ -16,7 +16,7 @@ struct FFBXElementLayout
     int32         NumComponents;
 };
 
-static constexpr FFBXElementLayout ElementLayouts[] =
+static constexpr FFBXElementLayout ELEMENT_LAYOUTS[] =
 {
     { TEXT("LayerElementNormal"),          TEXT("Normals"),         TEXT("NormalsIndex"),   TEXT("NormalsW"),   3 },
     { TEXT("LayerElementBinormal"),        TEXT("Binormals"),       TEXT("BinormalsIndex"), TEXT("BinormalsW"), 3 },
@@ -34,7 +34,7 @@ static constexpr FFBXElementLayout ElementLayouts[] =
 };
 
 // The nodes of a layer element that describe it rather than hold its values
-static constexpr const CHAR_T* ElementMetaNodes[] = { TEXT("Version"), TEXT("Name"), TEXT("MappingInformationType"), TEXT("ReferenceInformationType"), TEXT("BlendMode"), TEXT("TextureAlpha") };
+static constexpr const CHAR_T* ELEMENT_META_NODES[] = { TEXT("Version"), TEXT("Name"), TEXT("MappingInformationType"), TEXT("ReferenceInformationType"), TEXT("BlendMode"), TEXT("TextureAlpha") };
 
 static EFBXMapping ParseMapping(const FString& Text)
 {
@@ -283,7 +283,7 @@ bool FFBXScene::ReadMesh(int32 Geometry, FFBXMesh& OutMesh, FString& OutError, c
 
         // A known element's values, or else an unknown one's first node of numbers
         const FFBXElementLayout* Layout = nullptr;
-        for (const FFBXElementLayout& Candidate : ElementLayouts)
+        for (const FFBXElementLayout& Candidate : ELEMENT_LAYOUTS)
         {
             Layout = ChildNode.Name == Candidate.Type ? &Candidate : Layout;
         }
@@ -307,7 +307,7 @@ bool FFBXScene::ReadMesh(int32 Geometry, FFBXMesh& OutMesh, FString& OutError, c
             for (int32 Data = ChildNode.FirstChild; Data >= 0 && Element.Values.IsEmpty(); Data = Document->GetNode(Data).NextSibling)
             {
                 bool bMeta = false;
-                for (const CHAR_T* Meta : ElementMetaNodes)
+                for (const CHAR_T* Meta : ELEMENT_META_NODES)
                 {
                     bMeta = bMeta || Document->GetNode(Data).Name == Meta;
                 }

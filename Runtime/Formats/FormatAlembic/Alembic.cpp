@@ -16,30 +16,30 @@
 // data block of the children's headers ending in two 16-byte hashes. A compound property's group holds a group for each property and a
 // data block of their headers. Metadata strings of up to 255 bytes are written once, in the indexed metadata, and headers point at them
 
-static constexpr int32  RootChildren         = 6;
-static constexpr int32  FileFormatVersion    = 0;
-static constexpr int32  OldestLibraryVersion = 9999;
-static constexpr uint64 MaxIndexedMetaData   = 65536;
-static constexpr uint8  InlineMetaData       = 0xFF;
-static constexpr uint64 HashSize             = 16;
+static constexpr int32  ROOT_CHILDREN          = 6;
+static constexpr int32  FILE_FORMAT_VERSION    = 0;
+static constexpr int32  OLDEST_LIBRARY_VERSION = 9999;
+static constexpr uint64 MAX_INDEXED_META_DATA  = 65536;
+static constexpr uint8  INLINE_META_DATA       = 0xFF;
+static constexpr uint64 HASH_SIZE              = 16;
 
 // Lists this long are searched through a set or a map rather than one by one, as a damaged or a very large archive's can be millions long
-static constexpr int32 MaxSearchedNames = 32;
+static constexpr int32 MAX_SEARCHED_NAMES = 32;
 
 // The most warnings kept, as every object of a damaged archive can have one
-static constexpr int32 MaxWarnings = 100;
+static constexpr int32 MAX_WARNINGS = 100;
 
 // A property header starts with 32 bits of these fields, then the sample counts, the time sampling, the name and inline metadata, each
 // as wide as the size hint says
-static constexpr uint32 PropertyKindMask       = 0x3;
-static constexpr uint32 SizeHintShift          = 2;
-static constexpr uint32 DataTypeShift          = 4;
-static constexpr uint32 HasTimeSamplingFlag    = 0x100;
-static constexpr uint32 HasChangedSamplesFlag  = 0x200;
-static constexpr uint32 HomogeneousFlag        = 0x400;
-static constexpr uint32 ConstantFlag           = 0x800;
-static constexpr uint32 ExtentShift            = 12;
-static constexpr uint32 MetaDataShift          = 20;
+static constexpr uint32 PROPERTY_KIND_MASK       = 0x3;
+static constexpr uint32 SIZE_HINT_SHIFT          = 2;
+static constexpr uint32 DATA_TYPE_SHIFT          = 4;
+static constexpr uint32 HAS_TIME_SAMPLING_FLAG   = 0x100;
+static constexpr uint32 HAS_CHANGED_SAMPLES_FLAG = 0x200;
+static constexpr uint32 HOMOGENEOUS_FLAG         = 0x400;
+static constexpr uint32 CONSTANT_FLAG            = 0x800;
+static constexpr uint32 EXTENT_SHIFT             = 12;
+static constexpr uint32 META_DATA_SHIFT          = 20;
 
 static FString ToString(const uint8* Bytes, uint64 Count)
 {
@@ -156,14 +156,14 @@ void FAlembicMetaData::Add(const FString& Key, const FString& Value)
 {
     Keys.Add(Key);
     Values.Add(Value);
-    if (Keys.Size() == MaxSearchedNames + 1)
+    if (Keys.Size() == MAX_SEARCHED_NAMES + 1)
     {
         for (int32 Index = 0; Index < Keys.Size(); ++Index)
         {
             Indices.Add(Keys[Index], Index);
         }
     }
-    else if (Keys.Size() > MaxSearchedNames)
+    else if (Keys.Size() > MAX_SEARCHED_NAMES)
     {
         Indices.Add(Key, Keys.Size() - 1);
     }
@@ -509,9 +509,9 @@ bool FAlembicArchive::Open(const TArray<FString>& Filenames, FString& OutError)
     }
 
     FindInstances();
-    if (NumWarnings > MaxWarnings)
+    if (NumWarnings > MAX_WARNINGS)
     {
-        Warnings.Add(FString::Printf(TEXT("%d more warnings are left out"), NumWarnings - MaxWarnings));
+        Warnings.Add(FString::Printf(TEXT("%d more warnings are left out"), NumWarnings - MAX_WARNINGS));
     }
 
     return true;
@@ -538,9 +538,9 @@ bool FAlembicArchive::ReadLayer(FAlembicLayer& Layer, FString& OutError)
         return false;
     }
 
-    static constexpr bool RootData[RootChildren] = { true, true, false, true, true, true };
-    bool bAlembic = Root.Size() >= RootChildren;
-    for (int32 Index = 0; bAlembic && Index < RootChildren; ++Index)
+    static constexpr bool RootData[ROOT_CHILDREN] = { true, true, false, true, true, true };
+    bool bAlembic = Root.Size() >= ROOT_CHILDREN;
+    for (int32 Index = 0; bAlembic && Index < ROOT_CHILDREN; ++Index)
     {
         bAlembic = Root[Index].bData == RootData[Index];
     }
@@ -564,9 +564,9 @@ bool FAlembicArchive::ReadLayer(FAlembicLayer& Layer, FString& OutError)
     }
 
     Memory::Memcpy(&Layer.FileVersion, Bytes.Data(), sizeof(int32));
-    if (Layer.FileVersion != FileFormatVersion)
+    if (Layer.FileVersion != FILE_FORMAT_VERSION)
     {
-        OutError = FString::Printf(TEXT("it's Alembic file format version %d, where only version %d exists"), Layer.FileVersion, FileFormatVersion);
+        OutError = FString::Printf(TEXT("it's Alembic file format version %d, where only version %d exists"), Layer.FileVersion, FILE_FORMAT_VERSION);
         return false;
     }
 
@@ -580,7 +580,7 @@ bool FAlembicArchive::ReadLayer(FAlembicLayer& Layer, FString& OutError)
         Memory::Memcpy(&Layer.LibraryVersion, Bytes.Data(), sizeof(int32));
     }
 
-    if (Layer.LibraryVersion < OldestLibraryVersion)
+    if (Layer.LibraryVersion < OLDEST_LIBRARY_VERSION)
     {
         OutError = FString::Printf(TEXT("its Alembic library version is %d, older than any Alembic library"), Layer.LibraryVersion);
         return false;
@@ -631,7 +631,7 @@ bool FAlembicArchive::ReadLayer(FAlembicLayer& Layer, FString& OutError)
         return false;
     }
 
-    if (static_cast<uint64>(Bytes.Size()) > MaxIndexedMetaData)
+    if (static_cast<uint64>(Bytes.Size()) > MAX_INDEXED_META_DATA)
     {
         OutError = FString::Printf(TEXT("its indexed metadata is %lld bytes, more than 255 strings of 255 bytes can be"), Bytes.Size());
         return false;
@@ -750,19 +750,19 @@ bool FAlembicArchive::ReadObjectHeaders(const FAlembicSource& Source, TArray<FOg
 
     // The block ends in the hashes of the object's properties and of its children
     const uint64 Size = static_cast<uint64>(Bytes.Size());
-    if (Size >= 2 * HashSize)
+    if (Size >= 2 * HASH_SIZE)
     {
         InOutObject.bHashes = true;
-        Memory::Memcpy(InOutObject.PropertiesHash, Bytes.Data() + Size - 2 * HashSize, HashSize);
-        Memory::Memcpy(InOutObject.ChildrenHash, Bytes.Data() + Size - HashSize, HashSize);
+        Memory::Memcpy(InOutObject.PropertiesHash, Bytes.Data() + Size - 2 * HASH_SIZE, HASH_SIZE);
+        Memory::Memcpy(InOutObject.ChildrenHash, Bytes.Data() + Size - HASH_SIZE, HASH_SIZE);
     }
 
-    if (Size <= 2 * HashSize)
+    if (Size <= 2 * HASH_SIZE)
     {
         return true;
     }
 
-    FBinaryReader Reader(Bytes.Data(), Size - 2 * HashSize);
+    FBinaryReader Reader(Bytes.Data(), Size - 2 * HASH_SIZE);
     while (!Reader.IsAtEnd())
     {
         const uint32 NameSize = Reader.ReadUInt32();
@@ -776,7 +776,7 @@ bool FAlembicArchive::ReadObjectHeaders(const FAlembicSource& Source, TArray<FOg
 
         FAlembicObject& Header = OutHeaders.Emplace();
         Header.Name = ToString(Name, NameSize);
-        if (Index == InlineMetaData)
+        if (Index == INLINE_META_DATA)
         {
             const uint32 TextSize = Reader.ReadUInt32();
             const uint8* Text     = TextSize > 0 ? Reader.ReadView(TextSize) : nullptr;
@@ -834,8 +834,8 @@ bool FAlembicArchive::ReadPropertyHeaders(const FAlembicSource& Source, TArray<F
     while (!Reader.IsAtEnd())
     {
         const uint32 Info     = Reader.ReadUInt32();
-        const uint32 Kind     = Info & PropertyKindMask;
-        const uint32 SizeHint = (Info >> SizeHintShift) & 0x3;
+        const uint32 Kind     = Info & PROPERTY_KIND_MASK;
+        const uint32 SizeHint = (Info >> SIZE_HINT_SHIFT) & 0x3;
         if (SizeHint == 3)
         {
             OutError = FString::Printf(TEXT("property %d of the compound at offset %llu has a size hint of 3, which Alembic doesn't have"), OutHeaders.Size(), Source.Group.Offset);
@@ -859,7 +859,7 @@ bool FAlembicArchive::ReadPropertyHeaders(const FAlembicSource& Source, TArray<F
         Header.bScalarLike = (Kind & 1) != 0;
         if (Kind != 0)
         {
-            const uint32 DataType = (Info >> DataTypeShift) & 0xF;
+            const uint32 DataType = (Info >> DATA_TYPE_SHIFT) & 0xF;
             if (DataType > static_cast<uint32>(EAlembicDataType::WideString))
             {
                 OutError = FString::Printf(TEXT("property %d of the compound at offset %llu has data type %u, which Alembic doesn't have"), OutHeaders.Size() - 1, Source.Group.Offset, DataType);
@@ -867,15 +867,15 @@ bool FAlembicArchive::ReadPropertyHeaders(const FAlembicSource& Source, TArray<F
             }
 
             Header.DataType     = static_cast<EAlembicDataType>(DataType);
-            Header.Extent       = static_cast<uint8>((Info >> ExtentShift) & 0xFF);
-            Header.bHomogeneous = (Info & HomogeneousFlag) != 0;
+            Header.Extent       = static_cast<uint8>((Info >> EXTENT_SHIFT) & 0xFF);
+            Header.bHomogeneous = (Info & HOMOGENEOUS_FLAG) != 0;
             Header.NumSamples   = ReadSized();
-            if (Info & HasChangedSamplesFlag)
+            if (Info & HAS_CHANGED_SAMPLES_FLAG)
             {
                 Header.FirstChangedIndex = ReadSized();
                 Header.LastChangedIndex  = ReadSized();
             }
-            else if (Info & ConstantFlag)
+            else if (Info & CONSTANT_FLAG)
             {
                 Header.FirstChangedIndex = 0;
                 Header.LastChangedIndex  = 0;
@@ -886,7 +886,7 @@ bool FAlembicArchive::ReadPropertyHeaders(const FAlembicSource& Source, TArray<F
                 Header.LastChangedIndex  = Header.NumSamples - 1;
             }
 
-            const uint32 TimeSampling = (Info & HasTimeSamplingFlag) ? ReadSized() : 0;
+            const uint32 TimeSampling = (Info & HAS_TIME_SAMPLING_FLAG) ? ReadSized() : 0;
             if (!Reader.HasError() && TimeSampling >= static_cast<uint32>(Layer.TimeSamplings.Size()))
             {
                 OutError = FString::Printf(TEXT("property %d of the compound at offset %llu uses time sampling %u of %d"), OutHeaders.Size() - 1, Source.Group.Offset, TimeSampling, Layer.TimeSamplings.Size());
@@ -898,8 +898,8 @@ bool FAlembicArchive::ReadPropertyHeaders(const FAlembicSource& Source, TArray<F
 
         const uint32 NameSize = ReadSized();
         const uint8* Name     = NameSize > 0 ? Reader.ReadView(NameSize) : nullptr;
-        const uint32 Index    = (Info >> MetaDataShift) & 0xFF;
-        const uint32 TextSize = Index == InlineMetaData ? ReadSized() : 0;
+        const uint32 Index    = (Info >> META_DATA_SHIFT) & 0xFF;
+        const uint32 TextSize = Index == INLINE_META_DATA ? ReadSized() : 0;
         const uint8* Text     = TextSize > 0 ? Reader.ReadView(TextSize) : nullptr;
         if (Reader.HasError() || NameSize == 0)
         {
@@ -908,7 +908,7 @@ bool FAlembicArchive::ReadPropertyHeaders(const FAlembicSource& Source, TArray<F
         }
 
         Header.Name = ToString(Name, NameSize);
-        if (Index == InlineMetaData)
+        if (Index == INLINE_META_DATA)
         {
             Header.MetaData = FAlembicMetaData::Parse(Text, TextSize);
         }
@@ -951,7 +951,7 @@ struct FAlembicMergedProperty
 };
 
 // An instance's source before it's looked up
-static constexpr int32 SourceNotLookedUp = -2;
+static constexpr int32 SOURCE_NOT_LOOKED_UP = -2;
 
 static bool IsSetTo(const FAlembicMetaData& MetaData, const CHAR_T* Key)
 {
@@ -961,7 +961,7 @@ static bool IsSetTo(const FAlembicMetaData& MetaData, const CHAR_T* Key)
 
 void FAlembicArchive::AddWarning(FString&& Warning)
 {
-    if (NumWarnings++ < MaxWarnings)
+    if (NumWarnings++ < MAX_WARNINGS)
     {
         Warnings.Add(::Move(Warning));
     }
@@ -1008,8 +1008,8 @@ bool FAlembicArchive::ReadObjects(TArray<TSet<uint64>>& InOutVisitedGroups, FStr
             {
                 FAlembicObject& Object = Objects[ObjectIndex];
                 Object.bHashes = Hashes.bHashes;
-                Memory::Memcpy(Object.PropertiesHash, Hashes.PropertiesHash, HashSize);
-                Memory::Memcpy(Object.ChildrenHash, Hashes.ChildrenHash, HashSize);
+                Memory::Memcpy(Object.PropertiesHash, Hashes.PropertiesHash, HASH_SIZE);
+                Memory::Memcpy(Object.ChildrenHash, Hashes.ChildrenHash, HASH_SIZE);
             }
 
             if (!Groups.IsEmpty() && !Groups[0].bData)
@@ -1090,7 +1090,7 @@ bool FAlembicArchive::ReadObjects(TArray<TSet<uint64>>& InOutVisitedGroups, FStr
             PendingSources.Add(::Move(Merged.Sources));
         }
 
-        if (Objects[ObjectIndex].Children.Size() > MaxSearchedNames)
+        if (Objects[ObjectIndex].Children.Size() > MAX_SEARCHED_NAMES)
         {
             TMap<FString, int32>& Indices = ChildIndices.Add(ObjectIndex);
             for (int32 Child : Objects[ObjectIndex].Children)
@@ -1107,7 +1107,7 @@ bool FAlembicArchive::ReadObjects(TArray<TSet<uint64>>& InOutVisitedGroups, FStr
 void FAlembicArchive::FindInstances()
 {
     TArray<int32> Sources;
-    Sources.Reset(Objects.Size(), SourceNotLookedUp);
+    Sources.Reset(Objects.Size(), SOURCE_NOT_LOOKED_UP);
     bool bInstances = false;
     for (int32 Index = 0; Index < Objects.Size(); ++Index)
     {
@@ -1218,7 +1218,7 @@ void FAlembicArchive::CutInstanceCircles()
 int32 FAlembicArchive::FindInstanceSource(int32 Object, int32 Depth, TArray<int32>& InOutSources) const
 {
     // Each is looked up once, as paths through instances whose paths pass through instances would take exponential time
-    if (InOutSources[Object] != SourceNotLookedUp)
+    if (InOutSources[Object] != SOURCE_NOT_LOOKED_UP)
     {
         return InOutSources[Object];
     }
@@ -1525,7 +1525,7 @@ FAlembicArchiveInfo FAlembicArchive::GetInfo() const
 // per stored sample. A data block is the sample's 16-byte key and then its values; an empty block is a sample of no values. A dimensions
 // block is a 64-bit size per rank, or empty for one rank whose size the data's size gives. Strings are written each ending in a zero
 // byte, wide strings as 32-bit code points each ending in a zero
-static constexpr uint64 KeySize = 16;
+static constexpr uint64 KEY_SIZE = 16;
 
 uint32 FAlembicArchive::GetDataTypeSize(EAlembicDataType Type)
 {
@@ -1833,14 +1833,14 @@ bool FAlembicArchive::ReadSampleKey(int32 Property, uint32 Sample, FAlembicSampl
         return true;
     }
 
-    if (Size < KeySize)
+    if (Size < KEY_SIZE)
     {
         OutError = FString::Printf(TEXT("a sample of '%s' is %llu bytes, too few for its key"), *GetPropertyPath(Property), Size);
         return false;
     }
 
-    OutKey.Size = Size - KeySize;
-    return Layers[OutKey.Layer].Archive->ReadData(Data, 0, KeySize, OutKey.Digest, OutError);
+    OutKey.Size = Size - KEY_SIZE;
+    return Layers[OutKey.Layer].Archive->ReadData(Data, 0, KEY_SIZE, OutKey.Digest, OutError);
 }
 
 // An array sample's dimensions: one rank of the values the data holds when none are written, else a size per rank whose product must be
@@ -1920,13 +1920,13 @@ bool FAlembicArchive::ReadSample(int32 Property, uint32 Sample, TArray64<uint8>&
         return ReadDimensions(Property, Dimensions, 0, OutDimensions, OutError);
     }
 
-    if (Size < KeySize || (bScalar && Size != ValueSize + KeySize) || (Size - KeySize) % ValueSize != 0)
+    if (Size < KEY_SIZE || (bScalar && Size != ValueSize + KEY_SIZE) || (Size - KEY_SIZE) % ValueSize != 0)
     {
         OutError = FString::Printf(TEXT("a sample of '%s' is %llu bytes, not its key and whole values of %llu bytes%s"), *GetPropertyPath(Property), Size, ValueSize, bScalar ? TEXT(", one for a scalar") : TEXT(""));
         return false;
     }
 
-    const uint64 Bytes = Size - KeySize;
+    const uint64 Bytes = Size - KEY_SIZE;
     if (Bytes > static_cast<uint64>(std::numeric_limits<int32>::max()))
     {
         OutError = FString::Printf(TEXT("a sample of '%s' is %llu bytes, more than can be read at once"), *GetPropertyPath(Property), Bytes);
@@ -1943,7 +1943,7 @@ bool FAlembicArchive::ReadSample(int32 Property, uint32 Sample, TArray64<uint8>&
     }
 
     OutBytes.Resize(static_cast<int64>(Bytes));
-    return Archive.ReadData(Data, KeySize, Bytes, OutBytes.Data(), OutError);
+    return Archive.ReadData(Data, KEY_SIZE, Bytes, OutBytes.Data(), OutError);
 }
 
 bool FAlembicArchive::ReadSampleAs(int32 Property, uint32 Sample, EAlembicDataType Type, TArray64<uint8>& OutBytes, TArray<uint64>& OutDimensions, FString& OutError) const
@@ -2001,16 +2001,16 @@ bool FAlembicArchive::ReadStrings(int32 Property, uint32 Sample, TArray<FString>
         return false;
     }
 
-    if (Size != 0 && (Size < KeySize || Size - KeySize > static_cast<uint64>(std::numeric_limits<int32>::max())))
+    if (Size != 0 && (Size < KEY_SIZE || Size - KEY_SIZE > static_cast<uint64>(std::numeric_limits<int32>::max())))
     {
         OutError = FString::Printf(TEXT("a sample of '%s' is %llu bytes, not its key and strings"), *GetPropertyPath(Property), Size);
         return false;
     }
 
-    if (Size > KeySize)
+    if (Size > KEY_SIZE)
     {
-        Bytes.Resize(static_cast<int32>(Size - KeySize));
-        if (!Archive.ReadData(Data, KeySize, Size - KeySize, Bytes.Data(), OutError))
+        Bytes.Resize(static_cast<int32>(Size - KEY_SIZE));
+        if (!Archive.ReadData(Data, KEY_SIZE, Size - KEY_SIZE, Bytes.Data(), OutError))
         {
             return false;
         }

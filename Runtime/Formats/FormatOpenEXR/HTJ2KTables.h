@@ -16,7 +16,7 @@ struct FHTJ2KCode
     uint8 Length;
 };
 
-static constexpr FHTJ2KCode HTJ2KFirstRowCodes[] =
+static constexpr FHTJ2KCode HTJ2K_FIRST_ROW_CODES[] =
 {
     {0, 0x1, 0x0, 0x0, 0x0, 0x06, 4},
     {0, 0x1, 0x1, 0x1, 0x1, 0x3F, 7},
@@ -464,7 +464,7 @@ static constexpr FHTJ2KCode HTJ2KFirstRowCodes[] =
     {7, 0xF, 0x1, 0xF, 0x4, 0x08, 4},
 };
 
-static constexpr FHTJ2KCode HTJ2KOtherRowCodes[] =
+static constexpr FHTJ2KCode HTJ2K_OTHER_ROW_CODES[] =
 {
     {0, 0x1, 0x0, 0x0, 0x0, 0x00, 3},
     {0, 0x1, 0x1, 0x1, 0x1, 0x27, 6},

@@ -162,7 +162,7 @@ bool Alembic_Test()
         TArray<uint8> Bytes = MakeHeader(0, 0x00);
         const uint64  Five  = AppendData(Bytes, { 1, 2, 3, 4, 5 });
         const uint64  None  = AppendData(Bytes, {});
-        const uint64  Inner = AppendGroup(Bytes, { Five, DataFlag, 0 });
+        const uint64  Inner = AppendGroup(Bytes, { Five, DATA_FLAG, 0 });
         const uint64  Empty = AppendGroup(Bytes, {});
         SetRoot(Bytes, AppendGroup(Bytes, { Inner, None, Empty, Five }));
 
@@ -175,7 +175,7 @@ bool Alembic_Test()
         TEST_EXPECT(Archive.ReadGroup(Archive.GetRoot(), Children, Error) && Children.Size() == 4);
         if (Children.Size() == 4)
         {
-            TEST_EXPECT(!Children[0].bData && Children[0].Offset == Inner && Children[1].bData && Children[2].Offset == Empty && Children[3].bData && Children[3].Offset == (Five & ~DataFlag));
+            TEST_EXPECT(!Children[0].bData && Children[0].Offset == Inner && Children[1].bData && Children[2].Offset == Empty && Children[3].bData && Children[3].Offset == (Five & ~DATA_FLAG));
 
             TArray<FOgawaChild> Nested;
             TEST_EXPECT(Archive.ReadGroup(Children[0], Nested, Error) && Nested.Size() == 3 && Nested[0].bData && Nested[1].bData && Nested[1].Offset == 0 && !Nested[2].bData && Nested[2].Offset == 0);
@@ -263,7 +263,7 @@ bool Alembic_Test()
         Bytes[16] = 9;
         TEST_EXPECT(OpenBytes(Root + TEXT("/long_table.abc"), Bytes, Archive, Error) && !Archive.ReadGroup(Archive.GetRoot(), Children, Error) && Error.Contains(TEXT("runs past")));
 
-        const uint64 ChildEntries[] = { 4096, 4, DataFlag | 4096, DataFlag | 9, ~DataFlag };
+        const uint64 ChildEntries[] = { 4096, 4, DATA_FLAG | 4096, DATA_FLAG | 9, ~DATA_FLAG };
         for (uint64 Entry : ChildEntries)
         {
             TArray<uint8> Damaged = MakeHeader(0);
@@ -276,8 +276,8 @@ bool Alembic_Test()
         for (uint64 DataSize : DataSizes)
         {
             TArray<uint8> Damaged = MakeHeader(16);
-            AppendGroup(Damaged, { 32 | DataFlag });
-            TEST_EXPECT(AppendData(Damaged, { 1, 2, 3 }) == (32 | DataFlag));
+            AppendGroup(Damaged, { 32 | DATA_FLAG });
+            TEST_EXPECT(AppendData(Damaged, { 1, 2, 3 }) == (32 | DATA_FLAG));
             Memory::Memcpy(Damaged.Data() + 32, &DataSize, sizeof(DataSize));
 
             TArray64<uint8> Read;
@@ -290,7 +290,7 @@ bool Alembic_Test()
         // Blocks a caller names by hand that lie outside the file
         TEST_EXPECT(OpenBytes(Root + TEXT("/empty_root.abc"), MakeHeader(16) + TArray<uint8>({ 0, 0, 0, 0, 0, 0, 0, 0 }), Archive, Error));
         uint64 Size = 0;
-        TEST_EXPECT(!Archive.ReadGroup({ ~DataFlag, false }, Children, Error) && !Archive.GetDataSize({ 4096, true }, Size, Error));
+        TEST_EXPECT(!Archive.ReadGroup({ ~DATA_FLAG, false }, Children, Error) && !Archive.GetDataSize({ 4096, true }, Size, Error));
     }
 
 #if PLATFORM_WINDOWS
@@ -306,10 +306,10 @@ bool Alembic_Test()
         TArray<uint8> RootGroup;
         AppendUInt64(RootGroup, 2);
         AppendUInt64(RootGroup, NestedAt);
-        AppendUInt64(RootGroup, DataAt | DataFlag);
+        AppendUInt64(RootGroup, DataAt | DATA_FLAG);
         TArray<uint8> Nested;
         AppendUInt64(Nested, 1);
-        AppendUInt64(Nested, DataAt | DataFlag);
+        AppendUInt64(Nested, DataAt | DATA_FLAG);
         TArray<uint8> Data;
         AppendUInt64(Data, 8);
         Data.Append({ 'p', 'a', 's', 't', ' ', '4', 'G', 'B' });
@@ -343,9 +343,9 @@ bool Alembic_Test()
 // sampling tests (AbcCoreAbstract/Tests/TestTimeSampling.cpp), whose samplings are checked here against the same rules. Layered and
 // damaged archives are built here, as Alembic's Ogawa back end lays an archive out
 
-static const CHAR_T* const DataTypeNames[] = { TEXT("bool"), TEXT("uint8"), TEXT("int8"), TEXT("uint16"), TEXT("int16"), TEXT("uint32"), TEXT("int32"), TEXT("uint64"),
+static const CHAR_T* const DATA_TYPE_NAMES[] = { TEXT("bool"), TEXT("uint8"), TEXT("int8"), TEXT("uint16"), TEXT("int16"), TEXT("uint32"), TEXT("int32"), TEXT("uint64"),
                                                TEXT("int64"), TEXT("float16"), TEXT("float32"), TEXT("float64"), TEXT("string"), TEXT("wstring") };
-static const CHAR_T* const PropertyTypeNames[] = { TEXT("compound"), TEXT("scalar"), TEXT("array") };
+static const CHAR_T* const PROPERTY_TYPE_NAMES[] = { TEXT("compound"), TEXT("scalar"), TEXT("array") };
 
 static FString ToHex(const uint8* Bytes, int32 Count)
 {
@@ -393,11 +393,11 @@ static bool MatchesProperties(const FAlembicArchive& Archive, int32 Compound, co
         const FAlembicProperty& Property = Archive.GetProperty(Parent.Children[Index]);
         const FJsonValue&       Wanted   = Expected[Index];
         bool bMatches = Property.Name == Wanted.Find(TEXT("name"))->GetStringOr(TEXT("")) && Property.Parent == Compound && Property.Object == Parent.Object &&
-                        FString(PropertyTypeNames[static_cast<int32>(Property.Type)]) == Wanted.Find(TEXT("type"))->GetStringOr(TEXT("")) &&
+                        FString(PROPERTY_TYPE_NAMES[static_cast<int32>(Property.Type)]) == Wanted.Find(TEXT("type"))->GetStringOr(TEXT("")) &&
                         MatchesMetaData(Property.MetaData, *Wanted.Find(TEXT("metadata")));
         if (bMatches && Property.Type != EAlembicPropertyType::Compound)
         {
-            bMatches = FString(DataTypeNames[static_cast<int32>(Property.DataType)]) == Wanted.Find(TEXT("pod"))->GetStringOr(TEXT("")) &&
+            bMatches = FString(DATA_TYPE_NAMES[static_cast<int32>(Property.DataType)]) == Wanted.Find(TEXT("pod"))->GetStringOr(TEXT("")) &&
                        Property.Extent == Wanted.Find(TEXT("extent"))->GetInt64Or(-1) && Property.bScalarLike == Wanted.Find(TEXT("scalar_like"))->GetBoolOr(false) &&
                        Property.bHomogeneous == Wanted.Find(TEXT("homogeneous"))->GetBoolOr(false) && Property.NumSamples == Wanted.Find(TEXT("samples"))->GetInt64Or(-1) &&
                        Property.FirstChangedIndex == static_cast<uint32>(Wanted.Find(TEXT("first_changed"))->GetInt64Or(-1)) &&
@@ -576,7 +576,7 @@ static TArray<uint8> WriteChain(int32 Depth)
     const uint64 Version = AppendData(Bytes, { 0, 0, 0, 0 });
     const uint64 Library = AppendData(Bytes, { 0x33, 0x2A, 0, 0 });
     const uint64 Times   = AppendData(Bytes, Samplings);
-    SetRoot(Bytes, AppendGroup(Bytes, { Version, Library, Entry, DataFlag, Times, DataFlag }));
+    SetRoot(Bytes, AppendGroup(Bytes, { Version, Library, Entry, DATA_FLAG, Times, DATA_FLAG }));
     return Bytes;
 }
 
@@ -1060,7 +1060,7 @@ bool AlembicArchive_Test()
         const uint64 Version = AppendData(Bytes, { 0, 0, 0, 0 });
         const uint64 Library = AppendData(Bytes, { 0x33, 0x2A, 0, 0 });
         const uint64 Times   = AppendData(Bytes, Samplings);
-        SetRoot(Bytes, AppendGroup(Bytes, { Version, Library, Self, DataFlag, Times, DataFlag }));
+        SetRoot(Bytes, AppendGroup(Bytes, { Version, Library, Self, DATA_FLAG, Times, DATA_FLAG }));
         TEST_EXPECT(TestFile::WriteBytes(Root + TEXT("/loop.abc"), Bytes) && !Archive.Open(Root + TEXT("/loop.abc"), Error) && Error.Contains(TEXT("reached twice")));
 
         // Two children or two properties of one name: the first is kept, with a warning
