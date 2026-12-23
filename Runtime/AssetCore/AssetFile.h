@@ -61,6 +61,9 @@ struct ASSETCORE_API FAssetFile
     static constexpr uint32          ChunkAlignment = 16;
     static constexpr uint32          MaxChunks      = 64;
 
+    /** @brief The most UTF-8 bytes a text in a payload may take, so a damaged length is refused before anything is allocated for it */
+    static constexpr uint32          MaxTextSize    = 1u << 16;
+
     static constexpr const CHAR_T* FileExtension = TEXT(".dxrasset");
 
     /** @return Returns a hash standing for a chunk's bytes, from its CRC and size, which caches key what was built from the chunk by */
@@ -69,11 +72,21 @@ struct ASSETCORE_API FAssetFile
     /** @return Returns the chunk id as its four characters, for messages */
     NODISCARD static FString ChunkIdToString(uint32 Id);
 
+    /** @return Returns whether a payload can hold a text, which it can't past MaxTextSize */
+    NODISCARD static bool FitsText(const FString& Text);
+
     /** @brief Append text to a payload's table as a payload writes names: a 32-bit length and its UTF-8 bytes */
     static void AppendText(TArray<uint8>& Bytes, const FString& Text);
 
-    /** @brief Read text AppendText wrote at InOutPosition, moving past it; false for text cut short or of more than 64 KB */
+    /** @brief Read text AppendText wrote at InOutPosition, moving past it; false for text cut short or longer than MaxTextSize */
     static bool ReadText(const TArray<uint8>& Bytes, uint64& InOutPosition, FString& OutText);
+
+    /** @brief Append Size bytes from Source to an array of bytes of either size */
+    template<typename ArrayType>
+    static void AppendBytes(ArrayType& Bytes, const void* Source, uint64 Size)
+    {
+        Bytes.Append(static_cast<const uint8*>(Source), static_cast<typename ArrayType::SizeType>(Size));
+    }
 };
 
 class ASSETCORE_API FAssetFileWriter
@@ -136,6 +149,44 @@ private:
     FGuid          Guid;
     EAssetType     Type;
     TArray<FChunk> Chunks;
+};
+
+// Writes a payload to a file of its own as it's made, so one of any size is written without holding it; SetChunkFile then puts it in its
+// asset. A write that fails makes every later one fail, so what's written needs checking only where it ends
+class ASSETCORE_API FAssetPayloadWriter : public FNonCopyable
+{
+public:
+    FAssetPayloadWriter();
+    ~FAssetPayloadWriter();
+
+    /** @brief Start a payload in Filename, its first HeaderSize bytes left for End to write */
+    bool Begin(const FString& Filename, uint64 HeaderSize, FString& OutError);
+
+    bool Write(const void* Data, uint64 Size);
+
+    /** @brief Write zeros up to the next multiple of Alignment */
+    bool PadTo(uint64 Alignment);
+
+    /** @brief Write the header Begin left room for, once everything it points at is known, and close the file */
+    bool End(const void* Header, uint64 HeaderSize);
+
+    NODISCARD FORCEINLINE bool IsOpen() const
+    {
+        return File.IsValid();
+    }
+
+    /** @return Returns the bytes written so far, which is where the next ones go */
+    NODISCARD FORCEINLINE uint64 GetPosition() const
+    {
+        return Position;
+    }
+
+private:
+    bool WriteZeros(uint64 Count);
+
+    TFileRef<IPlatformFile> File;
+    uint64                  Position = 0;
+    bool                    bFailed  = false;
 };
 
 class ASSETCORE_API FAssetFileReader : public FNonCopyable

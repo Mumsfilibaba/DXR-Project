@@ -10,6 +10,7 @@
 #           of radius 10 with leaves on both sides of its surface
 #   odd     what a NanoVDB grid can't hold as it is: "hot", floats of which two are infinite and one is missing, and a grid whose name is
 #           300 letters long
+#   long    what a volume asset can't list: "kept", and "long", whose vector type is 65537 letters
 # Each JSON holds two readings of its file:
 #   "walk": the file read here by OpenVDB's layout: the header, the file's metadata with each value's type and bytes, and each grid's
 #       descriptor (unique name, type, instance parent and offsets), compression flags and metadata
@@ -222,7 +223,12 @@ def write_odd(folder):
     named.name = 'n' * 300
     path = os.path.join(folder, 'odd.vdb')
     vdb.write(path, grids=[hot, named])
-    return path
+    kept = fill(vdb.FloatGrid(0.0), [((0, 0, 0), 1.0)])
+    kept.name = 'kept'
+    long = fill(vdb.FloatGrid(0.0), [((0, 0, 0), 1.0)])
+    long.name = 'long'
+    long['vector_type'] = 'v' * ((1 << 16) + 1)
+    vdb.write(os.path.join(folder, 'long.vdb'), grids=[kept, long])
 
 
 if __name__ == '__main__':

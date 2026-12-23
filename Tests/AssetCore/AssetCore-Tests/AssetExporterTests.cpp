@@ -448,6 +448,47 @@ bool AssetExporter_Test()
         TEST_EXPECT(HasBytes(Project.GetFile(TEXT("Old/main.out")), "old") && CountFiles(Project.GetFile(TEXT("Old"))) == 1 && !FPlatformFile::IsDirectory(*Project.GetFile(TEXT("Old/More"))));
     }
 
+    TEST_SECTION(TEXT("Files of an export whose last one can't be put in place: what the others replaced is put back, and one that replaced nothing is taken away"));
+    {
+        FAssetExporter Exporter(Registry);
+        Exporter.RegisterExporter(MakeSharedPtr<FTestExporter>(EAssetType::Texture, TEXT(".out"), [](FAssetExportContext& Context, FString& OutError)
+        {
+            const FString Directory = File::GetDirectoryOf(Context.GetFilename());
+            for (const FString& Name : { Context.GetFilename(), Directory + TEXT("/new.bin"), Directory + TEXT("/held.bin") })
+            {
+                FString StagedFile;
+                if (!Context.StageFile(Name, StagedFile, OutError) || !WriteBytes(StagedFile, "new"))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }));
+
+        const FString       Main = Project.GetFile(TEXT("Held/main.out"));
+        const FString       New  = Project.GetFile(TEXT("Held/new.bin"));
+        const FString       Held = Project.GetFile(TEXT("Held/held.bin"));
+        FAssetExportOptions Replace;
+        Replace.bReplaceExisting = true;
+        TEST_EXPECT(File::CreateDirectoryTree(Project.GetFile(TEXT("Held"))) && WriteBytes(Main, "old") && WriteBytes(Held, "old"));
+
+        // Held open for reading, the last file can be copied but not replaced; held for writing, not even copied
+        for (int32 Mode = 0; Mode < 2; ++Mode)
+        {
+            {
+                TFileRef<IPlatformFile>  Hold   = Mode == 0 ? FPlatformFile::OpenForRead(Held) : FPlatformFile::OpenForWrite(Held, false);
+                const FAssetExportResult Result = Exporter.Export(Texture.GetPath(), Main, Replace);
+                TEST_EXPECT(Hold.IsValid() && IsRefused(Result, EAssetExportError::WriteFailed, TEXT("held.bin' can't be written")) && Result.WrittenFiles.IsEmpty());
+            }
+
+            TEST_EXPECT(HasBytes(Main, "old") && HasBytes(Held, "old") && !FPlatformFile::IsFile(*New) && CountFiles(Project.GetFile(TEXT("Held"))) == 2);
+        }
+
+        const FAssetExportResult Result = Exporter.Export(Texture.GetPath(), Main, Replace);
+        TEST_EXPECT(IsExported(Result, 3) && HasBytes(Main, "new") && HasBytes(New, "new") && HasBytes(Held, "new") && CountFiles(Project.GetFile(TEXT("Held"))) == 3);
+    }
+
     TEST_SECTION(TEXT("A file named and never written fails the export"));
     {
         FAssetExporter Exporter(Registry);

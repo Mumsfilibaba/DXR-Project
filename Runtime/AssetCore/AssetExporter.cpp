@@ -178,20 +178,53 @@ bool FAssetExportContext::StageFile(const FString& InFilename, FString& OutStage
 
 bool FAssetExportContext::PlaceFiles(TArray<FString>& OutFiles, FString& OutError)
 {
-    while (!StagedFiles.IsEmpty())
+    // A lone file is replaced in one move. Of several, what each replaces is copied beside it, to be put back when a later one can't be placed
+    int32 NumPlaced = 0;
+    for (; NumPlaced < StagedFiles.Size(); ++NumPlaced)
     {
-        const FStagedFile& Staged = StagedFiles[0];
-        if (!FPlatformFile::MoveFile(*Staged.StagedFile, *Staged.Filename))
+        FStagedFile& Staged = StagedFiles[NumPlaced];
+        if (StagedFiles.Size() > 1 && FPlatformFile::IsFile(*Staged.Filename))
         {
-            OutError = FString::Printf(TEXT("'%s' can't be written"), *Staged.Filename);
-            return false;
+            Staged.ReplacedFile = Staged.Filename + TEXT(".replaced");
         }
 
-        OutFiles.Add(Staged.Filename);
-        StagedFiles.RemoveAt(0);
+        if ((!Staged.ReplacedFile.IsEmpty() && !FPlatformFile::CopyFile(*Staged.Filename, *Staged.ReplacedFile, true)) || !FPlatformFile::MoveFile(*Staged.StagedFile, *Staged.Filename))
+        {
+            OutError = FString::Printf(TEXT("'%s' can't be written"), *Staged.Filename);
+            break;
+        }
     }
 
-    return true;
+    const bool bPlaced = NumPlaced == StagedFiles.Size();
+    for (int32 Index = 0; Index < StagedFiles.Size(); ++Index)
+    {
+        const FStagedFile& Staged = StagedFiles[Index];
+        if (bPlaced)
+        {
+            OutFiles.Add(Staged.Filename);
+        }
+        else if (Index < NumPlaced && Staged.ReplacedFile.IsEmpty())
+        {
+            FPlatformFile::DeleteFile(*Staged.Filename);
+        }
+        else if (Index < NumPlaced && !FPlatformFile::MoveFile(*Staged.ReplacedFile, *Staged.Filename))
+        {
+            OutError += FString::Printf(TEXT(", and what '%s' held is in '%s'"), *Staged.Filename, *Staged.ReplacedFile);
+            continue;
+        }
+
+        if (!Staged.ReplacedFile.IsEmpty())
+        {
+            FPlatformFile::DeleteFile(*Staged.ReplacedFile);
+        }
+    }
+
+    if (bPlaced)
+    {
+        StagedFiles.Clear();
+    }
+
+    return bPlaced;
 }
 
 void FAssetExportContext::AddWarning(const FString& Warning)

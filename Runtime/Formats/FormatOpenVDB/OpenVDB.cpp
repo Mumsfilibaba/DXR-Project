@@ -1650,12 +1650,13 @@ bool OpenVDB::DecodePointArray(const FOpenVDBPointAttribute& Attribute, const FO
         float        Floats[3]   = {};
         if (bFixed8 || bFixed16)
         {
-            // FixedPointCodec: the code over the largest code, a position shifted to its voxel's centre
+            // FixedPointCodec: the code over the largest code, a position shifted to its voxel's centre. In doubles, as a float's last bit would
+            // otherwise depend on how a build rounds the division
             for (int32 Component = 0; Component < Type->Components; ++Component)
             {
                 uint16 Code = 0;
                 Memory::Memcpy(&Code, Source + Component * (bFixed8 ? 1 : 2), bFixed8 ? 1 : 2);
-                Floats[Component] = static_cast<float>(Code) / (bFixed8 ? 255.0f : 65535.0f) - Offset;
+                Floats[Component] = static_cast<float>(static_cast<double>(Code) / (bFixed8 ? 255.0 : 65535.0) - static_cast<double>(Offset));
             }
         }
         else if (Codec == TEXT("trnc"))
@@ -1710,14 +1711,31 @@ bool OpenVDB::DecodePointArray(const FOpenVDBPointAttribute& Attribute, const FO
     return true;
 }
 
-FString OpenVDB::GetPointString(const FOpenVDBPointDescriptor& Descriptor, uint32 Value)
+TMap<uint32, FString> OpenVDB::GetPointStrings(const FOpenVDBPointDescriptor& Descriptor)
 {
-    if (Value == 0)
+    // The value 1 stands for the string of the metadata "string:0", and so on
+    static constexpr int32 MaxDigits = 10;
+    const FString         Prefix(TEXT("string:"));
+    TMap<uint32, FString> Strings;
+    for (const FOpenVDBMetadata& Metadata : Descriptor.Metadata)
     {
-        return FString();
+        const FString& Name      = Metadata.Name;
+        const int32    NumDigits = Name.StartsWith(Prefix) ? Name.Length() - Prefix.Length() : 0;
+        bool           bNumber   = NumDigits == 1 || (NumDigits > 1 && NumDigits <= MaxDigits && Name[Prefix.Length()] != TEXT('0'));
+        uint64         Number    = 0;
+        for (int32 Index = Prefix.Length(); bNumber && Index < Name.Length(); ++Index)
+        {
+            bNumber = Name[Index] >= TEXT('0') && Name[Index] <= TEXT('9');
+            Number  = Number * 10 + static_cast<uint64>(Name[Index] - TEXT('0'));
+        }
+
+        if (bNumber && Number < std::numeric_limits<uint32>::max() && !Strings.Contains(static_cast<uint32>(Number + 1)))
+        {
+            Strings.Add(static_cast<uint32>(Number + 1), GetString(&Metadata, FString()));
+        }
     }
 
-    return GetString(FindMetadata(Descriptor.Metadata, FString::Printf(TEXT("string:%u"), Value - 1)), FString());
+    return Strings;
 }
 
 // A tree's topology as OpenVDB's Tree and RootNode read it: a buffer count, the background, the tile and child counts, then each tile's

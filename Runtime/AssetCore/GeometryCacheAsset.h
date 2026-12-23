@@ -3,7 +3,6 @@
 #include "Core/Containers/String.h"
 #include "Core/Containers/UniquePtr.h"
 #include "Core/Json/JsonValue.h"
-#include "Core/Platform/PlatformFile.h"
 #include "Core/Templates/Utility/NonCopyable.h"
 #include "AssetCore/AssetFile.h"
 
@@ -100,10 +99,8 @@ private:
     struct FTopology;
 
     bool BuildTopology(const FGeometryCacheSourceFrame& Frame, FTopology& OutTopology, FString& OutError) const;
-    bool WriteBytes(const void* Data, uint64 Size);
-    bool PadTo16();
 
-    TFileRef<IPlatformFile> File;
+    FAssetPayloadWriter     Payload;
     FGeometryCacheDesc      Desc;
 
     /** @brief The frame table as it's written, an entry per frame added, and the slot names as written */
@@ -112,7 +109,6 @@ private:
     int32                   NumFrames = 0;
 
     TUniquePtr<FTopology>   FirstTopology;
-    uint64                  Position       = 0;
     uint64                  SlotsOffset    = 0;
     uint64                  TopologyOffset = 0;
     uint64                  TopologySize   = 0;
@@ -183,8 +179,6 @@ public:
     NODISCARD uint32 GetNumIndices(int32 Index) const;
 
 private:
-    bool ReadPayload(uint64 Offset, void* Destination, uint64 Size, FString& OutError);
-
     FAssetFileReader       Reader;
     uint64                 PayloadSize = 0;
     uint32                 Flags       = 0;

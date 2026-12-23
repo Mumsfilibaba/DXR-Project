@@ -236,6 +236,30 @@ bool AssetFile_Test()
         TEST_EXPECT(!Reader.ReadMetadata(Metadata, Error) && Error.Contains(TEXT("no 'META' chunk")));
     }
 
+    TEST_SECTION(TEXT("A payload's text is read back up to its longest, and one longer or cut short is refused"));
+    {
+        for (const uint32 Length : { FAssetFile::MaxTextSize, FAssetFile::MaxTextSize + 1 })
+        {
+            FString Text;
+            for (uint32 Index = 0; Index < Length; ++Index)
+            {
+                Text.Append(TEXT('t'));
+            }
+
+            TArray<uint8> Bytes;
+            FString       Read;
+            uint64        Position = 0;
+            const bool    bFits    = Length == FAssetFile::MaxTextSize;
+            FAssetFile::AppendText(Bytes, Text);
+            TEST_EXPECT(FAssetFile::FitsText(Text) == bFits && FAssetFile::ReadText(Bytes, Position, Read) == bFits);
+            TEST_EXPECT(!bFits || (Read == Text && Position == static_cast<uint64>(Bytes.Size())));
+
+            Position = 0;
+            Bytes.Resize(Bytes.Size() - 1);
+            TEST_EXPECT(!FAssetFile::ReadText(Bytes, Position, Read));
+        }
+    }
+
     TEST_EXPECT(File::DeleteDirectoryTree(Root));
 
     TEST_END();

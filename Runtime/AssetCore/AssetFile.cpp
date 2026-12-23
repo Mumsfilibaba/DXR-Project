@@ -35,19 +35,22 @@ uint64 FAssetFile::GetContentHash(const FAssetChunkEntry& Chunk)
     return (uint64(Chunk.CRC) << 32) ^ Chunk.Size;
 }
 
+bool FAssetFile::FitsText(const FString& Text)
+{
+    // No character takes more than four bytes, so only a long text is counted
+    return Text.Length() <= static_cast<int32>(MaxTextSize / 4) || static_cast<uint32>(StringCast<ANSICHAR>(Text).Length()) <= MaxTextSize;
+}
+
 void FAssetFile::AppendText(TArray<uint8>& Bytes, const FString& Text)
 {
     const TStringConversion<ANSICHAR, CHAR_T> Utf8   = StringCast<ANSICHAR>(Text);
     const uint32                              Length = static_cast<uint32>(Utf8.Length());
-    const int32                               Start  = Bytes.Size();
-    Bytes.Resize(Start + static_cast<int32>(sizeof(Length) + Length));
-    Memory::Memcpy(Bytes.Data() + Start, &Length, sizeof(Length));
-    Memory::Memcpy(Bytes.Data() + Start + sizeof(Length), Utf8.Get(), Length);
+    AppendBytes(Bytes, &Length, sizeof(Length));
+    AppendBytes(Bytes, Utf8.Get(), Length);
 }
 
 bool FAssetFile::ReadText(const TArray<uint8>& Bytes, uint64& InOutPosition, FString& OutText)
 {
-    static constexpr uint32 MaxTextLength = 1u << 16;
     uint32 Length = 0;
     if (InOutPosition + sizeof(Length) > static_cast<uint64>(Bytes.Size()))
     {
@@ -56,7 +59,7 @@ bool FAssetFile::ReadText(const TArray<uint8>& Bytes, uint64& InOutPosition, FSt
 
     Memory::Memcpy(&Length, Bytes.Data() + InOutPosition, sizeof(Length));
     InOutPosition += sizeof(Length);
-    if (Length > MaxTextLength || InOutPosition + Length > static_cast<uint64>(Bytes.Size()))
+    if (Length > MaxTextSize || InOutPosition + Length > static_cast<uint64>(Bytes.Size()))
     {
         return false;
     }
@@ -322,6 +325,61 @@ bool FAssetFileWriter::SaveToFile(const FString& Filename, FString& OutError) co
     }
 
     return true;
+}
+
+FAssetPayloadWriter::FAssetPayloadWriter() = default;
+
+FAssetPayloadWriter::~FAssetPayloadWriter() = default;
+
+bool FAssetPayloadWriter::Begin(const FString& Filename, uint64 HeaderSize, FString& OutError)
+{
+    File.Close();
+    Position = 0;
+    bFailed  = false;
+    File     = FPlatformFile::OpenForWrite(Filename);
+    if (!File.IsValid())
+    {
+        OutError = FString::Printf(TEXT("Could not open '%s' for writing"), *Filename);
+        return false;
+    }
+
+    if (!WriteZeros(HeaderSize))
+    {
+        OutError = FString::Printf(TEXT("Could not write '%s'"), *Filename);
+        return false;
+    }
+
+    return true;
+}
+
+bool FAssetPayloadWriter::Write(const void* Data, uint64 Size)
+{
+    bFailed   = bFailed || !IsOpen() || !::File::WriteBytes(File.Get(), Data, Size);
+    Position += bFailed ? 0 : Size;
+    return !bFailed;
+}
+
+bool FAssetPayloadWriter::PadTo(uint64 Alignment)
+{
+    return WriteZeros((Alignment - Position % Alignment) % Alignment);
+}
+
+bool FAssetPayloadWriter::End(const void* Header, uint64 HeaderSize)
+{
+    const bool bWritten = IsOpen() && !bFailed && File->SeekFromStart(0) && ::File::WriteBytes(File.Get(), Header, HeaderSize);
+    File.Close();
+    return bWritten;
+}
+
+bool FAssetPayloadWriter::WriteZeros(uint64 Count)
+{
+    static constexpr uint8 Zeros[128] = {};
+    for (uint64 Left = Count; Left > 0 && !bFailed; Left -= Math::Min<uint64>(Left, sizeof(Zeros)))
+    {
+        Write(Zeros, Math::Min<uint64>(Left, sizeof(Zeros)));
+    }
+
+    return !bFailed;
 }
 
 bool FAssetFileReader::Open(const FString& InFilename, FString& OutError)

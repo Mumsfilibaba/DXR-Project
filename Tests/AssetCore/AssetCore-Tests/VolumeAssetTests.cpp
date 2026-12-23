@@ -8,6 +8,7 @@
 #include <AssetCore/VolumeAssetFactory.h>
 #include <AssetCore/ModelAssetFactory.h>
 #include <AssetCore/TextureAssetFactory.h>
+#include <Core/Containers/StringConversion.h>
 #include <Core/Filesystem/File.h>
 #include <Core/Json/Json.h>
 #include <Core/Misc/Paths.h>
@@ -140,6 +141,27 @@ bool VolumeAsset_Test()
         FVolumeReader MagicReader;
         TEST_EXPECT(!MagicReader.OpenAsset(Root + TEXT("/magic.dxrasset"), Error) && Error.Contains(TEXT("DXVL")));
 
+        // Text of as many bytes as the table's may take is read back, and a grid with a longer one isn't added
+        FVolumeGridDesc Wordy = Density;
+        Wordy.Name.Clear();
+        for (uint32 Index = 0; Index < FAssetFile::MaxTextSize; ++Index)
+        {
+            Wordy.Name.Append(TEXT('g'));
+        }
+
+        FVolumeWriter WordyWriter;
+        FVolumeReader WordyReader;
+        TEST_EXPECT(WordyWriter.Begin(Root + TEXT("/wordy.dxvl"), Error) && WordyWriter.AddGrid(Wordy, Small.Data(), Small.Size(), Error));
+        for (FString FVolumeGridDesc::* const Member : { &FVolumeGridDesc::Name, &FVolumeGridDesc::GridClass, &FVolumeGridDesc::VectorType, &FVolumeGridDesc::ValueType, &FVolumeGridDesc::SharedWith })
+        {
+            FVolumeGridDesc TooLong = Density;
+            TooLong.*Member = Wordy.Name + TEXT("g");
+            TEST_EXPECT(!WordyWriter.AddGrid(TooLong, Small.Data(), Small.Size(), Error) && Error.Contains(TEXT("65536")));
+        }
+
+        TEST_EXPECT(WordyWriter.End(Error) && WriteVolumeAsset(Root + TEXT("/wordy.dxvl"), Root + TEXT("/wordy.dxrasset"), EAssetType::Volume, Error) && WordyReader.OpenAsset(Root + TEXT("/wordy.dxrasset"), Error));
+        TEST_EXPECT(WordyReader.GetGrids().Size() == 1 && WordyReader.GetGrids()[0].Name == Wordy.Name);
+
         TEST_EXPECT(WriteVolumeAsset(Payload, Root + TEXT("/mesh.dxrasset"), EAssetType::Mesh, Error));
         FVolumeReader TypeReader;
         TEST_EXPECT(!TypeReader.OpenAsset(Root + TEXT("/mesh.dxrasset"), Error) && Error.Contains(TEXT("isn't a volume asset")));
@@ -166,12 +188,13 @@ bool VolumeAsset_Test()
         TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Volumes/grids.dxrasset"), Error) && Reader.GetGrids().Size() == 14);
         for (const FVolumeGridDesc& Grid : Reader.GetGrids())
         {
-            // Grids of one name are told apart by their value type, as Blender's fixture gives them different ones
-            const FJsonValue* Read = nullptr;
+            // Grids of one name are numbered, and told apart in the fixture by their value type, as Blender's gives them different ones
+            const FString     Plain = Grid.Name.StartsWith(TEXT("dup[")) ? FString(TEXT("dup")) : Grid.Name;
+            const FJsonValue* Read  = nullptr;
             for (int32 Index = 0; Grids && Index < Grids->Num(); ++Index)
             {
                 const FJsonValue& Candidate = (*Grids)[Index];
-                if (Candidate.Find(TEXT("name"))->GetStringOr(TEXT("")) == Grid.Name && Candidate.Find(TEXT("value_type"))->GetStringOr(TEXT("")) == Grid.ValueType)
+                if (Candidate.Find(TEXT("name"))->GetStringOr(TEXT("")) == Plain && Candidate.Find(TEXT("value_type"))->GetStringOr(TEXT("")) == Grid.ValueType)
                 {
                     Read = &Candidate;
                 }
@@ -301,6 +324,13 @@ bool VolumeAsset_Test()
         Stopped.Settings.AddMember(TEXT("FrameRate"), FJsonValue(0.0));
         const FAssetImportResult Refused = AssetImporter.ImportFile(Sources + TEXT("/smoke.0003.vdb"), TEXT("/Project/Stopped"), Stopped);
         TEST_EXPECT(Refused.Error != EAssetImportError::None && Refused.Message.Contains(TEXT("isn't above 0")));
+
+        // A frame that can't be opened fails the sequence, and neither the other frames' files nor a folder for them stays
+        TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(TEXT("fluid_none_32.vdb")), Bytes) && Bytes.Size() > 100);
+        Bytes.Resize(100);
+        TEST_EXPECT(WriteVolumeBytes(Sources + TEXT("/smoke.0003.vdb"), Bytes));
+        const FAssetImportResult Cut = AssetImporter.ImportFile(Sources + TEXT("/smoke.0002.vdb"), TEXT("/Project/Cut/Deeper"));
+        TEST_EXPECT(Cut.Error != EAssetImportError::None && Cut.Message.Contains(TEXT("smoke.0003.vdb")) && Cut.WrittenAssets.IsEmpty() && !FPlatformFile::IsDirectory(*(Content + TEXT("/Cut"))));
     }
 
     TEST_SECTION(TEXT("The grids the Grids setting names, by name or as name[1], a grid shared only with one taken, a name no grid has said of, the setting kept, and one that isn't a list of names refused (3.26e)"));
@@ -331,7 +361,7 @@ bool VolumeAsset_Test()
         FString                  Error;
         TEST_EXPECT(Picked.Error == EAssetImportError::None && Reader.OpenAsset(Content + TEXT("/Picked/grids.dxrasset"), Error) && Reader.GetGrids().Size() == 3);
         TEST_EXPECT(Reader.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("density_instance") && Grid.SharedWith.IsEmpty(); }));
-        TEST_EXPECT(Reader.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("dup"); }) && !Reader.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("density"); }));
+        TEST_EXPECT(Reader.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("dup[1]"); }) && !Reader.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("density"); }));
         TEST_EXPECT(Picked.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("no grid named 'smoke'")) && Warning.Contains(TEXT("'dup[1]'")); }));
 
         FAssetMetadata Metadata;
@@ -342,6 +372,15 @@ bool VolumeAsset_Test()
         TEST_EXPECT(Pick({ FString(TEXT("density")), FString(TEXT("density_instance")), FString(TEXT("dup")) }, TEXT("/Project/Shared")).Error == EAssetImportError::None);
         TEST_EXPECT(Shared.OpenAsset(Content + TEXT("/Shared/grids.dxrasset"), Error) && Shared.GetGrids().Size() == 4);
         TEST_EXPECT(Shared.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("density_instance") && Grid.SharedWith == TEXT("density"); }));
+
+        // Each NanoVDB grid is named as the asset lists it, its name 40 bytes in, so one found by either name is the same
+        for (int32 Index = 0; Index < Shared.GetGrids().Size(); ++Index)
+        {
+            TArray64<uint8> Buffer;
+            TEST_EXPECT(Shared.ReadGrid(Index, Buffer, Error) && Buffer.Size() > 40 + 256 && Shared.GetGrids()[Index].Name == StringCast<CHAR_T>(reinterpret_cast<const ANSICHAR*>(Buffer.Data() + 40)).ToString());
+        }
+
+        TEST_EXPECT(Shared.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("dup[0]"); }) && Shared.GetGrids().ContainsWithPredicate([](const FVolumeGridDesc& Grid) { return Grid.Name == TEXT("dup[1]"); }));
 
         // points_openvdb holds three point grids and the voxel grid density: a kind none taken of makes no asset, and naming nothing
         // leaves an empty volume, as a file of no grids does
@@ -371,7 +410,7 @@ bool VolumeAsset_Test()
         TEST_EXPECT(Refused.Error != EAssetImportError::None && Refused.Message.Contains(TEXT("Grids isn't a list of grid names")));
     }
 
-    TEST_SECTION(TEXT("What NanoVDB can't hold said of in the import: infinite and missing values under a quantized precision, and the end of a long name"));
+    TEST_SECTION(TEXT("What NanoVDB or a volume's table can't hold said of in the import: infinite and missing values under a quantized precision, the end of a long name, and a grid whose vector type is too long left out"));
     {
         const FString Content = Root + TEXT("/Odd/Content");
         TEST_EXPECT(File::CreateDirectoryTree(Content));
@@ -388,6 +427,12 @@ bool VolumeAsset_Test()
         TEST_EXPECT(Quantized.Error == EAssetImportError::None && Quantized.Warnings.Size() == 2 && Quantized.Warnings.ContainsWithPredicate(IsCut));
         TEST_EXPECT(Quantized.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("'hot' has 3 infinite or missing values")); }));
         TEST_EXPECT(Whole.Error == EAssetImportError::None && Whole.Warnings.Size() == 1 && Whole.Warnings.ContainsWithPredicate(IsCut));
+
+        const FAssetImportResult Long = AssetImporter.ImportFile(GetVolumeFixturePath(TEXT("long.vdb")), TEXT("/Project/Long"));
+        FVolumeReader            Reader;
+        FString                  Error;
+        TEST_EXPECT(Long.Error == EAssetImportError::None && Long.Warnings.Size() == 1 && Long.Warnings[0].Contains(TEXT("'long' is left out: its name, class or vector type takes more than 65536 bytes")));
+        TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Long/long.dxrasset"), Error) && Reader.GetGrids().Size() == 1 && Reader.GetGrids()[0].Name == TEXT("kept"));
     }
 
     TEST_SECTION(TEXT("Volumes a USD scene places: each file its fields read imported once as a volume asset beside the model's, and a field with a file per time sample a sequence at the scene's times playing its grid"));
@@ -448,6 +493,107 @@ bool VolumeAsset_Test()
 
         FVolumeReader Reader;
         TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Stage/Volumes/heat.dxrasset"), Error) && Reader.GetGrids().Size() == 5);
+
+        // A field of a file with points alone has no volume to play, and the file's point cloud is kept; one of a grid whose name others have
+        // plays the one it numbers, the first if it numbers none
+        const char* Named =
+            "#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n\n"
+            "def Volume \"Odd\"\n{\n    rel field:points = </Odd/Points>\n    rel field:first = </Odd/First>\n    rel field:second = </Odd/Second>\n    rel field:tenth = </Odd/Tenth>\n\n"
+            "    def OpenVDBAsset \"Tenth\"\n    {\n        token fieldName = \"dup\"\n        int fieldIndex = 9\n        asset filePath.timeSamples = {\n            1: @./early.vdb@,\n            2: @./late.vdb@,\n        }\n    }\n\n"
+            "    def OpenVDBAsset \"Points\"\n    {\n        token fieldName = \"points\"\n        asset filePath = @./spray.vdb@\n    }\n\n"
+            "    def OpenVDBAsset \"First\"\n    {\n        token fieldName = \"dup\"\n        asset filePath.timeSamples = {\n            1: @./early.vdb@,\n            2: @./late.vdb@,\n        }\n    }\n\n"
+            "    def OpenVDBAsset \"Second\"\n    {\n        token fieldName = \"dup\"\n        int fieldIndex = 1\n        asset filePath.timeSamples = {\n            1: @./early.vdb@,\n            2: @./late.vdb@,\n        }\n    }\n}\n";
+        Usda.Clear();
+        Usda.Append(reinterpret_cast<const uint8*>(Named), static_cast<int32>(std::strlen(Named)));
+        TEST_EXPECT(WriteVolumeBytes(Stage + TEXT("/odd.usda"), Usda) && ReadVolumeBytes(GetVolumeFixturePath(TEXT("points.vdb")), Bytes) && WriteVolumeBytes(Stage + TEXT("/spray.vdb"), Bytes));
+        TEST_EXPECT(ReadVolumeBytes(GetVolumeFixturePath(TEXT("grids.vdb")), Bytes) && WriteVolumeBytes(Stage + TEXT("/early.vdb"), Bytes) && WriteVolumeBytes(Stage + TEXT("/late.vdb"), Bytes));
+        const FAssetImportResult Odd = AssetImporter.ImportFile(Stage + TEXT("/odd.usda"), TEXT("/Project/Odd"));
+        FPointCloudReader        Spray;
+        FVolumeReader            Early;
+        TEST_EXPECT(Odd.Error == EAssetImportError::None && Odd.WrittenAssets.Size() == 6 && Odd.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("it has no voxel grids")); }));
+        TEST_EXPECT(Odd.WrittenAssets.Contains(FString(TEXT("/Project/Odd/Volumes/spray.dxrasset"))) && Spray.OpenAsset(Content + TEXT("/Odd/Volumes/spray.dxrasset"), Error) && Spray.GetClouds().Size() == 3);
+        TEST_EXPECT(Early.OpenAsset(Content + TEXT("/Odd/Volumes/early.dxrasset"), Error));
+        for (int32 Index = 0; Index < 2; ++Index)
+        {
+            const FString Want     = Index == 0 ? TEXT("dup[0]") : TEXT("dup[1]");
+            int32         NumNamed = 0;
+            for (const FVolumeGridDesc& Grid : Early.GetGrids())
+            {
+                NumNamed += Grid.Name == Want ? 1 : 0;
+            }
+
+            TEST_EXPECT(Json::LoadFromFile(Content + (Index == 0 ? TEXT("/Odd/Volumes/Odd_first.dxrvolumeseq") : TEXT("/Odd/Volumes/Odd_second.dxrvolumeseq")), Document) && VolumeSequenceAssets::FromJson(Document, Sequence, Error));
+            TEST_EXPECT(Sequence.Grid == Want && NumNamed == 1);
+        }
+
+        // One of a grid the files haven't plays none, rather than another of its name
+        TEST_EXPECT(Json::LoadFromFile(Content + TEXT("/Odd/Volumes/Odd_tenth.dxrvolumeseq"), Document) && VolumeSequenceAssets::FromJson(Document, Sequence, Error) && Sequence.Grid == TEXT("dup[9]"));
+
+        // A file whose points can't be written, a folder being where they'd go, is left out with the volume it had written by then
+        const char* Unwritten =
+            "#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n\n"
+            "def Volume \"Both\"\n{\n    rel field:density = </Both/Density>\n\n"
+            "    def OpenVDBAsset \"Density\"\n    {\n        token fieldName = \"density\"\n        asset filePath = @./both.vdb@\n    }\n}\n";
+        Usda.Clear();
+        Usda.Append(reinterpret_cast<const uint8*>(Unwritten), static_cast<int32>(std::strlen(Unwritten)));
+        TEST_EXPECT(WriteVolumeBytes(Stage + TEXT("/both.usda"), Usda) && ReadVolumeBytes(GetVolumeFixturePath(TEXT("points_openvdb.vdb")), Bytes) && WriteVolumeBytes(Stage + TEXT("/both.vdb"), Bytes));
+        TEST_EXPECT(File::CreateDirectoryTree(Content + TEXT("/Both/Volumes/both_points.dxpc.tmp")));
+        const FAssetImportResult Both = AssetImporter.ImportFile(Stage + TEXT("/both.usda"), TEXT("/Project/Both"));
+        TEST_EXPECT(Both.Error == EAssetImportError::NothingToImport && Both.WrittenAssets.IsEmpty() && Both.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.Contains(TEXT("point clouds can't be written")); }));
+
+        int32 Leftovers = 0;
+        File::IterateDirectoryTree(Content, [&Leftovers](const FString& Path, bool bIsDirectory)
+        {
+            Leftovers += !bIsDirectory && Path.EndsWith(TEXT(".tmp")) ? 1 : 0;
+            return true;
+        });
+
+        TEST_EXPECT(Leftovers == 0);
+
+        // Only the volumes of the nodes asked for, and only their files are the import's
+        FAssetImportOptions Options;
+        FJsonValue          Nodes = FJsonValue::MakeArray();
+        Nodes.Add(FJsonValue(TEXT("Puff")));
+        Options.Settings = FJsonValue::MakeObject();
+        Options.Settings.AddMember(TEXT("Nodes"), ::Move(Nodes));
+        const FAssetImportResult Puff = AssetImporter.ImportFile(Stage + TEXT("/volumes.usda"), TEXT("/Project/Puff"), Options);
+        TEST_EXPECT(Puff.Error == EAssetImportError::None && Puff.WrittenAssets.Size() == 1 && Puff.WrittenAssets[0].EndsWith(TEXT("/Volumes/heat.dxrasset")));
+
+        // The files the volumes read are the import's as well: copied with it, and one changed is found changed
+        FAssetMetadata     Metadata;
+        FAssetSourceStatus Status;
+        TArray<FString>    Companions;
+        const FString      Smoke = TEXT("/Project/Stage/Volumes/smoke_0001.dxrasset");
+        ModelFactory->GetCompanionFiles(Stage + TEXT("/volumes.usda"), Companions);
+        TEST_EXPECT(Companions.Size() == 3 && Companions.ContainsWithPredicate([](const FString& File) { return File.EndsWith(TEXT("smoke_0002.vdb")); }));
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Stage/Volumes/smoke_0001.dxrasset"), Metadata, Error) && Metadata.CompanionFiles.Size() == 3);
+        TEST_EXPECT(AssetMetadata::ReadFromFile(Content + TEXT("/Puff/Volumes/heat.dxrasset"), Metadata, Error) && Metadata.CompanionFiles.Size() == 1 && Metadata.CompanionFiles[0].File.EndsWith(TEXT("heat.vdb")));
+        TEST_EXPECT(AssetImporter.CheckSource(Smoke, Status, Error) && Status.State == EAssetSourceState::Unchanged);
+        TEST_EXPECT(WriteVolumeBytes(Stage + TEXT("/smoke_0002.vdb"), { 1, 2, 3 }));
+        TEST_EXPECT(AssetImporter.CheckSource(Smoke, Status, Error) && Status.State != EAssetSourceState::Unchanged);
+
+        // A file that can't be read is tried once however many samples and fields name it, and its samples are left out of the sequence
+        const char* Broken =
+            "#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n\n"
+            "def Volume \"Smoke\"\n{\n    rel field:density = </Smoke/Density>\n    rel field:heat = </Smoke/Heat>\n\n"
+            "    def OpenVDBAsset \"Density\"\n    {\n        token fieldName = \"density\"\n        asset filePath.timeSamples = {\n            1: @./smoke_0001.vdb@,\n"
+            "            2: @./smoke_0002.vdb@,\n            3: @./smoke_0002.vdb@,\n            4: @./heat.vdb@,\n        }\n    }\n\n"
+            "    def OpenVDBAsset \"Heat\"\n    {\n        token fieldName = \"temperature\"\n        asset filePath = @./smoke_0002.vdb@\n    }\n}\n";
+        Usda.Clear();
+        Usda.Append(reinterpret_cast<const uint8*>(Broken), static_cast<int32>(std::strlen(Broken)));
+        TEST_EXPECT(WriteVolumeBytes(Stage + TEXT("/broken.usda"), Usda));
+        const FAssetImportResult Partial = AssetImporter.ImportFile(Stage + TEXT("/broken.usda"), TEXT("/Project/Broken"));
+        int32                    NumSaid = 0;
+        for (const FString& Warning : Partial.Warnings)
+        {
+            NumSaid += Warning.Contains(TEXT("smoke_0002.vdb")) ? 1 : 0;
+        }
+
+        TEST_EXPECT(Partial.Error == EAssetImportError::None && NumSaid == 1 && Partial.WrittenAssets.Contains(FString(TEXT("/Project/Broken/Volumes/smoke_0001.dxrasset"))));
+        TEST_EXPECT(!Partial.WrittenAssets.ContainsWithPredicate([](const FString& Path) { return Path.Contains(TEXT("smoke_0002")); }));
+        TEST_EXPECT(Json::LoadFromFile(Content + TEXT("/Broken/Volumes/Smoke_density.dxrvolumeseq"), Document) && VolumeSequenceAssets::FromJson(Document, Sequence, Error) && Sequence.Frames.Size() == 2);
+        TEST_EXPECT(Sequence.Frames.Size() == 2 && Sequence.Frames[0].Volume.GetPath().EndsWith(TEXT("/smoke_0001.dxrasset")) && Sequence.Frames[1].Volume.GetPath().EndsWith(TEXT("/heat.dxrasset")));
+        TEST_EXPECT(Sequence.Frames.Size() == 2 && std::fabs(Sequence.Frames[1].Time - 4.0 / 24.0) < 1.0e-12);
     }
 
     File::DeleteDirectoryTree(Root);

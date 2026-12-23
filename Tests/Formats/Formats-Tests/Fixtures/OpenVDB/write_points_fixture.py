@@ -16,6 +16,15 @@
 #   "wide"    two leaves of 2 points, the first with weights of 2^31 values a point, "none" of none and "broad" of 2^30, and a group array
 #             of 2 values a point under the groups "near", its first bit, and "far", bit 2^35, in an array the leaf doesn't have; the second
 #             with P alone
+# points_odd.vdb holds more of them, for what a point cloud asset can't hold and what a warning says:
+#   "codecs"  two leaves of a point, the first with P as 8-bit fixed point at a corner of its voxel, the second with it as floats
+#   "unread"  P in a codec there isn't, and "loose" as above, each left out for a reason of its own
+#   "long"    a point with an attribute named 65537 letters a and one named 65536 letters b, a string of 65537 letters under "name" and
+#             "ok" under "kind", and it in a group named 65537 letters g and in "kept"
+#   and a grid whose name is 65537 letters n
+#   "twice"   three leaves of a point, each with two int32 attributes named "mark" (11 and 12, 21 and 22, 31 and 32), "step" with a stride
+#             of 1 in the first leaf and 2 in the others, and two groups named "flag", the point in the first alone
+# points_many.vdb holds "many", a point in the one group "only", which the import's test lists 65536 more beside
 # Run with Blender's Python: <Blender>/5.2/python/bin/python.exe -I write_points_fixture.py <fixture folder>
 import json
 import math
@@ -445,6 +454,40 @@ def write_damaged(path):
     write_file(path, grids)
 
 
+def write_odd(folder):
+    centre = struct.pack('<3f', 0.0, 0.0, 0.0)
+    position = ('P', 'vec3s', 'null')
+    placed = Array(centre, 1, uniform=True)
+    codecs = [Leaf((0, 0, 0), {0: 1}, [('P', 'vec3s', 'fxpt8')], [], [], [Array(b'\x00\xff\x00', 1, uniform=True)]),
+              Leaf((8, 0, 0), {0: 1}, [position], [], [], [placed])]
+    unread = [Leaf((0, 0, 0), {0: 1}, [('P', 'vec3s', 'fxpt96')], [], [], [placed])]
+    loose = [Leaf((0, 0, 0), {0: 3}, [position], [], [], [Array(centre, 3, uniform=True, flags=0)])]
+    limit = 1 << 16
+    attributes = [position, ('a' * (limit + 1), 'float', 'null'), ('b' * limit, 'float', 'null'), ('name', 'uint32', 'str'), ('kind', 'uint32', 'str'),
+                  ('groups', 'uint8', 'grp')]
+    value = struct.pack('<f', 1.0)
+    arrays = [placed, Array(value, 1, uniform=True), Array(value, 1, uniform=True), Array(struct.pack('<I', 1), 1, uniform=True),
+              Array(struct.pack('<I', 2), 1, uniform=True), Array(b'\x03', 1, uniform=True)]
+    strings = [('string:0', 'string', b'x' * (limit + 1)), ('string:1', 'string', b'ok')]
+    long = [Leaf((0, 0, 0), {0: 1}, attributes, [('g' * (limit + 1), 0), ('kept', 1)], strings, arrays)]
+    many = [Leaf((0, 0, 0), {0: 1}, [position, ('groups', 'uint8', 'grp')], [('only', 0)], [], [placed, Array(b'\x01', 1, uniform=True)])]
+    marked = [position, ('mark', 'int32', 'null'), ('mark', 'int32', 'null'), ('step', 'float', 'null'), ('groups', 'uint8', 'grp')]
+    twice = []
+    for index in range(3):
+        marks = [Array(struct.pack('<i', (index + 1) * 10 + which), 1, uniform=True) for which in (1, 2)]
+        twice.append(Leaf((index * 8, 0, 0), {0: 1}, marked, [('flag', 0), ('flag', 1)], [],
+                          [placed] + marks + [Array(value, 1, stride=1 if index == 0 else 2, uniform=True), Array(b'\x01', 1, uniform=True)]))
+    files = (('points_odd.vdb', (('codecs', codecs), ('unread', unread), ('loose', loose), ('long', long), ('n' * (limit + 1), [codecs[1]]),
+                                 ('twice', twice))),
+             ('points_many.vdb', (('many', many),)))
+    for path, named in files:
+        grids = []
+        for name, leaves in named:
+            data, block = grid_data(name, scale_map(1.0), leaves, COMPRESS_ACTIVE_MASK, shared=False, blosc_offsets=False)
+            grids.append((name, data, block))
+        write_file(os.path.join(folder, path), grids)
+
+
 def build(folder):
     points_leaves, points_expected = build_points()
     points_data, points_block = grid_data('points', scale_map(0.5), points_leaves, COMPRESS_ACTIVE_MASK, shared=True, header_skip=b'skip!')
@@ -469,6 +512,7 @@ def build(folder):
         json.dump({'points': points_expected + mixed_expected + paged_expected, 'openvdb': grids}, file, indent=1)
 
     write_damaged(os.path.join(folder, 'points_damaged.vdb'))
+    write_odd(folder)
 
     density = vdb.FloatGrid()
     density.name = 'density'

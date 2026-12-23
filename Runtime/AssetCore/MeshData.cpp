@@ -327,8 +327,10 @@ void FMeshData::ComputeNormals(float SmoothingAngle)
         return Left < Right;
     });
 
-    // A corner's normal: its face's and those of the faces at its position within the angle of it
+    // A corner's normal: the sum of its face's and those of the faces at its position within the angle of it, in one order for all of them, so
+    // corners with the same faces weld. Only the faces with an angle there count, which a face without area never has
     const float      MinCosine = std::cos(Math::Clamp(SmoothingAngle, 0.0f, 180.0f) * (3.14159265358979323846f / 180.0f)) - 1.0e-6f;
+    TArray<int32>    Weighing;
     TArray<FVector3> CornerNormals;
     CornerNormals.Resize(Indices.Size());
     for (int32 Start = 0; Start < Corners.Size();)
@@ -340,16 +342,29 @@ void FMeshData::ComputeNormals(float SmoothingAngle)
             ++End;
         }
 
+        FVector3 Total(0.0f, 0.0f, 0.0f);
+        Weighing.Clear();
         for (int32 Index = Start; Index < End; ++Index)
         {
-            const int32 Face = Corners[Index] / 3;
-            FVector3    Sum  = FaceDirections[Face] * CornerAngles[Corners[Index]];
-            for (int32 Other = Start; Other < End; ++Other)
+            if (CornerAngles[Corners[Index]] > 0.0f)
             {
-                const int32 OtherFace = Corners[Other] / 3;
-                if (OtherFace != Face && FaceDirections[Face].DotProduct(FaceDirections[OtherFace]) >= MinCosine)
+                Weighing.Add(Corners[Index]);
+                Total += FaceDirections[Corners[Index] / 3] * CornerAngles[Corners[Index]];
+            }
+        }
+
+        for (int32 Index = Start; Index < End; ++Index)
+        {
+            // A face without area has no direction for others to be within the angle of, and takes every face's from a right angle on
+            const FVector3& Direction = FaceDirections[Corners[Index] / 3];
+            const bool      bDirected = Direction.DotProduct(Direction) > 0.0f;
+            FVector3        Sum       = MinCosine <= (bDirected ? -1.0f : 0.0f) ? Total : FVector3(0.0f, 0.0f, 0.0f);
+            for (int32 Other = 0; bDirected && MinCosine > -1.0f && Other < Weighing.Size(); ++Other)
+            {
+                const FVector3& OtherDirection = FaceDirections[Weighing[Other] / 3];
+                if (Direction.DotProduct(OtherDirection) >= MinCosine)
                 {
-                    Sum += FaceDirections[OtherFace] * CornerAngles[Corners[Other]];
+                    Sum += OtherDirection * CornerAngles[Weighing[Other]];
                 }
             }
 
@@ -366,12 +381,20 @@ void FMeshData::ComputeNormals(float SmoothingAngle)
     FVertexWelder         Welder;
     Welded.Reserve(Vertices.Size());
     WeldedIndices.Reserve(Indices.Size());
+
+    // A submesh without indices never starts, so its range is made empty where it's passed
+    const auto EndSubMesh = [this, &Welded](int32 Index)
+    {
+        SubMeshes[Index].BaseVertex  = SubMeshes[Index].IndexCount == 0 ? static_cast<uint32>(Welded.Size()) : SubMeshes[Index].BaseVertex;
+        SubMeshes[Index].VertexCount = static_cast<uint32>(Welded.Size()) - SubMeshes[Index].BaseVertex;
+    };
+
     int32 SubMesh = 0;
     for (int32 Corner = 0; Corner < Indices.Size(); ++Corner)
     {
         for (; SubMesh < SubMeshes.Size() && static_cast<uint32>(Corner) >= SubMeshes[SubMesh].StartIndex + SubMeshes[SubMesh].IndexCount; ++SubMesh)
         {
-            SubMeshes[SubMesh].VertexCount = static_cast<uint32>(Welded.Size()) - SubMeshes[SubMesh].BaseVertex;
+            EndSubMesh(SubMesh);
         }
 
         if (SubMesh < SubMeshes.Size() && static_cast<uint32>(Corner) == SubMeshes[SubMesh].StartIndex)
@@ -389,7 +412,7 @@ void FMeshData::ComputeNormals(float SmoothingAngle)
 
     for (; SubMesh < SubMeshes.Size(); ++SubMesh)
     {
-        SubMeshes[SubMesh].VertexCount = static_cast<uint32>(Welded.Size()) - SubMeshes[SubMesh].BaseVertex;
+        EndSubMesh(SubMesh);
     }
 
     Vertices = ::Move(Welded);

@@ -788,7 +788,9 @@ static bool MatchesPoints(const FString& Filename, FString& OutDifference)
                         }
                         else if (Desc.Codec == TEXT("str"))
                         {
-                            bSame = OpenVDB::GetPointString(Descriptor, static_cast<uint32>(Values[0])) == Want.Find(*Desc.Name)->GetStringOr(TEXT("?"));
+                            const TMap<uint32, FString> Strings = OpenVDB::GetPointStrings(Descriptor);
+                            const FString* const        String  = Strings.Find(static_cast<uint32>(Values[0]));
+                            bSame = (String ? *String : FString()) == Want.Find(*Desc.Name)->GetStringOr(TEXT("?"));
                         }
                         else if (Desc.Codec != TEXT("grp"))
                         {
@@ -1129,7 +1131,25 @@ bool OpenVDB_Test()
         TEST_EXPECT(File.ReadGrid(0, Transform, Tree, Error) && File.ReadPoints(0, Tree, Points, Error) && Points.Descriptors.Size() == 1 && Points.Leaves.Size() == 2);
         const bool bShared = Points.Descriptors.Size() == 1 && Points.Descriptors[0].Attributes.Size() == 8 && Points.Leaves.Size() == 2 && Points.Leaves[0].Arrays.Size() == 8;
         TEST_EXPECT(bShared && Points.Descriptors[0].Attributes[0].Name == TEXT("P") && Points.Descriptors[0].Attributes[0].Codec == TEXT("fxpt16"));
-        TEST_EXPECT(bShared && Points.Descriptors[0].Groups.Size() == 2 && OpenVDB::GetPointString(Points.Descriptors[0], 2) == TEXT("fire") && OpenVDB::GetPointString(Points.Descriptors[0], 0).IsEmpty());
+        const TMap<uint32, FString> Strings = bShared ? OpenVDB::GetPointStrings(Points.Descriptors[0]) : TMap<uint32, FString>();
+        TEST_EXPECT(bShared && Points.Descriptors[0].Groups.Size() == 2 && Strings.Find(2) && *Strings.Find(2) == TEXT("fire") && !Strings.Contains(0));
+
+        // Only the names OpenVDB gives them are strings, and the first of a name counts, as a lookup by name finds it
+        const auto MakeString = [](const CHAR_T* Name, const ANSICHAR* Value)
+        {
+            FOpenVDBMetadata Metadata;
+            Metadata.Name = Name;
+            Metadata.Type = EOpenVDBMetadataType::String;
+            Metadata.Bytes.Append(reinterpret_cast<const uint8*>(Value), static_cast<int32>(strlen(Value)));
+            return Metadata;
+        };
+
+        FOpenVDBPointDescriptor Named;
+        Named.Metadata = { MakeString(TEXT("string:0"), "a"), MakeString(TEXT("string:10"), "b"), MakeString(TEXT("string:0"), "c"), MakeString(TEXT("string:01"), "d"),
+                           MakeString(TEXT("string:"), "e"), MakeString(TEXT("string:2x"), "f"), MakeString(TEXT("string:4294967295"), "g"), MakeString(TEXT("strings:3"), "h"),
+                           MakeString(TEXT("string:4294967294"), "i"), MakeString(TEXT("string:99999999999"), "j") };
+        const TMap<uint32, FString> NamedStrings = OpenVDB::GetPointStrings(Named);
+        TEST_EXPECT(NamedStrings.Size() == 3 && NamedStrings.Contains(1) && *NamedStrings.Find(1) == TEXT("a") && NamedStrings.Contains(11) && NamedStrings.Contains(4294967295u));
         TEST_EXPECT(bShared && Points.Leaves[0].Arrays[7].StrideOrTotalSize == 3 && (Points.Leaves[0].Arrays[7].Flags & OpenVDB::PointArrayConstantStride) != 0);
         TEST_EXPECT(File.ReadGrid(1, Transform, Tree, Error) && File.ReadPoints(1, Tree, Points, Error) && Points.Descriptors.Size() == 2 && Points.Leaves.Size() == 2 && Points.Leaves[1].Descriptor == 1);
         TEST_EXPECT(Points.Descriptors.Size() == 2 && Points.Descriptors[1].Attributes.Size() == 3 && Points.Descriptors[1].Attributes[2].ValueType == TEXT("double") && Points.Leaves.Size() == 2 &&

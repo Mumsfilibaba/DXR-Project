@@ -214,7 +214,6 @@ static FString WritePayloadAsset(const FString& Filename, TArray<uint8> Payload,
     return Filename;
 }
 
-// Two quads side by side, one of each of two slots, and a line of two corners, with a velocity per point
 // The vertices welding should give, counted from values rather than indices: corners sharing a point, a UV and, in every frame, a normal,
 // or without bNormals a point and a UV
 static int32 CountWeldedCorners(const TArray<FGeometryCacheSourceFrame>& Frames, bool bNormals = true)
@@ -260,21 +259,22 @@ struct FFrameReads
     FCriticalSection  MostCS;
 };
 
-// A polygon of Corners corners rising a tenth a frame, its reads counted, as reading on its own or not as asked
+// A polygon of Corners corners rising a tenth a frame, its reads counted, as reading on its own or not as asked, up to FailingFrame if it
+// has one
 class FCountedFrameSource final : public IGeometryCacheFrameSource
 {
 public:
-    FCountedFrameSource(const TSharedPtr<FFrameReads>& InReads, int32 InCorners, bool bInIndependent)
+    FCountedFrameSource(const TSharedPtr<FFrameReads>& InReads, int32 InCorners, bool bInIndependent, int32 InFailingFrame)
         : Reads(InReads)
         , Corners(InCorners)
         , bIndependent(bInIndependent)
+        , FailingFrame(InFailingFrame)
     {
     }
 
     virtual bool ReadFrame(int32 Index, FGeometryCacheSourceFrame& OutFrame, TArray<FString>& OutWarnings, FString& OutError) override
     {
         UNREFERENCED_VARIABLE(OutWarnings);
-        UNREFERENCED_VARIABLE(OutError);
         const int32 Now = Reads->InFlight.Increment();
         {
             SCOPED_LOCK(Reads->MostCS);
@@ -294,6 +294,12 @@ public:
         OutFrame.FaceCounts.Add(Corners);
         OutFrame.FaceSlots.Add(0);
         Reads->InFlight.Decrement();
+        if (Index == FailingFrame)
+        {
+            OutError = TEXT("it's cut short");
+            return false;
+        }
+
         return true;
     }
 
@@ -306,10 +312,11 @@ private:
     TSharedPtr<FFrameReads> Reads;
     int32                   Corners;
     bool                    bIndependent;
+    int32                   FailingFrame;
 };
 
 // A file named *_cachetest.abc as five such polygons' caches, of 3 to 7 corners, their sources reading on their own when it's named
-// independent_cachetest.abc
+// independent_cachetest.abc or failing_cachetest.abc, the second's fifth frame failing in the latter
 class FCacheTestImporter final : public IModelImporter
 {
 public:
@@ -322,7 +329,8 @@ public:
     {
         UNREFERENCED_VARIABLE(Flags);
         UNREFERENCED_VARIABLE(OutError);
-        const bool bIndependent = FString(Filename).EndsWith(TEXT("independent_cachetest.abc"));
+        const bool bFailing     = FString(Filename).EndsWith(TEXT("failing_cachetest.abc"));
+        const bool bIndependent = bFailing || FString(Filename).EndsWith(TEXT("independent_cachetest.abc"));
         for (int32 Corners = 3; Corners <= 7; ++Corners)
         {
             FImportNode& Node = OutScene.Nodes.Emplace();
@@ -334,7 +342,7 @@ public:
             Cache.Desc.NumFrames          = 6;
             Cache.Desc.bConstantTopology  = true;
             Cache.Desc.SlotNames          = { FString(TEXT("Slot")) };
-            Cache.Source                  = MakeSharedPtr<FCountedFrameSource>(Reads, Corners, bIndependent);
+            Cache.Source                  = MakeSharedPtr<FCountedFrameSource>(Reads, Corners, bIndependent, bFailing && Corners == 4 ? 4 : -1);
         }
 
         return true;
@@ -349,6 +357,7 @@ private:
     TSharedPtr<FFrameReads> Reads;
 };
 
+// Two quads side by side, one of each of two slots, and a line of two corners, with a velocity per point
 static FGeometryCacheSourceFrame MakeTwoQuads(double Time)
 {
     FGeometryCacheSourceFrame Frame;
@@ -550,6 +559,13 @@ bool GeometryCacheAsset_Test()
         Bad = MakeTwoQuads(0.0);
         Bad.FaceCounts = { -1, 4, 7 };
         TEST_EXPECT(Refuses(Bad, TEXT("don't add up")));
+        // More corners than a frame may have, and one face of more triangles than its indices fit, refused before anything is sized by them
+        Bad.FaceCounts = { (1 << 29) + 1 };
+        TEST_EXPECT(Refuses(Bad, TEXT("more than a frame holds")));
+        Bad.FaceCounts = { 178956973 };
+        TEST_EXPECT(Refuses(Bad, TEXT("178956971 triangles are more than a frame holds")));
+        Bad.FaceCounts = { 178956972 };
+        TEST_EXPECT(Refuses(Bad, TEXT("don't add up")));
         Bad = MakeTwoQuads(0.0);
         Bad.FaceIndices[2] = 6;
         TEST_EXPECT(Refuses(Bad, TEXT("value 6 of 6")));
@@ -562,6 +578,13 @@ bool GeometryCacheAsset_Test()
         FGeometryCacheDesc WithNormals = Desc;
         WithNormals.bNormals = true;
         TEST_EXPECT(Writer.Begin(Root + TEXT("/bad.dxgc"), WithNormals, Error) && !Writer.AddFrame(MakeTwoQuads(0.0), Error) && Error.Contains(TEXT("normal indices")));
+        FGeometryCacheDesc WithLongName = Desc;
+        for (uint32 Index = 0; Index <= FAssetFile::MaxTextSize; ++Index)
+        {
+            WithLongName.SlotNames[1].Append(TEXT('s'));
+        }
+
+        TEST_EXPECT(!Writer.Begin(Root + TEXT("/bad.dxgc"), WithLongName, Error) && Error.Contains(TEXT("the name of slot 1 takes more than 65536 bytes")));
         TEST_EXPECT(Writer.Begin(Root + TEXT("/bad.dxgc"), Desc, Error) && Writer.AddFrame(Frames[0], Error) && Writer.AddFrame(Frames[1], Error) && !Writer.AddFrame(Frames[0], Error) && Error.Contains(TEXT("2 frames")));
     }
 
@@ -747,7 +770,7 @@ bool GeometryCacheAsset_Test()
         TEST_EXPECT(!Missing.SaveToFile(Root + TEXT("/missing.dxrasset"), Error) && Error.Contains(TEXT("nowhere.dxgc")));
     }
 
-    TEST_SECTION(TEXT("Caches' first passes read ahead of the one written: sources that read on their own several at once, each cache's asset its own frames; the others one at a time (3.27b)"));
+    TEST_SECTION(TEXT("Caches' first passes read ahead of the one written: sources that read on their own several at once, each cache's asset its own frames; the others one at a time (3.27b); and waited for when a cache can't be read, which leaves nothing"));
     {
         const FString Content = Root + TEXT("/Scheduled/Content");
         TEST_EXPECT(File::CreateDirectoryTree(Content));
@@ -764,7 +787,7 @@ bool GeometryCacheAsset_Test()
         // Shared sources: never two frames read at once
         TEST_EXPECT(File::CreateDirectoryTree(Root + TEXT("/Scheduled")));
         TArray<uint8> Empty = { 0 };
-        for (const CHAR_T* Name : { TEXT("/Scheduled/shared_cachetest.abc"), TEXT("/Scheduled/independent_cachetest.abc") })
+        for (const CHAR_T* Name : { TEXT("/Scheduled/shared_cachetest.abc"), TEXT("/Scheduled/independent_cachetest.abc"), TEXT("/Scheduled/failing_cachetest.abc") })
         {
             TFileRef<IPlatformFile> Handle = FPlatformFile::OpenForWrite(Root + Name);
             TEST_EXPECT(Handle && Handle->Write(Empty.Data(), 1) == 1);
@@ -783,6 +806,11 @@ bool GeometryCacheAsset_Test()
             const bool bOpened = Reader.OpenAsset(Content + FString::Printf(TEXT("/Independent/GeometryCaches/Poly%d.dxrasset"), Corners), Error) && Reader.GetNumFrames() == 6;
             TEST_EXPECT(bOpened && Reader.GetNumVertices(0) == static_cast<uint32>(Corners) && Reader.ReadFrame(5, Frame, Error) && std::fabs(Frame.Time - 5.0 / 24.0) < 1.0e-9);
         }
+
+        // The second cache fails on its fifth frame while the next ones' first passes read theirs
+        const FAssetImportResult Failed = Importer.ImportFile(Root + TEXT("/Scheduled/failing_cachetest.abc"), TEXT("/Project/Failing"));
+        TEST_EXPECT(Reads->InFlight.Load() == 0 && Failed.Error == EAssetImportError::ImportFailed && Failed.Message.Contains(TEXT("'Poly4'")) && Failed.Message.Contains(TEXT("it's cut short")));
+        TEST_EXPECT(!FPlatformFile::IsDirectory(*(Content + TEXT("/Failing"))));
     }
 
     File::DeleteDirectoryTree(Root);

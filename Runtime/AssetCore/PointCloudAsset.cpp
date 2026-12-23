@@ -1,4 +1,3 @@
-#include "Core/Filesystem/File.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Misc/CRC.h"
@@ -53,9 +52,7 @@ static constexpr uint32 PayloadMagic   = MakeAssetChunkId("DXPC");
 static constexpr uint32 PayloadVersion = 1;
 static constexpr uint8  GroupFlag      = 1u << 0;
 
-// Bounds on what a table may say, so a corrupt one is refused before anything is allocated for it
-static constexpr uint32 MaxAttributes  = 1u << 16;
-static constexpr uint32 MaxComponents  = 16;
+static constexpr int32  MaxComponents  = 16;
 
 static FJsonValue MakeBounds(const float (&Values)[3])
 {
@@ -106,62 +103,30 @@ uint64 PointCloudAssets::GetValuesSize(const FPointAttributeDesc& Desc, int64 Nu
     return PointSize > 0 && static_cast<uint64>(NumPoints) > TNumericLimits<uint64>::Max() / PointSize ? TNumericLimits<uint64>::Max() : static_cast<uint64>(NumPoints) * PointSize;
 }
 
+bool PointCloudAssets::FitsTable(const FPointAttributeDesc& Desc)
+{
+    return FAssetFile::FitsText(Desc.Name) && FAssetFile::FitsText(Desc.SourceType) && !Desc.Strings.ContainsWithPredicate([](const FString& String) { return !FAssetFile::FitsText(String); });
+}
+
 FPointCloudWriter::FPointCloudWriter() = default;
 
 FPointCloudWriter::~FPointCloudWriter() = default;
 
-bool FPointCloudWriter::WriteBytes(const void* Data, uint64 Size)
-{
-    if (!::File::WriteBytes(File.Get(), Data, Size))
-    {
-        return false;
-    }
-
-    Position += Size;
-    return true;
-}
-
-bool FPointCloudWriter::PadTo(uint64 Alignment)
-{
-    static constexpr uint8 Padding[PointCloudAssets::BufferAlignment] = {};
-    return WriteBytes(Padding, (Alignment - Position % Alignment) % Alignment);
-}
-
 bool FPointCloudWriter::Begin(const FString& Filename, FString& OutError)
 {
-    if (File.IsValid())
-    {
-        File.Close();
-    }
-
     Clouds.Clear();
     Offsets.Clear();
     Sizes.Clear();
     CRCs.Clear();
-    Position = 0;
-    File     = FPlatformFile::OpenForWrite(Filename);
-    if (!File.IsValid())
-    {
-        OutError = FString::Printf(TEXT("Could not open '%s' for writing"), *Filename);
-        return false;
-    }
-
-    // The header is written last, once everything it points at is known
-    const FPointCloudPayloadHeader Empty = {};
-    if (!WriteBytes(&Empty, sizeof(Empty)))
-    {
-        OutError = FString::Printf(TEXT("Could not write '%s'"), *Filename);
-        return false;
-    }
-
-    return true;
+    return Payload.Begin(Filename, sizeof(FPointCloudPayloadHeader), OutError);
 }
 
 bool FPointCloudWriter::AddCloud(const FPointCloudDesc& Desc, FString& OutError)
 {
-    if (!File.IsValid() || Desc.NumPoints < 0)
+    if (!Payload.IsOpen() || Desc.NumPoints < 0 || !FAssetFile::FitsText(Desc.Name))
     {
-        OutError = FString::Printf(TEXT("cloud '%s' can't be added: the file isn't open or it has %lld points"), *Desc.Name, Desc.NumPoints);
+        OutError = FString::Printf(TEXT("a cloud can't be added: the file isn't open, it has %lld points, or its name of %d characters takes more than %u bytes"), Desc.NumPoints, Desc.Name.Length(),
+                                   FAssetFile::MaxTextSize);
         return false;
     }
 
@@ -175,27 +140,34 @@ bool FPointCloudWriter::AddCloud(const FPointCloudDesc& Desc, FString& OutError)
 
 bool FPointCloudWriter::AddAttribute(const FPointAttributeDesc& Desc, const uint8* Values, uint64 Size, FString& OutError)
 {
-    if (!File.IsValid() || Clouds.IsEmpty())
+    if (!Payload.IsOpen() || Clouds.IsEmpty())
     {
         OutError = FString::Printf(TEXT("attribute '%s' can't be added: no cloud has been added"), *Desc.Name);
         return false;
     }
 
     FPointCloudDesc& Cloud = Clouds.Last();
-    if (Desc.Components < 1 || Desc.Components > static_cast<int32>(MaxComponents) || Desc.Stride < 1 || Size != PointCloudAssets::GetValuesSize(Desc, Cloud.NumPoints))
+    if (!PointCloudAssets::FitsTable(Desc) || Cloud.Attributes.Size() >= PointCloudAssets::MaxAttributes)
+    {
+        OutError = FString::Printf(TEXT("an attribute can't be added: the cloud has %d of the %d it can, or its name, type or strings take more than %u bytes"), Cloud.Attributes.Size(),
+                                   PointCloudAssets::MaxAttributes, FAssetFile::MaxTextSize);
+        return false;
+    }
+
+    if (Desc.Components < 1 || Desc.Components > MaxComponents || Desc.Stride < 1 || Size != PointCloudAssets::GetValuesSize(Desc, Cloud.NumPoints))
     {
         OutError = FString::Printf(TEXT("attribute '%s' of %d components and %d per point has %llu bytes where %lld points need %llu"), *Desc.Name, Desc.Components, Desc.Stride, Size, Cloud.NumPoints,
                                    PointCloudAssets::GetValuesSize(Desc, Cloud.NumPoints));
         return false;
     }
 
-    if (!PadTo(PointCloudAssets::BufferAlignment) || (Size > 0 && !WriteBytes(Values, Size)))
+    if (!Payload.PadTo(PointCloudAssets::BufferAlignment) || !Payload.Write(Values, Size))
     {
         OutError = FString::Printf(TEXT("Could not write attribute '%s'"), *Desc.Name);
         return false;
     }
 
-    Offsets.Last().Add(Size > 0 ? Position - Size : 0);
+    Offsets.Last().Add(Size > 0 ? Payload.GetPosition() - Size : 0);
     Sizes.Last().Add(Size);
     CRCs.Last().Add(CRC32::Generate(Values, Size));
     Cloud.Attributes.Add(Desc);
@@ -204,7 +176,7 @@ bool FPointCloudWriter::AddAttribute(const FPointAttributeDesc& Desc, const uint
 
 bool FPointCloudWriter::End(FString& OutError)
 {
-    if (!File.IsValid())
+    if (!Payload.IsOpen())
     {
         OutError = FString(TEXT("the point cloud's file isn't open"));
         return false;
@@ -223,7 +195,7 @@ bool FPointCloudWriter::End(FString& OutError)
             Entry.BoundsMax[Axis] = Cloud.BoundsMax[Axis];
         }
 
-        Table.Append(reinterpret_cast<const uint8*>(&Entry), static_cast<int32>(sizeof(Entry)));
+        FAssetFile::AppendBytes(Table, &Entry, sizeof(Entry));
         FAssetFile::AppendText(Table, Cloud.Name);
         for (int32 Index = 0; Index < Cloud.Attributes.Size(); ++Index)
         {
@@ -237,7 +209,7 @@ bool FPointCloudWriter::End(FString& OutError)
             Attribute.Components = static_cast<uint16>(Desc.Components);
             Attribute.Stride     = static_cast<uint32>(Desc.Stride);
             Attribute.NumStrings = static_cast<uint32>(Desc.Strings.Size());
-            Table.Append(reinterpret_cast<const uint8*>(&Attribute), static_cast<int32>(sizeof(Attribute)));
+            FAssetFile::AppendBytes(Table, &Attribute, sizeof(Attribute));
             FAssetFile::AppendText(Table, Desc.Name);
             FAssetFile::AppendText(Table, Desc.SourceType);
             for (const FString& String : Desc.Strings)
@@ -247,19 +219,17 @@ bool FPointCloudWriter::End(FString& OutError)
         }
     }
 
-    bool bWritten = PadTo(PointCloudAssets::BufferAlignment);
+    Payload.PadTo(PointCloudAssets::BufferAlignment);
     FPointCloudPayloadHeader Header = {};
     Header.Magic       = PayloadMagic;
     Header.Version     = PayloadVersion;
     Header.NumClouds   = static_cast<uint32>(Clouds.Size());
-    Header.TableOffset = Position;
+    Header.TableOffset = Payload.GetPosition();
     Header.TableSize   = static_cast<uint64>(Table.Size());
-    bWritten = bWritten && WriteBytes(Table.Data(), Header.TableSize);
+    Payload.Write(Table.Data(), Header.TableSize);
     Header.TableCRC = CRC32::Generate(&Header, sizeof(Header));
     Header.TableCRC = CRC32::Generate(Table.Data(), Header.TableSize, Header.TableCRC);
-    bWritten = bWritten && File->SeekFromStart(0) && File->Write(reinterpret_cast<const uint8*>(&Header), sizeof(Header)) == static_cast<int32>(sizeof(Header));
-    File.Close();
-    if (!bWritten)
+    if (!Payload.End(&Header, sizeof(Header)))
     {
         OutError = FString(TEXT("Could not write the point cloud's header and table"));
         return false;
@@ -313,17 +283,6 @@ FPointCloudReader::FPointCloudReader() = default;
 
 FPointCloudReader::~FPointCloudReader() = default;
 
-bool FPointCloudReader::ReadPayload(uint64 Offset, void* Destination, uint64 Size, FString& OutError)
-{
-    if (Offset > PayloadSize || Size > PayloadSize - Offset)
-    {
-        OutError = FString::Printf(TEXT("the point cloud reads %llu bytes at %llu, past its %llu"), Size, Offset, PayloadSize);
-        return false;
-    }
-
-    return Size == 0 || Reader.ReadChunkRange(AssetChunk::Data, Offset, Destination, Size, OutError);
-}
-
 bool FPointCloudReader::OpenAsset(const FString& Filename, FString& OutError)
 {
     Clouds.Clear();
@@ -344,7 +303,7 @@ bool FPointCloudReader::OpenAsset(const FString& Filename, FString& OutError)
 
     PayloadSize = Data->Size;
     FPointCloudPayloadHeader Header = {};
-    if (PayloadSize < sizeof(Header) || !ReadPayload(0, &Header, sizeof(Header), OutError))
+    if (PayloadSize < sizeof(Header) || !Reader.ReadChunkRange(AssetChunk::Data, 0, &Header, sizeof(Header), OutError))
     {
         OutError = FString::Printf(TEXT("the point cloud's payload of %llu bytes is too short for its header"), PayloadSize);
         return false;
@@ -365,7 +324,7 @@ bool FPointCloudReader::OpenAsset(const FString& Filename, FString& OutError)
     // The table, checked against the header's CRC before anything in it is trusted
     TArray<uint8> Table;
     Table.Resize(static_cast<int32>(Header.TableSize));
-    if (!ReadPayload(Header.TableOffset, Table.Data(), Header.TableSize, OutError))
+    if (!Reader.ReadChunkRange(AssetChunk::Data, Header.TableOffset, Table.Data(), Header.TableSize, OutError))
     {
         return false;
     }
@@ -391,7 +350,7 @@ bool FPointCloudReader::OpenAsset(const FString& Filename, FString& OutError)
 
         Memory::Memcpy(&Entry, Table.Data() + Position, sizeof(Entry));
         Position += sizeof(Entry);
-        if (!FAssetFile::ReadText(Table, Position, Cloud.Name) || Entry.NumPoints < 0 || Entry.NumAttributes > MaxAttributes)
+        if (!FAssetFile::ReadText(Table, Position, Cloud.Name) || Entry.NumPoints < 0 || Entry.NumAttributes > static_cast<uint32>(PointCloudAssets::MaxAttributes))
         {
             OutError = FString::Printf(TEXT("the point cloud's table is cut short or wrong at cloud %u of %u"), CloudIndex + 1, Header.NumClouds);
             return false;
@@ -429,7 +388,7 @@ bool FPointCloudReader::OpenAsset(const FString& Filename, FString& OutError)
             Desc.Components = Attribute.Components;
             Desc.Stride     = static_cast<int32>(Attribute.Stride);
             Desc.bGroup     = (Attribute.Flags & GroupFlag) != 0;
-            if (!bRead || Attribute.Type > static_cast<uint8>(EPointAttributeType::String) || Desc.Components < 1 || Desc.Components > static_cast<int32>(MaxComponents) || Attribute.Stride < 1 ||
+            if (!bRead || Attribute.Type > static_cast<uint8>(EPointAttributeType::String) || Desc.Components < 1 || Desc.Components > MaxComponents || Attribute.Stride < 1 ||
                 Attribute.Stride > static_cast<uint32>(std::numeric_limits<int32>::max()) || Attribute.Size != PointCloudAssets::GetValuesSize(Desc, Cloud.NumPoints) ||
                 (Attribute.Size > 0 && Attribute.Offset % PointCloudAssets::BufferAlignment != 0) || Attribute.Offset > PayloadSize || Attribute.Size > PayloadSize - Attribute.Offset)
             {
@@ -470,7 +429,7 @@ bool FPointCloudReader::ReadAttribute(int32 Cloud, int32 Attribute, TArray<uint8
     }
 
     OutValues.Resize(static_cast<int32>(Size));
-    if (!ReadPayload(Offsets[Cloud][Attribute], OutValues.Data(), Size, OutError))
+    if (!Reader.ReadChunkRange(AssetChunk::Data, Offsets[Cloud][Attribute], OutValues.Data(), Size, OutError))
     {
         return false;
     }

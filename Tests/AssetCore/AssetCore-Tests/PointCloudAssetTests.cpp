@@ -47,6 +47,17 @@ static bool WritePointAsset(const FString& Payload, const FString& Asset, EAsset
     return Writer.SaveToFile(Asset, OutError);
 }
 
+static FString MakeText(CHAR_T Char, uint32 Count)
+{
+    FString Text;
+    for (uint32 Index = 0; Index < Count; ++Index)
+    {
+        Text.Append(Char);
+    }
+
+    return Text;
+}
+
 template<typename ValueType>
 static TArray<uint8> MakePointBytes(std::initializer_list<ValueType> Values)
 {
@@ -290,12 +301,61 @@ bool PointCloudAsset_Test()
 
         // The table right after the header, the point count first in it, under the CRC of the header without one and the table
         TEST_EXPECT(Damaged.Size() > 72 && Damaged[16] == 32);
-        Damaged[32 + 7] = 0x40;
-        Memory::Memzero(Damaged.Data() + 12, 4);
-        const uint32 CRC = CRC32::Generate(Damaged.Data(), static_cast<uint64>(Damaged.Size()));
-        Memory::Memcpy(Damaged.Data() + 12, &CRC, sizeof(CRC));
-        TEST_EXPECT(WritePointBytes(Root + TEXT("/none.dxpc"), Damaged) && WritePointAsset(Root + TEXT("/none.dxpc"), Root + TEXT("/points.dxrasset"), EAssetType::PointCloud, Error));
-        TEST_EXPECT(!NoneReader.OpenAsset(Root + TEXT("/points.dxrasset"), Error) && Error.Contains(TEXT("of a type or size its points don't take")));
+        const auto Refuses = [&](TArray<uint8> Bytes, const CHAR_T* Reason)
+        {
+            Memory::Memzero(Bytes.Data() + 12, 4);
+            const uint32 CRC = CRC32::Generate(Bytes.Data(), static_cast<uint64>(Bytes.Size()));
+            Memory::Memcpy(Bytes.Data() + 12, &CRC, sizeof(CRC));
+            FPointCloudReader Reader;
+            return WritePointBytes(Root + TEXT("/none.dxpc"), Bytes) && WritePointAsset(Root + TEXT("/none.dxpc"), Root + TEXT("/points.dxrasset"), EAssetType::PointCloud, Error) &&
+                   !Reader.OpenAsset(Root + TEXT("/points.dxrasset"), Error) && Error.Contains(Reason);
+        };
+
+        TArray<uint8> ManyPoints     = Damaged;
+        TArray<uint8> ManyAttributes = Damaged;
+        ManyPoints[32 + 7]      = 0x40;
+        ManyAttributes[32 + 34] = 1;
+        TEST_EXPECT(Refuses(ManyPoints, TEXT("of a type or size its points don't take")) && Refuses(ManyAttributes, TEXT("cut short or wrong at cloud 1 of 1")));
+
+        // Text of as many bytes as a table's may take is read back; longer names, types and strings aren't written, nor more attributes than
+        // a cloud holds
+        static constexpr uint32 Limit = FAssetFile::MaxTextSize;
+        FPointCloudDesc Wordy;
+        Wordy.Name      = MakeText(TEXT('c'), Limit);
+        Wordy.NumPoints = 1;
+        FPointAttributeDesc Word;
+        Word.Name    = MakeText(TEXT('w'), Limit);
+        Word.Type    = EPointAttributeType::String;
+        Word.Strings = { FString(), MakeText(TEXT('s'), Limit) };
+        const TArray<uint8> Second = MakePointBytes<uint32>({ 1 });
+        FPointCloudDesc     LongCloud = Wordy;
+        LongCloud.Name += TEXT("c");
+        FPointCloudWriter   WordyWriter;
+        TEST_EXPECT(WordyWriter.Begin(Root + TEXT("/wordy.dxpc"), Error) && !WordyWriter.AddCloud(LongCloud, Error) && Error.Contains(TEXT("65537 characters takes more than 65536 bytes")));
+        TEST_EXPECT(WordyWriter.AddCloud(Wordy, Error) && WordyWriter.AddAttribute(Word, Second.Data(), Second.Size(), Error));
+        FPointAttributeDesc LongWords[3] = { Word, Word, Word };
+        LongWords[0].Name       += TEXT("w");
+        LongWords[1].SourceType  = MakeText(TEXT('t'), Limit + 1);
+        LongWords[2].Strings[1] += TEXT("s");
+        for (const FPointAttributeDesc& Long : LongWords)
+        {
+            TEST_EXPECT(!WordyWriter.AddAttribute(Long, Second.Data(), Second.Size(), Error) && Error.Contains(TEXT("strings take more than 65536 bytes")));
+        }
+
+        FPointAttributeDesc Flag;
+        Flag.Name = TEXT("f");
+        Flag.Type = EPointAttributeType::Bool;
+        bool bAdded = true;
+        for (int32 Index = 1; bAdded && Index < PointCloudAssets::MaxAttributes; ++Index)
+        {
+            bAdded = WordyWriter.AddAttribute(Flag, Groups.Data(), 1, Error);
+        }
+
+        TEST_EXPECT(bAdded && !WordyWriter.AddAttribute(Flag, Groups.Data(), 1, Error) && Error.Contains(TEXT("65536 of the 65536")));
+        FPointCloudReader WordyReader;
+        TEST_EXPECT(WordyWriter.End(Error) && WritePointAsset(Root + TEXT("/wordy.dxpc"), Root + TEXT("/wordy.dxrasset"), EAssetType::PointCloud, Error) && WordyReader.OpenAsset(Root + TEXT("/wordy.dxrasset"), Error));
+        TEST_EXPECT(WordyReader.GetClouds().Size() == 1 && WordyReader.GetClouds()[0].Name == Wordy.Name && WordyReader.GetClouds()[0].Attributes.Size() == PointCloudAssets::MaxAttributes);
+        TEST_EXPECT(WordyReader.GetClouds().Size() == 1 && WordyReader.GetClouds()[0].Attributes[0].Name == Word.Name && WordyReader.GetClouds()[0].Attributes[0].Strings == Word.Strings);
 
         FPointCloudReader TypeReader;
         TEST_EXPECT(WritePointAsset(Payload, Root + TEXT("/volume.dxrasset"), EAssetType::Volume, Error) && !TypeReader.OpenAsset(Root + TEXT("/volume.dxrasset"), Error) && Error.Contains(TEXT("isn't a point cloud asset")));
@@ -454,7 +514,7 @@ bool PointCloudAsset_Test()
         TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Codec/codec.dxrasset"), Error) && Reader.GetClouds().Size() == 2 && Reader.GetClouds()[0].Name == TEXT("mixed"));
     }
 
-    TEST_SECTION(TEXT("Damaged point grids: a P of no constant stride leaves its grid out, attributes of none, 2^30 or 2^31 values a point left out by themselves, and groups taking their own leaf's points alone, from an array it has"));
+    TEST_SECTION(TEXT("Damaged point grids: a P of no constant stride leaves its grid out, attributes of none, 2^30 or 2^31 values a point left out by themselves, and a group's points left out where its array isn't one a leaf has, or has one value for each of its points"));
     {
         const FString Content = Root + TEXT("/Odd/Content");
         TEST_EXPECT(File::CreateDirectoryTree(Content));
@@ -466,7 +526,8 @@ bool PointCloudAsset_Test()
         TEST_EXPECT(Result.Error == EAssetImportError::None && Result.Warnings.Size() == 6);
         for (const CHAR_T* Expected : { TEXT("'loose' is left out: its P isn't one position a point"), TEXT("'wide''s attribute 'weight' is left out: it has 2147483648 values per point"),
                                         TEXT("'wide''s attribute 'none' is left out: it has 0 values per point"), TEXT("'wide''s attribute 'broad' is left out: its 17179869184 bytes are more"),
-                                        TEXT("'wide''s group 'far' is in an array some leaves don't have") })
+                                        TEXT("'wide''s group 'far' is in an array some leaves don't have"),
+                                        TEXT("'wide''s group 'near' can't be decoded in some leaves, so their points are left out of it: it has 4 values for 2 points") })
         {
             TEST_EXPECT(Result.Warnings.ContainsWithPredicate([Expected](const FString& Warning) { return Warning.Contains(Expected); }));
         }
@@ -482,8 +543,97 @@ bool PointCloudAsset_Test()
             TArray<uint8>          Far;
             TEST_EXPECT(Wide.Name == TEXT("wide") && Wide.NumPoints == 4 && Wide.Attributes.Size() == 3 && Wide.Attributes[1].Name == TEXT("near") && Wide.Attributes[2].Name == TEXT("far"));
             TEST_EXPECT(Reader.ReadAttribute(0, 0, Positions, Error) && Positions == MakePointBytes<float>({ 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 8.0f, 0.0f, 0.0f, 8.0f, 0.0f, 0.0f }));
-            TEST_EXPECT(Reader.ReadAttribute(0, 1, Near, Error) && Near == TArray<uint8>({ 1, 0, 0, 0 }) && Reader.ReadAttribute(0, 2, Far, Error) && Far == TArray<uint8>({ 0, 0, 0, 0 }));
+            TEST_EXPECT(Reader.ReadAttribute(0, 1, Near, Error) && Near == TArray<uint8>({ 0, 0, 0, 0 }) && Reader.ReadAttribute(0, 2, Far, Error) && Far == TArray<uint8>({ 0, 0, 0, 0 }));
         }
+    }
+
+    TEST_SECTION(TEXT("Point grids a cloud can't hold as they are: a P its leaves store differently read all the same, each grid left out for its own reason, texts too long for the table and groups past the most a cloud has left out by themselves"));
+    {
+        const FString Content = Root + TEXT("/Long/Content");
+        TEST_EXPECT(File::CreateDirectoryTree(Content));
+        FContentMounts Mounts;
+        TEST_EXPECT(Mounts.Mount(FContentMounts::ProjectRoot, Content));
+        FAssetImporter AssetImporter(Mounts);
+        AssetImporter.RegisterFactory(MakeSharedPtr<FVolumeAssetFactory>());
+        const FAssetImportResult Result = AssetImporter.ImportFile(GetPointFixturePath(TEXT("points_odd.vdb")), TEXT("/Project/Long"));
+        const FString            Start  = MakeText(TEXT('a'), 64);
+        TEST_EXPECT(Result.Error == EAssetImportError::None && Result.Warnings.Size() == 7);
+        for (const FString& Expected : { FString(TEXT("'twice''s attribute 'step' is left out: its leaves store it as different types")), FString(TEXT("'unread' is left out: ")), FString(TEXT("'loose' is left out: its P isn't one position a point")),
+                                         TEXT("'long''s attribute or group '") + Start + TEXT("' is left out: its name or one of its strings takes more than 65536 bytes"),
+                                         FString(TEXT("'long''s attribute or group 'name' is left out: its name or one of its strings")), TEXT("'long''s attribute or group '") + MakeText(TEXT('g'), 64) + TEXT("' is left out"),
+                                         FString(TEXT("' is left out: its name takes more than 65536 bytes")) })
+        {
+            const bool bSaid = Result.Warnings.ContainsWithPredicate([&Expected](const FString& Warning) { return Warning.Contains(*Expected); });
+            TEST_EXPECT(bSaid);
+        }
+
+        TEST_EXPECT(Result.Warnings.ContainsWithPredicate([](const FString& Warning) { return Warning.StartsWith(TEXT("'unread'")) && Warning.Contains(TEXT("fxpt96")); }));
+
+        FPointCloudReader Reader;
+        FString           Error;
+        TArray<uint8>     Values;
+        TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Long/points_odd.dxrasset"), Error) && Reader.GetClouds().Size() == 3);
+        if (Reader.GetClouds().Size() == 3)
+        {
+            const FPointCloudDesc& Codecs = Reader.GetClouds()[0];
+            const FPointCloudDesc& Long   = Reader.GetClouds()[1];
+            TEST_EXPECT(Codecs.Name == TEXT("codecs") && Codecs.NumPoints == 2 && Codecs.Attributes.Size() == 1 && Codecs.Attributes[0].SourceType == TEXT("vec3s fxpt8"));
+            TEST_EXPECT(Reader.ReadAttribute(0, 0, Values, Error) && Values == MakePointBytes<float>({ -0.5f, 0.5f, -0.5f, 8.0f, 0.0f, 0.0f }));
+            TEST_EXPECT(Long.Attributes.Size() == 4 && Long.Attributes[1].Name == MakeText(TEXT('b'), FAssetFile::MaxTextSize) && Long.Attributes[2].Name == TEXT("kind") && Long.Attributes[3].Name == TEXT("kept"));
+            TEST_EXPECT(Long.Attributes.Size() == 4 && Long.Attributes[2].Strings == TArray<FString>({ FString(), FString(TEXT("ok")) }) && Reader.ReadAttribute(1, 3, Values, Error) && Values == TArray<uint8>({ 1 }));
+
+            // Of two attributes or groups of one name the first counts, as OpenVDB's map of them keeps it
+            const FPointCloudDesc& Twice = Reader.GetClouds()[2];
+            TEST_EXPECT(Twice.Name == TEXT("twice") && Twice.NumPoints == 3 && Twice.Attributes.Size() == 3 && Twice.Attributes[1].Name == TEXT("mark") && Twice.Attributes[2].Name == TEXT("flag"));
+            TEST_EXPECT(Reader.ReadAttribute(2, 1, Values, Error) && Values == MakePointBytes<int32>({ 11, 21, 31 }) && Reader.ReadAttribute(2, 2, Values, Error) && Values == TArray<uint8>({ 1, 1, 1 }));
+        }
+
+        // "many" listed in 65536 more groups after its one: a descriptor's groups are their count, then each its name and its bit's offset
+        TArray<uint8> Bytes;
+        TArray<uint8> More;
+        TEST_EXPECT(ReadPointBytes(GetPointFixturePath(TEXT("points_many.vdb")), Bytes));
+        const auto FindText = [&Bytes](const char* Text)
+        {
+            const int32 Length = static_cast<int32>(std::strlen(Text));
+            int32       Index  = 0;
+            for (; Index + Length <= Bytes.Size() && std::memcmp(Bytes.Data() + Index, Text, static_cast<size_t>(Length)) != 0; ++Index)
+            {
+            }
+
+            return Index + Length <= Bytes.Size() ? Index : -1;
+        };
+
+        const int32 Only = FindText("only");
+        const int32 Tree = FindText("Tree_ptdataidx32_5_4_3");
+        for (int32 Index = 0; Index < PointCloudAssets::MaxAttributes; ++Index)
+        {
+            char Entry[20] = { 8, 0, 0, 0 };
+            for (int32 Digit = 0, Value = Index; Digit < 8; ++Digit, Value /= 10)
+            {
+                Entry[11 - Digit] = static_cast<char>('0' + Value % 10);
+            }
+
+            More.Append(reinterpret_cast<const uint8*>(Entry), static_cast<int32>(sizeof(Entry)));
+        }
+
+        // The end of the grid is the third of the offsets after its type and the empty name of a grid it shares its tree with
+        TEST_EXPECT(Only > 12 && Tree > 0);
+        if (Only > 12 && Tree > 0)
+        {
+            int64        End   = 0;
+            const uint64 Count = static_cast<uint64>(PointCloudAssets::MaxAttributes) + 1;
+            Memory::Memcpy(&End, Bytes.Data() + Tree + 22 + 4 + 16, sizeof(End));
+            End += More.Size();
+            Memory::Memcpy(Bytes.Data() + Tree + 22 + 4 + 16, &End, sizeof(End));
+            Memory::Memcpy(Bytes.Data() + Only - 12, &Count, sizeof(Count));
+            Bytes.Insert(Only + 12, More);
+        }
+
+        TEST_EXPECT(WritePointBytes(Root + TEXT("/many.vdb"), Bytes));
+        const FAssetImportResult Many = AssetImporter.ImportFile(Root + TEXT("/many.vdb"), TEXT("/Project/Many"));
+        TEST_EXPECT(Many.Error == EAssetImportError::None && Many.Warnings.Size() == 1 && Many.Warnings[0].Contains(TEXT("'many' has more attributes and groups than the 65536 a cloud holds")));
+        TEST_EXPECT(Reader.OpenAsset(Content + TEXT("/Many/many.dxrasset"), Error) && Reader.GetClouds().Size() == 1 && Reader.GetClouds()[0].Attributes.Size() == PointCloudAssets::MaxAttributes);
+        TEST_EXPECT(Reader.GetClouds().Size() == 1 && Reader.GetClouds()[0].Attributes[1].Name == TEXT("only") && Reader.GetClouds()[0].Attributes.Last().Name == TEXT("00065533"));
     }
 
     File::DeleteDirectoryTree(Root);

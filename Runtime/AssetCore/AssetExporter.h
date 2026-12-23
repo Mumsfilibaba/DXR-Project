@@ -109,10 +109,12 @@ public:
     }
 
 private:
+    // A file of the export: its name, the name it's written under until it's placed, and, once it is, where what it replaced was copied to
     struct FStagedFile
     {
         FString Filename;
         FString StagedFile;
+        FString ReplacedFile;
     };
 
     const FAssetRegistry& Registry;

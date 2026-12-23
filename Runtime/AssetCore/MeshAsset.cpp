@@ -57,14 +57,6 @@ static uint64 AlignSectionOffset(uint64 Offset)
     return (Offset + SectionAlignment - 1) & ~(SectionAlignment - 1);
 }
 
-template<typename ArrayType>
-static void AppendBytes(ArrayType& Bytes, const void* Source, int32 Size)
-{
-    const int64 Offset = Bytes.Size();
-    Bytes.AppendUninitialized(Size);
-    Memory::Memcpy(Bytes.Data() + Offset, Source, Size);
-}
-
 static bool ValidateMesh(const FMeshData& Mesh, int32 NumVertices, int32 NumMaterialSlots, FString& OutError)
 {
     for (const FSubMesh& SubMesh : Mesh.SubMeshes)
@@ -146,6 +138,12 @@ bool MeshAssets::Write(const FMeshAssetData& Mesh, TArray64<uint8>& OutPayload, 
     TArray<uint8> SlotBytes;
     for (const FMeshAssetSlot& Slot : Mesh.MaterialSlots)
     {
+        if (!FAssetFile::FitsText(Slot.Name) || !FAssetFile::FitsText(Slot.Material.GetPath()))
+        {
+            OutError = FString::Printf(TEXT("'%s' can't be written: a material slot's name or path takes more than %u bytes"), *Data.Name, FAssetFile::MaxTextSize);
+            return false;
+        }
+
         const TStringConversion<ANSICHAR, CHAR_T> Name = StringCast<ANSICHAR>(Slot.Name);
         const TStringConversion<ANSICHAR, CHAR_T> Path = StringCast<ANSICHAR>(Slot.Material.GetPath());
 
@@ -154,9 +152,9 @@ bool MeshAssets::Write(const FMeshAssetData& Mesh, TArray64<uint8>& OutPayload, 
         Entry.NameSize = static_cast<uint32>(Name.Length());
         Entry.PathSize = static_cast<uint32>(Path.Length());
 
-        AppendBytes(SlotBytes, &Entry, sizeof(Entry));
-        AppendBytes(SlotBytes, Name.Get(), Name.Length());
-        AppendBytes(SlotBytes, Path.Get(), Path.Length());
+        FAssetFile::AppendBytes(SlotBytes, &Entry, sizeof(Entry));
+        FAssetFile::AppendBytes(SlotBytes, Name.Get(), Entry.NameSize);
+        FAssetFile::AppendBytes(SlotBytes, Path.Get(), Entry.PathSize);
     }
 
     const void* SectionData[NumSections] = {};
@@ -313,9 +311,9 @@ bool MeshAssets::Read(const TArray64<uint8>& Payload, FMeshAssetData& OutMesh, F
         SlotData += sizeof(Entry);
         SlotSize -= sizeof(Entry);
 
-        if (uint64(Entry.NameSize) + Entry.PathSize > SlotSize)
+        if (Entry.NameSize > FAssetFile::MaxTextSize || Entry.PathSize > FAssetFile::MaxTextSize || uint64(Entry.NameSize) + Entry.PathSize > SlotSize)
         {
-            OutError = FString::Printf(TEXT("Material slot %u lies past the end of the mesh data"), Index);
+            OutError = FString::Printf(TEXT("Material slot %u's name or path lies past the end of the mesh data or is longer than any it holds"), Index);
             return false;
         }
 

@@ -2,16 +2,16 @@
 #include "Core/Containers/Array.h"
 #include "Core/Containers/String.h"
 #include "Core/Json/JsonValue.h"
-#include "Core/Platform/PlatformFile.h"
 #include "Core/Templates/Utility/NonCopyable.h"
 #include "AssetCore/AssetFile.h"
 #include "AssetCore/AssetRef.h"
 
 class FJsonArchive;
 
-// A grid of a volume: its name, its class (fog volume, level set, staggered or unknown), value type and vector type (invariant, covariant,
-// covariant normalize, contravariant relative or contravariant absolute) as OpenVDB names them, its active voxels and their bounds in index
-// space, inclusive and inverted for a grid with none, whether its source stored its floats as halves, and the grid whose voxels it shares
+// A grid of a volume: its name, a second one of a name as "name[1]", its class (fog volume, level set, staggered or unknown), value type
+// and vector type (invariant, covariant, covariant normalize, contravariant relative or contravariant absolute) as OpenVDB names them, its
+// active voxels and their bounds in index space, inclusive and inverted for a grid with none, whether its source stored its floats as
+// halves, and the grid whose voxels it shares
 struct FVolumeGridDesc
 {
     FString Name;
@@ -29,6 +29,9 @@ struct ASSETCORE_API VolumeAssets
 {
     /** @brief Every grid buffer starts on 32 bytes, the alignment NanoVDB's readers on the GPU need */
     static constexpr uint64 BufferAlignment = 32;
+
+    /** @return Returns whether the table can hold a grid's names, as FAssetFile::FitsText says of each */
+    NODISCARD static bool FitsTable(const FVolumeGridDesc& Desc);
 };
 
 // Writes a volume asset's payload to a file a grid at a time, so a volume of any size is written without holding it: a header, each grid's
@@ -51,16 +54,12 @@ public:
     NODISCARD FJsonValue GetDetails() const;
 
 private:
-    bool WriteBytes(const void* Data, uint64 Size);
-    bool PadTo(uint64 Alignment);
-
-    TFileRef<IPlatformFile> File;
+    FAssetPayloadWriter     Payload;
     TArray<FVolumeGridDesc> Grids;
     TArray<uint64>          BufferSizes;
 
     /** @brief The grid table as it's written, an entry and its names per grid added */
     TArray<uint8>           Table;
-    uint64                  Position = 0;
 };
 
 // Reads a volume asset's grids from its DATA chunk, its grid table checked against its CRC as it opens and each buffer as it's read
@@ -84,8 +83,6 @@ public:
     }
 
 private:
-    bool ReadPayload(uint64 Offset, void* Destination, uint64 Size, FString& OutError);
-
     FAssetFileReader        Reader;
     uint64                  PayloadSize = 0;
     TArray<FVolumeGridDesc> Grids;

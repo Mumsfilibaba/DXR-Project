@@ -26,14 +26,6 @@ static constexpr uint32 InstanceListPayloadVersion = 1;
 // Each instance's prototype index, position, rotation and scale, in that order
 static constexpr uint64 InstanceBytes = sizeof(int32) + sizeof(float) * (3 + 4 + 3);
 
-template<typename ArrayType>
-static void AppendBytes(ArrayType& Bytes, const void* Source, uint64 Size)
-{
-    const int64 Offset = Bytes.Size();
-    Bytes.AppendUninitialized(static_cast<typename ArrayType::SizeType>(Size));
-    Memory::Memcpy(Bytes.Data() + Offset, Source, Size);
-}
-
 bool InstanceListAssets::Write(const FInstanceListAssetData& List, TArray64<uint8>& OutPayload, FString& OutError)
 {
     const int32 NumInstances = List.ProtoIndices.Size();
@@ -55,12 +47,18 @@ bool InstanceListAssets::Write(const FInstanceListAssetData& List, TArray64<uint
     TArray<uint8> Prototypes;
     for (const FAssetRef& Prototype : List.Prototypes)
     {
+        if (!FAssetFile::FitsText(Prototype.GetPath()))
+        {
+            OutError = FString::Printf(TEXT("a prototype's path takes more than %u bytes"), FAssetFile::MaxTextSize);
+            return false;
+        }
+
         const TStringConversion<ANSICHAR, CHAR_T> Path = StringCast<ANSICHAR>(Prototype.GetPath());
         FInstanceListPayloadPrototype Entry;
         Entry.Guid     = Prototype.GetGuid();
         Entry.PathSize = static_cast<uint32>(Path.Length());
-        AppendBytes(Prototypes, &Entry, sizeof(Entry));
-        AppendBytes(Prototypes, Path.Get(), static_cast<uint64>(Path.Length()));
+        FAssetFile::AppendBytes(Prototypes, &Entry, sizeof(Entry));
+        FAssetFile::AppendBytes(Prototypes, Path.Get(), Entry.PathSize);
     }
 
     const uint64 Size = sizeof(FInstanceListPayloadHeader) + static_cast<uint64>(Prototypes.Size()) + InstanceBytes * static_cast<uint64>(NumInstances);
@@ -72,12 +70,12 @@ bool InstanceListAssets::Write(const FInstanceListAssetData& List, TArray64<uint
 
     OutPayload.Clear();
     OutPayload.Reserve(static_cast<int64>(Size));
-    AppendBytes(OutPayload, &Header, sizeof(Header));
-    AppendBytes(OutPayload, Prototypes.Data(), static_cast<uint64>(Prototypes.Size()));
-    AppendBytes(OutPayload, List.ProtoIndices.Data(), sizeof(int32) * static_cast<uint64>(NumInstances));
-    AppendBytes(OutPayload, List.Positions.Data(), sizeof(FVector3) * static_cast<uint64>(NumInstances));
-    AppendBytes(OutPayload, List.Orientations.Data(), sizeof(FVector4) * static_cast<uint64>(NumInstances));
-    AppendBytes(OutPayload, List.Scales.Data(), sizeof(FVector3) * static_cast<uint64>(NumInstances));
+    FAssetFile::AppendBytes(OutPayload, &Header, sizeof(Header));
+    FAssetFile::AppendBytes(OutPayload, Prototypes.Data(), static_cast<uint64>(Prototypes.Size()));
+    FAssetFile::AppendBytes(OutPayload, List.ProtoIndices.Data(), sizeof(int32) * static_cast<uint64>(NumInstances));
+    FAssetFile::AppendBytes(OutPayload, List.Positions.Data(), sizeof(FVector3) * static_cast<uint64>(NumInstances));
+    FAssetFile::AppendBytes(OutPayload, List.Orientations.Data(), sizeof(FVector4) * static_cast<uint64>(NumInstances));
+    FAssetFile::AppendBytes(OutPayload, List.Scales.Data(), sizeof(FVector3) * static_cast<uint64>(NumInstances));
     return true;
 }
 
@@ -111,9 +109,9 @@ bool InstanceListAssets::Read(const TArray64<uint8>& Payload, FInstanceListAsset
 
         Memory::Memcpy(&Entry, Payload.Data() + Offset, sizeof(Entry));
         Offset += sizeof(Entry);
-        if (Size - Offset < Entry.PathSize)
+        if (Entry.PathSize > FAssetFile::MaxTextSize || Size - Offset < Entry.PathSize)
         {
-            OutError = FString::Printf(TEXT("prototype %u lies past the end of the instance list"), Index);
+            OutError = FString::Printf(TEXT("prototype %u's path lies past the end of the instance list or is longer than any it holds"), Index);
             return false;
         }
 

@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/Containers/Array.h"
+#include "Core/Containers/Map.h"
 #include "Core/Containers/String.h"
 #include "Core/Filesystem/FileBlockReader.h"
 #include "Core/Templates/Utility/NonCopyable.h"
@@ -254,8 +255,9 @@ struct FORMATOPENVDB_API OpenVDB
      *  everything else as stored. An array without a constant stride decodes its values in all */
     static bool DecodePointArray(const FOpenVDBPointAttribute& Attribute, const FOpenVDBPointArray& Array, TArray64<uint8>& OutValues, FString& OutError);
 
-    /** @return Returns the string a string attribute's value stands for, "" for 0 or a value the descriptor holds no string for */
-    NODISCARD static FString GetPointString(const FOpenVDBPointDescriptor& Descriptor, uint32 Value);
+    /** @return Returns the strings a descriptor holds, by the string attributes' values that stand for them; any other value, such as 0, stands
+     *  for "" */
+    NODISCARD static TMap<uint32, FString> GetPointStrings(const FOpenVDBPointDescriptor& Descriptor);
 
     /** @return Returns whether a node's mask has a bit set */
     NODISCARD static FORCEINLINE bool IsBitOn(const TArray<uint64>& Mask, int32 Bit)

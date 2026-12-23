@@ -1,5 +1,3 @@
-#include "Core/Containers/StringConversion.h"
-#include "Core/Filesystem/File.h"
 #include "Core/Math/Math.h"
 #include "Core/Memory/Memory.h"
 #include "Core/Json/JsonArchive.h"
@@ -55,72 +53,46 @@ static FJsonValue MakeBounds(const int32 (&Values)[3])
     return Array;
 }
 
+bool VolumeAssets::FitsTable(const FVolumeGridDesc& Desc)
+{
+    return FAssetFile::FitsText(Desc.Name) && FAssetFile::FitsText(Desc.GridClass) && FAssetFile::FitsText(Desc.ValueType) && FAssetFile::FitsText(Desc.SharedWith) &&
+           FAssetFile::FitsText(Desc.VectorType);
+}
+
 FVolumeWriter::FVolumeWriter() = default;
 
 FVolumeWriter::~FVolumeWriter() = default;
 
-bool FVolumeWriter::WriteBytes(const void* Data, uint64 Size)
-{
-    if (!::File::WriteBytes(File.Get(), Data, Size))
-    {
-        return false;
-    }
-
-    Position += Size;
-    return true;
-}
-
-bool FVolumeWriter::PadTo(uint64 Alignment)
-{
-    static constexpr uint8 Padding[VolumeAssets::BufferAlignment] = {};
-    return WriteBytes(Padding, (Alignment - Position % Alignment) % Alignment);
-}
-
 bool FVolumeWriter::Begin(const FString& Filename, FString& OutError)
 {
-    if (File.IsValid())
-    {
-        File.Close();
-    }
-
     Grids.Clear();
     BufferSizes.Clear();
     Table.Clear();
-    Position = 0;
-    File     = FPlatformFile::OpenForWrite(Filename);
-    if (!File.IsValid())
-    {
-        OutError = FString::Printf(TEXT("Could not open '%s' for writing"), *Filename);
-        return false;
-    }
-
-    // The header is written last, once everything it points at is known
-    const FVolumePayloadHeader Empty = {};
-    if (!WriteBytes(&Empty, sizeof(Empty)))
-    {
-        OutError = FString::Printf(TEXT("Could not write '%s'"), *Filename);
-        return false;
-    }
-
-    return true;
+    return Payload.Begin(Filename, sizeof(FVolumePayloadHeader), OutError);
 }
 
 bool FVolumeWriter::AddGrid(const FVolumeGridDesc& Desc, const uint8* Buffer, uint64 Size, FString& OutError)
 {
-    if (!File.IsValid())
+    if (!Payload.IsOpen())
     {
         OutError = FString(TEXT("the volume's file isn't open"));
         return false;
     }
 
-    if (!PadTo(VolumeAssets::BufferAlignment))
+    if (!VolumeAssets::FitsTable(Desc))
+    {
+        OutError = FString::Printf(TEXT("one of a grid's names takes more than %u bytes"), FAssetFile::MaxTextSize);
+        return false;
+    }
+
+    if (!Payload.PadTo(VolumeAssets::BufferAlignment))
     {
         OutError = FString::Printf(TEXT("Could not write grid '%s'"), *Desc.Name);
         return false;
     }
 
     FVolumeGridEntry Entry = {};
-    Entry.BufferOffset = Size > 0 ? Position : 0;
+    Entry.BufferOffset = Size > 0 ? Payload.GetPosition() : 0;
     Entry.BufferSize   = Size;
     Entry.BufferCRC    = CRC32::Generate(Buffer, Size);
     Entry.Flags        = Desc.bHalf ? HalfFlag : 0;
@@ -131,15 +103,13 @@ bool FVolumeWriter::AddGrid(const FVolumeGridDesc& Desc, const uint8* Buffer, ui
         Entry.BoundsMax[Axis] = Desc.BoundsMax[Axis];
     }
 
-    if (Size > 0 && !WriteBytes(Buffer, Size))
+    if (!Payload.Write(Buffer, Size))
     {
         OutError = FString::Printf(TEXT("Could not write grid '%s'"), *Desc.Name);
         return false;
     }
 
-    const int32 Start = Table.Size();
-    Table.Resize(Start + static_cast<int32>(sizeof(Entry)));
-    Memory::Memcpy(Table.Data() + Start, &Entry, sizeof(Entry));
+    FAssetFile::AppendBytes(Table, &Entry, sizeof(Entry));
     FAssetFile::AppendText(Table, Desc.Name);
     FAssetFile::AppendText(Table, Desc.GridClass);
     FAssetFile::AppendText(Table, Desc.ValueType);
@@ -152,25 +122,23 @@ bool FVolumeWriter::AddGrid(const FVolumeGridDesc& Desc, const uint8* Buffer, ui
 
 bool FVolumeWriter::End(FString& OutError)
 {
-    if (!File.IsValid())
+    if (!Payload.IsOpen())
     {
         OutError = FString(TEXT("the volume's file isn't open"));
         return false;
     }
 
-    bool bWritten = PadTo(VolumeAssets::BufferAlignment);
+    Payload.PadTo(VolumeAssets::BufferAlignment);
     FVolumePayloadHeader Header = {};
     Header.Magic       = PayloadMagic;
     Header.Version     = PayloadVersion;
     Header.NumGrids    = static_cast<uint32>(Grids.Size());
-    Header.TableOffset = Position;
+    Header.TableOffset = Payload.GetPosition();
     Header.TableSize   = static_cast<uint64>(Table.Size());
-    bWritten = bWritten && WriteBytes(Table.Data(), Header.TableSize);
+    Payload.Write(Table.Data(), Header.TableSize);
     Header.TableCRC = CRC32::Generate(&Header, sizeof(Header));
     Header.TableCRC = CRC32::Generate(Table.Data(), Header.TableSize, Header.TableCRC);
-    bWritten = bWritten && File->SeekFromStart(0) && File->Write(reinterpret_cast<const uint8*>(&Header), sizeof(Header)) == static_cast<int32>(sizeof(Header));
-    File.Close();
-    if (!bWritten)
+    if (!Payload.End(&Header, sizeof(Header)))
     {
         OutError = FString(TEXT("Could not write the volume's header and grid table"));
         return false;
@@ -212,17 +180,6 @@ FVolumeReader::FVolumeReader() = default;
 
 FVolumeReader::~FVolumeReader() = default;
 
-bool FVolumeReader::ReadPayload(uint64 Offset, void* Destination, uint64 Size, FString& OutError)
-{
-    if (Offset > PayloadSize || Size > PayloadSize - Offset)
-    {
-        OutError = FString::Printf(TEXT("the volume reads %llu bytes at %llu, past its %llu"), Size, Offset, PayloadSize);
-        return false;
-    }
-
-    return Size == 0 || Reader.ReadChunkRange(AssetChunk::Data, Offset, Destination, Size, OutError);
-}
-
 bool FVolumeReader::OpenAsset(const FString& Filename, FString& OutError)
 {
     Grids.Clear();
@@ -243,7 +200,7 @@ bool FVolumeReader::OpenAsset(const FString& Filename, FString& OutError)
 
     PayloadSize = Data->Size;
     FVolumePayloadHeader Header = {};
-    if (PayloadSize < sizeof(Header) || !ReadPayload(0, &Header, sizeof(Header), OutError))
+    if (PayloadSize < sizeof(Header) || !Reader.ReadChunkRange(AssetChunk::Data, 0, &Header, sizeof(Header), OutError))
     {
         OutError = FString::Printf(TEXT("the volume's payload of %llu bytes is too short for its header"), PayloadSize);
         return false;
@@ -264,7 +221,7 @@ bool FVolumeReader::OpenAsset(const FString& Filename, FString& OutError)
     // The table, checked against the header's CRC before anything in it is trusted
     TArray<uint8> Table;
     Table.Resize(static_cast<int32>(Header.TableSize));
-    if (!ReadPayload(Header.TableOffset, Table.Data(), Header.TableSize, OutError))
+    if (!Reader.ReadChunkRange(AssetChunk::Data, Header.TableOffset, Table.Data(), Header.TableSize, OutError))
     {
         return false;
     }
@@ -335,7 +292,7 @@ bool FVolumeReader::ReadGrid(int32 Index, TArray64<uint8>& OutBuffer, FString& O
     }
 
     OutBuffer.ResizeUninitialized(static_cast<int64>(BufferSizes[Index]));
-    if (!ReadPayload(BufferOffsets[Index], OutBuffer.Data(), BufferSizes[Index], OutError))
+    if (!Reader.ReadChunkRange(AssetChunk::Data, BufferOffsets[Index], OutBuffer.Data(), BufferSizes[Index], OutError))
     {
         return false;
     }

@@ -2,7 +2,6 @@
 #include "Core/Containers/Array.h"
 #include "Core/Containers/String.h"
 #include "Core/Json/JsonValue.h"
-#include "Core/Platform/PlatformFile.h"
 #include "Core/Templates/Utility/NonCopyable.h"
 #include "AssetCore/AssetFile.h"
 
@@ -49,6 +48,9 @@ struct ASSETCORE_API PointCloudAssets
     /** @brief Every attribute's values start on 32 bytes, so a buffer can be read straight into GPU memory */
     static constexpr uint64 BufferAlignment = 32;
 
+    /** @brief The most attributes a cloud has, so a damaged count is refused before anything is allocated for it */
+    static constexpr int32  MaxAttributes   = 1 << 16;
+
     /** @return Returns the bytes a component of the type takes */
     NODISCARD static int32 GetTypeSize(EPointAttributeType Type);
 
@@ -57,6 +59,9 @@ struct ASSETCORE_API PointCloudAssets
 
     /** @return Returns the bytes an attribute's values take for NumPoints points, or the greatest uint64 when they take more than it holds */
     NODISCARD static uint64 GetValuesSize(const FPointAttributeDesc& Desc, int64 NumPoints);
+
+    /** @return Returns whether the table can hold an attribute's name, source type and strings, as FAssetFile::FitsText says of each */
+    NODISCARD static bool FitsTable(const FPointAttributeDesc& Desc);
 };
 
 // Writes a point cloud asset's payload to a file a cloud and an attribute at a time, so only one attribute's values are held: a header, each
@@ -83,17 +88,13 @@ public:
     NODISCARD FJsonValue GetDetails() const;
 
 private:
-    bool WriteBytes(const void* Data, uint64 Size);
-    bool PadTo(uint64 Alignment);
-
-    TFileRef<IPlatformFile> File;
+    FAssetPayloadWriter     Payload;
     TArray<FPointCloudDesc> Clouds;
 
     /** @brief Each attribute's place, size and CRC, by cloud then attribute */
     TArray<TArray<uint64>>  Offsets;
     TArray<TArray<uint64>>  Sizes;
     TArray<TArray<uint32>>  CRCs;
-    uint64                  Position = 0;
 };
 
 // Reads a point cloud asset's clouds from its DATA chunk, its table checked against its CRC as it opens and each attribute as it's read
@@ -114,8 +115,6 @@ public:
     }
 
 private:
-    bool ReadPayload(uint64 Offset, void* Destination, uint64 Size, FString& OutError);
-
     FAssetFileReader        Reader;
     uint64                  PayloadSize = 0;
     TArray<FPointCloudDesc> Clouds;
