@@ -44,12 +44,14 @@ private:
         uint32                    IndexFormat = 0;
     };
 
-    /** The mask state of the materials a mesh's micromaps were linked for, its share of the scene's counts and its sub-meshes' views */
+    /** The mask state of the materials a mesh's micromaps were linked for, what it links with their counts, and its sub-meshes' views */
     struct FMeshOpacityMicromaps
     {
-        uint64                        MaterialsHash = 0;
-        FBakedOpacityMicromaps        Totals;
-        TArray<FOpacityMicromapViews> SubMeshViews;
+        TWeakPtr<FMesh>                Mesh;
+        uint64                         MaterialsHash = 0;
+        TArray<FLinkedOpacityMicromap> Linked;
+        FBakedOpacityMicromaps         Totals;
+        TArray<FOpacityMicromapViews>  SubMeshViews;
     };
 
     struct FPendingCacheWrite
@@ -60,6 +62,8 @@ private:
         FAccelerationStructureSerializationHelper::FCreateAttachment CreateAttachment;
     };
 
+    static void AddCounts(FBakedOpacityMicromaps& Counts, const FBakedOpacityMicromaps& Added);
+
     void RequestCompactionAndCacheWrite(FRHICommandList& CommandList, const FMesh& Mesh, FRHIGeometryAccelerationStructure* Geometry);
     void TickCompactionAndCacheWrites(FRHICommandList& CommandList);
 
@@ -69,6 +73,8 @@ private:
     bool        LinkCachedOpacityMicromap(FRHICommandList& CommandList, FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash, FMeshOpacityMicromaps& State);
     bool        LinkBakedOpacityMicromap(FRHICommandList& CommandList, FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash, const FOpacityMicromapBakeResult& Result, FMeshOpacityMicromaps& State, FBakedOpacityMicromaps& Counts);
     void        LinkOpacityMicromap(FMesh& Mesh, int32 SubMeshIndex, const FLinkedOpacityMicromap& Linked, FMeshOpacityMicromaps& State, FBakedOpacityMicromaps& Counts);
+    void        UnlinkOpacityMicromaps(FMesh* Mesh);
+    void        UnlinkReleasedMeshes();
     void        RelinkChangedOpacityMicromaps();
 
     uint32                                     GeometryTableCapacity;
@@ -87,7 +93,6 @@ private:
     bool                                       bOpacityMicromapBakerReady;
     FBakedOpacityMicromaps                     BakedThisFrame;
     FBakedOpacityMicromaps                     LoadedThisFrame;
-    FBakedOpacityMicromaps                     BakedInScene;
     TMap<FMesh*, FMeshOpacityMicromaps>        MeshOpacityMicromaps;
     TArray<TSharedPtr<FMesh>>                  MeshesToRelink;
 };

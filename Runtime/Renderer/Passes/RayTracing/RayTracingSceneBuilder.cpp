@@ -122,6 +122,15 @@ static uint64 HashMaterialMasks(const FSceneStaticMesh& StaticMesh)
     return Hash;
 }
 
+void FRayTracingSceneBuilder::AddCounts(FBakedOpacityMicromaps& Counts, const FBakedOpacityMicromaps& Added)
+{
+    Counts.NumSubMeshes             += Added.NumSubMeshes;
+    Counts.NumEntries               += Added.NumEntries;
+    Counts.DataSizeInBytes          += Added.DataSizeInBytes;
+    Counts.NumMicroTriangles        += Added.NumMicroTriangles;
+    Counts.NumUnknownMicroTriangles += Added.NumUnknownMicroTriangles;
+}
+
 FRayTracingSceneBuilder::FRayTracingSceneBuilder(FSceneRenderer* InRenderer)
     : FRenderPass(InRenderer)
     , GeometryTableCapacity(0)
@@ -130,7 +139,6 @@ FRayTracingSceneBuilder::FRayTracingSceneBuilder(FSceneRenderer* InRenderer)
     , bOpacityMicromapBakerReady(false)
     , BakedThisFrame()
     , LoadedThisFrame()
-    , BakedInScene()
     , MeshOpacityMicromaps()
     , MeshesToRelink()
 {
@@ -255,6 +263,7 @@ void FRayTracingSceneBuilder::LinkOpacityMicromaps(FRHICommandList& CommandList,
 
     FMeshOpacityMicromaps& State = MeshOpacityMicromaps[&Mesh];
     State = FMeshOpacityMicromaps();
+    State.Mesh          = StaticMesh.Mesh;
     State.MaterialsHash = HashMaterialMasks(StaticMesh);
     State.SubMeshViews.Resize(Mesh.GetNumSubMeshes());
 
@@ -385,13 +394,49 @@ void FRayTracingSceneBuilder::LinkOpacityMicromap(FMesh& Mesh, int32 SubMeshInde
     Views.Data        = CreateWordView(Linked.Data.Get());
     Views.IndexFormat = Views.Indices ? static_cast<uint32>(Linked.IndexFormat) : 0;
 
-    for (FBakedOpacityMicromaps* Baked : { &State.Totals, &Counts, &BakedInScene })
+    FBakedOpacityMicromaps Added;
+    Added.NumSubMeshes             = 1;
+    Added.NumEntries               = Linked.NumEntries;
+    Added.DataSizeInBytes          = Linked.DataSizeInBytes;
+    Added.NumMicroTriangles        = Linked.NumMicroTriangles;
+    Added.NumUnknownMicroTriangles = Linked.NumUnknownMicroTriangles;
+
+    AddCounts(State.Totals, Added);
+    AddCounts(Counts, Added);
+    State.Linked.Add(Linked);
+}
+
+void FRayTracingSceneBuilder::UnlinkOpacityMicromaps(FMesh* Mesh)
+{
+    const FMeshOpacityMicromaps* State = MeshOpacityMicromaps.Find(Mesh);
+    if (!State)
     {
-        ++Baked->NumSubMeshes;
-        Baked->NumEntries               += Linked.NumEntries;
-        Baked->DataSizeInBytes          += Linked.DataSizeInBytes;
-        Baked->NumMicroTriangles        += Linked.NumMicroTriangles;
-        Baked->NumUnknownMicroTriangles += Linked.NumUnknownMicroTriangles;
+        return;
+    }
+
+    for (const FLinkedOpacityMicromap& Linked : State->Linked)
+    {
+        StructureCache.UnregisterOpacityMicromap(Linked);
+    }
+
+    MeshOpacityMicromaps.Remove(Mesh);
+}
+
+// A mesh that is released takes its geometry with it, but not what was kept here for it, which a new mesh at its address must not find
+void FRayTracingSceneBuilder::UnlinkReleasedMeshes()
+{
+    TArray<FMesh*> ReleasedMeshes;
+    MeshOpacityMicromaps.Foreach([&ReleasedMeshes](FMesh* Mesh, const FMeshOpacityMicromaps& State)
+    {
+        if (State.Mesh.IsExpired())
+        {
+            ReleasedMeshes.Add(Mesh);
+        }
+    });
+
+    for (FMesh* Mesh : ReleasedMeshes)
+    {
+        UnlinkOpacityMicromaps(Mesh);
     }
 }
 
@@ -399,19 +444,9 @@ void FRayTracingSceneBuilder::RelinkChangedOpacityMicromaps()
 {
     for (const TSharedPtr<FMesh>& Mesh : MeshesToRelink)
     {
-        if (const FMeshOpacityMicromaps* State = MeshOpacityMicromaps.Find(Mesh.Get()))
-        {
-            BakedInScene.NumSubMeshes             -= State->Totals.NumSubMeshes;
-            BakedInScene.NumEntries               -= State->Totals.NumEntries;
-            BakedInScene.DataSizeInBytes          -= State->Totals.DataSizeInBytes;
-            BakedInScene.NumMicroTriangles        -= State->Totals.NumMicroTriangles;
-            BakedInScene.NumUnknownMicroTriangles -= State->Totals.NumUnknownMicroTriangles;
-            MeshOpacityMicromaps.Remove(Mesh.Get());
-        }
-
         LOG_INFO("[FRayTracingSceneBuilder]: The masks of the materials on '%s' changed, so its opacity micromaps are linked again", *Mesh->GetName());
 
-        StructureCache.UnregisterOpacityMicromaps(*Mesh);
+        UnlinkOpacityMicromaps(Mesh.Get());
         HandledStructures.Remove(Mesh->GetRayTracingGeometry());
         Mesh->ReleaseRayTracingResources();
     }
@@ -433,7 +468,6 @@ void FRayTracingSceneBuilder::ReleaseRayTracingResources(FScene* Scene)
     }
 
     HandledStructures.Clear();
-    BakedInScene = FBakedOpacityMicromaps();
     MeshOpacityMicromaps.Clear();
     MeshesToRelink.Clear();
     StructureCache.UnregisterOpacityMicromaps();
@@ -464,6 +498,7 @@ void FRayTracingSceneBuilder::BuildSceneAccelerationData(FRHICommandList& Comman
         PlaceholderOpacityMicromapCacheWrite = FPendingCacheWrite();
     }
 
+    UnlinkReleasedMeshes();
     RelinkChangedOpacityMicromaps();
 
     TSet<FMesh*>                     MatchedMeshes;
@@ -710,6 +745,15 @@ void FRayTracingSceneBuilder::BuildSceneAccelerationData(FRHICommandList& Comman
     }
 
     TickCompactionAndCacheWrites(CommandList);
+
+    FBakedOpacityMicromaps BakedInScene;
+    MeshOpacityMicromaps.Foreach([&](FMesh* Mesh, const FMeshOpacityMicromaps& State)
+    {
+        if (MatchedMeshes.Contains(Mesh) || UnmatchedMeshes.Contains(Mesh))
+        {
+            AddCounts(BakedInScene, State.Totals);
+        }
+    });
 
     STAT_SET(STAT_RT_OpacityMicromapEntries, BakedInScene.NumEntries);
     STAT_SET(STAT_RT_OpacityMicromapData,    BakedInScene.DataSizeInBytes);

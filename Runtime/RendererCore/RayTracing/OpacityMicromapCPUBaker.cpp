@@ -2,24 +2,18 @@
 #include "Core/Math/Math.h"
 #include "Core/Tasks/ParallelFor.h"
 #include "RendererCore/RayTracing/OpacityMicromapCPUBaker.h"
+#include "RendererCore/RayTracing/OpacityMicromapStates.h"
 
 // The classification of OpacityMicromapBake.hlsli, line for line, so the CPU and GPU bakes agree; a change to one belongs in both. The engine
 // builds with fast math, which lets the compiler fuse, reorder and approximate, so this file rounds every operation as the shaders mark precise
 DISABLE_FAST_FLOAT_MATH
 
-static constexpr uint8 TransparentState        = 0;
-static constexpr uint8 OpaqueState             = 1;
-static constexpr uint8 UnknownTransparentState = 2;
-static constexpr uint8 UnknownOpaqueState      = 3;
-
-// OPACITY_MAX_POLYGON_VERTICES and OPACITY_EMPTY_BOUNDS
+// OPACITY_MAX_TEXEL_POSITION, OPACITY_MAX_CELLS, OPACITY_MAX_POLYGON_VERTICES and OPACITY_EMPTY_BOUNDS
+static constexpr float MaxTexelPosition   = 8388608.0f;
+static constexpr float MaxCells           = 257.0f * 257.0f;
 static constexpr int32 MaxPolygonVertices = 8;
 static constexpr float EmptyBoundsMin     = 1.0e30f;
 static constexpr float EmptyBoundsMax     = -1.0e30f;
-
-// The bake shaders' packing: 2-bit states, 16 to a word, and each triangle's level above the bits of the states it holds
-static constexpr uint32 MicroTrianglesPerWord = 16;
-static constexpr uint32 LevelShift            = 8;
 
 struct FPoint
 {
@@ -340,23 +334,54 @@ static float SampleBilinearOpacity(const FClassifyContext& Context, const FPoint
     return EvaluateBilinear(Corners, FPoint{ Position.X - OriginX, Position.Y - OriginY });
 }
 
+static bool AreCornersOnTexelGrid(const FPoint (&Corners)[3])
+{
+    for (const FPoint& Corner : Corners)
+    {
+        if (!(Math::Abs(Corner.X) < MaxTexelPosition && Math::Abs(Corner.Y) < MaxTexelPosition))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static bool CanWalkCells(const FPoint (&Corners)[3])
+{
+    const float ExtentX  = Math::Max(Math::Max(Corners[0].X, Corners[1].X), Corners[2].X) - Math::Min(Math::Min(Corners[0].X, Corners[1].X), Corners[2].X);
+    const float ExtentY  = Math::Max(Math::Max(Corners[0].Y, Corners[1].Y), Corners[2].Y) - Math::Min(Math::Min(Corners[0].Y, Corners[1].Y), Corners[2].Y);
+    const float NumCells = (ExtentX + 1.0f) * (ExtentY + 1.0f);
+    return AreCornersOnTexelGrid(Corners) && NumCells <= MaxCells;
+}
+
 static uint8 GetUnknownState(const FClassifyContext& Context, const FPoint (&Corners)[3])
 {
+    if (!AreCornersOnTexelGrid(Corners))
+    {
+        return OpacityMicromapStates::UnknownOpaque;
+    }
+
     const FPoint Centre = FPoint{ (Corners[0].X + Corners[1].X + Corners[2].X) * (1.0f / 3.0f), (Corners[0].Y + Corners[1].Y + Corners[2].Y) * (1.0f / 3.0f) };
-    return SampleBilinearOpacity(Context, Centre) >= Context.Cutoff ? UnknownOpaqueState : UnknownTransparentState;
+    return SampleBilinearOpacity(Context, Centre) >= Context.Cutoff ? OpacityMicromapStates::UnknownOpaque : OpacityMicromapStates::UnknownTransparent;
 }
 
 static uint8 ClassifyMicroTriangle(const FClassifyContext& Context, const FPoint (&Corners)[3])
 {
+    if (!CanWalkCells(Corners))
+    {
+        return GetUnknownState(Context, Corners);
+    }
+
     const FBounds Bounds = GetOpacityBounds(Context, Corners);
     if (Bounds.Min >= Context.Cutoff + Context.Margin)
     {
-        return OpaqueState;
+        return OpacityMicromapStates::Opaque;
     }
 
     if (Bounds.Max < Context.Cutoff - Context.Margin)
     {
-        return TransparentState;
+        return OpacityMicromapStates::Transparent;
     }
 
     return GetUnknownState(Context, Corners);
@@ -401,7 +426,7 @@ bool OpacityMicromapCPUBaker::Bake(const FOpacityMicromapCPUBakeGeometry& Geomet
         Context.bInvert                = Mask.bInvert;
         Context.OpacityFactor          = Mask.OpacityFactor;
         Context.Cutoff                 = FOpacityMicromapBaker::Cutoff;
-        Context.Margin                 = FOpacityMicromapBaker::GetMargin(Mask.Format);
+        Context.Margin                 = FOpacityMicromapBaker::GetMargin(Mask.Format, Mask.OpacityFactor);
         Context.MaxSubdivisionLevel    = Math::Min(Request.MaxSubdivisionLevel.GetValueOrDefault(Settings.MaxSubdivisionLevel), FOpacityMicromapBaker::MaxSubdivisionLevel);
         Context.TexelsPerMicroTriangle = Request.TexelsPerMicroTriangle.GetValueOrDefault(Settings.TexelsPerMicroTriangle);
 
@@ -414,8 +439,8 @@ bool OpacityMicromapCPUBaker::Bake(const FOpacityMicromapCPUBakeGeometry& Geomet
             }
         }
 
-        TArray<uint32> Data(static_cast<int32>(Request.NumTriangles * WordsPerTriangle), 0u);
-        TArray<uint32> States(static_cast<int32>(Request.NumTriangles), 0u);
+        TArray64<uint32> Data(int64(Request.NumTriangles) * WordsPerTriangle, 0u);
+        TArray<uint32>   States(static_cast<int32>(Request.NumTriangles), 0u);
 
         Tasks::ParallelForRange(static_cast<int32>(Request.NumTriangles), [&](int32 Begin, int32 End)
         {
@@ -435,7 +460,7 @@ bool OpacityMicromapCPUBaker::Bake(const FOpacityMicromapCPUBakeGeometry& Geomet
                 const uint32 SubdivisionLevel  = GetSubdivisionLevel(Context, Edge1, Edge2);
                 const uint32 NumMicroTriangles = 1u << (2 * SubdivisionLevel);
 
-                uint32* Words      = Data.Data() + uint64(Triangle) * WordsPerTriangle;
+                uint32* Words      = Data.Data() + int64(Triangle) * WordsPerTriangle;
                 uint32  StatesMask = 0;
 
                 for (uint32 MicroTriangle = 0; MicroTriangle < NumMicroTriangles; ++MicroTriangle)
@@ -451,11 +476,11 @@ bool OpacityMicromapCPUBaker::Bake(const FOpacityMicromapCPUBakeGeometry& Geomet
                     }
 
                     const uint8 State = ClassifyMicroTriangle(Context, Corners);
-                    Words[MicroTriangle / MicroTrianglesPerWord] |= static_cast<uint32>(State) << ((MicroTriangle % MicroTrianglesPerWord) * 2);
+                    Words[MicroTriangle / OpacityMicromapStates::MicroTrianglesPerWord] |= static_cast<uint32>(State) << ((MicroTriangle % OpacityMicromapStates::MicroTrianglesPerWord) * 2);
                     StatesMask |= 1u << State;
                 }
 
-                States[Triangle] = StatesMask | (SubdivisionLevel << LevelShift);
+                States[Triangle] = StatesMask | (SubdivisionLevel << OpacityMicromapStates::LevelShift);
             }
         }, 16);
 

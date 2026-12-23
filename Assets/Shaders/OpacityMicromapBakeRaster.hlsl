@@ -6,7 +6,8 @@
 #define RASTER_FLAG_NOT_OPAQUE      (1u)
 #define RASTER_FLAG_NOT_TRANSPARENT (2u)
 
-// Micro-triangles are drawn at least this many cells inside the viewport, so conservative rasterization reaches every cell they touch
+// Micro-triangles are drawn at least this many cells short of the viewport's far sides, so conservative rasterization reaches every cell they
+// touch. On its near sides one can start at the edge, as no micro-triangle touches a cell before its first
 #define RASTER_VIEWPORT_BORDER (1.0f)
 
 // FRHIDrawIndirectParameters, one for each level: vertices per instance, instances, first vertex and first instance
@@ -98,8 +99,9 @@ FRasterVaryings RasterVS(uint VertexID : SV_VertexID, uint InstanceID : SV_Insta
 
     float2 Screen = (Corner == 0 ? Corner0 : (Corner == 1 ? Corner1 : Corner2)) - Offset;
 
-    // One that still doesn't fit is collapsed off the viewport, so it sets no flags and the resolve classifies it in compute
-    if (any(MaxCorner - Offset + RASTER_VIEWPORT_BORDER >= Constants.ViewportSize))
+    // One that still doesn't fit, or whose cells aren't walked in compute either, is collapsed off the viewport, so it sets no flags and the
+    // resolve classifies it in compute
+    if (any(MaxCorner - Offset + RASTER_VIEWPORT_BORDER >= Constants.ViewportSize) || !CanWalkCells(Corner0, Corner1, Corner2))
     {
         Screen = -Constants.ViewportSize;
     }

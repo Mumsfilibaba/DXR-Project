@@ -90,8 +90,8 @@ public:
      */
     FAccelerationStructureCache* RegisterOpacityMicromap(const FMesh& Mesh, int32 SubMeshIndex, uint64 InputsHash, const FOpacityMicromapBakeResult& Result, const FLinkedOpacityMicromap& Linked, FString& OutKey, FAccelerationStructureSerializationHelper::FCreateAttachment& OutCreateAttachment);
 
-    /** @brief Forget the registrations of what the mesh links, except shared micromaps, before it's released */
-    void UnregisterOpacityMicromaps(const FMesh& Mesh);
+    /** @brief Forget the registration of what a sub-mesh links, before it's released */
+    void UnregisterOpacityMicromap(const FLinkedOpacityMicromap& Linked);
 
     /** @brief Forget every registration except shared micromaps */
     void UnregisterOpacityMicromaps();

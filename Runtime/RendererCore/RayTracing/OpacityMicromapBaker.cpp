@@ -1,10 +1,12 @@
 #include "Core/Containers/BitArray.h"
+#include "Core/Containers/Map.h"
 #include "Core/Misc/OutputDeviceManager.h"
 #include "Core/Templates/TypeHash.h"
 #include "RHI/RHI.h"
 #include "RHI/RHICommandList.h"
 #include "RendererCore/Shaders/ShaderCache.h"
 #include "RendererCore/RayTracing/OpacityMicromapBaker.h"
+#include "RendererCore/RayTracing/OpacityMicromapStates.h"
 
 class FOpacityMicromapBakeComputeCS
 {
@@ -97,21 +99,19 @@ static constexpr uint32 RasterWrapPeriod   = 8192;
 static_assert(sizeof(FRHIDrawIndirectParameters) == 16 && OFFSETOF(FRHIDrawIndirectParameters, InstanceCount) == 4,
     "OpacityMicromapBakeRaster.hlsl's RASTER_DRAW_ARGUMENTS_* defines use this layout");
 
-static constexpr uint8 TransparentState        = 0;
-static constexpr uint8 OpaqueState             = 1;
-static constexpr uint8 UnknownTransparentState = 2;
-static constexpr uint8 UnknownOpaqueState      = 3;
-
-// OpacityMicromapBake.hlsli's packing: 2-bit states, 16 to a word, and each triangle's level above the bits of the states it holds
-static constexpr uint32 MicroTrianglesPerWord = 16;
-static constexpr uint32 LevelShift            = 8;
-static constexpr uint32 LevelMask             = 0xF;
+// A result's data stays well within what its arrays can hold, and a bake's output within the 2 GB D3D12 allows a buffer
+static constexpr uint64 MaxResultDataSize   = 1ull << 30;
+static constexpr uint64 MaxOutputBufferSize = 1ull << 31;
 
 // How WriteResult lays out a result, which the caches keep across runs
 struct FBakeResultHeader
 {
     uint32 Magic;
     uint32 LayoutVersion;
+
+    // HashBytes of everything after it
+    uint64 ContentHash;
+
     uint32 Format;
     uint32 NumEntries;
     uint32 DataSize;
@@ -120,11 +120,12 @@ struct FBakeResultHeader
     uint64 NumUnknownMicroTriangles;
 };
 
-static_assert(sizeof(FBakeResultHeader) == 40, "FBakeResultHeader is stored in caches and must keep its layout");
+static_assert(sizeof(FBakeResultHeader) == 48, "FBakeResultHeader is stored in caches and must keep its layout");
 
 // "OMMB"
 static constexpr uint32 BakeResultMagic         = 0x424D4D4F;
-static constexpr uint32 BakeResultLayoutVersion = 1;
+static constexpr uint32 BakeResultLayoutVersion = 2;
+static constexpr uint64 HashedOffset            = OFFSETOF(FBakeResultHeader, ContentHash) + sizeof(uint64);
 
 template<typename ShaderType>
 static bool CreateComputePipeline(FRHIComputeShaderRef& OutShader, FRHIComputePipelineStateRef& OutPipeline)
@@ -212,21 +213,21 @@ static uint32 GetBytesPerEntry(EOpacityMicromapFormat Format, uint32 Subdivision
 
 static bool IsOpaqueLike(uint8 State)
 {
-    return State == OpaqueState || State == UnknownOpaqueState;
+    return State == OpacityMicromapStates::Opaque || State == OpacityMicromapStates::UnknownOpaque;
 }
 
 static uint8 PromoteState(uint8 State, const FOpacityMicromapBakeSettings& Settings)
 {
-    if (Settings.Format != EOpacityMicromapFormat::OC1_2State || State <= OpaqueState)
+    if (Settings.Format != EOpacityMicromapFormat::OC1_2State || State <= OpacityMicromapStates::Opaque)
     {
         return State;
     }
 
     switch (Settings.UnknownPromotion)
     {
-        case EOpacityMicromapUnknownPromotion::ForceOpaque:      return OpaqueState;
-        case EOpacityMicromapUnknownPromotion::ForceTransparent: return TransparentState;
-        default:                                                 return State == UnknownOpaqueState ? OpaqueState : TransparentState;
+        case EOpacityMicromapUnknownPromotion::ForceOpaque:      return OpacityMicromapStates::Opaque;
+        case EOpacityMicromapUnknownPromotion::ForceTransparent: return OpacityMicromapStates::Transparent;
+        default:                                                 return State == OpacityMicromapStates::UnknownOpaque ? OpacityMicromapStates::Opaque : OpacityMicromapStates::Transparent;
     }
 }
 
@@ -239,17 +240,17 @@ static uint8 MergeStates(const uint8* Children, const FOpacityMicromapBakeSettin
     }
 
     const uint32 NumOpaqueLike = (IsOpaqueLike(Children[0]) ? 1 : 0) + (IsOpaqueLike(Children[1]) ? 1 : 0) + (IsOpaqueLike(Children[2]) ? 1 : 0) + (IsOpaqueLike(Children[3]) ? 1 : 0);
-    return PromoteState(NumOpaqueLike >= 2 ? UnknownOpaqueState : UnknownTransparentState, Settings);
+    return PromoteState(NumOpaqueLike >= 2 ? OpacityMicromapStates::UnknownOpaque : OpacityMicromapStates::UnknownTransparent, Settings);
 }
 
 static int32 GetSpecialIndex(uint8 State)
 {
     switch (State)
     {
-        case TransparentState:        return static_cast<int32>(EOpacityMicromapSpecialIndex::FullyTransparent);
-        case OpaqueState:             return static_cast<int32>(EOpacityMicromapSpecialIndex::FullyOpaque);
-        case UnknownTransparentState: return static_cast<int32>(EOpacityMicromapSpecialIndex::FullyUnknownTransparent);
-        default:                      return static_cast<int32>(EOpacityMicromapSpecialIndex::FullyUnknownOpaque);
+        case OpacityMicromapStates::Transparent:        return static_cast<int32>(EOpacityMicromapSpecialIndex::FullyTransparent);
+        case OpacityMicromapStates::Opaque:             return static_cast<int32>(EOpacityMicromapSpecialIndex::FullyOpaque);
+        case OpacityMicromapStates::UnknownTransparent: return static_cast<int32>(EOpacityMicromapSpecialIndex::FullyUnknownTransparent);
+        default:                                        return static_cast<int32>(EOpacityMicromapSpecialIndex::FullyUnknownOpaque);
     }
 }
 
@@ -290,7 +291,7 @@ static void BuildStateByteTables(const FOpacityMicromapBakeSettings& Settings, F
             States[Index] = static_cast<uint8>((Byte >> (Index * 2)) & 3u);
             Promoted     |= static_cast<uint8>(PromoteState(States[Index], Settings) << (Index * 2));
             EvenBits     |= static_cast<uint8>((States[Index] & 1u) << Index);
-            NumUnknown   += States[Index] >= UnknownTransparentState ? 1 : 0;
+            NumUnknown   += States[Index] >= OpacityMicromapStates::UnknownTransparent ? 1 : 0;
         }
 
         OutTables.Promoted[Byte]   = Promoted;
@@ -305,20 +306,20 @@ static uint32 GetNumStateBytes(uint32 SubdivisionLevel)
     return GetBytesPerEntry(EOpacityMicromapFormat::OC1_4State, SubdivisionLevel);
 }
 
-static uint8 GetFirstState(const TBitArray<uint8>& States, uint32 ByteOffset)
+// The first state of a triangle's
+static uint8 GetFirstState(const uint8* Bytes)
 {
-    return States.Data()[ByteOffset] & 3u;
+    return Bytes[0] & 3u;
 }
 
-static bool IsUniform(const TBitArray<uint8>& States, uint32 ByteOffset, uint32 SubdivisionLevel)
+static bool IsUniform(const uint8* Bytes, uint32 SubdivisionLevel)
 {
     if (SubdivisionLevel == 0)
     {
         return true;
     }
 
-    const uint8* Bytes         = States.Data() + ByteOffset;
-    const uint8  Pattern       = static_cast<uint8>(GetFirstState(States, ByteOffset) * 0x55u);
+    const uint8  Pattern       = static_cast<uint8>(GetFirstState(Bytes) * 0x55u);
     const uint32 NumStateBytes = GetNumStateBytes(SubdivisionLevel);
 
     for (uint32 Index = 0; Index < NumStateBytes; ++Index)
@@ -333,9 +334,8 @@ static bool IsUniform(const TBitArray<uint8>& States, uint32 ByteOffset, uint32 
 }
 
 // The four children of a parent share a byte, since the order nests
-static void LowerSubdivisionLevel(TBitArray<uint8>& States, uint32 ByteOffset, uint32 SubdivisionLevel, const FStateByteTables& Tables)
+static void LowerSubdivisionLevel(uint8* Bytes, uint32 SubdivisionLevel, const FStateByteTables& Tables)
 {
-    uint8*       Bytes      = States.Data() + ByteOffset;
     const uint32 NumParents = GetNumMicroTriangles(SubdivisionLevel - 1);
 
     if (NumParents == 1)
@@ -352,13 +352,12 @@ static void LowerSubdivisionLevel(TBitArray<uint8>& States, uint32 ByteOffset, u
 }
 
 // The 2-state format keeps each promoted state's low bit
-static void WriteEntryData(const TBitArray<uint8>& States, uint32 ByteOffset, uint32 SubdivisionLevel, EOpacityMicromapFormat Format, const FStateByteTables& Tables, TBitArray<uint8>& OutPacked)
+static void WriteEntryData(const uint8* Bytes, uint32 SubdivisionLevel, EOpacityMicromapFormat Format, const FStateByteTables& Tables, TArray<uint8>& OutPacked)
 {
-    const uint8* Bytes         = States.Data() + ByteOffset;
     const uint32 NumStateBytes = GetNumStateBytes(SubdivisionLevel);
     const uint32 BytesPerEntry = GetBytesPerEntry(Format, SubdivisionLevel);
 
-    OutPacked.Resize(static_cast<int32>(BytesPerEntry * 8));
+    OutPacked.Resize(static_cast<int32>(BytesPerEntry));
     uint8* Packed = OutPacked.Data();
 
     if (Format == EOpacityMicromapFormat::OC1_4State)
@@ -380,8 +379,9 @@ bool FOpacityMicromapBaker::CanBake(ESamplerMode AddressU, ESamplerMode AddressV
     return IsAddressModeModelled(AddressU) && IsAddressModeModelled(AddressV) && IsFilterModelled(Filter);
 }
 
-float FOpacityMicromapBaker::GetMargin(EFormat TextureFormat)
+float FOpacityMicromapBaker::GetMargin(EFormat TextureFormat, float OpacityFactor)
 {
+    const float Scale = Math::Max(OpacityFactor, 1.0f);
     switch (TextureFormat)
     {
         case EFormat::BC1_Typeless:
@@ -399,16 +399,16 @@ float FOpacityMicromapBaker::GetMargin(EFormat TextureFormat)
         case EFormat::BC5_Typeless:
         case EFormat::BC5_UNorm:
         case EFormat::BC5_SNorm:
-            return FilterMargin + DecodeTolerance;
+            return (FilterMargin + DecodeTolerance) * Scale;
 
         default:
-            return FilterMargin;
+            return FilterMargin * Scale;
     }
 }
 
 uint32 FOpacityMicromapBaker::GetWordsPerTriangle(uint32 FinestLevel)
 {
-    return Math::Max<uint32>(GetNumMicroTriangles(Math::Min(FinestLevel, MaxSubdivisionLevel)) / MicroTrianglesPerWord, 1);
+    return Math::Max<uint32>(GetNumMicroTriangles(Math::Min(FinestLevel, MaxSubdivisionLevel)) / OpacityMicromapStates::MicroTrianglesPerWord, 1);
 }
 
 // Turns the classified micro-triangles of a sub-mesh into its entries, data and per-triangle indices
@@ -418,22 +418,22 @@ void FOpacityMicromapBaker::PackResult(const uint8* Data, const uint32* GPUState
     BuildStateByteTables(Settings, Tables);
 
     TArray<uint32> Levels;
-    TArray<uint32> Offsets;
+    TArray<int64>  Offsets;
     Levels.Reserve(static_cast<int32>(NumTriangles));
     Offsets.Reserve(static_cast<int32>(NumTriangles));
 
-    uint32 NumBytes = 0;
+    int64 NumBytes = 0;
     for (uint32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
     {
-        const uint32 Level = (GPUStates[Triangle] >> LevelShift) & LevelMask;
+        const uint32 Level = (GPUStates[Triangle] >> OpacityMicromapStates::LevelShift) & OpacityMicromapStates::LevelMask;
         Levels.Add(Level);
         Offsets.Add(NumBytes);
         NumBytes += GetNumStateBytes(Level);
     }
 
     // The bake shaders always write 4-state data, which stays 4-state while packing, its unknowns promoted in the 2-state format
-    TBitArray<uint8> States;
-    States.Resize(static_cast<int32>(NumBytes * 8));
+    TArray64<uint8> States;
+    States.Resize(NumBytes);
 
     for (uint32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
     {
@@ -458,7 +458,7 @@ void FOpacityMicromapBaker::PackResult(const uint8* Data, const uint32* GPUState
 
     for (uint32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
     {
-        if (IsUniform(States, Offsets[Triangle], Levels[Triangle]))
+        if (IsUniform(States.Data() + Offsets[Triangle], Levels[Triangle]))
         {
             Uniform.AssignBit(static_cast<int32>(Triangle), true);
         }
@@ -468,8 +468,9 @@ void FOpacityMicromapBaker::PackResult(const uint8* Data, const uint32* GPUState
         }
     }
 
-    // Over the size limit, the finest triangles step down a level until it fits
-    while (Settings.MaxDataSizeInBytes > 0)
+    // Over the size limit, or what a result can hold, the finest triangles step down a level until it fits
+    const uint64 MaxDataSize = Settings.MaxDataSizeInBytes > 0 ? Math::Min(Settings.MaxDataSizeInBytes, MaxResultDataSize) : MaxResultDataSize;
+    while (true)
     {
         uint64 DataSize = 0;
         uint32 MaxLevel = 0;
@@ -483,7 +484,7 @@ void FOpacityMicromapBaker::PackResult(const uint8* Data, const uint32* GPUState
             }
         }
 
-        if (DataSize <= Settings.MaxDataSizeInBytes || MaxLevel == 0)
+        if (DataSize <= MaxDataSize || MaxLevel == 0)
         {
             break;
         }
@@ -501,10 +502,11 @@ void FOpacityMicromapBaker::PackResult(const uint8* Data, const uint32* GPUState
                 continue;
             }
 
-            LowerSubdivisionLevel(States, Offsets[Triangle], MaxLevel, Tables);
+            uint8* Bytes = States.Data() + Offsets[Triangle];
+            LowerSubdivisionLevel(Bytes, MaxLevel, Tables);
             --NumNonUniform[MaxLevel];
 
-            if (IsUniform(States, Offsets[Triangle], MaxLevel - 1))
+            if (IsUniform(Bytes, MaxLevel - 1))
             {
                 Uniform.AssignBit(static_cast<int32>(Triangle), true);
             }
@@ -524,7 +526,7 @@ void FOpacityMicromapBaker::PackResult(const uint8* Data, const uint32* GPUState
     TArray<FUniqueEntry> UniqueEntries;
     TArray<uint8>        UniqueData;
     TMap<uint64, int32>  EntriesByHash;
-    TBitArray<uint8>     Packed;
+    TArray<uint8>        Packed;
 
     OutResult.Format = Settings.Format;
     OutResult.Indices.Reserve(static_cast<int32>(NumTriangles));
@@ -534,28 +536,26 @@ void FOpacityMicromapBaker::PackResult(const uint8* Data, const uint32* GPUState
     {
         const uint32 Level             = Levels[Triangle];
         const uint32 NumMicroTriangles = GetNumMicroTriangles(Level);
-        const uint32 ByteOffset        = Offsets[Triangle];
+        const uint8* Bytes             = States.Data() + Offsets[Triangle];
 
         OutResult.NumMicroTriangles += NumMicroTriangles;
 
         if (Uniform[static_cast<int32>(Triangle)])
         {
-            const uint8 State = GetFirstState(States, ByteOffset);
-            OutResult.NumUnknownMicroTriangles += State >= UnknownTransparentState ? NumMicroTriangles : 0;
+            const uint8 State = GetFirstState(Bytes);
+            OutResult.NumUnknownMicroTriangles += State >= OpacityMicromapStates::UnknownTransparent ? NumMicroTriangles : 0;
             OutResult.Indices.Add(GetSpecialIndex(State));
             continue;
         }
 
-        const uint8* Bytes         = States.Data() + ByteOffset;
         const uint32 NumStateBytes = GetNumStateBytes(Level);
-
         for (uint32 Index = 0; Index < NumStateBytes; ++Index)
         {
             OutResult.NumUnknownMicroTriangles += Tables.NumUnknown[Bytes[Index]];
         }
 
         const uint32 BytesPerEntry = GetBytesPerEntry(Settings.Format, Level);
-        WriteEntryData(States, ByteOffset, Level, Settings.Format, Tables, Packed);
+        WriteEntryData(Bytes, Level, Settings.Format, Tables, Packed);
 
         const uint64 Hash  = HashBytes(Packed.Data(), BytesPerEntry);
         const int32* Found = EntriesByHash.Find(Hash);
@@ -636,7 +636,7 @@ void FOpacityMicromapBaker::PackIndices(const FOpacityMicromapBakeResult& Result
     }
 }
 
-FRHIBufferRef FOpacityMicromapBaker::CreateIndexBuffer(const TArray<uint8>& Bytes, EOpacityMicromapIndexFormat)
+FRHIBufferRef FOpacityMicromapBaker::CreateIndexBuffer(const TArray<uint8>& Bytes)
 {
     // Shaders read the indices as words whatever their width, which PackIndices pads them to
     const EBufferFlags InputFlags = EBufferFlags::Default | EBufferFlags::RayTracingBuildInput | EBufferFlags::ShaderResourceBuffer;
@@ -655,6 +655,7 @@ void FOpacityMicromapBaker::WriteResult(const FOpacityMicromapBakeResult& Result
     FBakeResultHeader Header;
     Header.Magic                    = BakeResultMagic;
     Header.LayoutVersion            = BakeResultLayoutVersion;
+    Header.ContentHash              = 0;
     Header.Format                   = static_cast<uint32>(Result.Format);
     Header.NumEntries               = static_cast<uint32>(Result.Entries.Size());
     Header.DataSize                 = static_cast<uint32>(Result.Data.Size());
@@ -667,6 +668,9 @@ void FOpacityMicromapBaker::WriteResult(const FOpacityMicromapBakeResult& Result
     OutBytes.Append(reinterpret_cast<const uint8*>(Result.Entries.Data()), Result.Entries.Size() * static_cast<int32>(sizeof(FRHIOpacityMicromapTriangleDesc)));
     OutBytes.Append(Result.Data.Data(), Result.Data.Size());
     OutBytes.Append(reinterpret_cast<const uint8*>(Result.Indices.Data()), Result.Indices.Size() * static_cast<int32>(sizeof(int32)));
+
+    Header.ContentHash = HashBytes(OutBytes.Data() + HashedOffset, static_cast<uint64>(OutBytes.Size()) - HashedOffset);
+    Memory::Memcpy(OutBytes.Data(), &Header, sizeof(Header));
 }
 
 bool FOpacityMicromapBaker::ReadResult(const uint8* Bytes, uint64 SizeInBytes, FOpacityMicromapBakeResult& OutResult)
@@ -681,7 +685,8 @@ bool FOpacityMicromapBaker::ReadResult(const uint8* Bytes, uint64 SizeInBytes, F
 
     const uint64 EntriesSize = uint64(Header.NumEntries) * sizeof(FRHIOpacityMicromapTriangleDesc);
     const uint64 IndicesSize = uint64(Header.NumIndices) * sizeof(int32);
-    if (Header.Magic != BakeResultMagic || Header.LayoutVersion != BakeResultLayoutVersion || SizeInBytes != sizeof(FBakeResultHeader) + EntriesSize + Header.DataSize + IndicesSize)
+    if (Header.Magic != BakeResultMagic || Header.LayoutVersion != BakeResultLayoutVersion || SizeInBytes != sizeof(FBakeResultHeader) + EntriesSize + Header.DataSize + IndicesSize ||
+        Header.ContentHash != HashBytes(Bytes + HashedOffset, SizeInBytes - HashedOffset))
     {
         return false;
     }
@@ -739,7 +744,7 @@ bool FOpacityMicromapBaker::CreateOpacityMicromap(
     TArray<uint8> IndexBytes;
     PackIndices(Result, IndexBytes, OutIndexFormat);
 
-    OutIndexBuffer = CreateIndexBuffer(IndexBytes, OutIndexFormat);
+    OutIndexBuffer = CreateIndexBuffer(IndexBytes);
     if (!OutIndexBuffer)
     {
         return false;
@@ -798,6 +803,8 @@ bool FOpacityMicromapBaker::CreateOpacityMicromap(
 FOpacityMicromapBaker::FOpacityMicromapBaker()
     : ComputeShader()
     , ComputePipeline()
+    , ReadMaskShader()
+    , ReadMaskPipeline()
     , RasterSetupShader()
     , RasterSetupPipeline()
     , RasterResolveShader()
@@ -915,6 +922,11 @@ bool FOpacityMicromapBaker::Bake(
 
         const uint64 DataSize   = uint64(NumTriangles) * WordsPerTriangle * sizeof(uint32);
         const uint64 StatesSize = uint64(NumTriangles) * sizeof(uint32);
+        if (DataSize > MaxOutputBufferSize)
+        {
+            LOG_WARNING("[FOpacityMicromapBaker]: %u triangles at up to level %u take more than a buffer holds, so they aren't baked", NumTriangles, FinestLevel);
+            continue;
+        }
 
         FRHIUnorderedAccessViewRef DataView;
         FRHIUnorderedAccessViewRef StatesView;
@@ -945,7 +957,7 @@ bool FOpacityMicromapBaker::Bake(
         Constants.AddressModeV           = static_cast<uint32>(Mask.AddressV);
         Constants.ViewportSize           = float(RasterViewportSize);
         Constants.RasterWrapPeriod       = float(RasterWrapPeriod);
-        Constants.Margin                 = GetMargin(Mask.Texture->GetDesc().Format);
+        Constants.Margin                 = GetMargin(Mask.Texture->GetDesc().Format, Mask.OpacityFactor);
 
         if (bRaster)
         {

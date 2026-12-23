@@ -108,7 +108,7 @@ class RENDERERCORE_API FOpacityMicromapBaker : public FNonCopyable
 public:
 
     /** Raised whenever a bake gives a different result from the same inputs, such as after a change to the bake shaders, the packing or the cutoff */
-    static constexpr uint32 Version = 2;
+    static constexpr uint32 Version = 3;
 
     /** RAY_TRACING_ALPHA_CUTOFF, the cutoff of the alpha test the micromaps stand in for */
     static constexpr float Cutoff = 0.5f;
@@ -132,9 +132,10 @@ public:
 
     /**
      * @return Returns the margin around the cutoff for a mask in TextureFormat: FilterMargin, widened by DecodeTolerance where GPUs may decode the
-     * format differently, so a bake holds for the alpha test on any GPU and not only for the decoder it read the mask through
+     * format differently, so a bake holds for the alpha test on any GPU and not only for the decoder it read the mask through. An opacity factor
+     * above 1 magnifies both, as the alpha test multiplies what it samples by it
      */
-    NODISCARD static float GetMargin(EFormat TextureFormat);
+    NODISCARD static float GetMargin(EFormat TextureFormat, float OpacityFactor);
 
     /** @return Returns the 32-bit words of 2-bit states a bake writes for each triangle, given the finest level any triangle takes */
     NODISCARD static uint32 GetWordsPerTriangle(uint32 FinestLevel);
@@ -150,12 +151,12 @@ public:
     static void PackIndices(const FOpacityMicromapBakeResult& Result, TArray<uint8>& OutBytes, EOpacityMicromapIndexFormat& OutIndexFormat);
 
     /** @brief Create a per-triangle index buffer from indices PackIndices packed */
-    NODISCARD static FRHIBufferRef CreateIndexBuffer(const TArray<uint8>& Bytes, EOpacityMicromapIndexFormat IndexFormat);
+    NODISCARD static FRHIBufferRef CreateIndexBuffer(const TArray<uint8>& Bytes);
 
     /** @brief Write a bake's result to bytes that ReadResult reads back on any device */
     static void WriteResult(const FOpacityMicromapBakeResult& Result, TArray<uint8>& OutBytes);
 
-    /** @return Returns false when the bytes don't hold a result written by WriteResult in this layout */
+    /** @return Returns false when the bytes don't hold a result written by WriteResult in this layout, whole and undamaged */
     NODISCARD static bool ReadResult(const uint8* Bytes, uint64 SizeInBytes, FOpacityMicromapBakeResult& OutResult);
 
     /** @brief Create the buffers a bake's micromap is built from, its entries and its data padded to whole words, which shaders can also read */

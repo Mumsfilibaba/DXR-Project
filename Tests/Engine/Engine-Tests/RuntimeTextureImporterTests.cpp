@@ -159,6 +159,25 @@ bool RuntimeTextureImporters_Test()
         TEST_EXPECT(Texture && Texture->GetFormat() == EFormat::BC7_UNorm_SRGB && MatchesMip(*Texture->GetTexture2D(), 0, File, DDSHeaderSize + 20, 16, 16));
     }
 
+    TEST_SECTION(TEXT("A DDS with more mips than a texture resource holds isn't loaded, and one with as many is"));
+    {
+        static constexpr uint32 NoMasks[4] = { 0, 0, 0, 0 };
+        for (const uint32 NumMips : { uint32(MAX_TEXTURE_MIPS), uint32(MAX_TEXTURE_MIPS + 1) })
+        {
+            const uint32  Width = 1u << (NumMips - 1);
+            TArray<uint8> File  = MakeDDSHeader(Width, 4, NumMips, DDSFourCC, 0x31545844, 0, NoMasks);
+            for (uint32 Mip = 0; Mip < NumMips; ++Mip)
+            {
+                AppendMip(File, static_cast<int32>(Math::Max(Width >> (Mip + 2), 1u) * 8), static_cast<uint8>(Mip));
+            }
+
+            TEST_EXPECT(WriteBytes(Root + TEXT("/Mips.dds"), File));
+            const TSharedPtr<FTexture> Texture = DDSImporter.ImportFromFile(FStringView(Root + TEXT("/Mips.dds")));
+            TEST_EXPECT((Texture != nullptr) == (NumMips == MAX_TEXTURE_MIPS));
+            TEST_EXPECT(!Texture || Memory::Memcmp(Texture->GetTexture2D()->GetTextureResourceData()->GetMipData(NumMips - 1), File.Data() + File.Size() - 8, 8) == 0);
+        }
+    }
+
     TEST_SECTION(TEXT("A legacy DDS given by bit masks loads in the format tinyddsloader took it as"));
     {
         static constexpr uint32 RGBAMasks[4]      = { 0xFF, 0xFF00, 0xFF0000, 0xFF000000 };

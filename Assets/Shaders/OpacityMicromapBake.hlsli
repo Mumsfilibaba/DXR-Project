@@ -32,6 +32,13 @@
 #define OPACITY_ADDRESS_MIRROR (2)
 #define OPACITY_ADDRESS_CLAMP  (3)
 
+// From here on, a float texel position holds no part of a texel
+#define OPACITY_MAX_TEXEL_POSITION (8388608.0f)
+
+// The most texel cells a micro-triangle's bounds may span for its cells to be walked: at the finest level, those of a triangle that spans a
+// 16384x16384 mask once
+#define OPACITY_MAX_CELLS (257.0f * 257.0f)
+
 #define OPACITY_MAX_POLYGON_VERTICES (8)
 #define OPACITY_EMPTY_BOUNDS         float2(1.0e30f, -1.0e30f)
 
@@ -392,9 +399,32 @@ float SampleBilinearOpacity(float2 Position)
     return EvaluateBilinear(Corners, Position - CellOrigin);
 }
 
+// False when a corner isn't finite, or lies too far out for its place in a texel to be known. The bits are compared, since the compiler may
+// take it that floats are never NaN
+bool AreCornersOnTexelGrid(float2 Corner0, float2 Corner1, float2 Corner2)
+{
+    const uint AbsoluteMask = 0x7FFFFFFFu;
+    const uint MaxPosition  = asuint(OPACITY_MAX_TEXEL_POSITION);
+    return all((asuint(Corner0) & AbsoluteMask) < MaxPosition) && all((asuint(Corner1) & AbsoluteMask) < MaxPosition) && all((asuint(Corner2) & AbsoluteMask) < MaxPosition);
+}
+
+// Tiled or damaged texture coordinates can spread a micro-triangle over more cells than a GPU walks before its driver gives up on it, which
+// leaves it unknown
+bool CanWalkCells(float2 Corner0, float2 Corner1, float2 Corner2)
+{
+    precise const float2 Extent   = max(max(Corner0, Corner1), Corner2) - min(min(Corner0, Corner1), Corner2);
+    precise const float  NumCells = (Extent.x + 1.0f) * (Extent.y + 1.0f);
+    return AreCornersOnTexelGrid(Corner0, Corner1, Corner2) && NumCells <= OPACITY_MAX_CELLS;
+}
+
 // An unknown micro-triangle leans to the side its centre is on
 uint GetUnknownState(float2 Corner0, float2 Corner1, float2 Corner2)
 {
+    if (!AreCornersOnTexelGrid(Corner0, Corner1, Corner2))
+    {
+        return OPACITY_STATE_UNKNOWN_OPAQUE;
+    }
+
     // Multiplied rather than divided, since a GPU's division isn't rounded exactly and the CPU bake must pick the same side
     precise const float2 Centre = (Corner0 + Corner1 + Corner2) * (1.0f / 3.0f);
     return SampleBilinearOpacity(Centre) >= Constants.Cutoff ? OPACITY_STATE_UNKNOWN_OPAQUE : OPACITY_STATE_UNKNOWN_TRANSPARENT;
@@ -402,6 +432,12 @@ uint GetUnknownState(float2 Corner0, float2 Corner1, float2 Corner2)
 
 uint ClassifyMicroTriangle(float2 Corner0, float2 Corner1, float2 Corner2)
 {
+    [branch]
+    if (!CanWalkCells(Corner0, Corner1, Corner2))
+    {
+        return GetUnknownState(Corner0, Corner1, Corner2);
+    }
+
     const float2 Bounds = GetOpacityBounds(Corner0, Corner1, Corner2);
     if (Bounds.x >= Constants.Cutoff + Constants.Margin)
     {

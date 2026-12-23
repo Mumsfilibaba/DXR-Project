@@ -375,7 +375,7 @@ void FMesh::CreateBoundingBox(const FMeshData& MeshData)
 
         for (int32 Index = 0; Index < MeshData.PackedVertexCount; Index++)
         {
-            const FVector3& Position = *reinterpret_cast<const FVector3*>(PositionStream.Data() + (Index * Stride));
+            const FVector3& Position = *reinterpret_cast<const FVector3*>(PositionStream.Data() + static_cast<int64>(Index) * Stride);
             MinBounds = FVector3::Min(MinBounds, Position);
             MaxBounds = FVector3::Max(MaxBounds, Position);
         }

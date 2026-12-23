@@ -23,7 +23,6 @@ static constexpr const CHAR_T* SharedKeyPrefix = TEXT("Shared-");
 
 static constexpr uint32 NullMicromapIndex = ~0u;
 
-
 static uint64 HashBytes(uint64 Hash, const void* Data, SIZE_T Size)
 {
     const uint8* Bytes = reinterpret_cast<const uint8*>(Data);
@@ -473,7 +472,7 @@ bool FRayTracingStructureCache::TryLoadOpacityMicromap(const FMesh& Mesh, int32 
 
     FLinkedOpacityMicromap Linked;
     Linked.Micromap                 = RHI::CreateOpacityMicromap(MicromapDesc);
-    Linked.Indices                  = FOpacityMicromapBaker::CreateIndexBuffer(IndexBytes, IndexFormat);
+    Linked.Indices                  = FOpacityMicromapBaker::CreateIndexBuffer(IndexBytes);
     Linked.IndexFormat              = IndexFormat;
     Linked.NumEntries               = static_cast<uint32>(Result.Entries.Size());
     Linked.DataSizeInBytes          = static_cast<uint64>(Result.Data.Size());
@@ -543,24 +542,10 @@ FAccelerationStructureCache* FRayTracingStructureCache::RegisterOpacityMicromap(
     return &Directory->Cache;
 }
 
-void FRayTracingStructureCache::UnregisterOpacityMicromaps(const FMesh& Mesh)
+void FRayTracingStructureCache::UnregisterOpacityMicromap(const FLinkedOpacityMicromap& Linked)
 {
-    const FRHIGeometryAccelerationStructureDesc GeometryDesc = Mesh.GetRayTracingGeometryDesc();
-    for (uint32 SegmentIndex = 0; SegmentIndex < GeometryDesc.NumSegments; ++SegmentIndex)
-    {
-        const FRHIRayTracingGeometrySegment& Segment = GeometryDesc.Segments[SegmentIndex];
-
-        const FRegisteredOpacityMicromap* Registered = Segment.OpacityMicromap ? OpacityMicromaps.Find(Segment.OpacityMicromap) : nullptr;
-        if (Registered && !Registered->bShared)
-        {
-            OpacityMicromaps.Remove(Segment.OpacityMicromap);
-        }
-
-        if (Segment.OpacityMicromapIndexBuffer)
-        {
-            OpacityMicromapIndices.Remove(Segment.OpacityMicromapIndexBuffer);
-        }
-    }
+    OpacityMicromaps.Remove(Linked.Micromap.Get());
+    OpacityMicromapIndices.Remove(Linked.Indices.Get());
 }
 
 void FRayTracingStructureCache::UnregisterOpacityMicromaps()

@@ -12,6 +12,7 @@
 #include "LaunchProgram/ProgramEntry.h"
 
 #include "AccelerationStructureCacheTests.h"
+#include "OpacityMicromapTests.h"
 #include "RenderGraphTests.h"
 #include "SwapChainAcquireTests.h"
 
@@ -105,6 +106,9 @@ static int32 RunRendererCoreTests()
     RUN_TEST(TEXT("RenderGraphViewHybridUsage"), RenderGraphViewHybridUsage_Test());
     RUN_TEST(TEXT("RenderGraphSubresourceRejoin"), RenderGraphSubresourceRejoin_Test());
     RUN_TEST(TEXT("AccelerationStructureCacheBackend"), AccelerationStructureCacheBackend_Test());
+    RUN_TEST(TEXT("OpacityMicromapCPUBake"), OpacityMicromapCPUBake_Test());
+    RUN_TEST(TEXT("OpacityMicromapPacking"), OpacityMicromapPacking_Test());
+    RUN_TEST(TEXT("OpacityMicromapResults"), OpacityMicromapResults_Test());
 
     FRenderGraphResourcePool::Release();
     RHI::Release();

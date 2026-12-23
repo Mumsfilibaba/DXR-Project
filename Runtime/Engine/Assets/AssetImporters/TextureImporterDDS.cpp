@@ -204,6 +204,12 @@ TSharedPtr<FTexture> FTextureImporterDDS::ImportFromFile(const FStringView& File
         return nullptr;
     }
 
+    if (File.NumMips > MAX_TEXTURE_MIPS)
+    {
+        LOG_ERROR("[FTextureImporterDDS]: The image '%s' has %d mips, more than the %d a texture can have", *FileName, File.NumMips, MAX_TEXTURE_MIPS);
+        return nullptr;
+    }
+
     TSharedPtr<FTexture2D> NewTexture = MakeSharedPtr<FTexture2D>(Format, File.Width, File.Height, File.NumMips);
     NewTexture->CreateData();
 

@@ -7,6 +7,7 @@
 #include <AssetCore/MeshAsset.h>
 #include <AssetCore/TextureAsset.h>
 #include <AssetCore/TextureDecoding.h>
+#include <Core/Containers/BitArray.h>
 #include <Core/Containers/Map.h>
 #include <Core/Containers/UniquePtr.h>
 #include <Core/Filesystem/File.h>
@@ -40,13 +41,14 @@ static constexpr FSettingOption SettingOptions[] =
     { TEXT("BakeMode"),               TEXT("Renderer.RayTracing.OpacityMicromaps.BakeMode") },
 };
 
-// A texture masks read, read and decoded once however many sub-meshes use it
+// The top mip of a texture masks read, read and decoded once however many of a mesh's sub-meshes use it
 struct FMaskTexture
 {
     FString           Path;
     FTextureAssetData Data;
     uint64            ContentHash = 0;
     EFormat           Format      = EFormat::Unknown;
+    bool              bUsed       = false;
     TArray<float>     Channels[4];
     FRHITextureRef    GPUTexture;
 };
@@ -65,6 +67,7 @@ struct FBakeTotals
     int32  NumMeshes         = 0;
     int32  NumSubMeshes      = 0;
     int32  NumSkipped        = 0;
+    int32  NumFailed         = 0;
     int32  NumEntries        = 0;
     uint64 DataSizeInBytes   = 0;
     uint64 NumMicroTriangles = 0;
@@ -114,6 +117,11 @@ static FMaskTexture* FindOrReadTexture(const FAssetRegistry& Registry, const FAs
 {
     if (TUniquePtr<FMaskTexture>* Existing = Textures.Find(Ref.GetGuid()))
     {
+        if (*Existing)
+        {
+            (*Existing)->bUsed = true;
+        }
+
         return Existing->Get();
     }
 
@@ -132,11 +140,43 @@ static FMaskTexture* FindOrReadTexture(const FAssetRegistry& Registry, const FAs
     {
         Texture->Path   = Asset->Path;
         Texture->Format = GetRHIFormat(Texture->Data.Format, Texture->Data.bSRGB);
+        Texture->bUsed  = true;
+        Texture->Data.Mips.Resize(1);
     }
 
     FMaskTexture* Result = Texture.Get();
     Textures.Add(Ref.GetGuid(), ::Move(Texture));
     return Result;
+}
+
+// Frees the textures the last mesh baked didn't use, so a project's masks aren't all in memory at once
+static void ReleaseUnusedTextures(TMap<FGuid, TUniquePtr<FMaskTexture>>& Textures)
+{
+    bool          bAnyUsed = false;
+    TArray<FGuid> Unused;
+    Textures.Foreach([&](const FGuid& Guid, TUniquePtr<FMaskTexture>& Texture)
+    {
+        if (Texture && !Texture->bUsed)
+        {
+            Unused.Add(Guid);
+        }
+        else if (Texture)
+        {
+            bAnyUsed       = true;
+            Texture->bUsed = false;
+        }
+    });
+
+    // A mesh without masks leaves the textures for the next
+    if (!bAnyUsed)
+    {
+        return;
+    }
+
+    for (const FGuid& Guid : Unused)
+    {
+        Textures.Remove(Guid);
+    }
 }
 
 // The mask of a material as the renderer sees it once MaterialAssetLoader has loaded it, its alpha test as FMaterial::HasAlphaMask decides
@@ -282,7 +322,7 @@ static void BakeMesh(const FAssetRegistry& Registry, const FAssetData& MeshAsset
     if (!ReadAssetData(Registry, MeshAsset, Payload, MeshContentHash, Error) || !MeshAssets::Read(Payload, Mesh, Error))
     {
         LOG_ERROR("[OpacityMicromapBaker] %s can't be read: %s", *MeshAsset.Path, *Error);
-        ++Totals.NumSkipped;
+        ++Totals.NumFailed;
         return;
     }
 
@@ -302,6 +342,11 @@ static void BakeMesh(const FAssetRegistry& Registry, const FAssetData& MeshAsset
         if (!MaterialAsset || !Registry.GetMounts().ToDiskPath(MaterialAsset->Path, MaterialDiskPath) || !MaterialAssets::LoadFromFile(MaterialDiskPath, Material, Error))
         {
             LOG_WARNING("[OpacityMicromapBaker] The material of %s's sub-mesh %d can't be read: %s", *MeshAsset.Path, SubMeshIndex, *Error);
+            continue;
+        }
+
+        if (!IsEnumFlagSet(Material.Info.MaterialFlags, EMaterialFlags::EnableAlpha))
+        {
             continue;
         }
 
@@ -326,9 +371,9 @@ static void BakeMesh(const FAssetRegistry& Registry, const FAssetData& MeshAsset
             continue;
         }
 
-        if (!FOpacityMicromapBaker::CanBake(Bake.Mask.AddressU, Bake.Mask.AddressV, Bake.Mask.Filter))
+        if (!FOpacityMicromapBaker::CanBake(Bake.Mask.AddressU, Bake.Mask.AddressV, Bake.Mask.Filter) || Texture->Format == EFormat::Unknown)
         {
-            LOG_WARNING("[OpacityMicromapBaker] %s's sub-mesh %d samples its mask in a way the bake doesn't model", *MeshAsset.Path, SubMeshIndex);
+            LOG_WARNING("[OpacityMicromapBaker] %s's sub-mesh %d samples its mask in a way or from a format the bake doesn't model", *MeshAsset.Path, SubMeshIndex);
             ++Totals.NumSkipped;
             continue;
         }
@@ -394,7 +439,7 @@ static void BakeMesh(const FAssetRegistry& Registry, const FAssetData& MeshAsset
     if ((!Options.bGPU || Options.bVerify) && !OpacityMicromapCPUBaker::Bake(Geometry, TArrayView<const FOpacityMicromapCPUBakeRequest>(CPURequests.Data(), CPURequests.Size()), Settings, CPUResults))
     {
         LOG_ERROR("[OpacityMicromapBaker] The CPU bake of %s failed", *MeshAsset.Path);
-        Totals.NumSkipped += Bakes.Size();
+        Totals.NumFailed += Bakes.Size();
         return;
     }
 
@@ -449,15 +494,20 @@ static void BakeMesh(const FAssetRegistry& Registry, const FAssetData& MeshAsset
         if (!AttributeBuffer || !IndexBuffer || !GPUBaker->Bake(GPUGeometry, TArrayView<const FOpacityMicromapBakeRequest>(GPURequests.Data(), GPURequests.Size()), Settings, GPUResults))
         {
             LOG_ERROR("[OpacityMicromapBaker] The GPU bake of %s failed", *MeshAsset.Path);
-            Totals.NumSkipped += Bakes.Size();
+            Totals.NumFailed += Bakes.Size();
             return;
         }
     }
 
+    TBitArray<> VerifyFailed(Bakes.Size(), false);
     if (Options.bVerify)
     {
         // Given the texels this GPU decodes, the CPU bake must match the GPU's exactly. From its own decoding, with the margin widened for the
-        // GPU's, it must not call a micro-triangle opaque or transparent where this GPU's texels, with only the filter's margin, disagree
+        // GPU's, it must not call a micro-triangle opaque or transparent where this GPU's texels, with only the filter's margin, disagree. That
+        // is compared in 4 states, as the 2-state format promotes what a bake doesn't know to a state that looks known
+        FOpacityMicromapBakeSettings FourStateSettings = Settings;
+        FourStateSettings.Format = EOpacityMicromapFormat::OC1_4State;
+
         TArray<TArray<float>>                  GPUTexels;
         TArray<FOpacityMicromapCPUBakeRequest> SameTexelRequests = CPURequests;
         TArray<FOpacityMicromapCPUBakeRequest> TruthRequests     = CPURequests;
@@ -477,8 +527,15 @@ static void BakeMesh(const FAssetRegistry& Registry, const FAssetData& MeshAsset
 
         TArray<FOpacityMicromapBakeResult> SameTexelResults;
         TArray<FOpacityMicromapBakeResult> TruthResults;
+        TArray<FOpacityMicromapBakeResult> FourStateResults;
         OpacityMicromapCPUBaker::Bake(Geometry, TArrayView<const FOpacityMicromapCPUBakeRequest>(SameTexelRequests.Data(), SameTexelRequests.Size()), Settings, SameTexelResults);
-        OpacityMicromapCPUBaker::Bake(Geometry, TArrayView<const FOpacityMicromapCPUBakeRequest>(TruthRequests.Data(), TruthRequests.Size()), Settings, TruthResults);
+        OpacityMicromapCPUBaker::Bake(Geometry, TArrayView<const FOpacityMicromapCPUBakeRequest>(TruthRequests.Data(), TruthRequests.Size()), FourStateSettings, TruthResults);
+        if (Settings.Format != FourStateSettings.Format)
+        {
+            OpacityMicromapCPUBaker::Bake(Geometry, TArrayView<const FOpacityMicromapCPUBakeRequest>(CPURequests.Data(), CPURequests.Size()), FourStateSettings, FourStateResults);
+        }
+
+        const TArray<FOpacityMicromapBakeResult>& ComparedResults = Settings.Format != FourStateSettings.Format ? FourStateResults : CPUResults;
 
         for (int32 RequestIndex = 0; RequestIndex < Bakes.Size(); ++RequestIndex)
         {
@@ -486,12 +543,13 @@ static void BakeMesh(const FAssetRegistry& Registry, const FAssetData& MeshAsset
 
             uint64 NumKnown          = 0;
             int32  NumNotCompared    = 0;
-            uint64 NumContradictions = TruthResults.IsValidIndex(RequestIndex) && CPUResults[RequestIndex].bBaked && TruthResults[RequestIndex].bBaked
-                ? CountContradictions(CPUResults[RequestIndex], TruthResults[RequestIndex], NumKnown, NumNotCompared) : 0;
+            uint64 NumContradictions = TruthResults.IsValidIndex(RequestIndex) && ComparedResults[RequestIndex].bBaked && TruthResults[RequestIndex].bBaked
+                ? CountContradictions(ComparedResults[RequestIndex], TruthResults[RequestIndex], NumKnown, NumNotCompared) : 0;
 
             if (!bIdentical || NumContradictions > 0)
             {
                 ++Totals.NumVerifyFailed;
+                VerifyFailed.AssignBit(RequestIndex, true);
                 LOG_ERROR("[OpacityMicromapBaker] %s's sub-mesh %d fails: the CPU bake from the GPU's texels %s the GPU bake; the CPU bake contradicts the GPU's texels in %llu of %llu known micro-triangles",
                     *MeshAsset.Path, Bakes[RequestIndex].SubMeshIndex, bIdentical ? TEXT("matches") : TEXT("differs from"),
                     static_cast<unsigned long long>(NumContradictions), static_cast<unsigned long long>(NumKnown));
@@ -516,16 +574,27 @@ static void BakeMesh(const FAssetRegistry& Registry, const FAssetData& MeshAsset
     FDiskAccelerationStructureCacheBackend* Cache = GetCache(MeshAsset.Path, Caches);
     for (int32 RequestIndex = 0; RequestIndex < Bakes.Size(); ++RequestIndex)
     {
-        const FOpacityMicromapBakeResult& Result = Results[RequestIndex];
-        if (!Result.bBaked)
+        const FString Key    = OpacityMicromapBakeInputs::CreateKey(MeshAsset.Guid, Bakes[RequestIndex].SubMeshIndex, Bakes[RequestIndex].InputsHash);
+        const FString Prefix = OpacityMicromapBakeInputs::GetKeyPrefix(MeshAsset.Guid, Bakes[RequestIndex].SubMeshIndex);
+
+        // A bake that can't be trusted is left to the engine, with nothing an earlier run stored in its way
+        if (VerifyFailed[RequestIndex])
         {
-            LOG_WARNING("[OpacityMicromapBaker] %s's sub-mesh %d wasn't baked", *MeshAsset.Path, Bakes[RequestIndex].SubMeshIndex);
-            ++Totals.NumSkipped;
+            Cache->RemoveEntries([&Prefix](const FString& EntryKey)
+            {
+                return EntryKey.StartsWith(*Prefix);
+            });
+
             continue;
         }
 
-        const FString Key    = OpacityMicromapBakeInputs::CreateKey(MeshAsset.Guid, Bakes[RequestIndex].SubMeshIndex, Bakes[RequestIndex].InputsHash);
-        const FString Prefix = OpacityMicromapBakeInputs::GetKeyPrefix(MeshAsset.Guid, Bakes[RequestIndex].SubMeshIndex);
+        const FOpacityMicromapBakeResult& Result = Results[RequestIndex];
+        if (!Result.bBaked)
+        {
+            LOG_ERROR("[OpacityMicromapBaker] %s's sub-mesh %d wasn't baked", *MeshAsset.Path, Bakes[RequestIndex].SubMeshIndex);
+            ++Totals.NumFailed;
+            continue;
+        }
 
         TArray<uint8> Bytes;
         FOpacityMicromapBaker::WriteResult(Result, Bytes);
@@ -698,6 +767,7 @@ EOpacityMicromapBakerExitCode OpacityMicromapBakerTool::Run(const FOpacityMicrom
     for (const FAssetData& Mesh : Meshes)
     {
         BakeMesh(Registry, Mesh, Options, Settings, GPUBaker.Get(), Textures, Caches, Totals);
+        ReleaseUnusedTextures(Textures);
     }
 
     Textures.Clear();
@@ -707,9 +777,9 @@ EOpacityMicromapBakerExitCode OpacityMicromapBakerTool::Run(const FOpacityMicrom
     }
 
     Timer.Tick();
-    LOG_INFO("[OpacityMicromapBaker] Baked %d sub-meshes of %d meshes in %.2f s: %d entries, %.2f MB, %.2f%% of %llu micro-triangles unknown; %d skipped",
+    LOG_INFO("[OpacityMicromapBaker] Baked %d sub-meshes of %d meshes in %.2f s: %d entries, %.2f MB, %.2f%% of %llu micro-triangles unknown; %d skipped, %d failed",
         Totals.NumSubMeshes, Totals.NumMeshes, Timer.GetDeltaTime().AsSeconds(), Totals.NumEntries, double(Totals.DataSizeInBytes) / (1024.0 * 1024.0),
-        Totals.NumMicroTriangles > 0 ? 100.0 * double(Totals.NumUnknown) / double(Totals.NumMicroTriangles) : 0.0, static_cast<unsigned long long>(Totals.NumMicroTriangles), Totals.NumSkipped);
+        Totals.NumMicroTriangles > 0 ? 100.0 * double(Totals.NumUnknown) / double(Totals.NumMicroTriangles) : 0.0, static_cast<unsigned long long>(Totals.NumMicroTriangles), Totals.NumSkipped, Totals.NumFailed);
 
     if (Options.bVerify)
     {
@@ -722,5 +792,5 @@ EOpacityMicromapBakerExitCode OpacityMicromapBakerTool::Run(const FOpacityMicrom
         LOG_INFO("[OpacityMicromapBaker] Verified: every CPU bake from the GPU's texels matches the GPU bake, and no CPU bake contradicts the GPU's texels");
     }
 
-    return EOpacityMicromapBakerExitCode::Success;
+    return Totals.NumFailed > 0 ? EOpacityMicromapBakerExitCode::Failed : EOpacityMicromapBakerExitCode::Success;
 }

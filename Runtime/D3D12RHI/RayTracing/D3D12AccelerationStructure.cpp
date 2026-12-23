@@ -178,7 +178,7 @@ bool FD3D12OpacityMicromapRHI::BuildSerialized(FD3D12CommandContext& CmdContext,
     }
 
     UncompactedSize = ResultResourceStorage.GetSize();
-    UpdateAccelerationStructureMemoryStat();
+    UpdateMicromapMemoryStats();
 
     const FRHIBufferDesc UploadDesc(EBufferFlags::Default | EBufferFlags::CopySource | EBufferFlags::AccelerationStructure, 0, SerializedSizeInBytes);
     FRHIBufferRef Upload = FD3D12DeviceRHI::Get()->CreateBuffer(UploadDesc, ERHIResourceState::CopySource, SerializedData);
