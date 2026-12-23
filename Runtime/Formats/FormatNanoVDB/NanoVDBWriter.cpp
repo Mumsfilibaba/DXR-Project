@@ -28,7 +28,8 @@ static constexpr uint32 FlagHasAverage   = 1u << 3;
 static constexpr uint32 FlagHasDeviation = 1u << 4;
 static constexpr uint32 FlagBreadthFirst = 1u << 5;
 
-// Where each part of each node lies for a grid type, as PNanoVDB's table gives them
+// Where each part of each node lies for a grid type, as PNanoVDB's table gives them (Apache 2.0, Copyright Contributors to the OpenVDB
+// Project, see LICENSE-NanoVDB.md)
 struct FNanoVDBLayout
 {
     uint32 RootBackground, RootMin, RootMax, RootAverage, RootDeviation, RootSize;

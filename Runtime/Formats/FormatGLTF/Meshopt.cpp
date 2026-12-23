@@ -4,8 +4,9 @@
 
 #include <cmath>
 
-// After the EXT_meshopt_compression and KHR_meshopt_compression specifications, the reference implementation settling what they leave open:
-// where the vertex codec's tail padding sits, how its 16-bit and XOR channels combine their byte planes, and how the filters round
+// After the EXT_meshopt_compression and KHR_meshopt_compression specifications, the reference implementation, meshoptimizer (MIT, Copyright
+// Arseny Kapoulkine, see LICENSE-meshoptimizer.md), settling what they leave open: where the vertex codec's tail padding sits, how its
+// 16-bit and XOR channels combine their byte planes, and how the filters round
 
 static constexpr uint8  VertexHeader       = 0xA0;
 static constexpr uint8  TriangleHeader     = 0xE0;

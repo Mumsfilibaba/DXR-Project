@@ -7,9 +7,10 @@
 
 #include <cmath>
 
-// Alembic's geometry schemas keep their properties in a compound of the object's top compound, ".xform" for transforms and ".geom" for
-// the rest, ".faceset" for face sets; an object's visibility is "visible" in its top compound. Bounds are six doubles, the minimum and
-// then the maximum corner
+// After Alembic's AbcGeom, AbcMaterial and AbcCollection (BSD-3-Clause, Copyright Sony Pictures Imageworks and Industrial Light & Magic,
+// see LICENSE-Alembic.md). Its geometry schemas keep their properties in a compound of the object's top compound, ".xform" for transforms
+// and ".geom" for the rest, ".faceset" for face sets; an object's visibility is "visible" in its top compound. Bounds are six doubles, the
+// minimum and then the maximum corner
 
 static constexpr double DegreesToRadians = 3.14159265358979323846 / 180.0;
 

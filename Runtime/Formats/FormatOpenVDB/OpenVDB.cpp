@@ -11,11 +11,12 @@
 #include <cmath>
 #include <limits>
 
-// OpenVDB's file layout, following OpenVDB 13's io::Archive, io::File and io::GridDescriptor: a 64-bit magic number, the file version, the
-// library's major and minor versions, a byte saying whether grid descriptors carry offsets, and a 36-character UUID; the file's metadata;
-// the grid count; then each grid's descriptor (unique name, type, instance parent and the offsets of its data, buffers and end) with its
-// data, the next descriptor at the end of the last grid's data. A grid's data starts with its compression flags and its metadata, then its
-// transform, topology and buffers. Strings are a 32-bit length and that many bytes; everything is little-endian
+// OpenVDB's file layout, following OpenVDB 13's io::Archive, io::File and io::GridDescriptor (Apache 2.0, Copyright Contributors to the
+// OpenVDB Project, see LICENSE-OpenVDB.md): a 64-bit magic number, the file version, the library's major and minor versions, a byte saying
+// whether grid descriptors carry offsets, and a 36-character UUID; the file's metadata; the grid count; then each grid's descriptor (unique
+// name, type, instance parent and the offsets of its data, buffers and end) with its data, the next descriptor at the end of the last
+// grid's data. A grid's data starts with its compression flags and its metadata, then its transform, topology and buffers. Strings are a
+// 32-bit length and that many bytes; everything is little-endian
 
 static constexpr uint64 Magic          = 0x56444220;
 static constexpr uint64 UuidLength     = 36;

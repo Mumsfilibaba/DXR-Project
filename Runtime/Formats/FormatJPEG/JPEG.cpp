@@ -11,9 +11,10 @@
     #include <immintrin.h>
 #endif
 
-// After ITU-T T.81 (ISO/IEC 10918-1) and its Annex K tables. Where the standard leaves the decoder a choice, the IDCT, the upsampling
-// and the colour conversion compute what libjpeg-turbo's defaults compute (its slow integer IDCT, its "fancy" upsampling and its YCbCr
-// tables), and damaged data is read past as libjpeg reads past it, so a decode gives libjpeg-turbo's samples
+// After ITU-T T.81 (ISO/IEC 10918-1) and its Annex K tables. Where the standard leaves the decoder a choice, the IDCT, the upsampling and
+// the colour conversion compute what libjpeg-turbo's defaults compute (its slow integer IDCT, its "fancy" upsampling and its YCbCr tables),
+// and damaged data is read past as libjpeg reads past it, so a decode gives libjpeg-turbo's samples. These parts are based on the work of
+// the Independent JPEG Group (see LICENSE-libjpeg.md)
 
 static constexpr int32 MaxComponents     = 4;
 static constexpr int32 MaxBlocksInMCU    = 10;

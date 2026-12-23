@@ -4,10 +4,11 @@
 
 #include <limits>
 
-// Ogawa as Alembic's Ogawa library writes it: a 16-byte header of the magic "Ogawa", a byte that becomes 0xFF once the writer has
-// finished, a 16-bit big-endian version, which is 1, and the root group's offset; a group is its child count and then a 64-bit entry
-// per child, the top bit set for a data block and clear for a group, the rest its offset, 0 for an empty one; a data block is its 64-bit
-// size and then its bytes. All but the version little-endian
+// Ogawa as Alembic's Ogawa library writes it (BSD-3-Clause, Copyright Sony Pictures Imageworks and Industrial Light & Magic, see
+// LICENSE-Alembic.md): a 16-byte header of the magic "Ogawa", a byte that becomes 0xFF once the writer has finished, a 16-bit big-endian
+// version, which is 1, and the root group's offset; a group is its child count and then a 64-bit entry per child, the top bit set for a
+// data block and clear for a group, the rest its offset, 0 for an empty one; a data block is its 64-bit size and then its bytes. All but
+// the version little-endian
 
 static constexpr uint8  OgawaMagic[5]  = { 'O', 'g', 'a', 'w', 'a' };
 static constexpr uint8  HDF5Magic[8]   = { 0x89, 'H', 'D', 'F', '\r', '\n', 0x1A, '\n' };

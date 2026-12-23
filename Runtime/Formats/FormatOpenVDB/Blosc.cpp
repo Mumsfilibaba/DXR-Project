@@ -6,9 +6,10 @@
 
 #include <limits>
 
-// Blosc 1's chunk, following c-blosc 1.21's blosc.c: a 16-byte header of the format version (2), the codec's format version, flags, the
-// type size, and the decoded, block and chunk sizes; then, unless the chunk is a plain copy, each block's start. A block holds a stream per
-// byte of the type, each a 32-bit size and that many bytes, stored as they are when the size is the stream's whole length
+// Blosc 1's chunk, following c-blosc 1.21's blosc.c (BSD-3-Clause, Copyright Francesc Alted and the Blosc Development Team, see
+// LICENSE-Blosc.md): a 16-byte header of the format version (2), the codec's format version, flags, the type size, and the decoded, block
+// and chunk sizes; then, unless the chunk is a plain copy, each block's start. A block holds a stream per byte of the type, each a 32-bit
+// size and that many bytes, stored as they are when the size is the stream's whole length
 static constexpr uint64 BloscHeaderSize      = 16;
 static constexpr uint8  BloscFormatVersion   = 2;
 static constexpr uint8  BloscShuffle         = 0x1;
@@ -51,9 +52,9 @@ static void UnshuffleBytes(int32 TypeSize, int32 BlockSize, const uint8* Source,
     Memory::Memcpy(Destination + (BlockSize - Leftover), Source + (BlockSize - Leftover), static_cast<uint64>(Leftover));
 }
 
-// Bit unshuffle, following bitshuffle's scalar bshuf_untrans_bit_elem: the block holds a row per bit of the type, each a bit per element;
-// it's transposed back by bytes, then by bits within each eight elements. A block whose elements aren't a multiple of 8 isn't shuffled,
-// and bytes past whole elements are copied
+// Bit unshuffle, following bitshuffle's scalar bshuf_untrans_bit_elem (MIT, Copyright Kiyoshi Masui, see LICENSE-bitshuffle.md): the block
+// holds a row per bit of the type, each a bit per element; it's transposed back by bytes, then by bits within each eight elements. A block
+// whose elements aren't a multiple of 8 isn't shuffled, and bytes past whole elements are copied
 static void UnshuffleBits(int32 TypeSize, int32 BlockSize, const uint8* Source, uint8* Destination, uint8* Scratch)
 {
     const int32 NumElements = BlockSize / TypeSize;
